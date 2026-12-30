@@ -720,6 +720,7 @@ export const ERROR_TEXTS = [
   "This picture is too large to show.",
   "This file is not a picture that Solum can show.",
   "This chat was deleted while Solum was answering.",
+  "This was changed after that, so it was not undone. Look at what differs.",
   "This note was changed since it was saved, so it was not removed. Open it to delete it.",
   "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.",
   "A quote in the command is not closed.",
@@ -1121,6 +1122,12 @@ export const ERROR_TEXTS = [
   "Apple Contacts answered with the error {code}.",
   "Apple Contacts could not be read. Try again.",
   "Connect Apple Contacts first.",
+
+  // Where the user is, for one message of the Home chat. See daemon/homeLocation.ts.
+  "Location was switched off meanwhile, so nothing was sent. Answer without it, or switch it on under Connections.",
+  "This is not the position that Solum can send. Look it up again.",
+  "This position was looked up too long ago. Look it up again.",
+  "Solum asks each time before a model gets where you are.",
   "Write at least {count} characters of the name.",
   // The Mail app on a Mac, and a draft for it. See connectors/appleMail.ts and appleMailDraft.ts.
   "Apple Mail can only be used on a Mac.",

@@ -7,11 +7,12 @@ import { useApi } from '../workspace'
 import { REASONS } from './AnswerRating'
 import { Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
+import { dialogPart } from './Part'
 import { modelName } from '../modelChoice'
 import { Disclosure, errorMessage, Modal, stamp, useAction } from './ui'
 
 /** The answers that the user did not like, with what they were made from, so that it shows whether the model, the rules or the memory was at fault. */
-export function RatedAnswers({ models, open, close }: { models: Bootstrap['models']; /** Not where no chat can be opened. */ open?: (chat: string) => void; close: () => void }) {
+export const RatedAnswers = dialogPart(function RatedAnswers({ models, open, close }: { models: Bootstrap['models']; /** Not where no chat can be opened. */ open?: (chat: string) => void; close: () => void }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [answers, setAnswers] = useState<RatedAnswer[]>()
@@ -45,4 +46,4 @@ export function RatedAnswers({ models, open, close }: { models: Bootstrap['model
     </>}
     <p role="status">{note}</p>
   </div></Modal>
-}
+})

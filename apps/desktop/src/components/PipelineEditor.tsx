@@ -13,6 +13,7 @@ import { describeSchedule } from '../schedule'
 import { OnDeviceSwitch } from './ModelPicker'
 import { useRowDrag, type RowPlace } from './rowDrag'
 import { formatBytes } from './StoragePanel'
+import { dialogPart } from './Part'
 import { errorMessage, Modal, stamp, StatusPill, Toggle, useAction, type StatusTone } from './ui'
 
 const POLL = 2000
@@ -58,7 +59,7 @@ function Pages({ pages }: { pages: PageChange[] }) {
 }
 
 /** Every step of one run as it was then, with its log. Reads again while the run goes on. */
-export function RunView({ jobId, runId, catalog, models, close }: { jobId: string; runId: string; catalog?: StepInfo[]; models: Bootstrap['models']; close: () => void }) {
+export const RunView = dialogPart(function RunView({ jobId, runId, catalog, models, close }: { jobId: string; runId: string; catalog?: StepInfo[]; models: Bootstrap['models']; close: () => void }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [detail, setDetail] = useState<RunDetail>()
@@ -102,14 +103,14 @@ export function RunView({ jobId, runId, catalog, models, close }: { jobId: strin
       })}</ol>
     </div>}
   </Modal>
-}
+})
 
 const modelName = (id: string, models: Bootstrap['models'], t: ReturnType<typeof useI18n>['t']) => isChoosing(id) ? t(MODE_NAMES[id]) : nameOfModel(models, id, t)
 
 /** What the form is about: a new prompt, a copy of one, or one that is there. */
 interface Writing { of?: PipelineStep; first: PromptSettings }
 
-function PromptForm({ writing: { of, first }, now, models, busy, error, save, close }: {
+const PromptForm = dialogPart(function PromptForm({ writing: { of, first }, now, models, busy, error, save, close }: {
   writing: Writing; /** The step as it is by now. */ now?: PipelineStep; models: Bootstrap['models']; busy: boolean; error: string; save: (prompt: PromptSettings) => void; close: () => void
 }) {
   const { t } = useI18n()
@@ -144,10 +145,10 @@ function PromptForm({ writing: { of, first }, now, models, busy, error, save, cl
         <button className="btn primary" disabled={busy || gone || elsewhere}>{t(of ? 'Save' : 'Add this step')}</button></div>
     </form>
   </Modal>
-}
+})
 
 /** A pass in the forest: with which model, and the yes to exactly what stands here. Another model needs another yes. */
-function PassForm({ info, step, busy, error, save, close }: { info: StepInfo; /** The one that is there. */ step?: PipelineStep; busy: boolean; error: string; save: (pass: PassSettings) => void; close: () => void }) {
+const PassForm = dialogPart(function PassForm({ info, step, busy, error, save, close }: { info: StepInfo; /** The one that is there. */ step?: PipelineStep; busy: boolean; error: string; save: (pass: PassSettings) => void; close: () => void }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [offer, setOffer] = useState<PassOffer>()
@@ -189,7 +190,7 @@ function PassForm({ info, step, busy, error, save, close }: { info: StepInfo; /*
     {error && <p role="alert">{error}</p>}
     <div className="actions"><button type="button" className="btn" disabled={busy} onClick={close}>{t('Cancel')}</button><button className="btn primary" disabled={busy || !yes || agreed !== yes}>{t(step ? 'Save' : 'Add this step')}</button></div>
   </form></Modal>
-}
+})
 
 /** The steps of a job. Every change is made for the version that is on the screen, so one from another window is never written over. */
 export function PipelineEditor({ job, jobs, models, latest, starting = false, actions }: {
