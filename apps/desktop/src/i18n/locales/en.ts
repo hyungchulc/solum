@@ -3940,7 +3940,7 @@ export const en = {
   "Another source": "Another source",
   "What adds records by itself": "What adds records by itself",
   "Each has its own switch. To see its records, choose it in One DB under Filters, “Made by”.": "Each has its own switch. To see its records, choose it in One DB under Filters, “Made by”.",
-  "Events of the calendars that you have chosen. The same event stays one record.": "Events of the calendars that you have chosen. The same event stays one record.",
+  "Events and tasks of the calendars and task lists that you have chosen. The same one stays one record.": "Events and tasks of the calendars and task lists that you have chosen. The same one stays one record.",
   "Notes that you write on a paired device that may write notes.": "Notes that you write on a paired device that may write notes.",
   "Tasks and notes from plugins that may add records.": "Tasks and notes from plugins that may add records.",
   "Each record waits for your yes. With the strict gate, agents cannot ask.": "Each record waits for your yes. With the strict gate, agents cannot ask.",

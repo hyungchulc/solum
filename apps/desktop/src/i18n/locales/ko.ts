@@ -3942,7 +3942,7 @@ export const ko = {
   "Another source": "그 밖의 출처",
   "What adds records by itself": "기록을 자동으로 추가하는 곳",
   "Each has its own switch. To see its records, choose it in One DB under Filters, “Made by”.": "각각 따로 끌 수 있습니다. 여기서 만든 기록을 모아 보려면 One DB의 필터에서 “출처”를 고르십시오.",
-  "Events of the calendars that you have chosen. The same event stays one record.": "선택한 캘린더의 일정입니다. 같은 일정은 기록 하나로 유지됩니다.",
+  "Events and tasks of the calendars and task lists that you have chosen. The same one stays one record.": "선택한 캘린더의 일정과 할 일 목록의 할 일입니다. 같은 항목은 기록 하나로 유지됩니다.",
   "Notes that you write on a paired device that may write notes.": "메모 쓰기를 허용한 연결된 기기에서 쓴 메모입니다.",
   "Tasks and notes from plugins that may add records.": "기록 추가를 허용한 플러그인이 만든 할 일과 메모입니다.",
   "Each record waits for your yes. With the strict gate, agents cannot ask.": "기록마다 승인을 기다립니다. 게이트가 엄격이면 에이전트가 요청할 수 없습니다.",

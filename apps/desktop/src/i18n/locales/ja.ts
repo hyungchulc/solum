@@ -3942,7 +3942,7 @@ export const ja = {
   "Another source": "その他",
   "What adds records by itself": "レコードを自動で追加するもの",
   "Each has its own switch. To see its records, choose it in One DB under Filters, “Made by”.": "それぞれ個別にオフにできます。作成されたレコードをまとめて見るには、One DB のフィルタの「作成元」で選びます。",
-  "Events of the calendars that you have chosen. The same event stays one record.": "選んだカレンダーの予定です。同じ予定は1件のレコードのままです。",
+  "Events and tasks of the calendars and task lists that you have chosen. The same one stays one record.": "選んだカレンダーの予定と、選んだタスクリストのタスクです。同じものは1件のレコードのままです。",
   "Notes that you write on a paired device that may write notes.": "ノートの書き込みを許可した、ペアリング済みのデバイスで書いたノートです。",
   "Tasks and notes from plugins that may add records.": "レコードの追加を許可したプラグインが作るタスクとノートです。",
   "Each record waits for your yes. With the strict gate, agents cannot ask.": "レコードごとに承認を待ちます。ゲートが厳格のときは、エージェントは依頼できません。",
