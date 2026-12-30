@@ -868,7 +868,7 @@ async function piecesOf(response: Response, live: AnswerLive): Promise<Json | nu
     if (piece.done !== false) last = piece;
     report.tell();
   };
-  for await (const chunk of (response.body ?? []) as AsyncIterable<Uint8Array>) {
+  for await (const chunk of (response.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
     if ((size += chunk.length) > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
     const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
     rest = lines.pop()!;
