@@ -77,7 +77,7 @@ export function SegmentedControl<T extends string>({label,value,options,onChange
 }) {
   return <div className="segments" role="radiogroup" aria-label={label}>
     {options.map((option,index)=><button type="button" role="radio" key={option.value} aria-checked={value===option.value}
-      tabIndex={value===option.value?0:-1} disabled={disabled} onClick={()=>onChange(option.value)} onKeyDown={event=>{
+      tabIndex={value===option.value||!index&&!options.some(one=>one.value===value)?0:-1} disabled={disabled} onClick={()=>onChange(option.value)} onKeyDown={event=>{
         let next=index
         if(event.key==='ArrowRight'||event.key==='ArrowDown') next=(index+1)%options.length
         else if(event.key==='ArrowLeft'||event.key==='ArrowUp') next=(index+options.length-1)%options.length

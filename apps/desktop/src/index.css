@@ -386,7 +386,7 @@
   .home-view { display: flex; flex: 1; min-height: 0; position: relative; flex-direction: column; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; contain: paint; }
   .home-actions { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding: 12px 24px 0; }
   .home-actions h2 { font: 500 calc(12.5px * var(--text-scale))/calc(17px * var(--text-scale)) var(--font-sans); color: var(--label-secondary); }
-  .chat-list { position: absolute; z-index: 5; inset-block: 48px 16px; inset-inline-end: 24px; width: min(340px, calc(100% - 48px)); display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; overscroll-behavior: none; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 14px; box-shadow: var(--composer-shadow); }
+  .chat-list { max-height: 60dvh; display: flex; flex-direction: column; gap: 10px; padding: 2px; overflow: auto; overscroll-behavior: none; }
   .chat-list li { display: flex; align-items: center; gap: 2px; border-radius: 8px; padding: 2px 4px; }
   .chat-list li > form, .chat-list li > [role="group"] { flex: 1; min-width: 0; padding: 6px 4px; }
   .chat-list li:hover { background: var(--fill-subtle); }
@@ -559,6 +559,7 @@
 .settings-control { max-inline-size: 58%; min-inline-size: 0; }
 .settings-control select, .settings-control input { max-inline-size: 100%; inline-size: 220px; min-block-size: 30px; font: var(--type-callout); }
 .settings-control input[type="number"] { inline-size: 100px; text-align: end; font-variant-numeric: tabular-nums; }
+.settings-control .home-model-controls { justify-content: flex-end; }
 .settings-control .segments { flex-wrap: wrap; }
 .settings-control .segments button { white-space: normal; }
 .mac-switch { inline-size: 32px; block-size: 20px; border-radius: 20px; background: var(--fill-active); box-shadow: inset 0 0 0 1px var(--separator); display: flex; align-items: center; padding: 2px; transition: background var(--motion-duration); }
@@ -904,6 +905,12 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .captions-choice .field { width: auto; }
 .captions-answers { display: grid; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--separator); max-height: 40vh; overflow: auto; overscroll-behavior: none; }
 .captions-answers p { margin: 0; }
+/* The window above other apps is as high as what is in it, so nothing here goes by the height of the window. */
+.captions-window { block-size: 100%; overflow: auto; overscroll-behavior: none; background: var(--bg-elevated); }
+.captions-window .captions { position: static; width: auto; max-height: none; overflow: visible; border-radius: 0; box-shadow: none; }
+.captions-window .captions-answers { max-height: 260px; }
+.captions-window p { margin: 0; }
+.captions-start { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 8px; }
 .captions-sources { margin: 0; padding: 0; list-style: none; font-size: 0.8rem; }
 
 /* The steps of a scheduled job. The line shows where a dragged one would go. */
@@ -1115,6 +1122,9 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .chat-answer-header { display:flex; align-items:center; gap:6px; margin-block-end:4px; color:var(--label-secondary); font:var(--type-caption); }
 .chat-answer-header svg { flex:none; }
 .chat-answer-actions { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 8px; align-items:start; margin-block-start:5px; }
+.chat-answer-actions:has(> .answer-thumbs) { grid-template-columns:auto auto minmax(0,1fr); }
+.answer-thumbs ~ .chat-answer-details { grid-area:1 / 3; }
+.answer-rating { grid-column:1 / -1; min-width:0; }
 .chat-answer-buttons { display:flex; gap:2px; }
 .chat-answer-buttons > .icon { position:static; min-width:28px; min-height:28px; }
 .chat-answer-details { min-width:0; font:var(--type-caption); color:var(--label-secondary); }

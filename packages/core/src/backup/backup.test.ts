@@ -13,6 +13,7 @@ import { APPLE_MAIL_KEY, AppleMail } from "../connectors/appleMail.js";
 import { APPLE_NOTES_KEY, AppleNotes } from "../connectors/appleNotes.js";
 import { PermissionStore } from "../security/permissions.js";
 import { OneDb } from "../db/oneDb.js";
+import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
@@ -622,6 +623,19 @@ describe("a restore", () => {
     expect(new AppleNotes(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", chosen: [], running: false });
     expect(getSettings(db).advanced.backupDir).toBe(folder);
     expect(db.sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all()).toEqual([{ id: "a" }]);
+  });
+
+  it("brings the user's own jobs back as they were, and all of them off, also one that is on here", async () => {
+    const wish = { name: "Mine", prompt: "What is new?", modelId: "claude", onDevice: false, schedule: "0 8 * * *", timeZone: "Asia/Seoul", reads: { records: true, memory: false }, result: { note: true, notice: false } };
+    const engine = new SchedulerEngine(db), job = engine.createOwnJob(wish, engine.previewOwnJob(wish).yes);
+    const { name } = await createBackup(db, folder);
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true, jobsOff: [job.id] });
+    const after = new SchedulerEngine(db);
+    expect(after.ownJobs()).toEqual([{ ...wish, id: job.id, version: 1 }]);
+    expect(await after.getJob(job.id)).toMatchObject({ enabled: false });
+    expect((await after.nextRuns())[job.id]).toBeUndefined();
+    expect(await after.toggleJob(job.id, true)).toMatchObject({ enabled: true });
   });
 
   it("keeps off what the user has switched off here since, and lets no tool go on without a question", async () => {
