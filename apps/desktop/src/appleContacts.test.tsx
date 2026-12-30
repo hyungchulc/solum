@@ -43,7 +43,7 @@ it('shows two people of one name apart, with source and time, and copies one val
   type(' 민수 ');await click('Search')
   expect(api.searchAppleContacts).toHaveBeenCalledWith('민수',expect.any(AbortSignal))
   const [first,second] = [...screen.getByRole('list',{name:'People who were found'}).children].map(one=>within(one as HTMLElement))
-  first!.getByText('김 민수');first!.getByText(/Acme/);first!.getByText('work');first!.getByText('낚시');first!.getByText(/Source: Apple Contacts · Last changed there: /);first!.getByText('Not shown, because there are too many: 2')
+  first!.getByText('김 민수');first!.getByText(/Acme/);first!.getByText('work');first!.getByText('낚시');first!.getByText('Source: Apple Contacts · Last changed there: Dec 20, 2026');first!.getByText('Not shown, because there are too many: 2')
   second!.getByText('김 민수');second!.getByText('No email address and no phone number.');second!.getByText('Source: Apple Contacts')
   screen.getByText(/^There are more\./)
   await click('Copy minsu@acme.example')

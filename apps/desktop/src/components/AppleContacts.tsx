@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ContactRound } from 'lucide-react'
 import { type AppleContactsHits, type AppleContactsStatus, type FoundAppleContact } from '../api'
-import { formatNumber, useI18n, type MessageKey } from '../i18n'
+import { formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { useApi } from '../workspace'
 import { appleStates } from './appleStates'
 import { CopyButton } from './Markdown'
@@ -62,7 +62,7 @@ export function AppleContacts() {
             <ul className="space-y-1">{lines(person)}</ul>
             {!person.emails.length && !person.phones.length && <p className="muted">{t('No email address and no phone number.')}</p>}
             {!!person.left && <p className="muted">{t('Not shown, because there are too many: {count}', { count: formatNumber(locale, person.left) })}</p>}
-            <p className="muted">{[t('Source: Apple Contacts'), person.modifiedAt && t('Last changed there: {time}', { time: stamp(person.modifiedAt, locale) })].filter(Boolean).join(' · ')}</p></li>)}</ul> : <p>{t('Nobody was found.')}</p>}
+            <p className="muted">{[t('Source: Apple Contacts'), person.modifiedAt && t('Last changed there: {time}', { time: formatDate(locale, person.modifiedAt) })].filter(Boolean).join(' · ')}</p></li>)}</ul> : <p>{t('Nobody was found.')}</p>}
           {hits.more && <p className="muted">{t('There are more. Write more of the name to see others.')}</p>}
         </div>}
         {status.state !== 'not-asked' && <p className="muted">{t('After disconnecting, Solum looks up nobody there until you connect it again. The permission itself is in System Settings, under Privacy & Security.')}</p>}
