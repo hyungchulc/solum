@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, taskWorkerProvider,workspaceKey,
+  TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, taskWorkerProvider,workspaceKey,isAccountProgram,ledgerOf,withoutAccount,
   budgetStatus, getSettings, settingsIn, assertNotIncognito, isIncognito, isSafeMode, taskPlannerProposal,
   type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
   type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,clipTask,projectOf,type LiveWork,type LiveProject,
@@ -162,16 +162,16 @@ export class TaskLifecycle {
     // disappear from the next budget check. Actual starts reserve all workers
     // and plan cost atomically. Deleted projections retain the token rows.
     let reserved=nonnegative(start.reserved_cost)&&start.reserved_cost>0&&tokens.length>0&&
-      tokens.every(row=>(row.model==="claude"||row.model==="codex")&&nonnegative(row.reserved_tokens)&&row.reserved_tokens>0);
+      tokens.every(row=>isAccountProgram(withoutAccount(String(row.model)))&&nonnegative(row.reserved_tokens)&&row.reserved_tokens>0);
     if(reserved&&typeof admission?.plan==="string"){
       try{
         const plan=JSON.parse(admission.plan) as TaskPlan;allowed(plan);
         const planned=new Map<string,number>();
         for(const worker of plan.workers){
           if(!nonnegative(worker.budget.maxTokens)||worker.budget.maxTokens===0)throw Error("Invalid reservation");
-          const provider=taskWorkerProvider(worker.destination)!;
-          const total=(planned.get(provider)??0)+worker.budget.maxTokens;
-          if(!nonnegative(total))throw Error("Invalid reservation");planned.set(provider,total);
+          const ledger=ledgerOf(worker.destination.model);
+          const total=(planned.get(ledger)??0)+worker.budget.maxTokens;
+          if(!nonnegative(total))throw Error("Invalid reservation");planned.set(ledger,total);
         }
         reserved=plan.budget.maxCostMicros===start.reserved_cost&&planned.size===tokens.length&&tokens.every(row=>planned.get(String(row.model))===row.reserved_tokens);
       }catch{reserved=false;}
@@ -228,7 +228,7 @@ export class TaskLifecycle {
   }
   private workerTokens(plan:TaskPlan){
     const tokens=new Map<string,number>();
-    for(const worker of plan.workers){const provider=taskWorkerProvider(worker.destination)!;tokens.set(provider,(tokens.get(provider)??0)+worker.budget.maxTokens);}
+    for(const worker of plan.workers){const ledger=ledgerOf(worker.destination.model);tokens.set(ledger,(tokens.get(ledger)??0)+worker.budget.maxTokens);}
     return tokens;
   }
   /** Read-only eligibility preview. Start rechecks the same caps in its write transaction. */

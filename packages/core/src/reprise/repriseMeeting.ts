@@ -5,7 +5,13 @@ const PARTS = {
   en: { decisions: "Decisions", actionItems: "To do", keyPoints: "Main points" },
   ko: { decisions: "결정한 것", actionItems: "할 일", keyPoints: "주요 내용" },
   ja: { decisions: "決定事項", actionItems: "やること", keyPoints: "要点" },
-} as const;
+  "zh-Hans": { decisions: "决定", actionItems: "待办", keyPoints: "要点" },
+  "zh-Hant": { decisions: "決定", actionItems: "待辦事項", keyPoints: "重點" },
+  es: { decisions: "Decisiones", actionItems: "Pendientes", keyPoints: "Puntos principales" },
+  "pt-BR": { decisions: "Decisões", actionItems: "A fazer", keyPoints: "Pontos principais" },
+  fr: { decisions: "Décisions", actionItems: "À faire", keyPoints: "Points principaux" },
+  de: { decisions: "Entscheidungen", actionItems: "Zu erledigen", keyPoints: "Wichtigste Punkte" },
+} as const satisfies Record<Language, object>;
 
 function parsed(json: string | undefined): unknown {
   try {

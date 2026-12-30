@@ -14,6 +14,7 @@ import { runEvalCases } from "../models/answerEvalCases.js";
 import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
 import { canAsk, canUseTools, ModelError, placeOf, type Destination } from "../models/providers.js";
 import { classifyTask, roleOf, runRouted } from "../models/routing.js";
+import { accountLabel } from "../models/aiAccounts.js";
 import type { SentPart } from "../models/sentLog.js";
 import { budgetStatus } from "../models/usage.js";
 import { getSettings, isChoosing } from "../settings/settings.js";
@@ -533,5 +534,5 @@ export async function askAlone(db: OneDb, { prompt: wish, modelId, onDevice }: P
 async function ask(call: StepCall): Promise<StepResult> {
   if (call.own) return call.own(call);
   const { reply, modelUsed } = await askAlone(call.db, call.prompt!, { system: PROMPT_RULES, prompt: call.prompt!.prompt, about: [{ kind: "message" }] }, call.signal);
-  return { summary: `${modelUsed} answered with ${reply.length} characters.`, metrics: { answerCharacters: reply.length }, log: reply };
+  return { summary: `${accountLabel(modelUsed)} answered with ${reply.length} characters.`, metrics: { answerCharacters: reply.length }, log: reply };
 }

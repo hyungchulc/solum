@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_SOLUM_SETTINGS } from "../settings/settings.js";
 import type { SolumSettings } from "../types.js";
 import {
-  buildPrivacySummary, privacySummaryLine, privacySummaryMarkdown, privacySummarySetting, PRIVACY_SUMMARY_TEXTS,
-  type PrivacySummaryInput,
+  buildPrivacySummary, privacySummaryLine, privacySummaryMarkdown, privacySummarySetting, privacySummaryText, PRIVACY_SUMMARY_TEXTS,
+  type PrivacyLocale, type PrivacySummaryInput, type PrivacyTextKey,
 } from "./privacySummary.js";
 import { LANGUAGES } from "../languages.js";
+import { MORE_SUMMARY_TEXTS } from "./summaryTexts/index.js";
 
 function input(overrides: Partial<PrivacySummaryInput> = {}): PrivacySummaryInput {
   return {
@@ -34,17 +35,16 @@ const withSettings = (patch: (settings: SolumSettings) => void): SolumSettings =
 const keyed = (summary: ReturnType<typeof buildPrivacySummary>) => Object.fromEntries(summary.items.map((item) => [item.id, item]));
 
 describe("privacy at a glance", () => {
-  it("has every fixed sentence in en, ko and ja, and every placeholder is filled", () => {
+  it("has every fixed sentence in each language, and every placeholder is filled", () => {
     for (const [key, texts] of Object.entries(PRIVACY_SUMMARY_TEXTS)) {
       for (const locale of LANGUAGES) {
-        expect(texts[locale], `${key} ${locale}`).toBeTruthy();
+        expect(privacySummaryText(key as PrivacyTextKey, locale), `${key} ${locale}`).toBeTruthy();
       }
       // Both the same placeholders in every language, and only the fixed names that take a number (or the
       // header's version/date/setting). No sentence has a hole for a name, path, title or other text.
       const holes = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map(([, name]) => name).sort();
       const numeric = ["count", "messages", "megabytes", "used", "days", "captureDays", "kept", "apps", "notificationApps", "notificationKeywords", "servers", "programs", "remote", "ask", "free", "version", "date", "setting"];
-      expect(holes(texts.en), key).toEqual(holes(texts.ko));
-      expect(holes(texts.en), key).toEqual(holes(texts.ja));
+      for (const locale of LANGUAGES) expect(holes(privacySummaryText(key as PrivacyTextKey, locale)), `${key} ${locale}`).toEqual(holes(texts.en));
       for (const name of holes(texts.en)) expect(numeric, `${key} {${name}}`).toContain(name);
     }
     const summary = buildPrivacySummary(input());
@@ -54,6 +54,8 @@ describe("privacy at a glance", () => {
         expect(line, `${item.id} ${locale}`).not.toMatch(/\{\w+\}/);
       }
     }
+    // A sentence that a language does not have yet is in English, and none has one that is not in the list.
+    for (const texts of Object.values(MORE_SUMMARY_TEXTS)) expect(Object.keys(texts).filter((key) => !Object.hasOwn(PRIVACY_SUMMARY_TEXTS, key))).toEqual([]);
     expect(privacySummarySetting({ setting: "privacy.sentRetentionDays" }, "ko")).toBe("(설정: privacy.sentRetentionDays)");
   });
 
@@ -131,7 +133,7 @@ describe("privacy at a glance", () => {
       s.privacy.sentRetentionDays = 30;
     });
     const byId = keyed(buildPrivacySummary(input({ settings })));
-    const line = (id: string, locale: "en" | "ko" | "ja" = "en") => privacySummaryLine(byId[id]!, locale);
+    const line = (id: string, locale: PrivacyLocale = "en") => privacySummaryLine(byId[id]!, locale);
     expect(line("kept.captures")).toContain("Nightly Memory Maintenance job when it runs and succeeds");
     expect(line("kept.captures")).toContain("the scheduler and that job must be on");
     expect(line("kept.captures")).toContain("or when you remove them yourself in Settings");

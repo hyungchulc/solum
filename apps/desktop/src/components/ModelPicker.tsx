@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Bootstrap, Effort } from '../api'
 import { useI18n } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
-import { EFFORT_NAMES, effortsFor, MODE_NAMES } from '../modelChoice'
+import { EFFORT_NAMES, effortsFor, MODE_NAMES, modelName, pickable } from '../modelChoice'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import { errorMessage } from './ui'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer, type LearnChoice } from './LearnConsent'
@@ -10,7 +10,7 @@ import { LearnConsentDialog, needsLearnConsent, type LearnAnswer, type LearnChoi
 /** With the one thing that has to be known before anything is sent to it. */
 export const modelLabel=(id:string,models:Bootstrap['models'],t:ReturnType<typeof useI18n>['t'])=>{
   const model=models.find(m=>m.id===id)
-  return (isChoosing(id)?t(MODE_NAMES[id]):model?.name??id)+(model?.learns?' · '+t('May learn from what you send'):'')
+  return (isChoosing(id)?t(MODE_NAMES[id]):modelName(models,id,t))+(model?.learns?' · '+t('May learn from what you send'):'')
 }
 
 /** Empty follows the default of the workspace, which solumd reads when it gets the request. */
@@ -45,7 +45,7 @@ export function ModelPicker({models,every=models,label,picked,defaultModel,disab
     <select className="field model-picker" aria-label={label} value={picked} disabled={disabled} onChange={e=>choose(e.target.value)}>
       <option value="" disabled={unavailableDefault}>{t('Workspace default: {model}',{model:modelLabel(defaultModel,every,t)})}{unavailableDefault?' · '+t('Unavailable'):''}</option>
       {picked&&!models.some(m=>m.id===picked)&&<option value={picked}>{picked+' · '+t('Unavailable')}</option>}
-      {models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{name(m.id)}{m.available?'':' · '+t('Unavailable')}</option>)}
+      {pickable(models).map(m=><option value={m.id} key={m.id} disabled={!m.available}>{name(m.id)}{m.available?'':' · '+t('Unavailable')}</option>)}
     </select>
     {asking&&<LearnConsentDialog model={asking} error={problem||undefined} onChoose={how=>void answer(how)}/>}
   </>
