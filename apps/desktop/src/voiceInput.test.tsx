@@ -216,6 +216,15 @@ it('drops what was said when incognito begins, and speaks into the incognito cha
   expect([field().value, daemon.save.mock.calls.length, chat.mock.calls.length]).toEqual(['only here', 0, 0])
 })
 
+it('puts nothing that was said in one workspace into the message of another', async () => {
+  const page = await home(); await hold(); await say(['for the first', true])
+  act(() => showWorkspace('other')); await pass(0)
+  expect([field().value, microphone.used(), said().includes('Another workspace was opened')]).toEqual(['', false, true])
+  // Also when it only waits for a syllable.
+  act(() => showWorkspace('key')); fireEvent.pointerUp(button()); fireEvent.compositionStart(field()); await hold(); await letGo(['late', true])
+  await page.show(true, { workspaceKey: 'other' }); fireEvent.compositionEnd(field()); await pass(0); expect(field().value).toBe('')
+})
+
 it('listens in the language of voice input, else of the captions, else of the app', async () => {
   for (const [patch, language] of [[{ general: { voiceLanguage: 'ja-JP' }, appearance: { captionSpoken: 'ko-KR' } }, 'ja-JP'], [{ appearance: { captionSpoken: 'ko-KR' } }, 'ko-KR']] as [Patch, string][]) {
     await home(patch); await hold(); expect(newest().lang).toBe(language); await letGo(); cleanup()

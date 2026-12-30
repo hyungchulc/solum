@@ -43,7 +43,7 @@ function SpeakButton(props: Props) {
   const now = useRef(props); now.current = props
   const held = useRef<{ by: 'pointer' | 'key'; at: number }>(undefined), pointed = useRef(false), clicks = useRef(false)
   const composing = useRef(false), touched = useRef(false), caret = useRef<{ value: string; at: number; focus: boolean }>(undefined)
-  const waiting = useRef<{ text: string; released: boolean }>(undefined)
+  const waiting = useRef<{ text: string; released: boolean; workspace: string }>(undefined)
   const on = step !== 'off', listens = step === 'starting' || step === 'listening'
 
   /** Not into a syllable of Korean or Japanese that is only half written, and not while the field cannot be changed. */
@@ -51,6 +51,7 @@ function SpeakButton(props: Props) {
     const words = waiting.current, { draft, setDraft, send, disabled } = now.current, box = field.current
     if (!words || composing.current || disabled) return
     waiting.current = undefined
+    if (words.workspace !== now.current.data.workspaceKey) return
     // One that nobody has been in has its cursor anywhere.
     const { value, caret: at } = insertSpoken(draft, box && touched.current ? box.selectionEnd : draft.length, words.text)
     caret.current = { value, at, focus: pointed.current && words.released }
@@ -113,7 +114,8 @@ function SpeakButton(props: Props) {
     setFailure('')
     // Ends a syllable that is only half written, and the cursor stays.
     if (document.activeElement === field.current) field.current?.blur()
-    void voice.start(data.workspaceKey, spokenLanguage(data.settings, locale), elsewhere, (text, released) => { waiting.current = { text, released }; latest.current() })
+    const workspace = data.workspaceKey
+    void voice.start(workspace, spokenLanguage(data.settings, locale), elsewhere, (text, released) => { waiting.current = { text, released, workspace }; latest.current() })
   }
   /** The first press begins, and the next one ends what a short press has begun. */
   const press = (by?: 'pointer' | 'key') => {

@@ -32,6 +32,8 @@ export interface VoiceState {
   /** The user can allow what the note is about. */
   asks?: boolean
 }
+/** After these, the message field is another one, and what was said was not for that. */
+const ELSEWHERE: readonly (SpeechProblem | undefined)[] = ['Another workspace was opened, so nobody listens any more.', 'Solum went incognito or left it, so nobody listens any more.']
 const OFF: VoiceState = { step: 'off', settled: '', text: '' }
 
 /**
@@ -49,7 +51,7 @@ export function createVoice(hears = voiceSpeech, captions = speech) {
   function settle(mine: Run, problem?: SpeechProblem) {
     if (run !== mine) return
     run = undefined; mine.quiet()
-    const { text } = state,
+    const text = ELSEWHERE.includes(problem) ? '' : state.text,
       // The question for the microphone also takes the user somewhere else.
       ended = mine.why && (mine.heard || mine.why !== 'away') ? ENDED[mine.why] : undefined
     refuse(problem ?? ended ?? (text ? 'The words are in the message.' : mine.heard ? 'Nothing was heard, so nothing was added.' : 'It was let go of before Solum could listen. Wait for “Listening” and then speak.'))
