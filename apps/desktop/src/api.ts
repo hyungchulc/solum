@@ -94,6 +94,8 @@ import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { OnboardingConnections } from '../../../packages/core/src/onboarding/connections'
 import type { AiInstallState } from '../../../packages/core/src/onboarding/install'
+import type { AiAccountsOf, AiOneLogin } from '../../../packages/core/src/models/aiAccounts'
+import type { AccountStatus } from '../../../packages/core/src/models/accountStatus'
 /** What becomes of a recording by itself. `canAsk` is for one that Solum may still transcribe, while nothing else is transcribed. */
 export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; speech:{here:boolean;canAsk:boolean;progress?:{doneMs:number;totalMs:number}} }
 /** The words of each piece of what was said, and how many pieces are missing. Or why there are none. */
@@ -664,10 +666,11 @@ export const api = {
   /** One of the found paths, or null for the first one that is found. */
   chooseProgram: async(command:string,path:string|null) => (await request<{programs:ProgramView[]}>('programs/'+id(command),'PUT',{path},undefined,ASKED)).programs,
   modelKeys: async() => (await request<{keys:ApiKeyInfo[]}>('model-keys')).keys,
-  saveModelKey: async(vendor:ApiVendorId,key:string,agreed:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor),'PUT',{key,agreed},undefined,ASKED)).keys,
-  removeModelKey: async(vendor:ApiVendorId) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor),'DELETE',undefined,undefined,ASKED)).keys,
-  checkModelKey: async(vendor:ApiVendorId) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor)+'/check','POST',{},undefined,ASKED)).keys,
-  chooseKeyModels: async(vendor:ApiVendorId,models:string[]) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor)+'/models','PUT',{models},undefined,ASKED)).keys,
+  addModelKey: async(vendor:ApiVendorId,name:string,key:string,agreed:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys','POST',{vendor,name,key,agreed},undefined,ASKED)).keys,
+  saveModelKey: async(slot:string,key:string,agreed:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(slot),'PUT',{key,agreed},undefined,ASKED)).keys,
+  removeModelKey: async(slot:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(slot),'DELETE',undefined,undefined,ASKED)).keys,
+  checkModelKey: async(slot:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(slot)+'/check','POST',{},undefined,ASKED)).keys,
+  chooseKeyModels: async(slot:string,models:string[]) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(slot)+'/models','PUT',{models},undefined,ASKED)).keys,
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   /** New-model suggestions (#527). The summary is a non-consuming count for a badge: a poll never swallows a notice. */
   modelSuggestionsSummary: (signal?:AbortSignal) => request<ModelSuggestionSummaryAnswer>('models/suggestions/summary','GET',undefined,signal),
@@ -693,6 +696,13 @@ export const api = {
   resumeModelNotices: (provider:string, signal?:AbortSignal) => request<{state:ModelUpdateState}>('models/providers/'+id(provider)+'/mute','DELETE',undefined,signal,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
+  aiAccounts: (signal?:AbortSignal) => request<{programs:AiAccountsOf[];oneLogin:AiOneLogin[]}>('ai-accounts','GET',undefined,signal,ASKED),
+  addAiAccount: (program:string,name:string) => request<{added:string;programs:AiAccountsOf[]}>('ai-accounts','POST',{program,name},undefined,ASKED),
+  renameAiAccount: async (account:string,name:string) => (await request<{programs:AiAccountsOf[]}>('ai-accounts/'+id(account),'PATCH',{name},undefined,ASKED)).programs,
+  chooseAiAccount: async (account:string) => (await request<{programs:AiAccountsOf[]}>('ai-accounts/choice','POST',{account},undefined,ASKED)).programs,
+  aiAccountStatus: async (account:string,signal?:AbortSignal) => (await request<{status:AccountStatus}>('ai-accounts/'+id(account)+'/status','POST',{},signal,ASKED)).status,
+  signInAiAccount: (account:string) => request<{install:AiInstallState}>('ai-accounts/'+id(account)+'/sign-in','POST',{},undefined,ASKED),
+  removeAiAccount: (account:string) => request<{signedOut:boolean;programs:AiAccountsOf[]}>('ai-accounts/'+id(account),'DELETE',undefined,undefined,ASKED),
   installState: (signal?:AbortSignal) => request<{install:AiInstallState|null}>('onboarding/install','GET',undefined,signal,ASKED),
   installAi: (ai:string) => request<{install:AiInstallState}>('onboarding/install','POST',{id:ai},undefined,ASKED),
   /** Opens the maker's page in the browser, through the program itself. */
@@ -750,7 +760,7 @@ export const api = {
   /** The text of a moment of the timeline as a file for the shared draft. With a mark, the text says where it is and the part of the picture comes too. */
   homeMoment: (captureId:string,mark?:Mark) => request<{attachment:AttachmentMeta;picture?:AttachmentMeta}>('home/moment','POST',{id:captureId,...mark},undefined,ASKED),
   cancelHome: (activeId:string) => request<{active?:HomeActive}>('home/cancel','POST',{id:activeId},undefined,ASKED),
-  previewHomeReset: () => request<{token:string;conversations:number;turns:number;queued:number}>('home/reset','POST',{},undefined,ASKED),
+  previewHomeReset: () => request<{token:string;conversations:number;imported:number;turns:number;queued:number;files:number}>('home/reset','POST',{},undefined,ASKED),
   confirmHomeReset: (confirmToken:string) => request<{cleared:boolean;state:HomeConversationState}>('home/reset','POST',{confirmToken},undefined,ASKED),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */

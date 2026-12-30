@@ -35,6 +35,7 @@ All routes below sit behind the same local boundary (`handle()` in `packages/dae
 | Managed launch (`SOLUM_MANAGED_LAUNCH`): per-launch credential (`allowManagedHttp`, `docs/managed-frontend.md`) | 403/401 before routing |
 | Recovery-only mode (database awaits the owner's recovery choice) | 503 for everything except `GET /health`, `GET /api/bootstrap`, `GET /api/backups`, `POST /api/backups/restore`, `DELETE /api/backups/restore/:id`, `POST /api/recovery/continue-empty` |
 | `X-Solum-Workspace` (or `?workspace=` for `<audio>`) present but not the open workspace key | 409 "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it." |
+| A `POST` with neither `Content-Type: application/json`, `X-Solum-Request` nor `X-Solum-Workspace` (a browser sends such a one for another website without asking first) | 415 |
 | Body is not JSON, or not an object | 400 |
 | Unknown path / wrong method | 404 / 405 (`Allow` header) |
 
@@ -143,6 +144,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PUT | `/api/security/exclusions` | — | write | — | — | Replaces the exclusion rules |
 | POST | `/api/security/test-gate` | — | pure | — | — | Tests the execution gate for a request without running it |
 | GET | `/api/usage` | — | read | — | — | Usage and routing history |
+| GET | `/api/ai-accounts` | yes | read | app only | #629 | The added accounts of Claude Code, Codex and Grok by name, which one answers, and the programs that keep one login, with the reason. Starts nothing |
+| POST | `/api/ai-accounts` | yes | write | app only | #629 | Adds one: `program`, `name` |
+| POST | `/api/ai-accounts/choice` | yes | write | app only | #629 | Which `account` answers from the next start on |
+| PATCH | `/api/ai-accounts/:id` | yes | write | app only | #629 | Its name |
+| DELETE | `/api/ai-accounts/:id` | yes | starts | app only | #629 | Has the program sign out, then deletes the folder. 409 while it works |
+| POST | `/api/ai-accounts/:id/status` | yes | starts | app only | #629 | Who is signed in, by the program's own word |
+| POST | `/api/ai-accounts/:id/sign-in` | yes | starts | app only | #629 | The program's own sign-in; its state is `/api/onboarding/install` |
 | POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes); `automatic: true` needs onboarding finished (409) |
 | GET | `/api/onboarding` | — | read | — | #341 | Detects installed CLIs/agents for Setup (no sign-in check) |
 | GET | `/api/onboarding/sign-in` | yes | starts | — | #341 | Asks each installed CLI whether it is signed in (starts programs) |
@@ -255,7 +263,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
 | POST | `/api/home/moment` | yes | write | — | #479 · #520 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer |
 | POST | `/api/home/cancel` | yes | write | — | #385 | Cancels the running Home answer |
-| POST | `/api/home/reset` | yes | write | — | #385 | Resets the Home conversation |
+| POST | `/api/home/reset` | yes | write | — | #385 | Without a token, counts every chat, imported ones and their files; with it, deletes exactly those |
 | POST | `/api/chat` | cond. | write | — | — | Legacy chat endpoint; if the body carries `sessionId` the request needs `X-Solum-Request: 1` (403 otherwise) |
 | POST | `/api/chat/calls/:id` | — | write | — | #385 | Legacy chat: answers a pending tool call (refuses legacy Home owners) |
 | DELETE | `/api/chat/calls/:id` | — | write | — | #385 | Legacy chat: drops a pending tool call |
@@ -287,6 +295,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/local-models/downloads/:id` | yes | write | — | #231 | Forgets a finished download |
 | POST | `/api/local-models/remove` | yes | write | — | #231, **#476** | Deletes an Ollama model after the exact digest/size confirmation; with #476 it refuses (409) while any chat, schedule, Task or download references it, and requires the guard (`deletionAvailable`) |
 | GET | `/api/model-keys` | — | read | no secrets | **#516** | For each model company: whether there is a key, the models that it lists and the chosen ones. Never the key |
+| POST | `/api/model-keys` | yes | write | no secrets | **#629** | `{ vendor, name, key, agreed }`: one more key for a company. In the routes below `:vendor` is then its `slot`, such as `openai-api@1a2b3c4d` |
 | PUT | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | `{ key, agreed }`; keeps the key in `Credentials` (`credentials-models`). `agreed` is the version of the words about the bill. Asks nobody |
 | DELETE | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | Removes the key and stops what runs with it |
 | POST | `/api/model-keys/:vendor/check` | yes | write | no secrets | **#516** | Reads the list of models with the key. No model is asked |
@@ -350,8 +359,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/forest-proposals` | — | read* (sync) | — | **#524** · #564 | Proposal queue, newest first (`status`, `limit` 1–200 default 50, `before` cursor). May UPDATE pending rows to mirror a decision already made in the Memory Forest; waiting rows whose page changed carry `stale: true`. Returns proposal `content` and `path` (the approval screen needs them) |
 | GET | `/api/forest-proposals/summary` | — | read* (sync) | no secrets | **#524** · #566 | Counts for a badge (`pending`, `approved`, `rejected`, `lastDecidedAt`, optional `stale`) — never a path, text or secret |
 | POST | `/api/forest-proposals/prune` | **yes** | write | no secrets | **#524** · #566 | Deletes old decided rows only (`olderThanDays` default 90 clamped 1–36,500, `maxRows` default 10,000 clamped 100–1,000,000); a waiting proposal is never deleted; `delete_record` gate, audited with bounds only |
-| POST | `/api/forest-proposals/:id/approve` | — | write | — | **#524** · #564 | The user's yes: the body carries `reviewedDigest` (SHA-256 hex of the exact reviewed change — `forestProposalReviewDigest`; missing/malformed is 400); the Memory Forest is read at the commit boundary — queued row vs pending adapter proposal mismatch (409 `queue mismatch`), digest mismatch (409 `review mismatch`), stale (409) / already decided (409) / no longer pending (409); claim `pending → approved`, the agent's grant is re-checked as the last authorization boundary (active, `propose`, page in scope → 403, claim put back); the adapter verifies the same digest again inside its commit lock (`MarkdownAdapter.commitWrite(..., review)`) before gate/page write and commits to the Memory Forest (409 + claim put back + no success audit on mismatch); returns `{ proposal, revisionId }`. The `memory_commit_upper` audit entry is written only on success. If the commit fails the claim is put back |
-| POST | `/api/forest-proposals/:id/reject` | — | write | — | **#524** · #564 | The user's no: `pending → rejected` atomically, the Memory Forest forgets the proposal; 404 unknown, 409 already decided |
+| POST | `/api/forest-proposals/:id/approve` | yes | write | — | **#524** · #564 | The user's yes: the body carries `reviewedDigest` (SHA-256 hex of the exact reviewed change — `forestProposalReviewDigest`; missing/malformed is 400); the Memory Forest is read at the commit boundary — queued row vs pending adapter proposal mismatch (409 `queue mismatch`), digest mismatch (409 `review mismatch`), stale (409) / already decided (409) / no longer pending (409); claim `pending → approved`, the agent's grant is re-checked as the last authorization boundary (active, `propose`, page in scope → 403, claim put back); the adapter verifies the same digest again inside its commit lock (`MarkdownAdapter.commitWrite(..., review)`) before gate/page write and commits to the Memory Forest (409 + claim put back + no success audit on mismatch); returns `{ proposal, revisionId }`. The `memory_commit_upper` audit entry is written only on success. If the commit fails the claim is put back |
+| POST | `/api/forest-proposals/:id/reject` | yes | write | — | **#524** · #564 | The user's no: `pending → rejected` atomically, the Memory Forest forgets the proposal; 404 unknown, 409 already decided |
 
 ¹ In the packaged app also the credential of the start and the exact `X-Solum-Workspace` (403 without them, 409 for another
 workspace), checked in `forestGrants.ts`. The notice of an ask and the card in Security use these routes.
@@ -458,11 +467,11 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | PUT | `/api/connectors/google/drive/picker-config` | **yes** | write | no secrets | **#521** · #587 | Saves `{ appId?, apiKey? }` (omitted value keeps what is stored); the API key goes to `Credentials`, never into the answer/audit/settings/DB |
 | DELETE | `/api/connectors/google/drive/picker-config` | **yes** | write | no secrets | **#521** · #587 | Removes the stored app ID and API key; `{ configured: false, appId: null }` |
 | GET | `/api/connection-grants` | — | read* | ⚠ account | **#521** · #544 | Every connection grant in whatever state, newest first; an agent only ever sees a masked account through `connections_list`, the owner list carries `account` |
-| POST | `/api/connection-grants` | — | write | — | **#521** · #544 | The user's explicit yes for one agent on one service: `{ agentId, connectorId, serviceId, capabilities, scopes?, agentName?, expiresAt? \| ttlMs? }` (default 24h, max 7 days); replaces the agent's earlier grant for that service. Returns `{ grant, grants }` |
-| POST | `/api/connection-grants/revoke-all` | — | write | — | **#521** · #544 | Revokes every grant not yet revoked |
-| POST | `/api/connection-grants/:id/disable` | — | write | — | **#521** · #544 | Switches a grant off at once |
-| POST | `/api/connection-grants/:id/enable` | — | write | — | **#521** · #544 | Switches a grant back on; 409 if revoked/expired/other workspace |
-| POST | `/api/connection-grants/:id/revoke` | — | write | — | **#521** · #544 | Revokes a grant for good |
+| POST | `/api/connection-grants` | yes | write | — | **#521** · #544 | The user's explicit yes for one agent on one service: `{ agentId, connectorId, serviceId, capabilities, scopes?, agentName?, expiresAt? \| ttlMs? }` (default 24h, max 7 days); replaces the agent's earlier grant for that service. Returns `{ grant, grants }` |
+| POST | `/api/connection-grants/revoke-all` | yes | write | — | **#521** · #544 | Revokes every grant not yet revoked |
+| POST | `/api/connection-grants/:id/disable` | yes | write | — | **#521** · #544 | Switches a grant off at once |
+| POST | `/api/connection-grants/:id/enable` | yes | write | — | **#521** · #544 | Switches a grant back on; 409 if revoked/expired/other workspace |
+| POST | `/api/connection-grants/:id/revoke` | yes | write | — | **#521** · #544 | Revokes a grant for good |
 
 ### 3.12 CLI permission presets (#525) (9)
 
@@ -680,7 +689,8 @@ Beyond the 72 `startsPrograms` routes (`yes` in the tables), these handlers chec
 `POST /api/layouts/:kind/reset`, `POST /api/layouts/:kind/import`,
 `POST /api/models/suggestions/unignore`, all three `/api/connectors/google/drive/picker-config` non-GET routes,
 `POST /api/connectors/google/drive/picked`, `DELETE /api/connectors/google/drive/picked`,
-`DELETE /api/connectors/google/drive/picked/:fileId`, the seven writes/evaluate/search of `/api/team/*`
+`DELETE /api/connectors/google/drive/picked/:fileId`, what decides about the access of an agent (`decidesAccess`: every
+`POST` of `/api/connection-grants*`, and approve/reject of `/api/forest-proposals/:id`), the seven writes/evaluate/search of `/api/team/*`
 (not `GET /api/team/rbac`). Conditional: `POST /api/chat` with `sessionId`, `POST /api/recording/end` with
 `completed: true`. Managed: the six `/api/task-runs*` routes, `GET /api/desktop/context`,
 `POST /api/records/:id/auto-summary/retry`, `POST /api/speech`, `POST /api/speech/language`. In **recovery-only mode**, every non-GET route still allowed

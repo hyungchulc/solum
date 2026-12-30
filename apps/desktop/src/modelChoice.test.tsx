@@ -43,6 +43,8 @@ beforeEach(() => {
   // The Settings modal now shows the models of Ollama, which asks its own endpoint as soon as it is shown.
   vi.spyOn(api,'localModels').mockResolvedValue({local:{state:'missing',address:'127.0.0.1:11434',elsewhere:false,commandFound:false,version:null,models:[],loadedKnown:false,listedBytes:null,freeBytes:null},downloads:[]})
   vi.spyOn(api,'modelDownloads').mockResolvedValue([])
+  // So do the accounts of the programs, here for somebody who has only one.
+  vi.spyOn(api,'aiAccounts').mockResolvedValue({programs:[],oneLogin:[]})
   vi.spyOn(api,'modelKeys').mockResolvedValue([])
   // It asks each program of this computer for its version when the page of models is open.
   vi.spyOn(api,'programs').mockResolvedValue([])
