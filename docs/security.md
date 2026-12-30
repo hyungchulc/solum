@@ -7,7 +7,7 @@ What Solum protects, how, and what it does not protect against. Checked against 
 | Caller | How Solum knows | What it may do |
 | --- | --- | --- |
 | The user, in the app | REST calls under `/api` | Everything. Deleting, approving memory, and adding or changing a plugin are written to the audit log. |
-| An agent | `/mcp` over HTTP, or the stdio program | Read memory and records, and propose memory. After a yes of the user for exactly that, each time: add a record, run a Solum job now, change appearance. Everything else is denied and written to the audit log. With the strict setting of the execution gate, only reading and proposing memory are left. |
+| An agent | `/mcp` over HTTP, or the stdio program | Read records; and read memory pages, or propose changes to them, only after the user's yes for that agent and within what it covers ([below](#which-agent-may-read-the-memory)). After a yes of the user for exactly that, each time: add a record, run a Solum job now, change appearance. Everything else is denied and written to the audit log. With the strict setting of the execution gate, only reading and proposing memory are left. |
 | An agent in the cloud | The inbox for agents, a port of its own with a token for each agent | Take the tasks that the user left for it, say how it goes and answer; and read Memory Forest pages, or propose a change that waits for the user's approval, only while the user has allowed Memory Forest access for that agent, within the scope it was given (#524). Nothing else of Solum is on that port. See [below](#the-inbox-for-agents-in-the-cloud). |
 | A paired device of the user | A port of its own, off by default, with a token for each device after a yes on this computer | Write a quick note and see what is due today, whichever of the two the user allowed. Nothing else is on that port. See [below](#the-users-own-devices). |
 | A website | The browser sends its `Origin`, or `Sec-Fetch-Site` where it knows it | Nothing, with the limit for old browsers below. |
@@ -36,6 +36,14 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 - Requests that start programs, such as asking a command-line tool whether it is signed in, or a connected Agent Memory Forest for its pages, therefore need the header `X-Solum-Request: 1`. A browser asks solumd before it sends such a header for another website, and is refused. A script of the user can send it. The header is no password: programs on this computer are trusted, see below.
 - The app sends `X-Solum-Workspace` with every request: which workspace it shows, from `workspaceKey` of `GET /api/bootstrap`. When solumd has another one open by now, or a backup was restored in this one, it answers 409 and does nothing. So a form that was open meanwhile never changes the wrong workspace. A restart alone keeps the key. A script can leave the header out, and then means whatever is open.
 - The development server passes requests on with their `Host` unchanged (`changeOrigin: false`), so its own page counts as the same address.
+
+## Which agent may read the memory
+
+No agent reads a memory page before the user has said yes to it under **Memory Forest access** in Security. The first read of an agent is refused and becomes a notice, once. The yes covers the folders, the tags or all pages that the user chose, and is looked at again for each request ([permissions](permissions.md#per-agent-memory-forest-read-permission-524)).
+
+- **Who can say yes.** Only the app, with a request under `/api/forest-grants`. Each change needs the header `X-Solum-Request: 1`, so a page of another website cannot make one. There is no tool for it over MCP or in the inbox. In the packaged app a request also needs the credential of this start and the exact `X-Solum-Workspace`, so another program cannot send it over HTTP.
+- **What Solum knows about the agent.** One of the inbox is known by its token. One over MCP only gives a name, and the app says so: every program that gives the same name gets what the user allowed for it. What was allowed to an agent of the inbox opens nothing over MCP. A name that looks like a key or a folder of the user is not asked about, and no more than 20 agents wait for an answer at once.
+- **What a program on this computer can still do.** The permission holds back agents that keep to MCP or the inbox. It is no wall around the files. A program that runs with the user's rights can read the pages in the memory folder without Solum, and can change the database in the workspace, and with it these permissions. When `solumd` was started by hand instead of by the packaged app, it can also send the header and say yes for the user.
 
 ## The inbox for agents in the cloud
 
