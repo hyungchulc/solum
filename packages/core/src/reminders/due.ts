@@ -99,6 +99,8 @@ const OPEN = "status NOT IN ('done', 'archived')";
 export class DueReminders {
   constructor(private readonly db: OneDb, private readonly zone: () => string = localZone) {
     db.sqlite.exec(DUE_TABLES);
+    // solumd makes one of these when it starts, so this is there before a session of incognito, which leaves no trace of a first look.
+    if (!isIncognito(db) && getSettings(db).general.dueReminders && !this.tells(OWN)) this.setTells(OWN, true);
   }
 
   /** Whether Solum tells what comes from this calendar or list. It is off until the user says so, because most of them ring by themselves. */
@@ -153,7 +155,7 @@ export class DueReminders {
   private told(now: Date): DueNotice[] {
     const quiet = isIncognito(this.db), notices = new Map<string, DueNotice>();
     const rows = this.db.sqlite.prepare(`SELECT t.batch, t.told_at, t.kind, r.id, r.type, r.title, t.due, r.end_at FROM due_told t JOIN records r ON r.id = t.record_id AND ${FIRST} = t.due AND r.type IN ('task', 'event')
-      WHERE t.told_at >= ? AND ${OPEN} ORDER BY ${FIRST}, r.created_at, r.id`).all(new Date(now.getTime() - LISTED).toISOString()) as Row[];
+      WHERE t.told_at >= ? AND ${OPEN} ORDER BY ${FIRST}, r.rowid`).all(new Date(now.getTime() - LISTED).toISOString()) as Row[];
     for (const { batch, told_at: at, kind, id, type, title, due, end_at: ends } of rows) {
       const item = { id: id as string, type: type as DueCandidate["type"], due: due as string };
       if (isOver({ ...item, ...(ends && { ends: ends as string }), changedAt: 0, since: 0 }, now.getTime(), this.zone())) continue;

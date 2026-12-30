@@ -48,6 +48,7 @@ Besides that, in a session:
 
 - the row of the session itself, until you leave it,
 - in the log of permissions and in the security audit, that an agent has read something through MCP: the time, the way in, the agent's own name, the name of the tool and the scope of its grant, never what it asked or got. Without it, an agent could read unseen just then. Changes that you make to what is allowed are there too,
+- when Solum tells that a task is due or an event begins: the id of the record, its date and the moment. The message itself has no title then. Without it, it would come again,
 - a counter that makes permissions for a capture from before invalid (`native_capture_policy`),
 - a message that was on its way for a connection when the session began is marked as held, or as waiting again,
 - the word index of records catches up when the session begins, with what was saved before,

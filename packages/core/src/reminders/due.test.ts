@@ -16,11 +16,10 @@ const go = (time: string) => vi.setSystemTime(at(time));
 beforeEach(() => {
   zone = "Europe/Berlin";
   vi.useFakeTimers({ toFake: ["Date"] });
+  go("2026-03-02T08:00");
   dir = mkdtempSync(join(tmpdir(), "solum-due-"));
   db = new OneDb({ workspaceDir: dir });
   due = new DueReminders(db, () => zone);
-  go("2026-03-02T08:00");
-  look();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -110,6 +109,18 @@ it("begins to tell when it is switched on, and never makes up for before", () =>
   go("2026-03-03T08:00");
   updateSettings(db, { general: { dueReminders: true } });
   expect([shown(), passes("2026-03-03T15:00")]).toEqual([[], [["now", "Later"]]]);
+});
+
+it("begins when Solum starts, and not while Solum is incognito", () => {
+  const rows = () => ["due_sources", "due_told"].map((table) => db.sqlite.prepare(`SELECT * FROM ${table}`).all().length);
+  expect(rows()).toEqual([1, 0]);
+  db.sqlite.exec("DELETE FROM due_sources");
+  beginIncognito(db, false);
+  due = new DueReminders(db, () => zone);
+  expect(rows()).toEqual([0, 0]);
+  endIncognito(db);
+  due = new DueReminders(db, () => zone);
+  expect([look(), rows()]).toEqual([[], [1, 0]]);
 });
 
 it("names nothing while Solum is incognito, and tells all the same", () => {
