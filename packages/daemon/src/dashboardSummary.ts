@@ -7,6 +7,7 @@ import { cliPermissionStatus } from "./cliPermissions.js";
 import { connectionBrokerOf } from "./connectionGrants.js";
 import { connectorsStatus } from "./connectors.js";
 import { summaryForestProposals } from "./forestProposals.js";
+import { googleStatus } from "./googleStatus.js";
 import { layoutStoreOf } from "./layoutRoutes.js";
 import { modelSuggestionSummary } from "./modelUpdateRoutes.js";
 import { taskRoutingOf } from "./taskRouting.js";
@@ -23,7 +24,8 @@ import { taskRoutingOf } from "./taskRouting.js";
  * `{ available: false }` and every field it does answer is what the store itself says.
  *
  * What the answer never carries, for any section: no page path, page text, proposal text, task title or body, model
- * prompt, token, secret or account name (not even the Google account address), and no record or agent name. Only
+ * prompt, token, secret or account name (not even the Google account address, its masked label, the Drive Picker API
+ * key or a picked file's name or id), and no record or agent name. Only
  * counts, booleans, provider ids, a preset word and UTC timestamps go out. The answer is built section by section: a
  * store that throws (a missing table, a corrupt row) takes only its own section down to `{ available: false }` — the other
  * sections and the 200 still stand, and the error itself (message, SQL, path) never reaches the answer.
@@ -71,6 +73,26 @@ export interface DashboardModelSuggestions {
   mutedProviders: number;
 }
 
+/**
+ * Google Workspace status counts (#521, the same read as `GET /api/connectors/google/status`, #600): counts and
+ * booleans only — never the account address or its masked label, a token, the Picker API key, or a picked file's
+ * name, id or body.
+ */
+export interface DashboardGoogleConnections {
+  /** The Google account holds a sign-in Google accepted (`authenticated` or `connected`). */
+  connected: boolean;
+  /** Built Google services whose read scope is granted and usable now. */
+  readGrantedCount: number;
+  /** Google services this build can read (the ten built services of the catalog; Chat is listed but not built). */
+  totalBuiltServices: number;
+  /** Services that need the user again: `needs_reauth` or `error`. */
+  attentionCount: number;
+  /** Both the Drive Picker app ID and its API key are stored (the key itself is never in this answer). */
+  pickerConfigured: boolean;
+  /** How many files were picked in the Drive Picker — the count only. */
+  pickedCount: number;
+}
+
 /** Connected services and active connection grants (#521). Counts only: no account name, address or token. */
 export interface DashboardConnections {
   available: true;
@@ -78,6 +100,8 @@ export interface DashboardConnections {
   connectedServices: number;
   /** Connection grants an agent may use right now (enabled, not expired, not revoked, same workspace). */
   activeGrants: number;
+  /** The Google Workspace counts, isolated on their own: `{ available: false }` when Google status cannot be read now. */
+  google: ({ available: true } & DashboardGoogleConnections) | DashboardSectionUnavailable;
 }
 
 /** CLI permission presets (#525) in one line: how many CLIs of `CLI_PERMISSION_CLIS` are on each preset. */
@@ -137,14 +161,30 @@ async function modelSuggestionSection(ctx: SolumContext, signal: AbortSignal): P
   };
 }
 
-function connectionSection(ctx: SolumContext): Omit<DashboardConnections, "available"> {
+function googleConnectionSection(ctx: SolumContext): DashboardGoogleConnections {
+  const status = googleStatus({ ctx });
+  const built = status.services.filter((service) => service.available.length > 0);
+  return {
+    connected: status.connected,
+    readGrantedCount: built.filter((service) => service.grantedRead).length,
+    totalBuiltServices: built.length,
+    attentionCount: status.services.filter((service) => service.state === "needs_reauth" || service.state === "error").length,
+    pickerConfigured: status.picker.configured,
+    pickedCount: status.picker.pickedCount,
+  };
+}
+
+async function connectionSection(ctx: SolumContext): Promise<Omit<DashboardConnections, "available">> {
   const { connectors } = connectorsStatus({ ctx });
   const connectedServices = connectors.flatMap((connector) => connector.services)
     .filter((service) => service.state === "connected" || service.state === "authenticated").length;
   const now = new Date(), workspace = workspaceKey(ctx.db);
   const activeGrants = connectionBrokerOf(ctx.db).grants.list()
     .filter((grant) => connectionGrantStatus(grant, now, workspace) === "active").length;
-  return { connectedServices, activeGrants };
+  // Google status has its own stores (connector account, Picker config, picked files): its failure leaves the
+  // connection counts above standing and takes only the Google counts to { available: false }.
+  const google = await isolated(() => googleConnectionSection(ctx));
+  return { connectedServices, activeGrants, google };
 }
 
 function cliPermissionSection(ctx: SolumContext): Omit<DashboardCliPermissions, "available"> {

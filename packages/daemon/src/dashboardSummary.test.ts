@@ -25,6 +25,13 @@ const TASK_BODY_SECRET = "token=ghp_BODY_SECRET_91 and private notes";
 const ACCOUNT_SECRET = "owner-secret-7731@example.com";
 const AGENT_NAME_SECRET = "Pickle Secret Agent 5512";
 const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+const DOCS_READ_SCOPE = "https://www.googleapis.com/auth/documents.readonly";
+const SHEETS_READ_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
+const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const PICKER_APP_ID = "123456789012";
+const PICKER_API_KEY = "AIzaSyFake-Picker-Key_1234567890-abcde";
+const PICKED_FILE_SECRET_ID = "file-SECRET-id-519";
+const PICKED_FILE_SECRET_NAME = "Salary-2026-secret.pdf";
 const DAY_MS = 86_400_000;
 
 interface Tag { name: string; digest: string; context: number }
@@ -109,6 +116,7 @@ async function ok(method: string, route: string, body?: unknown, headers: Record
 }
 
 const workspace = () => ({ "X-Solum-Workspace": ctx.workspaceKey });
+const asked = () => ({ ...workspace(), "X-Solum-Request": "1" });
 const storeFile = () => path.join(workspaceDir, MODEL_UPDATES_FILE);
 const summary = async (): Promise<DashboardSummary> => await ok("GET", "/api/dashboard/summary");
 
@@ -148,6 +156,28 @@ function seedConnections() {
   });
 }
 
+/**
+ * Google in mixed states: Gmail connected, Drive signed in and Sheets errored (all read-granted), Docs needs reauth,
+ * Calendar signed in without its second read scope. The account address seeded on Gmail must never reach the answer.
+ */
+function seedGoogleMixedStates() {
+  const store = new ConnectorStore(ctx.db);
+  store.markConfigured("google");
+  store.markServiceRequested("google", "gmail");
+  store.markAuthenticated("google", { serviceId: "gmail", scopes: [GMAIL_READ_SCOPE], capabilities: ["read"], account: ACCOUNT_SECRET });
+  store.markConnected("google", "gmail");
+  store.markServiceRequested("google", "drive");
+  store.markAuthenticated("google", { serviceId: "drive", scopes: [DRIVE_FILE_SCOPE], capabilities: ["read"] });
+  store.markServiceRequested("google", "docs");
+  store.markAuthenticated("google", { serviceId: "docs", scopes: [DOCS_READ_SCOPE], capabilities: ["read"] });
+  store.markNeedsReauth("google", "Docs reading was revoked at Google.", "docs");
+  store.markServiceRequested("google", "sheets");
+  store.markAuthenticated("google", { serviceId: "sheets", scopes: [SHEETS_READ_SCOPE], capabilities: ["read"] });
+  store.markError("google", "Google did not answer for Sheets.", "sheets");
+  store.markServiceRequested("google", "calendar");
+  store.markAuthenticated("google", { serviceId: "calendar", scopes: ["https://www.googleapis.com/auth/calendar.events.readonly"], capabilities: ["read"] });
+}
+
 function bypassArgsOf(cli: "claude" | "codex"): readonly string[] {
   const mapping = CLI_PERMISSION_MAP[cli].bypass;
   if (!mapping.supported) throw new Error(`${cli} has no Bypass mapping`);
@@ -172,7 +202,10 @@ function expectOnlyKnownKeys(value: DashboardSummary) {
   expect(Object.keys(value.modelSuggestions).sort()).toEqual([
     "available", "baseline", "byProvider", "checkedAt", "enabled", "mutedProviders", "pending", "requiresConsent",
   ]);
-  expect(Object.keys(value.connections).sort()).toEqual(["activeGrants", "available", "connectedServices"]);
+  expect(Object.keys(value.connections).sort()).toEqual(["activeGrants", "available", "connectedServices", "google"]);
+  expect(Object.keys((value.connections as { google: object }).google).sort()).toEqual([
+    "attentionCount", "available", "connected", "pickedCount", "pickerConfigured", "readGrantedCount", "totalBuiltServices",
+  ]);
   expect(Object.keys(value.cliPermissions).sort()).toEqual(["auto", "available", "bypass", "manual"]);
   expect(Object.keys(value.layouts).sort()).toEqual(["available", "dashboard", "sidebar"]);
   expect(Object.keys(value.taskRouting).sort()).toEqual(["audit", "available"]);
@@ -192,7 +225,10 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect(Number.isNaN(Date.parse((answer.modelSuggestions as { checkedAt: string }).checkedAt))).toBe(false);
     // The dashboard's check records nothing: the model store is not even created by it.
     expect(existsSync(storeFile())).toBe(false);
-    expect(answer.connections).toEqual({ available: true, connectedServices: 0, activeGrants: 0 });
+    expect(answer.connections).toEqual({
+      available: true, connectedServices: 0, activeGrants: 0,
+      google: { available: true, connected: false, readGrantedCount: 0, totalBuiltServices: 10, attentionCount: 0, pickerConfigured: false, pickedCount: 0 },
+    });
     expect(answer.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0 });
     expect(answer.layouts).toEqual({
       available: true,
@@ -241,7 +277,10 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect(answer.modelSuggestions).toMatchObject({
       available: true, enabled: true, pending: 2, byProvider: { ollama: 2 }, requiresConsent: 0, baseline: false, mutedProviders: 1,
     });
-    expect(answer.connections).toEqual({ available: true, connectedServices: 2, activeGrants: 1 });
+    expect(answer.connections).toEqual({
+      available: true, connectedServices: 2, activeGrants: 1,
+      google: { available: true, connected: true, readGrantedCount: 2, totalBuiltServices: 10, attentionCount: 0, pickerConfigured: false, pickedCount: 0 },
+    });
     expect(answer.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length - 2, auto: 1, bypass: 1 });
     expect(answer.layouts).toEqual({
       available: true,
@@ -316,7 +355,10 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect(data.layouts).toEqual({ available: false });
     // The sections that do not depend on those stores are untouched.
     expect(data.modelSuggestions).toMatchObject({ available: true, enabled: true, pending: 0, baseline: true });
-    expect(data.connections).toEqual({ available: true, connectedServices: 2, activeGrants: 1 });
+    expect(data.connections).toEqual({
+      available: true, connectedServices: 2, activeGrants: 1,
+      google: { available: true, connected: true, readGrantedCount: 2, totalBuiltServices: 10, attentionCount: 0, pickerConfigured: false, pickedCount: 0 },
+    });
     expect(data.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0 });
     expect(data.taskRouting).toMatchObject({ available: true, audit: { total: 1, last24h: 1 } });
     // Nothing of the failure (its message, the SQL or a path) is in the answer.
@@ -341,6 +383,53 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect(data.forestProposals).toMatchObject({ available: true, pending: 0 });
     expect(data.modelSuggestions).toMatchObject({ available: true, enabled: true, pending: 0 });
     expect(data.layouts).toEqual({ available: true, sidebar: { usedDefault: true, updatedAt: null }, dashboard: { usedDefault: true, updatedAt: null } });
+  });
+
+  it("summarizes Google connections as counts only — mixed service states, Picker setup and picked count — and keeps a Google status failure inside connections.google", async () => {
+    seedGoogleMixedStates();
+    // Picker configured with the Cloud project number and API key; the answer never carries the key.
+    expect(await ok("PUT", "/api/connectors/google/drive/picker-config", { appId: PICKER_APP_ID, apiKey: PICKER_API_KEY }, asked()))
+      .toEqual({ configured: true, appId: PICKER_APP_ID });
+    // Two files picked: only their count goes out — never an id, a name or a MIME type.
+    await ok("POST", "/api/connectors/google/drive/picked", { fileId: PICKED_FILE_SECRET_ID, name: PICKED_FILE_SECRET_NAME, mimeType: "application/pdf" }, asked());
+    await ok("POST", "/api/connectors/google/drive/picked", { fileId: "file-SECRET-id-519b", name: "Medical-Records.txt", mimeType: "text/plain" }, asked());
+
+    const answer = await summary();
+    expect(answer.connections).toEqual({
+      available: true,
+      // Gmail (connected), Drive and Calendar (authenticated).
+      connectedServices: 3,
+      activeGrants: 0,
+      google: {
+        available: true,
+        connected: true,
+        // Gmail, Drive and Sheets (an error keeps the grant and the read usable); Calendar misses one read scope, Docs needs reauth.
+        readGrantedCount: 3,
+        totalBuiltServices: 10,
+        // Docs (needs_reauth) and Sheets (error).
+        attentionCount: 2,
+        pickerConfigured: true,
+        pickedCount: 2,
+      },
+    });
+    expectOnlyKnownKeys(answer);
+
+    // No account address (or masked label), token, API key or picked file id/name/MIME anywhere in the answer.
+    const text = JSON.stringify(answer);
+    for (const secret of [ACCOUNT_SECRET, "owner-secret", "o***@example.com", PICKER_APP_ID, PICKER_API_KEY, PICKED_FILE_SECRET_ID, PICKED_FILE_SECRET_NAME, "Medical-Records.txt", "application/pdf"]) {
+      expect(text, secret).not.toContain(secret);
+    }
+
+    // The picked-file store disappears after the first read (its lazy table is dropped while the store is kept):
+    // only the Google counts fall to { available: false }; the connection counts and the other sections still answer.
+    ctx.db.sqlite.exec("DROP TABLE drive_picked_files");
+    const { status, data } = await call("GET", "/api/dashboard/summary");
+    expect(status).toBe(200);
+    expect(data.connections).toEqual({ available: true, connectedServices: 3, activeGrants: 0, google: { available: false } });
+    expect(data.forestProposals).toMatchObject({ available: true, pending: 0 });
+    expect(data.layouts).toMatchObject({ available: true });
+    expect(JSON.stringify(data)).not.toMatch(/no such table|sqlite|SELECT|DROP/i);
+    expect(JSON.stringify(data)).not.toContain(PICKER_API_KEY);
   });
 
   it("sits behind the same GET boundary as every other read route: own origin, this workspace, not while recovering, GET only", async () => {

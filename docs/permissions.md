@@ -371,7 +371,11 @@ booleans, provider ids, a preset word and UTC times — `generatedAt`; `forestPr
 (the same non-recording count as `/api/models/suggestions/summary`: `enabled`, `pending`, `byProvider`,
 `requiresConsent`, `baseline`, `checkedAt`, `mutedProviders` as a count — the check reads free provider metadata only
 and records nothing, so a dashboard that keeps asking cannot swallow a notice); `connections` (`connectedServices`,
-`activeGrants`); `cliPermissions` (`manual`, `auto`, `bypass` counts); `layouts` (`sidebar` and `dashboard`:
+`activeGrants`, and `google` — the `googleStatus` read of #600 as counts only: `connected`, `readGrantedCount` (of the
+`totalBuiltServices` built Google services), `attentionCount` (`needs_reauth` or `error`), `pickerConfigured` and
+`pickedCount`; never the account label or address, a token, the Picker API key or a picked file's name or id, and a
+failure of that read takes only `google` to `{ available: false }`); `cliPermissions` (`manual`, `auto`, `bypass`
+counts); `layouts` (`sidebar` and `dashboard`:
 `usedDefault`, `updatedAt`); and `taskRouting` (the routing audit log as `total`, `last24h`, `last7d` and
 `lastDecidedAt`). It never returns a page path, a page or proposal text, a task title or body, a record id, a token,
 a secret, an account address or an agent name. Each section is isolated: a store that cannot be read takes only its
