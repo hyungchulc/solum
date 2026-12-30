@@ -24,6 +24,7 @@ import { ENCRYPTION_KEY, isKey } from "./encryption.js";
 import { narrower } from "./restoredSettings.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { SEARCH_INDEX_SQL } from "../db/searchIndex.js";
 import { exactRecoveryJournal, recoveryJournalFingerprint } from "../db/recoveryJournal.js";
 import { pinnedWorkspaceId } from "../db/workspaceIdentity.js";
 import { switchOffRestoredPlugins } from "../appPlugins/note.js";
@@ -474,6 +475,17 @@ function readable(sqlite: DatabaseSync, before: string): string {
 }
 
 /**
+ * A trigger is a statement in the database that runs by itself, so one that somebody else has put into a backup could switch on again
+ * what is switched off below. Those that the workspace of before has too, word for word, stay, and so do those of the search index,
+ * without which all of it is built again. Every other one of Solum is made anew by the part of Solum that needs it.
+ */
+function dropOtherTriggers(sqlite: DatabaseSync, old: string): void {
+  const triggers = (from: DatabaseSync) => from.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'").all() as { name: string; sql: string }[];
+  const here = new Set(old ? withDatabase(old, triggers).map(({ sql }) => sql) : []);
+  for (const { name, sql } of triggers(sqlite)) if (!here.has(sql) && !SEARCH_INDEX_SQL.includes(`${sql};`)) sqlite.exec(`DROP TRIGGER "${name.replaceAll('"', '""')}"`);
+}
+
+/**
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
  * are off until the user turns them on, which starts at the newest message. The inbox for agents is closed, and no token is good.
  * No change of an agent waits any more.
@@ -485,6 +497,7 @@ function readable(sqlite: DatabaseSync, before: string): string {
  * it and their encryption. Only a workspace that never had an answer to that last one takes that of an encrypted backup, if it is
  * locked with the very key that the user has just opened. Otherwise it would go on without encryption, and nobody would have said so.
  * What the user has switched off or refused here themselves stays like that, and no tool goes on without a question.
+ * No statement that somebody else has put into the database runs.
  * Of a team, nobody can read more than both the backup and the workspace of before let them.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
@@ -496,6 +509,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     // sees the settings as they will be, and the same again after a stop changes nothing. A database of before that is damaged or absent
     // counts as one where nobody has chosen; what it could not say is taken out below, as `UNKNOWN_CONSENT`.
     const old = readable(sqlite, before);
+    dropOtherTriggers(sqlite, old);
     const now = old ? withDatabase(old, reaches) : {
       plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES,
       backups: [] as (string | undefined)[], encryption: undefined as unknown, off: UNKNOWN_CONSENT, names: [] as string[],
