@@ -194,7 +194,7 @@ it("leaves links alone, and takes two linked folders for one", async () => {
   expect(preview.changes[0]).toMatchObject({ change: "none", problem: { text: { key: "{file} is a link to {target}. Solum leaves it alone." } } }); expect(preview.changes[0]!.canAllow).toBeUndefined();
   await expect(skills.apply({ action: "install", skill: await look(), folders: ["claude"], over: ["claude"] }, preview.digest)).rejects.toThrow("Choose at least one folder");
   // As others link the shared one for Claude Code.
-  rmSync(at("claude", "notes")); mkdirSync(at("agents"), { recursive: true }); symlinkSync(at("agents", "notes"), at("claude", "notes"));
+  rmSync(at("claude", "notes")); mkdirSync(at("agents"), { recursive: true }); symlinkSync(at("agents", "notes"), at("claude", "notes"), "dir");
   await addTo(["agents"]);
   expect(states(await skills.state())).toEqual({ agents: "ok", claude: "theirs" });
   rmSync(at("claude"), { recursive: true }); symlinkSync(at("agents"), at("claude"));

@@ -166,6 +166,7 @@ describe("Markdown folder memory plugin example (#71)", () => {
     expect((await readdir(notes)).sort()).toEqual(["big.md", "folder.md"]);
   });
 
+  // Windows has no file modes. Who may read a file there is #239.
   it.skipIf(process.platform === "win32")("keeps the permissions of a note, and makes new ones private", async () => {
     const notes = join(dir, "notes");
     await mkdir(notes);
@@ -221,6 +222,7 @@ describe("Markdown folder memory plugin example (#71)", () => {
     expect(await opened.read("a.md")).toBe("new");
   });
 
+  // Windows has no such names.
   it.skipIf(process.platform === "win32")("lists only names that the other calls take", async () => {
     const notes = join(dir, "notes");
     await mkdir(join(notes, "back\\slash"), { recursive: true });
@@ -248,6 +250,7 @@ describe("Markdown folder memory plugin example (#71)", () => {
     }
   };
 
+  // These are the access rules of a Mac.
   it.skipIf(process.platform === "win32")("does not change a note whose access rules would be lost", async (context) => {
     const notes = join(dir, "notes");
     await mkdir(notes);

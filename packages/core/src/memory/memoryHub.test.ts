@@ -422,8 +422,9 @@ describe("MemoryForestAdapter", () => {
   });
 
   it("saves a page under every name that the disk takes, and says so when a name is too long", async () => {
-    const most = "가".repeat(84), path = `04-stm/${most}.md`;
-    expect(Buffer.byteLength(`${most}.md`)).toBe(255);
+    // Windows counts letters, and the other systems count bytes.
+    const windows = process.platform === "win32", most = "가".repeat(windows ? 252 : 84), path = `04-stm/${most}.md`;
+    expect(windows ? `${most}.md`.length : Buffer.byteLength(`${most}.md`)).toBe(255);
     await propose(forest, path, "stm", "# 긴 이름\n");
     await propose(forest, path, "stm", "- added\n");
     expect(readFileSync(file(path), "utf8")).toBe("# 긴 이름\n- added\n");
@@ -436,6 +437,7 @@ describe("MemoryForestAdapter", () => {
     expect(readdirSync(file("04-stm"))).toEqual([`${most}.md`]);
   });
 
+  // Windows has no file modes, and an administrator reads everything there.
   it.skipIf(process.platform === "win32")("leaves a page that is read-only on the disk as it is, and the rights of every other page", async () => {
     const path = "04-stm/locked.md";
     const { revisionId } = await propose(forest, path, "stm", "mine\n");

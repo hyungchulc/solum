@@ -155,7 +155,8 @@ function isPipe(fd: number): boolean {
     const stat = fstatSync(fd);
     // Node child_process pipes can be Unix sockets, whereas a native
     // launcher may use OS pipes. Never read from a terminal or file.
-    return stat.isFIFO() || stat.isSocket();
+    // On Windows isFIFO() always says no, and only the mode itself is right.
+    return (stat.mode & 0o170000) === 0o010000 || stat.isSocket();
   } catch {
     return false;
   }

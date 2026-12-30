@@ -140,6 +140,7 @@ describe.skipIf(process.platform === "win32")("with nvm", () => {
   });
 });
 
+// These are folders of macOS and Linux.
 it.skipIf(process.platform === "win32")("skips outside-home install links and canonical duplicates but keeps trusted PATH order", () => {
   const outside = realpathSync(mkdtempSync(join(tmpdir(), "solum-install-outside-")));
   try {

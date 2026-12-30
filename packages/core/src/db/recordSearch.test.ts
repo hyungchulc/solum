@@ -87,7 +87,8 @@ describe("RecordSearch", () => {
     }
   });
 
-  it("takes a time without a zone as local, like everything else in the app", async () => {
+  // The zone is set for this one test. On Windows SQLite asks the system's own C library, which does not know such a name.
+  it.skipIf(process.platform === "win32")("takes a time without a zone as local, like everything else in the app", async () => {
     vi.stubEnv("TZ", "Asia/Seoul");
     try {
       add("local", "Heron", { type: "task", dueAt: "2026-12-30T20:00:00" });

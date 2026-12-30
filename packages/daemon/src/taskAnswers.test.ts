@@ -229,7 +229,7 @@ it("writes and sends nothing while Solum is incognito, and says what came of it 
   expect(asked("answer")).toEqual([]);
 }, 60_000);
 
-it.skipIf(process.platform === "win32")("never asks twice when solumd dies during that request, and tells it once after the restart", async () => {
+it("never asks twice when solumd dies during that request, and tells it once after the restart", async () => {
   set({ a: { says: "Result A" }, b: { says: "Result B" }, answer: { says: "Too late", after: "never" } });
   const { runId, approve } = await propose();
   await approve();
@@ -245,7 +245,7 @@ it.skipIf(process.platform === "win32")("never asks twice when solumd dies durin
   expect(asked("answer")).toHaveLength(1);
 }, 60_000);
 
-it.skipIf(process.platform === "win32")("tells after a restart what was known when solumd died while the workers ran", async () => {
+it("tells after a restart what was known when solumd died while the workers ran", async () => {
   set({ a: { says: "Result A" }, b: { after: "never" } });
   const { runId, approve } = await propose();
   void approve().catch(() => undefined);

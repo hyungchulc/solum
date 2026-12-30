@@ -515,6 +515,7 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`);
     expect(status).toBe(403);
   });
 
+  // Windows has no file modes. Who may read a file there is #239.
   it.skipIf(process.platform === "win32")("keeps the default workspace from other accounts, and leaves the rights of a chosen folder", async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), "solum-home-"));
     const rights = async (dir: string) => (await stat(dir)).mode & 0o777;

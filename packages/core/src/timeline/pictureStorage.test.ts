@@ -156,7 +156,7 @@ describe("old capture pictures", () => {
     expect(sips[1]!.slice(0, 4)).toEqual(["-z", "40", "50", oldPath]);
     expect(sips[1]![4]).toBe("--out");
     const tempOut = sips[1]![5]!;
-    expect(dirname(tempOut)).toMatch(new RegExp(`^${join(dir, "uploads").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/\\.shrink-[0-9a-f-]{36}$`));
+    expect(dirname(tempOut)).toMatch(new RegExp(`^${join(dir, "uploads").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\\\/]\\.shrink-[0-9a-f-]{36}$`));
     expect(sips[2]).toEqual(["-g", "pixelWidth", "-g", "pixelHeight", tempOut]);
 
     // The next night has nothing left to do, and the picture is not halved again.

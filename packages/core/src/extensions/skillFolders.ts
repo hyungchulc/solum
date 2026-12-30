@@ -124,7 +124,15 @@ export type Standing = { files?: SkillFile[]; digest?: string; problem?: Error }
 export function lookAt(path: string): Standing {
   try {
     const info = lstatSync(path, { throwIfNoEntry: false });
-    if (!info) return undefined;
+    if (!info) {
+      // Where a file stands in the place of a folder above, Windows says no more than that this one is not there. The other systems fail.
+      if (process.platform === "win32") for (let above = dirname(path); above !== dirname(above); above = dirname(above)) {
+        const folder = lstatSync(above, { throwIfNoEntry: false });
+        if (folder?.isFile()) throw Object.assign(new Error("A file is in the way."), { code: "ENOTDIR" });
+        if (folder) break;
+      }
+      return undefined;
+    }
     if (info.isSymbolicLink()) {
       const problem = told(TypeError, "{file} is a link to {target}. Solum leaves it alone.", { file: path, target: realOf(path) });
       try { return { problem, digest: digestOf(readSkill(realpathSync(path))) }; } catch { return { problem }; }

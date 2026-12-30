@@ -66,7 +66,7 @@ it("asks a free model of OpenCode with exactly these arguments, the message only
     OPENCODE_CONFIG_DIR: join(cwd, "config"), OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DB: ":memory:",
     HOME: join(cwd, "home"), USERPROFILE: join(cwd, "home"), APPDATA: join(cwd, "config"), LOCALAPPDATA: join(cwd, "data"),
     XDG_CONFIG_HOME: join(cwd, "config"), XDG_DATA_HOME: join(cwd, "data"), XDG_STATE_HOME: join(cwd, "state"), XDG_CACHE_HOME: join(cwd, "cache"),
-    TMPDIR: cwd, TMP: cwd, TEMP: cwd,
+    TMPDIR: cwd, TMP: cwd, TEMP: cwd, ...(process.platform === "win32" && { HOMEDRIVE: cwd.slice(0, 2), HOMEPATH: join(cwd, "home").slice(2) }),
   });
   const deny = [{ action: "*", resource: "*", effect: "deny" }];
   expect(JSON.parse(config)).toEqual({

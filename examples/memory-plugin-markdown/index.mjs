@@ -37,6 +37,18 @@ async function configuredFolder() {
   return folder;
 }
 
+/** Puts a file in the place of another. Windows refuses that while a program has the other one open, such as one that searches the notes. */
+async function replace(from, to) {
+  for (let wait = 5; ; wait *= 2) {
+    try {
+      return await rename(from, to);
+    } catch (error) {
+      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(error?.code) || wait > 1000) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+}
+
 /** Only relative POSIX .md paths inside the folder are pages, and nothing hidden, such as .git or .obsidian. */
 function checkPath(path) {
   if (typeof path !== "string" || !path || path.includes("\0") || path.includes("\\") || path.startsWith("/") || !path.endsWith(".md")) {
@@ -168,7 +180,7 @@ export default async function createStore({ dataDir }) {
         }
         // Once more, because the rules of either can have changed meanwhile.
         if (old) await keepsAccess(target, temporary, path);
-        await rename(temporary, target);
+        await replace(temporary, target);
         await syncFolder(dirname(target));
       } finally {
         await rm(temporary, { force: true });

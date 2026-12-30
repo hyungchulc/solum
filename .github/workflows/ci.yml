@@ -161,13 +161,18 @@ jobs:
           done
 
   windows:
-    name: Windows build and tests
+    name: Windows ${{ matrix.part }}
     needs: changes
     runs-on: windows-latest
     timeout-minutes: 30
     # The first runs show what does not work on Windows yet, and nobody has to wait for that. #755 takes this line away and adds the job
     # to `required`, as soon as everything here is settled.
     continue-on-error: true
+    # One after the other they take longer than anybody should have to wait.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [core, daemon, app, diag]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -191,34 +196,36 @@ jobs:
       # Every step runs, whatever the one before it has said, so that one run shows everything.
       - run: pnpm build
         if: ${{ !cancelled() }}
+      - run: node scripts/diag/diag.mjs
+        if: ${{ !cancelled() && matrix.part == 'diag' }}
       - run: pnpm -r --no-bail run typecheck
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'app' }}
       - run: pnpm --filter @solum/core test
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'core' }}
       - run: pnpm --filter @solum/daemon test
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'daemon' }}
       - run: pnpm --filter @solum/desktop test
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'app' }}
       # Node looks for the files itself, because PowerShell does not.
       - run: node --test "scripts/*.test.mjs"
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'app' }}
       - name: Try the real Credential Manager with a made-up password
         run: node scripts/check-windows-credentials.mjs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'app' }}
       # As on macOS, only when native files have changed.
       - uses: dtolnay/rust-toolchain@stable
-        if: ${{ !cancelled() && needs.changes.outputs.native == 'true' }}
+        if: ${{ !cancelled() && matrix.part == 'app' && needs.changes.outputs.native == 'true' }}
       - uses: Swatinem/rust-cache@v2
-        if: ${{ !cancelled() && needs.changes.outputs.native == 'true' }}
+        if: ${{ !cancelled() && matrix.part == 'app' && needs.changes.outputs.native == 'true' }}
         with:
           workspaces: |
             apps/desktop/src-tauri
             native/managed-launch
       - name: Managed child Rust tests
         run: cargo test --locked --manifest-path native/managed-launch/Cargo.toml
-        if: ${{ !cancelled() && needs.changes.outputs.native == 'true' }}
+        if: ${{ !cancelled() && matrix.part == 'app' && needs.changes.outputs.native == 'true' }}
       - run: cargo test --locked
-        if: ${{ !cancelled() && needs.changes.outputs.native == 'true' }}
+        if: ${{ !cancelled() && matrix.part == 'app' && needs.changes.outputs.native == 'true' }}
         working-directory: apps/desktop/src-tauri
 
   required:

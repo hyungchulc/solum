@@ -594,7 +594,9 @@ function runProgram(path: string, args: string[], { cwd, env, input, signal, rea
   return new Promise((resolve, reject) => {
     // One that was stopped before it starts sends nothing at all.
     if (signal.aborted) { reject(new Error("It was stopped.")); return; }
-    const child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, env, detached: GROUPS });
+    let child;
+    // Windows says at once when a file is no program, and the other systems a moment later (`error` below).
+    try { child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, env, detached: GROUPS }); } catch (error) { reject(Object.assign(error as Error, { unsent: true })); return; }
     let failed: Error | undefined, stderr = "", late: NodeJS.Timeout | undefined;
     // The group is ours only until the program has ended. After that, the same number can belong to another one.
     let owned = true;

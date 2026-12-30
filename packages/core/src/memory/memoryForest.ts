@@ -182,6 +182,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       current = join(current, part);
       if (checked?.has(current)) continue;
       try {
+        // Windows counts letters and not bytes, and only says of such a name that it is not there.
+        if (process.platform === "win32" && part.length > 255) throw Object.assign(new Error("The name is too long."), { code: "ENAMETOOLONG" });
         if ((await lstat(current)).isSymbolicLink()) throw new Error("Memory path contains a symlink");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENAMETOOLONG") throw told(Error, "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.", { name: [...part].slice(0, 30).join("") + "…" });

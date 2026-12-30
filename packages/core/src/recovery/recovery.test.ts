@@ -242,7 +242,7 @@ describe("the marker and the process exit", () => {
     endRun(ws);
   });
 
-  it.skipIf(process.platform === "win32")("leaves the marker when the process is killed", async () => {
+  it("leaves the marker when the process is killed", async () => {
     dir = mkdtempSync(join(tmpdir(), "solum-recovery-"));
     const ws = join(dir, "workspace");
     mkdirSync(ws, { recursive: true });
