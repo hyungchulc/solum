@@ -1,0 +1,143 @@
+import { addColumn, type OneDb } from "../db/oneDb.js";
+import { isIncognito } from "../incognito/session.js";
+import { privateMode } from "../privacy/privateMode.js";
+import { getSettings } from "../settings/settings.js";
+import { countsFor, LimitLog, type HitLimit, type LimitWindow } from "./limits.js";
+import { providerOfChoice } from "./namedChoices.js";
+import type { QuotaRow, QuotaStatus } from "./quotaStatus.js";
+import { UsageLog } from "./usage.js";
+
+// The time that comes with a limit is only a forecast. What a program says when it is asked later can end the limit sooner.
+
+const HOUR_MS = 3_600_000, LONGEST_MS = 24 * HOUR_MS;
+/** A number this old says little about a refusal now. */
+const FRESH_MS = HOUR_MS;
+
+type Window = Pick<QuotaRow, "window" | "group" | "usedPct" | "reached">;
+/** It refused although its number showed room, `times` in a row, so it is left alone until then. */
+interface Wait { times: number; until: string }
+interface Check {
+  /** The last reading in which every limit was understood. `at` is when the asking began. */
+  read?: { at: string; windows: Window[] };
+  /** The last refusal that no answer has followed, with the name of the model that was asked for. */
+  refused?: { at: string; window?: LimitWindow; name?: string };
+  /** By which models the limit is for: "opus", or "" for all. */
+  waits: Record<string, Wait>;
+}
+
+/** Those that Auto asks and that give a number. */
+const READ = ["codex", "claude", "agy"];
+/** No limit has this name. `LimitLog.list` leaves out what it does not know, and the row goes wherever the limits of the program go. */
+const ROW = "*";
+const scopeOf = (window?: LimitWindow) => /_(opus|sonnet)$/.exec(window ?? "")?.[1] ?? "";
+
+/** What the limits that count for a model say together. Undefined when one of them is not known, such as the one that was hit. */
+function roomFor(program: string, windows: readonly Window[], hit: LimitWindow | undefined, name: string | undefined): "room" | "used" | undefined {
+  const counting = windows.filter(({ window, group }) => group === undefined ? countsFor(window, name) || window === hit
+    // Antigravity names groups in words, so nobody knows in which one a model is. All of them have to have room.
+    : program !== "claude" || !!name?.toLowerCase().includes(group.toLowerCase()));
+  if (counting.some(({ reached, usedPct }) => reached || (usedPct ?? 0) >= 100)) return "used";
+  return counting.length && counting.every(({ usedPct }) => usedPct !== undefined) && (!hit || counting.some(({ window, group }) => window === hit && !group)) ? "room" : undefined;
+}
+
+/** What is known about each program beside its limits: what it said when it was asked, and how often it refused all the same. */
+export class LimitChecks {
+  constructor(private readonly db: OneDb) {
+    new LimitLog(db);
+    addColumn(db, "model_limits", "checked", "TEXT");
+  }
+
+  private get(model: string): Check {
+    const row = this.db.sqlite.prepare("SELECT checked FROM model_limits WHERE model = ? AND window = ?").get(model, ROW);
+    return row ? JSON.parse(row.checked as string) as Check : { waits: {} };
+  }
+
+  private put(model: string, check: Check, now: Date): void {
+    this.db.sqlite.prepare("INSERT INTO model_limits (model, window, reached, at, checked) VALUES (?, ?, 0, ?, ?) ON CONFLICT (model, window) DO UPDATE SET at = excluded.at, checked = excluded.checked")
+      .run(model, ROW, now.toISOString(), JSON.stringify(check));
+  }
+
+  /** Takes in what programs have said. Nothing in incognito, and nothing for one that failed or gave no number: that is not room. */
+  read(statuses: readonly QuotaStatus[], now = new Date()): void {
+    this.db.transaction(() => {
+      if (isIncognito(this.db)) return;
+      for (const { model, asked, signedIn, whole, readings } of statuses) {
+        if (!READ.includes(model)) continue;
+        // Whoever signs in next can be somebody else.
+        if (signedIn === false) { this.db.sqlite.prepare("DELETE FROM model_limits WHERE model = ? AND window = ?").run(model, ROW); continue; }
+        const check = this.get(model);
+        if (!whole || !readings.length || !asked || (check.read && check.read.at >= asked)) continue;
+        // A number about a window that is over says nothing about the one that runs now.
+        const windows = readings.map(({ window, group, usedPct, reached, over }): Window => ({ window, reached, ...(group && { group }), ...(!over && { usedPct }) }));
+        const waits = Object.fromEntries(Object.entries(check.waits).filter(([scope]) => roomFor(model, windows, undefined, scope || undefined) !== "used"));
+        this.put(model, { ...check, read: { at: asked, windows }, waits }, now);
+        for (const row of this.db.sqlite.prepare("SELECT window FROM model_limits WHERE model = ? AND window <> ? AND at < ? AND (reached = 1 OR used_pct >= 100)").all(model, ROW, asked)) {
+          const window = (row.window || undefined) as LimitWindow | undefined;
+          if (roomFor(model, windows, window, scopeOf(window) || undefined) === "room") this.db.sqlite.prepare("UPDATE model_limits SET reached = 0, used_pct = NULL WHERE model = ? AND window = ?").run(model, row.window!);
+        }
+      }
+    });
+  }
+
+  /**
+   * A refusal. When the number of the program had shown room since the one before it, the number is no proof, and the program is left alone:
+   * for one hour, then two, four and so on, and never beyond the time that it gave itself. `began` is when the request went out.
+   */
+  refused(model: string, { window, resetsAt }: HitLimit, { name, began, now }: { name?: string | null; began: Date; now: Date }): void {
+    if (!READ.includes(model)) return;
+    this.db.transaction(() => {
+      const check = this.get(model), scope = scopeOf(window), wait = check.waits[scope], { read, refused } = check;
+      const room = read && roomFor(model, read.windows, window, name ?? (scope || undefined));
+      // Two that went out together are one refusal, and so is one that the user asks for in between.
+      const isNew = !wait || wait.until <= began.toISOString();
+      // The first refusal has a wait of its own when it comes with a time. Without one, only the number can tell.
+      const counts = !!wait || room === "room" && (!!refused && read!.at > refused.at || !resetsAt && now.getTime() - Date.parse(read!.at) < FRESH_MS);
+      if (room === "used") delete check.waits[scope];
+      else if (counts && isNew) {
+        const times = (wait?.times ?? 0) + 1, until = new Date(now.getTime() + Math.min(LONGEST_MS, HOUR_MS * 2 ** (times - 1))).toISOString();
+        check.waits[scope] = { times, until: resetsAt && resetsAt > now.toISOString() && resetsAt < until ? resetsAt : until };
+      }
+      this.put(model, { ...check, refused: { at: now.toISOString(), ...(window && { window }), ...(name && { name }) } }, now);
+    });
+  }
+
+  /** An answer ends what stood in its way. A limit of other models of the program than the one that was asked for can still be there. */
+  answered(model: string, name: string | null | undefined, now: Date): void {
+    this.db.transaction(() => {
+      const check = this.get(model), ends = (scope: string) => !scope || name === undefined || !!name?.toLowerCase().includes(scope);
+      if (!check.refused && !Object.keys(check.waits).length) return;
+      const { refused, ...left } = check;
+      this.put(model, { ...left, ...(refused && !ends(scopeOf(refused.window)) && { refused }), waits: Object.fromEntries(Object.entries(check.waits).filter(([scope]) => !ends(scope))) }, now);
+    });
+  }
+
+  /** Until when a program is left alone. `own` says that it chooses the model itself, and that this is what met the limit before. */
+  waits(model: string, name: string | undefined, own: boolean, now: Date): { until: string; only: boolean } | undefined {
+    const [last] = Object.entries(this.get(model).waits).filter(([scope, { until }]) => until > now.toISOString() && (!scope || own || !!name?.toLowerCase().includes(scope)))
+      .sort(([, a], [, b]) => b.until.localeCompare(a.until));
+    return last && { until: last[1].until, only: !!last[0] };
+  }
+
+  /** Whether a reading that was taken after the refusal shows room in every limit that counts for this model. */
+  ended(model: string, { limit, at }: { limit?: HitLimit; at: string }, name: string | undefined, now: Date): boolean {
+    const { read, refused } = this.get(model), since = refused && refused.at > at ? refused.at : at;
+    return !!read && read.at > since && read.at <= now.toISOString() && roomFor(model, read.windows, limit?.window, name ?? (scopeOf(limit?.window) || undefined)) === "room";
+  }
+
+  /** The programs that Auto would ask, were they not at a limit whose end somebody has to notice. */
+  atLimit(now = new Date()): ("codex" | "claude")[] {
+    const { models } = getSettings(this.db), at = now.toISOString(), limits = new LimitLog(this.db).list(now), usage = new UsageLog(this.db);
+    const listed = new Set([...models.providerPriority, ...Object.values(models.taskOverrides), ...Object.values(models.roles).flatMap(({ order }) => order)].map(providerOfChoice));
+    // Antigravity gives no time with a refusal, so nothing waits for one, and its maker does not want it to be asked in a loop.
+    return (["codex", "claude"] as const).filter((model) => {
+      if (!listed.has(model)) return false;
+      const { waits, refused } = this.get(model), last = usage.lastOutcome(model);
+      return Object.values(waits).some(({ until }) => until > at)
+        || last?.status === "limit" && !!last.limit?.resetsAt && last.limit.resetsAt > at && !this.ended(model, last, refused?.name, now)
+        || limits.some((one) => one.model === model && !one.over && !!one.resetsAt && (one.reached || one.usedPct === 100));
+    });
+  }
+}
+
+/** Whether Solum may ask by itself, with nobody there: not in incognito, and not when only models on this computer may be used. */
+export const mayLook = (db: OneDb) => getSettings(db).general.onboardingCompleted && !isIncognito(db) && !privateMode(db).localOnly;

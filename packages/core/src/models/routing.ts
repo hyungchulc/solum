@@ -7,6 +7,7 @@ import { attempts, byQuota, LEVEL_TEXTS, nearestEffort, needOf, TIER_TEXTS, with
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
+import { LimitChecks } from "./limitChecks.js";
 import { privateMode, type PrivateCover } from "../privacy/privateMode.js";
 import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, forgets, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
 import { hiddenPart, SentLog, type SentPart, type SentUse } from "./sentLog.js";
@@ -199,10 +200,14 @@ function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, mod
   if (asked.paced && room?.state === "reserve") return { reason: { key: "Only the part of its limit that you keep is left, and nothing that runs by itself uses that." } };
   if (!settings.autoFallbackOnRateLimit && !(asked.paced && room?.state === "used")) return undefined;
   const last = new UsageLog(db).lastOutcome(id);
-  // Only as long as the program itself said. Without a time, asking it is the only way to know. An answer in between ends it, too.
+  // Its number shows room and it refused all the same, so the number says nothing here.
+  const checks = new LimitChecks(db), wait = checks.waits(id, model, !model && last?.status === "limit" && !last.named, now);
+  if (wait) return { reason: { key: "It refused although its usage shows room, so Auto asks it again only after {resetsAt}.", params: { resetsAt: wait.until } }, limit: last?.limit ?? {}, ...(wait.only && { only: true }) };
+  // At most as long as the program itself said, and less when it has shown room since. Without a time, asking it is the only way to know. An answer in between ends it, too.
   // One that is for some of its models does not stand in the way of the others that the user has named. It does for the program's own
   // choice, when that is what met it.
-  if (last?.status === "limit" && last.limit?.resetsAt && last.limit.resetsAt > now.toISOString() && (!tier || countsFor(last.limit.window, model) || (!model && !last.named))) {
+  if (last?.status === "limit" && last.limit?.resetsAt && last.limit.resetsAt > now.toISOString() && (!tier || countsFor(last.limit.window, model) || (!model && !last.named))
+    && !checks.ended(id, last, model, now)) {
     return { reason: limitText(last.limit), limit: last.limit, ...(last.limit.window && !countsFor(last.limit.window) && { only: true }) };
   }
   // An answer of another model of the same program says nothing about a limit that is only for this one.
@@ -388,11 +393,13 @@ export async function runRouted(
         start?.end(error instanceof ModelError ? error.kind : "failed");
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         if (error instanceof ModelError && error.limits && !secret) limits.save(accountingId, error.limits, { answered: false, now: now() });
+        if (error instanceof ModelError && error.kind === "limit" && !secret) new LimitChecks(db).refused(accountingId, hitLimit(error.limits) ?? {}, { name: asName, began: at, now: now() });
         throw error;
       });
       start?.end("answered");
       sent.set(entry, answer.searched);
       if (!secret) limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
+      if (!secret) new LimitChecks(db).answered(accountingId, asName, now());
       return cover ? { ...answer, text: cover.show(answer.text) } : answer;
     };
     const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => {

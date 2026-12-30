@@ -15,6 +15,8 @@ export * from "./usage.js";
 export * from "./answerFeedback.js";
 export * from "./answerEvalCases.js";
 export * from "./limits.js";
+export * from "./limitChecks.js";
+export * from "./limitWatch.js";
 export * from "./choice.js";
 export * from "./routing.js";
 export * from "./learnOnce.js";
