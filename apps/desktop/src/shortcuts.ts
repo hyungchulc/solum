@@ -31,7 +31,7 @@ interface Shortcut {
  */
 export const shortcuts = {
   palette: { place: 'app', does: 'Open or close the command palette', keys: ['CommandOrControl+K'] },
-  goto: { place: 'app', does: 'Go to a view, chat, record or page', keys: ['CommandOrControl+P'] },
+  goto: { place: 'app', does: 'Go to a view, record or memory page', keys: ['CommandOrControl+P'] },
   quickCapture: { place: 'app', does: 'Write a note or a task', setting: 'quickCaptureShortcut' },
   timeline: { place: 'app', does: 'Open or close the timeline', setting: 'globalShortcut' },
   meeting: { place: 'app', does: 'Start or end the recording of a meeting', setting: 'meetingShortcut' },
@@ -55,6 +55,7 @@ export const shortcuts = {
   newer: { place: 'timeline', does: 'One capture on', keys: ['Right'] },
   jumpBack: { place: 'timeline', does: '30 seconds back', keys: ['Shift+Left'] },
   jumpOn: { place: 'timeline', does: '30 seconds on', keys: ['Shift+Right'] },
+  timelineHome: { place: 'timeline', does: 'Continue in Home chat', keys: ['CommandOrControl+Enter'], either: true },
   oldest: { place: 'timeline', does: 'The oldest capture', keys: ['Home'] },
   newest: { place: 'timeline', does: 'The newest capture', keys: ['End'] },
   bold: { place: 'notes', does: 'Bold', keys: ['CommandOrControl+B'], either: true },
@@ -81,3 +82,6 @@ export function shownKeys(id: ShortcutId, general: General, mac = isApplePlatfor
   const { keys, setting } = row(id)
   return (setting ? [general[setting]] : keys!).map(key => formatShortcut(key, mac))
 }
+
+/** The key next to the Timeline-to-Home button follows the platform and the inventory. */
+export const timelineHomeKeys=()=>formatShortcut(shortcuts.timelineHome.keys[0],isApplePlatform())

@@ -1,25 +1,39 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect,useLayoutEffect,useRef,useState } from 'react'
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
-import { type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
+import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
-import { accentColors, initializeTheme } from '../theme'
+import { accentColors, accentMetadata, initializeTheme, isCustomAccent } from '../theme'
+import { normalizeAccent } from '../../../../packages/core/src/settings/accent'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { BackupPanel } from './BackupPanel'
+import { SyncPanel } from './SyncPanel'
 import { ExportPanel } from './ExportPanel'
+import { PrivacyOverview } from './PrivacyOverview'
 import { RemovalPanel } from './RemovalPanel'
+import { isImeEvent } from '../commandPalette'
 import type { HelpPlace } from '../help'
+import { modelLabel } from './ModelPicker'
+import { PrivateModeTry } from './PrivateModeTry'
+import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
+import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import { ShortcutRecorder } from './ShortcutRecorder'
+import { AssistantIdentitySettings } from './AssistantIdentity'
+import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
+import { LocalModels } from './LocalModels'
 import { StoragePanel } from './StoragePanel'
+import { MemoryManagement } from './MemoryManagement'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
 import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
-import { Group, Row, ValueInput } from './settingsParts'
+import { DevicePermissions } from './DevicePermissions'
+import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
 import { EFFORT_NAMES, effortsToSet } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
+import { RepriseImport } from './RepriseImport'
 
 export const settingsTabs = [
   { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
@@ -42,20 +56,57 @@ export function syncSettingsPresentation(settings: SolumSettings) {
   initializeI18n().syncFromSettings(settings.general)
 }
 
-function PillList({ label, items, onChange }: { label: string; items: string[]; onChange: (items: string[]) => void }) {
+
+/** Changing the active memory affects the workspace; a native select's arrow
+ * keys must only choose a candidate, never persist the switch by themselves. */
+function ActiveMemoryChoice({value,statuses,disabled,save}:{value:MemorySystemKind;statuses:Bootstrap['memoryStatuses'];disabled:boolean;save:(kind:MemorySystemKind)=>Promise<boolean>}) {
+  const {t}=useI18n()
+  const identity=JSON.stringify(statuses.map(status=>[status.kind,status.instance,status.rootDir,status.pluginDir,status.problem,status.unavailableDir]))
+  const [choice,setChoice]=useState({value,identity,picked:value})
+  const picked=choice.value===value&&choice.identity===identity?choice.picked:value
+  const setPicked=(picked:MemorySystemKind)=>setChoice({value,identity,picked})
+  useEffect(()=>setChoice({value,identity,picked:value}),[value,identity])
+  const options=[...new Set([...statuses.map(status=>status.kind),value])]
+  const selected=statuses.find(status=>status.kind===picked)
+  return <Row label={t('Active memory system')} id="settings-memory-activeSystem">
+    <div className="flex flex-wrap items-center gap-2 min-w-0">
+      <select id="settings-memory-activeSystem" aria-label={t('Active memory system')} value={options.includes(picked)?picked:value} disabled={disabled} onChange={event=>setPicked(event.target.value as MemorySystemKind)}>
+        {options.map(kind=><option key={kind} value={kind}>{statuses.find(status=>status.kind===kind)?.name??memoryNames[kind]}</option>)}
+      </select>
+      <button type="button" className="btn" disabled={disabled||picked===value||!selected} onClick={()=>void save(picked).then(ok=>{if(!ok)setPicked(value)})}>{t('Switch memory system')}</button>
+    </div>
+  </Row>
+}
+function CustomAccent({value,disabled,onChange}:{value:SolumSettings['appearance']['accent'];disabled:boolean;onChange:(value:SolumSettings['appearance']['accent'])=>Promise<boolean>}) {
+  const {t}=useI18n()
+  const initial=()=>isCustomAccent(value)?value:accentMetadata[value].light
+  const [draft,setDraft]=useState<string>(initial)
+  useEffect(()=>setDraft(initial()),[value])
+  const valid=isCustomAccent(draft)
+  const apply=()=>{if (valid&&!disabled) void onChange(normalizeAccent(draft)!)}
+  return <div className="flex flex-wrap items-center gap-2">
+    <input type="color" aria-label={t('Choose custom accent color')} value={valid?draft.toLowerCase():initial().toLowerCase()} disabled={disabled} onChange={e=>setDraft(e.target.value.toUpperCase())}/>
+    <input type="text" aria-label={t('Custom accent hex')} className="field w-28!" value={draft} maxLength={7} spellCheck={false} autoComplete="off" aria-invalid={!valid} disabled={disabled}
+      onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!isImeEvent(e)){e.preventDefault();apply()}}}/>
+    <button type="button" className="btn" disabled={disabled||!valid} onClick={apply}>{t('Apply custom color')}</button>
+    {isCustomAccent(value)&&<span className="chip">{t('Custom color active')}</span>}
+    {!valid&&<p className="muted" role="status">{t('Enter a color in #RRGGBB format.')}</p>}
+  </div>
+}
+function PillList({ id, label, items, onChange }: { id:string; label: string; items: string[]; onChange: (items: string[]) => void }) {
   const { t } = useI18n()
   const [entry, setEntry] = useState('')
   const add = () => { const value = entry.trim(); if (value && !items.includes(value)) onChange([...items, value]); setEntry('') }
   return <div className="settings-list"><h4>{label}</h4><ul className="pill-list" aria-label={label}>
     {items.map(item => <li key={item}><span>{item}</span><button type="button" className="icon" aria-label={t('Remove {item}', { item })} onClick={() => onChange(items.filter(value => value !== item))}><X/></button></li>)}
   </ul>{!items.length && <p className="muted">{t('No entries')}</p>}
-    <div className="settings-list-add"><input aria-label={`${label}: ${t('New entry')}`} maxLength={256} value={entry} onChange={event => setEntry(event.target.value)}
-      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add() } }}/><button type="button" className="btn" disabled={!entry.trim()} onClick={add}>{t('Add')}</button></div>
+    <div className="settings-list-add"><input id={id} aria-label={`${label}: ${t('New entry')}`} maxLength={256} value={entry} onChange={event => setEntry(event.target.value)}
+      onKeyDown={event => { if (event.key === 'Enter'&&!isImeEvent(event)) { event.preventDefault(); add() } }}/><button type="button" className="btn" disabled={!entry.trim()} onClick={add}>{t('Add')}</button></div>
   </div>
 }
 
 /** Asks the command itself, and only when the user wants to know. */
-function SignIn({ model }: { model: string }) {
+function SignIn({ model,onChecked }: { model: string;onChecked?:()=>Promise<void> }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [busy, setBusy] = useState(false)
@@ -63,11 +114,12 @@ function SignIn({ model }: { model: string }) {
   const [error, setError] = useState('')
   return <>
     {result && <StatusPill tone={result.signedIn ? 'success' : 'warning'}>{t(result.signedIn ? 'Signed in' : result.signedIn === false ? 'Not signed in' : 'Unknown')}</StatusPill>}
+    {result?.compatibilityNote&&<span className="muted">{said(result.compatibilityNote,NOTE_TEXTS,locale)}</span>}
     {(error || (result && !result.signedIn)) && <span className="muted">{error || (result && said(result.note, NOTE_TEXTS, locale))}</span>}
     <button type="button" className="btn" disabled={busy} onClick={async () => {
       setBusy(true); setError('')
-      try { setResult(await api.signIn(model)) } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
-    }}>{t(busy ? 'Checking…' : 'Check sign-in')}</button>
+      try { setResult(await api.signIn(model));if(model==="grok")await onChecked?.() } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
+    }}>{t(busy ? 'Checking…' : model==='grok'?'Check compatibility and sign-in':'Check sign-in')}</button>
   </>
 }
 function NativeNoticeSetting() {
@@ -89,10 +141,10 @@ function NativeNoticeSetting() {
     {error&&<span role="alert" className="muted">{t(error)}</span>}
   </Row>
 }
-type Option = { value: string; label: string }
+type Option = { value: string; label: string; disabled?: boolean }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, openPermissions, openSetup, help = () => {} }: {
-  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; close: () => void; onSettings: (settings: SolumSettings) => void
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, openPermissions, openSetup, help = () => {} }: {
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   /** Shows the log of what was sent. */
   openSent?: () => void
   openPermissions?: () => void
@@ -108,15 +160,33 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   const [settings, setSettings] = useState(data.settings)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [failedPendingSave,setFailedPendingSave]=useState(false)
   const [reset, setReset] = useState<SettingsSection | 'all'>()
-  const lock = useRef(false)
+  /** A pick of a model whose terms say that what is sent to it may learn, waiting for its answer. */
+  const [asking, setAsking] = useState<{ model: Bootstrap['models'][number]; apply: () => void }>()
+  const [askError, setAskError] = useState('')
+  const lock = useRef(false),leaving=useRef(false),fields=useRef(new Set<()=>boolean|Promise<boolean>>())
+  const mounted=useRef(false),openedWorkspace=useRef(currentDesktopWorkspace()),settingsNow=useRef(settings)
+  settingsNow.current=settings
+  const currentWorkspace=()=>mounted.current&&(currentDesktopWorkspace()===data.workspaceKey||(openedWorkspace.current===undefined&&currentDesktopWorkspace()===undefined))
+  useLayoutEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
+  function navigate(action:()=>void){
+    if(leaving.current||!currentWorkspace())return
+    const flush=flushSettingFields(fields.current)
+    if(typeof flush==="boolean"){if(flush&&!lock.current)action();return}
+    leaving.current=true;setFailedPendingSave(false)
+    void flush.then(ok=>{if(!currentWorkspace())return;if(ok&&!lock.current)action();else if(!ok)setFailedPendingSave(true)}).finally(()=>{leaving.current=false})
+  }
+  const requestClose=useRef(()=>navigate(close))
+  requestClose.current=()=>navigate(close)
   const dialog = useRef<HTMLDialogElement>(null)
   const current = settingsTabs.find(item => item.id === tab)!
   useEffect(() => {
     const element = dialog.current!, previous = document.activeElement as HTMLElement | null
     element.showModal()
+    const request=()=>requestClose.current();element.addEventListener('solum:settings-close-request',request)
     element.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus()
-    return () => { element.close(); previous?.focus() }
+    return () => { element.removeEventListener('solum:settings-close-request',request);element.close(); previous?.focus() }
   }, [])
   useEffect(() => { setSettings(data.settings) }, [data.settings])
   // What is switched off while a change is saved loses the focus, so it gets that back.
@@ -124,32 +194,54 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   useEffect(() => { if (!busy && document.activeElement === document.body && focused.current?.isConnected) focused.current.focus() }, [busy])
 
   async function save(patch: SettingsPatch) {
-    if (lock.current) return false
-    lock.current = true; setBusy(true); setError('')
-    const previous = settings
+    if (lock.current||!currentWorkspace()) return false
+    lock.current = true; setBusy(true); setError('');setFailedPendingSave(false)
+    const previous = settingsNow.current
     try {
       // Throws for a value that solumd would refuse too, such as an unknown time zone.
       const optimistic = mergeSettings(previous, patch)
-      setSettings(optimistic); syncSettingsPresentation(optimistic)
+      settingsNow.current=optimistic;setSettings(optimistic); syncSettingsPresentation(optimistic)
       const result = await api.updateSettings(patch)
-      setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings)
+      if(!currentWorkspace())return false
+      settingsNow.current=result.settings;setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings)
       return true
     } catch (failure) {
-      setSettings(previous); syncSettingsPresentation(previous); setError(errorMessage(failure))
+      if(currentWorkspace()){settingsNow.current=previous;setSettings(previous);syncSettingsPresentation(previous);setError(errorMessage(failure))}
       return false
     } finally { lock.current = false; setBusy(false) }
   }
   function change<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, value: SolumSettings[K][F]) {
     return save({ [section]: { [key]: value } } as SettingsPatch)
   }
+  /** Runs a change that picks a model: asks first when its terms say that what is sent to it may learn, and no yes for this model stands. */
+  function pickModel(id: string, apply: () => void) {
+    if (!needsLearnConsent(data.models, settings.models.learnsConsent, id)) { apply(); return }
+    setAskError(''); setAsking({ model: data.models.find(model => model.id === id)!, apply })
+  }
+  async function answerLearn(how: LearnAnswer) {
+    const pending = asking!
+    if (how === 'cancel') { setAsking(undefined); return }
+    try {
+      if (how === 'once') await api.allowLearnOnce(pending.model.id)
+      else if (!(await save({ models: { learnsConsent: { [pending.model.id]: OPENCODE_TERMS_VERSION } } }))) { setAsking(undefined); return }
+      setAsking(undefined); pending.apply()
+    } catch (failure) { setAskError(errorMessage(failure)) }
+  }
   async function confirmReset() {
-    if (!reset || lock.current) return
+    if (!reset || lock.current||!currentWorkspace()) return
     lock.current = true; setBusy(true); setError('')
     try {
       const result = await api.resetSettings(reset === 'all' ? undefined : reset)
-      setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings); setReset(undefined)
-    } catch (failure) { setError(errorMessage(failure)) }
+      if(!currentWorkspace())return
+      settingsNow.current=result.settings;setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings); setReset(undefined)
+    } catch (failure) { if(currentWorkspace())setError(errorMessage(failure)) }
     finally { lock.current = false; setBusy(false) }
+  }
+  const focusOn = useFocusOn()
+  /** To the setting itself, or to its tab when that has no field of its own. */
+  function goTo(to: SettingsSection, id?: string) {
+    const find = () => (id && document.getElementById(id)) || document.getElementById(`settings-tab-${to}`)
+    navigate(()=>{if (to === tab) find()?.focus();else { focusOn(find); setTab(to); setReset(undefined) }})
   }
   const options = (values: readonly [string, MessageKey][]): Option[] => values.map(([value, label]) => ({ value, label: t(label) }))
   function field<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, label: MessageKey, choices?: Option[], hint?: MessageKey) {
@@ -160,32 +252,50 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     const staged = STAGED_SETTINGS.has(path)
     return <Row key={id} label={t(label)} id={id} hint={staged ? t('Not available yet.') : hint && t(hint)}>
       {typeof value === 'boolean' ? <button id={id} disabled={staged} type="button" role="switch" className="mac-switch" aria-label={t(label)} aria-checked={value} onClick={() => update(!value)}><span/></button>
-        : choices ? <select id={id} disabled={staged} aria-label={t(label)} value={String(value)} onChange={event => update(event.target.value)}>{choices.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+        : choices ? <select id={id} disabled={staged} aria-label={t(label)} value={String(value)} onChange={event => update(event.target.value)}>{choices.map(option => <option key={option.value} value={option.value} disabled={option.disabled||option.value==="grok"&&!data.models.some(model=>model.id==="grok"&&model.available)}>{option.label}</option>)}</select>
           : <ValueInput id={id} disabled={staged} label={t(label)} value={value as string | number} min={range?.[0]} max={range?.[1]} onChange={update}/>}
     </Row>
   }
   // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
-  const providerOptions = [...new Set([...data.models.filter(model => model.available && !isChoosing(model.id)).map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
-    .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
+  const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id!=="solum-local" && !isChoosing(model.id)).map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
+    .map(id => ({ value: id, disabled:id==="solum-local", label: (id==="solum-local"?t("No model"):modelLabel(id, data.models, t))+(id==="grok"&&!data.models.some(model=>model.id===id&&model.available)?" · "+t("Unavailable"):"") }))
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
-  const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli').map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
+  const forAuto = [...settings.models.providerPriority, ...Object.values(settings.models.taskOverrides)]
+  const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli' && (!model.id.includes('/') || forAuto.includes(model.id))).map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
-  const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy }
+  // The models whose yes for the terms as they are now stands. Shown to see and take back each one.
+  const consented = Object.entries(settings.models.learnsConsent).filter(([, version]) => version === OPENCODE_TERMS_VERSION).map(([id]) => id)
+  const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy, pick: pickModel }
   const levels: Option[] = [{ value: 'auto', label: t('Automatic') }, ...effortsToSet(data.models, '', settings.models.reasoningEffort).map(level => ({ value: level, label: t(EFFORT_NAMES[level]) }))]
   const pane = () => {
     switch (tab) {
       case 'general': return <>
+        <Group title={t('Personal assistant')}>
+          <div className="p-3"><AssistantIdentitySettings value={assistantIdentity(settings.general)} disabled={busy} onSave={identity=>save({general:identity})}/></div>
+        </Group>
         <Group title={t('Preferences')}>
           {field('general', 'language', 'Language', [{ value: 'system', label: t('System language') }, ...SUPPORTED_LOCALES.map(code => ({ value: code, label: LOCALES[code].name }))], 'Uses the first supported system language; otherwise English.')}
           {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
-          {field('general', 'showTips', 'Show tips on Home')}
         </Group>
         <Group title={t('Startup')} >
           {field('general', 'launchAtLogin', 'Launch at login')}
         </Group>
         <Group title={t('Shortcuts')}>
+          {quickAsk&&<>
+            <Row label={t('Quick Ask shortcut')} id="quick-ask-shortcut" hint={t('A small window to ask your assistant or find a local app. The macOS Spotlight shortcut stays unchanged.')}>
+              <ShortcutRecorder id="quick-ask-shortcut" label={t('Quick Ask shortcut')} value={quickAsk.shortcut} disabled={busy||quickAsk.status==='checking'} onSave={quickAsk.changeShortcut}/>
+              <button type="button" className="btn" onClick={quickAsk.open}>{t('Open Quick Ask')}</button>
+            </Row>
+            <Row label={t('Global Quick Ask on this device')} id="native-quick-ask" hint={t('Off by default. Enabling this shortcut may override shortcuts in other apps.')}>
+              <button id="native-quick-ask" type="button" role="switch" className="mac-switch" aria-label={t('Global Quick Ask on this device')} aria-checked={quickAsk.enabled} disabled={quickAsk.status==='checking'} onClick={()=>quickAsk.toggle(!quickAsk.enabled)}><span/></button>
+              {quickAsk.error==='conflict'&&<span role="alert" className="muted">{t('This shortcut conflicts with another Solum or system shortcut.')}</span>}
+              {quickAsk.error==='storage'&&<span role="alert" className="muted">{t('The device shortcut preference could not be saved.')}</span>}
+              {quickAsk.status==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
+              {quickAsk.status==='fallback'&&quickAsk.enabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. You can still open Quick Ask from Settings.')}</span>}
+            </Row>
+          </>}
           <Row label={t('Timeline shortcut')} id="settings-general-globalShortcut" hint={t(nativeTimelineStatus==='active'?'Brings Solum forward and opens or closes its timeline.':nativeTimelineStatus==='checking'?'Checking whether the global shortcut is available…':'Opens and closes the timeline of what was captured, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-globalShortcut" label={t('Timeline shortcut')} value={settings.general.globalShortcut} disabled={busy}
               onSave={shortcut => change('general', 'globalShortcut', shortcut)}/>
@@ -225,6 +335,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <Row label={t('Theme')}><SegmentedControl label={t('Theme')} value={settings.appearance.theme} options={options([['system','System'],['light','Light'],['dark','Dark']])} onChange={value => change('appearance','theme', value as SolumSettings['appearance']['theme'])}/></Row>
           <Row label={t('Accent color')}><div className="accent-picker" role="group" aria-label={t('Accent color')}>
             {accentColors.map(accent => <button type="button" key={accent} className="accent-swatch" data-accent={accent} title={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} aria-label={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} aria-pressed={settings.appearance.accent === accent} onClick={() => change('appearance','accent',accent)}/>)}</div></Row>
+          <Row label={t('Custom accent color')} hint={t('Colors adjust for readability in light and dark themes.')}><CustomAccent value={settings.appearance.accent} disabled={busy} onChange={value=>change('appearance','accent',value)}/></Row>
           {field('appearance','density','Interface density',options([['compact','Compact'],['comfortable','Comfortable'],['spacious','Spacious']]))}
           {field('appearance','textSize','Text size',options([['default','Default'],['large','Large'],['larger','Extra large']]))}
         </Group>
@@ -246,16 +357,28 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
-          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available ? <SignIn model={model.id}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
+          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
+        <LocalModels settings={settings} nameOf={id => data.models.find(model => model.id === id)?.name ?? id} save={save} changed={onData}/>
+        {!!consented.length && <Group title={t('Models you let learn from what you send')} hint={t('These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.')}>
+          {consented.map(id => <Row key={id} id={`learn-consent-${id}`} label={data.models.find(model => model.id === id)?.name ?? id}>
+            <StatusPill tone="success">{t('Agreed')}</StatusPill>
+            <button type="button" className="btn" disabled={busy} aria-label={t('Take back the yes for {model}', { model: data.models.find(model => model.id === id)?.name ?? id })} onClick={() => void change('models', 'learnsConsent', { [id]: '' })}>{t('Take back')}</button>
+          </Row>)}
+        </Group>}
         <Group title={t('Models and budget')}>
-          {field('models','defaultProvider','Default provider',providerOptions)}
+          <Row label={t('Default provider')} id="settings-models-defaultProvider">
+            <select id="settings-models-defaultProvider" aria-label={t('Default provider')} value={settings.models.defaultProvider} onChange={event => { const id = event.target.value; pickModel(id, () => void change('models', 'defaultProvider', id)) }}>
+              {providerOptions.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
+            </select>
+          </Row>
           {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
+          {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task; workers never start without separate exact approval.')}
           {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'For a chat message whose model cannot be reached. Another choice here keeps back the messages that still wait.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
-            <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)}/></div>
+            <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>
         </Group>
         <Roles {...choice} options={providerOptions}/>
         <AutoAndQuota {...choice}/>
@@ -276,10 +399,11 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       </>
       case 'memory': return <>
         <Group title={t('Memory')}>
-          {field('memory','activeSystem','Active memory system',[...new Set([...data.memoryStatuses.map(status=>status.kind),settings.memory.activeSystem])].map(kind=>({value:kind,label:memoryNames[kind]})))}
+          <ActiveMemoryChoice value={settings.memory.activeSystem} statuses={data.memoryStatuses} disabled={busy} save={kind=>change('memory','activeSystem',kind)}/>
           {field('memory','autoIndexCaptures','Auto-index captures',undefined,'Off keeps imported captures as records only.')}
           {field('memory','timelineWindowDays','Timeline window (days)',undefined,'How far the timeline in Memory goes back.')}
         </Group>
+        <Group title={t('Memory connections and migration')}><MemoryManagement data={data} refresh={onData}/></Group>
         <Group title={t('Search')} hint={t('A weight of 0 leaves that signal out.')}>
           {field('memory','retrievalMode','Search method',options([['hybrid','Combined'],['keyword','Words'],['vector','Meaning'],['hierarchy','Memory layers']]))}
           {field('memory','embeddingModel','Embedding model in Ollama',undefined,'Finds pages by meaning, on this computer. Empty turns it off.')}
@@ -290,8 +414,6 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       case 'connections': return <>
         <Group title={t('Services')}>
           {field('connections','mcpServerEnabled','MCP server enabled',undefined,'Off shuts out every agent from its next request on.')}{field('connections','mcpHttpEnabled','HTTP MCP transport enabled')}
-          {field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}
-          {field('connections','captureIntervalSec','Capture interval (sec)')}
         </Group>
       </>
       case 'scheduler': return <Group title={t('Automation policy')} hint={t('Each job has its own switch in the Scheduler view.')}>
@@ -300,24 +422,42 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {field('scheduler','evalAlertPct','Tell me when an evaluation scores below (%)',undefined,'By top 1 for retrieval and grounded answers for answers. 0 turns it off.')}
       </Group>
       case 'privacy': return <>
+        <Group title={t('Home chat privacy')}>
+          {field('privacy','homeLocalOnly','Keep Home chats on this computer',undefined,'No web search or external tools. Private turns and drafts stay private even after switching this off. Waiting messages are held.')}
+          {field('privacy','homeWebSearch','Allow automatic web search in Home',undefined,'Claude and Codex can look up what your message needs. No web search when Home chats stay on this computer.')}
+        </Group>
+        <Group title={t('Meeting automation')}>
+          <Row label={t('Automatic meeting recording')} hint={t('Solum does not yet have a verified meeting join/end source. No meeting starts recording automatically. Use Record a meeting for a call you have permission to record.')}><span className="muted">{t('Unavailable in this build')}</span></Row>
+          {field('privacy','meetingAutoSummary','Transcript and summary after a recording',options([['solum-local','On'],['off','Off']]),'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}
+        </Group>
+        <Group title={t('Privacy at a glance')} hint={t('How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.')}>
+          <PrivacyOverview settings={data.settings} open={goTo} openSent={openSent?()=>navigate(openSent):undefined}/>
+        </Group>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
           {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}
           {field('privacy','flagSuspiciousDirectives','Flag suspicious directives',undefined,'Marks text from elsewhere that reads like orders to an AI. It is never followed either way.')}
         </Group>
         {openPermissions && <Group title={t('What you have allowed')} hint={t('Tools, agents, messengers, folders and everything else that may act or reach beyond this workspace, with a button to take each of them back.')}>
-          <Row label={t('What you have allowed')}><button type="button" className="btn" onClick={openPermissions}>{t('Look at it')}</button></Row>
+          <Row label={t('What you have allowed')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openPermissions)}>{t('Look at it')}</button></Row>
         </Group>}
-        <Group title={t('What leaves your computer')} hint={t('Solum writes down every request to a model and every call of your tools: when, where to, and what was in it by name. The list stays on this computer.')}>
+        <Group title={t('What leaves your computer')} hint={t('Solum writes down every request to a model, every call of your tools and every answer in a messenger: when, where to, and what was in it by name. The list stays on this computer.')}>
           {field('privacy','sentRetentionDays','Keep the list for (days)',undefined,'0 keeps it until you delete it.')}
           {field('privacy','keepSentText','Keep the exact words, too',undefined,'From now on. It is a second copy of your messages, notes and files in this workspace and its backups, and it stays when you delete the original. Switching it off deletes the words that were kept here, not those in backups.')}
-          {openSent && <Row label={t('The list')}><button type="button" className="btn" onClick={openSent}>{t('Open the list')}</button></Row>}
+          {openSent && <Row label={t('The list')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openSent)}>{t('Open the list')}</button></Row>}
         </Group>
-        <Group title={t('Captured text')} hint={t('For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.')}>
-          {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures, and for those that another import of the same Reprise library finds again.')}
+        <Group title={t('Private mode')} hint={t('Takes personal data out of every request to a model that does not run on this computer: chats, notes, files, meetings, scheduled runs and what it searches the web for. It puts the data back into the answer here. Your tools, messengers and agents get what they need as before.')}>
+          {field('privacy','privateMode','Private mode',undefined,'It recognizes email addresses, phone and card numbers, Korean resident numbers, many keys and passwords, and the names in your list below. It does not recognize street addresses, health or money matters, or names that are not in the list.')}
+          {field('privacy','privateLocalOnly','Only models on this computer',undefined,'With private mode on, no other model is asked at all. What needs one, such as a search of the web, does not work then.')}
+          <PillList id="settings-privacy-privateNames" label={t('Names and words to take out')} items={settings.privacy.privateNames} onChange={value => change('privacy','privateNames',value)}/>
+          <PrivateModeTry/>
+        </Group>
+        <Group title={t('Captured text')} hint={t('For what Solum takes from the screen. Your own notes and chats and the transcripts of meetings are never changed.')}>
+          {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures.')}
           {field('privacy','skipSecureFields','Skip capture while a password field is active',undefined,'The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.')}
         </Group>
+        <Group title={t('Permissions of this computer')} hint={t('The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.')}><DevicePermissions/></Group>
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
-          {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
+          {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} id={`settings-privacy-${key}`} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
         </Group>
         <Group title={t('Extensions')} hint={t('When you search for a server under Connections, your words go to the MCP Registry, and the name of a package goes to npm. Nothing else is sent there, and nothing at all while you do not search.')}>
           <Row label={t('MCP Registry and npm')}><StatusPill>{t('Only when you search')}</StatusPill></Row>
@@ -333,7 +473,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
       </>
       case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
-        {field('usage','showCompactIndicator','Show compact usage indicator')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
+        {field('usage','showCompactIndicator','Show subscription quotas in sidebar')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
         {field('usage','quotaWarningThresholdPct','Budget warning at (%)')}{field('usage','resetDayOfMonth','Reset day of month')}
       </Group>
       case 'advanced': return <>
@@ -348,41 +488,47 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('advanced','backupsKept','Scheduled backups to keep',undefined,'Older scheduled ones of this workspace are deleted. The ones you make yourself stay.')}
           <BackupPanel folder={data.settings.advanced.backupDir} jobs={data.jobs} changed={onData}/>
         </Group>
+        <Group title={t('Sync between your devices')}><SyncPanel changed={onData}/></Group>
         {openSetup && <Group title={t('Setup Wizard')} hint={t('Opens the first-start questions again: memory, the default model, and exclusions.')}>
-          <Row label={t('Run setup again')}><button type="button" className="btn" onClick={openSetup}>{t('Run setup again')}</button></Row>
+          <Row label={t('Run setup again')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openSetup)}>{t('Run setup again')}</button></Row>
         </Group>}
         <Group title={t('Export everything')}><ExportPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Setup health')}><DoctorPanel/></Group>
         <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>
+        <Group title={t('Import from Reprise')}>
+          {field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}
+          {field('connections','captureIntervalSec','Capture interval (sec)')}
+          <RepriseImport status={data.repriseStatus} refresh={onData}/>
+        </Group>
         <Group title={t('Prepare to remove Solum')}><RemovalPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>
       </>
     }
   }
-  return <dialog ref={dialog} className="settings-window settings-backdrop" aria-label={t('Settings')} onCancel={event => { event.preventDefault(); if (!busy) close() }}>
+  return <dialog ref={dialog} className="settings-window settings-backdrop" aria-label={t('Settings')} onCancel={event => { event.preventDefault(); navigate(close) }}>
     <aside className="settings-sidebar"><h2>{t('Settings')}</h2><div role="tablist" aria-label={t('Settings')} aria-orientation="vertical">
-      {settingsTabs.map(({id,title,icon:Icon},index) => <button type="button" key={id} role="tab" id={`settings-tab-${id}`} aria-controls={`settings-pane-${id}`} aria-selected={tab===id} tabIndex={tab===id?0:-1} onClick={() => { setTab(id); setReset(undefined) }} onKeyDown={event => {
+      {settingsTabs.map(({id,title,icon:Icon},index) => <button type="button" key={id} role="tab" id={`settings-tab-${id}`} aria-controls={`settings-pane-${id}`} aria-selected={tab===id} tabIndex={tab===id?0:-1} onPointerDown={event=>event.preventDefault()} onClick={() => navigate(()=>{setTab(id);setReset(undefined);document.getElementById(`settings-tab-${id}`)?.focus()})} onKeyDown={event => {
         let next = index
         if (event.key==='ArrowDown' || event.key==='ArrowRight') next=(index+1)%settingsTabs.length
         else if (event.key==='ArrowUp' || event.key==='ArrowLeft') next=(index+settingsTabs.length-1)%settingsTabs.length
         else if (event.key==='Home') next=0
         else if (event.key==='End') next=settingsTabs.length-1
         else return
-        event.preventDefault(); setTab(settingsTabs[next].id); setReset(undefined)
-        document.getElementById(`settings-tab-${settingsTabs[next].id}`)?.focus()
+        event.preventDefault();navigate(()=>{setTab(settingsTabs[next].id);setReset(undefined);document.getElementById(`settings-tab-${settingsTabs[next].id}`)?.focus()})
       }}><Icon/><span>{t(title)}</span></button>)}
-    </div><p>{t('Changes save automatically.')}</p></aside>
+    </div><p>{t('Most changes save automatically.')}</p></aside>
     <div className="settings-content"><div className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><div className="flex gap-2">
       <button type="button" className="icon" aria-label={t('Help: {topic}', { topic: t(current.title) })} title={t('Help: {topic}', { topic: t(current.title) })} aria-haspopup="dialog" onClick={() => help(`settings:${tab}`)}><CircleHelp/></button>
-      <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></div></div>
+      <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(close)}><X/></button></div></div>
       <div className="settings-pane" role="tabpanel" id={`settings-pane-${tab}`} aria-labelledby={`settings-tab-${tab}`} tabIndex={0} key={tab}>
-        <fieldset disabled={busy} className="settings-fields" onFocus={event => { focused.current = event.target }}>{pane()}</fieldset>
+        <PendingSettingFields.Provider value={fields.current}><fieldset disabled={busy} className="settings-fields" onFocus={event => { focused.current = event.target }}>{pane()}</fieldset></PendingSettingFields.Provider>
         {reset && <section className="settings-confirm" role="alertdialog" aria-label={reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}>
           <h3>{reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}</h3><p>{t('Your saved preferences will be replaced with defaults. This cannot be undone.')}</p>
           <div><button className="btn" disabled={busy} onClick={() => setReset(undefined)}>{t('Cancel')}</button><button className="btn danger" disabled={busy} onClick={confirmReset}>{t('Reset')}</button></div>
         </section>}
       </div>
-      <footer className="settings-footer"><div role={error?'alert':'status'}>{error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><button type="button" className="btn" disabled={busy} onClick={() => setReset(tab)}>{t('Reset current tab')}</button></footer>
+      <footer className="settings-footer"><div role={error?'alert':'status'}>{error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><div className="flex flex-wrap justify-end gap-2">{failedPendingSave&&error&&!busy&&<button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>{if(currentWorkspace()&&!lock.current)close()}}>{t('Discard unsaved changes and close')}</button>}<button type="button" className="btn" disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(()=>setReset(tab))}>{t('Reset current tab')}</button></div></footer>
     </div>
+    {asking && <LearnConsentDialog model={asking.model} error={askError || undefined} onChoose={how => void answerLearn(how)} />}
   </dialog>
 }

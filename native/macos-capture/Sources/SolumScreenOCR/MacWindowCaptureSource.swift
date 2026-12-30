@@ -6,7 +6,7 @@ import ScreenCaptureKit
 /// Deliberately does not capture a whole display or audio: independent-window filtering avoids
 /// unrelated overlay/window pixels, a narrower scope until display privacy is verified.
 @MainActor
-public final class MacWindowCaptureSource: WindowCaptureSource {
+public final class MacWindowCaptureSource: WindowCaptureSource, OwnedWindowCaptureSource {
     private struct Selection {
         let context: ScreenCaptureContext
         let pid: pid_t
@@ -91,6 +91,13 @@ public final class MacWindowCaptureSource: WindowCaptureSource {
     }
 
     public func acquire(expected: ScreenCaptureContext, privacy: ScreenCapturePrivacy) async throws -> CGImage? {
+        try await acquireOwned(expected: expected, privacy: privacy, authorize: { true }, secureAllowed: { true })
+    }
+
+    /// The daemon's final grant is requested after selecting the OS window, just before capturing it.
+    public func acquireOwned(expected: ScreenCaptureContext, privacy: ScreenCapturePrivacy,
+                             authorize: @MainActor () async -> Bool,
+                             secureAllowed: @MainActor () -> Bool) async throws -> CGImage? {
         guard privacy.preflight(expected), let initial = selection(), initial.context == expected else { return nil }
         let shareable = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         try Task.checkCancellation()
@@ -111,7 +118,9 @@ public final class MacWindowCaptureSource: WindowCaptureSource {
         configuration.showsCursor = false
         configuration.capturesAudio = false
         try Task.checkCancellation()
-        guard hasPermission(), selection()?.context == expected else { return nil }
+        guard hasPermission(), selection()?.context == expected, secureAllowed(),
+              await authorize(), hasPermission(), selection()?.context == expected, secureAllowed() else { return nil }
+        try Task.checkCancellation()
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
     }
 }

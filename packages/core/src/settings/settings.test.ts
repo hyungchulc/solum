@@ -55,12 +55,55 @@ describe("settings", () => {
     other.close();
   });
 
+  it("validates, canonicalizes, persists and resets custom accents without changing preset preferences",()=>{
+    const other = new OneDb({ workspaceDir: dir });
+    try {
+      expect(updateSettings(db,{appearance:{accent:"purple"}}).appearance.accent).toBe("purple");
+      expect(updateSettings(db,{appearance:{accent:"#ab12CD"}}).appearance.accent).toBe("#AB12CD");
+      expect(getSettings(other).appearance.accent).toBe("#AB12CD");
+      for (const accent of ["#123", "#12345678", "#123456\n", " #123456", "red", "var(--x)", "#000000;background:red", "constructor", null]) {
+        expect(()=>updateSettings(db,{appearance:{accent}})).toThrow();
+        expect(getSettings(other).appearance.accent).toBe("#AB12CD");
+      }
+      db.setSetting("appearance.accent","url(https://fixture.invalid)");
+      expect(getSettings(other).appearance.accent).toBe("blue");
+      expect(resetSettings(db,"appearance").appearance.accent).toBe("blue");
+    } finally { other.close(); }
+  });
+
+  it("persists a local cosmetic assistant identity with validated name and bundled icon",()=>{
+    const other=new OneDb({workspaceDir:dir});
+    try {
+      expect(getSettings(db).general).toMatchObject({assistantName:"",assistantIcon:"solum"});
+      expect(updateSettings(db,{general:{assistantName:"  아리아  ",assistantIcon:"orbit"}}).general).toMatchObject({assistantName:"아리아",assistantIcon:"orbit"});
+      expect(getSettings(other).general).toMatchObject({assistantName:"아리아",assistantIcon:"orbit"});
+      for(const name of ["x".repeat(41),"name\nother","name\u202eother","\ud800"]) {
+        expect(()=>updateSettings(db,{general:{assistantName:name,assistantIcon:"moon"}})).toThrow();
+        expect(getSettings(other).general).toMatchObject({assistantName:"아리아",assistantIcon:"orbit"});
+      }
+      expect(()=>updateSettings(db,{general:{assistantName:"new",assistantIcon:"https://fixture.invalid/icon.svg"}})).toThrow();
+      expect(getSettings(other).general).toMatchObject({assistantName:"아리아",assistantIcon:"orbit"});
+      for (const icon of ["rabbit","cat","dog","panda","bird","turtle","snail","squirrel","fish","paw","flower","heart","cloud"] as const) {
+        expect(updateSettings(db,{general:{assistantIcon:icon}}).general.assistantIcon).toBe(icon);
+        expect(getSettings(other).general.assistantIcon).toBe(icon);
+      }
+      db.setSetting("general.assistantName","unsafe\nvalue");db.setSetting("general.assistantIcon","constructor");
+      expect(getSettings(other).general).toMatchObject({assistantName:"",assistantIcon:"solum"});
+      expect(resetSettings(db,"general").general).toMatchObject({assistantName:"",assistantIcon:"solum"});
+    } finally {other.close();}
+  });
+
   it("resets one section or everything, and leaves Solum's own notes alone", () => {
     db.setSetting("memory.connectedDirs", { "llm-wiki": "/notes" });
     updateSettings(db, { appearance: { theme: "dark" }, memory: { activeSystem: "llm-wiki" } });
     expect(resetSettings(db, "memory")).toEqual({ ...defaults, appearance: { ...defaults.appearance, theme: "dark" } });
     expect(resetSettings(db)).toEqual(defaults);
     expect(storedKeys()).toEqual(["memory.connectedDirs"]);
+  });
+
+  it("does not ask for Setup again after the General tab is reset", () => {
+    updateSettings(db, { general: { onboardingCompleted: true, language: "ko" } });
+    expect(resetSettings(db, "general").general).toEqual({ ...defaults.general, onboardingCompleted: true });
   });
 
   it.each([
@@ -127,6 +170,22 @@ describe("settings", () => {
     updateSettings(db, { memory: { activeSystem: "memory-forest" } });
     moveOldSettings(db);
     expect(getSettings(db).memory.activeSystem).toBe("memory-forest");
+  });
+
+  it("takes the programs that Solum never asked off an old list of Auto, once, and keeps the rest in its order", () => {
+    updateSettings(db, { models: { providerPriority: ["claude", "grok", "agy", "ollama/small", "cursor-agent", "codex"] } });
+    moveOldSettings(db);
+    expect(getSettings(db).models.providerPriority).toEqual(["claude", "ollama/small", "codex"]);
+    // Whoever puts one there later has chosen it.
+    updateSettings(db, { models: { providerPriority: ["claude", "grok"] } });
+    moveOldSettings(db);
+    expect(getSettings(db).models.providerPriority).toEqual(["claude", "grok"]);
+  });
+
+  it("does not store a list for somebody who never changed it", () => {
+    moveOldSettings(db);
+    expect(db.getSetting("models.providerPriority")).toBeNull();
+    expect(getSettings(db)).toEqual(defaults);
   });
 
   it("lets outside agents change only how Solum looks", () => {

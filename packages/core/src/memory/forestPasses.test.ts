@@ -58,7 +58,7 @@ afterEach(() => { db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true,
 
 const leftovers = () => (existsSync(join(dir, "workspace/forest")) ? readdirSync(join(dir, "workspace/forest")) : []);
 
-describe.skipIf(!python)("a pass that goes well", { timeout: 20_000 }, () => {
+describe.skipIf(!python)("a pass that goes well", () => {
   it.each(["claude", "codex"])("works on a copy with the tools of Solum alone, and puts the pages in place at the end, with %s", async (model) => {
     const before = everything();
     act(`await use("read", { path: "04 stm/kiln.md" }); await use("forest", { args: ["forest", "search", "kiln", "--root", "studio-forest", "--as=x"] });
@@ -165,7 +165,7 @@ describe.skipIf(!python)("the tools", () => {
   });
 });
 
-describe.skipIf(!python)("a model that does what it should not", { timeout: 20_000 }, () => {
+describe.skipIf(!python)("a model that does what it should not", () => {
   /** The forest and everything beside it is byte for byte as before. */
   async function unchanged(work: () => Promise<unknown>) {
     page("../beside.txt", "mine");
@@ -320,6 +320,17 @@ describe.skipIf(!python)("what is kept back", () => {
     expect(JSON.stringify(told())).not.toMatch(/Project Heron/);
   });
 
+  it("gives the model pages without personal data in private mode, and writes the real values back", async () => {
+    updateSettings(db, { privacy: { privateMode: true, privateNames: ["Fern Moss"], keepSentText: true } });
+    page("04 stm/fern moss.md", "# Fern Moss\n\nmail fern@example.com\n");
+    act('await use("list", {}); await use("read", { path: "04 stm/fern moss.md" }); await use("edit", { path: "04 stm/fern moss.md", old: "mail [EMAIL_1]", new: "mail [EMAIL_1] or [PERSON_1]" }); end("I wrote to [PERSON_1].");');
+    const done = await go(); expect(done!.log).toBe("I wrote to Fern Moss.");
+    expect(readFileSync(file("04 stm/fern moss.md"), "utf8")).toBe("# Fern Moss\n\nmail fern@example.com or Fern Moss\n");
+    const log = new SentLog(db), [entry] = log.list().entries, out = JSON.stringify([told(), json("asked"), log.text(entry!.id)]);
+    expect(out).toContain("[EMAIL_1]"); expect(out).not.toMatch(/fern moss|fern@/i);
+    expect(entry!.parts.at(-1)).toEqual({ kind: "hidden", count: 2, kinds: { person: 1, email: 1 } });
+  });
+
   it("keeps what tools have answered in the list of what was sent, while the user wants the text kept", async () => {
     updateSettings(db, { privacy: { keepSentText: true } });
     act('await use("read", { path: "04 stm/kiln.md" }); end("ok");');
@@ -394,7 +405,7 @@ describe.skipIf(!python)("the yes and the budget", () => {
   });
 });
 
-describe.skipIf(!python)("next to others in the same forest", { timeout: 20_000 }, () => {
+describe.skipIf(!python)("next to others in the same forest", () => {
   const during = (script: string) => act(`await write("04 stm/kiln.md", "# Kiln\\n\\nIt is red.\\n"); ${script} end("ok");`);
 
   it("stops when somebody has changed, added or removed a page meanwhile, and their work stays", async () => {
@@ -485,7 +496,7 @@ describe.skipIf(!python)("a stop in the middle", () => {
     expect(passes.giveUp()).toBeUndefined();
     expect(await passes.recover()).toEqual({ left: ["04 stm/bowl.md"], kept: [] }); expect(passes.kept).toBeUndefined();
     expect([readFileSync(file("04 stm/bowl.md"), "utf8"), readFileSync(file("04 stm/kiln.md"), "utf8")]).toEqual(["MINE", "# Kiln\n\nIt is blue.\n"]);
-  }, 30_000);
+  });
 
   it("gives up on a forest that is gone, and keeps what would have gone back", async () => {
     cpSync(root, join(dir, "copy"), { recursive: true }); writeFileSync(join(dir, "copy/04 stm/kiln.md"), "NEW KILN\n");
@@ -495,7 +506,7 @@ describe.skipIf(!python)("a stop in the middle", () => {
     const folder = passes.giveUp()!;
     expect([passes.unfinished, readFileSync(join(folder, "before/0"), "utf8")]).toEqual([undefined, "# Kiln\n\nIt is blue.\n"]);
     expect([folder.startsWith(passes.kept!), passes.kept]).toEqual([true, join(dir, "workspace/forest/kept")]);
-  }, 30_000);
+  });
 
   it("keeps what an editor writes into the old file while the new one is put in place", async () => {
     cpSync(root, join(dir, "copy"), { recursive: true }); writeFileSync(join(dir, "copy/04 stm/kiln.md"), "NEW KILN\n");

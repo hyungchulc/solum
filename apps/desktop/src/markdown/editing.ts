@@ -66,12 +66,15 @@ export function toggleLink(text:string,from:number,to:number):Edit {
   return {from,to,text:`[${inner}](https://)`,select:[from+inner.length+3,from+inner.length+11]}
 }
 
+/** A Korean date, such as `2026. 12. 29.` or `12. 29.`, begins like an item of a numbered list. `1. 12. 29.` is an item with a date. */
+const DATE=/^[ \t]*(?:\d{4}\.[ \t]*\d{1,2}\.|\d{1,2}\.[ \t]*\d{1,2}\.(?![ \t]*\d{1,2}\.|\d))/
+
 /** Enter in a list or a quote: the next item, or the end of the list when this one is empty. Undefined for an ordinary new line. */
 export function continueLine(text:string,cursor:number):Edit|undefined {
   const start=text.lastIndexOf('\n',cursor-1)+1
   const line=text.slice(start,cursor)
   const found=/^([ \t]*)(?:([-*+])|(\d{1,8})([.)])|(>))[ \t]+(\[[ xX]\][ \t]+)?/.exec(line)
-  if(!found) return undefined
+  if(!found||DATE.test(line)) return undefined
   const end=text.indexOf('\n',cursor)
   if(line.length===found[0].length&&!text.slice(cursor,end<0?undefined:end).trim()) return {from:start,to:cursor,text:'',select:[start,start]}
   const [,indent,bullet,number,dot,quote,task]=found

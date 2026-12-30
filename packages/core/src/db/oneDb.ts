@@ -15,12 +15,14 @@ import type {
 } from "../types.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { LINKS_SCHEMA } from "./recordLinks.js";
+import { MEETING_COMPLETION_SCHEMA } from "../meetings/meetingCompletion.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 import { rememberBackupFolder } from "./backupFolderPointer.js";
+import { holds } from "./searchIndex.js";
 import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
-import { isBusyError, scrubDatabase, type ScrubResult } from "./scrub.js";
+import { isBusyError, scrubDatabase, scrubInThread, ScrubLater, type SCRUB_WAITS, type ScrubResult } from "./scrub.js";
 
 // One row, marked in the same transaction as a permanent delete. The generation grows with every mark and the row is
 // kept after a scrub with `pending = 0`, so a generation number is never reused: an older scrub that finishes late cannot
@@ -38,6 +40,11 @@ export interface OneDbOptions {
   workspaceDir: string;
   /** Defaults to `<workspaceDir>/solum.db`. */
   dbPath?: string;
+  /**
+   * For a process that others wait for: a scrub runs in a thread of its own, once nobody has written for a moment. What writes for
+   * somebody goes through `writing`.
+   */
+  scrubLater?: typeof SCRUB_WAITS;
 }
 
 export interface CreateRecordInput {
@@ -136,9 +143,16 @@ const UPLOADS_DIR = "uploads";
 export type DatabaseRights = "private" | "shared" | "unknown";
 
 /** Notes and screen text are in the database. SQLite gives new side files the same mode. */
-function restrict(dbPath: string): DatabaseRights {
-  closeSync(openSync(dbPath, "a", 0o600));
-  if (process.platform === "win32") return "unknown";
+function restrict(dbPath: string): { rights:DatabaseRights; created:boolean } {
+  // Exclusive creation is a reliable, process-local first-open receipt. An
+  // empty but existing database is never mistaken for a new workspace.
+  let created=false;
+  try { closeSync(openSync(dbPath,"wx",0o600)); created=true; }
+  catch(error) {
+    if((error as NodeJS.ErrnoException).code!=="EEXIST")throw error;
+    closeSync(openSync(dbPath,"a",0o600));
+  }
+  if (process.platform === "win32") return {rights:"unknown",created};
   const modes = [dbPath, dbPath + "-wal", dbPath + "-shm"].filter((path) => existsSync(path)).map((path) => {
     try {
       chmodSync(path, 0o600);
@@ -147,7 +161,7 @@ function restrict(dbPath: string): DatabaseRights {
     }
     return statSync(path, { throwIfNoEntry: false })?.mode ?? 0;
   });
-  return modes.some((mode) => mode & 0o077) ? "shared" : "private";
+  return {rights:modes.some((mode) => mode & 0o077) ? "shared" : "private",created};
 }
 
 const SCHEMA = `
@@ -311,6 +325,8 @@ const restrictiveLegacyValue: Record<string, unknown> = {
   "connections.mcpServerEnabled": false, "connections.mcpHttpEnabled": false,
   "connections.tailscaleBridgeEnabled": false, "scheduler.enabled": false,
   "memory.autoIndexCaptures": false, "general.launchAtLogin": false,
+  "privacy.homeLocalOnly": true, "privacy.homeWebSearch": false,
+  "privacy.meetingAutoSummary": "off",
   "privacy.keepSentText": false, "privacy.skipSecureFields": true,
   "privacy.scrubCaptures": true, "privacy.flagSuspiciousDirectives": true,
   "privacy.gateStrictness": "strict", "models.routingMode": "manual",
@@ -516,7 +532,7 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
     params.push(filter.status);
   }
   if (filter.tag) {
-    clauses.push("EXISTS (SELECT 1 FROM json_each(records.tags) WHERE lower(value) = lower(?))");
+    clauses.push("EXISTS (SELECT 1 FROM json_each(records.tags) WHERE lower(nfc(value)) = lower(nfc(?)))");
     params.push(filter.tag);
   }
   if (filter.bookmarked !== undefined) clauses.push(`${filter.bookmarked ? "" : "NOT "}EXISTS (SELECT 1 FROM bookmarks WHERE record_id = records.id)`);
@@ -528,11 +544,8 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
   if (filter.captures === false) clauses.push("(type < 'capture' OR type > 'capture')");
   const search = filter.search?.trim();
   if (search) {
-    const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
-    clauses.push(
-      `(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\'
-        OR EXISTS (SELECT 1 FROM json_each(records.tags) WHERE value LIKE ? ESCAPE '\\'))`,
-    );
+    const { pattern, where } = holds(search);
+    clauses.push(`(${where("title")} OR ${where("body")} OR EXISTS (SELECT 1 FROM json_each(records.tags) WHERE ${where("value")}))`);
     params.push(pattern, pattern, pattern);
   }
   return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params };
@@ -637,8 +650,19 @@ export class OneDb {
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
   readonly rights: DatabaseRights = "private";
+  /** True only for the opener that exclusively created this database. */
+  readonly createdDatabase:boolean;
   private readonly persistent: boolean;
   private transactionDepth = 0;
+  private readonly later: ScrubLater | undefined;
+  private closed = false;
+  /**
+   * While a scrub runs in its own thread, which has the database for itself for up to a few seconds. SQLite holds up the whole thread
+   * of who writes then, so everything that can wait awaits this before it writes. It never fails.
+   */
+  scrubbing: Promise<unknown> | undefined;
+  /** What `writing` has under way, and when the last of it ended. */
+  private readonly writes = { open: 0, endedAt: 0 };
 
   constructor(options: OneDbOptions) {
     this.workspaceDir = resolve(options.workspaceDir);
@@ -647,17 +671,25 @@ export class OneDb {
     mkdirSync(this.workspaceDir, { recursive: true, mode: 0o700 });
     if (this.persistent) {
       mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
-      this.rights = restrict(this.dbPath);
-    }
+      const file=restrict(this.dbPath);
+      this.rights=file.rights;this.createdDatabase=file.created;
+    }else this.createdDatabase=true;
+    if (this.persistent && options.scrubLater) this.later = new ScrubLater(() => this.finishScrub(), () => (this.writes.open ? 0 : Date.now() - this.writes.endedAt), options.scrubLater);
     this.sqlite = new DatabaseSync(this.dbPath);
+    this.sqlite.function("nfc", { deterministic: true }, (text) => (typeof text === "string" ? text.normalize("NFC") : text));
     this.sqlite.exec(
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       // secure_delete overwrites the cells of deleted rows, so their text does not wait in free pages for reuse.
       "PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
     migrateLegacySettingsTable(this.sqlite);
-    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + SCRUB_STATE_SCHEMA);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA);
+    addColumn(this, "meeting_completion", "failure_reason", "TEXT");
+    addColumn(this, "meeting_completion", "speech_language", "TEXT");
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
+    // What the import wrote, to tell later what the user has changed. And for a deleted record, where it came from.
+    addColumn(this, "imported_notes", "written", "TEXT");
+    addColumn(this, "trash", "imported", "TEXT");
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.
@@ -678,6 +710,8 @@ export class OneDb {
   }
 
   close(): void {
+    this.closed = true;
+    this.later?.stop();
     this.sqlite.close();
   }
 
@@ -708,11 +742,72 @@ export class OneDb {
     return this.transactionDepth > 0 || (this.sqlite as { isTransaction?: boolean }).isTransaction === true;
   }
 
-  /** Runs the scrub if one is marked. Returns at once when nothing was deleted for good. */
+  /** Runs the scrub if one is marked, or has it run soon (`scrubLater`). Returns at once when nothing was deleted for good. */
   flushScrub(): ScrubResult {
     if (this.scrubGeneration() === null) return { scrubbed: true };
     if (this.inTransaction()) return { scrubbed: false, deferred: "transaction" };
-    return this.scrubNow();
+    if (!this.later) return this.scrubNow();
+    this.cutLog();
+    this.later.ask();
+    return { scrubbed: false, deferred: "later" };
+  }
+
+  /** Runs what may write, after a scrub that has the database now. The next one waits until this is over, for a while. */
+  async writing<T>(run: () => Promise<T>): Promise<T> {
+    this.writes.open++;
+    try {
+      await this.scrubbing;
+      return await run();
+    } finally {
+      this.writes.open--;
+      this.writes.endedAt = Date.now();
+    }
+  }
+
+  /** Runs a marked scrub now, and waits for it. With `scrubLater` everything else goes on meanwhile. */
+  async finishScrub(): Promise<ScrubResult> {
+    if (!this.later) return this.flushScrub();
+    while (this.scrubbing) await this.scrubbing;
+    const generation = this.closed ? null : this.scrubGeneration();
+    if (generation === null) return { scrubbed: true };
+    if (this.inTransaction()) return { scrubbed: false, deferred: "transaction" };
+    this.later.stop();
+    // Who writes all the same waits until it is over, as with a scrub in this thread, instead of failing after a few seconds.
+    const timeout = this.setTimeout(60_000);
+    const running = scrubInThread(this.sqlite, this.dbPath).finally(() => {
+      this.scrubbing = undefined;
+      if (!this.closed) this.setTimeout(timeout);
+    });
+    this.scrubbing = running.catch(() => {});
+    let result = await running;
+    // The database was closed meanwhile. The mark stays, and the next start does it again.
+    if (this.closed) return { scrubbed: false, deferred: "busy" };
+    if (result.scrubbed) result = this.clearMark(generation, result);
+    this.later.ended(result);
+    return result;
+  }
+
+  /** Returns what it was. */
+  private setTimeout(ms: number): number {
+    const { timeout } = this.sqlite.prepare("PRAGMA busy_timeout").get() as { timeout: number };
+    this.sqlite.exec(`PRAGMA busy_timeout = ${ms}`);
+    return timeout;
+  }
+
+  /**
+   * Copies the pages in which the deleted text is overwritten into the database and empties the log, which has it as it was. This
+   * takes milliseconds, so it does not wait for the scrub. When somebody else has the database, the scrub does this too.
+   */
+  private cutLog(): void {
+    if (this.scrubbing) return;
+    const timeout = this.setTimeout(0);
+    try {
+      this.sqlite.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    } catch (error) {
+      if (!isBusyError(error)) throw error;
+    } finally {
+      this.setTimeout(timeout);
+    }
   }
 
   /**
@@ -727,7 +822,10 @@ export class OneDb {
     const generation = this.scrubGeneration();
     if (generation === null) return { scrubbed: true };
     const result = this.runScrub();
-    if (!result.scrubbed) return result;
+    return result.scrubbed ? this.clearMark(generation, result) : result;
+  }
+
+  private clearMark(generation: number, result: ScrubResult): ScrubResult {
     let cleared: number;
     try {
       cleared = Number(this.sqlite.prepare("UPDATE scrub_state SET pending = 0 WHERE id = 1 AND generation = ? AND pending = 1").run(generation).changes);
@@ -741,7 +839,7 @@ export class OneDb {
     return result;
   }
 
-  /** The VACUUM, the WAL checkpoint and the search-index rebuild. Kept apart so a test can place a concurrent mark inside a scrub. */
+  /** The VACUUM, the WAL checkpoint and the cleaning of the search index. Kept apart so a test can place a concurrent mark inside a scrub. */
   private runScrub(): ScrubResult {
     return scrubDatabase(this.sqlite);
   }
@@ -842,13 +940,15 @@ export class OneDb {
   updateRecord(id: string, patch: UpdateRecordInput, actor?: string): OneDbRecord | null {
     const set = columnsOf(patch);
     if (actor === undefined) this.write(id, set);
-    else {
-      this.transaction(() => {
-        noteEdit(this.sqlite, id, actor, set);
-        this.write(id, set);
-      });
-    }
+    else this.transaction(() => this.editRecord(id, patch, actor));
     return this.getRecord(id);
+  }
+
+  /** The same for a caller that holds the transaction. */
+  editRecord(id: string, patch: UpdateRecordInput, actor: string): void {
+    const set = columnsOf(patch);
+    noteEdit(this.sqlite, id, actor, set);
+    this.write(id, set);
   }
 
   /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */
@@ -922,7 +1022,7 @@ export class OneDb {
     return meta;
   }
 
-  /** Puts a file into the workspace. Until `listFile`, nothing knows of it. */
+  /** Puts a file into the workspace. `listFile` has to follow before anything else happens, or it is removed with the deleted files. */
   storeFile(input: Omit<AddAttachmentInput, "recordId">): AttachmentMeta {
     const id = randomUUID();
     const name = baseName(input.name) || "file";
@@ -940,6 +1040,8 @@ export class OneDb {
 
     const absolutePath = join(this.workspaceDir, meta.relativePath);
     mkdirSync(dirname(absolutePath), { recursive: true });
+    // Until it is listed, it counts as one to be removed. So nothing stays when Solum stops in between.
+    this.sqlite.prepare("INSERT OR IGNORE INTO deleted_files VALUES (?)").run(meta.relativePath);
     try {
       writeFileSync(absolutePath, input.bytes, { flag: "wx", mode: 0o600 });
     } catch (error) {
@@ -952,6 +1054,7 @@ export class OneDb {
   /** For a file that did not get listed. */
   dropFile({ relativePath }: AttachmentMeta): void {
     rmSync(join(this.workspaceDir, relativePath), { force: true });
+    this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?").run(relativePath);
   }
 
   /** Makes a stored file an attachment. The caller holds the transaction. */
@@ -962,6 +1065,7 @@ export class OneDb {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(id, recordId ?? null, name, mimeType, sizeBytes, relativePath, kind, uploadedAt);
+    this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?").run(relativePath);
     if (recordId !== undefined) this.sqlite.prepare("UPDATE records SET updated_at = ? WHERE id = ?").run(uploadedAt, recordId);
   }
 
@@ -1080,8 +1184,6 @@ export class OneDb {
 
   /** Returns true when sample data was inserted. */
   seedDemoDataIfEmpty(now: Date = new Date()): boolean {
-    if (this.sqlite.prepare("SELECT 1 FROM records LIMIT 1").get()) return false;
-
     const at = (dayOffset: number, hour: number, minute = 0) =>
       new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, hour, minute).toISOString();
     const monday = -((now.getDay() + 6) % 7);
@@ -1193,7 +1295,10 @@ export class OneDb {
       },
     ];
 
-    this.transaction(() => {
+    return this.transaction(() => {
+      // Another process could create a record between first open and seeding.
+      // Check under the same write lock that inserts the samples.
+      if (this.sqlite.prepare("SELECT 1 FROM records LIMIT 1").get()) return false;
       for (const sample of samples) {
         // Sample text was not written by the user, so it is not tagged as trusted.
         this.createRecord({ ...sample, provenance: "tool_output", properties: { demo: true } });
@@ -1218,22 +1323,24 @@ export class OneDb {
           ],
         });
       }
+      return true;
     });
-    return true;
   }
 
   // Internals
 
   /** Takes the write lock first, so what `work` reads cannot change under it in another process. */
   transaction<T>(work: () => T): T {
-    this.sqlite.exec("BEGIN IMMEDIATE");
+    // One inside another is a part of it: it can fail alone, and nothing of it stays when the outer one fails.
+    const inner = this.transactionDepth > 0;
+    this.sqlite.exec(inner ? "SAVEPOINT inner" : "BEGIN IMMEDIATE");
     this.transactionDepth++;
     try {
       const result = work();
-      this.sqlite.exec("COMMIT");
+      this.sqlite.exec(inner ? "RELEASE inner" : "COMMIT");
       return result;
     } catch (error) {
-      this.sqlite.exec("ROLLBACK");
+      this.sqlite.exec(inner ? "ROLLBACK TO inner; RELEASE inner" : "ROLLBACK");
       throw error;
     } finally {
       this.transactionDepth--;
