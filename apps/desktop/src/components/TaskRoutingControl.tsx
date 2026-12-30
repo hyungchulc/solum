@@ -1,8 +1,9 @@
 import {useEffect, useId, useRef, useState} from 'react'
 import type {RecordTaskRoutingDecision} from '../../../../packages/core/src/db/taskRoutingStore'
-import {parseAssignee, type TaskExecutionTarget, type TaskExecutionTargetSpec, type TaskRoutingReason} from '../../../../packages/core/src/db/taskRouting'
+import {MAX_ASSIGNEE_LENGTH, parseAssignee, parseTaskExecutionTarget, type TaskExecutionTarget, type TaskExecutionTargetSpec, type TaskRoutingReason} from '../../../../packages/core/src/db/taskRouting'
 import {useI18n, type MessageKey} from '../i18n'
 import {useApi} from '../workspace'
+import type {OneDbRecord} from '../api'
 
 const targets = {delegate:'Delegate',auto:'Auto',local:'Only on this computer',cloud:'Cloud agents',manual_required:'Manual choice required'} satisfies Record<TaskExecutionTarget|'manual_required',MessageKey>
 const reasons = {
@@ -13,6 +14,25 @@ const reasons = {
   cloud_quota_exhausted:'Cloud quota headroom is exhausted.', cloud_quota_unknown:'Cloud quota headroom is unknown.',
   assignee_selected:'Assigned to the named assignee.', cloud_selected:'Cloud has an eligible agent with confirmed quota headroom.',
 } satisfies Record<TaskRoutingReason,MessageKey>
+/** Who a task was given to, when the user has chosen. Auto is what every other task has, so it is not said. */
+export function ChosenTarget({record}:{record:OneDbRecord}) {
+  const {t}=useI18n()
+  if(record.type!=='task'||record.properties.taskExecutionTarget===undefined)return null
+  let spec:TaskExecutionTargetSpec
+  try{spec=parseTaskExecutionTarget(record.properties.taskExecutionTarget)}catch{return null}
+  if(spec.target==='auto'&&!spec.assignee)return null
+  return <span className="block muted break-words" title={t('Execution target')}>{spec.assignee??t(targets[spec.target])}</span>
+}
+/** For a task that is not there yet. It goes into the record with everything else in the form. */
+export function NewTaskTarget({value,change}:{value:TaskExecutionTargetSpec;change:(value:TaskExecutionTargetSpec)=>void}) {
+  const {t}=useI18n()
+  return <details className="disclosure"><summary>{t('Task execution target')}</summary><div className="space-y-3 pt-2">
+    <p className="muted">{t('This saves a preference and preview only. It does not start or send the task.')}</p>
+    <label>{t('Execution target')}<select className="field" value={value.target} onChange={e=>change({target:e.target.value as TaskExecutionTarget})}>{(['delegate','auto','local','cloud'] as const).map(key=><option key={key} value={key}>{t(targets[key])}</option>)}</select></label>
+    {value.target==='delegate'&&<label>{t('Assignee')}<input className="field" required pattern=".*\S.*" maxLength={MAX_ASSIGNEE_LENGTH} value={value.assignee??''} onChange={e=>change({target:'delegate',assignee:e.target.value})}
+      onInvalid={e=>{e.currentTarget.closest('details')!.open=true}}/></label>}
+  </div></details>
+}
 interface Props {recordId:string; blocked:boolean; busy:boolean; save:(target:TaskExecutionTargetSpec|null,expected:TaskExecutionTargetSpec|null)=>Promise<RecordTaskRoutingDecision|undefined>}
 /** A preview and saved preference, never a dispatch. Mounted only for an existing task. */
 export function TaskRoutingControl({recordId,blocked,busy,save}:Props) {
