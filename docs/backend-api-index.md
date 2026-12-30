@@ -143,7 +143,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PUT | `/api/security/exclusions` | — | write | — | — | Replaces the exclusion rules |
 | POST | `/api/security/test-gate` | — | pure | — | — | Tests the execution gate for a request without running it |
 | GET | `/api/usage` | — | read | — | — | Usage and routing history |
-| POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes); `automatic: true` needs onboarding finished (409) |
+| POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes of Claude Code, Codex, Grok, Antigravity and Cursor) and lets a whole reading with room end a limit; `automatic: true` needs onboarding finished (409) |
 | GET | `/api/onboarding` | — | read | — | #341 | Detects installed CLIs/agents for Setup (no sign-in check) |
 | GET | `/api/onboarding/sign-in` | yes | starts | — | #341 | Asks each installed CLI whether it is signed in (starts programs) |
 | POST | `/api/agents/check` | — | read | — | — | Read-only MCP server check and tool discovery |
