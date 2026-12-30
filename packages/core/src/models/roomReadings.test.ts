@@ -136,6 +136,9 @@ describe("what the programs say when they are asked", () => {
     limits.save("claude", [{ window: "seven_day", reached: true, resetsAt: inHours(3).toISOString() }], { answered: false, now: new Date() });
     new LimitChecks(db).read([status(row("seven_day", 40))], inHours(1));
     expect(limits.list()).toMatchObject([{ reached: true }]);
+    // Its time is over, so the next number is about another window.
+    new LimitChecks(db).read([{ ...status({ ...row("seven_day", 30), resetsAt: inHours(100).toISOString() }), asked: inHours(4).toISOString() }], inHours(4));
+    expect(limits.list(inHours(4))).toMatchObject([{ reached: false, usedPct: 30, over: false }]);
     limits.save("claude", [], { answered: true, now: new Date() });
     new LimitChecks(db).read([status(row("seven_day", 100))], inHours(1));
     expect(limits.list()).toMatchObject([{ usedPct: 100 }]);

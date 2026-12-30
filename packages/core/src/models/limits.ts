@@ -185,7 +185,7 @@ export class LimitLog {
       for (const { window = "", usedPct, reached, resetsAt, over } of readings) {
         if (over) continue;
         const row = sqlite.prepare("SELECT reached, used_pct, resets_at, known_as, at, source FROM model_limits WHERE model = ? AND window = ?").get(model, window) as { reached: number; used_pct: number | null; resets_at: string | null; known_as: string | null; at: string; source: string | null } | undefined;
-        if (asked && row && (row.reached === 1 || row.at >= asked.toISOString() && row.at <= now.toISOString())) continue;
+        if (asked && row && (row.reached === 1 && (row.resets_at ?? "~") > now.toISOString() || row.at >= asked.toISOString() && row.at <= now.toISOString())) continue;
         // A report without a time does not take back the one that it gave before for the same window.
         const reset = resetsAt ?? (row?.resets_at && row.resets_at > now.toISOString() ? row.resets_at : null);
         const same = row?.known_as && reset && Math.abs(Date.parse(row.known_as) - Date.parse(reset)) < SAME_WINDOW_MS;
