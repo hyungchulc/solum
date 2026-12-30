@@ -1,11 +1,13 @@
 import type { Reached } from "../adapters/mcpReach.js";
-import { parseHtml, type HtmlNode } from "../transfer/html.js";
 import { GoogleError, type GoogleConnection } from "./google.js";
+import { beginning, mailText, roomFromNewest, ThreadText, withoutMarkedQuotes } from "./mailText.js";
+
+export { htmlToText } from "./mailText.js";
 
 /**
  * Gmail read-only for the Google account (#521, slice 1 of docs/research/connector-catalog.md): search with a Gmail
  * query, read a thread or one message. Every answer is bounded: at most `maxMessageChars` of one message and
- * `maxThreadChars` of a thread, attachments listed by name only and never fetched. Nothing here creates drafts or
+ * `maxThreadChars` of a thread, which its newest message gets first (#731), attachments listed by name only and never fetched. Nothing here creates drafts or
  * sends: the `gmail.compose` and `gmail.send` scopes are not asked for, and the registry refuses them in this build.
  *
  * Everything that comes back is mail from somebody else: every message carries the provenance `mail`, which the
@@ -21,13 +23,16 @@ export const GMAIL_LIMITS = {
   attachments: 50,
   messages: 100,
   defaultMessageChars: 4000,
+  /** For the newest message of a thread, when nobody has said how much of a message is wanted. It is the one that is asked about. */
+  newestMessageChars: 10_000,
   mostMessageChars: 50_000,
   defaultThreadChars: 20_000,
   mostThreadChars: 200_000,
   defaultSearch: 10,
   mostSearch: 50,
-  /** Bytes of one answer that are read, and how many of a body are decoded before the cut. */
+  /** Bytes of one answer that are read, and how many of each part of a message are decoded. Most of an HTML part can be looks. */
   answerBytes: 4 * 1024 * 1024,
+  partBytes: 2 * 1024 * 1024,
   withinMs: 20_000,
 };
 
@@ -60,9 +65,9 @@ export interface GmailMessage {
   subject?: string;
   date?: string;
   snippet: string;
-  /** The plain text of the message: at most `maxMessageChars` characters, and what the thread has left. */
+  /** The text of the message: at most `maxMessageChars` characters, and what the thread has left. In a thread, "[quoted text left out]" stands for what an earlier message has already. */
   text: string;
-  /** Characters the text had before the cut (for a message larger than Solum decodes for the limit, the decoded part). */
+  /** Characters the text had before the cut (for a message larger than Solum decodes, the decoded part). */
   length: number;
   truncated: boolean;
   /** Names and sizes only. Attachments are never fetched. */
@@ -73,9 +78,20 @@ export interface GmailMessage {
 export interface GmailThread {
   id: string;
   subject?: string;
+  /** In the order of time. */
   messages: GmailMessage[];
   /** Something of the thread was cut: a message text, a message over the cap, or the end of the thread budget. */
   truncated: boolean;
+  /** What was cut, and how to get it. Only there when something was. */
+  cut?: {
+    /** Messages above whose text goes on, or of which there is no text here, the newest first. */
+    messageIds: string[];
+    /** The oldest messages of a very long thread, which are not above, the newest first. At most a hundred are named. */
+    olderMessageIds?: string[];
+    /** How many of those there are. */
+    olderMessages?: number;
+    how: string;
+  };
   provenance: "mail";
 }
 
@@ -95,7 +111,6 @@ export class GmailError extends Error {
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const HEADER_NAMES = ["from", "to", "cc", "subject", "date"] as const;
 type HeaderName = typeof HEADER_NAMES[number];
-const BLOCK_TAGS = new Set(["p", "div", "br", "tr", "li", "table", "section", "article", "header", "footer", "blockquote", "pre", "hr", "h1", "h2", "h3", "h4", "h5", "h6"]);
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 function jsonOf(text: string): Record<string, unknown> | undefined {
@@ -103,19 +118,6 @@ function jsonOf(text: string): Record<string, unknown> | undefined {
     const value: unknown = JSON.parse(text);
     return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
   } catch { return undefined; }
-}
-
-const tidy = (text: string) => text.replace(/\r\n?/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-
-/** HTML of a mail as text. Nothing in it is run or loaded; a block element ends a line. */
-export function htmlToText(html: string): string {
-  const walk = (node: HtmlNode): string => {
-    if (typeof node === "string") return node;
-    if (node.tag === "head" || node.tag === "style" || node.tag === "script" || node.tag === "template") return "";
-    const inner = node.children.map(walk).join("");
-    return BLOCK_TAGS.has(node.tag) ? `\n${inner}\n` : inner;
-  };
-  return tidy(walk(parseHtml(html)).replace(/[ \t\u00a0]+/g, " ").replace(/ *\n */g, "\n"));
 }
 
 /** Gmail sends bodies as base64url. Only what fits in `maxBytes` is decoded. */
@@ -223,29 +225,33 @@ export class GmailReader {
     const maxMessageChars = boundedChars(options.maxMessageChars, this.options.maxMessageChars ?? GMAIL_LIMITS.defaultMessageChars, GMAIL_LIMITS.mostMessageChars, "maxMessageChars");
     const { body } = await this.call(`/users/me/threads/${threadId}`, { format: "full" }, { most: GMAIL_LIMITS.answerBytes, ...(options.signal && { signal: options.signal }) });
     const raw = Array.isArray(body.messages) ? body.messages as unknown[] : [];
-    let remaining = maxChars, truncated = raw.length > GMAIL_LIMITS.messages;
-    const messages: GmailMessage[] = [];
-    for (const entry of raw.slice(0, GMAIL_LIMITS.messages)) {
-      const whole = messageOf(entry, threadId, maxMessageChars);
-      const take = Math.max(0, Math.min(whole.text.length, remaining));
-      const cut = take < whole.length;
-      remaining -= take;
-      if (cut) truncated = true;
-      messages.push({ ...whole, text: whole.text.slice(0, take), truncated: whole.truncated || cut });
-    }
+    // Gmail gives them in the order of time. Where it has said the times, that is made sure of, because it decides which one is the newest.
+    const inOrder = raw.map((entry) => ({ entry, at: Number((entry as { internalDate?: unknown } | null)?.internalDate) }));
+    if (inOrder.every(({ at }) => Number.isFinite(at))) inOrder.sort((a, b) => a.at - b.at);
+    const older = inOrder.slice(0, -GMAIL_LIMITS.messages), text = new ThreadText();
+    const whole = inOrder.slice(-GMAIL_LIMITS.messages).map(({ entry }) => { const { message, partly } = messageOf(entry, threadId); return { message: { ...message, text: text.next(message.text) }, partly }; });
+    const newest = options.maxMessageChars === undefined && this.options.maxMessageChars === undefined ? GMAIL_LIMITS.newestMessageChars : maxMessageChars;
+    const rooms = roomFromNewest(whole.map(({ message }) => message.text.length), maxChars, (fromNewest) => (fromNewest ? maxMessageChars : newest));
+    const messages = whole.map(({ message, partly }, index) => bounded(message, rooms[index]!, partly)), short = messages.filter((message) => message.truncated).map(({ id }) => id).filter(Boolean).reverse();
+    const truncated = older.length > 0 || messages.some((message) => message.truncated);
+    const olderIds = older.flatMap(({ entry }) => { const id = (entry as { id?: unknown } | null)?.id; return typeof id === "string" && ID.test(id) ? [id] : []; }).reverse().slice(0, 100);
     this.connected();
     const subject = messages.find((message) => message.subject)?.subject;
-    return { id: typeof body.id === "string" && ID.test(body.id) ? body.id : threadId, ...(subject && { subject }), messages, truncated, provenance: "mail" };
+    return { id: typeof body.id === "string" && ID.test(body.id) ? body.id : threadId, ...(subject && { subject }), messages, truncated,
+      ...(truncated && { cut: { messageIds: short, ...(older.length > 0 && { olderMessageIds: olderIds, olderMessages: older.length }), how: `These messages are not here in full. Read one with readMessage, its messageId and maxMessageChars up to ${GMAIL_LIMITS.mostMessageChars}.` } }),
+      provenance: "mail" };
   }
 
-  /** One message by its id. */
+  /** One message by its id, with what it quotes. When there is no room for all of it, the quotes go first. */
   async readMessage(messageId: string, options: { maxMessageChars?: number; signal?: AbortSignal } = {}): Promise<GmailMessage> {
     this.assertConnected();
     if (typeof messageId !== "string" || !ID.test(messageId)) throw new TypeError("That is not a Gmail message id.");
     const maxMessageChars = boundedChars(options.maxMessageChars, this.options.maxMessageChars ?? GMAIL_LIMITS.defaultMessageChars, GMAIL_LIMITS.mostMessageChars, "maxMessageChars");
     const { body } = await this.call(`/users/me/messages/${messageId}`, { format: "full" }, { most: GMAIL_LIMITS.answerBytes, ...(options.signal && { signal: options.signal }) });
     this.connected();
-    return messageOf(body, typeof body.threadId === "string" ? body.threadId : "", maxMessageChars);
+    const { message, partly } = messageOf(body, typeof body.threadId === "string" ? body.threadId : ""), { length } = message.text;
+    if (length <= maxMessageChars) return bounded(message, maxMessageChars, partly);
+    return { ...bounded({ ...message, text: withoutMarkedQuotes(message.text) }, maxMessageChars, partly), length, truncated: true };
   }
 
   /** Gmail reading has to be connected and turned on; nothing is read before that. */
@@ -334,28 +340,30 @@ function summaryOf(id: string, listedThread: unknown, meta: Record<string, unkno
   };
 }
 
-/** One message of a thread or a single message, its text bounded to `maxChars`. */
-function messageOf(raw: unknown, fallbackThread: string, maxChars: number): GmailMessage {
+/** A message with all of its text. `partly`: there is more of it than Solum decodes. */
+function messageOf(raw: unknown, fallbackThread: string): { message: Omit<GmailMessage, "length" | "truncated">; partly: boolean } {
   const node = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
   const fields = headerFields(node.payload);
   const parts: PayloadParts = { plain: [], html: [], attachments: [] };
   readParts(node.payload, parts);
-  // Enough bytes for many more characters than will be kept, so the cut is by characters, not in the middle of a letter.
-  const budget = maxChars * 4 + 64;
-  let text: string;
-  if (parts.plain.length) text = tidy(parts.plain.map((data) => decodeBase64Url(data, budget).text).join("\n\n"));
-  else if (parts.html.length) text = htmlToText(parts.html.map((data) => decodeBase64Url(data, budget).text).join("\n"));
-  else text = "";
-  const length = text.length;
+  let partly = false;
+  const all = (list: string[], between: string) => (list.length ? list.map((data) => { const { text, cut } = decodeBase64Url(data, GMAIL_LIMITS.partBytes); partly ||= cut; return text; }).join(between) : undefined);
+  const plain = all(parts.plain, "\n\n"), html = all(parts.html, "\n");
   return {
-    id: typeof node.id === "string" && ID.test(node.id) ? node.id : "",
-    threadId: typeof node.threadId === "string" && ID.test(node.threadId) ? node.threadId : fallbackThread,
-    ...fields,
-    snippet: typeof node.snippet === "string" ? node.snippet.replace(/\s+/g, " ").trim().slice(0, GMAIL_LIMITS.snippet) : "",
-    text: text.slice(0, maxChars),
-    length,
-    truncated: length > maxChars,
-    attachments: parts.attachments,
-    provenance: "mail",
+    message: {
+      id: typeof node.id === "string" && ID.test(node.id) ? node.id : "",
+      threadId: typeof node.threadId === "string" && ID.test(node.threadId) ? node.threadId : fallbackThread,
+      ...fields,
+      snippet: typeof node.snippet === "string" ? node.snippet.replace(/\s+/g, " ").trim().slice(0, GMAIL_LIMITS.snippet) : "",
+      text: mailText({ ...(plain !== undefined && { plain }), ...(html !== undefined && { html }) }),
+      attachments: parts.attachments,
+      provenance: "mail",
+    },
+    partly,
   };
+}
+
+/** The message with as much of its text as there is room for. */
+function bounded({ text, attachments, provenance, ...message }: Omit<GmailMessage, "length" | "truncated">, room: number, partly: boolean): GmailMessage {
+  return { ...message, text: beginning(text, room), length: text.length, truncated: partly || text.length > room, attachments, provenance };
 }

@@ -11,6 +11,8 @@ export interface TrayLabels {
   statusOffline: string
   open: string
   timeline: string
+  /** Not in the menu on a Mac. */
+  note: string
   pause: string
   resume: string
   quit: string
@@ -25,6 +27,7 @@ export function trayLabels(t: (key: MessageKey) => string): TrayLabels {
     statusOffline: t('Not connected'),
     open: t('Open Solum'),
     timeline: t('Open Timeline'),
+    note: t('Write a note or a task'),
     pause: t('Pause capture'),
     resume: t('Resume capture'),
     quit: t('Quit Solum'),
