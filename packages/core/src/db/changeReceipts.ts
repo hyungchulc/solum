@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import type { OneDb, UpdateRecordInput } from "./oneDb.js";
+import { followRepeat } from "./repeats.js";
 import { RECORD_COLUMNS, fieldsOf, HANGS_ON, noteChange, noteEdit, RecordTrash, type RecordField } from "./recordTrash.js";
 
 /** Who made a change that can be taken back: the assistant, for the message of the user in this turn, an agent over MCP after a yes, or a paired device of the user. */
@@ -117,12 +118,15 @@ export class ChangeReceipts {
     return this.db.transaction(() => {
       const state = this.look(recordId, receiptId);
       if (state.state !== "current") return state;
-      const { id, made, before } = this.find(recordId, receiptId)!, { sqlite } = this.db;
+      const { id, made, before } = this.find(recordId, receiptId)!, { sqlite } = this.db, was = this.row(recordId) as { status: string; repeats: string | null };
       if (made === "create") new RecordTrash(this.db).put(recordId, actor);
       else {
         noteEdit(sqlite, recordId, actor, Object.entries(before), "revert");
         sqlite.prepare(`UPDATE records SET ${Object.keys(before).map((name) => `${name} = ?`).join(", ")}, updated_at = ? WHERE id = ?`).run(...Object.values(before), new Date().toISOString(), recordId);
-        sqlite.prepare("UPDATE record_changes SET receipt = json_set(receipt, '$.undone', ?) WHERE id = ?").run(this.last(recordId)!.id!, id);
+        const note = this.last(recordId)!.id!;
+        // Done has made the next one of a task that repeats, so that goes as well while nobody has touched it.
+        if ("status" in before) followRepeat(this.db, recordId, was, actor);
+        sqlite.prepare("UPDATE record_changes SET receipt = json_set(receipt, '$.undone', ?) WHERE id = ?").run(note, id);
       }
       return this.look(recordId, receiptId);
     });

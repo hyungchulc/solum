@@ -10,6 +10,8 @@ import { textOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind } from "../types.js";
 import { AgeError, collect, decrypt, encrypt, HEADER_LIMIT, lockTo, recipientOf, sizeInside, unlockWithIdentity, type Unlock } from "./age.js";
 import { backupKey, encryptionId, isLockedKey, openKey, type BackupKey } from "./encryption.js";
+import { CheckedFiles } from "./checked.js";
+import { FileCount, type StartProgress } from "./progress.js";
 import { noteUnfinished, removeCutOff } from "./cutOff.js";
 import { BackupError, StaleBackupError, StoppedBackupError } from "./errors.js";
 
@@ -81,9 +83,12 @@ const isComplete = ({ complete, leftOut }: BackupSummary) => complete ?? !leftOu
 const posix = (path: string) => path.split(sep).join("/");
 const exists = async (path: string) => (await lstat(path).catch(() => null)) !== null;
 
-export async function hashFile(path: string, signal?: AbortSignal): Promise<string> {
+export async function hashFile(path: string, signal?: AbortSignal, read?: (bytes: number) => void): Promise<string> {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path, { signal })) hash.update(chunk as Buffer);
+  for await (const chunk of createReadStream(path, { signal })) {
+    hash.update(chunk as Buffer);
+    read?.((chunk as Buffer).length);
+  }
   return hash.digest("hex");
 }
 
@@ -95,7 +100,7 @@ export async function hashFile(path: string, signal?: AbortSignal): Promise<stri
 const isOfSystem = (name: string, beside: (name: string) => boolean) => /^(\.DS_Store|desktop\.ini|Thumbs\.db)$/i.test(name) || (name.startsWith("._") && beside(name.slice(2)));
 
 /** Every regular file under a folder, in a fixed order, and the links, which are not followed. Not what the system has left there. */
-async function listFiles(root: string): Promise<{ files: string[]; links: string[]; state: string }> {
+async function listFiles(root: string, found?: () => void): Promise<{ files: string[]; links: string[]; state: string }> {
   const files: string[] = [], links: string[] = [], state: string[] = [];
   const walk = async (dir: string) => {
     const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1)), names = new Set(entries.map(({ name }) => name));
@@ -106,6 +111,7 @@ async function listFiles(root: string): Promise<{ files: string[]; links: string
       else if (entry.isFile()) {
         const { size, mtimeMs } = await lstat(path);
         files.push(path);
+        found?.();
         state.push(`${path}\n${size}\n${mtimeMs}`);
       } else links.push(path);
     }
@@ -633,6 +639,9 @@ function requireSound(database: string, key: SolumText["key"]): void {
   }
 }
 
+/** Stands for the check of the database that SQLite makes. No file has a name with nothing before the slash. */
+const SOUND = "/sound";
+
 /**
  * Solum gives every file a name of its own right below these folders. The database of a backup that somebody else has made or changed
  * could name any other file of the user, and Solum would then send it with a chat, export it, or remove it with its record.
@@ -654,27 +663,45 @@ function requireOwnFiles(database: string): void {
 /**
  * Checks that every file is there and as it was, that nothing was added, and that the database is sound. Changes nothing. Of an
  * encrypted backup it checks the encrypted files, and needs no passphrase. It refuses all that a restore refuses before the passphrase
- * matters. Only the passphrase shows whether what is in them is right.
+ * matters. Only the passphrase shows whether what is in them is right. With `keep`, which is for the copy of a restore, a file that was
+ * checked before and has not changed since is not read again.
  */
-export async function verifyFolder(dir: string): Promise<StoredManifest> {
+export async function verifyFolder(dir: string, { tell, keep }: { tell?: (progress: Omit<StartProgress, "step">) => void; keep?: { file: string; copy: string } } = {}): Promise<StoredManifest> {
+  // Reading the lists themselves takes seconds with hundreds of thousands of files.
+  tell?.({ quiet: 120 });
   const manifest = await readManifest(dir);
-  const { files, links } = await listFiles(dir);
+  const checked = keep && !manifest.encrypted ? new CheckedFiles(keep.file, keep.copy, manifest.digest) : undefined;
+  const count = tell && new FileCount(manifest.files, tell);
+  const { files, links } = await listFiles(dir, count && (() => count.found()));
   const found = new Set(files.map((path) => posix(relative(dir, path))));
   found.delete(MANIFEST);
   for (const { path, bytes, sha256 } of manifest.files) {
     if (!found.delete(path)) throw told(BackupError, "This backup is damaged: {path} is missing.", { path });
-    if ((await lstat(join(dir, path))).size !== bytes || await hashFile(join(dir, path)) !== sha256) {
-      throw notAsItWas(path);
-    }
+    const at = join(dir, path), now = await lstat(at, { bigint: true }), since = Date.now();
+    if (Number(now.size) !== bytes) throw notAsItWas(path);
+    if (!checked?.has(path, sha256, now)) {
+      if (await hashFile(at, undefined, count && ((read) => count.bytes(read))) !== sha256) throw notAsItWas(path);
+      checked?.add(path, sha256, at, now, since);
+    } else count?.bytes(bytes);
+    count?.file();
     if (manifest.encrypted && SEALED_FILE.test(path)) requireSealed(path, await collect(createReadStream(join(dir, path), { end: HEADER_LIMIT - 1 }) as AsyncIterable<Buffer>), bytes);
   }
   const extra = [...found, ...links.map((path) => posix(relative(dir, path)))];
   if (extra.length) throw told(BackupError, "This backup was changed: {path} does not belong to it.", { path: extra[0]! });
   if (manifest.encrypted) await readLocks(dir, manifest);
   else {
-    requireSound(join(dir, DATABASE), "This backup is damaged: its database is not sound.");
-    requireOwnFiles(join(dir, DATABASE));
+    const at = join(dir, DATABASE), now = await lstat(at, { bigint: true }), since = Date.now();
+    const { sha256 } = manifest.files.find(({ path }) => path === DATABASE)!;
+    if (!checked?.has(SOUND, sha256, now)) {
+      checked?.write();
+      count?.quiet(Number(now.size));
+      requireSound(at, "This backup is damaged: its database is not sound.");
+      checked?.add(SOUND, sha256, at, now, since);
+    }
+    // Always, because it costs little and the copy may have been prepared by an older version.
+    requireOwnFiles(at);
   }
+  checked?.write();
   return manifest;
 }
 

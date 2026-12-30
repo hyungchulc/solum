@@ -442,7 +442,10 @@ describe("what this list goes by", () => {
       // A plugin of Solum's own, which tries whether it can get out of the temporary folder that process.ts has made for it (#498).
       "packages/core/src/appPlugins/enforcement.ts",
       "packages/core/src/appPlugins/folder.ts", "packages/core/src/appPlugins/process.ts",
-      "packages/core/src/backup/backup.ts", "packages/core/src/backup/cutOff.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
+      "packages/core/src/backup/backup.ts",
+      // Which files of a prepared restore were checked, beside its copy in `restore/`, and gone with it (#726).
+      "packages/core/src/backup/checked.ts",
+      "packages/core/src/backup/cutOff.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
       // Writes the backup folder pointer beside the workspace so a damaged database can still find its backups (#240).
       "packages/core/src/db/backupFolderPointer.ts",
       // Opens the list of a folder in a chat O_RDONLY to know its files; writes nothing.
@@ -599,6 +602,9 @@ describe("what this list goes by", () => {
     const selfPid = /\bstd::process::id\(\)/g;
     const timeline = native.find((path) => basename(path) === "native_timeline.rs")!;
     expect([...readFileSync(timeline, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()", "std::process::id()"]);
+    // Quick write tells Solum's own windows from the app in front by the same read-only number, and starts nothing.
+    const writes = native.find((path) => basename(path) === "quick_write.rs")!;
+    expect([...readFileSync(writes, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()"]);
     const writerFixture = native.find((path) => basename(path) === "native_capture_writer_bridge.rs")!;
     const writerSource=readFileSync(writerFixture,"utf8");
     const [writerProduction,writerTests]=writerSource.split("#[cfg(test)]");
@@ -612,7 +618,7 @@ describe("what this list goes by", () => {
     expect(native.filter((path) => {
       if(path===quick)return false;
       const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
-      return /\bprocess::|Command::new/.test(path === timeline ? source.replace(selfPid, "") : source);
+      return /\bprocess::|Command::new/.test(path === timeline || path === writes ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
   });
 });

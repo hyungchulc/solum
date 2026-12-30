@@ -3,9 +3,10 @@ use crate::managed_transport::{self as transport, ApiRequest, Connection};
 use futures_util::future::{AbortHandle, AbortRegistration, Abortable};
 use serde::{Deserialize, Serialize};
 use solum_managed_launch::{
-    start_owned_authenticated_cancellable, start_owned_authenticated_with_writer_channel,
-    ManagedHttpToken, OwnedCaptureWriterChannel, OwnedChild, ShutdownError, ShutdownOutcome,
-    StartupError,
+    earlier_service, start_owned_authenticated_cancellable,
+    start_owned_authenticated_with_writer_channel, waiting_restore, EarlierService,
+    ManagedHttpToken, OwnedCaptureWriterChannel, OwnedChild, ReceiptError, ShutdownError,
+    ShutdownOutcome, StartProgress, StartStep, StartupError, WaitingRestore,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::{
@@ -23,7 +24,10 @@ use std::{
 use tauri::{Manager, WebviewWindow};
 
 const EXIT_GRACE: Duration = Duration::from_secs(3);
+/// solumd itself gives up on a slow end after three seconds, or five while it starts.
+const EARLIER_GRACE: Duration = Duration::from_secs(6);
 // A cold launch on a busy machine can need more time. Keep receipt and proof strict.
+// This is how long solumd may say nothing new, not how long the start may take.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_REQUESTS: usize = 16;
 const MAX_CANCELLED: usize = 64;
@@ -39,6 +43,8 @@ enum Reason {
     PortUnavailable,
     LaunchTimeout,
     LaunchRejected,
+    /// Another service still holds the workspace.
+    AlreadyRunning,
     ChildExited,
     ChildStateUnknown,
     HealthUnavailable,
@@ -68,6 +74,55 @@ pub struct StatusReply {
     state: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<Reason>,
+    /// What the start is doing, or where it stopped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress: Option<ProgressReply>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    earlier: Option<EarlierReply>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restore: Option<RestoreReply>,
+}
+impl StatusReply {
+    fn unsupported() -> Self {
+        Self {
+            state: Status::Unavailable,
+            reason: Some(Reason::Unsupported),
+            progress: None,
+            earlier: None,
+            restore: None,
+        }
+    }
+}
+#[derive(Serialize)]
+struct ProgressReply {
+    step: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    done: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    percent: Option<u64>,
+    /// How long this step has been going on.
+    seconds: u64,
+}
+/// No number of a process: the window says only which start time it has shown.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EarlierReply {
+    since: String,
+    can_end: bool,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestoreReply {
+    id: String,
+    created_at: String,
+}
+/// What the user has asked for in the window of a start that did not succeed.
+#[derive(Default)]
+struct Orders {
+    end: Option<EarlierService>,
+    cancel_restore: Option<String>,
 }
 struct Slot {
     closed: bool,
@@ -76,6 +131,12 @@ struct Slot {
     reason: Option<Reason>,
     child: Option<OwnedChild>,
     connection: Option<Connection>,
+    /// With the moment when its step began.
+    progress: Option<(StartProgress, Instant)>,
+    earlier: Option<EarlierService>,
+    restore: Option<WaitingRestore>,
+    /// A restore to call off, asked for while the start was at it.
+    call_off: Option<String>,
 }
 impl Default for Slot {
     fn default() -> Self {
@@ -86,6 +147,10 @@ impl Default for Slot {
             reason: Some(Reason::NotBundled),
             child: None,
             connection: None,
+            progress: None,
+            earlier: None,
+            restore: None,
+            call_off: None,
         }
     }
 }
@@ -246,6 +311,8 @@ pub(crate) struct ManagedDaemonHost {
     slot: Mutex<Slot>,
     finished: Condvar,
     cancelled: AtomicBool,
+    /// Ends the start in progress: at the final exit, or to begin it again with an order.
+    interrupted: AtomicBool,
     capture_identity_checking: AtomicBool,
     capture_once_busy: AtomicBool,
     requests: Arc<Requests>,
@@ -263,10 +330,72 @@ impl ManagedDaemonHost {
         {
             return false;
         }
+        self.interrupted.store(false, Ordering::SeqCst);
+        // The final exit sets this one first and the other after it, so it is seen here or there.
+        if self.cancelled.load(Ordering::SeqCst) {
+            return false;
+        }
         slot.working = true;
         slot.status = Status::Starting;
         slot.reason = None;
+        slot.progress = None;
+        slot.earlier = None;
+        slot.restore = None;
+        slot.call_off = None;
         true
+    }
+    /// The news of the start in progress. A restore can be called off while it is only checked.
+    fn advance(&self, news: StartProgress, restore: impl FnOnce() -> Option<WaitingRestore>) {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let began = slot
+            .progress
+            .filter(|(before, _)| before.step == news.step)
+            .map_or_else(Instant::now, |(_, began)| began);
+        slot.progress = Some((news, began));
+        if news.step != StartStep::Restore {
+            slot.restore = None;
+        } else if slot.restore.is_none() {
+            slot.restore = restore();
+        }
+    }
+    /// The restore to call off when the start that was at it has ended, for another start.
+    fn begin_again(&self) -> Option<String> {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let id = slot.call_off.take()?;
+        slot.progress = None;
+        slot.restore = None;
+        self.interrupted.store(false, Ordering::SeqCst);
+        // As in `beginning`.
+        (!self.cancelled.load(Ordering::SeqCst)).then_some(id)
+    }
+    /// What the window can offer after a start that did not succeed.
+    fn left_over(&self, earlier: Option<EarlierService>, restore: Option<WaitingRestore>) {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        slot.earlier = earlier;
+        slot.restore = restore;
+    }
+    fn shown_earlier(&self, since: &str) -> Option<EarlierService> {
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        slot.earlier
+            .clone()
+            .filter(|earlier| slot.status == Status::Unavailable && earlier.since() == since)
+    }
+    /// Whether a start is to be made for it. One that is at it already is ended,
+    /// and then begins again by itself.
+    fn call_off(&self, id: &str) -> bool {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.restore.as_ref().map(|restore| restore.id.as_str()) != Some(id) {
+            return false;
+        }
+        if slot.status == Status::Starting {
+            slot.call_off = Some(id.to_owned());
+            self.interrupted.store(true, Ordering::SeqCst);
+        }
+        slot.status == Status::Unavailable
+    }
+    fn last_step(&self) -> Option<StartStep> {
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        slot.progress.map(|(progress, _)| progress.step)
     }
     fn admit(&self, child: OwnedChild, connection: Connection) -> bool {
         let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -277,6 +406,8 @@ impl ManagedDaemonHost {
         slot.connection = Some(connection);
         slot.status = Status::Ready;
         slot.reason = None;
+        slot.progress = None;
+        slot.restore = None;
         true
     }
     fn finished(&self, reason: Option<Reason>) {
@@ -398,12 +529,28 @@ impl ManagedDaemonHost {
         StatusReply {
             state: slot.status,
             reason: slot.reason,
+            progress: slot.progress.map(|(progress, began)| ProgressReply {
+                step: progress.step.as_str(),
+                done: progress.done,
+                total: progress.total,
+                percent: progress.percent,
+                seconds: began.elapsed().as_secs(),
+            }),
+            earlier: slot.earlier.as_ref().map(|earlier| EarlierReply {
+                since: earlier.since().to_owned(),
+                can_end: earlier.can_end(),
+            }),
+            restore: slot.restore.as_ref().map(|restore| RestoreReply {
+                id: restore.id.clone(),
+                created_at: restore.created_at.clone(),
+            }),
         }
     }
     /// Final exit closes admission, cancels in-flight native HTTP and ends only
     /// this child. A cancellable startup worker must finish dropping its child.
     pub(crate) fn close(&self) -> Option<Result<ShutdownOutcome, ShutdownError>> {
-        self.cancelled.store(true, Ordering::Release);
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.interrupted.store(true, Ordering::SeqCst);
         self.requests.close();
         let child = {
             let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -591,10 +738,17 @@ fn configure_daemon_env(
 fn launch(
     root: &Path,
     home: &Path,
-    cancelled: &AtomicBool,
+    host: &ManagedDaemonHost,
+    orders: Orders,
 ) -> Result<(OwnedChild, u16, ManagedHttpToken), Reason> {
+    let interrupted = &host.interrupted;
     let (node, entry) = bundled_paths(root).ok_or(Reason::NotBundled)?;
     let work = workspace(home).ok_or(Reason::WorkspaceUnavailable)?;
+    // It proves again that this is the service that the user saw. What cannot
+    // be ended still holds the workspace, and the start below says so.
+    if let Some(earlier) = orders.end {
+        earlier.end(EARLIER_GRACE);
+    }
     // An ephemeral allocation is not a reservation after drop. A racing
     // listener makes child bind/receipt fail; never adopt it. Each later
     // connection also requires proof before sending credential/data.
@@ -604,7 +758,7 @@ fn launch(
         .map_err(|_| Reason::PortUnavailable)?
         .port();
     drop(lease);
-    if cancelled.load(Ordering::Acquire) {
+    if interrupted.load(Ordering::SeqCst) {
         return Err(Reason::StartupFailed);
     }
     let mut command = Command::new(node);
@@ -613,17 +767,41 @@ fn launch(
     configure_daemon_env(&mut command, home, &work, port, username.as_deref())
         .ok_or(Reason::StartupFailed)?;
     configure_bundled_speech(&mut command, root);
-    let (child, token) = if crate::native_capture_identity::capture_profile_configured() {
-        start_owned_authenticated_with_writer_channel(command, port, STARTUP_TIMEOUT, cancelled)
-    } else {
-        start_owned_authenticated_cancellable(&mut command, port, STARTUP_TIMEOUT, cancelled)
+    if let Some(id) = orders.cancel_restore {
+        // solumd calls it off before anything else, or does not start.
+        command.env("SOLUM_CANCEL_RESTORE", id);
     }
-    .map_err(launch_reason)?;
+    let mut news = |progress| host.advance(progress, || waiting_restore(&work));
+    let (child, token) = if crate::native_capture_identity::capture_profile_configured() {
+        start_owned_authenticated_with_writer_channel(
+            command,
+            port,
+            STARTUP_TIMEOUT,
+            interrupted,
+            &mut news,
+        )
+    } else {
+        start_owned_authenticated_cancellable(
+            &mut command,
+            port,
+            STARTUP_TIMEOUT,
+            interrupted,
+            &mut news,
+        )
+    }
+    .map_err(|error| launch_reason(error, host.last_step()))?;
     Ok((child, port, token))
 }
 
-fn launch_reason(error: StartupError) -> Reason {
+fn launch_reason(error: StartupError, last: Option<StartStep>) -> Reason {
     match error {
+        // It waits for the lock for some seconds and ends when it does not get
+        // it. The end of its output can be seen before its exit.
+        StartupError::Exited | StartupError::Receipt(ReceiptError::MissingReceipt)
+            if last == Some(StartStep::Lock) =>
+        {
+            Reason::AlreadyRunning
+        }
         StartupError::Timeout => Reason::LaunchTimeout,
         StartupError::Receipt(_) => Reason::LaunchRejected,
         StartupError::Exited => Reason::ChildExited,
@@ -701,13 +879,13 @@ pub(crate) fn capture_once_from_tray(app: &tauri::AppHandle, workspace: String, 
 
 pub fn start_for_app(app: &tauri::App) {
     if !tauri::is_dev() {
-        start_for_handle(app.handle());
+        start_for_handle(app.handle(), Orders::default());
     }
 }
 
 /// Shared initialization and explicit retry: only one worker can admit a
 /// fresh owned child. No caller supplies paths, credentials, or port.
-fn start_for_handle(app: &tauri::AppHandle) {
+fn start_for_handle(app: &tauri::AppHandle, orders: Orders) {
     let host = app.state::<ManagedDaemonHost>();
     if !host.beginning() {
         return;
@@ -717,54 +895,80 @@ fn start_for_handle(app: &tauri::AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let host = handle.state::<ManagedDaemonHost>();
-        let result = match (root, home) {
-            (Some(root), Some(home)) => launch(&root, &home, &host.cancelled),
-            (None, _) => Err(Reason::NotBundled),
-            (_, None) => Err(Reason::WorkspaceUnavailable),
-        };
-        let reason = match result {
-            Ok((mut child, port, token)) => {
-                let connection = Connection {
-                    port,
-                    token: Arc::new(token),
-                };
-                let health = tauri::async_runtime::block_on(transport::startup_health_retry(
-                    connection.clone(),
-                    || {
-                        if host.cancelled.load(Ordering::Acquire) {
-                            return Err(transport::StartupHealthStop::Cancelled);
-                        }
-                        match child.try_wait() {
-                            Ok(None) => Ok(()),
-                            Ok(Some(_)) => Err(transport::StartupHealthStop::ChildExited),
-                            Err(_) => Err(transport::StartupHealthStop::ChildUnknown),
-                        }
-                    },
-                ));
-                match health {
-                    Ok(()) => {
-                        if host.cancelled.load(Ordering::Acquire) {
-                            Some(Reason::Exited)
-                        } else if host.admit(child, connection) {
-                            None
-                        } else {
-                            Some(Reason::HealthAdmissionRejected)
-                        }
-                    }
-                    Err(error) => Some(health_reason(error)),
-                }
+        let mut reason = attempt(&host, root.as_deref(), home.as_deref(), orders);
+        // Child drop/reap in there completes before another attempt.
+        while reason.is_some() {
+            let Some(id) = host.begin_again() else { break };
+            let orders = Orders {
+                end: None,
+                cancel_restore: Some(id),
+            };
+            reason = attempt(&host, root.as_deref(), home.as_deref(), orders);
+        }
+        if let (Some(reason), Some(root), Some(home)) = (reason, &root, &home) {
+            if let Some(work) = workspace(home) {
+                let earlier = bundled_paths(root)
+                    .filter(|_| reason == Reason::AlreadyRunning)
+                    .and_then(|(node, entry)| earlier_service(&work, &node, &entry));
+                host.left_over(earlier, waiting_restore(&work));
             }
-            Err(reason) => Some(reason),
-        };
+        }
         // Child drop/reap above completes before retry admission is reopened.
         host.finished(reason);
     });
 }
 
+/// One launch with its receipt and proof. None when the child was admitted.
+fn attempt(
+    host: &ManagedDaemonHost,
+    root: Option<&Path>,
+    home: Option<&Path>,
+    orders: Orders,
+) -> Option<Reason> {
+    let result = match (root, home) {
+        (Some(root), Some(home)) => launch(root, home, host, orders),
+        (None, _) => Err(Reason::NotBundled),
+        (_, None) => Err(Reason::WorkspaceUnavailable),
+    };
+    let (mut child, port, token) = match result {
+        Ok(started) => started,
+        Err(reason) => return Some(reason),
+    };
+    let connection = Connection {
+        port,
+        token: Arc::new(token),
+    };
+    let health = tauri::async_runtime::block_on(transport::startup_health_retry(
+        connection.clone(),
+        || {
+            if host.cancelled.load(Ordering::Acquire) {
+                return Err(transport::StartupHealthStop::Cancelled);
+            }
+            match child.try_wait() {
+                Ok(None) => Ok(()),
+                Ok(Some(_)) => Err(transport::StartupHealthStop::ChildExited),
+                Err(_) => Err(transport::StartupHealthStop::ChildUnknown),
+            }
+        },
+    ));
+    match health {
+        Ok(()) => {
+            if host.cancelled.load(Ordering::Acquire) {
+                Some(Reason::Exited)
+            } else if host.admit(child, connection) {
+                None
+            } else {
+                Some(Reason::HealthAdmissionRejected)
+            }
+        }
+        Err(error) => Some(health_reason(error)),
+    }
+}
+
 pub(crate) fn trusted_window(window: &WebviewWindow) -> bool {
     if !matches!(
         window.label(),
-        "main" | "quick-capture" | crate::native_timeline::LABEL
+        "main" | "quick-capture" | crate::native_timeline::LABEL | crate::quick_write::LABEL
     ) || tauri::is_dev()
     {
         return false;
@@ -1103,10 +1307,7 @@ pub fn managed_daemon_status(
     host: tauri::State<'_, ManagedDaemonHost>,
 ) -> StatusReply {
     if !trusted_window(&window) {
-        return StatusReply {
-            state: Status::Unavailable,
-            reason: Some(Reason::Unsupported),
-        };
+        return StatusReply::unsupported();
     }
     host.status()
 }
@@ -1114,15 +1315,55 @@ pub fn managed_daemon_status(
 #[tauri::command]
 pub fn managed_daemon_retry(app: tauri::AppHandle, window: WebviewWindow) -> StatusReply {
     if window.label() != "main" || !trusted_window(&window) {
-        return StatusReply {
-            state: Status::Unavailable,
-            reason: Some(Reason::Unsupported),
-        };
+        return StatusReply::unsupported();
     }
     let host = app.state::<ManagedDaemonHost>();
     // Status notices and reaps a departed child before considering admission.
     if host.status().state == Status::Unavailable {
-        start_for_handle(&app);
+        start_for_handle(&app, Orders::default());
+    }
+    host.status()
+}
+/// The user's press on ending the service of an earlier Solum. It counts only
+/// for the one that the window has shown, by its start time, and only while
+/// that is still proved to be ours. The window names no process.
+#[tauri::command]
+pub fn managed_daemon_end_earlier(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    since: String,
+) -> StatusReply {
+    if window.label() != "main" || !trusted_window(&window) {
+        return StatusReply::unsupported();
+    }
+    let host = app.state::<ManagedDaemonHost>();
+    if let Some(earlier) = host.shown_earlier(&since) {
+        let orders = Orders {
+            end: Some(earlier),
+            cancel_restore: None,
+        };
+        start_for_handle(&app, orders);
+    }
+    host.status()
+}
+/// The user's press on calling off the restore that the window has shown, also
+/// while it is only checked. solumd does it at its next start.
+#[tauri::command]
+pub fn managed_daemon_cancel_restore(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    id: String,
+) -> StatusReply {
+    if window.label() != "main" || !trusted_window(&window) {
+        return StatusReply::unsupported();
+    }
+    let host = app.state::<ManagedDaemonHost>();
+    if host.call_off(&id) {
+        let orders = Orders {
+            end: None,
+            cancel_restore: Some(id),
+        };
+        start_for_handle(&app, orders);
     }
     host.status()
 }
@@ -1276,6 +1517,8 @@ pub async fn managed_daemon_request(
                 crate::native_timeline::preparing(&window),
                 crate::native_timeline::closing(&window),
             ) || !timeline_request(&request)))
+        || (window.label() == crate::quick_write::LABEL
+            && !crate::quick_write::allows(&request.method, &request.path))
     {
         return Err("Invalid native caller or request.".into());
     }
@@ -1328,7 +1571,9 @@ pub async fn managed_daemon_media_ready(
     attachment: String,
     workspace: String,
 ) -> Result<MediaReady, String> {
-    if !trusted_window(&window) || window.label() == crate::native_timeline::LABEL {
+    if !trusted_window(&window)
+        || matches!(window.label(), crate::native_timeline::LABEL | crate::quick_write::LABEL)
+    {
         return Err("Invalid native caller.".into());
     }
     let _lease = host.requests.media().map_err(str::to_owned)?;
@@ -1392,7 +1637,7 @@ pub fn media_protocol(
     let label = ctx.webview_label().to_owned();
     if !app
         .get_webview_window(&label)
-        .is_some_and(|w| trusted_window(&w) && w.label() != crate::native_timeline::LABEL)
+        .is_some_and(|w| trusted_window(&w) && !matches!(w.label(), crate::native_timeline::LABEL | crate::quick_write::LABEL))
         || request.method() != tauri::http::Method::GET
         || !request.body().is_empty()
     {
@@ -1483,9 +1728,10 @@ mod tests {
     #[test]
     #[ignore = "spawned by native lifecycle tests"]
     fn fake_child() {
-        let mut frame = String::new();
-        std::io::stdin().read_to_string(&mut frame).unwrap();
-        let digest: String = Sha256::digest(frame.trim_end_matches('\n').as_bytes())
+        // The write end stays open for as long as the owner lives, so there is no EOF.
+        let mut frame = [0u8; 65];
+        std::io::stdin().read_exact(&mut frame).unwrap();
+        let digest: String = Sha256::digest(&frame[..64])
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
@@ -1506,6 +1752,7 @@ mod tests {
             43217,
             Duration::from_secs(4),
             &AtomicBool::new(false),
+            &mut |_| (),
         )
         .unwrap()
     }
@@ -1676,6 +1923,97 @@ mod tests {
         assert!(!host.beginning());
     }
 
+    fn step(step: StartStep, done: u64) -> StartProgress {
+        StartProgress {
+            step,
+            done: Some(done),
+            total: Some(100),
+            percent: Some(done),
+            bytes: None,
+            quiet: None,
+        }
+    }
+    fn waiting() -> Option<WaitingRestore> {
+        Some(WaitingRestore {
+            id: "ready-fixture".into(),
+            created_at: "2026-12-01T09:30:00.000Z".into(),
+        })
+    }
+    #[test]
+    fn a_start_tells_its_step_and_a_restore_can_be_called_off_only_while_it_is_checked() {
+        let host = ManagedDaemonHost::default();
+        assert!(host.beginning());
+        assert!(host.status().progress.is_none());
+        host.advance(step(StartStep::Restore, 14), waiting);
+        host.advance(step(StartStep::Restore, 15), || panic!("read once"));
+        let status = host.status();
+        let progress = status.progress.unwrap();
+        assert_eq!((progress.step, progress.percent), ("restore", Some(15)));
+        assert_eq!(status.restore.unwrap().id, "ready-fixture");
+        // Another one than the window has shown.
+        assert!(!host.call_off("ready-other"));
+        assert!(!host.interrupted.load(Ordering::SeqCst));
+        // The start in progress is ended and begins again by itself.
+        assert!(!host.call_off("ready-fixture"));
+        assert!(host.interrupted.load(Ordering::SeqCst));
+        assert_eq!(host.begin_again().as_deref(), Some("ready-fixture"));
+        assert!(!host.interrupted.load(Ordering::SeqCst));
+        assert_eq!(host.begin_again(), None);
+        // From here on it moves the workspace.
+        host.advance(step(StartStep::Restore, 99), waiting);
+        host.advance(step(StartStep::Exchange, 0), || panic!("not asked"));
+        assert!(host.status().restore.is_none());
+        assert!(!host.call_off("ready-fixture"));
+        host.finished(Some(Reason::LaunchTimeout));
+        host.left_over(None, waiting());
+        let status = host.status();
+        assert_eq!(status.progress.unwrap().step, "exchange");
+        assert!(status.restore.is_some());
+        // Now it needs a start of its own.
+        assert!(host.call_off("ready-fixture"));
+        assert!(host.beginning());
+        let status = host.status();
+        assert!(status.progress.is_none() && status.restore.is_none());
+    }
+    #[test]
+    fn a_final_exit_wins_over_an_order_to_begin_again() {
+        let host = ManagedDaemonHost::default();
+        assert!(host.beginning());
+        host.advance(step(StartStep::Restore, 1), waiting);
+        assert!(!host.call_off("ready-fixture"));
+        host.cancelled.store(true, Ordering::SeqCst);
+        assert_eq!(host.begin_again(), None);
+        host.finished(Some(Reason::StartupFailed));
+        assert!(!host.beginning());
+        assert!(host.close().is_none());
+    }
+    #[test]
+    fn still_running_is_told_apart_from_ended_during_the_start() {
+        let missing = || StartupError::Receipt(ReceiptError::MissingReceipt);
+        for (error, last, reason) in [
+            (
+                StartupError::Exited,
+                Some(StartStep::Lock),
+                Reason::AlreadyRunning,
+            ),
+            (missing(), Some(StartStep::Lock), Reason::AlreadyRunning),
+            (
+                StartupError::Exited,
+                Some(StartStep::Open),
+                Reason::ChildExited,
+            ),
+            (StartupError::Exited, None, Reason::ChildExited),
+            (missing(), None, Reason::LaunchRejected),
+            (
+                StartupError::Timeout,
+                Some(StartStep::Lock),
+                Reason::LaunchTimeout,
+            ),
+        ] {
+            assert_eq!(launch_reason(error, last), reason);
+        }
+    }
+
     #[test]
     fn readiness_reason_distinguishes_coarse_stages() {
         use transport::{StartupHealthError as E, TransportError as T};
@@ -1727,6 +2065,7 @@ mod tests {
                 43217,
                 Duration::from_secs(4),
                 &AtomicBool::new(false),
+                &mut |_| (),
             )
             .unwrap();
             let host = ManagedDaemonHost::default();
@@ -1941,6 +2280,7 @@ mod tests {
             43217,
             Duration::from_secs(1),
             &AtomicBool::new(true),
+            &mut |_| (),
         );
         assert!(matches!(
             result,

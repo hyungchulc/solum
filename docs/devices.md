@@ -52,10 +52,11 @@ POST /v1/rights  {"may": ["done"]}
               -> {"state": "allowed", …, "may": ["note", "today"], "asks": ["done"], "until": "…"}
 POST /v1/note    {"text": "Buy milk #home", "key": "<one for each note>"}
               -> {"saved": "<id of the note>"}
-GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue"}], "more": false}
+GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue", "lastRead"}], "more": false}
+               // "lastRead" is only there while its calendar or task list cannot be read: since then it can have changed there
 GET  /v1/ahead   If-None-Match: <the ETag of the last answer>
               -> 304, or {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "until": "2030-01-15T23:00:00.000Z", "more": false,
-                  "items": [{"id", "type", "title", "allDay", "dueAt", "startAt", "endAt", "timeZone", "done"}]}
+                  "items": [{"id", "type", "title", "allDay", "dueAt", "startAt", "endAt", "timeZone", "done", "lastRead"}]}
 POST /v1/done    {"id": "<from the list of today>", "done": true, "key": "<one for each change>"}
               -> {"id": "…", "state": "done"}
 POST /v1/files   {"key": "<one for each file>", "name": "IMG_1.jpg", "size": 10000000, "text": "The harbor #trip", "note": "<one for each note>"}

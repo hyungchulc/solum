@@ -1,5 +1,5 @@
 import {
-  Conversations, getSettings, homePolicy, requireHomePolicy, hasExcludedWords, isDashboardRequest, LOCAL_MODEL, ModelError, modelsHere, nobodyGot, placeOf, reachOf, reasonOf, told,
+  Conversations, getSettings, inEnglish, homePolicy, requireHomePolicy, hasExcludedWords, isDashboardRequest, LOCAL_MODEL, ModelError, modelsHere, nobodyGot, placeOf, reachOf, reasonOf, told,
   type AnswerQueued, type Reach, type SolumText,
 } from "@solum/core";
 import type { ChatParts, ChatQuestion, SolumContext } from "./app.js";
@@ -30,7 +30,7 @@ function queue({ db, chatQueue }: SolumContext, { message, modelId, chosen, web,
 export async function queueBehind(ctx: SolumContext, question: ChatQuestion, written: WrittenFor | undefined, tools: string | undefined) {
   const { conversationId, onDevice, chosen, web, message } = question;
   const waits = () => conversationId !== undefined && ctx.chatQueue.waitsIn(conversationId);
-  if (!written || !waits() || onDevice || chosen === LOCAL_MODEL || isDashboardRequest(message)) return undefined;
+  if (!written || !waits() || onDevice || chosen === LOCAL_MODEL || !question.canonicalToken && isDashboardRequest(message)) return undefined;
   // Neither what nobody has allowed for the web, nor a model on this computer.
   if ((web && web !== chosen) || (await placeOf(chosen)).at === "here" || !waits()) return undefined;
   if (tools || excluded(ctx, question)) throw refuse(409, "An earlier message of this chat still waits for a connection. This one cannot wait behind it, because it may use your tools or has words that you exclude. Take the earlier one back first.");
@@ -45,12 +45,9 @@ export async function unreachedChat(parts: ChatParts, question: ChatQuestion, wr
   const { ctx, finish } = parts;
   if (!unreached(error) || question.onDevice || signal.aborted) throw error;
   switch (choice(ctx)) {
-    // Canonical Home already tried only permitted Auto candidates at its own
-    // certified-unsent boundary. Never restart that turn on another route here.
-    case "local": {
-      if(question.canonicalToken)throw error;
+    // Also a turn of Home, and also when the message may have arrived: what answers here sends nothing on.
+    case "local":
       return finish(question, await answerHere(parts, question, !!tools, error, signal));
-    }
     case "wait": {
       if (tools) throw told(ModelError, "{reason} It does not wait for a connection, because you decide about the calls of your tools while they are made.", { reason: reasonOf(error) });
       if (excluded(ctx, question)) throw told(ModelError, "{reason} It does not wait for a connection, because it has words that you exclude.", { reason: reasonOf(error) });
@@ -74,15 +71,19 @@ export function unreachedIncognito(parts: ChatParts, question: ChatQuestion, err
  * asked when one cannot answer.
  */
 export async function answerHere({ ctx, answer }: ChatParts, question: ChatQuestion, withoutTools: boolean, error: unknown, signal: AbortSignal) {
-  if (question.canonicalToken || !unreached(error) || question.onDevice || signal.aborted || choice(ctx) !== "local") throw error;
+  if (!unreached(error) || question.onDevice || signal.aborted || choice(ctx) !== "local") throw error;
   const reason = reasonOf(error), models = await modelsHere(ctx.db), reasons: SolumText[] = [];
   if (!models.length) throw told(ModelError, "{reason} There is no model on this computer that could answer instead.", { reason });
   // The user can switch it off meanwhile.
   const check = () => { if (choice(ctx) !== "local") throw error; };
+  const because = question.web || withoutTools ? HERE_ALONE : HERE;
   for (const modelId of models) {
     try {
-      const reply = await answer({ ...question, modelId, onDevice: true, web: undefined, because: question.web || withoutTools ? HERE_ALONE : HERE }, signal, check);
-      return { ...reply, ...(reply.routing && { routing: { ...reply.routing, skipped: [{ model: question.chosen, reason: error.message }] } }) };
+      const reply = await answer({ ...question, modelId, onDevice: true, standsIn: true, web: undefined, because }, signal, check);
+      if (!reply.routing) return reply;
+      // On Home the answer can come from the plan, which knows only that it was asked.
+      const why: SolumText[] = [{ key: because }, ...(reply.routing.why ?? []).filter(({ key }) => key !== because && key !== "Chosen by you.")];
+      return { ...reply, routing: { ...reply.routing, why, reason: why.map(inEnglish).join(" "), skipped: [{ model: question.chosen, reason: error.message }] } };
     } catch (failure) {
       if (!(failure instanceof ModelError) || failure.kind !== "failed") throw failure;
       reasons.push({ key: "{name}: {reason}", params: { name: modelId, reason: reasonOf(failure) } });

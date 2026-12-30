@@ -1,29 +1,22 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
 import { Mic } from 'lucide-react'
-import { SPOKEN } from '../../../../packages/core/src/captions/captions'
-import type { Api, Bootstrap } from '../api'
+import type { Bootstrap } from '../api'
 import { isImeEvent } from '../commandPalette'
-import { packagedDaemonUnavailable, watchManagedDaemon } from '../daemonConnection'
 import { useI18n } from '../i18n'
-import { whereNow, WHY_NOT, type Mac } from '../macSpeech'
+import { whereNow, WHY_NOT } from '../macSpeech'
 import { microphone } from '../microphone'
 import { voiceSpeech } from '../speech'
-import { requestSpeechPermission, SPEECH_SETTINGS } from '../speechPermission'
+import { createTalk } from '../talk'
 import { createVoice } from '../voice'
 import { insertSpoken } from '../voiceText'
 import { useApi } from '../workspace'
-import { errorMessage } from './ui'
+import { newestOf, TalkButton, type SpokenMessage } from './TalkButton'
+import { elsewhereOf, macOf, spokenLanguage, useAlive, VoiceHelp, type ChatNow } from './voiceParts'
 
 /** A press that is shorter goes on listening until the next one, for whoever cannot hold a button. */
 const TAP_MS = 350
-/** How often solumd is asked whether it is still there while Solum listens. */
-const ALIVE_MS = 3000
 
-export const spokenLanguage = ({ general, appearance }: Bootstrap['settings'], locale: keyof typeof SPOKEN) => general.voiceLanguage || appearance.captionSpoken || SPOKEN[locale]
-
-const macOf = (data: Bootstrap, api: Api): Mac | undefined => data.speaksHere ? { api, incognito: !!data.incognito?.session } : undefined
-
-interface Props {
+export interface VoiceProps {
   data: Bootstrap; refresh: () => Promise<void>
   field: RefObject<HTMLTextAreaElement | null>; draft: string; setDraft: (value: string) => void
   /** Not there while nothing can be sent. */
@@ -31,22 +24,42 @@ interface Props {
   visible: boolean; disabled: boolean
   /** Nothing of this chat may leave this computer. */
   onDevice: boolean
+  chat: ChatNow
 }
 
-/** The button that puts what is said into the message field. It is not there where no speech can be recognized; Settings says so. */
-export const VoiceInput = (props: Props) => props.data.speaksHere || voiceSpeech.supported() ? <SpeakButton {...props}/> : null
+/** The buttons that put what is said into the message field, and that begin a conversation. They are not there where no speech can be recognized; Settings says so. */
+export const VoiceInput = (props: VoiceProps) => props.data.speaksHere || voiceSpeech.supported() ? <VoiceButtons {...props}/> : null
 
+/** One of them at a time. */
+function VoiceButtons(props: VoiceProps) {
+  const [voice] = useState(() => createVoice()), [talk] = useState(() => createTalk())
+  const speaks = useSyncExternalStore(voice.watch, voice.get).step !== 'off', talks = useSyncExternalStore(talk.watch, talk.get).step !== 'off'
+  const composing = useRef(false), awaited = useRef<SpokenMessage>(undefined), keep = useRef<(text: string) => void>(() => {})
+  return <>
+    <SpeakButton {...props} voice={voice} taken={talks} awaited={awaited} composing={composing} keep={keep}/>
+    <TalkButton {...props} talk={talk} taken={speaks} awaited={awaited} composing={composing} keep={text => keep.current(text)}/>
+  </>
+}
+
+interface Props extends VoiceProps {
+  voice: ReturnType<typeof createVoice>
+  /** A conversation has the microphone. */
+  taken: boolean
+  /** The answer to a spoken message can be read aloud. */
+  awaited: RefObject<SpokenMessage | undefined>
+  composing: RefObject<boolean>
+  /** For what a conversation could not send. */
+  keep: RefObject<(text: string) => void>
+}
 function SpeakButton(props: Props) {
-  const { data, field, draft, visible, disabled } = props
+  const { data, field, draft, visible, disabled, voice, taken, awaited, composing, keep } = props
   const { t, locale } = useI18n()
   const api = useApi()
-  const [voice] = useState(() => createVoice())
   const { step, onMac, settled, text, note, asks, why } = useSyncExternalStore(voice.watch, voice.get)
   const beside = useSyncExternalStore(microphone.watch, voiceSpeech.beside)
-  const [failure, setFailure] = useState('')
   const now = useRef(props); now.current = props
   const held = useRef<{ by: 'pointer' | 'key'; at: number }>(undefined), pointed = useRef(false), clicks = useRef(false)
-  const composing = useRef(false), touched = useRef(false), caret = useRef<{ value: string; at: number; focus: boolean }>(undefined)
+  const touched = useRef(false), caret = useRef<{ value: string; at: number; focus: boolean }>(undefined)
   /** The message when it was let go of. */
   const letGoWith = useRef('')
   const waiting = useRef<{ text: string; released: boolean; workspace: string }>(undefined)
@@ -62,12 +75,14 @@ function SpeakButton(props: Props) {
     const { value, caret: at } = insertSpoken(draft, box && touched.current ? box.selectionEnd : draft.length, words.text)
     caret.current = { value, at, focus: pointed.current && words.released }
     setDraft(value)
+    awaited.current = { words: words.text, key: newestOf(now.current.chat) }
     // It can take a while, and what was written meanwhile is not finished yet.
     if (!words.released || !send || draft !== letGoWith.current || !now.current.data.settings.general.voiceSendOnRelease) return
     voice.forget()
     void send(value)
   }
   const latest = useRef(write); latest.current = write
+  keep.current = text => { waiting.current = { text, released: false, workspace: data.workspaceKey }; latest.current() }
 
   useEffect(() => { latest.current() })
   useEffect(() => {
@@ -87,7 +102,7 @@ function SpeakButton(props: Props) {
     box.addEventListener('compositionstart', begin); box.addEventListener('compositionend', end); box.addEventListener('focus', touch)
     if (box === document.activeElement) touch()
     return () => { box.removeEventListener('compositionstart', begin); box.removeEventListener('compositionend', end); box.removeEventListener('focus', touch) }
-  }, [field])
+  }, [field, composing])
   // Another workspace, or incognito that begins or ends, is another message field.
   useEffect(() => () => voice.cancel(), [voice])
   useEffect(() => { if (!visible) { held.current = undefined; voice.end('away'); voice.forget() } }, [visible, voice])
@@ -103,26 +118,17 @@ function SpeakButton(props: Props) {
       if (event.key !== 'Escape' || isImeEvent(event)) return
       event.preventDefault(); event.stopPropagation(); held.current = undefined; voice.cancel()
     }
-    let asking = false
-    const timer = setInterval(() => {
-      if (asking) return
-      asking = true
-      api.incognito().catch(() => voice.end('solumd')).finally(() => { asking = false })
-    }, ALIVE_MS)
-    const unwatch = watchManagedDaemon(() => { if (packagedDaemonUnavailable()) voice.end('solumd') })
     // Whoever holds the button in another window lets go of it there, and nobody here would hear of that.
     window.addEventListener('blur', lose); document.addEventListener('visibilitychange', hide); document.addEventListener('keydown', key, true)
-    return () => { clearInterval(timer); unwatch(); window.removeEventListener('blur', lose); document.removeEventListener('visibilitychange', hide); document.removeEventListener('keydown', key, true) }
-  }, [on, voice, api])
+    return () => { window.removeEventListener('blur', lose); document.removeEventListener('visibilitychange', hide); document.removeEventListener('keydown', key, true) }
+  }, [on, voice])
+  useAlive(on, useCallback(() => voice.end('solumd'), [voice]))
 
   const start = () => {
-    // Private mode cannot take a name out of a sound.
-    const elsewhere = props.onDevice || data.settings.privacy.privateMode ? 'never' : data.settings.general.voiceElsewhere ? 'allowed' : 'ask'
-    setFailure('')
     // Ends a syllable that is only half written, and the cursor stays.
     if (document.activeElement === field.current) field.current?.blur()
     const workspace = data.workspaceKey
-    void voice.start(workspace, spokenLanguage(data.settings, locale), elsewhere, (text, released) => { waiting.current = { text, released, workspace }; latest.current() }, macOf(data, api))
+    void voice.start(workspace, spokenLanguage(data.settings, locale), elsewhereOf(data, props.onDevice), (text, released) => { waiting.current = { text, released, workspace }; latest.current() }, macOf(data, api))
   }
   const release = () => { if (voice.get().step === 'ending') return; letGoWith.current = draft; voice.release() }
   /** The first press begins, and the next one ends what a short press has begun. */
@@ -155,39 +161,22 @@ function SpeakButton(props: Props) {
   /** A pointer or the space bar has done it already. This is for Enter, and for the press of a screen reader. */
   const click = (detail: number) => { if (detail === 0 || !clicks.current) press(); clicks.current = false }
   const lose = (by: 'pointer' | 'key') => { if (held.current?.by === by) { held.current = undefined; voice.end('away') } }
-  const allow = async () => {
-    try { await api.updateSettings({ general: { voiceElsewhere: true } }); await props.refresh(); voice.forget() } catch (problem) { setFailure(errorMessage(problem)) }
-  }
-
-  /** macOS shows its question only after this press, and takes the window away for that. */
-  const permit = async () => {
-    setFailure('')
-    try {
-      const answer = await requestSpeechPermission()
-      if (answer === 'prompt') setFailure(t('macOS has no answer yet. Try again.'))
-      else voice.tell(answer === 'granted' ? 'Solum may recognize speech on this Mac now. Hold the button and speak.' : WHY_NOT[answer])
-    } catch (problem) { setFailure(errorMessage(problem)) }
-  }
-
   const how = t('Hold it and speak, or press it once to start and once more to stop. Escape cancels.')
   // The helper of the Mac app gets the sound of the one microphone, so it opens none.
   const warning = beside && !(on ? onMac : data.speaksHere && !data.incognito?.session) && t('A meeting is being recorded. The speech recognition of this computer opens the microphone once more beside that. When the recording then says that it hears nothing, stop listening.')
   return <>
-    <button type="button" className="btn !px-2" style={{ touchAction: 'none' }} aria-label={t('Speak')} title={warning ? how + ' ' + warning : how} aria-pressed={listens} disabled={disabled && !on}
+    <button type="button" className="btn !px-2" style={{ touchAction: 'none' }} aria-label={t('Speak')} title={warning ? how + ' ' + warning : how} aria-pressed={listens} disabled={(disabled || taken) && !on}
       onPointerDown={down} onPointerUp={() => letGo('pointer')} onPointerCancel={() => lose('pointer')} onContextMenu={event => { if (held.current) event.preventDefault() }}
       onKeyDown={keyDown} onKeyUp={keyUp} onBlur={() => lose('key')} onClick={event => click(event.detail)}><Mic/></button>
     {/* In a row of its own below the buttons, so that none of them moves. */}
-    <div className={on || note || failure ? 'order-last w-full min-w-0 muted' : 'sr-only'}>
+    <div className={on || note ? 'order-last w-full min-w-0 muted' : 'sr-only'}>
       {/* A screen reader gets what is settled, once. What can still change is only to be seen. */}
       <span role="status" aria-atomic="false">{step === 'starting' ? t('Starting…') : step === 'listening' ? t('Listening') : step === 'ending' ? t(onMac ? 'Turning it into text…' : 'Writing the last words…') : note && [why && t(why), t(note)].filter(Boolean).join(' ')}
         {on && why && ' ' + t(why) + ' ' + t('The speech recognition of this app listens instead. It may send the sound to its maker, such as Apple or Google, as you have allowed.')}
         {on && settled && <span className="sr-only"> {settled}</span>}</span>
-      {asks && <> <button type="button" className="btn" onClick={() => void allow()}>{t('Allow it for voice input')}</button></>}
-      {note === WHY_NOT.permission && <> <button type="button" className="btn" onClick={() => void permit()}>{t('Allow speech recognition')}</button></>}
-      {note === WHY_NOT.denied && <> <a className="btn" href={SPEECH_SETTINGS}>{t('Open System Settings')}</a></>}
+      <VoiceHelp note={note} asks={asks} refresh={props.refresh} forget={voice.forget} tell={voice.tell}/>
       {on && text && <p aria-hidden="true" className="break-words">{text}</p>}
       {on && warning && <p>{warning}</p>}
-      {failure && <p role="alert">{failure}</p>}
     </div>
   </>
 }

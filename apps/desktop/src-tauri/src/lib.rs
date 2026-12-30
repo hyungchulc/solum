@@ -32,6 +32,9 @@ mod onboarding_window;
 mod position;
 #[cfg(target_os = "macos")]
 mod quick_ask_apps;
+// Its decisions are tested on every system.
+#[cfg(any(target_os = "macos", test))]
+mod quick_write;
 #[cfg(desktop)]
 mod tray;
 use serde::Serialize;
@@ -67,7 +70,10 @@ fn nonempty_env(key: &str) -> Option<String> {
 
 #[tauri::command]
 fn default_workspace_dir(window: tauri::WebviewWindow) -> Result<String, String> {
-    if matches!(window.label(), "native-timeline" | "captions-overlay") {
+    if matches!(
+        window.label(),
+        "native-timeline" | "captions-overlay" | "quick-write"
+    ) {
         return Err("Unavailable".into());
     }
     let home = nonempty_env("HOME")
@@ -102,7 +108,10 @@ fn show_generic_notice(
     locale: String,
     id: i32,
 ) -> Result<(), String> {
-    if matches!(window.label(), "native-timeline" | "captions-overlay") {
+    if matches!(
+        window.label(),
+        "native-timeline" | "captions-overlay" | "quick-write"
+    ) {
         return Err("Unavailable".into());
     }
     app.notification()
@@ -181,6 +190,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             managed_daemon::managed_daemon_retry,
             #[cfg(target_os = "macos")]
+            managed_daemon::managed_daemon_end_earlier,
+            #[cfg(target_os = "macos")]
+            managed_daemon::managed_daemon_cancel_restore,
+            #[cfg(target_os = "macos")]
             managed_daemon::managed_daemon_last_error,
             #[cfg(target_os = "macos")]
             managed_daemon::native_capture_host_identity_status,
@@ -223,6 +236,24 @@ pub fn run() {
             native_shortcuts::set_timeline_shortcut,
             #[cfg(target_os = "macos")]
             native_shortcuts::set_quick_ask_shortcut,
+            #[cfg(target_os = "macos")]
+            native_shortcuts::set_quick_write_shortcut,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_events,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_read,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_show,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_insert,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_copy,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_close,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_accessibility,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_settings,
             #[cfg(desktop)]
             native_shortcuts::set_captions_shortcut,
             #[cfg(desktop)]
@@ -270,6 +301,8 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 #[cfg(desktop)]
                 tray::shutdown(app);
+                #[cfg(target_os = "macos")]
+                quick_write::shutdown();
                 #[cfg(target_os = "macos")]
                 // ExitRequested may be cancelled; close admission only at final exit.
                 if let Some(host) = app.try_state::<managed_daemon::ManagedDaemonHost>() {

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { buildQuickCaptureRecord } from "../capture/quickCapture.js";
+import { Outages } from "../connectors/outages.js";
 import { ChangeReceipts } from "../db/changeReceipts.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
 import { applyView, beginsAt, DEFAULT_VIEW, isWithinDays } from "../db/recordViews.js";
@@ -74,12 +75,12 @@ export interface WaitingDevice { id: string; name: string; may: DeviceRight[]; c
 export interface DeviceWish { id: string; device: string; name: string; may: DeviceRight[]; more: DeviceRight[]; until: string }
 /** What is true of a task now. `missing` is also something that is no task. */
 export type DeviceTaskState = "open" | "done" | "archived" | "trash" | "missing";
-export interface DueItem { id: string; type: "task" | "event"; title: string; dueAt?: string; startAt?: string; overdue: boolean }
+export interface DueItem { id: string; type: "task" | "event"; title: string; dueAt?: string; startAt?: string; overdue: boolean; /** Its calendar or task list cannot be read since then, so it can have changed there. */ lastRead?: string }
 /**
  * One of the next two weeks. A whole day has its date only, `YYYY-MM-DD`, wherever the device is. Everything else is a moment, and `timeZone`
  * is the one that its calendar has for it.
  */
-export interface AheadItem { id: string; type: "task" | "event"; title: string; allDay: boolean; dueAt?: string; startAt?: string; endAt?: string; timeZone?: string; done: boolean }
+export interface AheadItem { id: string; type: "task" | "event"; title: string; allDay: boolean; dueAt?: string; startAt?: string; endAt?: string; timeZone?: string; done: boolean; /** As with `DueItem`. */ lastRead?: string }
 export interface Ahead {
   day: string; timeZone: string;
   /** Everything from today on that begins before this moment is in the list, and nothing is said about what comes later. */
@@ -316,8 +317,10 @@ export class Devices {
     const all = (["overdue", "today"] as const).flatMap((due) => applyView(records, { ...DEFAULT_VIEW, due, sort: { field: "dueAt", direction: 1 } }, now)
       .filter(({ status }) => status !== "done" && status !== "archived")
       .map(({ id, type, title, dueAt, startAt }): DueItem => ({ id, type: type as DueItem["type"], title, ...(dueAt && { dueAt }), ...(startAt && { startAt }), overdue: due === "overdue" })));
+    const items = all.slice(0, DEVICE_LIMITS.due), lastReads = new Outages(this.db, this.now).lastReads(items.map(({ id }) => id));
+    for (const item of items) if (lastReads.has(item.id)) item.lastRead = lastReads.get(item.id)!;
     this.used(device);
-    return { ...clockOf(now), items: all.slice(0, DEVICE_LIMITS.due), more: all.length > DEVICE_LIMITS.due };
+    return { ...clockOf(now), items, more: all.length > DEVICE_LIMITS.due };
   }
 
   /**
@@ -334,12 +337,13 @@ export class Devices {
       .filter((row) => isWithinDays(row, DEVICE_LIMITS.days, now)).map((row) => ({ at: beginsAt(row), row })).sort((a, b) => a.at - b.at || (a.row.id! < b.row.id! ? -1 : 1));
     // Of those that begin at the same moment, all are there or none, so that `until` is true.
     const next = all[DEVICE_LIMITS.ahead], shown = next ? all.slice(0, DEVICE_LIMITS.ahead).filter(({ at }) => at < next.at) : all;
+    const lastReads = new Outages(this.db, this.now).lastReads(shown.map(({ row }) => row.id!));
     this.used(device);
     return {
       ...clockOf(now), until: iso(next ? next.at : end.getTime()),
       items: shown.map(({ row: { id, type, title, status, dueAt, startAt, endAt, timeZone } }) => ({
         id: id!, type: type as AheadItem["type"], title: title!, allDay: (dueAt ?? startAt)!.length === 10, ...(dueAt && { dueAt }), ...(startAt && { startAt }), ...(endAt && { endAt }),
-        ...(isZone(timeZone) && { timeZone }), done: status === "done",
+        ...(isZone(timeZone) && { timeZone }), done: status === "done", ...(lastReads.has(id!) && { lastRead: lastReads.get(id!)! }),
       })), more: !!next,
     };
   }
