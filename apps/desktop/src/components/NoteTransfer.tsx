@@ -173,7 +173,7 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
       <form className="space-y-2 pt-1" onSubmit={e => { e.preventDefault(); if (token.trim() && !waiting) read() }}>
         <p className="muted">{t('In Notion, make an internal connection at notion.so/my-integrations that can only read content, and add it to your pages in their menu under Connections. The pages below them come along. Solum sends the token only to Notion and forgets it when the reading ends.')}</p>
         <div className="flex flex-wrap gap-2">
-          <input className="field flex-1 min-w-48" type="password" autoComplete="off" spellCheck={false} aria-label={t('Token of the connection')} placeholder="ntn_…" value={token} disabled={waiting} onChange={e => setToken(e.target.value)}/>
+          <input className="field flex-1 min-w-48" type="password" autoComplete="off" spellCheck={false} aria-label={t('Token of the connection')} value={token} disabled={waiting} onChange={e => setToken(e.target.value)}/>
           <button className="btn" disabled={waiting || !token.trim()}>{t('Read from Notion')}</button>
         </div>
       </form></details>
