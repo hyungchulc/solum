@@ -368,6 +368,8 @@ export type SchedulerJobType =
   | "benchmark_eval"
   | "backup"
   | "reprise_sync"
+  /** A prompt of the user at set times. See scheduler/ownJobs.ts. */
+  | "own"
   /** Brought by an app plugin, which also runs it. */
   | "app_plugin"
   | "custom";
@@ -542,7 +544,7 @@ export interface SolumSettings {
     /** Local cosmetic identity only. An empty name uses the localized Home label. */
     assistantName: string;
     assistantIcon: AssistantIcon;
-    defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
+    defaultLandingView: "Dashboard" | "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
     /** How One DB opens without a saved view. "last" is what this computer used last in this workspace. */
     defaultRecordView: "Table" | "Board" | "Gallery" | "Calendar" | "last";
     globalShortcut: string;
