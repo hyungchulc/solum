@@ -254,6 +254,9 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   // The sidebar and landing dashboard layouts are how this computer shows its views (#518, #519), not workspace data:
   // like settings and dashboards, a restore leaves them as they are.
   "workspace_layouts",
+  // The first-run agent-history bootstrap: a preview frozen in staging and the ledger of what was handed to a Memory Forest of
+  // this computer. Raw records of another program's files and a local import in progress; never carried in an export (#622).
+  "agent_history_imports", "agent_history_records", "agent_history_imported",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */

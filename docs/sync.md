@@ -11,11 +11,14 @@ Settings, Advanced, Sync between your devices. It is off until you turn it on. S
 | Records: title, text, type, status, dates, tags, other details, and where they are from | Attached files and recordings. A record comes without them, and does not say so on the other device |
 | Links between records, bookmarks, and what is in the trash | The history of a record. Each device keeps its own, also of what came in |
 | Chats: name, pin, messages, answers, their sources and the tools that were used | The model that you picked for a chat, the choice for a forest, and messages that wait to be sent. Files in a message come as names |
+| | Messages that you kept on this computer (a private turn), the receipts of a note saved here or of a Task planned here, and a chat that has only private messages |
 | | Captures of the screen, and samples that you have not changed |
 | | Settings, rules, dashboards, saved views, profiles, memory, jobs, imports |
 | | Passwords, connections, everything that you have allowed, and all logs |
 
 `packages/core/src/sync/contents.ts` has a decision about every table, and about every column of those that are synced. A test fails for a new one that nobody has decided about.
+
+A message that you kept on this computer never leaves it. Only the shared messages of a chat are sent, and the receipts of a note that was saved in a chat (`savedNote`) and of a Task that was planned in one (`taskProposal`) stay out of the tool steps that are sent. Sync never takes such a message away either: a newer version or a deletion from another device changes only what was shared, so a private message stays here, and so does the turn a saved-note Undo is bound to. A chat with no shared message stays here as well. When a chat was named after a private first message, that name does not go: the other device names it after the first shared message, until you name the chat yourself.
 
 ## Turning it on
 
@@ -37,9 +40,9 @@ Solum syncs when it starts, every two minutes, and when you press "Sync now".
 - Clocks play no part in this.
 - Two devices can link two records so that they would be part of each other. The newest link of such a circle then waits, on every device the same one.
 
-A chat is one thing here. When you go on with the same chat on two devices before they have synced, that is a conflict, and "both" keeps it as two chats.
+A chat is one thing here. When you go on with the same chat on two devices before they have synced, that is a conflict, and "both" keeps it as two chats. Choosing the other version of a chat replaces the shared messages here, but never a private message of this computer, and never the turn that a saved-note Undo is bound to: that turn stays in place, and what the other version says after the shared part comes after it.
 
-What comes in is data. It starts no job, no agent and no request, it is not handed on to a Memory Forest, and it is no yes to anything. A record keeps its provenance, so what came from the web is still untrusted. The exclusion rules of this device apply to records that name an app or a website. What they keep out stays out, and the panel says how many there are. A chat with a message that was to stay on its device is also kept to models on this computer here.
+What comes in is data. It starts no job, no agent and no request, it is not handed on to a Memory Forest, and it is no yes to anything. A record keeps its provenance, so what came from the web is still untrusted. The exclusion rules of this device apply to records that name an app or a website. What they keep out stays out, and the panel says how many there are.
 
 ## Deleting for good
 
