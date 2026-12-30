@@ -53,6 +53,7 @@ Besides that, in a session:
 - in the log of permissions and in the security audit, that an agent has read something through MCP: the time, the way in, the agent's own name, the name of the tool and the scope of its grant, never what it asked or got. Without it, an agent could read unseen just then. Changes that you make to what is allowed are there too, and so is that a plugin was started. When you look at the permissions for the first time, it notes what was allowed before,
 - a counter that makes permissions for a capture from before invalid (`native_capture_policy`),
 - a message that was on its way for a connection when the session began is marked as held, or as waiting again,
+- that solumd is running, by the time of a small file in `recovery/`, so that the next start knows of a crash and about when it was. The log of errors gets nothing,
 - the word index of records catches up when the session begins, with what was saved before,
 - what goes by time still goes: entries of the list that are older than you want them, and tasks of the inbox that nobody picked up.
 
