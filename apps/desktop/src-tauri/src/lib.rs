@@ -66,7 +66,10 @@ fn nonempty_env(key: &str) -> Option<String> {
 
 #[tauri::command]
 fn default_workspace_dir(window: tauri::WebviewWindow) -> Result<String, String> {
-    if matches!(window.label(), "native-timeline" | "captions-overlay" | "quick-write") {
+    if matches!(
+        window.label(),
+        "native-timeline" | "captions-overlay" | "quick-write"
+    ) {
         return Err("Unavailable".into());
     }
     let home = nonempty_env("HOME")
@@ -95,7 +98,10 @@ fn show_generic_notice(
     locale: String,
     id: i32,
 ) -> Result<(), String> {
-    if matches!(window.label(), "native-timeline" | "captions-overlay" | "quick-write") {
+    if matches!(
+        window.label(),
+        "native-timeline" | "captions-overlay" | "quick-write"
+    ) {
         return Err("Unavailable".into());
     }
     app.notification()
