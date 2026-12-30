@@ -6,9 +6,9 @@ import { AppPluginsSection, PluginWindow } from './components/AppPlugins'
 import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
-const contributes = {commands:[{id:'next',title:'Next entry'}],panels:[{id:'list',title:'Books'}]}
-const plugin:AppPluginInfo = {id:'reading-list',name:'Reading list',version:'1.0.0',description:'Keeps a list.',contributes,dir:'/plugins/reading',enabled:true,unread:false,permissions:[{name:'records.search',allowed:true},{name:'records.create',allowed:false}]}
-const preview = {apiVersion:1,id:'reading-list',name:'Reading list',version:'1.0.0',description:'Keeps a list.',entry:'index.mjs',contributes,permissions:['records.search'],dir:'/plugins/reading',digest:'d1',files:[{path:'index.mjs',size:2048}]} as AppPluginPreview
+const contributes = {commands:[{id:'next',title:'Next entry'}],panels:[{id:'list',title:'Books'}],jobs:[{id:'daily',title:'Morning entry',every:'day' as const,at:'08:00'}]}
+const plugin:AppPluginInfo = {id:'reading-list',name:'Reading list',version:'1.0.0',description:'Keeps a list.',contributes,dir:'/plugins/reading',enabled:true,unread:false,permissions:[{name:'records.search',allowed:true},{name:'records.create',allowed:false}],jobs:[{id:'daily',title:'Morning entry',schedule:'0 8 * * *',on:true}]}
+const preview = {apiVersion:1,id:'reading-list',name:'Reading list',version:'1.0.0',description:'Keeps a list.',entry:'index.mjs',contributes,permissions:['records.search','jobs.run'],dir:'/plugins/reading',digest:'d1',files:[{path:'index.mjs',size:2048}]} as AppPluginPreview
 const api = {appPlugins:vi.fn(),previewAppPlugin:vi.fn(),addAppPlugin:vi.fn(),switchAppPlugin:vi.fn(),allowAppPlugin:vi.fn(),removeAppPlugin:vi.fn(),openPluginPanel:vi.fn()}
 const refresh = vi.fn(async()=>{})
 const click = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
@@ -33,7 +33,7 @@ it('says what a plugin is and may do before it is added, and adds exactly that',
   api.previewAppPlugin.mockResolvedValueOnce({preview}); await click('Look at it')
   expect(api.previewAppPlugin).toHaveBeenLastCalledWith('/plugins/reading')
   const card = within(screen.getByRole('article',{name:'Add Reading list?'}))
-  card.getByText('In the command palette: Next entry'); card.getByText('Panels: Books'); card.getByText('Find records'); card.getByText(/Nothing keeps it from the network/); card.getByText('2.0 KB'); card.getByText('d1')
+  card.getByText('In the command palette: Next entry'); card.getByText('Panels: Books'); card.getByText('By itself: Morning entry (Every day at 8:00 AM)'); card.getByText('Run by itself'); card.getByText('Find records'); card.getByText(/Nothing keeps it from the network/); card.getByText('2.0 KB'); card.getByText('d1')
   expect(card.queryByText('Make records')).toBeNull(); expect(document.activeElement?.textContent).toBe('Add Reading list?')
   expect(api.addAppPlugin).not.toHaveBeenCalled()
   api.addAppPlugin.mockRejectedValueOnce(new Error('It has changed')); await click('Add and switch on')
@@ -62,6 +62,17 @@ it('asks for another look when the files have changed, and says why, in the lang
   expect(screen.queryByRole('switch',{name:/플러그인 사용/})).toBeNull()
   api.previewAppPlugin.mockResolvedValueOnce({preview}); await click('다시 살펴보기'); expect(api.previewAppPlugin).toHaveBeenCalledWith('/plugins/reading')
   screen.getByRole('article',{name:'Reading list을(를) 추가할까요?'})
+})
+
+it('says of each job when it runs, and why it failed, in the language of the app while that is known',async()=>{
+  const failed = {...plugin.jobs[0]!,lastRunAt:'2026-12-01T00:00:00Z',lastStatus:'error' as const,lastSummary:'Reading list ended by itself (3). No tea'}
+  await show([{...plugin,jobs:[failed,{...plugin.jobs[0]!,id:'other',title:'Evening entry',on:false}]}])
+  const list = within(screen.getByRole('list',{name:'Run by itself'}))
+  list.getByText(/Every day at 8:00 AM · Last run: /); list.getByText(/Every day at 8:00 AM · Off · No runs yet/)
+  expect(list.getByRole('alert').textContent).toBe('Last run failed. Reading list ended by itself (3). No tea')
+  cleanup(); act(()=>initializeI18n().setPreference('ko'))
+  await show([{...plugin,jobs:[failed],note:{at:'2026-12-01T00:00:00Z',error:failed.lastSummary,text:{key:'{name} ended by itself ({code}). {reason}',params:{name:'Reading list',code:'3',reason:'No tea'}}}}])
+  expect(screen.getByRole('alert').textContent!.trim()).toBe('최근 실행에 실패했습니다.'); expect(screen.queryByText(/ended by itself/)).toBeNull()
 })
 
 it('offers no panel in safe mode',async()=>{
