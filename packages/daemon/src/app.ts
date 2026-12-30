@@ -15,7 +15,7 @@ import {
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
@@ -23,7 +23,7 @@ import {
   AppPluginError, AppPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
-  assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner,
+  assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, providerOfChoice,
   type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
@@ -50,6 +50,7 @@ import { DeviceServer } from "./deviceServer.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
+import { checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
 import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider } from "./modelUpdateRoutes.js";
@@ -373,7 +374,7 @@ export async function createSolumContext(
     const extensions = new Extensions(db, cliPlace, () => ctx.mcpServers);
     const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
     const inbox = new AgentInbox(db), skills = new Skills(db, cliPlace, skillSources, () => extensions.choices()), devices = new Devices(db);
-    // Nothing opens by itself: a start, a restore or a change waits for the user's press at the exact port and address shown. The yes is only in memory.
+    // It opens with the user's press at the exact port and address shown. A start opens only that again, and a restore or another workspace nothing.
     const inboxServer = new InboxServer(inbox, () => ctx.port, () => setupReady() && getSettings(db).connections.mcpServerEnabled, {
       leave: (port, isPublic) => ctx.funnel.leave(port, isPublic), workspace: () => workspaceKey(db), ready: setupReady,
       resting: () => isIncognito(db),
@@ -403,6 +404,8 @@ export async function createSolumContext(
       if(!options.deferUntilOnboarding)await ctx.activateStartupForest();
       endOpenAsks(db);
       ctx.modelDownloads.recall();
+      // A restore has no row for them, so nobody could take them away in the settings.
+      try{new ApiKeys(db).tidy();}catch(error){console.error((error as Error).message);}
     }
     return ctx;
   } catch (error) {
@@ -728,7 +731,9 @@ function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
   void next.finally(()=>{if(observingModels.get(ctx)?.promise===next)observingModels.delete(ctx);}).catch(()=>{});
   return next;
 }
-function modelChoices(db:OneDb,models:ModelProviderInfo[]):ModelProviderInfo[] {
+function modelChoices(db:OneDb,detected:ModelProviderInfo[]):ModelProviderInfo[] {
+  // Not from the observation that is kept for a while: a key that was just removed offers nothing any more.
+  const models = [...detected, ...new ApiKeys(db).models()];
   const { providerPriority, taskOverrides, roles } = getSettings(db).models;
   const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
   const names = models.filter((model) => model.id!==LOCAL_MODEL && model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
@@ -751,9 +756,11 @@ async function homeModelChoices(call:RouteCall){
   const observed=modelInventory.get(ctx),age=observed?performance.now()-observed.checkedAt:Infinity;
   const setup=getSettings(ctx.db).general.onboardingCompleted===true;
   const models=observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:await observeModels(ctx);
-  // No paths, command, login/credential metadata, routing rules or account details.
-  return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(getSettings(ctx.db).models),
-    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier})=>({id,name,kind,available,note:"",...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier})}))};
+  const {models:settings}=getSettings(ctx.db);
+  // No paths, command, login/credential metadata, routing rules or account details. "learns" is there while a yes to that is missing,
+  // because this window has no way to give one.
+  return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(settings),
+    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier,learns})=>({id,name,kind,available,note:"",...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier}),...(learns&&!hasLearnConsent(settings.learnsConsent,id)&&!hasLearnOnce(ctx.db,id)&&{learns})}))};
 }
 
 /** Counts, switches and fixed sentences only, for the panel in the settings and the file that is made of it. */
@@ -1318,6 +1325,8 @@ export interface Question {
   taskAuthorized?:boolean;
   /** The request came from the app (X-Solum-Request), not an outside caller. */
   asked?:boolean;
+  /** This is the answer to the message as the user has just sent it from the app. One that waits, is tried again or comes another way has not got this. */
+  direct?:boolean;
   /** Stable app conversation ID, independent of selected provider. */
   conversationId?:string;
 }
@@ -1340,7 +1349,7 @@ type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string;
 };
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, incognito, reads = true, asked }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, incognito, reads = true, asked, direct }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1371,7 +1380,10 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // A canonical plain answer may already be complete after the model's
   // tool-choice call. Never take this shortcut around attachments/MCP results.
   const directReply=!!canonicalToken&&!attached.length&&!files.length&&!findings&&!answered.length;
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
+  // Only here can a program of the user get more than Manual, by what they chose for it in Security. The core decides that at the start.
+  const turn=direct&&canonicalHome&&taskAuthorized&&!check?{picked:!isChoosing(chosen),outside:!!findings||!!answered.length}:undefined;
+  const answerApart=turn&&((id:string)=>mayAct(ctx.db,providerOfChoice(id),turn).acts);
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
   // In a session, memory is searched only when the user allows it (reads). Otherwise main's admission holds: the canonical
@@ -1402,7 +1414,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
       ...(findings?[{kind:"tool_answers" as const,names:answered}]:[]),
     ],
     modelId:actualModel,
-  },{signal, ...(incognito && { incognito }), ...((check||home)&&{check:(to)=>{
+  },{signal, ...(incognito && { incognito }), ...(turn&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested}}), ...((check||home)&&{check:(to)=>{
     requireCurrent();run?.guard(to);
     if(home&&!isChoosing(actualModel)&&to.model!==actualModel)throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
     check?.([message,...(history??[]).map(({text})=>text),...contextSnippets],to);
@@ -1412,9 +1424,12 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     throw error;
   });
   if(run?.routing&&answer.routing&&run.routing!==answer.routing&&run.routing.mode!=="manual"){
-    const thinking=answer.routing.why?.filter(part=>part.key==="Thinking: {level}."||part.key==="Thinking: {level}, because it has no level “{asked}”.")??[];
+    const thinking=answer.routing.why?.filter(part=>part.key==="Thinking: {level}."||part.key==="Thinking: {level}, because it has no level “{asked}”."||CLI_RUN_TEXTS.has(part.key))??[];
     answer.routing={...run.routing,why:[...run.routing.why??[],...thinking],reason:[run.routing.reason,...thinking.map(inEnglish)].join(" ")};
   }
+  // The plan has answered itself. When the user has chosen more for the program, this says why it was not used.
+  const kept=turn&&run?.directReply&&answer.routing?mayAct(ctx.db,providerOfChoice(answer.modelUsed),turn).said:undefined;
+  if(kept)answer.routing={...answer.routing!,why:[...answer.routing!.why??[],kept],reason:`${answer.routing!.reason} ${inEnglish(kept)}`};
   const recordSources=run?.records.map(r=>({...r.source}))??[],memorySources=run?.memories.flatMap(x=>x.citations)??[];
   // The memory pages that went along, by path, for a rating of this answer. The canonical Home reads carry their own.
   const pages=(run?.memories.flatMap(x=>x.citations.map(c=>c.path))??hits.filter(({excerpt})=>excerpt).map((hit)=>hit.path)).filter((value,index,list)=>list.indexOf(value)===index);
@@ -1643,13 +1658,13 @@ export type ChatParts = ReturnType<typeof chatPartsOf>;
 
 async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal) {
   if (question.home) requireHomePolicy(ctx.db,question.home);
-  if (!tools || !question.canonicalToken && isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, question, signal));
+  if (!tools || !question.canonicalToken && isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, { ...question, direct: true }, signal));
   const { message, history, onDevice } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
   const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId), question.home ? () => requireHomePolicy(ctx.db,question.home!) : undefined);
   const finish: WaitingChat["finish"] = async (run, signal) => {
     const reply = await run.answer((findings) => {
       const told = { ...question, findings, answered: run.answered(),taskAuthorized:question.taskAuthorized&&!run.steps.length };
-      return answerQuestion(ctx, told, signal).catch((error: unknown) => answerHere(chatPartsOf(ctx), told, false, error, signal));
+      return answerQuestion(ctx, { ...told, direct: true }, signal).catch((error: unknown) => answerHere(chatPartsOf(ctx), told, false, error, signal));
     }, signal);
     return finishChat(ctx, question, { contextSnippets: [], ...reply }, run.steps);
   };
@@ -2597,10 +2612,10 @@ function addInboxAgent({ ctx, body }: RouteCall) {
 }
 
 /** `what` says for the log what happens to the agent. Revoking its token or removing it also ends every connection grant it held (#521). */
-const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string, name: string, ctx: SolumContext) => object | void): Handler => ({ ctx, params }) => {
+const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string, name: string, ctx: SolumContext, body: Input) => object | void): Handler => ({ ctx, params, body }) => {
   const { id, name } = found(ctx.inbox.agent(params[0]!), "Agent");
   authorizeUserAction(ctx, "settings_change", `${what} ${name}`);
-  return { ...change(ctx.inbox, id, name, ctx), ...inboxStatus(ctx) };
+  return { ...change(ctx.inbox, id, name, ctx, body), ...inboxStatus(ctx) };
 };
 
 function postInboxTask({ ctx, params, body }: RouteCall) {
@@ -2614,6 +2629,14 @@ function postInboxTask({ ctx, params, body }: RouteCall) {
 function cancelInboxTask({ ctx, params }: RouteCall) {
   found(ctx.inbox.task(params[0]!), "Task");
   return { cancelled: !!ctx.inbox.cancel(params[0]!), ...inboxStatus(ctx) };
+}
+
+/** Lets a task that an agent went silent on be picked up once more. It leaves this computer again then, as with a new task. */
+function giveInboxTaskAgain({ ctx, params }: RouteCall) {
+  assertNotIncognito(ctx.db);
+  const task = found(ctx.inbox.task(params[0]!), "Task"), agent = ctx.inbox.agents().find(({ id }) => ctx.inbox.has(id, task.id));
+  authorizeUserAction(ctx, "agent_service_call", `a task for ${found(agent, "Agent").name}`);
+  return { again: !!ctx.inbox.again(task.id), ...inboxStatus(ctx) };
 }
 
 /**
@@ -2641,7 +2664,7 @@ async function changeInboxDoor(call: RouteCall) {
   const change = { ...(enabled !== undefined && { enabled }), ...(port !== undefined && { port }) };
   if (Object.keys(change).length) {
     await ctx.inboxServer.change({ ...change, ...(url !== undefined && { url }) });
-    // The user takes another way: the address that Solum opened is switched off. Nothing opens again by itself.
+    // The user takes another way: the address that Solum opened is switched off.
     if (url !== undefined && url !== ctx.inbox.door().funnel?.address) await ctx.funnel.close();
   } else if (url !== undefined) {
     await ctx.inboxServer.change({ url, port: door.port });
@@ -2816,6 +2839,12 @@ const ROUTES: Route[] = [
   route("POST", "/api/inbox/check", startsPrograms(checkInbox)),
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
   route("POST", "/api/inbox/agents", addInboxAgent),
+  route("PATCH", "/api/inbox/agents/:id", withInboxAgent("change the user's own note on", (inbox, id, _name, _ctx, body) => {
+    const note = optString(body, "note");
+    // An empty one takes the note away, so a missing one must not.
+    if (note === undefined) throw new InputError("note is required.");
+    inbox.setNote(id, note);
+  })),
   route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id) => ({ id, token: found(inbox.renew(id), "Agent").token }))),
   route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", (inbox, id, name, ctx) => {
     const revokedConnections = revokeConnectionsOfInboxAgent(ctx, id, name, "token_revoked");
@@ -2830,6 +2859,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => ctx.inbox.tasks(found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
   route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),
   route("POST", "/api/inbox/tasks/:id/cancel", cancelInboxTask),
+  route("POST", "/api/inbox/tasks/:id/again", giveInboxTaskAgain),
   route("DELETE", "/api/inbox/tasks/:id", ({ ctx, params }) => ({ removed: ctx.inbox.forget(params[0]!), ...inboxStatus(ctx) })),
   route("GET", "/api/app-plugins", listAppPlugins),
   route("POST", "/api/app-plugins/preview", async ({ ctx, body }) => ({ preview: await ctx.appPlugins.preview(reqString(body, "dir")) })),
@@ -3039,6 +3069,11 @@ const ROUTES: Route[] = [
   route("POST", "/api/local-models/downloads/:id/stop", startsPrograms(stopDownload)),
   route("DELETE", "/api/local-models/downloads/:id", startsPrograms(forgetDownload)),
   route("POST", "/api/local-models/remove", startsPrograms(removeModel)),
+  route("GET", "/api/model-keys", modelKeys),
+  route("PUT", "/api/model-keys/:vendor", startsPrograms(saveModelKey)),
+  route("DELETE", "/api/model-keys/:vendor", startsPrograms(removeModelKey)),
+  route("POST", "/api/model-keys/:vendor/check", startsPrograms(checkModelKey)),
+  route("PUT", "/api/model-keys/:vendor/models", startsPrograms(chooseKeyModels)),
   route("GET", "/api/models/suggestions", modelSuggestions),
   route("GET", "/api/models/suggestions/summary", modelSuggestionSummary),
   route("GET", "/api/models/suggestions/state", modelSuggestionState),

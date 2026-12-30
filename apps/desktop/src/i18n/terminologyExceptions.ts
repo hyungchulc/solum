@@ -29,7 +29,13 @@ export const termContext: Record<string, readonly MessageKey[]> = {
     "This Slack app is in another workspace than the chat, so Solum has stopped here. Connect the chat again.",
     "See which models are installed. Let Solum answer in one chat of iMessage, Telegram or Slack. Calendars of other programs are read into One DB. Under Extensions, install an MCP server or a skill once for all CLIs on this computer. Add MCP servers for the chat, sign in to the ones that ask for it, and switch on the tools that a model may use there. Other agents reach Solum at the MCP address that is shown here. Leave tasks for Pickle or Muse in the inbox for agents, once you have connected them. App plugins add commands and panels, and are programs, so add only those that you trust.",
     "See which models are installed. Let Solum answer in one chat of iMessage or Telegram. Add MCP servers, and switch on the tools that a model may use in the chat. Each call asks first, until you choose “Always allow this tool…” for one. Other agents reach Solum at the MCP address that is shown here. Leave tasks for Pickle or Muse in the inbox for agents, once you have connected them.",
-    "See which models are installed. Let Solum answer in one chat of iMessage, Telegram or Slack. Under Extensions, install an MCP server or a skill once for all CLIs on this computer. Add MCP servers for the chat, sign in to the ones that ask for it, and switch on the tools that a model may use there. Other agents reach Solum at the MCP address that is shown here. Leave tasks for Pickle or Muse in the inbox for agents, once you have connected them. App plugins add commands and panels, and are programs, so add only those that you trust. A Reprise library is imported here too."
+  ],
+  // The feature of that name in Muse, where the user makes one.
+  "ko:connector": [
+    "Muse supports user-created connectors; Solum provides a scoped inbox setup guide, not a verified provider API.",
+    "A custom connector to the inbox over MCP",
+    "Muse, the personal agent of Meta. A custom connector there reaches the inbox.",
+    "Solum forgets {name}, its tasks and all answers. The token stops working at once. The scheduled task or connector in the other app stays there until you delete it."
   ],
   "ja:record": [
     "Test a request without executing it. The audit log records each test.",

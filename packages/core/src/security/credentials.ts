@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { told } from "../texts.js";
 import { KeychainVault, type SecretVault } from "./keychain.js";
 import { hasKeyringIndex, SecretServiceVault, secretServiceAvailable, type SecretToolRun } from "./secretService.js";
+import { credentialManagerAvailable, hasCredentialManagerIndex, WindowsCredentialVault } from "./windowsCredentialManager.js";
 
 const UNUSED_MS = 60 * 60 * 1000;
 
@@ -10,10 +11,12 @@ const UNUSED_MS = 60 * 60 * 1000;
  * The user's default keychain (usually the login keychain) is used by the app on macOS, chosen through
  * `security default-keychain -d user` without changing it. On Linux a desktop Secret Service (GNOME Keyring, KWallet,
  * KeePassXC) is used when `secret-tool` is on PATH, a session bus exists and the service answers; a headless system
- * without one keeps the private files. A workspace and folder that already used the keyring (`.solum-keyring/...`
- * index exists) stays on the keyring even if the probe fails at a later start, failing closed rather than writing the
- * password as a file. Tests and development (NODE_ENV=test / VITEST), `SOLUM_CREDENTIALS=file` and other systems keep
- * the files as before.
+ * without one keeps the private files. On Windows the Credential Manager is used when Windows PowerShell can reach
+ * it (the probe compiles its P/Invoke helper and asks for nothing); a computer without it keeps the private files.
+ * A workspace and folder that already used the OS store (its `.solum-keychain` or `.solum-keyring` index exists)
+ * stays on it even if the probe fails at a later start, failing closed rather than writing the password as a file.
+ * Tests and development (NODE_ENV=test / VITEST), `SOLUM_CREDENTIALS=file` and other systems keep the files as
+ * before.
  */
 export function systemVault(workspaceDir: string, folder: string, platform: string = process.platform, env: NodeJS.ProcessEnv = process.env, run?: SecretToolRun): SecretVault | undefined {
   if (env.SOLUM_CREDENTIALS === "file" || env.NODE_ENV === "test" || env.VITEST) return undefined;
@@ -26,16 +29,23 @@ export function systemVault(workspaceDir: string, folder: string, platform: stri
     // keyring, or the explicit SOLUM_CREDENTIALS=file choice above, keeps password files on a headless system.
     if (hasKeyringIndex(workspaceDir, folder)) return new SecretServiceVault(workspaceDir, folder, run);
   }
+  if (platform === "win32") {
+    if (credentialManagerAvailable(env, run)) return new WindowsCredentialVault(workspaceDir, folder, run);
+    // As on Linux: a workspace and folder that already stored passwords in the Credential Manager stay on it even
+    // when Windows PowerShell cannot be reached at a later start, instead of writing plaintext files next to items
+    // that are still in the store. Only a folder that never used it, or SOLUM_CREDENTIALS=file, keeps files.
+    if (hasCredentialManagerIndex(workspaceDir, folder)) return new WindowsCredentialVault(workspaceDir, folder, run);
+  }
   return undefined;
 }
 
 /**
  * Passwords and tokens for the services that the user connects. On macOS in the app they are generic-password items in
- * the default keychain (usually the login keychain) and on Linux desktops items of the Secret Service; elsewhere (and in
- * tests) each is a file of its own that only this account can read. They never go into the settings or the database,
- * and no request answers with one. A name is used once and never gets another value, so what one process saves or
- * removes cannot touch what another one uses. A password saved as a file before is moved into the keychain or keyring
- * on its first read.
+ * the default keychain (usually the login keychain), on Linux desktops items of the Secret Service, and on Windows
+ * generic credentials in the Credential Manager; elsewhere (and in tests) each is a file of its own that only this
+ * account can read. They never go into the settings or the database, and no request answers with one. A name is used
+ * once and never gets another value, so what one process saves or removes cannot touch what another one uses. A
+ * password saved as a file before is moved into the OS store on its first read.
  */
 export class Credentials {
   private readonly dir: string;

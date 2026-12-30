@@ -300,9 +300,9 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     const revoked = await ok("POST", "/api/connection-grants", { agentId: "other", connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000 });
     await ok("POST", `/api/connection-grants/${revoked.grant.id}/revoke`);
     // CLI presets: claude on Auto, codex on Bypass with the warning dialog's consent, the rest on Manual.
-    await ok("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" });
-    await ok("POST", "/api/cli-permissions/codex/accept-bypass", {
-      cliVersion: "0.163.0", capabilityFingerprint: bypassCapabilityFingerprint("codex", "0.163.0", bypassArgsOf("codex")),
+    new CliPermissionStore(ctx.db).setPreset("claude", "auto");
+    new CliPermissionStore(ctx.db).acceptBypass({
+      cli: "codex", cliVersion: "0.163.0", capabilityFingerprint: bypassCapabilityFingerprint("codex", "0.163.0", bypassArgsOf("codex")),
       termsVersion: CLI_BYPASS_TERMS_VERSION, affirmative: true,
     });
     // Both layouts saved once.
@@ -507,7 +507,7 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
   it("isolates each of the other sections too when its own store disappears", async () => {
     seedConnections();
     await ok("POST", "/api/connection-grants", { agentId: "pickle", connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000 });
-    await ok("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" });
+    new CliPermissionStore(ctx.db).setPreset("claude", "auto");
     await seedTaskRouting();
     expect((await summary()).connections).toMatchObject({ available: true, activeGrants: 1 });
 

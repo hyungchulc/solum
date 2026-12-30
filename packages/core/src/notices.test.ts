@@ -7,6 +7,9 @@ import { MemoryHub } from "./memory/memoryHub.js";
 import { UsageLog } from "./models/usage.js";
 import { Notices } from "./notices.js";
 import { SchedulerEngine } from "./scheduler/scheduler.js";
+import { TaskAdmissions } from "./scheduler/taskAdmission.js";
+import { TaskDispatch } from "./scheduler/taskDispatch.js";
+import { installTaskLifecycleSchema } from "./scheduler/taskLifecycleSchema.js";
 import { updateSettings } from "./settings/settings.js";
 import type { SchedulerRunRecord } from "./types.js";
 
@@ -183,4 +186,35 @@ it("tells once when the list of a memory was damaged and what waited in it is go
   expect(await list()).toEqual([{ ...notice, seen: true }]);
   // The file stays for good, and the notice does not.
   expect(await list(new Date(Date.now() + 31 * 86_400_000))).toEqual([]);
+});
+
+describe("Tasks", () => {
+  const now = new Date("2030-01-02T00:00:00Z");
+  function ended(title: string, state: "finished" | "uncertain" | "running", workers: string[], at: string | null = "2030-01-01T12:00:00.000Z") {
+    const { id } = db.createRecord({ type: "task", title, provenance: "user_direct" }), run = `run-${title}`;
+    db.sqlite.prepare("INSERT INTO task_admissions (id, submission_id, workspace_key, request_digest, record_id, policy_revision, state, created_at, updated_at) VALUES (?, ?, 'w', 'd', ?, 'p', 'admitted', '2030-01-01', '2030-01-01')").run(run, run, id);
+    db.sqlite.prepare("INSERT INTO task_api_starts (run_id, workspace, state, reserved_cost, started_at, finished_at) VALUES (?, 'w', ?, 0, '2030-01-01', ?)").run(run, state, at);
+    workers.forEach((worker, index) => db.sqlite.prepare("INSERT INTO task_dispatch_workers (run_id, worker_id, ordinal, state) VALUES (?, ?, ?, ?)").run(run, `${index}`, index, worker));
+    return id;
+  }
+  const tasks = async (at = now) => (await list(at)).flatMap((notice) => notice.kind === "task_ended" ? [[notice.title, notice.outcome]] : []).sort();
+
+  it("say once how they ended, and nothing while they run or after the user cancelled them", async () => {
+    expect(await tasks()).toEqual([]);
+    new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db);
+    const good = ended("good", "finished", ["succeeded", "succeeded"]);
+    ended("bad", "finished", ["succeeded", "failed"]);
+    ended("cut", "uncertain", ["succeeded", "sending"]);
+    ended("going", "running", ["sending"], null);
+    ended("cancelled", "finished", ["succeeded", "cancelled"]);
+    expect(await tasks()).toEqual([["bad", "failed"], ["cut", "unclear"], ["good", "done"]]);
+    expect(await list(now)).toContainEqual({ id: "task:run-good", kind: "task_ended", at: "2030-01-01T12:00:00.000Z", seen: false, recordId: good, title: "good", outcome: "done" });
+    await notices.markSeen(["task:run-good"], now);
+    expect((await list(now)).find(({ id }) => id === "task:run-good")!.seen).toBe(true);
+    // The user has looked at the unclear one and said so.
+    db.sqlite.exec("UPDATE task_api_starts SET reconciled_at = '2030-01-01T13:00:00Z' WHERE run_id = 'run-cut'");
+    db.deleteRecord(good);
+    expect(await tasks()).toEqual([["bad", "failed"]]);
+    expect(await tasks(new Date("2030-01-09T00:00:00Z"))).toEqual([]);
+  });
 });

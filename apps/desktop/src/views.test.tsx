@@ -264,6 +264,30 @@ it('asks for two pictures at a time, and not for one that was scrolled past',asy
   answers[1](); answers[2](); expect(await Promise.all([two,four])).toHaveLength(2)
 })
 
+it('opens as the setting says, or as it was last in this workspace, and a saved view as it was saved',()=>{
+  const shown=()=>['Table','Board','Gallery','Calendar','Dashboard'].filter(name=>screen.getByRole('radio',{name}).getAttribute('aria-checked')==='true')
+  const open=(defaultRecordView:Bootstrap['settings']['general']['defaultRecordView'],workspaceKey='one',opened?:string)=>{
+    cleanup();data={...data,workspaceKey,savedViews:[{id:'v',name:'Mine',pinned:false,view:view({mode:'Gallery'})}],settings:{...DEFAULT_SOLUM_SETTINGS,general:{...DEFAULT_SOLUM_SETTINGS.general,defaultRecordView}}};show(opened)
+  }
+  localStorage.clear()
+  open(DEFAULT_SOLUM_SETTINGS.general.defaultRecordView); expect(shown()).toEqual(['Table'])
+  open('Board'); expect(shown()).toEqual(['Board'])
+  open('Board','one','v'); expect(shown()).toEqual(['Gallery'])
+  open('last'); expect(shown()).toEqual(['Table'])
+  fireEvent.click(screen.getByRole('radio',{name:'Calendar'})); fireEvent.click(screen.getByRole('radio',{name:'Dashboard'}))
+  open('last'); expect(shown()).toEqual(['Calendar'])
+  open('last','two'); expect(shown()).toEqual(['Table'])
+  localStorage.setItem('solum.oneDbView:two','Nonsense'); open('last','two'); expect(shown()).toEqual(['Table'])
+})
+
+it('says on a task who it was given to, only when somebody has chosen, and nothing for a target that cannot be read',()=>{
+  const target=(value:unknown)=>({properties:{taskExecutionTarget:value}})
+  data={...data,records:[record('a',target('{"target":"delegate","assignee":"Mina"}')),record('b',target('{"target":"local"}')),record('c',target('{"target":"auto"}')),record('d',target('{broken')),record('e',{type:'note',...target('local')}),record('f')]}
+  const said=()=>screen.queryAllByTitle('Execution target').map(item=>item.textContent)
+  show(); expect(said()).toEqual(['Mina','Only on this computer'])
+  fireEvent.click(screen.getByRole('radio',{name:'Board'})); expect(said()).toEqual(['Mina','Only on this computer'])
+})
+
 it('makes small copies by both sides without making any larger, and says so when a picture cannot be read',async()=>{
   vi.spyOn(api,'picture').mockResolvedValue({dataUrl:'data:image/png;base64,AAAA'})
   const sizes:number[][]=[], draw=vi.fn()
@@ -281,3 +305,35 @@ it('makes small copies by both sides without making any larger, and says so when
     dimensions.push([4,4]); expect(await createThumbnails(api)('wide',more)).toBe('small4')
   } finally {vi.unstubAllGlobals()}
 })
+
+it('shows only what a calendar or a plugin has made, with its name, and has no column for it otherwise',()=>{
+  data={...data,records:[record('a'),record('e',{type:'event',provenance:'web',properties:{calendar:'Work',calendarEvent:'x'}}),record('w',{provenance:'tool_output',properties:{plugin:'weather'}})]}
+  show(); expect(screen.queryByRole('columnheader',{name:'Made by'})).toBeNull()
+  fireEvent.click(button('Filters')); pick('Made by','calendar')
+  expect(titles()).toEqual(['Title e']); expect(screen.getByRole('cell',{name:'Calendar · Work'})).toBeTruthy(); expect(button('Filters: 1')).toBeTruthy()
+  fireEvent.click(button('Clear all filters')); expect(screen.queryByRole('columnheader',{name:'Made by'})).toBeNull()
+  pick('Sort by','source'); expect(titles()).toEqual(['Title a','Title e','Title w'])
+  expect(screen.getAllByRole('row').slice(1).map(row=>row.lastElementChild!.textContent)).toEqual(['You','Calendar · Work','App plugin · weather'])
+})
+
+it('draws a part of a large One DB at a time, and more with a press',()=>{
+  data.records=Array.from({length:250},(_,i)=>record('n'+i,i===249?{status:'done'}:{}))
+  // Counted without the roles, which take seconds for so many.
+  const drawn=()=>document.querySelectorAll('.one-db-table tbody tr, [data-board-column] article').length
+  const more=(at=0)=>[...document.querySelectorAll('button')].filter(({textContent})=>textContent==='Show more')[at]
+  const target=()=>screen.getByLabelText<HTMLSelectElement>('Upload destination record')
+  show()
+  expect([drawn(),target().options.length]).toEqual([200,201])
+  expect(screen.getByText(/^Records: 250/)).toBeTruthy()
+  fireEvent.click(more()!)
+  expect([drawn(),more()]).toEqual([250,undefined])
+  cleanup(); show()
+  // The search is over all of them, and a record that was chosen for files stays chosen under another filter.
+  pick('Search records','Title n249'); expect(drawn()).toBe(1)
+  pick('Upload destination record','n249'); pick('Search records','Title n12')
+  expect(target().value).toBe('n249')
+  pick('Search records',''); fireEvent.click(screen.getByText('Board'))
+  expect(drawn()).toBe(201)
+  expect(more()!.getAttribute('aria-label')).toBe('Show more: To Do')
+  fireEvent.click(more()!); expect(drawn()).toBe(250)
+},20_000)

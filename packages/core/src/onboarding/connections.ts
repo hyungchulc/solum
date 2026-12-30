@@ -15,8 +15,8 @@ export interface OnboardingCli {
   /** Null when the command was not asked, or gave no clear answer. */
   signedIn: boolean | null;
   note: string;
-  /** Solum can start its sign-in. With `from`, it can also fetch it, from that site. Otherwise `page` says how to get it. `elsewhere` is one that is here, but not from Solum or the maker's own installer. */
-  install?: { product: string; maker: string; page: string; from?: string; elsewhere?: boolean };
+  /** With `signIn`, Solum can start its sign-in. With `from`, it can also fetch it, from that site. Otherwise `page` says how to get it. `unasked` is one that Solum sends nothing to yet. `elsewhere` is one that is here, but not from Solum or the maker's own installer. */
+  install?: { product: string; maker: string; page: string; from?: string; elsewhere?: boolean; signIn?: boolean; unasked?: boolean };
   compatibility?:import("../types.js").GrokCompatibility;
   compatibilityNote?:string;
 }
@@ -52,9 +52,9 @@ export interface OnboardingConnections {
 }
 
 const installFrom = async (id: keyof typeof INSTALLERS, installed: boolean) => {
-  const { product, maker, page, release }: Installer = INSTALLERS[id];
+  const { product, maker, page, release, signIn, unasked }: Installer = INSTALLERS[id];
   const found = installed ? await findExecutable(id) : undefined;
-  return { product, maker, page, ...(found && dirname(found) !== programFolder() && { elsewhere: true }), ...(release && canInstall(id) && { from: new URL(release.url).hostname }) };
+  return { product, maker, page, ...(signIn && { signIn: true }), ...(unasked && { unasked }), ...(found && dirname(found) !== programFolder() && { elsewhere: true }), ...(release && canInstall(id) && { from: new URL(release.url).hostname }) };
 };
 
 type InboxSight = Pick<InboxAgent, "kind" | "token" | "lastSeenAt">&Partial<Pick<InboxAgent,"tokenMadeAt">>;
