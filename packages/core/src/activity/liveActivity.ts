@@ -14,6 +14,8 @@ export interface LiveWork {
   /** Of an incognito chat. Then `task` is empty. */
   incognito?: true;
   status: LiveStatus;
+  /** Only some of the workers of a Task have given a result. */
+  partial?: true;
   projectId?: string;
   projectTitle?: string;
   projectMatch?: "link" | "name";

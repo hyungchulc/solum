@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {AGENT_CHECK_IN_MS,getDefaultAgentServices,inboxSight} from "./agentServices.js";
+import {AGENT_CHECK_IN_MS,getDefaultAgentServices,inboxSight,inboxStage} from "./agentServices.js";
 const now=Date.parse("2030-01-02T03:04:05Z");
 const time=(delta:number)=>new Date(now+delta).toISOString();
 describe("cloud agent registry",()=>{
@@ -21,5 +21,14 @@ describe("cloud agent registry",()=>{
     expect(inboxSight("pickle",[{...current,lastSeenAt:time(1)}],true,now)).toMatchObject({status:"not-seen",connected:false});
     expect(inboxSight("pickle",[{...current,token:"revoked"}],true,now)).toMatchObject({status:"no-token",connected:false,enabled:false});
     expect(inboxSight("muse",[current],true,now)).toMatchObject({status:"not-registered",connected:false});
+  });
+  it("says how far an agent has got only from what it did with the token of now (#487)",()=>{
+    const made={token:"active" as const,tokenMadeAt:time(-10*AGENT_CHECK_IN_MS)},seen={...made,lastSeenAt:time(-1)},took={...seen,lastClaimAt:time(-2)},answered={...took,lastDoneAt:time(-1)};
+    expect([made,seen,took,answered].map(agent=>inboxStage(agent,now))).toEqual(["token","seen","took","answered"].map(stage=>({stage,quiet:false})));
+    // Quiet is no step back, and nobody who has never come is quiet.
+    expect(inboxStage({...answered,lastSeenAt:time(-AGENT_CHECK_IN_MS-1)},now)).toEqual({stage:"answered",quiet:true});
+    expect(inboxStage({...answered,tokenMadeAt:time(0)},now)).toEqual({stage:"token",quiet:false});
+    expect(inboxStage({...seen,lastClaimAt:time(1),lastDoneAt:"broken"},now)).toEqual({stage:"seen",quiet:false});
+    for(const token of ["revoked","restored"] as const) expect(inboxStage({...answered,token},now)).toEqual({stage:"no-token",quiet:false});
   });
 });

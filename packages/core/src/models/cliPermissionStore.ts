@@ -35,7 +35,8 @@ import {
  *   default) while always keeping the newest row of each CLI, so the next re-probe still compares against it
  *   (Slice 7).
  *
- * Nothing here starts a CLI, changes `providers.ts`, the Settings UI or any text. A yes, a preset and the log belong
+ * Nothing here starts a CLI. `CliStart` asks this store at each start, and a choice that is taken back here also ends what
+ * runs with it (`raisedRun`). A yes, a preset and the log belong
  * to this device: the three tables are never synced and stay out of an export, and a restore drops every consent and
  * puts every CLI back to Manual (`clearRestoredCliPermissions`).
  */
@@ -257,6 +258,17 @@ function clampedPruneValue(value: unknown, range: { default: number; min: number
 
 type Row = Record<string, unknown>;
 
+/** What runs now with more than Manual, by workspace and program. */
+const raisedRuns = new WeakMap<OneDb, Map<string, Set<AbortController>>>();
+
+/** A program was started with more than Manual. It is ended with `stop` as soon as that is taken back. Call the answer when it is over. */
+export function raisedRun(db: OneDb, cli: string, stop: AbortController): () => void {
+  const all = raisedRuns.get(db) ?? raisedRuns.set(db, new Map()).get(db)!, runs = all.get(cli) ?? all.set(cli, new Set()).get(cli)!;
+  runs.add(stop);
+  return () => { runs.delete(stop); };
+}
+const endRaisedRuns = (db: OneDb, cli: string) => { for (const stop of raisedRuns.get(db)?.get(cli) ?? []) stop.abort(); };
+
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
 
 function cleanCli(value: unknown): CliPermissionCli {
@@ -356,12 +368,7 @@ export class CliPermissionStore {
 
   /** Every CLI with its stored preset, in the order of `CLI_PERMISSION_CLIS`. */
   listPresets(): CliPermissionPresetEntry[] {
-    const rows = this.db.sqlite.prepare("SELECT cli, preset, updated_at FROM cli_permission_presets").all() as Row[];
-    const stored = new Map(rows.map((row) => [row.cli as string, row]));
-    return CLI_PERMISSION_CLIS.map((cli) => {
-      const row = stored.get(cli);
-      return { cli, preset: row ? normalizeCliPermissionPreset(row.preset) : DEFAULT_CLI_PERMISSION_PRESET, updatedAt: row ? row.updated_at as string : null };
-    });
+    return listCliPresets(this.db);
   }
 
   /**
@@ -376,12 +383,14 @@ export class CliPermissionStore {
       throw new Error("Bypass is chosen only together with the warning dialog's explicit consent: call acceptBypass().");
     }
     const at = isoOf(now);
-    return this.db.transaction(() => {
+    this.db.transaction(() => {
       this.db.sqlite.prepare(`INSERT INTO cli_permission_presets (cli, preset, updated_at) VALUES (?, ?, ?)
         ON CONFLICT(cli) DO UPDATE SET preset = excluded.preset, updated_at = excluded.updated_at`).run(id, choice, at);
       this.db.sqlite.prepare("UPDATE cli_bypass_consents SET revoked_at = ? WHERE cli = ? AND revoked_at IS NULL").run(at, id);
-      return choice;
     });
+    // What was started with Bypass or Auto does not outlive that choice.
+    endRaisedRuns(this.db, id);
+    return choice;
   }
 
   /**
@@ -453,12 +462,14 @@ export class CliPermissionStore {
   revokeBypass(cli: string, now: Date = this.now()): boolean {
     const id = cleanCli(cli);
     const at = isoOf(now);
-    return this.db.transaction(() => {
+    const changed = this.db.transaction(() => {
       const revoked = Number(this.db.sqlite.prepare("UPDATE cli_bypass_consents SET revoked_at = ? WHERE cli = ? AND revoked_at IS NULL").run(at, id).changes) > 0;
       const lowered = this.getPreset(id) === "bypass";
       if (lowered) this.db.sqlite.prepare("UPDATE cli_permission_presets SET preset = 'manual', updated_at = ? WHERE cli = ?").run(at, id);
       return revoked || lowered;
     });
+    if (changed) endRaisedRuns(this.db, id);
+    return changed;
   }
 
   /**
@@ -630,6 +641,7 @@ export class CliPermissionStore {
         this.db.sqlite.prepare("UPDATE cli_permission_presets SET preset = 'manual', updated_at = ? WHERE cli = ?").run(at, cli);
         this.db.sqlite.prepare("UPDATE cli_bypass_consents SET revoked_at = ? WHERE cli = ? AND revoked_at IS NULL").run(at, cli);
       });
+      endRaisedRuns(this.db, cli);
       return {
         cli, status: shown, version: null, capabilities: empty, invalidated: true, previousMode: before, currentMode: "manual",
         reason: shown === "missing" ? "missing" : "probe_failed",
@@ -676,6 +688,7 @@ export class CliPermissionStore {
       this.db.sqlite.prepare("INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at) VALUES (?, ?, ?, ?)")
         .run(cli, version, fingerprint, at);
     });
+    if (invalidated) endRaisedRuns(this.db, cli);
     return {
       cli, status: "ok", version, capabilities: { flags: capabilities.flags, accepts: capabilities.accepts },
       invalidated, previousMode: before, currentMode: invalidated ? "manual" : before, ...(reason && { reason }),
@@ -696,6 +709,16 @@ export class CliPermissionStore {
     this.db.sqlite.prepare("UPDATE cli_bypass_consents SET invalidated_at = ?, invalidated_reason = ? WHERE cli = ? AND invalidated_at IS NULL")
       .run(isoOf(at), reason, cli);
   }
+}
+
+/** The stored choices, for whoever only looks: it makes no table and waits for no other writer. Without a table all are Manual. */
+export function listCliPresets(db: Pick<OneDb, "sqlite">): CliPermissionPresetEntry[] {
+  const rows = hasTable(db.sqlite, "cli_permission_presets") ? db.sqlite.prepare("SELECT cli, preset, updated_at FROM cli_permission_presets").all() as Row[] : [];
+  const stored = new Map(rows.map((row) => [row.cli as string, row]));
+  return CLI_PERMISSION_CLIS.map((cli) => {
+    const row = stored.get(cli);
+    return { cli, preset: row ? normalizeCliPermissionPreset(row.preset) : DEFAULT_CLI_PERMISSION_PRESET, updatedAt: row ? row.updated_at as string : null };
+  });
 }
 
 const hasTable = (sqlite: DatabaseSync, name: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name);

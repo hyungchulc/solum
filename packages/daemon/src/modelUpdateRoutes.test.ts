@@ -611,7 +611,8 @@ describe("ignored and snoozed suggestion state (#527 Slice 5)", () => {
     tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
     const [found] = (await suggestions()).suggestions;
     expect(found).toBeDefined();
-    const until = new Date(Date.now() + 150).toISOString();
+    // Long enough for the two looks below, also on a busy computer.
+    const until = new Date(Date.now() + 1500).toISOString();
     expect((await call("POST", "/api/models/suggestions/snooze", { ...bodyOf(found!), until })).status).toBe(200);
 
     // While the snooze runs, the summary counts nothing and the stored decision is the snooze.
