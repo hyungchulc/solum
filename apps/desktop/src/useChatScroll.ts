@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef} from 'react'
+import {useCallback,useLayoutEffect,useRef} from 'react'
 
 /** How far from the end still counts as following the conversation. */
 const NEAR=80
@@ -11,7 +11,8 @@ export function useChatScroll(visible:boolean,asked:string|undefined,grown:strin
     // A chat that is hidden has no height, and its place is kept.
     if(view?.clientHeight)reading.current=view.scrollHeight-view.scrollTop-view.clientHeight>NEAR?view.scrollTop:undefined
   },[])
-  useEffect(()=>{
+  // Together with what has come, so that nobody sees it further down first.
+  useLayoutEffect(()=>{
     if(asked&&asked!==last.current)reading.current=undefined
     last.current=asked
     if(visible&&log.current)log.current.scrollTop=reading.current??log.current.scrollHeight
