@@ -6,6 +6,7 @@ import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorText, inLocale } from '../i18n/said'
 import { useApi } from '../workspace'
 import { saveFile } from '../desktopFiles'
+import { dialogPart } from './Part'
 import { ChatImport } from './ChatImport'
 import { errorMessage, Modal, SegmentedControl } from './ui'
 import { encode } from './uploads'
@@ -60,7 +61,7 @@ function useful(files: File[]) {
 const zipOf=(base64:string)=>new Blob([Uint8Array.from(atob(base64),char=>char.charCodeAt(0))],{type:'application/zip'})
 
 /** Notes of other apps come in, and records and memory pages go out, all on this computer. */
-export function NoteTransfer({ workspace, incognito = false, captures, records, shown, refresh, close }: { workspace: string; /** All of Solum is incognito. */ incognito?: boolean; captures: number; records: OneDbRecord[]; shown: OneDbRecord[]; refresh: () => Promise<unknown>; close: () => void }) {
+export const NoteTransfer = dialogPart(function NoteTransfer({ workspace, incognito = false, captures, records, shown, refresh, close }: { workspace: string; /** All of Solum is incognito. */ incognito?: boolean; captures: number; records: OneDbRecord[]; shown: OneDbRecord[]; refresh: () => Promise<unknown>; close: () => void }) {
   const { t } = useI18n()
   const [tab, setTab] = useState<Tab>('import')
   const [busy, setBusy] = useState<Work>()
@@ -84,7 +85,7 @@ export function NoteTransfer({ workspace, incognito = false, captures, records, 
     </div>
     {chats && <ChatImport workspace={workspace} done={() => {}} close={() => setChats(false)}/>}
   </Modal>
-}
+})
 
 interface Shared { workspace: string; busy?: string; run: (what: Work, action: () => Promise<unknown>) => Promise<void> }
 

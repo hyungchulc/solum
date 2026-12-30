@@ -714,6 +714,7 @@ export const ERROR_TEXTS = [
   "This picture is too large to show.",
   "This file is not a picture that Solum can show.",
   "This chat was deleted while Solum was answering.",
+  "This was changed after that, so it was not undone. Look at what differs.",
   "This note was changed since it was saved, so it was not removed. Open it to delete it.",
   "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.",
   "A quote in the command is not closed.",

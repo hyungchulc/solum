@@ -9,6 +9,7 @@ import { ChatAnswer } from './ChatAnswer'
 import { ChatImport, chatOrigins, dayOf } from './ChatImport'
 import { ConversationList } from './ConversationList'
 import { Row } from './settingsParts'
+import { dialogPart } from './Part'
 import { errorMessage, Modal, stamp } from './ui'
 
 /** An imported chat can have thousands. */
@@ -30,7 +31,7 @@ export function OlderChats({ data }: { data: Bootstrap }) {
   </>
 }
 
-export function OlderChatsWindow({ data, incognito, close }: { data: Bootstrap; incognito: boolean; close: () => void }) {
+export const OlderChatsWindow = dialogPart(function OlderChatsWindow({ data, incognito, close }: { data: Bootstrap; incognito: boolean; close: () => void }) {
   const { t } = useI18n()
   const [reading, setReading] = useState<string>()
   const from = useRef<HTMLElement>(null)
@@ -41,7 +42,7 @@ export function OlderChatsWindow({ data, incognito, close }: { data: Bootstrap; 
       open={(id, button) => { from.current = button; setReading(id) }}/></div>
     {reading && <ReadChat key={reading} id={reading} data={data} back={() => setReading(undefined)}/>}
   </Modal>
-}
+})
 
 /** Only to read. Home is the one place to write in. */
 function ReadChat({ id, data, back }: { id: string; data: Bootstrap; back: () => void }) {
