@@ -6,7 +6,7 @@ import { CalendarAccounts } from './components/CalendarAccounts'
 import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
-const one:CalendarInfo = {id:'w',name:'Work',chosen:false,events:0,unread:0,withheld:0,writes:false,readonly:false,takesNew:false,onlyRead:0,refused:0,missing:0,asks:[]}
+const one:CalendarInfo = {id:'w',name:'Work',chosen:false,events:0,unread:0,unreadNames:[],withheld:0,writes:false,readonly:false,takesNew:false,tells:false,onlyRead:0,refused:0,missing:0,asks:[]}
 const account:CalendarAccountInfo = {id:'k',kind:'caldav',name:'iCloud',host:'caldav.icloud.com',username:'ann',enabled:true,running:false,calendars:[one],taskLists:[]}
 const api = {calendars:vi.fn(),addCalendar:vi.fn(),changeCalendar:vi.fn(),removeCalendar:vi.fn(),lookForCalendars:vi.fn(),syncCalendar:vi.fn()}
 const show = () => render(<WorkspaceApi value={api as unknown as Api}><CalendarAccounts/></WorkspaceApi>)
@@ -47,11 +47,11 @@ it('shows a calendar while it is read until it is done, with what was left out a
   await act(async()=>{ fireEvent.click(card.getByRole('checkbox',{name:/^Work/})) })
   expect(api.changeCalendar).toHaveBeenCalledWith('k',{calendar:'w',chosen:true})
   expect(card.getAllByText('Reading')).toHaveLength(2)
-  api.calendars.mockResolvedValue({accounts:[{...account,nextAt:'2026-12-29T10:00:00Z',lastOk:'2026-12-28T10:00:00Z',problem:{at:'',error:'Could not reach x.'},calendars:[{...one,chosen:true,events:12,unread:2,withheld:1}]}]})
+  api.calendars.mockResolvedValue({accounts:[{...account,nextAt:'2026-12-29T10:00:00Z',lastOk:'2026-12-28T10:00:00Z',problem:{at:'',error:'Could not reach x.'},calendars:[{...one,chosen:true,events:12,unread:3,unreadNames:[{title:'Dinner',date:'2026-03-10'},{date:'2026-03-11'},{title:'Swim'}],withheld:1}]}]})
   await act(()=>vi.advanceTimersByTimeAsync(1600))
   await waitFor(()=>card.getByText('Did not answer'))
   expect(card.getByRole('status').textContent).toMatch(/^Could not reach x\.Solum tries again at /)
-  card.getByText('Events: 12');card.getByText(/could not read in full: 2/);card.getByText(/whose notes they keep out: 1/);card.getByText(/^Last read/)
+  card.getByText('Events: 12');card.getByText(/could not read in full: 3/);card.getByText('Such as: “Dinner” 2026-03-10, 2026-03-11, “Swim”');card.getByText(/whose notes they keep out: 1/);card.getByText(/^Last read/)
   // Once it is done, nobody asks any more.
   await act(()=>vi.advanceTimersByTimeAsync(1600))
   const {length} = api.calendars.mock.calls
@@ -94,12 +94,28 @@ it('reads a task list, writes to it and puts new tasks there only after a choice
   expect(api.changeCalendar.mock.calls).toEqual([{chosen:true},{writes:true},{takesNew:true},{task:'y',there:'delete'}].map(change=>['k',{taskList:'l',...change}]))
 })
 
+it('tells of what is in a calendar, a list or a subscription only after a choice, whatever else is allowed there',async()=>{
+  const list = {id:'l',name:'Errands',chosen:true,writes:false,readonly:false,takesNew:false,tells:false,tasks:3,unread:0,onlyRead:0,withheld:0,refused:0,missing:0,asks:[]}
+  const feed:CalendarAccountInfo = {...account,id:'f',kind:'ics',name:'Feed',calendars:[{...one,id:'g',name:'Feed',chosen:true}]}, both:CalendarAccountInfo = {...account,calendars:[{...one,chosen:true,readonly:true}],taskLists:[list]}
+  api.calendars.mockResolvedValue({accounts:[both,feed]})
+  show()
+  const box = (name:string) => within(screen.getByRole(name==='Feed'?'article':'group',{name})).getByRole('checkbox',{name:/^Tell me/}) as HTMLInputElement, tick = (name:string) => act(async()=>{ fireEvent.click(box(name)) })
+  await screen.findByRole('group',{name:'Work'})
+  expect(['Work','Errands','Feed'].map(name=>[box(name).checked,box(name).disabled])).toEqual([[false,false],[false,false],[false,false]])
+  api.changeCalendar.mockResolvedValueOnce({account:{...both,calendars:[{...both.calendars[0],tells:true}]}}); await tick('Work')
+  expect(box('Work').checked).toBe(true)
+  api.changeCalendar.mockResolvedValueOnce({account:both}); await tick('Errands')
+  api.changeCalendar.mockResolvedValueOnce({account:{...feed,calendars:[{...feed.calendars[0],tells:true}]}}); await tick('Feed')
+  api.changeCalendar.mockResolvedValueOnce({account:feed}); await tick('Feed')
+  expect(api.changeCalendar.mock.calls).toEqual([['k',{calendar:'w',tells:true}],['k',{taskList:'l',tells:true}],['f',{calendar:'g',tells:true}],['f',{calendar:'g',tells:false}]])
+})
+
 it('writes to a calendar and puts new events there only after a choice for each, and shows no such choice for a subscription',async()=>{
   const answer = (change:Partial<CalendarInfo>) => ({account:{...account,calendars:[{...one,...change}]}})
   api.calendars.mockResolvedValue({accounts:[{...answer({}).account,taskLists:[]},{...account,id:'f',kind:'ics',name:'Feed',calendars:[{...one,id:'g',chosen:true}]}]})
   show()
   const group = within(await screen.findByRole('group',{name:'Work'})), tick = (name:string|RegExp) => act(async()=>{ fireEvent.click(group.getByRole('checkbox',{name})) })
-  expect([group.getAllByRole('checkbox').length,within(screen.getByRole('article',{name:'Feed'})).queryByRole('checkbox')]).toEqual([1,null])
+  expect([group.getAllByRole('checkbox').length,within(screen.getByRole('article',{name:'Feed'})).getAllByRole('checkbox').map(box=>box.parentElement!.textContent)]).toEqual([1,['Tell me before its events begin']])
   api.changeCalendar.mockResolvedValueOnce(answer({chosen:true,events:3}))
   await tick(/^Work/)
   expect([(group.getByRole('checkbox',{name:'Write my changes to this calendar'}) as HTMLInputElement).checked,group.queryByRole('checkbox',{name:/new events/})]).toEqual([false,null])

@@ -145,6 +145,7 @@ describe('Settings window integration',()=>{
     expect(api.updateSettings).not.toHaveBeenCalled()
   })
   it('opens and toggles with Cmd+, closes with Escape and exposes one Settings button',async()=>{
+    vi.spyOn(navigator,'platform','get').mockReturnValue('MacIntel')
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     expect(screen.getAllByRole('button',{name:/^Settings/})).toHaveLength(1)
     fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
@@ -157,7 +158,7 @@ describe('Settings window integration',()=>{
   })
   it('saves a personal assistant identity explicitly and uses the same local icon and name across Home and header',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     const dialog=within(screen.getByRole('dialog',{name:'Settings'}))
     const name=dialog.getByRole('textbox',{name:'Assistant name'})
     fireEvent.change(name,{target:{value:'x'.repeat(41)}})
@@ -174,7 +175,7 @@ describe('Settings window integration',()=>{
     expect(nav.querySelector('[data-assistant-icon="orbit"]')).not.toBeNull()
     expect(heading.querySelector('[data-assistant-icon="orbit"]')).not.toBeNull()
     expect(screen.getByRole('textbox',{name:'Message 아리아'})).toBeTruthy()
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     const again=within(screen.getByRole('dialog',{name:'Settings'}))
     fireEvent.change(again.getByRole('textbox',{name:'Assistant name'}),{target:{value:''}})
     fireEvent.click(again.getByRole('button',{name:'Solum icon'}))
@@ -219,6 +220,19 @@ describe('Settings window integration',()=>{
     await waitFor(()=>expect((away as HTMLButtonElement).closest('fieldset')?.disabled??false).toBe(false))
     fireEvent.click(away);await waitFor(()=>expect(stored.general.voiceElsewhere).toBe(true))
   })
+  it('reads no answer aloud until that is switched on, and offers only the voices of this computer',async()=>{
+    const synth=Object.assign(new EventTarget(),{getVoices:()=>[{voiceURI:'far',name:'Far',lang:'en-US',localService:false},{voiceURI:'near',name:'Near',lang:'en_US',localService:true},{voiceURI:'odd',name:'Odd',lang:'not a language',localService:true}],cancel(){},speak(){}})
+    vi.stubGlobal('speechSynthesis',synth)
+    try{
+      modal()
+      const read=screen.getByRole('switch',{name:'Read answers to spoken messages aloud'});expect(read.getAttribute('aria-checked')).toBe('false')
+      const voice=screen.getByRole<HTMLSelectElement>('combobox',{name:'Voice'});expect([...voice.options].map(option=>option.text)).toEqual(['By the language of the answer','Near · American English','Odd · not a language'])
+      select('Voice','near');await waitFor(()=>expect(stored.general.voiceAnswerVoice).toBe('near'))
+      select('Speed of the voice','fast');await waitFor(()=>expect(stored.general.voiceAnswerSpeed).toBe('fast'))
+      expect(stored.general.voiceAnswers).toBe(false);fireEvent.click(read);await waitFor(()=>expect(stored.general.voiceAnswers).toBe(true))
+      screen.getByRole('button',{name:'Test the microphone'})
+    }finally{vi.unstubAllGlobals()}
+  })
   it('keeps the panels off the content of a narrow window, until they are asked for',async()=>{
     const queries=new Map<string,EventTarget & {matches:boolean}>()
     const set=(width:number)=>act(()=>{for(const [query,list] of queries){const matches=width<=Number(/max-width: (\d+)px/.exec(query)?.[1]??-1);if(matches!==list.matches){list.matches=matches;list.dispatchEvent(new Event('change'))}}})
@@ -250,6 +264,14 @@ describe('Settings window integration',()=>{
     modal();const field=screen.getByRole('combobox',{name:'First view of One DB'}) as HTMLSelectElement
     expect([field.value,...[...field.options].map(({text})=>text)]).toEqual(['Table','Table','Board','Gallery','Calendar','The view used last'])
     select('First view of One DB','Board');await saved();expect(stored.general.defaultRecordView).toBe('Board')
+  })
+  it('sets when Solum tells what is due, and hides the times while it does not',async()=>{
+    modal()
+    const names=['Hour for a whole day','Minutes before a task is due','Minutes before an event begins'], values=()=>names.map(name=>(screen.queryByLabelText(name) as HTMLInputElement|null)?.value)
+    expect(values()).toEqual(['9','0','10'])
+    const hour=screen.getByLabelText('Hour for a whole day');fireEvent.change(hour,{target:{value:'7'}});fireEvent.blur(hour);await saved();expect(stored.general.dueDayHour).toBe(7)
+    fireEvent.click(screen.getByRole('switch',{name:'Tell me when something is due'}));await saved();expect(stored.general.dueReminders).toBe(false)
+    expect(values()).toEqual([undefined,undefined,undefined])
   })
   it('applies theme, accent, density and reduced motion immediately and persists each',async()=>{
     modal('appearance')
@@ -314,7 +336,7 @@ describe('Settings window integration',()=>{
   })
   it('switches English, Korean and Japanese live across settings and navigation',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    fireEvent.keyDown(window,{key:',',metaKey:true});select('Language','ko')
+    fireEvent.keyDown(window,{key:',',ctrlKey:true});select('Language','ko')
     expect(document.documentElement.lang).toBe('ko');expect(document.documentElement.dir).toBe('ltr')
     await saved();expect(screen.getByRole('tab',{name:'일반'})).toBeTruthy()
     expect(within(screen.getByRole('navigation')).getByRole('button',{name:'홈'})).toBeTruthy()
@@ -327,7 +349,7 @@ describe('Settings window integration',()=>{
     LOCALES.de={...german,messages:undefined,load:async()=>({Home:'Start',General:'Allgemein',Language:'Sprache'})}
     try{
       render(<App/>);await screen.findByRole('heading',{name:'Home'})
-      fireEvent.keyDown(window,{key:',',metaKey:true})
+      fireEvent.keyDown(window,{key:',',ctrlKey:true})
       const names=[...(screen.getByRole('combobox',{name:'Language'}) as HTMLSelectElement).options].map(option=>option.textContent)
       expect(names).toEqual(['System language','English','한국어','日本語','简体中文','繁體中文','Español','Português (Brasil)','Français','Deutsch'])
       select('Language','de');await saved()

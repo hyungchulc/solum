@@ -53,7 +53,7 @@ export function namedAddress(raw: unknown, local: boolean, longest = 2000): URL 
 export interface Reached { status: number; text: string; bytes?: Buffer; headers: http.IncomingHttpHeaders }
 
 /** One request to such an address. A redirect is an answer like any other and is not followed. */
-export async function reach(url: URL, { form, json, xml, text, method, headers, local, signal, most = MAX_BYTES, within = ANSWER_MS, longest, raw }: {
+export async function reach(url: URL, { form, json, xml, text, method, headers, local, signal, most = MAX_BYTES, within = ANSWER_MS, longest, raw, take, large, late: slow }: {
   /** Any of these makes it a POST, unless there is a `method`. */
   form?: URLSearchParams; json?: object; xml?: string; text?: { type: string; body: string }; method?: string; headers?: Record<string, string>; local: boolean; signal?: AbortSignal;
   /** How many bytes and milliseconds an answer can take. */
@@ -62,6 +62,10 @@ export async function reach(url: URL, { form, json, xml, text, method, headers, 
   longest?: number;
   /** The answer is a file, so it comes as `bytes` and not as text. */
   raw?: boolean;
+  /** Gets a good answer (2xx) piece by piece as it comes, and `text` is empty then. When this throws, the request ends with that. */
+  take?: (piece: Buffer) => void;
+  /** What is said of an answer that is over `most` or `within`, in place of the general words. */
+  large?: () => Error; late?: () => Error;
 }): Promise<Reached> {
   namedAddress(url.href, local, longest);
   const late = AbortSignal.timeout(within), body = form ? form.toString() : xml ?? text?.body ?? (json && JSON.stringify(json));
@@ -73,27 +77,36 @@ export async function reach(url: URL, { form, json, xml, text, method, headers, 
         agent: false, ...(!local && { lookup: publicOnly }),
         headers: { Accept: "application/json", ...headers, ...(body !== undefined && { "Content-Type": form ? "application/x-www-form-urlencoded" : xml ? "application/xml; charset=utf-8" : text ? text.type : "application/json", "Content-Length": Buffer.byteLength(body) }) },
       }, (response) => {
-        const chunks: Buffer[] = [];
-        let size = 0;
+        const chunks: Buffer[] = [], status = response.statusCode ?? 0, tooLarge = () => large?.() ?? told(McpError, "The server's answer is too large.");
+        let size = 0, over = false;
+        // Its end can be on the way already, and would make a short answer of it.
+        const end = (error: Error) => { over = true; reject(error); request.destroy(error); };
+        response.on("error", reject);
+        if (take && (status < 200 || status > 299)) {
+          // Nobody reads what it says beside its status, so it is not waited for.
+          resolve({ status, text: "", headers: response.headers });
+          request.destroy();
+          return;
+        }
+        if (take && Number(response.headers["content-length"]) > most) return end(tooLarge());
         response.on("data", (chunk: Buffer) => {
+          if (over) return;
           size += chunk.byteLength;
-          if (size <= most) return void chunks.push(chunk);
-          // Its end can be on the way already, and would make a short answer of it.
-          const error = told(McpError, "The server's answer is too large.");
-          reject(error);
-          request.destroy(error);
+          if (size > most) end(tooLarge());
+          else if (!take) chunks.push(chunk);
+          else try { take(chunk); } catch (error) { end(error as Error); }
         });
         response.on("end", () => {
-          const bytes = Buffer.concat(chunks), { statusCode: status = 0, headers } = response;
+          const bytes = Buffer.concat(chunks), { headers } = response;
           resolve(raw ? { status, text: "", bytes, headers } : { status, text: bytes.toString("utf8"), headers });
         });
-        response.on("error", reject);
       });
       request.on("error", reject);
       request.end(body);
     });
   } catch (error) {
     signal?.throwIfAborted();
+    if (slow && late.aborted) throw slow();
     throw error instanceof McpError ? error : told(McpError, "Could not reach {host}.", { host: url.host });
   }
 }

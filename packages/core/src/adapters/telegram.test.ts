@@ -128,6 +128,14 @@ describe("Telegram", () => {
     expect(channels.status("telegram").problem).toBeUndefined();
   });
 
+  it("sends an answer in Markdown as text that can be read", async () => {
+    await connect();
+    reply = "## Plan\n**Book** it at [the inn](https://example.com/a?b=1&c=2):\n- one\n\n| Day | Price |\n|---|---|\n| Fri | 40 |\n\n```\na && b\n```";
+    telegram.write("Where shall we stay?");
+    await check();
+    expect(telegram.sent.map(({ text }) => text)).toEqual(["Plan\nBook it at the inn (https://example.com/a?b=1&c=2):\n• one\n\n• Fri – 40\n\na && b"]);
+  });
+
   it("tells Telegram that a message is handled only after its answer, and reads one page at a time", async () => {
     await connect();
     for (let i = 0; i < 150; i++) telegram.write("Noise", { chat: { id: 8, type: "private" }, from: { id: 8, is_bot: false } });

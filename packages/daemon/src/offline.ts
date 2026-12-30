@@ -30,7 +30,7 @@ function queue({ db, chatQueue }: SolumContext, { message, modelId, chosen, web,
 export async function queueBehind(ctx: SolumContext, question: ChatQuestion, written: WrittenFor | undefined, tools: string | undefined) {
   const { conversationId, onDevice, chosen, web, message } = question;
   const waits = () => conversationId !== undefined && ctx.chatQueue.waitsIn(conversationId);
-  if (!written || !waits() || onDevice || chosen === LOCAL_MODEL || isDashboardRequest(message)) return undefined;
+  if (!written || !waits() || onDevice || chosen === LOCAL_MODEL || !question.canonicalToken && isDashboardRequest(message)) return undefined;
   // Neither what nobody has allowed for the web, nor a model on this computer.
   if ((web && web !== chosen) || (await placeOf(chosen)).at === "here" || !waits()) return undefined;
   if (tools || excluded(ctx, question)) throw refuse(409, "An earlier message of this chat still waits for a connection. This one cannot wait behind it, because it may use your tools or has words that you exclude. Take the earlier one back first.");
