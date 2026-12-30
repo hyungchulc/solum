@@ -302,6 +302,9 @@ function joined(blocks: Block[]): string {
   return blocks.map(({ text, item }, i) => (i ? (item && blocks[i - 1]!.item ? "\n" : "\n\n") : "") + text).join("");
 }
 
+/** Other HTML as Markdown, such as the text of a note in Apple Notes. */
+export const markdownOf = (nodes: readonly HtmlNode[]): string => joined(new Reader("").blocks(nodes));
+
 /** A page of an HTML export of Notion as Markdown. Nothing for any other HTML. */
 export function readNotionPage(html: string, own: string): NotionPage | undefined {
   const article = findOne(parseHtml(html), (element) => element.tag === "article" && hasClass(element, "page"));

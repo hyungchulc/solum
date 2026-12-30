@@ -34,6 +34,10 @@ This is for records. A memory page that has changed is skipped or gets another n
 
 **What is left out.** Links in the file system, hidden files and folders, and notes that are not in UTF-8. A file that a note links to and that is not there is named in the preview. So is a name that several files have when the note does not say which one: Solum does not guess. It takes 20,000 files or 512 MB at once, and 70 MB when you choose the files in the app. With the path of a folder, only notes and the files they link to count for the size.
 
+## From Apple Notes
+
+On a Mac, Connections, Apple Notes copies chosen notes by the same rules. See [apple-connections.md](apple-connections.md#apple-notes).
+
 ## Moving from Notion
 
 In Notion: Settings → General → Export all workspace content, or Export in the menu of a page. Choose **HTML**, with subpages and with folders for them. "Markdown & CSV" works too, but it has less: no kinds of columns, icons or covers. Do not unpack the zip file, unless it is larger than 512 MB. Then give the path of its folder.

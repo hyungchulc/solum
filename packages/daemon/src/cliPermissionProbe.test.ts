@@ -130,7 +130,7 @@ echo ' --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto",
     let next: CliProbeOutcome = outcome("claude", "ok", claudeAuto("2.1.197"));
     ctx.cliProbe = async () => next;
 
-    await ok("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" });
+    store().setPreset("claude", "auto");
     const first = await probe({ agentId: "claude" });
     expect(first.results[0]).toMatchObject({
       agentId: "claude", status: "ok", version: "2.1.197", invalidated: false, previousMode: "auto", currentMode: "auto",
@@ -150,7 +150,7 @@ echo ' --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto",
     // A changed capability set at the same version is a change too.
     let grok: CliProbeOutcome = outcome("grok", "ok", grokAuto("1.0.116"));
     ctx.cliProbe = async (cli) => (cli === "grok" ? grok : outcome(cli, "missing"));
-    await ok("PUT", "/api/cli-permissions/grok/preset", { preset: "auto" });
+    store().setPreset("grok", "auto");
     expect((await probe({ agentId: "grok" })).results[0]).toMatchObject({ invalidated: false, currentMode: "auto" });
     grok = outcome("grok", "ok", { version: "1.0.116", flags: ["--permission-mode", "--sandbox"], accepts: ["auto"] });
     expect((await probe({ agentId: "grok" })).results[0]).toMatchObject({
@@ -160,7 +160,7 @@ echo ' --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto",
   });
 
   it("invalidates a Bypass consent on a new CLI version and leaves every CLI on Manual", async () => {
-    await ok("POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", "2.1.197"));
+    store().acceptBypass({ cli: "claude", ...acceptBody("claude", "2.1.197") });
     let next: CliProbeOutcome = outcome("claude", "ok", claudeBypass("2.1.197"));
     ctx.cliProbe = async () => next;
 
@@ -182,7 +182,7 @@ echo ' --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto",
   });
 
   it("fails closed to Manual on a missing CLI, a failed probe or a throwing runner, without a 500", async () => {
-    await ok("PUT", "/api/cli-permissions/codex/preset", { preset: "auto" });
+    store().setPreset("codex", "auto");
     ctx.cliProbe = async () => outcome("codex", "missing");
     const missing = await probe({ agentId: "codex" });
     expect(missing.results[0]).toMatchObject({
@@ -191,7 +191,7 @@ echo ' --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto",
     });
     expect(store().getPreset("codex")).toBe("manual");
 
-    await ok("PUT", "/api/cli-permissions/grok/preset", { preset: "auto" });
+    store().setPreset("grok", "auto");
     ctx.cliProbe = async () => outcome("grok", "probe_failed");
     expect((await probe({ agentId: "grok" })).results[0]).toMatchObject({
       agentId: "grok", status: "probe_failed", invalidated: true, previousMode: "auto", currentMode: "manual", reason: "probe_failed",
@@ -199,7 +199,7 @@ echo ' --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto",
     expect(store().getPreset("grok")).toBe("manual");
 
     // A runner that throws (or answers for another CLI) is a failed probe, not an internal error.
-    await ok("PUT", "/api/cli-permissions/agy/preset", { preset: "auto" });
+    store().setPreset("agy", "auto");
     ctx.cliProbe = async () => { throw new Error("spawn blew up SECRET-ERROR-TEXT"); };
     const thrown = await probe({ agentId: "agy" });
     expect(thrown.results[0]).toMatchObject({ agentId: "agy", status: "probe_failed", invalidated: true, previousMode: "auto", currentMode: "manual" });

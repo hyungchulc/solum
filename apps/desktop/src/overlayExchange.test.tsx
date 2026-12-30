@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
-import {cleanup,fireEvent,render,renderHook,waitFor,within} from '@testing-library/react'
+import {cleanup,fireEvent,render,renderHook,screen,waitFor,within} from '@testing-library/react'
 import {afterEach,expect,it,vi} from 'vitest'
 import {useOverlayExchange} from './useOverlayExchange'
+import {answersOverlayAsk,OVERLAY_PLACE_MS} from './overlayPlace'
 import {homeConversationFixture,homeSnapshot,homeTurnFixture,mockHome,type HomeSnapshot} from './homeTestFixture'
 import {TimelineConversation} from './components/TimelineConversation'
 import {HomeView} from './components/HomeView'
 import {DEFAULT_SOLUM_SETTINGS} from '../../../packages/core/src/settings/settings'
 import type {Bootstrap} from './api'
 
-afterEach(()=>{cleanup();vi.restoreAllMocks()})
+afterEach(()=>{cleanup();vi.restoreAllMocks();localStorage.clear()})
 const conversation=homeConversationFixture('same')
 const previous=homeTurnFixture('Earlier question',{reply:'Earlier answer'})
 const first=homeTurnFixture('First new',{reply:'First new answer'})
@@ -95,4 +96,42 @@ it('Quick Ask reuses compact current exchange and keeps Enter explicit, IME-safe
   fireEvent.keyDown(input,{key:'Enter',metaKey:true})
   await waitFor(()=>expect(expand).toHaveBeenCalledTimes(1))
   expect(daemon.ask).toHaveBeenCalledTimes(1)
+})
+
+it('opens again with the answer to the question that was sent from it, and with nothing older or newer',async()=>{
+  const daemon=mockHome('key',snapshot([previous]))
+  const models=[{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}] as Bootstrap['models']
+  const open=()=>render(<TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={models} modelDefault="auto" quickAsk/>)
+  const field=()=>screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
+  // The window goes away before the answer comes.
+  daemon.ask.mockImplementation(()=>new Promise(()=>{}))
+  let page=open()
+  await waitFor(()=>expect(field().disabled).toBe(false))
+  fireEvent.change(field(),{target:{value:'Asked here'}})
+  await waitFor(()=>expect((screen.getByRole('button',{name:'Ask'}) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(screen.getByRole('button',{name:'Ask'}))
+  await waitFor(()=>expect(daemon.ask).toHaveBeenCalledTimes(1))
+  page.unmount()
+  const answered=homeTurnFixture('Asked here',{reply:'Answer to come back to',createdAt:new Date().toISOString()})
+  daemon.set({turns:[previous,answered],draft:{...daemon.read().draft,value:''}})
+  page=open()
+  expect(await screen.findByText('Answer to come back to')).toBeTruthy()
+  expect(screen.queryByText('Earlier answer')).toBeNull()
+  expect(daemon.ask).toHaveBeenCalledTimes(1)
+  page.unmount()
+  // A later turn of Home is not what this window asked for.
+  daemon.set({turns:[previous,answered,homeTurnFixture('Asked in Home',{createdAt:new Date().toISOString()})]})
+  page=open()
+  await waitFor(()=>expect(field().disabled).toBe(false))
+  expect(screen.queryByText('Asked in Home')).toBeNull();expect(screen.queryByText('Answer to come back to')).toBeNull()
+  page.unmount()
+  // Nor is an old answer, or one of another workspace.
+  daemon.set({turns:[previous,answered]})
+  const later=vi.spyOn(Date,'now').mockReturnValue(Date.now()+OVERLAY_PLACE_MS+1000)
+  expect(answersOverlayAsk('key','same',2,answered.createdAt)).toBe(false)
+  later.mockRestore()
+  expect(answersOverlayAsk('key','same',2,answered.createdAt)).toBe(true)
+  expect(answersOverlayAsk('other','same',2,answered.createdAt)).toBe(false)
+  expect(answersOverlayAsk('key','replaced',2,answered.createdAt)).toBe(false)
+  expect(JSON.stringify({...localStorage})).not.toContain('Asked here')
 })
