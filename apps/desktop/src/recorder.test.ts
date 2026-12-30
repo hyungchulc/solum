@@ -2,10 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OneDbRecord } from '../../../packages/core/src/types'
 import { showWorkspace, WorkspaceGone, type Api } from './api'
+import type { MicrophoneEnd } from './microphone'
 import { createConverter, createRecorder, openMicrophone, RATE, RecorderProblem } from './recorder'
 
 const record = { id: 'm', title: 'Weekly' } as OneDbRecord
-let speak: (samples: Float32Array) => void, unplug: () => void
+let speak: (samples: Float32Array) => void, unplug: (why?: MicrophoneEnd) => void
 const close = vi.fn()
 const open = vi.fn(async (samples: typeof speak, ended: typeof unplug, _signal: AbortSignal) => { speak = samples; unplug = ended; return { rate: RATE, close } })
 /** solumd, which can be away. */
@@ -123,6 +124,28 @@ describe('the recorder', () => {
     expect(recorder.get()).toMatchObject({ step: 'recording', quiet: true, ms: 1000 })
     seconds(1); expect(recorder.get()).toMatchObject({ quiet: false, ms: 2000 })
     recorder.pause(); await pass(20_000); expect(recorder.get()).toMatchObject({ step: 'paused', quiet: false })
+  })
+
+  it('says for how long the microphone gave nothing, as while the computer slept, and counts no pause as that', async () => {
+    const { recorder, ended } = await begin()
+    seconds(2); await pass(2000); recorder.pause(); await pass(600_000); recorder.resume()
+    seconds(1); await pass(1000); expect(recorder.get().gapMs).toBeUndefined()
+    // It slept for an hour, and goes on after that, because the user has not ended it.
+    vi.setSystemTime(Date.now() + 3_600_000); speak(new Float32Array(RATE / 10).fill(0.5))
+    expect(recorder.get()).toMatchObject({ step: 'recording', ms: 3100, gapMs: 3_599_900 })
+    recorder.stop(); await pass(1)
+    expect([recorder.get(), ended.mock.calls]).toEqual([{ step: 'off', ms: 0, keptMs: 0, quiet: false, waiting: false, problem: undefined, gapMs: 3_599_900 }, [[record]]])
+    recorder.seen(); expect(recorder.get().gapMs).toBeUndefined()
+    // Sound that comes late, because the window was busy, is no gap.
+    await recorder.start(api as unknown as Api, 'key', 'Next'); await pass(8000); seconds(1); expect(recorder.get().gapMs).toBe(7000)
+    seconds(7); expect(recorder.get().gapMs).toBeUndefined()
+    recorder.stop(); await pass(1); expect(recorder.get()).toMatchObject({ step: 'off', gapMs: undefined })
+  })
+
+  it('keeps what was recorded when the microphone may not be used any more, and says that', async () => {
+    const { recorder, ended } = await begin()
+    seconds(1); unplug('denied'); await pass(1)
+    expect([(recorder.get().problem as Error).message, kept.length, ended.mock.calls]).toEqual(['Solum may not use the microphone any more. What was recorded until then is kept.', 32_000, [[record]]])
   })
 
   it('makes nothing without a microphone, and closes it when solumd refuses', async () => {

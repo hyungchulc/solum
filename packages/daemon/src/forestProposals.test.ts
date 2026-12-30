@@ -67,7 +67,7 @@ async function rpc(agent: string, method: string, params: Record<string, unknown
 }
 
 const grant = (agent: string, scope: object, mode?: "read-only" | "propose") =>
-  ok("PUT", `/api/forest-grants/${encodeURIComponent(agent)}`, { scope, ...(mode !== undefined && { mode }), agentName: agent });
+  ok("PUT", `/api/forest-grants/${encodeURIComponent(agent)}`, { scope, ...(mode !== undefined && { mode }), agentName: agent }, ASKED);
 const propose = (agent: string, args: Record<string, unknown> = {}) =>
   rpc(agent, "tools/call", { name: "memory_propose_write", arguments: { path: NEW_PAGE, layer: "ltm", content: `# New page\n\n${SECRET}\n`, agent, authorModel: "a model", session: "s-1", ...args } });
 const proposed = async (agent: string, args: Record<string, unknown> = {}) => {
@@ -170,12 +170,12 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
 
     // Switched off, revoked, read-only, expired: each refuses on its own.
     await grant("pickle", { kind: "all" }, "propose");
-    await ok("POST", "/api/forest-grants/pickle/disable");
+    await ok("POST", "/api/forest-grants/pickle/disable", undefined, ASKED);
     answer = await approve();
     expect(answer.status).toBe(403);
     expect(answer.data.error).toContain("switched off");
-    await ok("POST", "/api/forest-grants/pickle/enable");
-    await ok("POST", "/api/forest-grants/pickle/revoke");
+    await ok("POST", "/api/forest-grants/pickle/enable", undefined, ASKED);
+    await ok("POST", "/api/forest-grants/pickle/revoke", undefined, ASKED);
     answer = await approve();
     expect(answer.status).toBe(403);
     expect(answer.data.error).toContain("revoked");
@@ -296,7 +296,7 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     expect((await ctx.memoryHub.read(TAG_PAGE)).content).toBe(`${TAGGED}- a line about ${SECRET}\n`);
 
     // A revoked grant refuses the approval, but the user can still reject what waits.
-    await ok("POST", "/api/forest-grants/pickle/revoke");
+    await ok("POST", "/api/forest-grants/pickle/revoke", undefined, ASKED);
     expect((await approveProposal(onlySolum.id)).status).toBe(403);
     expect((await ok("POST", `/api/forest-proposals/${onlySolum.id}/reject`)).proposal).toMatchObject({ status: "rejected" });
     await expect(ctx.memoryHub.read("02-ltm/projects/solum-only.md")).rejects.toMatchObject({ code: "ENOENT" });
