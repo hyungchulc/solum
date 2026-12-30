@@ -314,7 +314,7 @@ function pathUp(from: string, to: string, above: (id: string) => LinkRow[]): Lin
 const namesOf = (files: string) => JSON.stringify((JSON.parse(files) as (string | { name: string })[]).map((file) => typeof file === "string" ? file : file.name));
 
 /**
- * The tool steps of a turn as they go to another device. A saved note and a Task plan carry receipts of this computer — the record id,
+ * The tool steps of a turn as they go to another device. A saved note, a Task plan and its results carry receipts of this computer — the record id,
  * the receipt id, the run id — that mean nothing anywhere else, and that no other device may act on. A proposed job waits for a yes on this computer. They stay here. What comes in
  * goes through this as well, so a file from another device cannot put a receipt here either.
  */
@@ -324,7 +324,7 @@ function sharedTools(tools: SQLInputValue | undefined): string | null {
   if (!Array.isArray(steps)) return null;
   return JSON.stringify(steps.map((step) => {
     if (!step || typeof step !== "object") return step;
-    const { savedNote: _savedNote, taskProposal: _taskProposal, jobProposal: _jobProposal, ...rest } = step as Record<string, unknown>;
+    const { savedNote: _savedNote, taskProposal: _taskProposal, taskAnswer: _taskAnswer, jobProposal: _jobProposal, ...rest } = step as Record<string, unknown>;
     return rest;
   }));
 }

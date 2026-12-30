@@ -15,6 +15,7 @@ import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/t
 import { NotesEditor } from './NotesEditor'
 import { Markdown } from './Markdown'
 import { setTask } from '../markdown/editing'
+import { dialogPart } from './Part'
 import { dateOf, dayKey, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
 
 export const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
@@ -52,11 +53,11 @@ function tagsIn(text:string,had:string[]) {
 }
 const pickFields=(from:Seen,names:RecordField[])=>Object.fromEntries(names.map(name=>[name,from[name]])) as UpdateRecordInput
 
-export function RecordForm(props:Props) {
+export const RecordForm = dialogPart(function RecordForm(props:Props) {
   /** Counts up when the user takes what is stored now in place of the draft. */
   const [start,setStart]=useState({record:props.record,count:0})
   return <Form key={start.count} {...props} record={start.record} restart={record=>setStart(({count})=>({record,count:count+1}))}/>
-}
+})
 
 function Form({record,records,flagDirectives,close,open,openHome,refresh,restart}:Props & {restart:(record:OneDbRecord)=>void}) {
   const api=useApi()

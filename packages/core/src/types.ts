@@ -507,6 +507,28 @@ export interface RepriseMigrationReport {
   errors: string[];
 }
 
+/** How much an import from Reprise would bring, before it begins. */
+export interface RepriseSize {
+  encrypted: boolean;
+  /** The library itself, with all texts in it. */
+  libraryBytes: number;
+  /** Missing where only the import can tell. */
+  screens?: number;
+  transcripts?: number;
+  pictures: { count: number; bytes: number };
+  recordings: { count: number; bytes: number };
+  /** Movies of old screens, which stay with Reprise. */
+  movies: { count: number; bytes: number };
+  /** Files that an earlier import has brought. They are not counted above. */
+  here: number;
+  /** A folder could not be looked at, so there can be more. */
+  unread: boolean;
+  /** At most, on the drive of the workspace: without the files, and with them. */
+  needs: { text: number; files: number };
+  /** Null when it is not known. */
+  freeBytes: number | null;
+}
+
 /** An import of a library that solumd does while the user goes on working. */
 export interface RepriseImportState {
   id: string;
