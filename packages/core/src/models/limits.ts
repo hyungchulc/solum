@@ -2,7 +2,9 @@ import type { OneDb } from "../db/oneDb.js";
 import type { SolumText } from "../texts.js";
 
 /** The windows that programs name in their output, with how long each one lasts. A name that is not here is not known, and gives no value. */
-export const WINDOW_MS = { five_hour: 5 * 3_600_000, seven_day: 7 * 86_400_000, seven_day_opus: 7 * 86_400_000, seven_day_sonnet: 7 * 86_400_000 };
+export const WINDOW_MS = { five_hour: 5 * 3_600_000, seven_day: 7 * 86_400_000, seven_day_opus: 7 * 86_400_000, seven_day_sonnet: 7 * 86_400_000,
+  /** The month that is paid for, or a shorter one of the plan. Only the program says when it ends, and this is the longest that it can be. */
+  billing_period: 31 * 86_400_000 };
 export const LIMIT_WINDOW_MS = WINDOW_MS;
 export type LimitWindow = keyof typeof WINDOW_MS;
 /** Whether a limit counts for one model of a program. Those that are only for some models name them. `model` is missing when the program chooses. */
@@ -118,7 +120,7 @@ export function hitLimit(readings: LimitReading[] = []): HitLimit | undefined {
   return last && { ...(last.window && { window: last.window }), ...(last.resetsAt && { resetsAt: last.resetsAt }) };
 }
 
-export const LIMIT_NAMES = { five_hour: "5-hour", seven_day: "weekly", seven_day_opus: "weekly Opus", seven_day_sonnet: "weekly Sonnet" } as const;
+export const LIMIT_NAMES = { five_hour: "5-hour", seven_day: "weekly", seven_day_opus: "weekly Opus", seven_day_sonnet: "weekly Sonnet", billing_period: "billing period" } as const;
 
 export function limitText({ window, resetsAt }: HitLimit): SolumText {
   const name = window && { window: { key: LIMIT_NAMES[window] } };

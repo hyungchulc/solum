@@ -48,11 +48,13 @@ describe("reported subscription quota",()=>{
     const results=await refreshQuotaStatus();
     expect(results.find(x=>x.model==="codex")).toMatchObject({supported:true,signedIn:true,readings:[{window:"five_hour",usedPct:32},{window:"seven_day",usedPct:71}]});
     expect(results.find(x=>x.model==="agy")).toMatchObject({supported:true,signedIn:true,readings:[{window:"seven_day"},{window:"five_hour"}]});
-    expect(results.find(x=>x.model==="claude")).toMatchObject({supported:false,signedIn:true,readings:[]});
+    // It is signed in and does not know the question. That is a failed check, and what it reported with its answers still counts.
+    expect(results.find(x=>x.model==="claude")).toMatchObject({supported:false,signedIn:true,failed:true,readings:[]});
+    expect(results.find(x=>x.model==="grok")).toMatchObject({signedIn:null,failed:true,readings:[]});
     expect(JSON.stringify(results)).not.toContain("PRIVATE");
-    const automatic=await refreshQuotaStatus(undefined,{supportedOnly:true});
-    expect(automatic.map(x=>x.model)).toEqual(["codex","agy"]);
-    expect(automatic.every(x=>x.signedIn===true&&x.supported&&x.readings.length)).toBe(true);
-    expect(readFileSync(join(dir,"claude-started"),"utf8")).toBe("x");
+    const some=await refreshQuotaStatus(undefined,{only:["codex","agy"]});
+    expect(some.map(x=>x.model)).toEqual(["codex","agy"]);
+    expect(some.every(x=>x.signedIn===true&&x.supported&&x.readings.length&&x.whole)).toBe(true);
+    expect(readFileSync(join(dir,"claude-started"),"utf8")).toBe("xx");
   });
 });

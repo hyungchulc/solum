@@ -341,11 +341,13 @@ export const ERROR_TEXTS = [
   "Its {window} limit is used up.",
   "Its limit is used up. It resets on {resetsAt}.",
   "Its limit is used up.",
+  "It refused although its usage shows room, so Auto asks it again only after {resetsAt}.",
   // the windows of a limit, as models/limits.ts puts them in
   "5-hour",
   "weekly",
   "weekly Opus",
   "weekly Sonnet",
+  "billing period",
   "This message may only go to a model on this computer. Choose one of those.",
   "Private mode lets only models on this computer answer. Choose one of those, or change it under Privacy & Security in the settings.",
   "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.",
