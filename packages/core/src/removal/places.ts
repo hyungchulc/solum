@@ -10,6 +10,7 @@ import { sizeOf } from "../db/storage.js";
 import { keychainsOf } from "../security/keychain.js";
 import { FOREST_AGENT_KEY, type ForestAgentInfo } from "../memory/forestAgent.js";
 import { meta } from "../memory/memoryForest.js";
+import { accountsFolder } from "../models/aiAccounts.js";
 import { canBeWithin } from "../paths.js";
 import { getSettings } from "../settings/settings.js";
 import { SYNC_FOLDER } from "../sync/folder.js";
@@ -20,7 +21,7 @@ import { told } from "../texts.js";
 export const APP_NAMES = ["dev.solum.app", "solum-desktop"] as const;
 
 export type PartKind = "database" | "files" | "memory" | "passwords" | "before_restore" | "upkeep";
-export type PlaceKind = "workspace" | "other_workspace" | "backups" | "unfinished_backups" | "app_data" | "temporary" | "memory_notes" | "memory" | "plugin" | "forest_agent" | "keychain" | "extension_file" | "sync" | "program";
+export type PlaceKind = "workspace" | "other_workspace" | "backups" | "unfinished_backups" | "app_data" | "ai_accounts" | "temporary" | "memory_notes" | "memory" | "plugin" | "forest_agent" | "keychain" | "extension_file" | "sync" | "program";
 
 /** A place where this Solum has something, found by looking. */
 export interface Place {
@@ -45,7 +46,7 @@ export interface Place {
   others?: number;
   /** Of the backups of this workspace, how many open only with their passphrase. Nobody can recover that. */
   encrypted?: number;
-  /** Of a keychain, how many passwords this workspace has saved there. */
+  /** Of a keychain, how many passwords this workspace has saved there. Of the accounts of AI programs, how many there are. */
   count?: number;
   /** `path` is a link to here. */
   leadsTo?: string;
@@ -244,6 +245,9 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
     else places.push(place("sync", path, "solum", { there: false }));
   }
   for (const path of appFolders(computer)) await one("app_data", path);
+  // Logins of this computer, which every workspace of this user has.
+  const logins = accountsFolder(computer.home);
+  await one("ai_accounts", logins, { count: (await namesIn(logins)).filter((name) => /^(?:claude|codex)-[0-9a-f]{8}$/.test(name)).length });
   const uid = process.getuid?.();
   const warnTemporary = async (root:string,pattern:RegExp) => {
     const temporary:string[]=[];

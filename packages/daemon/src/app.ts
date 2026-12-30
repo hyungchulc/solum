@@ -15,7 +15,7 @@ import {
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, atAccount, withAccounts, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
@@ -67,6 +67,7 @@ import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles,
 import { readDrivePickerConfig, removeDrivePickerConfig, saveDrivePickerConfig } from "./pickerConfig.js";
 import { googleStatus } from "./googleStatus.js";
 import { GOOGLE_ACCOUNT_ROUTES } from "./googleAccountRoutes.js";
+import { AI_ACCOUNT_ROUTES } from "./aiAccounts.js";
 import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting, summarizeTaskRouting } from "./taskRouting.js";
 import { exportWorkspaceLayout, getDashboardLayout, getSidebarLayout, importWorkspaceLayout, listLayoutPresets, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetLayoutPreset, resetSidebarLayout } from "./layoutRoutes.js";
 import { dashboardSummary } from "./dashboardSummary.js";
@@ -727,7 +728,8 @@ function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
   void next.finally(()=>{if(observingModels.get(ctx)?.promise===next)observingModels.delete(ctx);}).catch(()=>{});
   return next;
 }
-function modelChoices(db:OneDb,models:ModelProviderInfo[]):ModelProviderInfo[] {
+function modelChoices(db:OneDb,detected:ModelProviderInfo[]):ModelProviderInfo[] {
+  const models = withAccounts(detected);
   const { providerPriority, taskOverrides, roles } = getSettings(db).models;
   const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
   const names = models.filter((model) => model.id!==LOCAL_MODEL && model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
@@ -752,7 +754,7 @@ async function homeModelChoices(call:RouteCall){
   const models=observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:await observeModels(ctx);
   // No paths, command, login/credential metadata, routing rules or account details.
   return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(getSettings(ctx.db).models),
-    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier})=>({id,name,kind,available,note:"",...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier})}))};
+    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier,account})=>({id,name,kind,available,note:"",...(account&&{account}),...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier})}))};
 }
 
 /** Counts, switches and fixed sentences only, for the panel in the settings and the file that is made of it. */
@@ -1397,7 +1399,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     modelId:actualModel,
   },{signal, ...(incognito && { incognito }), ...((check||home)&&{check:(to)=>{
     requireCurrent();run?.guard(to);
-    if(home&&!isChoosing(actualModel)&&to.model!==actualModel)throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
+    if(home&&!isChoosing(actualModel)&&to.model!==atAccount(actualModel))throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
     check?.([message,...(history??[]).map(({text})=>text),...contextSnippets],to);
   }})}).catch(error=>{
     // A completed planner reply is prior dispatch evidence for the whole turn.
@@ -3111,7 +3113,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/usage/subscription-quotas", startsPrograms(({ ctx, body, signal }) => {
     const automatic=optBoolean(body,"automatic")??false;
     if(automatic&&!getSettings(ctx.db).general.onboardingCompleted)throw new HttpError(409,"Finish setup before checking subscription quotas automatically.");
-    return refreshQuotaStatus(signal,{supportedOnly:automatic});
+    // What Claude Code has reported came with its answers. It is asked only whether it is still the same account, and only when there is something to forget.
+    return refreshQuotaStatus(signal,{supportedOnly:automatic,watch:new LimitLog(ctx.db).list().some(({model})=>model==="claude")?["claude"]:[]});
   })),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
   route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
@@ -3236,6 +3239,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/cli-permissions/:cli/revoke-bypass", revokeCliBypass),
   // Connector accounts (#521): the catalog and the state of the Google connection, the user's own OAuth client, and sign-in.
   ...GOOGLE_ACCOUNT_ROUTES.map(([method,path,handler])=>route(method,path,handler)),
+  // Another account has another list of models.
+  ...AI_ACCOUNT_ROUTES.map(([method,path,handler])=>route(method,path,startsPrograms(async call=>{try{return await handler(call);}finally{if(method!=="GET")modelInventory.delete(call.ctx);}}))),
   route("GET", "/api/connectors", listConnectors),
   route("PUT", "/api/connectors/google/client", saveGoogleClient),
   route("POST", "/api/connectors/google/connect", connectGoogleService),

@@ -1,6 +1,7 @@
 import type { OneDb } from "../db/oneDb.js";
 import type { TaskCategory } from "../types.js";
 import { canAsk } from "./providers.js";
+import { withoutAccount } from "./accountIds.js";
 import { told } from "../texts.js";
 
 const SCHEMA = `
@@ -119,6 +120,8 @@ export class Harness {
    */
   compose(modelId: string, { task, onDevice, draft = {} }: RulesFor = {}): { prompt: string; versions: number[] } {
     if (!canAsk(modelId)) throw new TypeError(`Solum cannot run "${modelId}".`);
+    // The rules are for a program, whichever of its accounts answers.
+    modelId = withoutAccount(modelId);
     Object.keys(draft).forEach(checkScope);
     const provider = modelId.split("/")[0]!;
     const scopes = [EVERY_MODEL, provider, modelId, ...(task ? [`task:${task}`] : []), ...(onDevice ? ["task:local_private"] : [])];

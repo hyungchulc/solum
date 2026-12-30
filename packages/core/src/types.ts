@@ -2,6 +2,7 @@ import type { CaptionLanguage } from "./captions/captions.js";
 import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
 import type { SolumText } from "./texts.js";
+import type { AccountRow } from "./models/accountIds.js";
 import type { MemoryPageOutline } from "./memory/links.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
@@ -392,6 +393,8 @@ export interface ModelProviderInfo {
   efforts?: readonly Effort[];
   /** Whether Solum can tell the program which of its models to use. */
   takesModel?: boolean;
+  /** One account of the program, for the order of Auto and for names. It is no model that can be picked for a message. */
+  account?: AccountRow;
 }
 
 export interface ChannelAdapterInfo {

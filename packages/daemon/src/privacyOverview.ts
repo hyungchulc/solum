@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import {
-  buildPrivacySummary, encryptionId, getSettings, McpServers, ollamaPlace, UsageLog, WORKSPACE_DATABASE_FILES, workspaceFilesystem,
+  buildPrivacySummary, encryptionId, getSettings, McpServers, ollamaPlace, UsageLog, withoutAccount, WORKSPACE_DATABASE_FILES, workspaceFilesystem,
   type ModelProviderInfo, type PrivacySummary, type PrivacySummaryInput, type WorkspaceFilesystem,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -39,7 +39,9 @@ export function privacyOverview(ctx: SolumContext, { version, models, memoryPage
   version: string; models: readonly ModelProviderInfo[]; memoryPages?: number; now?: Date;
 }): PrivacySummary {
   const { db, workspaceDir, inboxServer } = ctx, settings = getSettings(db), { backupDir } = settings.advanced;
-  const used = new Map(new UsageLog(db).totals(new Date(now.getTime() - 30 * DAY_MS), now).map(({ model, calls }) => [model, calls]));
+  const used = new Map<string, number>();
+  // Each account of a program goes to the same company.
+  for (const { model, calls } of new UsageLog(db).totals(new Date(now.getTime() - 30 * DAY_MS), now)) used.set(withoutAccount(model), (used.get(withoutAccount(model)) ?? 0) + calls);
   const servers = new McpServers(db).list().filter(({ enabled }) => enabled), tools = servers.flatMap((server) => server.tools);
   const door = inboxServer.status();
   return buildPrivacySummary({
