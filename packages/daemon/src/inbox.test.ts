@@ -474,7 +474,7 @@ describe("the inbox for agents outside", () => {
   });
 
   it("is the user's alone to manage: no tool of the MCP server of the app has anything to do with it", async () => {
-    const response = await fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    const response = await fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     expect(JSON.stringify(await response.json())).not.toMatch(/inbox_|agentInbox/);
     for (const headers of [{ Origin: "https://evil.example" }, { "X-Solum-Workspace": "another" }] as Record<string, string>[]) expect([403, 409]).toContain((await app("POST", "/agents", { kind: "pickle", name: "X" }, headers)).status);
     expect(ctx.inbox.agents()).toEqual([]);

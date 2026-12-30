@@ -81,6 +81,12 @@ fn generic_notice_body(locale: &str) -> &'static str {
     match locale {
         "ko" => "새 알림이 있습니다. Solum에서 확인하세요.",
         "ja" => "新しいお知らせがあります。Solum で確認してください。",
+        "zh-Hans" => "有新的提醒。请在 Solum 中查看。",
+        "zh-Hant" => "有新的通知。請在 Solum 中查看。",
+        "es" => "Hay avisos nuevos. Abre Solum para verlos.",
+        "pt-BR" => "Há avisos novos. Abra o Solum para vê-los.",
+        "fr" => "Il y a de nouvelles notifications. Ouvrez Solum pour les consulter.",
+        "de" => "Es gibt neue Mitteilungen. Öffne Solum, um sie anzusehen.",
         _ => "New notices are available. Open Solum to review them.",
     }
 }
@@ -90,12 +96,15 @@ fn show_generic_notice(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     locale: String,
+    id: i32,
 ) -> Result<(), String> {
     if matches!(window.label(), "native-timeline" | "captions-overlay") {
         return Err("Unavailable".into());
     }
     app.notification()
         .builder()
+        // Comes back with a click, so that the window knows which of its notifications it was.
+        .id(id)
         .title("Solum")
         .body(generic_notice_body(&locale))
         .show()
@@ -119,6 +128,13 @@ mod tests {
             generic_notice_body("en"),
             "New notices are available. Open Solum to review them."
         );
+        let mut seen = std::collections::HashSet::new();
+        for locale in [
+            "en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de",
+        ] {
+            let body = generic_notice_body(locale);
+            assert!(body.contains("Solum") && seen.insert(body), "{locale}");
+        }
         assert_eq!(
             generic_notice_body("secret-page-name"),
             generic_notice_body("en")

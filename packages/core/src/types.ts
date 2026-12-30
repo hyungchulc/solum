@@ -2,6 +2,7 @@ import type { CaptionLanguage } from "./captions/captions.js";
 import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
 import type { SolumText } from "./texts.js";
+import type { AccountRow } from "./models/accountIds.js";
 import type { MemoryPageOutline } from "./memory/links.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
@@ -391,6 +392,19 @@ export interface SchedulerJob {
   lastSummary?: string;
 }
 
+/** Of a run by the schedule that came late, or that stands for earlier times that had no run. */
+export interface RunLate {
+  /** The time that it was planned for. */
+  due: string;
+  /** How many times right before it had no run, because only the last one is caught up. Counted up to `MOST_MISSED`. */
+  missed?: number;
+  /** What Solum knows of itself at that time. Missing when it knows nothing, and then nothing is guessed. */
+  why?: "started" | "asleep" | "busy" | "safe_mode" | "incognito";
+  /** Of "asleep": from when until when the program did not go on. Of "started": only until when. */
+  since?: string;
+  until?: string;
+}
+
 export interface SchedulerRunRecord {
   id: string;
   jobId: string;
@@ -405,6 +419,7 @@ export interface SchedulerRunRecord {
   metrics: Record<string, number | string>;
   /** How many steps it has, when the job has some. */
   steps?: number;
+  late?: RunLate;
 }
 
 export type GrokCompatibility = "unchecked" | "compatible" | "incompatible" | "unknown";
@@ -429,6 +444,8 @@ export interface ModelProviderInfo {
   efforts?: readonly Effort[];
   /** Whether Solum can tell the program which of its models to use. */
   takesModel?: boolean;
+  /** One account of the program, for the order of Auto and for names. It is no model that can be picked for a message. */
+  account?: AccountRow;
 }
 
 export interface ChannelAdapterInfo {
