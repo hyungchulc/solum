@@ -51,7 +51,7 @@ export class Telegram implements ChannelConnector {
   private async post<T>(method: string, body: object, timeoutMs: number, signal?: AbortSignal): Promise<T> {
     const timeout = AbortSignal.timeout(timeoutMs);
     let response: Response;
-    let data: { ok?: boolean; result?: T } | null;
+    let data: { ok?: boolean; result?: T; parameters?: { retry_after?: unknown } } | null;
     try {
       response = await this.request(`${API}/bot${this.token}/${method}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -67,7 +67,11 @@ export class Telegram implements ChannelConnector {
     const { status } = response;
     if (status === 401 || status === 404) throw told(ChannelError, "Telegram refused the token of the bot.", undefined, true);
     if (status === 409) throw told(ChannelError, "Another program reads the messages of this bot. Make a bot for Solum alone.", undefined, true);
-    if (status === 429) throw told(ChannelError, "Telegram asks Solum to wait for a while.", undefined, true);
+    if (status === 429) {
+      const seconds = Number(data?.parameters?.retry_after);
+      // It did nothing, and takes the same again after that time. Without a time, nobody knows when.
+      throw told(ChannelError, "Telegram asks Solum to wait for a while.", undefined, true, seconds > 0 ? seconds * 1000 : undefined);
+    }
     throw told(ChannelError, "Telegram answered with error {status}.", { status }, status >= 400 && status < 500);
   }
 

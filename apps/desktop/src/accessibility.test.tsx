@@ -168,6 +168,42 @@ describe('automated accessibility check', () => {
     await settle()
     await expectNoViolations('Timeline', timeline)
   })
+  it('finds no violations in the views of One DB, the record form and the command palette', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'One DB' }))
+    const views = await screen.findByRole('radiogroup', { name: 'Database view' })
+    for (const name of ['Board', 'Gallery', 'Calendar', 'Dashboard', 'Table']) {
+      fireEvent.click(within(views).getByRole('radio', { name }))
+      await settle()
+      await expectNoViolations(`One DB > ${name}`)
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Plan the launch' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit notes' }))
+    const notes = await screen.findByRole('textbox', { name: 'Notes' }) as HTMLTextAreaElement
+    await expectNoViolations('Record form')
+    fireEvent.change(notes, { target: { value: '/' } })
+    notes.setSelectionRange(1, 1)
+    fireEvent.select(notes)
+    await screen.findByRole('listbox', { name: 'Blocks' })
+    await expectNoViolations('Record form > Blocks')
+    fireEvent.click(screen.getByRole('option', { name: 'Link to a record' }))
+    fireEvent.change(notes, { target: { value: '/qqzzxx' } })
+    notes.setSelectionRange(7, 7)
+    fireEvent.select(notes)
+    await screen.findByText('No matching records')
+    await expectNoViolations('Record form > no record to link')
+    cleanup()
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(screen.getByRole('button', { name: /Open command palette/ }))
+    const search = await screen.findByRole('combobox', { name: 'Command palette' })
+    await expectNoViolations('Command palette')
+    fireEvent.change(search, { target: { value: 'qqzzxx' } })
+    await screen.findByText(/Nothing matches/)
+    await expectNoViolations('Command palette > nothing found')
+  }, AGGREGATE_AXE_TIMEOUT_MS)
+
   it('finds no violations in the skills of the extensions', async () => {
     const source = { type: 'github' as const, ref: 'me/tools', path: 'skills/pdf', commit: 'a'.repeat(40) }, path = '/home/me/.agents/skills/pdf', differences: SkillPreview['changes'][number]['differences'] = [{ path: 'SKILL.md', change: 'changed', lines: [null, ['-', 'Old'], ['+', 'New']] }]
     const item = { id: 's1', name: 'pdf', description: 'Reads PDF files.', source, addedAt: '2026-12-01T00:00:00Z', leaving: false, notes: [{ message: 'Codex finds it twice.' }], places: [{ folder: 'agents' as const, path, state: 'changed' as const }] }
