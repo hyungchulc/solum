@@ -353,7 +353,7 @@ describe("a record with a key", () => {
   });
 });
 
-// Windows does not say when a process has begun, so nothing is ended there.
+// Windows does not say when a process has begun, so nothing is ended there (#758).
 it.skipIf(process.platform === "win32")("ends what a solumd has left that was killed, and nothing of one that runs", async () => {
   const busy = join(root, "busy.mjs"), note = (name: string, plugin: number, solumd: number) => {
     const home = join(root, "tmp", `solum-plugin-${name}`);

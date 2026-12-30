@@ -172,7 +172,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [core, daemon, app, diag]
+        part: [core, daemon, app]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -196,8 +196,6 @@ jobs:
       # Every step runs, whatever the one before it has said, so that one run shows everything.
       - run: pnpm build
         if: ${{ !cancelled() }}
-      - run: node scripts/diag/diag.mjs
-        if: ${{ !cancelled() && matrix.part == 'diag' }}
       - run: pnpm -r --no-bail run typecheck
         if: ${{ !cancelled() && matrix.part == 'app' }}
       - run: pnpm --filter @solum/core test
@@ -206,8 +204,8 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 'daemon' }}
       - run: pnpm --filter @solum/desktop test
         if: ${{ !cancelled() && matrix.part == 'app' }}
-      # Node looks for the files itself, because PowerShell does not.
-      - run: node --test "scripts/*.test.mjs"
+      # Node looks for the files itself, because PowerShell does not. With a limit, because one that hangs would say nothing.
+      - run: node --test --test-timeout=180000 "scripts/*.test.mjs"
         if: ${{ !cancelled() && matrix.part == 'app' }}
       - name: Try the real Credential Manager with a made-up password
         run: node scripts/check-windows-credentials.mjs

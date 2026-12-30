@@ -125,7 +125,8 @@ async function cliQuota(path: string, model: string, signal: AbortSignal, { run,
           // Notifications/server requests are never acted upon.
         }
       });
-    });
+      // Windows throws at once when the file is no program.
+    }).catch(() => ({}));
   } finally { await rm(cwd, { recursive: true, force: true }); }
 }
 

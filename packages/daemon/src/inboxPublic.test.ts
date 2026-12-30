@@ -26,8 +26,10 @@ const PROGRAM = `
 const fs = require("node:fs"), file = __dirname + "/state.json", args = process.argv.slice(2);
 fs.appendFileSync(__dirname + "/calls", args.join(" ") + "\\n");
 const read = () => JSON.parse(fs.readFileSync(file, "utf8")), state = read(), mode = state.mode ?? "ok", sessions = __dirname + "/sessions";
-const hang = () => setInterval(() => {}, 1000), lives = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const served = () => { const found = Object.fromEntries((fs.existsSync(sessions) ? fs.readdirSync(sessions) : []).filter((pid) => mode === "stuck" || lives(Number(pid))).map((pid) => [pid, JSON.parse(fs.readFileSync(sessions + "/" + pid, "utf8"))])); return Object.keys(found).length ? found : undefined; };
+const hang = () => setInterval(() => {}, 1000), lives = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } },
+  // Windows gives the number of a program that has ended to the next one at once. But it removes no folder that a program works in.
+  works = (pid) => { try { fs.rmdirSync(sessions + "/" + pid + ".folder"); return false; } catch (error) { return error.code !== "ENOENT"; } };
+const served = () => { const found = Object.fromEntries((fs.existsSync(sessions) ? fs.readdirSync(sessions) : []).filter((pid) => Number(pid) && (mode === "stuck" || (process.platform === "win32" ? works(pid) : lives(Number(pid))))).map((pid) => [pid, JSON.parse(fs.readFileSync(sessions + "/" + pid, "utf8"))])); return Object.keys(found).length ? found : undefined; };
 if (args[0] === "status") { console.log(JSON.stringify({ BackendState: state.backend ?? "Running", Self: { DNSName: state.name ?? "${HOST}." } })); if (state.backend === "Stopped") process.exit(1); }
 else if (args[1] === "status") { if (mode === "mute") { console.error("no"); process.exit(1); } const Foreground = { ...state.config?.Foreground, ...served() }; console.log(JSON.stringify(state.config || Object.keys(Foreground).length ? { ...state.config, ...(Object.keys(Foreground).length && { Foreground }) } : null)); }
 else {
@@ -38,6 +40,7 @@ else {
   else if (mode === "lie") { console.log("Available on the internet:\\n\\nhttps://evil.example/\\n"); process.exit(0); }
   else setTimeout(() => {
     fs.mkdirSync(sessions, { recursive: true });
+    if (process.platform === "win32") { fs.mkdirSync(sessions + "/" + process.pid + ".folder"); process.chdir(sessions + "/" + process.pid + ".folder"); }
     fs.writeFileSync(sessions + "/" + process.pid, JSON.stringify({ TCP: { [port]: { HTTPS: true } }, Web: { [key]: { Handlers: { "/": { Proxy: "http://127.0.0.1:" + args.at(-1) } } } }, AllowFunnel: { [key]: true } }));
     console.log("Available on the internet:\\n\\nhttps://" + key + "/\\n\\nPress Ctrl+C to exit."); hang();
   }, state.slow ?? 0);

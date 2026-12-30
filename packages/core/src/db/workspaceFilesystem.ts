@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, realpathSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
-import { findPowerShell } from "../security/windowsCredentialManager.js";
+import { findPowerShell, powerShellEnvironment } from "../security/windowsCredentialManager.js";
 
 /**
  * Where the workspace database lives. SQLite in WAL mode needs the `-shm` index shared between processes and reliable file
@@ -173,9 +173,9 @@ function windowsDriveTypeFromSystem(path: string): "fixed" | "remote" | "removab
   let answer: "fixed" | "remote" | "removable" | "unknown" | undefined;
   try {
     // The one of the system, also when the PATH does not lead there. It says the same numbers as the system, and loads no module for it.
-    const out = execFileSync(findPowerShell()!, [
+    const tool = findPowerShell()!, out = execFileSync(tool, [
       "-NoProfile", "-NonInteractive", "-Command", `[int](New-Object IO.DriveInfo '${letter}').DriveType`,
-    ], { encoding: "utf8", timeout: 5000, windowsHide: true });
+    ], { env: powerShellEnvironment(tool), encoding: "utf8", timeout: 5000, windowsHide: true });
     const type = Number(out.trim());
     answer = type === 4 ? "remote" : type === 3 ? "fixed" : type === 2 ? "removable" : type === 5 ? "fixed" : Number.isFinite(type) ? "unknown" : undefined;
   } catch {

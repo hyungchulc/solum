@@ -1075,7 +1075,8 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000,
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
     child.on("error", () => over({ code: null, stdout: "" }));
     child.on("close", (code) => over({ code, stdout }));
-  });
+    // Windows throws at once when the file is no program.
+  }).catch(() => ({ code: null, stdout: "" }));
   if(verifiedIdentity&&(await grokIdentity(path))?.key!==verifiedIdentity.key)return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",compatibility:"unchecked",compatibilityNote:GROK_COMPATIBILITY_NOTES.unchecked};
   const known = signedIn ? (code === 0 ? signedIn(stdout) : null) : code === 0 ? true : code === 1 ? false : null;
   if (known === true) return { signedIn: true, note: `${name} is signed in.`, ...compatibility };

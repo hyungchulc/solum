@@ -24,7 +24,7 @@ afterEach(async () => {
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   ctx.db.close();
-  await rm(workspaceDir, { recursive: true, force: true });
+  await rm(workspaceDir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 it("reads Solum's own memory resources and prompt templates through the 2026-07-28 MCP client", async () => {

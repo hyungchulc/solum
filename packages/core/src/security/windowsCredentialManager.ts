@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Stats } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { keychainAccount, type SecretVault } from "./keychain.js";
 
@@ -161,9 +161,16 @@ export function findPowerShell(env: NodeJS.ProcessEnv = process.env): string | u
   return undefined;
 }
 
+/**
+ * What PowerShell is started with. It gets only its own modules, because it searches all that it is given when it starts: without this
+ * variable that took a minute on one computer, and some programs start solum-mcp without it.
+ */
+export const powerShellEnvironment = (tool: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
+  ({ ...Object.fromEntries(Object.entries(env).filter(([name]) => name.toLowerCase() !== "psmodulepath")), PSModulePath: join(dirname(tool), "Modules") });
+
 function runPowerShell(tool: string, args: string[], input?: string): { status: number; stdout: string; stderr: string } {
   // Both streams are read on every exit; a message on stderr beside exit 0 still means the outcome is unknown.
-  const result = spawnSync(tool, args, { encoding: "utf8", input: input ?? "", stdio: ["pipe", "pipe", "pipe"], timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024, shell: false, windowsHide: true });
+  const result = spawnSync(tool, args, { encoding: "utf8", input: input ?? "", stdio: ["pipe", "pipe", "pipe"], env: powerShellEnvironment(tool), timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024, shell: false, windowsHide: true });
   const failure = result.error as NodeJS.ErrnoException | undefined;
   if (failure && (typeof result.status !== "number" || failure.code === "ETIMEDOUT" || failure.code === "ENOBUFS")) {
     throw new Error("Windows Credential Manager could not be reached.");

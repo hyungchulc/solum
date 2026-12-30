@@ -184,7 +184,8 @@ it("needs a new look after a backup was restored", async () => {
   expect((await add()).data.plugin).toMatchObject({ enabled: true, jobs: [{ id: "morning", on: true }] });
 });
 
-it("ends with a solumd that is killed: what keeps the processor busy goes when the next one starts", async () => {
+// Windows does not say when a process has begun, so nothing is ended there (#758).
+it.skipIf(process.platform === "win32")("ends with a solumd that is killed: what keeps the processor busy goes when the next one starts", async () => {
   await stop();
   const tmp = join(root, "tmp"), workspace = join(root, "crash"), entry = join(dir, "index.mjs");
   mkdirSync(tmp);
