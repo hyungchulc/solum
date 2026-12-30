@@ -79,6 +79,7 @@ pub fn safe_link(text:&str)->Option<String>{
     (value.as_str().len()<=MAX_URL).then(||value.to_string())
 }
 pub fn valid_name(name:&str)->bool{
+    if name=="solum-sidebar-layout.json"{return true}
     if matches!(name,"solum-sent.json"|"solum-sent.csv"){return true}
     // Each has a Save button. desktopFiles.test.tsx compares this list with them.
     let date=[("solum-notes-",".zip"),("solum-problem-report-",".txt"),("solum-privacy-",".md"),("solum-notion-",".txt"),("solum-rated-answers-",".jsonl")]
@@ -173,6 +174,7 @@ mod tests{
         for url in ["javascript:alert(1)","file:///etc/passwd","https://me:pass@example.invalid/","https://example.invalid/%0d%0a","https://example.invalid/%250a","mailto:fixture@example.invalid?bcc=other@example.invalid","mailto:fixture@example.invalid%0d%0aBcc:other@example.invalid","mailto:one@example.invalid,two@example.invalid","mailto:one@example.invalid#other","https:\\example.invalid"]{assert!(safe_link(url).is_none(),"{url}");}
     }
     #[test] fn exact_export_names_and_canonical_bounded_content(){
+        assert!(valid_name("solum-sidebar-layout.json")&&!valid_name("solum-dashboard-layout.json"));
         assert_eq!(decode("solum-problem-report-2030-01-01.txt","YQ=="),Some(vec![b'a']));
         for name in ["solum-notes-2030-01-01.zip","solum-privacy-2030-01-01.md","solum-notion-2030-01-01.txt","solum-sent.json"]{assert!(valid_name(name),"{name}");}
         for name in ["solum-privacy-2030-01-01.txt","solum-notion-2030-01-01.zip","solum-privacy-.md","solum-other-2030-01-01.txt","../solum-sent.csv","fake.txt","solum-sent.exe","solum-notes-2030-01-01.zip/","solum-sent.csv\n"]{assert!(!valid_name(name));}

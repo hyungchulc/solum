@@ -49,6 +49,26 @@ describe("provider catalogs for new model detection (#527)", () => {
     ]);
   });
 
+  it("takes the models that an account CLI lists itself, with Fast as a fact of one and not as a model of its own", () => {
+    const codex = cli("codex", "Codex"), claude = cli("claude", "Claude");
+    const catalogs = catalogsFromDetectedModels([
+      codex, claude,
+      { ...codex, id: "codex/gpt-a", model: "gpt-a", name: "GPT A (Codex)" }, { ...codex, id: "codex/gpt-a/fast", model: "gpt-a", name: "GPT A (Codex) · Fast", serviceTier: "fast" },
+      { ...codex, id: "codex/gpt-b", model: "gpt-b", name: "gpt-b (Codex)", efforts: [] },
+      { ...claude, id: "claude/opus", model: "opus", name: "Claude Opus (latest)" },
+    ]);
+    expect(catalogs).toEqual([
+      { provider: "codex", kind: "cli", name: "Codex", silentAtFirst: true, models: [{ id: "codex/gpt-a", name: "GPT A", fast: true, efforts: ["low", "medium", "high"] }, { id: "codex/gpt-b", name: "gpt-b" }] },
+      { provider: "claude", kind: "cli", name: "Claude", silentAtFirst: true, models: [{ id: "claude/opus", name: "Claude Opus (latest)", efforts: ["low", "medium", "high"] }] },
+    ]);
+    // An account that is met for the first time is no news. What it gets later is.
+    const before = diffModelCatalogs({ catalogs: catalogsFromLocalModels(localOllama([tag("a:1b")])), now: at() });
+    const met = diffModelCatalogs({ catalogs, snapshot: before.snapshot, now: at() });
+    expect([met.baseline, met.suggestions]).toEqual([false, []]);
+    const more = [{ ...catalogs[0]!, models: [...catalogs[0]!.models, { id: "codex/gpt-c" }] }];
+    expect(diffModelCatalogs({ catalogs: more, snapshot: met.snapshot, now: at() }).suggestions.map(({ modelId }) => modelId)).toEqual(["codex/gpt-c"]);
+  });
+
   it("keeps verified capabilities of a detected model and drops duplicate entries", () => {
     const catalogs = catalogsFromDetectedModels([
       openCode("a", "A", { efforts: ["low", "high"] }),
