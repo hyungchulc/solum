@@ -8,6 +8,10 @@ export type { HomeConversationState, HomeDraft, HomeActive, HomeNext, HomeLive }
 export interface TaskReconciliationPreview {
   runId:string;recordId?:string;admissionState?:string;startedAt?:string;finishedAt?:string;
   eligible:boolean;reason:'ready'|'acknowledged'|'running'|'owner_unverified'|'worker_still_claimed'|'evidence_unavailable';
+  /** When the last worker that may still be at work has run out of time. */
+  waitUntil?:number;
+  /** Solum stopped while it ran. */
+  cutOff?:true;
   digest?:string;acknowledgedAt?:string;reservedCostMicros?:number;reservedTokens:{model:string;tokens:number}[];
   workers:{workerId:string;state:string;possiblySent:boolean;uncertain:boolean;sentAt?:number;receiptAt?:number}[];
 }

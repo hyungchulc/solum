@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import type {Api,TaskReconciliationPreview,TaskReconciliationBlockers} from '../api'
-import {formatNumber,useI18n,type MessageKey} from '../i18n'
+import {formatMoment,formatNumber,useI18n,type MessageKey} from '../i18n'
 import {useApi} from '../workspace'
 import {errorMessage} from './ui'
 
@@ -59,13 +59,16 @@ export function TaskReconciliation({runId,recordId,preview,readOk,visible=true,r
     finally{if(alive.current&&seq.current===mine){try{await refresh()}finally{if(alive.current&&seq.current===mine){locked.current=false;setPending(false);(reviewButton.current??status.current)?.focus()}}}}
   }
   const acknowledged=verified?.reason==='acknowledged'
+  const mine=readOk&&preview?.runId===runId&&(!recordId||preview.recordId===recordId)?preview:undefined
+  const until=mine?.reason==='worker_still_claimed'&&nonnegative(mine.waitUntil)?formatMoment(locale,new Date(mine.waitUntil).toISOString()):undefined
   const reason=readOk&&preview?.runId===runId&&(!recordId||preview.recordId===recordId)&&preview.eligible===false&&Object.hasOwn(reasonLabels,preview.reason)?reasonLabels[preview.reason as keyof typeof reasonLabels]:undefined
   return <div ref={section} className="task-reconciliation" aria-label={t('Task uncertainty review')}
     onFocusCapture={event=>{if(event.target instanceof HTMLElement)lastFocus.current=event.target}}
     onBlurCapture={event=>{if(event.relatedTarget instanceof Node&&!section.current?.contains(event.relatedTarget))lastFocus.current=undefined}}>
+    {mine?.cutOff&&!acknowledged&&<p>{t('Solum stopped while this Task was running. It may have done a part of its work, and nobody knows how much. Solum does not start it again.')}</p>}
     {acknowledged?<p ref={status} tabIndex={-1} role="status"><strong>{t('Uncertainty acknowledged — no retry')}</strong><br/>{t('The outcome remains uncertain. The original receipts and reservations are kept.')}</p>:
       !readOk||!visible?<p ref={status} tabIndex={-1} className="muted">{t('Task status not verified')}</p>:
-      !key?<p ref={status} tabIndex={-1} className="muted">{t(reason??'The durable receipt or its reservations could not be verified. It cannot be acknowledged.')}</p>:null}
+      !key?<p ref={status} tabIndex={-1} className="muted">{until?t('A worker can still be at work until {time}. After that you can review this Task.',{time:until}):t(reason??'The durable receipt or its reservations could not be verified. It cannot be acknowledged.')}</p>:null}
     {!key&&!acknowledged&&readOk&&visible&&!pending&&<button type="button" className="btn" disabled={checking} onClick={()=>void check()}>{t('Check task status')}</button>}
     {key&&!open&&!pending&&<button ref={reviewButton} type="button" className="btn" disabled={checking} onClick={()=>void begin()}>{t('Review uncertain task')}</button>}
     {open&&verified&&<div className="task-reconciliation-review" role="group" aria-label={t('Review uncertain task')}>
@@ -76,7 +79,7 @@ export function TaskReconciliation({runId,recordId,preview,readOk,visible=true,r
       <ul className="task-reconciliation-workers">{verified.workers.map(row=><li key={row.workerId}><strong dir="auto">{row.workerId}</strong> · {t(workerLabels[row.state as keyof typeof workerLabels])}<br/>{t(row.possiblySent?'Possibly sent':'No send recorded')}{row.uncertain&&<> · {t('Outcome uncertain')}</>}</li>)}</ul>
       {!verified.workers.length&&<p className="muted">{t('No worker receipts recorded. The reservation is still retained.')}</p>}
       <p className="muted task-reconciliation-digest">SHA-256: {verified.digest}</p>
-      <p>{t('Only unrelated, separately approved future Tasks may proceed, subject to current policy and budget.')}</p>
+      <p>{t('Other Tasks do not wait for this one. What it reserved still counts against your budgets.')}</p>
       <label className="task-reconciliation-check"><input type="checkbox" checked={accepted} disabled={checking||pending} onChange={event=>setAccepted(event.target.checked)}/><span>{t('I understand possible delivery and accept the uncertainty without retrying this Task or releasing its reservations.')}</span></label>
       <div className="actions"><button type="button" className="btn" onClick={back}>{t('Back')}</button><button type="button" className="btn primary" disabled={!accepted||checking||pending||!readOk} onClick={()=>void confirm()}>{t('Acknowledge uncertainty')}</button></div>
     </div>}
@@ -135,7 +138,7 @@ export function TaskReconciliationBlockerList({choose,refreshToken}:{choose:(cho
   },[api])
   useEffect(()=>{if(lastToken.current!==refreshToken){lastToken.current=refreshToken;if(opened)void refresh()}},[refreshToken,opened,refresh])
   return <div className="task-reconciliation-list">
-    <button type="button" className="btn" data-task-blockers-review disabled={loading} onClick={()=>{setOpened(true);void refresh()}}>{t('Review Task execution blockers')}</button>
+    <button type="button" className="btn" data-task-blockers-review disabled={loading} onClick={()=>{setOpened(true);void refresh()}}>{t('Review unclear Tasks')}</button>
     {loading&&<p role="status">{t('Checking task status…')}</p>}
     {failure&&<p role="alert">{failure}</p>}
     {opened&&state&&<div>

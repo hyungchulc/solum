@@ -8,6 +8,7 @@ export type { PipelineView, RunDetail, StepRun, StepState } from "./pipeline.js"
 export * from "./cron.js";
 
 export * from "./taskDispatch.js";
+export * from "./workTime.js";
 export * from "./taskModelAdapter.js";
 export * from "./taskWorkerRoute.js";
 export * from "./taskPlanner.js";

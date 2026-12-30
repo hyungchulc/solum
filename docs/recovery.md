@@ -146,7 +146,6 @@ Everything is in `<workspace>/recovery/` (folder 700, files 600 where the drive 
 ## Still open
 
 - Keeping the part of an answer that had come when Solum stopped needs answers that are shown while they are written (#718).
-- A Task that was running when Solum stopped is named, and still keeps later Tasks from starting (#716).
 - A start that the app gives up because it went silent counts as an unclean stop here.
 - Sending a crash report is not built, and would be off until the user switches it on (#170).
 
