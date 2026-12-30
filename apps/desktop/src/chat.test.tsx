@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, type Bootstrap, type OneDbRecord } from './api'
+import { api, type Bootstrap, type OneDbRecord, type Rated, type SavedEvalCase } from './api'
+import { NO_AI_TEXTS } from '../../../packages/core/src/models/noAi'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { HomeView } from './components/HomeView'
 import { Markdown, parseMarkdown } from './components/Markdown'
@@ -102,36 +103,47 @@ const write=async(text:string)=>{await ready();fireEvent.change(box(),{target:{v
 const privateNote=()=>screen.getByText(/^This Home chat stays on this computer/)
 
 describe('Canonical Home conversation',()=>{
-  it('keeps Home memory sources in compact details, with historical status and no file links',async()=>{
+  it('keeps Home memory sources in compact details, says what became of them, and has no file links',async()=>{
+    const page_=vi.spyOn(api,'memoryPage').mockResolvedValue({content:'# Fixture'+'\n'.repeat(7)+'moved up fixture line'} as Awaited<ReturnType<typeof api.memoryPage>>),opened=vi.fn()
     const source={system:'memory-forest' as const,instance:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',path:'04-stm/fixture.md',title:'<Fixture source>',line:7}
-    mockHome('key',{conversation:chat('a'),turns:[turn('Question',{memoryContext:{revision:'1',sources:[source]}})]})
-    const current={...data,memoryStatuses:[{kind:'memory-forest' as const,rootDir:'/synthetic',fileCount:1,pendingProposals:0,currentRevision:'1',instance:source.instance}]}
-    const page=render(<HomeView {...props} data={current} selectModel={vi.fn()}/>)
+    mockHome('key',{conversation:chat('a'),turns:[turn('Question',{context:['[M1] <Fixture source> (memory)\nmoved up fixture line'],memoryContext:{revision:'1',sources:[source]}})]})
+    const page=render(<HomeView {...props} selectModel={vi.fn()} openSource={{open:opened}}/>)
     expect(await screen.findByText(/Answer details · Sources \(1\)/)).toBeTruthy()
     const details=page.container.querySelector<HTMLDetailsElement>('.chat-answer-details')!;expect(details.open).toBe(false);fireEvent.click(details.querySelector('summary')!)
     expect(screen.getByText('[M1] <Fixture source>')).toBeTruthy()
-    expect(screen.getByText(/04-stm\/fixture.md · Line 7/)).toBeTruthy()
+    // The line has moved since, and the way to it goes there.
+    expect(await screen.findByText(/04-stm\/fixture.md · Line 8/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:'Open the page'}));expect(opened).toHaveBeenCalledWith({kind:'memory',instance:source.instance,path:source.path,line:8})
     expect(screen.getByText(/Memory sources supplied/)).toBeTruthy()
     expect(screen.queryByText('Historical source (live revision not confirmed)')).toBeNull()
     expect(page.container.querySelector('a[href*="fixture.md"]')).toBeNull()
-    page.rerender(<HomeView {...props} data={{...current,memoryStatuses:[{...current.memoryStatuses[0]!,currentRevision:'2'}]}} selectModel={vi.fn()}/>)
-    expect(screen.getByText('Historical source (live revision not confirmed)')).toBeTruthy()
+    const again=async()=>{act(()=>{details.open=false;fireEvent(details,new Event('toggle'))});act(()=>{details.open=true;fireEvent(details,new Event('toggle'))})}
+    page_.mockResolvedValue({content:'# Fixture\n\nSomething else'} as Awaited<ReturnType<typeof api.memoryPage>>);await again()
+    expect(await screen.findByText('What this line said is no longer on the page.')).toBeTruthy()
+    page_.mockRejectedValue(Object.assign(new Error('Another memory'),{status:409}));await again()
+    expect(await screen.findByText('Historical source (live revision not confirmed)')).toBeTruthy()
+    page_.mockRejectedValue(Object.assign(new Error('Not found'),{status:404}));await again()
+    expect(await screen.findByText('Deleted since this answer.')).toBeTruthy();expect(screen.queryByRole('button',{name:'Open the page'})).toBeNull()
   })
 
   it('shows actual read-tool record receipts in the same history, not a separate local search interface',async()=>{
     const at='2026-12-01T00:00:00Z'
     const record:OneDbRecord={id:'fixture-record',type:'note',title:'Fixture ledger',body:'Invented text',status:'inbox',priority:'medium',tags:[],properties:{},attachments:[],provenance:'user_direct',createdAt:at,updatedAt:at}
     mockHome('key',{conversation:chat('a'),turns:[turn('Find the ledger',{reply:'Fixture answer [R1]',recordContext:{sources:[{recordId:record.id,type:record.type,title:record.title,at,updatedAt:at,cited:true}]}})]})
-    const base={...data,records:[record]}
-    const openRecord=vi.fn(), page=render(<HomeView {...props} data={base} selectModel={vi.fn()} openTaskRecord={openRecord}/>)
+    const look=vi.spyOn(api,'recordsOf').mockResolvedValue({records:[record]}),opened=vi.fn(), page=render(<HomeView {...props} selectModel={vi.fn()} openSource={{open:opened}}/>)
     const citation=await screen.findByRole('button',{name:'[R1]'}),details=page.container.querySelector<HTMLDetailsElement>('.chat-answer-details')!
     expect(details.open).toBe(false);fireEvent.click(citation);expect(details.open).toBe(true);expect(document.activeElement?.getAttribute('data-chat-citation')).toBe('[R1]')
-    expect(screen.getByText('[R1] Fixture ledger')).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'Open the record'}));expect(openRecord).toHaveBeenCalledWith(record.id)
+    expect(screen.getByText('[R1] Fixture ledger')).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'Open the record'}));expect(opened).toHaveBeenCalledWith({kind:'record',id:record.id})
+    await waitFor(()=>expect(look).toHaveBeenCalledWith([record.id]))
     expect(screen.getByText(/Record sources supplied/)).toBeTruthy();expect(screen.getByText(/Cited by the model/)).toBeTruthy()
     expect(screen.queryByText('Historical source (live revision not confirmed)')).toBeNull()
     expect(screen.queryByRole('searchbox',{name:'Search records and memory'})).toBeNull()
-    page.rerender(<HomeView {...props} data={{...base,records:[{...record,updatedAt:'2026-12-02T00:00:00Z'}]}} selectModel={vi.fn()} openTaskRecord={openRecord}/>)
-    expect(screen.getByText('Historical source (live revision not confirmed)')).toBeTruthy();expect(screen.queryByRole('button',{name:'Open the record'})).toBeNull()
+    const again=()=>{act(()=>{details.open=false;fireEvent(details,new Event('toggle'))});act(()=>{details.open=true;fireEvent(details,new Event('toggle'))})}
+    // What it says now can still be read, and it is said that this is not what the answer had.
+    look.mockResolvedValue({records:[{...record,updatedAt:'2026-12-02T00:00:00Z'}]});again()
+    expect(await screen.findByText('Changed since this answer.')).toBeTruthy();expect(screen.getByRole('button',{name:'Open the record'})).toBeTruthy()
+    look.mockResolvedValue({records:[]});again()
+    expect(await screen.findByText('Deleted since this answer.')).toBeTruthy();expect(screen.queryByRole('button',{name:'Open the record'})).toBeNull()
   })
 
   it('opens the one existing history automatically, retains each turn and has no new-chat chooser',async()=>{
@@ -252,6 +264,44 @@ describe('Canonical Home conversation',()=>{
     expect(screen.queryByRole('searchbox',{name:'Search records and memory'})).toBeNull();expect(daemon.ask).not.toHaveBeenCalled()
   })
 
+  it('rates a saved answer under it, stays quiet about it later, and offers no thumbs where no answer is saved',async()=>{
+    const daemon=mockHome('key',{conversation:chat('a'),turns:[turn('When does it fly?',{id:7,reply:'On Monday.',pages:['03-mtm/heron.md']}),turn('Not saved',{reply:'Never kept'}),turn('Nobody',{id:9,reply:NO_AI_TEXTS.none,modelUsed:'solum-local'})]})
+    const rated=(rating?:Rated)=>daemon.set({turns:daemon.read().turns.map(item=>item.id===7?{...item,rated:rating}:item)})
+    const rate=vi.spyOn(api,'rateAnswer').mockImplementation(async(_chat,_turn,rating,reason)=>{const made={id:'r',rating,...(reason&&{reason})};rated(made);return {rated:made}})
+    const unrate=vi.spyOn(api,'unrateAnswer').mockImplementation(async()=>{rated();return {removed:true}}),add=vi.spyOn(api,'addEvalCase').mockResolvedValue({case:{} as SavedEvalCase})
+    const view=render(<HomeView {...props} selectModel={vi.fn()}/>)
+    await screen.findByText('Never kept')
+    expect(screen.getAllByRole('button',{name:'Copy answer'})).toHaveLength(3)
+    expect(screen.getAllByRole('group',{name:'Rate this answer'})).toHaveLength(1)
+    expect(screen.queryByRole('button',{name:'It is wrong'})).toBeNull()
+    // A look at Home that began before the rating knows nothing of it.
+    let late!:(value:HomeSnapshot)=>void
+    const before=structuredClone(daemon.read())
+    daemon.get.mockImplementationOnce(()=>new Promise(resolve=>{late=resolve}))
+    await act(async()=>{window.dispatchEvent(new Event('focus'))})
+    await click('Bad answer');await act(async()=>late?.(before))
+    await waitFor(()=>expect(screen.getByRole('button',{name:'Bad answer'}).getAttribute('aria-pressed')).toBe('true'))
+    await click('It is wrong')
+    expect(rate.mock.calls).toEqual([['a',7,'down',undefined],['a',7,'down','wrong']])
+    await click('Test this again later…')
+    fireEvent.click(screen.getByLabelText('It goes by these pages'));await click('Save')
+    expect(add).toHaveBeenCalledExactlyOnceWith('r',{question:'When does it fly?',runWith:'solum-local',expectation:{kind:'cites',recordIds:[],pageIds:['03-mtm/heron.md']}})
+    view.unmount();render(<HomeView {...props} selectModel={vi.fn()}/>)
+    expect((await screen.findByRole('button',{name:'Bad answer'})).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByRole('button',{name:/It is wrong/})).toBeNull();expect(screen.getByRole('button',{name:'Test this again later…'})).toBeTruthy()
+    await click('Bad answer')
+    expect(unrate).toHaveBeenCalledExactlyOnceWith('a',7);expect(screen.getByRole('button',{name:'Bad answer'}).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByRole('button',{name:'Test this again later…'})).toBeNull()
+  })
+
+  it('offers no rating in incognito, where no answer is saved',async()=>{
+    vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('held'),turns:[turn('Quietly',{id:7,reply:'Unsaved answer'})]})
+    const incognito={session:{id:'s',reads:true},chats:[{...chat('held'),incognito:true}]} as unknown as Bootstrap['incognito']
+    render(<HomeView {...props} data={{...data,incognito}} selectModel={vi.fn()}/>)
+    await screen.findByText('Unsaved answer')
+    expect(screen.getByRole('button',{name:'Copy answer'})).toBeTruthy();expect(screen.queryByRole('group',{name:'Rate this answer'})).toBeNull()
+  })
+
   it('offers a one-time preview for old history even when nothing is queued',async()=>{
     const daemon=mockHome('key',{legacyHistory:true,conversation:chat('a'),turns:[turn('Old fixture',{reply:'Old answer'})]})
     const preview=vi.spyOn(api,'previewHomeReset').mockResolvedValue({token:'fixture-token',conversations:1,turns:1,queued:0})
@@ -259,6 +309,14 @@ describe('Canonical Home conversation',()=>{
     const reset=vi.spyOn(api,'confirmHomeReset').mockImplementation(async()=>{daemon.replace(cleared);return {cleared:true,state:cleared}})
     render(<HomeView {...props} selectModel={vi.fn()}/>)
     await screen.findByText('Old answer')
+    // Before anything is cleared, what is there can be read.
+    HTMLDialogElement.prototype.showModal=function(){this.open=true};HTMLDialogElement.prototype.close=function(){this.open=false}
+    vi.spyOn(api,'conversations').mockResolvedValue({conversations:[],shared:'a'})
+    await click('Show older chats')
+    const older=await screen.findByRole('dialog',{name:'Older chats'})
+    expect(within(older).getByRole('searchbox',{name:'Search chats'})).toBeTruthy()
+    await act(async()=>{fireEvent.click(within(older).getByRole('button',{name:'Close'}))})
+    expect(screen.queryByRole('dialog',{name:'Older chats'})).toBeNull()
     await click('Review old conversation history')
     expect(preview).toHaveBeenCalledOnce()
     expect(reset).not.toHaveBeenCalled()

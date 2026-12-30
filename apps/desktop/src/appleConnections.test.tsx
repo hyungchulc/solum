@@ -27,7 +27,7 @@ describe('Apple connection permissions',()=>{
     expect(client.mailPreflight).toHaveBeenCalledExactlyOnceWith()
     expect(client.request).not.toHaveBeenCalled()
     expect(client.verify).not.toHaveBeenCalled()
-    expect(screen.getByRole('heading',{name:'Mail'}).closest('article')?.textContent).toContain('Not available yet')
+    expect(screen.getByRole('heading',{name:'Mail'}).closest('article')?.textContent).toContain('Mail is looked for under Apple Mail, below.')
     fireEvent.blur(window)
     expect(screen.queryByText('Mail read-event preflight permitted. Mailbox access has not been verified.')).toBeNull()
   })
@@ -67,8 +67,10 @@ describe('Apple connection permissions',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Verify local access'}))
     expect(await screen.findByText('Local access checked. Available containers or lists: 2')).toBeTruthy()
     expect(client.verify).toHaveBeenCalledExactlyOnceWith('calendar')
-    expect(screen.getByRole('heading',{name:'Mail'}).closest('article')?.textContent).toContain('Not available yet')
-    expect(screen.getByRole('heading',{name:'Messages'}).closest('article')?.textContent).toContain('Not available yet')
+    expect(screen.getByRole('heading',{name:'Mail'}).closest('article')?.textContent).toContain('Mail is looked for under Apple Mail, below.')
+    // What macOS has for Messages can only send, so it is not something that comes later.
+    expect(screen.getByRole('heading',{name:'Messages'}).closest('article')?.textContent).toMatch(/Unavailable.*no way to read it.*BlueBubbles/)
+    expect(screen.queryByText('Not available yet')).toBeNull()
   })
   it('does not invoke native methods outside a supported window',()=>{
     const client:AppleConnectionClient={here:()=>false,status:vi.fn(),request:vi.fn(),openSettings:vi.fn(),verify:vi.fn(),mailPreflight:vi.fn()}

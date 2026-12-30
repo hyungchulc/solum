@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
   BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus, Puzzle,
-  RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen, VenetianMask
+  RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen, VenetianMask
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
 import { type AppPluginInfo, type Bootstrap, type MemorySearchHit, type MemorySystemKind, type RecordSearchHit, type SettingsSection } from '../api'
@@ -115,12 +115,12 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   const open = useRef(true)
   const term = query.trim()
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current!
     if (!element.open) element.showModal()
     input.current?.focus()
     open.current = true
-    return () => { open.current = false }
+    return () => { open.current = false; element.close() }
   }, [])
 
   const memory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)
@@ -192,6 +192,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     const secret = ['incognito', 'private', '시크릿', '비공개', 'シークレット']
     command({ id: 'action:incognito', title: t(data.incognito?.session ? 'Leave incognito' : 'Go incognito'), keywords: secret, icon: <VenetianMask />, once: true, run: actions.incognito })
     command({ id: 'action:search', title: t('Ask {assistant}',{assistant:identity.assistantName||'Solum'}), keywords: ['search', 'find', 'memory', '검색', '메모리','chat'], icon: <Search />, run: actions.openSearch })
+    command({ id: 'action:older-chats', title: t('Older chats'), keywords: ['older chats', 'chats', 'import', 'ChatGPT', 'Claude', '이전 채팅', '채팅', 'チャット'], icon: <MessageSquare />, run: () => actions.openSettings('advanced') })
     command({ id: 'action:theme', title: t(dark ? 'Switch to light theme' : 'Switch to dark theme'), keywords: ['theme', 'dark', 'light', '테마', '다크', '라이트'], icon: dark ? <Sun /> : <Moon />, run: actions.toggleTheme })
     for (const code of SUPPORTED_LOCALES) if (code !== locale) command({ id: 'action:language-' + code, title: t('Switch to {language}', { language: LOCALES[code].name }), keywords: ['language', '언어', '言語', new Intl.DisplayNames(['en'], { type: 'language' }).of(code)!], icon: <Languages />, run: () => actions.switchLanguage(code) })
     command({ id: 'action:settings', title: t('Open Settings'), keywords: ['settings', 'preferences', '설정'], icon: <Settings2 />, shortcut: 'settings', run: () => actions.openSettings('general') })

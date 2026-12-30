@@ -875,7 +875,7 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
             // The compact composer offers no extra web/tool grant or arbitrary source ID.
             && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"))
         }
-        ("POST", "/api/home/cancel") => {
+        ("POST", "/api/home/cancel" | "/api/home/moment") => {
             fields.len() == 1
                 && fields
                     .get("id")
@@ -1114,6 +1114,8 @@ pub async fn desktop_open_link(window:WebviewWindow,workspace:String,address:Str
 pub async fn desktop_save_file(window:WebviewWindow,workspace:String,name:String,content_base64:String,language:String)->Result<Option<String>,String>{
     use crate::desktop_actions as desktop;
     let _guard=desktop::ActionGuard::acquire().ok_or("Desktop action unavailable.")?;
+    // Only main has something to save.
+    if window.label()!="main"{return Err("Invalid native caller.".into())}
     let bytes=desktop::decode(&name,&content_base64).ok_or("Invalid or oversized download.")?;
     let generation=desktop_generation(&window,&workspace).await?;
     let detail=format!("{name} ({} bytes)",bytes.len());
@@ -1898,6 +1900,13 @@ mod timeline_scope_tests {
         }
         request.body=Some(r#"{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"conversationId":"wrong"}"#.into());
         assert!(!timeline_request(&request));
+        request.path = "/api/home/moment".into();
+        request.body = Some(r#"{"id":"12345678-1234-4234-8234-123456789abc"}"#.into());
+        assert!(timeline_request(&request));
+        for bad in [r#"{"id":"../settings"}"#, r#"{"id":"a","all":true}"#, "{}"] {
+            request.body = Some(bad.into());
+            assert!(!timeline_request(&request));
+        }
         request.path = "/api/home/reset".into();
         assert!(!timeline_request(&request));
         request.path = "/api/chat".into();

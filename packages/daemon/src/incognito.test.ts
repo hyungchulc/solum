@@ -314,10 +314,14 @@ describe("an incognito session", () => {
     }
     const reason = "Its program can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito.";
     await enter();
-    for (const modelId of ["grok", "agy"]) {
+    for (const modelId of ["grok", "agy", "agy/fixture-model"]) {
       const { status, data } = await chat(SECRET, { modelId });
       expect([status, data.text.params.reason.key]).toEqual([502, reason]);
     }
+    // An exact version that is the default is one of the same program.
+    updateSettings(ctx.db, { models: { routingMode: "manual", defaultProvider: "agy/fixture-model" } });
+    const byDefault = await chat(SECRET, { modelId: undefined });
+    expect([byDefault.status, byDefault.data.text.params.reason.key]).toEqual([502, reason]);
     updateSettings(ctx.db, { models: { routingMode: "auto", providerPriority: ["grok", "agy", "claude"], taskOverrides: { quick_lookup: "grok" } } });
     const { data } = await chat("Hi", { modelId: "auto" });
     expect([data.modelUsed, data.routing.skipped]).toEqual(["claude", ["grok", "agy"].map((model) => ({ model, reason }))]);
