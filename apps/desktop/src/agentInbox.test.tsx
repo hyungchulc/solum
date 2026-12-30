@@ -263,6 +263,10 @@ it('sends the test task only when the user presses for it, one at a time, and sh
   const [first,second]=api.postInboxTask.mock.calls; expect(first!.slice(0,2)).toEqual(['p',words]); expect(second).toEqual(first)
   expect((screen.getByLabelText('Task for Pickle') as HTMLTextAreaElement).value).toBe('Half written')
   expect((screen.getByRole('button',{name:'Send the test task'}) as HTMLButtonElement).disabled).toBe(true)
+  // The answer was lost, but the task had arrived: once that one is over, the next press is a new task.
+  const look=(state:InboxTask['state'])=>act(async()=>{ api.inbox.mockResolvedValue({door:open,agents:[agent({tasks:[task(1,{text:words,state})]})]});document.dispatchEvent(new Event('visibilitychange')) })
+  await look('done'); api.postInboxTask.mockRejectedValue(new Error('Lost')); await click('Send the test task'); await look('waiting'); await look('done'); await click('Send the test task')
+  const calls=api.postInboxTask.mock.calls; expect(calls[2]![2]).not.toBe(first![2]); expect(calls[3]![2]).not.toBe(calls[2]![2])
   cleanup(); await show({door:open,agents:[agent({tasks:[task(1,{text:words,state:'done'})]})]}); expect((screen.getByRole('button',{name:'Send the test task'}) as HTMLButtonElement).disabled).toBe(false)
 })
 

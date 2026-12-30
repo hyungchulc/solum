@@ -125,6 +125,8 @@ function Tasks({agent,flag,shown}:{agent:Agent;flag:boolean;shown:Shown}) {
   const send = (event:FormEvent) => { event.preventDefault();leave('send',text,key,()=>setText('')) }
   // One at a time is enough to know.
   const testing = agent.tasks.some(({text,state})=>TESTS.has(text) && (state==='waiting'||state==='claimed'||state==='silent'))
+  // The key is for a second try of the same words. When the first try did arrive after all, or the language is another one, the next press is a new task.
+  useEffect(()=>{ testKey.current='' },[testing,locale])
   const more = () => {
     if (most<all.length) { setMost(most+10);return }
     void run('more',async()=>{ const page = await api.inboxTasks(agent.id,next!);setOlder(before=>({...page,tasks:[...before?.tasks??[],...page.tasks]}));setMost(most+10) })

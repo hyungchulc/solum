@@ -2751,7 +2751,7 @@ export const ko = {
   "What {name} says about itself, {time}. Nobody has checked it, and it allows nothing:": "{name}이(가) 스스로 소개한 내용, {time}. 확인된 것이 아니며, 이것으로 허용되는 것도 없습니다:",
   "What {name} can reach": "{name}이(가) 볼 수 있는 것",
   "It comes to {address}. Solum never calls it.": "{address} 주소로 찾아옵니다. Solum이 먼저 연락하는 일은 없습니다.",
-  "Its token gives it only the tasks that you leave here for it. It can also see the shortened names of the accounts you have connected, and ask for them and for your Memory Forest. It gets nothing from there before you say yes.": "토큰으로는 여기서 맡긴 작업만 받을 수 있습니다. 연결해 둔 계정의 일부 가린 이름을 보고, 그 계정이나 Memory Forest를 쓰게 해 달라고 요청할 수도 있습니다. 허락하기 전에는 그 내용을 전혀 받지 못합니다.",
+  "Its token gives it only the tasks that you leave here for it. It can also see the shortened names of the accounts you have connected, and ask for them and for your Memory Forest. It gets nothing from there before you say yes.": "토큰으로는 여기서 맡긴 작업만 받을 수 있습니다. 연결해 둔 계정의 일부 가린 이름을 보고, 그 계정이나 메모리 포레스트를 쓰게 해 달라고 요청할 수도 있습니다. 허락하기 전에는 그 내용을 전혀 받지 못합니다.",
   "Not possible: to give it files, or to stop it when it has begun a task.": "할 수 없는 것: 파일 전달, 이미 시작한 작업 멈추기.",
   "Your note on what {name} may get:": "{name}에게 맡겨도 되는 것에 대한 내 메모:",
   "Change the note": "메모 바꾸기",
