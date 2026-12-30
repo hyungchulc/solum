@@ -229,7 +229,7 @@ export const RESTORED: {
     // A saved case is asked again by itself on every run of Answer Eval, with the model that it names. Only this workspace's own choice for
     // the same case may send it elsewhere: one that was deleted or set back since, or that has no state of before, runs on Solum Local.
     answer_eval_cases: "narrower",
-    channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
+    channel_messages: "back", channel_sent: "back", channel_others: "back", memory_vectors: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
     sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back",
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",

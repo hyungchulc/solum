@@ -165,6 +165,19 @@ function restrict(dbPath: string): { rights:DatabaseRights; created:boolean } {
   return {rights:modes.some((mode) => mode & 0o077) ? "shared" : "private",created};
 }
 
+const CHANNEL_CONNECTIONS = `(
+  channel TEXT NOT NULL,
+  id TEXT NOT NULL,
+  consent TEXT NOT NULL,
+  enabled INTEGER NOT NULL,
+  since INTEGER NOT NULL,
+  cursor TEXT NOT NULL,
+  url TEXT NOT NULL,
+  chat TEXT NOT NULL,
+  names TEXT NOT NULL,
+  PRIMARY KEY (channel, id)
+)`;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS records (
   id TEXT PRIMARY KEY,
@@ -249,18 +262,17 @@ CREATE TABLE IF NOT EXISTS security_audit (
   summary TEXT,
   checked_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS channel_connections (
-  channel TEXT PRIMARY KEY,
-  id TEXT NOT NULL,
-  consent TEXT NOT NULL,
-  enabled INTEGER NOT NULL,
-  since INTEGER NOT NULL,
-  cursor TEXT NOT NULL,
-  url TEXT NOT NULL,
-  chat TEXT NOT NULL,
-  names TEXT NOT NULL
+-- Each chat that the user connected. A messenger can have more than one.
+CREATE TABLE IF NOT EXISTS channel_connections ${CHANNEL_CONNECTIONS};
+-- Chats where somebody wrote whom Solum does not answer, for one question to the user. Holds nothing of what was written. After a no, only the digest of the chat stays.
+CREATE TABLE IF NOT EXISTS channel_others (
+  channel TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  chat TEXT,
+  seen_at TEXT NOT NULL,
+  PRIMARY KEY (channel, digest)
 );
--- Which messages of a connected chat were answered. Holds none of their text.
+-- Which messages of a connected chat were answered, and by which connection. Holds none of their text.
 CREATE TABLE IF NOT EXISTS channel_messages (
   channel TEXT NOT NULL,
   message_id TEXT NOT NULL,
@@ -488,6 +500,42 @@ export function addColumn({ sqlite }: OneDb, table: string, column: string, type
   }
 }
 
+/**
+ * A messenger had one chat, and was the key of its table. Now it can have more (#753). Each row goes over as it is, so a chat stays
+ * connected, on or off, with its yes and its place. A version from before still finds the first chat of each messenger there.
+ */
+function allowMoreChats(sqlite: DatabaseSync): void {
+  const old = () => {
+    const columns = sqlite.prepare("SELECT name, pk FROM pragma_table_info('channel_connections')").all();
+    return columns.length === 9 && columns.filter(({ pk }) => pk).map(({ name }) => name).join() === "channel";
+  };
+  if (!old()) return;
+  sqlite.exec("BEGIN IMMEDIATE");
+  try {
+    // Another process on the workspace can have done it in between.
+    if (old()) {
+      const columns = "channel, id, consent, enabled, since, cursor, url, chat, names";
+      sqlite.exec(`ALTER TABLE channel_connections RENAME TO channel_connections_before;
+        CREATE TABLE channel_connections ${CHANNEL_CONNECTIONS};
+        INSERT INTO channel_connections (${columns}) SELECT ${columns} FROM channel_connections_before ORDER BY rowid;
+        DROP TABLE channel_connections_before;`);
+    }
+    sqlite.exec("COMMIT");
+  } catch (error) {
+    sqlite.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Which chat a message was answered in was plain while there was one. Also for rows that a version from before writes later: it answers in the first one. */
+function nameTheConnection(db: OneDb): void {
+  for (const table of ["channel_messages", "channel_sent"]) {
+    addColumn(db, table, "connection", "TEXT NOT NULL DEFAULT ''");
+    if (!db.sqlite.prepare(`SELECT 1 FROM ${table} WHERE connection = '' LIMIT 1`).get()) continue;
+    db.sqlite.exec(`UPDATE ${table} SET connection = coalesce((SELECT id FROM channel_connections AS chat WHERE chat.channel = ${table}.channel ORDER BY chat.rowid LIMIT 1), '') WHERE connection = ''`);
+  }
+}
+
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** Date-only values are local calendar days; `new Date()` would read them as UTC. */
@@ -684,6 +732,7 @@ export class OneDb {
       "PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
     migrateLegacySettingsTable(this.sqlite);
+    allowMoreChats(this.sqlite);
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA + AGENT_HISTORY_SCHEMA);
     addColumn(this, "meeting_completion", "failure_reason", "TEXT");
     addColumn(this, "meeting_completion", "speech_language", "TEXT");
@@ -693,6 +742,7 @@ export class OneDb {
     addColumn(this, "trash", "imported", "TEXT");
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
+    nameTheConnection(this);
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.
     if (this.hasPendingScrub) {
       try {

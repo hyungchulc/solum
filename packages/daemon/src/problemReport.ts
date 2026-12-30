@@ -18,7 +18,7 @@ const KNOWN_NAMES: Record<string, readonly string[]> = {
 /** What is counted, with the table that holds it. Some tables are made when they are first used. */
 const COUNTED = {
   "Attached files": "attachments", "Records in the trash": "trash", "Bookmarks": "bookmarks", "Saved views": "saved_views", "Dashboards": "dashboards",
-  "Chats": "conversations", "Messages in chats": "conversation_turns", "Jobs": "scheduler_jobs", "MCP servers": "mcp_servers", "Connected messengers": "channel_connections",
+  "Chats": "conversations", "Messages in chats": "conversation_turns", "Jobs": "scheduler_jobs", "MCP servers": "mcp_servers", "Connected chats of messengers": "channel_connections",
   "Saved versions of rules": "harness_versions",
 } as const;
 

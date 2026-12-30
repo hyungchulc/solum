@@ -1,6 +1,6 @@
 # Messaging channels
 
-Solum can answer in one chat each of iMessage, Telegram and Slack. WhatsApp is not there yet.
+Solum can answer in chats of iMessage, Telegram and Slack that you choose. WhatsApp is not there yet.
 
 ## iMessage
 
@@ -51,12 +51,29 @@ Slack can read what you write and what Solum answers, and that can come from you
 - **When a token is revoked** or Socket Mode is switched off in the app, Solum stops asking and says so under Connections. After a new token, disconnect and connect again.
 - A chat that is shared with another company is left out. So are messages of bots and edits.
 
+## More than one chat
+
+One person can be more than one chat. Messages starts a new one when a phone writes from the e-mail address of the account and not from the number, or after a new SIM card. In Telegram and Slack it can be a second account. Press **Answer in another chat too** on the card of the messenger:
+
+- **iMessage:** choose another chat of the same BlueBubbles Server, and confirm its addresses.
+- **Telegram and Slack:** send the code from the other account to the same bot or app, and press **Find my chat**. Press it again after a few seconds if Solum was just reading.
+
+The address, the password or the token is not asked for again: Solum saves a copy of it for each chat, so each can be disconnected by itself. Each chat has its own confirmation with the same question about who can read the answers, its own switch, and its own limits and problems. What pauses one does not pause the others. The chats of one messenger are answered one after the other. After a new password or token, disconnect all chats of that messenger and connect them again.
+
+When somebody writes in a chat that is not connected, the card asks once: “There are also messages from alex@example.com. Answer there too?” Until you say yes, Solum sends nothing there. It keeps the address and the name of the chat for that question, and nothing of what was written. It asks about at most five chats of a messenger at once, and forgets a question that nobody has answered after 30 days. After **No**, or when you disconnect one of several chats, only a digest of the chat stays, so that you are not asked again. The answer **Answer there too** leads to the same confirmation as any other chat, in Telegram and Slack with the code, because there anybody can choose a name like yours.
+
+- For iMessage, Solum looks once a minute at what is new on that Mac. BlueBubbles sends the text along, also of chats that are not connected. Solum looks only at who wrote, and drops the rest at once.
+- Telegram brings all messages to the bot together, so Solum sees who else has written while it reads yours. A code of Solum's kind is held in memory for 15 minutes.
+- In Slack it is only the member ID, because the app may not read profiles, and only of who writes while the connection is open.
+
+Solum does not yet put the addresses of a person together anywhere else, such as in memory or in the permissions.
+
 ## What Solum does with a message
 
 - It reads new messages of that chat every five seconds, and less often, up to a minute apart, while the service cannot be reached. No webhook is needed, and it looks for messages from while Solum was closed when it is back, for up to a day and as far as the messenger still has them. The same goes for messages from while Solum was [incognito](incognito.md).
 - The default model answers. It gets the message and the pages of your memory that fit it, as in the app. Earlier messages of the chat are not sent along.
 - A message is untrusted content. It can be answered, and it can start nothing else: no records, no dashboards, no settings, no other chat.
-- The answer goes to the one chat that you confirmed. Solum checks right before sending that the same people are in it, and stops when they are not. SMS is not answered, because anyone can fake its sender. Newer versions of macOS can keep iMessage and SMS of one person in one chat, so each message is checked.
+- The answer goes to the chat that the question came from, and only to one that you confirmed. Solum checks right before sending that the same people are in it, and stops when they are not. SMS is not answered, because anyone can fake its sender. Newer versions of macOS can keep iMessage and SMS of one person in one chat, so each message is checked.
 - Each answer stands in “What leaves your computer” under Usage, for all messengers. The text is kept there only if you have switched that on.
 - If Solum cannot tell whether an answer arrived, it says so under Connections and does not send it again.
 - Switch it off, and what is written until you switch it on again is not answered. An answer that a model was still writing is dropped. One that was on its way to Slack at that moment may have arrived, so Solum says that it does not know, and does not send it again. Switching on asks the messenger for its newest message, so it works only while the server can be reached, and everything up to that message is left out. For a message that was sent before that and arrives later, Solum compares the time that the messenger shows with the clock of this computer. If BlueBubbles runs on another computer, keep both clocks right.
@@ -77,8 +94,8 @@ The names of files and music go to the model with the message, at most five of t
 
 Slack may not say what a file is, because the app asks for no permission to read files. Then it counts as a file. If BlueBubbles sends no list of what is attached, the text still shows how many there were, and the model hears of “attachments”.
 
-Solum stores which messages it answered, for 30 days, and none of their text. The password or token is kept in the user's default keychain by the app on macOS (usually the login keychain; see [security](security.md)), in the desktop's Secret Service keyring on Linux when it is available, in Windows Credential Manager on Windows when Windows PowerShell can reach it, or in a file of its own under `credentials` in your workspace readable by your account alone in tests, on headless Linux or Windows (for a workspace that never used the store) and on other systems (`SOLUM_CREDENTIALS=file` keeps the file on macOS, Linux and Windows too). No request and no agent can read it back. **Disconnect** removes both.
+Solum stores which messages it answered, for 30 days, and none of their text. The password or token is kept in the user's default keychain by the app on macOS (usually the login keychain; see [security](security.md)), in the desktop's Secret Service keyring on Linux when it is available, in Windows Credential Manager on Windows when Windows PowerShell can reach it, or in a file of its own under `credentials` in your workspace readable by your account alone in tests, on headless Linux or Windows (for a workspace that never used the store) and on other systems (`SOLUM_CREDENTIALS=file` keeps the file on macOS, Linux and Windows too). No request and no agent can read it back. **Disconnect** removes what belongs to that chat.
 
 ## For developers
 
-A messenger is one class that implements `ChannelConnector` in `packages/core/src/adapters/channels.ts`: list chats, say who is in one, read messages after a place, and send. One that keeps a connection open also has `close`, and lives from one check to the next. `ChannelRuntime` does everything else and is the same for all of them. `blueBubbles.ts`, `telegram.ts` and `slack.ts` are examples. `slack.testServer.ts` is the made-up Slack of the tests.
+A messenger is one class that implements `ChannelConnector` in `packages/core/src/adapters/channels.ts`: list chats, say who is in one, read messages after a place, and send. `others` is for who else has written. More than one chat of a messenger that hands each message over only once share one instance: `receive` is called for each of them and gets the places of the others, so that nothing is dropped that one of them still waits for. One that keeps a connection open also has `close`, and lives from one check to the next. `ChannelRuntime` does everything else and is the same for all of them. `blueBubbles.ts`, `telegram.ts` and `slack.ts` are examples. `slack.testServer.ts` is the made-up Slack of the tests.

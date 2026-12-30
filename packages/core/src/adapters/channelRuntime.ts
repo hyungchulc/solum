@@ -7,17 +7,17 @@ import { lockJob } from "../scheduler/jobLock.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import { PermissionStore } from "../security/permissions.js";
 import { Credentials } from "../security/credentials.js";
-import type { ChannelAdapterInfo } from "../types.js";
+import type { ChannelAdapterInfo, ConnectedChat } from "../types.js";
 import { BlueBubbles } from "./blueBubbles.js";
 import type { ChannelAttachment } from "./channelAttachments.js";
-import { ChannelError, getDefaultChannelAdapters, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
+import { ChannelError, getDefaultChannelAdapters, type ChannelChat, type ChannelConnector, type ChannelMessage, type ChannelOther } from "./channels.js";
 import { Slack } from "./slack.js";
 import { Telegram } from "./telegram.js";
 import { reasonOf, textOf, told, type SolumText } from "../texts.js";
 
 export type ChannelId = ChannelAdapterInfo["id"];
 
-/** One chat that the user connected. */
+/** One chat that the user connected. A messenger can have more than one, and each has its own yes, place, limits and problem. */
 interface Connection {
   /** The same for as long as the chat stays connected. Its password is saved under this. */
   id: string;
@@ -38,6 +38,8 @@ export interface ChannelLogin {
   password: string;
   /** What the user sent from the chat to show that it is theirs, where a messenger needs that. */
   code?: string;
+  /** The ID of a chat that is connected already. Another one is looked for over its login, and nothing else is needed of it. */
+  like?: string;
 }
 
 type Connect = (login: ChannelLogin) => ChannelConnector;
@@ -67,6 +69,12 @@ const MOST_ANSWERS = 12, ANSWERS_MS = 5 * 60_000;
 const MOST_WAIT_MS = 30_000, MOST_WAITS = 2;
 /** Pictures that come one after the other get one sentence. It is said again once nothing came alone for this long. */
 const BURST_MS = 10 * 60_000;
+/** How many chats the user is asked about at once in a messenger, because anybody can write there, and how many times a no is remembered. */
+const MOST_OTHERS = 5, MOST_NOES = 200;
+/** How often is looked who else has written, where that is a request of its own. */
+const LOOK_MS = 60_000;
+/** For how long a code counts that somebody has sent to a messenger which hands it over only once. */
+const CODE_MS = 15 * 60_000, MOST_CODES = 20;
 const REST_MS = 5_000, LONGEST_REST_MS = 60_000;
 /** What is left for Solum of a message, without its name. Undefined when the message is for someone else. */
 export function calledText(text: string, names: string[]): string | undefined {
@@ -84,19 +92,24 @@ export const channelPermission = (channel: string, connection: string) => `chann
 
 const tooMany = () => told(ChannelError, "Solum has answered {count} messages here within {minutes} minutes, so it has paused, in case it answers itself or another program. Switch the chat off and on to go on.", { count: MOST_ANSWERS, minutes: ANSWERS_MS / 60_000 });
 const digest = ({ id }: Connection, text: string) => createHash("sha256").update(`${id}\n${text.normalize("NFC").replace(/\s+/g, " ").trim()}`).digest("hex");
+/** Of a chat, so that a no to it can be remembered without its address. */
+const chatDigest = (channel: string, chatId: string) => createHash("sha256").update(`${channel}\n${chatId}`).digest("hex");
 const normal = (address: string) => address.trim().toLowerCase();
 const sameChat = (a: string[], b: string[]) => a.length === b.length && a.every((address) => b.some((other) => normal(other) === normal(address)));
 
 export class ChannelRuntime {
   private readonly credentials: Credentials;
-  /** `reply` is why the last reply failed. It stays through an outage that hides it. */
-  private readonly problems = new Map<ChannelId, { error: Error; reply?: Error }>();
-  private readonly checked = new Map<ChannelId, string>();
+  /** By connection, like all that is about one chat. `reply` is why the last reply failed. It stays through an outage that hides it. */
+  private readonly problems = new Map<string, { error: Error; reply?: Error }>();
+  private readonly checked = new Map<string, string>();
   private readonly sent: SentLog;
-  /** Connections that stay open between checks. Each one belongs to one consent. */
-  private readonly live = new Map<ChannelId, { consent: string; connector: ChannelConnector }>();
-  /** Messengers that could not be reached. They are asked less and less often, until one answers or something says that it is worth a try. */
-  private readonly resting = new Map<ChannelId, { until: number; tries: number }>();
+  /** Connectors that go on between checks, one for all chats of a messenger. Each one belongs to the consents of exactly these. */
+  private readonly live = new Map<ChannelId, { consents: string; connector: ChannelConnector }>();
+  /** Chats whose messenger could not be reached. They are asked less and less often, until one answers or something says that it is worth a try. */
+  private readonly resting = new Map<string, { until: number; tries: number }>();
+  /** When somebody last looked who else has written, and codes that came from there. Neither is stored. */
+  private readonly looked = new Map<ChannelId, number>();
+  private codes: { channel: ChannelId; chat: ChannelChat; code: string; at: number }[] = [];
 
   constructor(
     private readonly db: OneDb,
@@ -111,14 +124,22 @@ export class ChannelRuntime {
   /** Whether this version can use the messenger at all. */
   isAvailable(id: string): id is ChannelId { return Object.hasOwn(this.connectors, id); }
 
-  isConnected(id: ChannelId) { return !!this.connection(id); }
+  /** Whether any chat of the messenger is connected, or this one. */
+  isConnected(id: ChannelId, connection?: string) { return this.connections(id).some((one) => connection === undefined || one.id === connection); }
 
-  private connection(id: ChannelId): Connection | null {
-    const row = this.db.sqlite.prepare("SELECT * FROM channel_connections WHERE channel = ?").get(id);
-    return row ? {
+  /** In the order in which the user connected them. */
+  private connections(id: ChannelId): Connection[] {
+    return this.db.sqlite.prepare("SELECT * FROM channel_connections WHERE channel = ? ORDER BY rowid").all(id).map((row) => ({
       id: row.id as string, consent: row.consent as string, enabled: row.enabled === 1, since: row.since as number, cursor: row.cursor as string, url: row.url as string,
       chat: JSON.parse(row.chat as string) as ChannelChat, names: JSON.parse(row.names as string) as string[],
-    } : null;
+    }));
+  }
+
+  private login(id: ChannelId, { like, ...login }: ChannelLogin): ChannelLogin {
+    if (like === undefined) return login;
+    const from = this.connections(id).find((one) => one.id === like), password = from && this.credentials.get(from.id);
+    if (password === undefined) throw told(ChannelError, "The saved password is gone. Connect this chat again.", undefined, true);
+    return { ...login, url: from!.url, password };
   }
 
   private open(id: ChannelId, login: ChannelLogin): ChannelConnector {
@@ -127,26 +148,43 @@ export class ChannelRuntime {
     return connect(login);
   }
 
-  status(id: ChannelId): Pick<ChannelAdapterInfo, "available" | "configured" | "enabled" | "chat" | "problem" | "problemText" | "checkedAt"> {
-    const connection = this.connection(id);
-    const problem = this.problems.get(id)?.error, problemText = textOf(problem);
+  /** Of the messenger as a whole, and of each chat. With one chat, both say the same. */
+  status(id: ChannelId): Pick<ChannelAdapterInfo, "available" | "configured" | "enabled" | "chat" | "chats" | "others" | "problem" | "problemText" | "checkedAt"> {
+    const chats = this.connections(id).map((connection): ConnectedChat => {
+      const problem = this.problems.get(connection.id)?.error, problemText = textOf(problem);
+      return {
+        id: connection.id, name: connection.chat.name, people: connection.chat.people, names: connection.names, enabled: connection.enabled,
+        ...(problem && { problem: problem.message }),
+        ...(problemText && { problemText }),
+        ...(this.checked.has(connection.id) && { checkedAt: this.checked.get(connection.id) }),
+      };
+    });
+    const [first] = chats, shown = chats.find(({ enabled, problem }) => enabled && problem) ?? first, others = this.others(id);
     return {
       available: this.isAvailable(id),
-      configured: !!connection,
-      enabled: !!connection?.enabled,
-      ...(connection && { chat: { name: connection.chat.name, people: connection.chat.people, names: connection.names } }),
-      ...(problem && { problem: problem.message }),
-      ...(problemText && { problemText }),
-      ...(this.checked.has(id) && { checkedAt: this.checked.get(id) }),
+      configured: !!first,
+      enabled: chats.some(({ enabled }) => enabled),
+      ...(first && { chat: { name: first.name, people: first.people, names: first.names }, chats }),
+      ...(others.length && { others }),
+      ...(shown?.problem && { problem: shown.problem }),
+      ...(shown?.problemText && { problemText: shown.problemText }),
+      ...(shown?.checkedAt && { checkedAt: shown.checkedAt }),
     };
   }
 
   async chats(id: ChannelId, login: ChannelLogin) {
-    const connector = this.open(id, login);
-    return this.alone(id, connector, () => connector.chats());
+    const connector = this.open(id, this.login(id, login)), more = login.like !== undefined;
+    const have = new Set(more ? this.connections(id).map(({ chat }) => chat.id) : []);
+    return this.alone(id, connector, async () => (await this.found(id, connector, login)).filter((chat) => !have.has(chat.id)), more);
   }
 
-  /** Where a service has one reader, nobody asks for messages while somebody else does. A chat is looked for only while none is connected. */
+  /** What there is to choose from. A code that came while Solum was answering is known from there, because the messenger does not say it again. */
+  private async found(id: ChannelId, connector: ChannelConnector, { like, code }: ChannelLogin): Promise<ChannelChat[]> {
+    const sent = like === undefined ? [] : this.codes.filter((item) => item.channel === id && item.code === code?.trim() && this.now() - item.at < CODE_MS).map(({ chat }) => chat);
+    return sent.length ? sent : connector.chats();
+  }
+
+  /** Where a service has one reader, nobody asks for messages while somebody else does. The first chat is looked for only while none is connected, and another one over the same login. */
   private async alone<T>(id: ChannelId, { oneReader }: ChannelConnector, run: () => Promise<T>, connected = false): Promise<T> {
     if (!oneReader) return run();
     const release = lockJob(this.db, `channel ${id}`);
@@ -161,26 +199,32 @@ export class ChannelRuntime {
 
   /** `people` are the ones that the user saw and said may ask Solum. */
   async connect(id: ChannelId, login: ChannelLogin, chatId: string, people: string[], names: string[] = []) {
-    const connector = this.open(id, login);
-    await this.alone(id, connector, () => this.store(id, connector, login.password, chatId, people, names));
+    const full = this.login(id, login), connector = this.open(id, full);
+    await this.alone(id, connector, () => this.store(id, connector, login, full.password, chatId, people, names), login.like !== undefined);
   }
 
-  private async store(id: ChannelId, connector: ChannelConnector, password: string, chatId: string, people: string[], names: string[]) {
-    const chat = (await connector.chats()).find((item) => item.id === chatId);
+  private async store(id: ChannelId, connector: ChannelConnector, login: ChannelLogin, password: string, chatId: string, people: string[], names: string[]) {
+    const chat = (await this.found(id, connector, login)).find((item) => item.id === chatId);
     if (!chat || !sameChat(chat.people, people)) {
       throw told(ChannelError, "The people in this chat have changed. Look at it again before you connect it.", undefined, true);
     }
-    const cursor = await connector.start(chatId);
+    const cursor = await connector.start(chatId, this.connections(id).some((one) => one.enabled && one.chat.id !== chatId));
     const connection = randomUUID();
     // The password is there before anyone can see the connection, and the old one stays until the new connection is in place.
     this.credentials.add(connection, password);
-    let old: Connection | null;
+    let old: Connection | undefined;
     try {
       old = this.db.transaction(() => {
-        const before = this.connection(id);
-        this.goOn(id);
-        this.db.sqlite.prepare("DELETE FROM channel_sent WHERE channel = ?").run(id);
-        this.db.sqlite.prepare(`INSERT OR REPLACE INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names)
+        // The same chat again takes the place of the connection before. What was answered in it stays known.
+        const before = this.connections(id).find((one) => one.chat.id === chatId);
+        if (before) {
+          this.goOn(before);
+          this.db.sqlite.prepare("DELETE FROM channel_sent WHERE connection = ?").run(before.id);
+          this.db.sqlite.prepare("UPDATE channel_messages SET connection = ? WHERE connection = ?").run(connection, before.id);
+          this.db.sqlite.prepare("DELETE FROM channel_connections WHERE channel = ? AND id = ?").run(id, before.id);
+        }
+        this.db.sqlite.prepare("DELETE FROM channel_others WHERE channel = ? AND digest = ?").run(id, chatDigest(id, chatId));
+        this.db.sqlite.prepare(`INSERT INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names)
           VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`)
           .run(id, connection, randomUUID(), this.now(), cursor, connector.url, JSON.stringify(chat), JSON.stringify(names));
         return before;
@@ -189,8 +233,15 @@ export class ChannelRuntime {
       this.credentials.delete(connection);
       throw error;
     }
-    if (old) this.credentials.delete(old.id);
+    this.codes = this.codes.filter((item) => item.channel !== id || item.chat.id !== chatId);
+    if (old) this.forget(old);
+  }
+
+  /** What was known here of a connection that is gone. */
+  private forget({ id }: Connection) {
+    this.credentials.delete(id);
     this.problems.delete(id);
+    this.checked.delete(id);
     this.resting.delete(id);
   }
 
@@ -201,12 +252,19 @@ export class ChannelRuntime {
     return this.open(id, { url: connection.url, password });
   }
 
-  /** The connector of a check. One that listens goes on for as long as the consent does, and only while its password is there. */
-  private listener(id: ChannelId, connection: Connection): ChannelConnector {
-    const connector = this.connector(id, connection), live = this.live.get(id);
-    if (live?.consent === connection.consent) return live.connector;
+  private hasPassword({ id }: Connection) {
+    try { return this.credentials.get(id) !== undefined; } catch { return false; }
+  }
+
+  /**
+   * The connector of a check. One that listens goes on for as long as the consents do, and only while its password is there. One that
+   * gets each message only once is for all `chats` of the messenger that are on, which came over one login, see `alone`.
+   */
+  private listener(id: ChannelId, connection: Connection, chats: Connection[]): ChannelConnector {
+    const connector = this.connector(id, connection), live = this.live.get(id), consents = chats.map(({ consent }) => consent).join();
+    if (live?.consents === consents) return live.connector;
     this.hangUp(id);
-    if (connector.close) this.live.set(id, { consent: connection.consent, connector });
+    if (connector.close || connector.oneReader) this.live.set(id, { consents, connector });
     return connector;
   }
 
@@ -220,47 +278,113 @@ export class ChannelRuntime {
     for (const id of [...this.live.keys()]) this.hangUp(id);
   }
 
-  disconnect(id: ChannelId) {
-    this.hangUp(id);
+  /** Ends a connection that no chat needs any more. While another one does, the next check opens a new one, so that nothing of it is cut off. */
+  private hangUpUnused(id: ChannelId) {
+    if (!this.connections(id).some(({ enabled }) => enabled)) this.hangUp(id);
+  }
+
+  /** One chat, or all of the messenger. */
+  disconnect(id: ChannelId, connection?: string) {
     const old = this.db.transaction(() => {
-      const before = this.connection(id);
-      this.db.sqlite.prepare("DELETE FROM channel_connections WHERE channel = ?").run(id);
-      this.db.sqlite.prepare("DELETE FROM channel_messages WHERE channel = ?").run(id);
-      this.db.sqlite.prepare("DELETE FROM channel_sent WHERE channel = ?").run(id);
+      const before = this.connections(id).filter((one) => connection === undefined || one.id === connection);
+      for (const one of before) {
+        this.db.sqlite.prepare("DELETE FROM channel_connections WHERE channel = ? AND id = ?").run(id, one.id);
+        this.db.sqlite.prepare("DELETE FROM channel_messages WHERE connection = ?").run(one.id);
+        this.db.sqlite.prepare("DELETE FROM channel_sent WHERE connection = ?").run(one.id);
+      }
+      // Whoever leaves one of several chats is not asked about it with the next message. Without any, there is nothing to remember.
+      if (this.isConnected(id)) for (const { chat } of before) this.saidNo(id, chatDigest(id, chat.id));
+      else for (const table of ["channel_others", "channel_messages", "channel_sent"]) this.db.sqlite.prepare(`DELETE FROM ${table} WHERE channel = ?`).run(id);
       return before;
     });
-    if (old) this.credentials.delete(old.id);
-    this.problems.delete(id);
-    this.checked.delete(id);
+    this.hangUpUnused(id);
+    for (const one of old) this.forget(one);
+  }
+
+  /** Chats that the user has not decided about yet, the first one first. */
+  private others(id: ChannelId): NonNullable<ChannelAdapterInfo["others"]> {
+    return this.db.sqlite.prepare("SELECT digest, chat FROM channel_others WHERE channel = ? AND chat IS NOT NULL ORDER BY seen_at, rowid").all(id)
+      .map(({ digest, chat }) => ({ id: digest as string, chat: JSON.parse(chat as string) as ChannelChat }));
+  }
+
+  private saidNo(id: ChannelId, digest: string) {
+    const { sqlite } = this.db;
+    sqlite.prepare("INSERT OR REPLACE INTO channel_others (channel, digest, chat, seen_at) VALUES (?, ?, NULL, ?)").run(id, digest, new Date(this.now()).toISOString());
+    sqlite.prepare("DELETE FROM channel_others WHERE channel = ?1 AND chat IS NULL AND rowid NOT IN (SELECT rowid FROM channel_others WHERE channel = ?1 AND chat IS NULL ORDER BY rowid DESC LIMIT ?2)").run(id, MOST_NOES);
+  }
+
+  /** The user does not want to be asked about this chat again. False when it is not on the list. */
+  leaveOther(id: ChannelId, other: string): boolean {
+    return this.db.transaction(() => {
+      const there = this.others(id).some((one) => one.id === other);
+      if (there) this.saidNo(id, other);
+      return there;
+    });
+  }
+
+  /** Writes down who else has written, for the card of the messenger. Nothing is sent there, and nobody hands on what was written. */
+  private async lookAround(id: ChannelId, connector: ChannelConnector, chats: Connection[], signal: AbortSignal) {
+    if (!connector.others) return;
+    const last = this.looked.get(id), now = this.now();
+    // One that has read all there is anyway is asked each time, because it does not have it again. A clock that was set back must not make it longer.
+    if (!connector.oneReader && last !== undefined && now >= last && now - last < LOOK_MS) return;
+    // Who wrote before the first yes is no news.
+    const since = Math.max(Math.min(...chats.map((one) => one.since)), (last ?? 0) - LOOK_MS, now - TOO_OLD_MS);
+    const known = (chatId: string) => this.connections(id).some(({ chat }) => chat.id === chatId)
+      || !!this.db.sqlite.prepare("SELECT 1 FROM channel_others WHERE channel = ? AND digest = ?").get(id, chatDigest(id, chatId));
+    let found: ChannelOther[];
+    try {
+      found = await connector.others(since, known, signal);
+    } catch (error) {
+      // The chats themselves are answered all the same.
+      if (!(error instanceof ChannelError) && !signal.aborted) console.error(`${id}:`, error);
+      return;
+    }
+    this.looked.set(id, now);
+    if (isIncognito(this.db)) return;
+    for (const { chat, code } of found) {
+      if (code) this.codes = [...this.codes.filter((item) => now - item.at < CODE_MS && item.chat.id !== chat.id), { channel: id, chat, code, at: now }].slice(-MOST_CODES);
+      this.db.transaction(() => {
+        // Somebody who sends the code is about to be connected.
+        if (code || known(chat.id) || this.others(id).length >= MOST_OTHERS || !this.isConnected(id)) return;
+        this.db.sqlite.prepare("INSERT INTO channel_others (channel, digest, chat, seen_at) VALUES (?, ?, ?, ?)").run(id, chatDigest(id, chat.id), JSON.stringify(chat), new Date(now).toISOString());
+      });
+    }
   }
 
   /**
    * A switch and its new consent are one statement, so no other process sees one without the other. Switching on first asks the
    * service for its newest message. So what arrived during the pause is left out whatever the clocks say, and a service that
    * cannot be reached stays off. Switching off counts even when it is off already, because something may be switching it on.
+   * It is about one chat, or about all of the messenger.
    */
-  async setEnabled(id: ChannelId, on: boolean) {
-    if (!on) {
-      this.hangUp(id);
-      this.db.sqlite.prepare("UPDATE channel_connections SET enabled = 0, consent = ? WHERE channel = ?").run(randomUUID(), id);
-      this.problems.delete(id);
+  async setEnabled(id: ChannelId, on: boolean, only?: string) {
+    const chats = this.connections(id).filter((one) => only === undefined || one.id === only);
+    if (on) {
+      for (const connection of chats) if (!connection.enabled) await this.switchOn(id, connection);
       return;
     }
-    const connection = this.connection(id);
-    if (!connection || connection.enabled) return;
+    this.db.transaction(() => {
+      for (const one of chats) this.db.sqlite.prepare("UPDATE channel_connections SET enabled = 0, consent = ? WHERE channel = ? AND id = ?").run(randomUUID(), id, one.id);
+    });
+    this.hangUpUnused(id);
+    for (const one of chats) this.problems.delete(one.id);
+  }
+
+  private async switchOn(id: ChannelId, connection: Connection) {
     const connector = this.connector(id, connection);
     await this.alone(id, connector, async () => {
-      const cursor = await connector.start(connection.chat.id);
+      const cursor = await connector.start(connection.chat.id, this.connections(id).some((one) => one.enabled && one.id !== connection.id));
       const changes = this.db.transaction(() => {
         const { changes } = this.db.sqlite.prepare("UPDATE channel_connections SET enabled = 1, consent = ?, since = ?, cursor = ? WHERE channel = ? AND consent = ?")
           .run(randomUUID(), this.now(), cursor, id, connection.consent);
-        if (changes) this.goOn(id);
+        if (changes) this.goOn(connection);
         return changes;
       });
       if (!changes) throw told(ChannelError, "This chat was changed or switched off meanwhile, so it was not switched on.", undefined, true);
     }, true);
-    this.problems.delete(id);
-    this.resting.delete(id);
+    this.problems.delete(connection.id);
+    this.resting.delete(connection.id);
   }
 
   removeUnusedPasswords() {
@@ -278,55 +402,77 @@ export class ChannelRuntime {
     // Also for chats that are off. A pause stays, however long ago it began.
     this.db.sqlite.prepare("DELETE FROM channel_messages WHERE received_at < ? AND state <> 'halted'").run(new Date(this.now() - KEPT_DAYS * 86_400_000).toISOString());
     this.db.sqlite.prepare("DELETE FROM channel_sent WHERE began_at < ?").run(this.now() - TOO_OLD_MS);
+    // A question that nobody has looked at for so long. A no stays.
+    this.db.sqlite.prepare("DELETE FROM channel_others WHERE seen_at < ? AND chat IS NOT NULL").run(new Date(this.now() - KEPT_DAYS * 86_400_000).toISOString());
     for (const id of Object.keys(this.connectors) as ChannelId[]) {
       if (signal.aborted || isIncognito(this.db)) return;
-      if (!this.status(id).enabled) {
+      const chats = this.connections(id).filter(({ enabled }) => enabled);
+      if (!chats.length) {
         // Another process may have switched it off.
         this.hangUp(id);
-        this.resting.delete(id);
         continue;
       }
-      const rest = this.resting.get(id);
+      const now = this.now();
       // A clock that was set back must not make it longer.
-      if (byItself && rest && this.now() < rest.until && rest.until - this.now() <= LONGEST_REST_MS) continue;
+      const rests = ({ id: chat }: Connection) => { const rest = this.resting.get(chat); return byItself && !!rest && now < rest.until && rest.until - now <= LONGEST_REST_MS; };
+      if (chats.every(rests)) continue;
       // Another Solum on this workspace may be answering already.
       const release = lockJob(this.db, `channel ${id}`);
       if (!release) continue;
       try {
-        await this.check(id, signal);
-        this.resting.delete(id);
-        this.checked.set(id, new Date(this.now()).toISOString());
-      } catch (error) {
-        if (signal.aborted) return;
-        const tries = (this.resting.get(id)?.tries ?? 0) + 1;
-        if (error instanceof ChannelError && error.unreached) this.resting.set(id, { until: this.now() + Math.min(REST_MS * 2 ** tries, LONGEST_REST_MS), tries });
-        else this.resting.delete(id);
-        if (!(error instanceof ChannelError)) console.error(`${id}:`, error);
-        this.problems.set(id, { ...this.problems.get(id), error: error instanceof ChannelError ? error : told(ChannelError, "Something went wrong in Solum. Its log says more.") });
+        // One chat of a messenger does not keep the others from their answers, except that they wait for each other.
+        let reached: ChannelConnector | undefined;
+        for (const chat of chats) {
+          if (signal.aborted || isIncognito(this.db)) return;
+          if (!rests(chat)) reached = await this.checkOne(id, chat, chats, signal) ?? reached;
+        }
+        if (reached && !signal.aborted && !isIncognito(this.db)) await this.lookAround(id, reached, chats, signal);
       } finally {
         release();
       }
     }
   }
 
-  private async check(id: ChannelId, signal: AbortSignal) {
-    const connection = this.connection(id);
-    if (!connection) return;
+  /** The connector, when the messenger has answered. */
+  private async checkOne(id: ChannelId, connection: Connection, chats: Connection[], signal: AbortSignal): Promise<ChannelConnector | undefined> {
+    try {
+      const connector = await this.check(id, connection, chats, signal);
+      this.resting.delete(connection.id);
+      this.checked.set(connection.id, new Date(this.now()).toISOString());
+      return connector;
+    } catch (error) {
+      if (signal.aborted) return undefined;
+      const tries = (this.resting.get(connection.id)?.tries ?? 0) + 1;
+      if (error instanceof ChannelError && error.unreached) this.resting.set(connection.id, { until: this.now() + Math.min(REST_MS * 2 ** tries, LONGEST_REST_MS), tries });
+      else this.resting.delete(connection.id);
+      if (!(error instanceof ChannelError)) console.error(`${id}:`, error);
+      this.problems.set(connection.id, { ...this.problems.get(connection.id), error: error instanceof ChannelError ? error : told(ChannelError, "Something went wrong in Solum. Its log says more.") });
+      return undefined;
+    }
+  }
+
+  /** `chats` are all of the messenger that are on, this one among them. */
+  private async check(id: ChannelId, connection: Connection, chats: Connection[], signal: AbortSignal): Promise<ChannelConnector | undefined> {
+    // It can have been switched off or removed while another chat was answered.
+    if (!this.isCurrent(id, connection)) return undefined;
     let connector: ChannelConnector;
     try {
-      connector = this.listener(id, connection);
+      connector = this.listener(id, connection, chats);
     } catch (error) {
-      this.hangUp(id);
       // Another process has just replaced or removed this connection.
-      if (!this.isCurrent(id, connection)) return;
+      if (!this.isCurrent(id, connection)) return undefined;
+      // Nothing listens without its password. The other chats have the same one, each under its own name.
+      if (!chats.some((other) => this.hasPassword(other))) this.hangUp(id);
       throw error;
     }
-    if (this.isHalted(id)) throw tooMany();
+    if (this.isHalted(connection)) throw tooMany();
     const since = Math.max(connection.since, this.now() - TOO_OLD_MS);
-    const { messages, cursor } = await connector.receive(connection.chat.id, connection.cursor, since, signal);
+    const { messages, cursor } = await connector.receive(connection.chat.id, connection.cursor, since, signal,
+      // A chat that is paused goes on at its newest message, so it holds nobody up.
+      chats.filter((other) => other !== connection && !this.isHalted(other)).map((other) => other.cursor));
     let failed: ChannelError | undefined;
     for (const message of messages) {
-      if (!this.isCurrent(id, connection) || isIncognito(this.db)) return;
+      if (!this.isCurrent(id, connection) || isIncognito(this.db)) return undefined;
       const text = calledText(message.text, connection.names);
       if (text === undefined || (!text && !message.attachments?.length) || message.sentAt <= since) continue;
       if (!connection.chat.people.some((address) => normal(address) === normal(message.sender))) continue;
@@ -340,24 +486,25 @@ export class ChannelRuntime {
       }
     }
     // Whatever was not answered comes again after the session, so the place stays where it is.
-    if (isIncognito(this.db)) return;
+    if (isIncognito(this.db)) return undefined;
     this.db.sqlite.prepare("UPDATE channel_connections SET cursor = ? WHERE channel = ? AND consent = ?").run(cursor, id, connection.consent);
     if (failed) {
-      this.problems.set(id, { error: failed, reply: failed });
+      this.problems.set(connection.id, { error: failed, reply: failed });
       throw failed;
     }
     // The messenger has answered. A reply that failed stays on show until the next one works.
-    const reply = this.problems.get(id)?.reply;
-    if (reply && !messages.length && this.lastReplyFailed(id)) this.problems.set(id, { error: reply, reply }); else this.problems.delete(id);
+    const reply = this.problems.get(connection.id)?.reply;
+    if (reply && !messages.length && this.lastReplyFailed(connection)) this.problems.set(connection.id, { error: reply, reply }); else this.problems.delete(connection.id);
+    return connector;
   }
 
   /** Until the user switches the chat off and on, or connects it again. */
-  private isHalted(id: ChannelId) {
-    return !!this.db.sqlite.prepare("SELECT 1 FROM channel_messages WHERE channel = ? AND state = 'halted'").get(id);
+  private isHalted({ id }: Connection) {
+    return !!this.db.sqlite.prepare("SELECT 1 FROM channel_messages WHERE connection = ? AND state = 'halted'").get(id);
   }
 
-  private goOn(id: ChannelId) {
-    this.db.sqlite.prepare("UPDATE channel_messages SET state = 'failed' WHERE channel = ? AND state = 'halted'").run(id);
+  private goOn({ id }: Connection) {
+    this.db.sqlite.prepare("UPDATE channel_messages SET state = 'failed' WHERE connection = ? AND state = 'halted'").run(id);
   }
 
   /**
@@ -367,13 +514,13 @@ export class ChannelRuntime {
   private isOwn(id: ChannelId, connection: Connection, message: ChannelMessage) {
     const { id: messageId, text, sentAt } = message, known = this.state(id, message);
     if (known) return known === "own";
-    const sent = this.db.sqlite.prepare("SELECT id FROM channel_sent WHERE channel = ? AND digest = ? AND began_at - 1000 <= ? AND coalesce(ended_at, ?) + ? >= ? ORDER BY id LIMIT 1")
-      .get(id, digest(connection, text), sentAt, this.now(), ECHO_MS, sentAt);
+    const sent = this.db.sqlite.prepare("SELECT id FROM channel_sent WHERE connection = ? AND digest = ? AND began_at - 1000 <= ? AND coalesce(ended_at, ?) + ? >= ? ORDER BY id LIMIT 1")
+      .get(connection.id, digest(connection, text), sentAt, this.now(), ECHO_MS, sentAt);
     if (!sent) return false;
     // Together, so that reading the same page again does not make it a message.
     this.db.transaction(() => {
       this.db.sqlite.prepare("DELETE FROM channel_sent WHERE id = ?").run(sent.id!);
-      this.db.sqlite.prepare("INSERT INTO channel_messages (channel, message_id, received_at, state) VALUES (?, ?, ?, 'own')").run(id, messageId, new Date(this.now()).toISOString());
+      this.db.sqlite.prepare("INSERT INTO channel_messages (channel, message_id, received_at, state, connection) VALUES (?, ?, ?, 'own', ?)").run(id, messageId, new Date(this.now()).toISOString(), connection.id);
     });
     return true;
   }
@@ -382,20 +529,19 @@ export class ChannelRuntime {
     return this.db.sqlite.prepare("SELECT state FROM channel_messages WHERE channel = ? AND message_id = ?").get(id, message.id)?.state;
   }
 
-  private lastReplyFailed(id: ChannelId) {
-    const last = this.db.sqlite.prepare("SELECT state FROM channel_messages WHERE channel = ? AND state NOT IN ('own', 'noted') ORDER BY rowid DESC LIMIT 1").get(id);
+  private lastReplyFailed({ id }: Connection) {
+    const last = this.db.sqlite.prepare("SELECT state FROM channel_messages WHERE connection = ? AND state NOT IN ('own', 'noted') ORDER BY rowid DESC LIMIT 1").get(id);
     return !!last && last.state !== "answered";
   }
 
   /** Whether the chat was told not long before that Solum reads only text. */
-  private saidLately(id: ChannelId, arrived: number) {
-    return !!this.db.sqlite.prepare("SELECT 1 FROM channel_messages WHERE channel = ? AND state = 'noted' AND received_at >= ? LIMIT 1").get(id, new Date(arrived - BURST_MS).toISOString());
+  private saidLately({ id }: Connection, arrived: number) {
+    return !!this.db.sqlite.prepare("SELECT 1 FROM channel_messages WHERE connection = ? AND state = 'noted' AND received_at >= ? LIMIT 1").get(id, new Date(arrived - BURST_MS).toISOString());
   }
 
   /** The user can switch the chat off and on, or connect another one, while a model is still answering. */
   private isCurrent(id: ChannelId, { consent }: Connection) {
-    const now = this.connection(id);
-    return now?.consent === consent && now.enabled;
+    return this.connections(id).some((now) => now.consent === consent && now.enabled);
   }
 
   private async requireSamePeople({ chat }: Connection, connector: ChannelConnector, mark: (state: "failed") => unknown, signal: AbortSignal) {
@@ -411,19 +557,19 @@ export class ChannelRuntime {
     const arrived = Math.min(message.sentAt, this.now());
     const mark = (state: "sending" | "answered" | "failed" | "unsure" | "halted" | "noted") =>
       this.db.sqlite.prepare("UPDATE channel_messages SET state = ? WHERE channel = ? AND message_id = ?").run(state, id, message.id);
-    this.db.sqlite.prepare("INSERT OR IGNORE INTO channel_messages (channel, message_id, received_at, state) VALUES (?, ?, ?, 'received')")
-      .run(id, message.id, new Date(arrived).toISOString());
+    this.db.sqlite.prepare("INSERT OR IGNORE INTO channel_messages (channel, message_id, received_at, state, connection) VALUES (?, ?, ?, 'received', ?)")
+      .run(id, message.id, new Date(arrived).toISOString(), connection.id);
     const state = this.state(id, message);
     // Solum stopped while it was sending. The answer may have arrived, so it is not sent again.
     if (state === "sending") mark("unsure");
     if (state !== "received") return;
     // Only something attached, and nothing that has to be answered by a model. `noted` is for the sentence about it and for all that needs none.
-    if (!message.text && this.saidLately(id, arrived)) {
+    if (!message.text && this.saidLately(connection, arrived)) {
       mark("noted");
       return;
     }
-    const { count } = this.db.sqlite.prepare("SELECT count(*) AS count FROM channel_messages WHERE channel = ? AND state NOT IN ('received', 'own', 'noted') AND received_at >= ?")
-      .get(id, new Date(Math.max(connection.since, arrived - ANSWERS_MS)).toISOString()) as { count: number };
+    const { count } = this.db.sqlite.prepare("SELECT count(*) AS count FROM channel_messages WHERE connection = ? AND state NOT IN ('received', 'own', 'noted') AND received_at >= ?")
+      .get(connection.id, new Date(Math.max(connection.since, arrived - ANSWERS_MS)).toISOString()) as { count: number };
     if (count >= MOST_ANSWERS) {
       mark("halted");
       throw tooMany();
@@ -446,7 +592,7 @@ export class ChannelRuntime {
     // The message itself allows nothing. What allows the answer is the user's choice of this one chat.
     assertExecutionAllowed({
       action: "send_message", target: chat.id, actor, summary: "Answer in the connected chat",
-      provenance: "approved_plan", approvalId: connection.consent, approvedAction: "send_message", approvedTarget: this.connection(id)!.chat.id,
+      provenance: "approved_plan", approvalId: connection.consent, approvedAction: "send_message", approvedTarget: this.connections(id).find(({ consent }) => consent === connection.consent)!.chat.id,
     }, (decision) => this.db.recordAudit({ ...decision, actor }));
     mark("sending");
     new PermissionStore(this.db).noteFeature("used", { id: channelPermission(id, connection.id), name: getDefaultChannelAdapters().find((known) => known.id === id)!.name }, "solum");
@@ -467,7 +613,7 @@ export class ChannelRuntime {
           return;
         }
       }
-      const sent = connector.echoes ? this.db.sqlite.prepare("INSERT INTO channel_sent (channel, digest, began_at) VALUES (?, ?, ?)").run(id, digest(connection, part), this.now()).lastInsertRowid : null;
+      const sent = connector.echoes ? this.db.sqlite.prepare("INSERT INTO channel_sent (channel, digest, began_at, connection) VALUES (?, ?, ?, ?)").run(id, digest(connection, part), this.now(), connection.id).lastInsertRowid : null;
       const ended = () => this.db.sqlite.prepare("UPDATE channel_sent SET ended_at = ? WHERE id = ?").run(this.now(), sent);
       try {
         await connector.send(chat.id, part, signal, message.thread);

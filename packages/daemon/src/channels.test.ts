@@ -42,7 +42,9 @@ class FakeBlueBubbles {
         && (!args.service || row.service === args.service) && row.dateCreated >= (body.after ?? 0))
         .sort((a, b) => (a.dateCreated - b.dateCreated) * (body.sort === "DESC" ? -1 : 1));
       // The real one does not send the service of a message along.
-      return reply(200, rows.slice(body.offset ?? 0, (body.offset ?? 0) + body.limit).map(({ service, attachments = [], ...row }) => ({ ...row, attachments: body.with?.includes("attachments") ? attachments : [] })));
+      return reply(200, rows.slice(body.offset ?? 0, (body.offset ?? 0) + body.limit).map(({ service, attachments = [], chat, ...row }) => ({
+        ...row, attachments: body.with?.includes("attachments") ? attachments : [], ...(body.with?.includes("chats") && { chats: [{ guid: chat }] }),
+      })));
     }
     if (url.pathname === "/api/v1/message/text") {
       this.onSend();
@@ -358,7 +360,7 @@ describe("iMessage", () => {
     expect((await channel()).problem).toContain("cannot tell whether its last answer arrived");
     mac.sendStatus = 200;
     // Stopped in the middle of sending.
-    ctx.db.sqlite.prepare("INSERT INTO channel_messages VALUES ('imessage', 'm2', ?, 'sending')").run(new Date().toISOString());
+    ctx.db.sqlite.prepare("INSERT INTO channel_messages (channel, message_id, received_at, state) VALUES ('imessage', 'm2', ?, 'sending')").run(new Date().toISOString());
     mac.write("Hello again");
     await check();
     expect(mac.sent).toEqual([]);
@@ -601,6 +603,62 @@ describe("iMessage", () => {
     await check();
     expect(mac.sent).toHaveLength(3);
     expect((await channel()).problem).toBeUndefined();
+  });
+
+  describe("with a second chat of the same person", () => {
+    const MAIL = "alex@example.com", SECOND = `iMessage;-;${MAIL}`;
+    const fromMail = { chat: SECOND, handle: { address: MAIL, service: "iMessage" } };
+    beforeEach(async () => {
+      mac.chats.push({ guid: SECOND, displayName: "", participants: [{ address: MAIL }] });
+      await connect();
+    });
+    const ids = async () => (await channel()).chats.map(({ id }: { id: string }) => id) as string[];
+    const addSecond = async () => call("POST", "/api/channels/imessage", { like: (await ids())[0], chat: SECOND, people: [MAIL] });
+
+    it("answers a question in each of them there, and none in the other", async () => {
+      const listed = await call("POST", "/api/channels/imessage/chats", { like: (await ids())[0] });
+      expect(listed.data.chats.map(({ id }: { id: string }) => id)).toEqual(["iMessage;+;chat1", SECOND]);
+      expect(await addSecond()).toMatchObject({ status: 200, data: { channel: { enabled: true, chats: [{ name: OWNER }, { name: MAIL, people: [MAIL], enabled: true }] } } });
+      mac.write("Where is the heron?"); mac.write("Nothing here?", fromMail);
+      await check(); await check();
+      expect(mac.sent.map(({ chatGuid }) => chatGuid).sort()).toEqual([CHAT, SECOND].sort());
+      expect(ctx.db.listAudit().filter(({ action }) => action === "send_message").map(({ target }) => target).sort()).toEqual([CHAT, SECOND].sort());
+      // Each has its own switch and end.
+      const [first, second] = await ids();
+      expect((await call("PATCH", `/api/channels/imessage/chats/${first}`, { enabled: false })).data.channel).toMatchObject({ enabled: true, chats: [{ enabled: false }, { enabled: true }] });
+      mac.write("Off"); mac.write("Still on", fromMail);
+      await check();
+      expect(mac.sent.at(-1)!.chatGuid).toBe(SECOND);
+      expect(mac.sent).toHaveLength(3);
+      expect((await call("DELETE", `/api/channels/imessage/chats/${second}`)).status).toBe(200);
+      expect(await ids()).toEqual([first]);
+      expect(await passwords()).toEqual([first]);
+      for (const [method, body] of [["PATCH", { enabled: true }], ["DELETE"]] as const) expect((await call(method, `/api/channels/imessage/chats/${second}`, body)).status).toBe(404);
+      expect((await call("POST", "/api/channels/imessage/chats", { like: second })).status).toBe(404);
+    });
+
+    it("names who else writes, once, without a word of it, and sends nothing there", async () => {
+      mac.write("zanzibar-heron", { ...fromMail, attachments: [{ mimeType: "application/pdf", transferName: "zanzibar.pdf" }] });
+      mac.write("zanzibar", { chat: "SMS;-;+15550100", service: "SMS", handle: { address: "+15550100", service: "SMS" } });
+      mac.write("zanzibar", { chat: "iMessage;+;chat1", isFromMe: true });
+      await check(); await check();
+      expect(mac.sent).toEqual([]);
+      const { others } = await channel();
+      expect(others).toEqual([{ id: expect.any(String), chat: { id: SECOND, name: MAIL, people: [MAIL] } }]);
+      expect(JSON.stringify((await call("GET", "/api/bootstrap")).data)).not.toContain("zanzibar");
+      for (const { name } of ctx.db.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'search_index%'").all()) {
+        expect(JSON.stringify(ctx.db.sqlite.prepare(`SELECT * FROM "${name}"`).all()), String(name)).not.toContain("zanzibar");
+      }
+      // A look of its own, so not with every check.
+      const asked = mac.requests.length;
+      await check();
+      expect(mac.requests.slice(asked)).toEqual(["/api/v1/message/query"]);
+      const no = `/api/channels/imessage/others/${others[0].id}`;
+      expect((await call("DELETE", no)).data.channel.others).toBeUndefined();
+      expect((await call("DELETE", no)).status).toBe(404);
+      // The user can still choose it by themselves.
+      expect((await addSecond()).status).toBe(200);
+    });
   });
 
   it("asks again for a message when Solum stops while a model is answering", async () => {

@@ -396,6 +396,22 @@ export interface ModelProviderInfo {
   takesModel?: boolean;
 }
 
+/** One chat of a messenger that the user connected. */
+export interface ConnectedChat {
+  id: string;
+  name: string;
+  people: string[];
+  /** When there are any, only messages that start with one of them are for Solum. */
+  names: string[];
+  enabled: boolean;
+  /** Why the last check or answer failed. */
+  problem?: string;
+  /** For the app, to show the problem in its language. */
+  problemText?: SolumText;
+  /** When Solum last read the chat without a problem. */
+  checkedAt?: string;
+}
+
 export interface ChannelAdapterInfo {
   id: "telegram" | "slack" | "whatsapp" | "imessage";
   name: string;
@@ -404,9 +420,13 @@ export interface ChannelAdapterInfo {
   available: boolean;
   configured: boolean;
   enabled: boolean;
-  /** The one chat that Solum answers in. */
+  /** Every chat that Solum answers in, the first one first. */
+  chats?: ConnectedChat[];
+  /** The first of them. */
   chat?: { name: string; people: string[]; names: string[] };
-  /** Why the last check or answer failed. */
+  /** Chats where somebody wrote whom Solum does not answer, and about which the user has not decided. Without anything of what was written. */
+  others?: { id: string; chat: { id: string; name: string; people: string[] } }[];
+  /** Why the last check or answer failed, of the first chat where one did. */
   problem?: string;
   /** For the app, to show the problem in its language. */
   problemText?: SolumText;

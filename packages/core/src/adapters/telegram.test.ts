@@ -9,6 +9,9 @@ import { messageParts, Telegram } from "./telegram.js";
 const TOKEN = "4242:made-up_token-for-the-tests";
 const CODE = "solum-0123456789abcdef";
 const OWNER = { id: 7, type: "private", first_name: "Owner", username: "owner" };
+/** A second account of the same person. */
+const SECOND = { id: 9, type: "private", first_name: "Owner\u202e at work", username: "owner2" };
+const fromSecond = { chat: SECOND, from: { id: SECOND.id, is_bot: false } };
 const login = { url: "", password: TOKEN, code: CODE };
 
 /** Answers like api.telegram.org: what lies before an offset is gone, and so is all but the last of it for a negative one. */
@@ -36,7 +39,7 @@ class FakeTelegram {
       else if (offset > 0) this.pending = this.pending.filter(({ update_id }) => update_id >= offset);
       return answer(200, this.pending.slice(0, limit));
     }
-    if (method === "getChat") return answer(200, this.chat);
+    if (method === "getChat") return answer(200, body.chat_id === SECOND.id ? SECOND : this.chat);
     if (method === "sendMessage") {
       if (body.text.length > 4096) return answer(400);
       this.sent.push(body);
@@ -384,6 +387,90 @@ describe("Telegram", () => {
     await check();
     expect(asked).toEqual([]);
     expect(channels.status("telegram").problem).toContain("people in this chat have changed");
+  });
+});
+
+describe("a second account with the same bot", () => {
+  const like = () => ({ url: "", password: "", code: CODE, like: channels.status("telegram").chats![0]!.id });
+  const addSecond = async () => {
+    telegram.write(CODE, fromSecond);
+    await check();
+    // The bot has handed the code over to the check, and forgets it.
+    await check();
+    expect(await channels.chats("telegram", like())).toEqual([{ id: "9", name: "Owner at work @owner2", people: ["9"] }]);
+    await channels.connect("telegram", like(), "9", ["9"]);
+  };
+  const to = () => telegram.sent.map(({ chat_id, text }) => [chat_id, text]);
+
+  it("is found by the code, although Solum is answering, and nobody without it", async () => {
+    await connect();
+    await expect(channels.chats("telegram", { ...like(), code: undefined })).rejects.toThrow("Send the code");
+    telegram.write("Hello", fromSecond);
+    await check();
+    expect(await channels.chats("telegram", like())).toEqual([]);
+    await expect(channels.connect("telegram", like(), "9", ["9"])).rejects.toThrow("have changed");
+    // The card can name who wrote. That alone connects nobody.
+    expect(channels.status("telegram").others).toMatchObject([{ chat: { id: "9", name: "Owner at work @owner2" } }]);
+    await addSecond();
+    expect(channels.status("telegram").others).toBeUndefined();
+    expect([asked, telegram.sent]).toEqual([[], []]);
+    // Another code of the same kind, and one that is old by now.
+    telegram.write("solum-aaaaaaaaaaaaaaaa", { chat: { id: 5, type: "private" }, from: { id: 5, is_bot: false } });
+    await check(); await check();
+    expect(await channels.chats("telegram", like())).toEqual([]);
+    now += 16 * 60_000;
+    expect(await channels.chats("telegram", { ...like(), code: "solum-aaaaaaaaaaaaaaaa" })).toEqual([]);
+  });
+
+  it("gets its answers, and neither account loses a message to the other", async () => {
+    await connect();
+    telegram.write("Waits while the second is connected");
+    await addSecond();
+    telegram.write("From the first"); telegram.write("From the second", fromSecond);
+    await check(); await check();
+    expect(asked).toEqual(["Waits while the second is connected", "From the first", "From the second"]);
+    expect(to()).toEqual([[7, "An answer"], [7, "An answer"], [9, "An answer"]]);
+    // Read once for both.
+    telegram.calls = [];
+    await check();
+    expect(telegram.calls).toEqual(["getUpdates"]);
+    expect(telegram.pending).toEqual([]);
+  });
+
+  it("keeps what one of them waits for, when only the other could be answered", async () => {
+    await connect();
+    await addSecond();
+    telegram.write("First"); telegram.write("Second", fromSecond);
+    // Telegram does not say who is in the first chat.
+    onCall.getChat = () => telegram.bodies.at(-1)!.chat_id === 7 ? new Response("{}", { status: 500 }) : undefined;
+    await check(); await check();
+    expect(asked).toEqual(["Second"]);
+    expect(channels.status("telegram").chats!.map(({ problem }) => problem)).toEqual(["Telegram answered with error 500.", undefined]);
+    expect(telegram.pending.map(({ message }) => message.text)).toEqual(["First", "Second"]);
+    onCall = {};
+    await check(); await check();
+    expect([asked, telegram.pending]).toEqual([["Second", "First"], []]);
+  });
+
+  it("is not held up by a pause of the first, and switching one on takes nothing from the other", async () => {
+    await connect();
+    await addSecond();
+    for (let i = 0; i < 13; i++) telegram.write(String(i));
+    await check();
+    for (let i = 0; i < 3; i++) { for (let j = 0; j < 60; j++) telegram.write("Noise"); telegram.write(`Second ${i}`, fromSecond); await check(); }
+    await check();
+    expect(to().filter(([id]) => id === 9)).toHaveLength(3);
+    const [first] = channels.status("telegram").chats!;
+    await channels.setEnabled("telegram", false, first!.id);
+    now += 2000;
+    telegram.write("While off"); telegram.write("Not lost", fromSecond);
+    now += 2000;
+    await channels.setEnabled("telegram", true, first!.id);
+    now += 2000;
+    telegram.write("While on");
+    await check();
+    expect(asked.slice(-2)).toEqual(["While on", "Not lost"]);
+    expect(asked).not.toContain("While off");
   });
 });
 

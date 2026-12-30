@@ -1,5 +1,5 @@
-import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
-import { fileOf, type ChannelAttachment } from "./channelAttachments.js";
+import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage, type ChannelOther } from "./channels.js";
+import { fileOf, shownName, type ChannelAttachment } from "./channelAttachments.js";
 import { told } from "../texts.js";
 
 const API = "https://api.telegram.org";
@@ -38,6 +38,14 @@ function attachedTo({ photo, video, video_note, voice, audio, animation, documen
   return location || venue ? [{ kind: "location" }] : [];
 }
 
+/** Whoever writes to a bot has chosen the name, so it is shortened and has no hidden signs. The number is the account. */
+function chatOf({ id: number, first_name, last_name, username }: Chat): ChannelChat {
+  const id = String(number), name = shownName([first_name, last_name].filter(Boolean).join(" "));
+  return { id, name: [name, username && `@${username}`].filter(Boolean).join(" ") || id, people: [id] };
+}
+/** What Solum shows to find a chat, see `newCode` in the app. */
+const CODE = /^solum-[0-9a-f]{16}$/;
+
 /** Parts that a messenger takes, cut at the end of a line or a word where there is one. */
 export function messageParts(text: string, max = MAX_TEXT): string[] {
   const parts: string[] = [];
@@ -64,6 +72,8 @@ export class Telegram implements ChannelConnector {
   readonly oneReader = true;
   private readonly token: string;
   private readonly code?: string;
+  /** What was read last, and for which chats. Each of them gets it once, and the next one who asks again gets the next page. */
+  private page?: { updates: Update[]; given: Set<string> };
 
   constructor({ password, code }: { password: string; code?: string }, private readonly request: typeof fetch = fetch, private readonly now: () => number = Date.now) {
     this.token = password.trim();
@@ -132,9 +142,7 @@ export class Telegram implements ChannelConnector {
     const waiting = await this.updates(PAGE);
     for (const { chat, text } of this.messages(waiting)) {
       if (text !== this.code) continue;
-      const id = String(chat.id);
-      const name = [chat.first_name, chat.last_name].filter(Boolean).join(" ");
-      chats.set(chat.id, { id, name: [name, chat.username && `@${chat.username}`].filter(Boolean).join(" ") || id, people: [id] });
+      chats.set(chat.id, chatOf(chat));
     }
     if (!chats.size && waiting.length === PAGE) {
       throw told(ChannelError, "Too many messages wait for this bot, so Solum cannot see whether the code is there. Make a new bot for Solum.", undefined, true);
@@ -147,7 +155,9 @@ export class Telegram implements ChannelConnector {
     return chat.type === "private" && String(chat.id) === chatId ? [chatId] : [];
   }
 
-  async start(): Promise<string> {
+  async start(_chatId?: string, shared = false): Promise<string> {
+    // Telegram would forget the messages of the other chats too. What is behind a full page is left out by its time.
+    if (shared) return this.placeAfter(await this.updates(PAGE));
     return this.placeAfter(await this.updates(1, { offset: -1, allowed_updates: MESSAGES }));
   }
 
@@ -166,12 +176,19 @@ export class Telegram implements ChannelConnector {
     return cursor && Math.abs(this.now() - at!) < KEPT_MS ? id! + 1 : undefined;
   }
 
-  async receive(chatId: string, cursor: string, _since: number, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }> {
-    // One page, because asking for the next one says that this one is handled.
-    const updates = await this.updates(PAGE, { offset: this.offsetOf(cursor), allowed_updates: MESSAGES }, signal);
+  async receive(chatId: string, cursor: string, _since: number, signal?: AbortSignal, along: readonly string[] = []): Promise<{ messages: ChannelMessage[]; cursor: string }> {
+    const from = this.offsetOf(cursor);
+    if (!this.page || this.page.given.has(chatId)) {
+      // One page, because asking for the next one says that this one is handled. So it begins where the chat that is furthest behind goes on.
+      const all = [from, ...along.map((place) => this.offsetOf(place))], known = all.filter((place) => place !== undefined);
+      const offset = known.length === all.length ? Math.min(...known) : undefined;
+      this.page = { updates: await this.updates(PAGE, { offset, allowed_updates: MESSAGES }, signal), given: new Set() };
+    }
+    this.page.given.add(chatId);
+    const updates = this.page.updates.filter(({ update_id }) => from === undefined || update_id >= from);
     const [bot] = this.token.split(":");
     return {
-      cursor: this.placeAfter(updates),
+      cursor: this.placeAfter(this.page.updates),
       messages: this.messages(updates).filter(({ chat }) => String(chat.id) === chatId).map((message) => ({
         // Telegram counts messages in each chat of each bot.
         id: `${bot}:${chatId}:${message.message_id}`, sender: chatId, text: message.text, ...(message.attachments.length && { attachments: message.attachments }),
@@ -179,6 +196,16 @@ export class Telegram implements ChannelConnector {
         sentAt: (message.date + 1) * 1000,
       })),
     };
+  }
+
+  /** From the page that the connected chats were read from, because there is no other look. */
+  async others(_since: number, known: (chatId: string) => boolean): Promise<ChannelOther[]> {
+    const found = new Map<number, ChannelOther>();
+    for (const { chat, text } of this.messages(this.page?.updates ?? [])) {
+      const code = CODE.test(text) ? text : found.get(chat.id)?.code;
+      if (!known(String(chat.id)) || code) found.set(chat.id, { chat: chatOf(chat), ...(code && { code }) });
+    }
+    return [...found.values()];
   }
 
   parts = messageParts;

@@ -18,7 +18,7 @@ Verified in the code and docs at `a265a533`, 2026-12-30.
 
 | Area | State on `main` | Where | Kind |
 | --- | --- | --- | --- |
-| iMessage | Answers in one chat through BlueBubbles Server on a Mac. BlueBubbles private API not needed | `packages/core/src/adapters/blueBubbles.ts`, `docs/channels.md` | Connected (answer-only) |
+| iMessage | Answers in chosen chats through BlueBubbles Server on a Mac. BlueBubbles private API not needed | `packages/core/src/adapters/blueBubbles.ts`, `docs/channels.md` | Connected (answer-only) |
 | Telegram | Answers in one private chat through the user's own bot | `adapters/telegram.ts` | Connected (answer-only) |
 | Slack | Direct messages through the user's own app, Socket Mode. **Not tried with a real Slack workspace yet** | `adapters/slack.ts`, `docs/channels.md` | Partial (made-up Slack only) |
 | WhatsApp | Not there | `docs/channels.md` | Missing |

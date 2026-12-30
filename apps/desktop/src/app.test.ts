@@ -839,15 +839,71 @@ describe('desktop workflow preservation', () => {
     await click('Yes, connect')
     expect(connect).toHaveBeenCalledExactlyOnceWith('imessage', login, chat, ['Solum', '솔룸'])
 
-    const connected = { ...imessage, configured: true, enabled: true, chat: { name: 'Me', people: chat.people, names: ['Solum'] }, problem: 'It cannot be reached.' }
+    const connected = { ...imessage, configured: true, enabled: true, chats: [{ id: 'one', name: 'Me', people: chat.people, names: ['Solum'], enabled: true, problem: 'It cannot be reached.' }], problem: 'It cannot be reached.' }
     const update = vi.spyOn(api, 'switchChannel').mockResolvedValue({ channel: imessage })
     const disconnect = vi.spyOn(api, 'disconnectChannel').mockResolvedValue({ disconnected: 'imessage' })
     rerender(h(ConnectionsView, { data: { ...data, channels: [connected] }, refresh }))
     expect(screen.getByRole('alert').textContent).toBe('It cannot be reached.')
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Answer in iMessage' })) })
-    expect(update).toHaveBeenCalledWith('imessage', false)
+    expect(update).toHaveBeenCalledWith('imessage', false, 'one')
     await click('Disconnect iMessage'); expect(disconnect).not.toHaveBeenCalled(); await click('Disconnect')
-    expect(disconnect).toHaveBeenCalledExactlyOnceWith('imessage')
+    expect(disconnect).toHaveBeenCalledExactlyOnceWith('imessage', 'one')
+  })
+
+  it('answers in another chat of a messenger only after the same question, and takes a no', async () => {
+    const data = fixture(), base = { name: '', protocol: '', available: true, configured: true, enabled: true, docsUrl: '' }
+    const chat = { id: 'one', name: '+15550100', people: ['+15550100'], names: [], enabled: true }, mail = { id: 'any;-;alex', name: 'alex@example.com', people: ['alex@example.com'] }
+    data.channels = [{ ...base, id: 'imessage', name: 'iMessage', chats: [chat], others: [{ id: 'hint', chat: mail }] }]
+    const connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: data.channels[0]! }), chats = vi.spyOn(api, 'channelChats').mockResolvedValue({ chats: [{ id: 'c3', name: 'Family', people: ['a@example.com', 'b@example.com'] }] })
+    const leave = vi.spyOn(api, 'leaveOtherChat').mockResolvedValue({ channel: data.channels[0]! }), update = vi.spyOn(api, 'switchChannel').mockResolvedValue({ channel: data.channels[0]! })
+    const page = render(h(ConnectionsView, { data, refresh })), click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    const hint = screen.getByRole('group', { name: 'Messages from alex@example.com' })
+    within(hint).getByText('There are also messages from alex@example.com. Answer there too?')
+    await click('No, not alex@example.com')
+    expect(leave).toHaveBeenCalledExactlyOnceWith('imessage', 'hint')
+    // A yes to the question is not the yes to who can read the answers.
+    await click('Answer there too…')
+    expect(connect).not.toHaveBeenCalled()
+    expect(screen.queryByLabelText('Password of BlueBubbles Server')).toBeNull()
+    const ask = screen.getByRole('group', { name: 'Connect this chat?' })
+    within(ask).getByText(/^Are all of these addresses yours\?/); within(ask).getByText('alex@example.com')
+    await click('Cancel')
+    screen.getByRole('group', { name: 'Messages from alex@example.com' })
+    await click('Answer there too…'); await click('Yes, connect')
+    expect(connect).toHaveBeenCalledExactlyOnceWith('imessage', { url: '', password: '', like: 'one' }, mail, [])
+    // One that the user looks for.
+    await click('Answer in another chat too…'); await click('Show chats')
+    expect(chats).toHaveBeenCalledExactlyOnceWith('imessage', { url: '', password: '', like: 'one' })
+    fireEvent.click(screen.getByRole('radio', { name: /^Family/ }))
+    within(screen.getByRole('group', { name: 'Connect this chat?' })).getByText('b@example.com')
+
+    // With two, each has its own switch, problem and end.
+    const two = [chat, { id: 'two', name: 'alex@example.com', people: mail.people, names: [], enabled: true, problem: 'It cannot be reached.' }]
+    page.rerender(h(ConnectionsView, { data: { ...data, channels: [{ ...data.channels[0]!, chats: two, others: undefined }] }, refresh }))
+    expect(screen.queryByRole('switch', { name: 'Answer in iMessage' })).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Answer in alex@example.com' })) })
+    expect(update).toHaveBeenCalledExactlyOnceWith('imessage', false, 'two')
+    expect(screen.getAllByRole('alert').map(({ textContent }) => textContent)).toEqual(['It cannot be reached.'])
+    await click('Disconnect +15550100')
+    screen.getByText('Solum forgets this chat. Messages that were sent stay where they are.')
+  })
+
+  it('asks a second Telegram account for the code too, and not for the token again', async () => {
+    const data = fixture(), other = { id: '9', name: 'Owner @owner2', people: ['9'] }
+    data.channels = [{ id: 'telegram', name: 'Telegram', protocol: '', available: true, configured: true, enabled: true, docsUrl: '', chats: [{ id: 'one', name: 'Owner @owner', people: ['7'], names: [], enabled: true }], others: [{ id: 'hint', chat: other }] }]
+    const chats = vi.spyOn(api, 'channelChats').mockResolvedValue({ chats: [other] }), connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: data.channels[0]! })
+    render(h(ConnectionsView, { data, refresh }))
+    const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    // Anybody can choose this name, so the number stands with it.
+    screen.getByText('There are also messages from Owner @owner2 (9). Answer there too?')
+    await click('Answer there too…')
+    expect(screen.queryByLabelText('Token of the bot')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Yes, connect' })).toBeNull()
+    const code = screen.getByText(/^solum-[0-9a-f]{16}$/).textContent, login = { url: '', password: '', like: 'one', code }
+    await click('Find my chat')
+    expect(chats).toHaveBeenCalledExactlyOnceWith('telegram', login)
+    await click('Yes, connect')
+    expect(connect).toHaveBeenCalledExactlyOnceWith('telegram', login, other, [])
   })
 
   it('connects the Telegram chat that sent the code of this screen', async () => {

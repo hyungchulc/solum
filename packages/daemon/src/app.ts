@@ -2060,6 +2060,12 @@ function removePlugin({ ctx, params }: RouteCall) {
 function channelLogin({ ctx, params, body }: RouteCall) {
   const id = params[0]!;
   if (!ctx.channels.isAvailable(id)) throw refuse(404, "Solum cannot use this messenger yet.");
+  // Another chat over the login of one that is connected, so nobody has to enter that again.
+  const like = optString(body, "like");
+  if (like !== undefined) {
+    if (!ctx.channels.isConnected(id, like)) throw new HttpError(404, "Connected chat not found.");
+    return { id, login: { url: "", password: "", code: optString(body, "code"), like } };
+  }
   // Only BlueBubbles has an address of its own.
   const url = id === "imessage" ? reqString(body, "url") : "";
   return { id, login: { url, password: reqString(body, "password"), code: optString(body, "code") } };
@@ -2081,28 +2087,36 @@ async function connectChannel(call: RouteCall) {
   return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
 }
 
+/** All chats of a messenger, or the one that the path names. */
 function connectedChannel({ ctx, params }: RouteCall) {
-  const id = params[0]!;
-  if (!ctx.channels.isAvailable(id) || !ctx.channels.isConnected(id)) throw new HttpError(404, "Connected chat not found.");
-  return id;
+  const id = params[0]!, chat = params[1];
+  if (!ctx.channels.isAvailable(id) || !ctx.channels.isConnected(id, chat)) throw new HttpError(404, "Connected chat not found.");
+  return { id, chat };
 }
 
 async function switchChannel(call: RouteCall) {
   const { ctx, body } = call;
-  const id = connectedChannel(call);
+  const { id, chat } = connectedChannel(call);
   const on = optBoolean(body, "enabled");
   if (on === undefined) throw new InputError("enabled must be true or false.");
   authorizeUserAction(ctx, "settings_change", `switch the chat of ${id} ${on ? "on" : "off"}`);
-  await ctx.channels.setEnabled(id, on);
+  await ctx.channels.setEnabled(id, on, chat);
   return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
 }
 
 function disconnectChannel(call: RouteCall) {
   const { ctx } = call;
-  const id = connectedChannel(call);
+  const { id, chat } = connectedChannel(call);
   authorizeUserAction(ctx, "settings_change", `disconnect the chat of ${id}`);
-  ctx.channels.disconnect(id);
+  ctx.channels.disconnect(id, chat);
   return { disconnected: id };
+}
+
+/** A no to somebody who has written. Nothing goes out, and Solum does not ask about them again. */
+function leaveOtherChat({ ctx, params }: RouteCall) {
+  const [id, other] = params as [string, string];
+  if (!ctx.channels.isAvailable(id) || !ctx.channels.leaveOther(id, other)) throw refuse(404, "This chat is not on the list any more.");
+  return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
 }
 
 async function switchMemory({ ctx, body }: RouteCall) {
@@ -3230,6 +3244,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/channels/:id", connectChannel),
   route("PATCH", "/api/channels/:id", switchChannel),
   route("DELETE", "/api/channels/:id", disconnectChannel),
+  route("PATCH", "/api/channels/:id/chats/:chat", switchChannel),
+  route("DELETE", "/api/channels/:id/chats/:chat", disconnectChannel),
+  route("DELETE", "/api/channels/:id/others/:other", leaveOtherChat),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
   route("GET", "/api/scheduler/:id/runs", async ({ ctx, params, query }) => {
     found(await ctx.scheduler.getJob(params[0]!), "Job");

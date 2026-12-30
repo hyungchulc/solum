@@ -82,6 +82,41 @@ describe("Slack", () => {
     for (const { params } of slack.calls) expect(JSON.stringify(params)).not.toMatch(/xox|xapp/);
   });
 
+  it("answers two people over one connection, each in their own chat, and asks about a third one", async () => {
+    await connect();
+    const other = { channel: "D0OTHER", user: "U0OTHER" }, chat = `${TEAM}/D0OTHER`, like = () => ({ url: "", password: "", code: CODE, like: channels.status("slack").chats![0]!.id });
+    slack.write("Hello", other);
+    await arrived();
+    await check();
+    expect(channels.status("slack").others).toMatchObject([{ chat: { id: chat, name: "U0OTHER", people: ["U0OTHER"] } }]);
+    expect(await channels.chats("slack", like())).toEqual([]);
+    slack.write(CODE, other);
+    expect(await channels.chats("slack", like())).toEqual([{ id: chat, name: "Made up @solum", people: ["U0OTHER"] }]);
+    await channels.connect("slack", like(), chat, ["U0OTHER"]);
+    expect(channels.status("slack").others).toBeUndefined();
+    await check();
+    const { line } = slack, before = line.acks.length;
+    slack.write("One"); slack.write("Two", other); slack.write("Three", { channel: "D0THIRD", user: "U0THIRD" });
+    await vi.waitFor(() => expect(line.acks).toHaveLength(before + 3));
+    slack.calls = [];
+    await check();
+    expect(slack.sent.map(({ channel }) => channel)).toEqual([DM, "D0OTHER"]);
+    expect(asked).toEqual(["One", "Two"]);
+    // From the one connection, without reading a chat.
+    expect([slack.line, slack.times("conversations.history")]).toEqual([line, 0]);
+    expect(channels.status("slack").others).toMatchObject([{ chat: { id: `${TEAM}/D0THIRD` } }]);
+    // Only the other one is off. What was written before that and after is told apart in each chat.
+    await channels.setEnabled("slack", false, channels.status("slack").chats![1]!.id);
+    slack.write("Off", other); slack.write("On");
+    await check(); await check();
+    expect(asked).toEqual(["One", "Two", "On"]);
+    await channels.setEnabled("slack", true, channels.status("slack").chats![1]!.id);
+    slack.write("Back", other);
+    await check();
+    expect(asked).toEqual(["One", "Two", "On", "Back"]);
+    expect(problem()).toBeUndefined();
+  });
+
   it("checks both tokens, and never shows them", async () => {
     for (const [password, text] of [["", "bot token"], [APP_TOKEN, "bot token"], [BOT_TOKEN, "app-level token"], ["xoxp-1234567890123 xapp-1", "bot token"], [`${BOT_TOKEN}\u0000 ${APP_TOKEN}`, "bot token"]] as const) {
       await expect(channels.chats("slack", { ...login, password })).rejects.toThrow(`This is not the ${text}`);
