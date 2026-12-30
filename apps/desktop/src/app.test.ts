@@ -323,9 +323,27 @@ describe('HIG design contracts', () => {
         if (key === 'separator' || key.startsWith('fill-')) continue
         expect(contrast(rgb(value, canvas), canvas), `${theme} high contrast ${key}`).toBeGreaterThanOrEqual(4.5)
       }
+      // Words in the colors of a state, on the page, on a card, and on the tint of their own that .warning and the like put behind them.
+      const over = (color: readonly number[], share: number, base: readonly number[]) => color.map((channel, index) => channel * share + base[index]! * (1 - share))
+      for (const [name, tint] of [['success-text', 'success'], ['warning-text', 'warning'], ['destructive', undefined]] as const) for (const base of [canvas, elevated]) {
+        const text = rgb(tokens[name], base)
+        expect(contrast(text, base), `${theme} ${name}`).toBeGreaterThanOrEqual(4.5)
+        if (tint) expect(contrast(text, over(rgb(tokens[tint], base), 0.11, base)), `${theme} ${name} on its tint`).toBeGreaterThanOrEqual(4.5)
+      }
+      // --accent-hover on --accent-soft: the records in the calendar.
+      for (const accent of accentColors) for (const base of [canvas, elevated]) {
+        const color = rgb(resolveTokens(theme, accent).accent, base), mix = theme === 'dark' ? [255, 255, 255] : [0, 0, 0]
+        expect(contrast(over(mix, 0.12, color), over(color, 0.12, base)), `${theme} ${accent} on its tint`).toBeGreaterThanOrEqual(4.5)
+      }
       expect(contrast(rgb(highContrastTokens[theme]['label-tertiary'], canvas), canvas)).toBeGreaterThan(contrast(rgb(tokens['label-tertiary'], canvas), canvas))
       expect(contrast(rgb(highContrastTokens[theme]['label-secondary'], canvas), canvas)).toBeGreaterThan(contrast(rgb(tokens['label-secondary'], canvas), canvas))
     }
+  })
+
+  it('writes words in the text variant of a state color, and never in the brighter one for dots and bars', () => {
+    expect(css).toContain('--color-success: var(--success-text); --color-warning: var(--warning-text);')
+    expect(css.match(/(?<![-\w])color: ?var\(--(?:status-)?(?:success|warning)\)/g)).toEqual(['color:var(--warning)']) // .recovery-status svg
+    expect(source('./components/OneDbView.tsx')).not.toMatch(/bg-accent-soft[^"]* text-accent"/)
   })
 
   it('clears the settings backdrop blur when transparency is reduced, after the default rule that sets it, with the prefixed declaration first', () => {
