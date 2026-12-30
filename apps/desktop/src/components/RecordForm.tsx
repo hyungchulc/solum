@@ -6,6 +6,7 @@ import { useI18n } from '../i18n'
 import { fields, RecordHistory, useFieldText } from './RecordHistory'
 import { DirectiveWarning } from './DirectiveWarning'
 import { ProjectOverview } from './ProjectOverview'
+import { TaskReceipt } from './TaskReceipt'
 import { RecordLinks } from './RecordLinks'
 import { RecordProperties } from './RecordProperties'
 import { NewTaskTarget, TaskRoutingControl } from './TaskRoutingControl'
@@ -15,7 +16,7 @@ import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/t
 import { NotesEditor } from './NotesEditor'
 import { Markdown } from './Markdown'
 import { setTask } from '../markdown/editing'
-import { dateOf, dayKey, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
+import { dateOf, dayKey, Disclosure, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
 
 export const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
 
@@ -56,6 +57,12 @@ export function RecordForm(props:Props) {
   /** Counts up when the user takes what is stored now in place of the draft. */
   const [start,setStart]=useState({record:props.record,count:0})
   return <Form key={start.count} {...props} record={start.record} restart={record=>setStart(({count})=>({record,count:count+1}))}/>
+}
+
+/** What its workers have done, and the review of an unclear end. Read only when the user opens it. */
+function TaskOfRecord({runId,record}:{runId:string;record:OneDbRecord}) {
+  const {t}=useI18n(),[open,setOpen]=useState(false)
+  return <Disclosure title={t('Workers, results and review')} onOpen={setOpen}>{open&&<TaskReceipt proposal={{runId,recordId:record.id,title:record.title,workers:0,state:'admitted',start:'not_started'}} detailed/>}</Disclosure>
 }
 
 function Form({record,records,flagDirectives,close,open,openHome,refresh,restart}:Props & {restart:(record:OneDbRecord)=>void}) {
@@ -163,6 +170,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
     </div>}
     <form className="space-y-4" hidden={deleting} onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) change()}}>
       <label>{t('Title')}<input autoFocus required pattern=".*\S.*" className="field" name="title" defaultValue={record?.title} placeholder={t('Record title')}/></label>
+      {record?.type==='task'&&typeof record.properties.taskAdmissionId==='string'&&<TaskOfRecord runId={record.properties.taskAdmissionId} record={record}/>}
       {record?.type==='project'&&<ProjectOverview record={record} records={records} open={changed?undefined:open} goOn={openHome&&(()=>{close();openHome()})}/>}
       <div className="grid grid-cols-2 gap-4">
         <label>{t('Type')}<select className="field" name="type" value={type} onChange={e=>setType(e.target.value as RecordType)}>{types.map(item=><option key={item} value={item}>{t(recordTypes[item])}</option>)}</select></label>
