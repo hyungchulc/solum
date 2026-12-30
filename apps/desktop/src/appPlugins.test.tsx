@@ -7,8 +7,8 @@ import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
 const contributes = {commands:[{id:'next',title:'Next entry'}],panels:[{id:'list',title:'Books'}],jobs:[{id:'daily',title:'Morning entry',every:'day' as const,at:'08:00'}]}
-const plugin:AppPluginInfo = {id:'reading-list',name:'Reading list',version:'1.0.0',description:'Keeps a list.',contributes,dir:'/plugins/reading',enabled:true,unread:false,permissions:[{name:'records.search',allowed:true},{name:'records.create',allowed:false}],jobs:[{id:'daily',title:'Morning entry',schedule:'0 8 * * *',on:true}]}
-const preview = {apiVersion:1,id:'reading-list',name:'Reading list',version:'1.0.0',description:'Keeps a list.',entry:'index.mjs',contributes,permissions:['records.search','jobs.run'],dir:'/plugins/reading',digest:'d1',files:[{path:'index.mjs',size:2048}]} as AppPluginPreview
+const plugin:AppPluginInfo = {id:'reading-list',name:'Reading list',version:'1.0.0',description:'Keeps a list.',contributes,dir:'/plugins/reading',enabled:true,unread:false,gaps:['network'],permissions:[{name:'records.search',allowed:true},{name:'records.create',allowed:false}],jobs:[{id:'daily',title:'Morning entry',schedule:'0 8 * * *',on:true}]}
+const preview = {apiVersion:1,id:'reading-list',name:'Reading list',version:'1.0.0',description:'Keeps a list.',entry:'index.mjs',contributes,permissions:['records.search','jobs.run'],dir:'/plugins/reading',digest:'d1',look:'l1',gaps:['network'],files:[{path:'index.mjs',size:2048}]} as AppPluginPreview
 const api = {appPlugins:vi.fn(),previewAppPlugin:vi.fn(),addAppPlugin:vi.fn(),switchAppPlugin:vi.fn(),allowAppPlugin:vi.fn(),removeAppPlugin:vi.fn(),openPluginPanel:vi.fn()}
 const refresh = vi.fn(async()=>{})
 const click = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
@@ -41,6 +41,19 @@ it('says what a plugin is and may do before it is added, and adds exactly that',
   api.addAppPlugin.mockResolvedValueOnce({plugin}); await click('Add and switch on')
   expect(api.addAppPlugin).toHaveBeenLastCalledWith(preview); expect(refresh).toHaveBeenCalledOnce()
   screen.getByRole('article',{name:'Reading list'}); expect(field().value).toBe('')
+})
+
+it('says before the yes, and before it is switched on again, what this Node.js does not keep it from, and only that',async()=>{
+  await show([{...plugin,enabled:false}])
+  const network = /Nothing keeps it from the network/, card = () => within(screen.getByRole('article',{name:'Reading list'}))
+  card().getByText(network)
+  api.switchAppPlugin.mockResolvedValueOnce({plugin}); await flip('Use the plugin Reading list'); expect(card().queryByText(network)).toBeNull()
+  cleanup(); await show([{...plugin,enabled:false,gaps:[]}])
+  expect(screen.queryByText(network)).toBeNull(); card().getByText(/also keeps it from the network/)
+  api.previewAppPlugin.mockResolvedValueOnce({preview:{...preview,name:'Other',gaps:[]}})
+  fireEvent.change(screen.getByLabelText('Plugin folder'),{target:{value:'/plugins/reading'}}); await click('Look at it')
+  const yes = within(screen.getByRole('article',{name:'Add Other?'}))
+  yes.getByText(/also keeps it from the network/); yes.getByText(/That does not hold a program that is made to get out/); expect(yes.queryByText(network)).toBeNull()
 })
 
 it('switches a plugin and its permissions, and removes it after a question',async()=>{

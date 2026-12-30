@@ -1,6 +1,6 @@
 import { useSubscriptionQuotas } from './useSubscriptionQuotas'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
+import { Captions as CaptionsIcon, BarChart3, CalendarClock, ChevronDown, ChevronRight, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
 import { api, apiOf, endpoint, RecoveryNeeded, showWorkspace, WorkspaceGone, type WaitingRecovery, type Bootstrap, type IncognitoEnded, type IncognitoState, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
 import { usesManagedDaemon } from './daemonConnection'
 import { WorkspaceApi } from './workspace'
@@ -30,6 +30,7 @@ import { isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcut
 import type { HelpPlace } from './help'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
 import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, type NativeCaptureStatus } from './nativeQuickCapture'
+import { answerDevice, captionsDevice, useDeviceShortcut } from './captionsOverlay'
 import { publishTrayLabels, trayLabels } from './nativeTray'
 import { Timeline } from './components/Timeline'
 import { nativeTimelineWindow } from './nativeTimelineWindow'
@@ -41,12 +42,13 @@ import { HelpWindow } from './components/HelpWindow'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
 import { PluginWindow } from './components/AppPlugins'
 import { emptyLiveActivity, RunningIndicator } from './components/LiveActivity'
+import { microphone } from './microphone'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
 import { useI18n, type MessageKey } from './i18n'
 import { SidebarPresetsContext, sidebarSections, useSidebarPresets } from './sidebarPresets'
 import { sidebarTarget, type SidebarCommand } from './sidebarItems'
-import type { SidebarTarget } from '../../../packages/core/src/settings/sidebarLayout'
+import { setSidebarSectionCollapsed, type SidebarTarget } from '../../../packages/core/src/settings/sidebarLayout'
 import { defaultModelOf } from "../../../packages/core/src/settings/settings"
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
@@ -166,6 +168,10 @@ export default function App() {
   const [timeline,setTimeline] = useState(false)
   const [captions,setCaptions] = useState(false)
   const [answer,setAnswer] = useState(0)
+  /** Both only while the small window can show what they do. Without it, a key pressed in another app would do something unseen. */
+  const overApps=!!data&&!waiting&&!firstRun&&!data.incognito?.session
+  const nativeCaptions=useDeviceShortcut(captionsDevice,data?.settings.general.captionsShortcut,overApps)
+  const nativeAnswer=useDeviceShortcut(answerDevice,data?.settings.general.answerShortcut,overApps&&nativeCaptions.enabled)
   const [meeting,setMeeting] = useState<string>()
   /** The name of the meeting that was just recorded. It is only offered, because the user may be writing something by now. */
   const [kept,setKept] = useState('')
@@ -311,13 +317,13 @@ export default function App() {
       }
       if (hit('captions')) {
         event.preventDefault()
-        if (!event.repeat) setCaptions(open=>!open)
+        if (!event.repeat && !nativeCaptions.active.current) setCaptions(open=>!open)
         return
       }
       if (hit('answer')) {
         event.preventDefault()
         // It opens the captions first, because there one chooses who hears what.
-        if (!event.repeat) { setCaptions(true);setAnswer(count=>count+1) }
+        if (!event.repeat && !nativeAnswer.active.current) askForAnswer()
         return
       }
       const paletteMode = paletteShortcut(event)
@@ -350,15 +356,20 @@ export default function App() {
     const nativeTimelineToggle=()=>{
       if(!firstRunNow.current&&nativeTimelineActive.current) toggleTimelineFromShortcut()
     }
+    const askForAnswer=()=>{ setCaptions(true);setAnswer(count=>count+1) }
+    const captionsFromAnywhere=()=>{ if(!firstRunNow.current&&nativeCaptions.active.current) setCaptions(open=>!open) }
+    const answerFromAnywhere=()=>{ if(!firstRunNow.current&&nativeAnswer.active.current) askForAnswer() }
     const nativeFallback=()=>{if(!firstRunNow.current)setCapture(++captureNow.current)}
     window.addEventListener('keydown',onKey)
     window.addEventListener('solum:quick-capture-fallback',nativeFallback)
     window.addEventListener('solum:native-timeline-toggle',nativeTimelineToggle)
+    window.addEventListener('solum:native-captions',captionsFromAnywhere)
+    window.addEventListener('solum:native-answer',answerFromAnywhere)
     const trayTimeline=()=>{if(!firstRunNow.current)showTimeline(true)}
     const trayRefresh=()=>{ void refresh() }
     window.addEventListener('solum:tray-open-timeline',trayTimeline)
     window.addEventListener('solum:tray-refresh',trayRefresh)
-    return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
+    return ()=>{window.removeEventListener('solum:native-captions',captionsFromAnywhere);window.removeEventListener('solum:native-answer',answerFromAnywhere);window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
   },[])
 
   const shownKey=data?.workspaceKey
@@ -366,7 +377,8 @@ export default function App() {
     if(shownKey===undefined) return
     // Another window can go incognito or leave it, and nobody may have to press anything here to see that.
     const timer=setInterval(()=>{
-      if(document.visibilityState==='hidden') return
+      // A window that listens has to know it also while nobody looks at it.
+      if(document.visibilityState==='hidden'&&!microphone.used()) return
       const asked=latest.current
       apiOf(shownKey).incognito().then(({incognito})=>{ if(asked===latest.current) showIncognito(incognito) },()=>{})
     },INCOGNITO_MS)
@@ -374,8 +386,9 @@ export default function App() {
   },[shownKey])
   const incognitoSince=data?.incognito?.session?.id
   useEffect(()=>{
-    // solumd has ended it already. The microphone closes here at once, and not with the next piece that is refused.
-    if(incognitoSince!==undefined&&['starting','recording','paused'].includes(recorder.get().step)) recorder.stop()
+    // Going in and coming out. solumd has ended a recording already, and the microphone closes here at once, not with the next piece that
+    // is refused. The captions end too: who listens on, or again, is for the user to say, and what was said in there goes no further.
+    microphone.end('incognito')
     if(incognitoSince===undefined) setLeaving(false)
   },[incognitoSince])
   useEffect(()=>{
@@ -460,11 +473,12 @@ export default function App() {
   }
   /** After choosing another view, focus its heading unless something else was given focus in the same turn. */
   const focusHeading = () => {
-    const from = document.activeElement
+    // A palette that closes gives the focus back to where it was opened from.
+    const from = [document.activeElement,paletteReturn.current]
     requestAnimationFrame(()=>{
       const active = document.activeElement
       // A control that was focused on purpose after the choice (another toolbar button, a field) keeps that focus.
-      const untouched = active === from || !active || active === document.body || active === document.documentElement
+      const untouched = from.includes(active) || !active || active === document.body || active === document.documentElement
       if (untouched && heading.current?.isConnected) heading.current.focus()
     })
   }
@@ -542,7 +556,7 @@ export default function App() {
     return()=>{live=false;stops.forEach(stop=>stop())}
   },[data?.workspaceKey])
   if(waiting)return <RecoveryScreen waiting={waiting} refresh={refresh} refreshing={refreshing} problem={error}/>
-  if (!data) return <main className="loading-screen">
+  if (!data) return <main className="loading-screen" data-tauri-drag-region>
     <Mark width={40}/>
     {error ? <>
       <h1>{t('Couldn’t load your workspace')}</h1>
@@ -634,8 +648,18 @@ export default function App() {
     stale: refresh,
     failed: setCommandError,
   }
-  /** The saved view on the screen, when the sidebar has an item of its own for it. */
-  const viewHere = page==='One DB'&&sidebarPresets.layout.sections.some(({items})=>items.some(({target,hidden})=>!hidden&&target.kind==='view'&&target.viewId===oneDb.view)) ? oneDb.view : undefined
+  const sections = sidebarSections(sidebarPresets.layout)
+  /** The saved view on the screen, when the sidebar shows an item of its own for it. */
+  const viewHere = page==='One DB'&&sections.some(({items})=>items.some(({target})=>target.kind==='view'&&target.viewId===oneDb.view)) ? oneDb.view : undefined
+  async function foldSection(id:string,folded:boolean) {
+    const {workspaceKey}=data!
+    const {status,layout,save,reload}=sidebarPresets
+    if(status==='loading'||status==='saving') return
+    if(status==='ready'&&await save(setSidebarSectionCollapsed(layout,id,folded))) return
+    if(workspace.current!==workspaceKey) return
+    setCommandError(t('The sidebar could not be saved. Try it again.'))
+    void reload()
+  }
   function openSidebarItem(target:SidebarTarget) {
     const commands:Record<SidebarCommand,()=>void> = {'action:new-record':paletteActions.newRecord,'action:quick-capture':paletteActions.quickCapture,'action:timeline':paletteActions.timeline,'action:captions':paletteActions.captions}
     setCommandError('')
@@ -657,8 +681,10 @@ export default function App() {
     <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
       <div className="brand" data-tauri-drag-region="deep"><Mark width={25}/><span>Solum</span></div>
       <nav aria-label={t('Workspace navigation')}>
-        {sidebarSections(sidebarPresets.layout).map(group=><div className="nav-group" key={group.id}>
-          <h2>{group.name??(group.id==='workspace'?t('Workspace'):group.id==='automation'?t('Automation'):t('Sidebar'))}</h2>
+        {sections.map(group=><div className="nav-group" key={group.id}>
+          <h2><button type="button" className="group flex w-full items-center gap-1 uppercase text-start" aria-expanded={!group.collapsed} onClick={()=>void foldSection(group.id,!group.collapsed)}>
+            <span className="truncate" dir="auto">{group.name??(group.id==='workspace'?t('Workspace'):group.id==='automation'?t('Automation'):t('Sidebar'))}</span>
+            {group.collapsed?<ChevronRight aria-hidden="true" className="size-[11px]"/>:<ChevronDown aria-hidden="true" className="size-[11px] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"/>}</button></h2>
           {group.items.map(item=>{
             const pageId=item.target.kind==='page'?item.target.page:undefined
             const nav=navigation.find(candidate=>(candidate.label==='One DB'?'onedb':candidate.label.toLowerCase())===pageId)
@@ -696,6 +722,7 @@ export default function App() {
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
           <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId)=>{
+            if(next==='Models'){setSettingsTab('models');return}
             if(next==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
             if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}/>
           <button className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
@@ -750,7 +777,7 @@ export default function App() {
       </div>
     </div>
 
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
 
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp}/>}
@@ -760,7 +787,7 @@ export default function App() {
         if ((problem as {status?:number}).status===409) void refresh()
         if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)}))
       }}/>}
-    {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} save={saveAppearance}
+    {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} overApps={nativeCaptions.enabled} save={saveAppearance}
       savePause={ms=>void here.updateSettings({general:{answerPauseMs:ms}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))} close={()=>setCaptions(false)}
       openRecord={id=>{ setCommandError(''); void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure))) }}/>}
     {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} openRecord={id=>{

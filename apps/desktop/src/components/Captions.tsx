@@ -2,10 +2,12 @@ import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore,
 import { CircleStop, GripVertical, Languages, LoaderCircle, Mic, SlidersHorizontal, X } from 'lucide-react'
 import { CAPTION_LANGUAGES, SPOKEN } from '../../../../packages/core/src/captions/captions'
 import type { Bootstrap, SolumSettings } from '../api'
+import { listened, useCaptionsOverlay } from '../captionsOverlay'
 import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
-import { MODE_NAMES } from '../modelChoice'
+import { microphone } from '../microphone'
+import { everyModel, MODE_NAMES } from '../modelChoice'
 import { pressed } from '../shortcuts'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
@@ -24,10 +26,12 @@ const clamp = (value: number) => Math.round(Math.max(0, Math.min(100, value)))
  * What is said, over the page. It listens and translates only after a press here, and only for as long as it is open: neither is
  * saved, so opening it again starts nothing. Only how it looks and the languages are settings.
  */
-export function Captions({ data, defaultModel, asked, save, savePause, close, openRecord }: {
+export function Captions({ data, defaultModel, asked, overApps = false, save, savePause, close, openRecord }: {
   data: Bootstrap; defaultModel: string
   /** Goes up when the user asks for an answer with the shortcut. */
   asked: number
+  /** The user wants them above other apps too, while Solum is not in front. */
+  overApps?: boolean
   openRecord: (id: string) => void
   save: (patch: Partial<Look>) => Promise<void>; savePause: (ms: number) => void; close: () => void
 }) {
@@ -35,6 +39,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
   const api = useApi()
   const learn = useLearnChoice(data)
   const heard = useSyncExternalStore(speech.watch, speech.get), playing = useSyncExternalStore(nowPlaying.watch, nowPlaying.get)
+  const beside = useSyncExternalStore(microphone.watch, speech.beside)
   const [look, setLook] = useState(data.settings.appearance), saving = useRef(0)
   const [options, setOptions] = useState(true)
   const [able, setAble] = useState<{ language: string; local: boolean }>(), [elsewhere, setElsewhere] = useState(false)
@@ -47,7 +52,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
 
   useEffect(() => () => speech.clear(), [])
   const modelId = picked || (defaultModel === 'solum-local' ? 'auto' : defaultModel)
-  const model = data.models.find(({ id }) => id === modelId), stays = onDevice || model?.kind === 'local'
+  const model = everyModel(data).find(({ id }) => id === modelId), stays = onDevice || model?.kind === 'local'
   /** What the page says about a translation. When any of it changes, also from another window, it is not what the user allowed. */
   const terms = JSON.stringify([to, modelId, stays])
   const text = useMemo(() => JSON.stringify(playing?.lines), [playing?.lines])
@@ -90,6 +95,27 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
   useEffect(() => { if (answered.current !== asked) { answered.current = asked; help.ask() } })
   const translate = () => setSession({ source, terms, translator: createTranslator((ask, signal) => api.translateCaptions({ ...ask, to, modelId, onDevice: stays }, signal), redraw) })
   const problem = translator?.problem()
+
+  useEffect(() => { if (heard.step === 'listening') listened.before = true }, [heard.step])
+  const { given: [newest] } = help
+  // Not while Solum is incognito, because the other window stands above everything.
+  useCaptionsOverlay(overApps && !data.incognito?.session, {
+    language: data.settings.general.language, appearance: look, step: heard.step, playing: playing?.title, translatedTo: translator && names(to), translating: !!translator?.busy(),
+    lines: lines.map(line => ({ ...line, other: translator?.of(line) })), interim, problem: heard.problem, translationProblem: problem === undefined ? undefined : errorMessage(problem),
+    unseen: document.visibilityState === 'hidden',
+    listen: listening || playing ? undefined : !speech.supported() ? 'never' : local === undefined ? 'wait' : !listened.before ? 'first' : local ? 'here' : 'away',
+    ready: help.ready, asking: help.asking, deciding: !!help.deciding, answerProblem: help.problem === undefined ? undefined : errorMessage(help.problem),
+    answer: newest && { id: newest.id, about: newest.about.slice(0, 80) + (newest.about.length > 80 ? '…' : ''), text: newest.answer, model: data.models.find(({ id }) => id === newest.modelUsed)?.name ?? newest.modelUsed, withheld: newest.withheld, leftOut: newest.leftOut },
+  }, action => {
+    // The same questions as for the buttons here, looked at again with what is known now.
+    if (action.kind === 'listen') { if (!listening && !playing && listened.before && local !== undefined && (local || action.away)) speech.start(data.workspaceKey, spoken, local) }
+    else if (action.kind === 'stop') speech.stop()
+    else if (action.kind === 'stopTranslating') stopTranslating()
+    else if (action.kind === 'answer') help.ask()
+    else if (action.kind === 'stopAnswer') help.stop()
+    else if (action.kind === 'open') setOptions(true)
+    else if (action.kind === 'close') close()
+  })
 
   /** The box is always inside of the window, because its place is a part of the room that is left around it. */
   const move = (event: PointerEvent) => {
@@ -138,10 +164,11 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
           {local ? <p className="muted">{t('The speech is recognized on this computer.')}</p>
             : local === false && <label className="flex items-start gap-2"><input type="checkbox" checked={elsewhere} onChange={event => setElsewhere(event.target.checked)}/>
               {t('Send the sound away for this. The speech recognition of this app may send it to its maker, such as Apple or Google.')}</label>}
+          {beside && <p className="muted">{t('A meeting is being recorded. The speech recognition of this computer opens the microphone once more beside that. When the recording then says that it hears nothing, stop listening.')}</p>}
           <button className="btn primary" disabled={local === undefined || !local && !elsewhere} onClick={() => { setElsewhere(false); speech.start(data.workspaceKey, spoken, local === true) }}><Mic/>{t('Listen')}</button>
         </fieldset> : <p className="muted">{t('This app cannot recognize speech here.')} {t('Captions also follow the recording of a meeting that has a transcript.')}</p>)}
       <fieldset><legend>{t('Model')}</legend>
-        <ModelPicker models={data.models} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked} learn={learn}/>
+        <ModelPicker models={data.models} every={everyModel(data)} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked} learn={learn}/>
         <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
         <p className="muted">{stays ? t('Only a model on this computer gets what is said.')
           : isChoosing(modelId) ? t('{mode} gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.', { mode: t(MODE_NAMES[modelId]) })

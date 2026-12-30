@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { MemoryAdapter, MemoryLayer, MemorySystemKind } from "../types.js";
-import { AgentForestAdapter, isAgentForest, superseded, type AgentForestOptions } from "./agentForest.js";
-import { folders, MemoryForestAdapter, type MemoryAudit } from "./memoryForest.js";
+import type { MemoryAbout, MemoryAdapter, MemoryCopyPreview, MemoryLayer, MemorySystemKind } from "../types.js";
+import { AGENT_FOREST, AgentForestAdapter, isAgentForest, superseded, type AgentForestOptions } from "./agentForest.js";
+import { folders, MARKDOWN, MemoryForestAdapter, meta, type MemoryAudit } from "./memoryForest.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
 import type { RetrievalOptions } from "./retrieval.js";
-import { openStore, PluginAdapter, readManifest, type MemoryStore } from "./plugin.js";
+import { openStore, PluginAdapter, readManifest, type MemoryStore, type PluginClaims } from "./plugin.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { IncognitoError } from "../incognito/session.js";
 import { told } from "../texts.js";
@@ -29,7 +29,7 @@ const unreachable = (dir: string) =>
 function whileAway(adapter: MemoryAdapter, dir: string): MemoryAdapter {
   const refuse = async (): Promise<never> => { throw unreachable(dir); };
   const changed: Partial<MemoryAdapter> = {
-    proposeWrite: refuse, proposeAll: refuse, commitWrite: refuse, rejectWrite: refuse, rollback: refuse, exportEntries: refuse, importEntries: refuse,
+    proposeWrite: refuse, proposeAll: refuse, commitWrite: refuse, rejectWrite: refuse, rollback: refuse, exportEntries: refuse, importEntries: refuse, previewImport: refuse,
     upsertImportedCapture: refuse,
     status: async () => ({ ...(await adapter.status()), unavailableDir: dir }),
   };
@@ -40,6 +40,47 @@ function whileAway(adapter: MemoryAdapter, dir: string): MemoryAdapter {
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
+}
+
+const OWN: Record<"llm-wiki" | "memory-forest", string[]> = { "llm-wiki": ["index.md", "entities", "topics"], "memory-forest": Object.values(folders) };
+
+export interface MemoryFolderLook {
+  is: "agent-forest" | "memory-forest" | "llm-wiki" | "empty" | "other";
+  /** As which memory it can be connected. Missing for a folder with other things in it. */
+  kind?: "memory-forest" | "llm-wiki";
+  /** Markdown files in it, as far as the look went. */
+  pages: number;
+  more: boolean;
+  /** What connecting it would add to the folder. */
+  adds: string[];
+  about?: MemoryAbout;
+}
+
+async function kindOfFolder(rootDir: string): Promise<{ is: MemoryFolderLook["is"]; names: string[] }> {
+  const names = await readdir(rootDir);
+  if (await isAgentForest(rootDir)) return { is: "agent-forest", names };
+  if (!names.some((name) => name !== ".DS_Store")) return { is: "empty", names };
+  return { is: (["memory-forest", "llm-wiki"] as const).find((kind) => names.some((name) => OWN[kind].includes(name))) ?? "other", names };
+}
+
+const MOST_PAGES = 5_000;
+
+/** What a folder is before it is connected. Reads names only, follows no link, and changes nothing. */
+export async function lookAtMemoryFolder(rootDir: string): Promise<MemoryFolderLook> {
+  const { is, names } = await kindOfFolder(rootDir), waiting = [rootDir];
+  let pages = 0;
+  while (waiting.length && pages < MOST_PAGES) {
+    const folder = waiting.pop()!;
+    // One that cannot be opened is no reason to say nothing of the others.
+    for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+      if (entry.name.startsWith(".")) continue;
+      if (entry.isDirectory()) waiting.push(join(folder, entry.name));
+      else if (entry.isFile() && entry.name.endsWith(".md")) pages++;
+    }
+  }
+  const kind = is === "other" ? undefined : is === "llm-wiki" ? is : "memory-forest";
+  const own = is === "agent-forest" || !kind ? [] : [...(kind === "llm-wiki" ? [...OWN[kind], "log.md"] : OWN[kind]), meta].filter((name) => !names.includes(name));
+  return { is, ...(kind && { kind }), pages, more: waiting.length > 0, adds: own, ...(is === "agent-forest" ? { about: AGENT_FOREST } : kind && { about: MARKDOWN }) };
 }
 
 export const isPluginKind = (kind: MemorySystemKind) => kind.startsWith("custom:");
@@ -168,8 +209,8 @@ export class MemoryHub {
     this.away.set(kind, dirPath);
   }
 
-  private pluginAdapter(kind: MemorySystemKind, name: string, store: MemoryStore) {
-    return new PluginAdapter(kind, name, this.pluginState(kind), store, this.onAudit, this.workspaceDir);
+  private pluginAdapter(kind: MemorySystemKind, name: string, store: MemoryStore, claims?: PluginClaims) {
+    return new PluginAdapter(kind, name, this.pluginState(kind), store, this.onAudit, this.workspaceDir, claims);
   }
 
   private pluginState(kind: MemorySystemKind) { return join(this.workspaceDir, "memory-plugins", pluginId(kind)); }
@@ -184,7 +225,7 @@ export class MemoryHub {
   async usePlugin(pluginDir: string): Promise<MemorySystemKind> {
     // Safe mode: no plugin's code runs. Its pages and settings stay as they are; leaving safe mode loads it again.
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
-    const { id, name, mainPath } = await readManifest(pluginDir);
+    const { id, name, mainPath, keeps, outside } = await readManifest(pluginDir);
     // Checked again after the awaited read: safe mode can be turned on while the manifest is being read.
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
     const kind = `custom:${id}` as const;
@@ -196,7 +237,7 @@ export class MemoryHub {
     this.loaded.add(kind);
     const store = await openStore(mainPath, dataDir);
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
-    const adapter = this.pluginAdapter(kind, name, store);
+    const adapter = this.pluginAdapter(kind, name, store, { keeps, outside });
     await adapter.init();
     this.plugins.set(kind, pluginDir);
     this.registerAdapter(adapter);
@@ -240,23 +281,32 @@ export class MemoryHub {
   }
 
   private async openExisting(kind: MemorySystemKind, rootDir: string, options: AgentForestOptions) {
-    const names = await readdir(rootDir);
-    if (await isAgentForest(rootDir)) {
+    const { is, names } = await kindOfFolder(rootDir);
+    if (is === "agent-forest") {
       if (kind !== "memory-forest") throw told(Error, "This folder is an Agent Memory Forest. Connect it as Memory Forest.");
       return new AgentForestAdapter(rootDir, options);
     }
-    const expected: string[] = kind === "llm-wiki" ? ["index.md", "entities", "topics"] : Object.values(folders);
     // Initializing adds folders and pages, which must not happen in an unrelated folder.
-    if (names.some((name) => name !== ".DS_Store") && !names.some((name) => expected.includes(name))) {
+    if (is !== "empty" && !names.some((name) => OWN[kind as keyof typeof OWN]?.includes(name))) {
       throw told(Error, "This folder holds other files and no {kind} pages: {folder}", { kind, folder: rootDir });
     }
     return builtIn(kind, rootDir, this.onAudit, this.workspaceDir);
   }
 
-  async migrate(fromKind: MemorySystemKind, toKind: MemorySystemKind, actor: string) {
+  /** What `migrate` would do now. Writes nothing. */
+  async previewMigration(fromKind: MemorySystemKind, toKind: MemorySystemKind): Promise<MemoryCopyPreview> {
+    if (fromKind === toKind) throw told(Error, "Choose a different destination memory system");
+    const destination = this.getAdapter(toKind), entries = await this.getAdapter(fromKind).exportEntries();
+    if (!destination.previewImport || (await destination.status()).readOnly) throw told(Error, "This memory is read-only in Solum.");
+    return { pages: entries.length, ...(await destination.previewImport(entries)) };
+  }
+
+  /** With the `digest` of a preview, it copies what that has shown, or nothing. */
+  async migrate(fromKind: MemorySystemKind, toKind: MemorySystemKind, actor: string, digest?: string) {
     if (fromKind === toKind) throw told(Error, "Choose a different destination memory system");
     const source = this.getAdapter(fromKind);
     const destination = this.getAdapter(toKind);
+    if (digest !== undefined && (await this.previewMigration(fromKind, toKind)).digest !== digest) throw told(Error, "Stale preview: pages in one of the two memories have changed since. Nothing was copied. Look at it again.");
     const { imported } = await destination.importEntries(await source.exportEntries(), actor);
     return { migrated: imported, from: fromKind, to: toKind };
   }

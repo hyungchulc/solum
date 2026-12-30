@@ -49,7 +49,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes",
   // What was done here.
   "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "chat_queue", "recordings", "notices_seen", "deleted_files", "picture_compaction", "picture_compaction_pending",
-  "scheduler_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory",
+  "scheduler_jobs", "scheduler_own_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory",
   "model_usage", "model_limits", "sent_requests", "security_audit",
   // Routing decisions of One DB tasks are kept on the device where they were made (#517).
   "task_routing_audit",
@@ -78,6 +78,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "devices",
   // Calendars read from their servers on this computer, with the sign-in of this device and the marks of what was read.
   "calendar_accounts", "calendars", "calendar_events", "calendar_files",
+  // The same for lists of tasks. That Solum may write to one, or to a calendar, is a yes for this device.
+  "calendar_task_lists", "calendar_tasks", "calendar_writes", "calendar_event_writes",
   // Of a workspace that a company shares: who is in it, who may read what, and the log. These belong to the one database of the team, not to the devices of one person.
   "team_people", "team_identities", "team_groups", "team_members", "team_sources", "team_entries", "team_made_from", "team_access", "team_log", "team_log_given", "team_checks",
   // The role and group keys of a person and the company retrieval policy: gates of a question on the one server of the team (#159).
@@ -314,7 +316,7 @@ const namesOf = (files: string) => JSON.stringify((JSON.parse(files) as (string 
 
 /**
  * The tool steps of a turn as they go to another device. A saved note, a change of a record and a Task plan carry receipts of this computer — the record id,
- * the receipt id, the run id — that mean nothing anywhere else, and that no other device may act on. They stay here. What comes in
+ * the receipt id, the run id — that mean nothing anywhere else, and that no other device may act on. A proposed job waits for a yes on this computer. They stay here. What comes in
  * goes through this as well, so a file from another device cannot put a receipt here either.
  */
 function sharedTools(tools: SQLInputValue | undefined): string | null {
@@ -323,7 +325,7 @@ function sharedTools(tools: SQLInputValue | undefined): string | null {
   if (!Array.isArray(steps)) return null;
   return JSON.stringify(steps.map((step) => {
     if (!step || typeof step !== "object") return step;
-    const { savedNote: _savedNote, change: _change, taskProposal: _taskProposal, ...rest } = step as Record<string, unknown>;
+    const { savedNote: _savedNote, change: _change, taskProposal: _taskProposal, jobProposal: _jobProposal, ...rest } = step as Record<string, unknown>;
     return rest;
   }));
 }

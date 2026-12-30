@@ -105,6 +105,8 @@ export const EXPORTED: Record<string, Kept> = {
   project_profile_folders: { file: "project-profile-folders", plain: "folder profile_id created_at" },
   scheduler_jobs: { file: "jobs", plain: "id name type schedule time_zone owner description last_run_at last_status", flags: "enabled", scrubbed: "last_summary" },
   scheduler_runs: { file: "job-runs", plain: "id job_id job_name job_type owner started_at finished_at status", json: "metrics", scrubbed: "summary" },
+  // The jobs that the user made: what they ask, of whom, what they read and where the answer goes. Which proposal of a chat one came from means nothing elsewhere.
+  scheduler_own_jobs: { file: "own-jobs", plain: "job_id version prompt model_id", flags: "on_device reads_records reads_memory to_note to_notice", not: "proposal_id" },
   // The steps that the user put in order for a job, with a prompt of their own when they added one.
   scheduler_pipelines: { file: "job-steps", plain: "job_id version", json: "steps" },
   scheduler_run_steps: {
@@ -135,6 +137,11 @@ export const EXPORTED: Record<string, Kept> = {
   calendars: { file: "calendars", plain: "id account_id name synced_at", flags: "chosen", not: "href token" },
   // Which event became which record.
   calendar_events: { file: "calendar-events", plain: "calendar_id uid day record_id", flags: "gone", not: "href starts seen" },
+  // What the user has let Solum write there.
+  calendar_writes: { file: "calendar-writing", plain: "calendar_id new_since", flags: "writes readonly", not: "missing missing_go" },
+  // The lists of tasks, what the user has allowed for each, and which task became which record.
+  calendar_task_lists: { file: "calendar-task-lists", plain: "id account_id name new_since synced_at", flags: "chosen writes readonly", not: "href mark unread withheld missing missing_go" },
+  calendar_tasks: { file: "calendar-tasks", plain: "list_id uid record_id", flags: "gone", not: "href etag seen record_at sent held wish" },
   // A rating of an answer in a chat, and the fixed reason for a down vote. The hash that matches it to the answer stays.
   answer_feedback: { file: "answer-feedback", plain: "id conversation_id turn_id rating reason model task created_at updated_at", json: "rules", not: "answer_revision" },
   // The questions that the user saved from rated answers, what a right answer must do, and how each went. The edit revision is this computer's.
@@ -148,7 +155,7 @@ export const EXPORTED: Record<string, Kept> = {
     as: { content: ["contentBase64", (value) => Buffer.from(value as Uint8Array).toString("base64")] },
   },
   // App plugins, and what each has kept for itself. The yes to its files and to what it may do counts only here.
-  app_plugins: { file: "app-plugins", plain: "id dir", json: "manifest", flags: "enabled", not: "digest granted note" },
+  app_plugins: { file: "app-plugins", plain: "id dir", json: "manifest", flags: "enabled", not: "digest granted note terms" },
   app_plugin_storage: { file: "app-plugin-storage", plain: "plugin_id key", as: { value: ["value", (value) => parsed(scrubSecrets(String(value)))] } },
   // The inbox for agents in the cloud: the agents (never the hash of a token), the tasks the user left and what came back.
   inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route last_claim_at last_done_at hello hello_at note", not: "token_hash" },
@@ -189,6 +196,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "appleNotes.choice",
   // That Solum may look people up in Apple Contacts on this Mac: the same.
   "appleContacts.connection",
+  // Which mailboxes of Apple Mail Solum may look in on this Mac: the same.
+  "appleMail.connection",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.
   MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.
@@ -218,6 +227,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "extension_places",
   // What was last read of each file of a calendar: marks of its server, without a word of an event.
   "calendar_files",
+  // What is still to go to a calendar, and answers about deleted events: about this computer and its server.
+  "calendar_event_writes",
   // What each program last reported about its limits; it comes again with the next answer.
   "model_limits",
   // Derived LLM context caches are reconstructed from canonical turns, not exported.
