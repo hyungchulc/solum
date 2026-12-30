@@ -11,6 +11,7 @@ import { useClock } from '../dueRuns'
 import { EvalHistory } from './EvalHistory'
 import { BenchmarkHistory } from './BenchmarkHistory'
 import { PipelineEditor, RunView } from './PipelineEditor'
+import { OwnJobs } from './OwnJobs'
 import { ScheduleForm } from './ScheduleForm'
 import { Disclosure, EmptyState, MetricWidget, StatusDot, StatusPill, stamp, Toggle, useAction, type ViewProps } from './ui'
 
@@ -39,6 +40,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
   const {busy,error,run,clear} = useAction(refresh)
   const [editing,setEditing] = useState<SchedulerJob>()
   const [shownRun,setShownRun] = useState<SchedulerRunRecord>()
+  const own = jobs.filter(job=>job.type==='own'), builtIn = jobs.filter(job=>job.type!=='own')
   const paused = !data.settings.scheduler.enabled
   const now = useClock(nextRuns,jobs,runs,refresh)
   const switchAll = (enabled:boolean) => run('scheduler',()=>api.updateSettings({scheduler:{enabled}}))
@@ -65,6 +67,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
         <MetricWidget label={t('Last eval score')} value={metric(latestEval,evalKey)} hint={latestEval ? runName(latestEval) : t('No evaluations yet')}/>
         <MetricWidget label={t('Recent runs')} value={runs.length} hint={t('The latest runs, up to 50')}/>
       </div>
+      <OwnJobs jobs={own} models={data.models} timeZone={data.schedulerTimeZone} nextRuns={nextRuns} defaultModel={data.settings.models.defaultProvider} refresh={refresh}/>
       {jobs.filter(job=>job.type==='nightly_maintenance').map(job=><PipelineEditor key={job.id} job={job} jobs={jobs} models={data.models} latest={runs.find(item=>item.jobId===job.id)?.id} starting={busy==='run/'+job.id} actions={runButton(job)}/>)}
       <EvalHistory jobs={jobs} models={data.models} latest={latestEval?.id}/>
       <BenchmarkHistory runs={runs}/>
@@ -96,14 +99,14 @@ export function SchedulerView({data,refresh}:ViewProps) {
       </div>
       </Disclosure>
       <section className="space-y-3">
-        <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('All jobs')} <span className="chip">{jobs.length}</span></h2>
+        <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('All jobs')} <span className="chip">{builtIn.length}</span></h2>
           {!paused && !!jobs.length && <button className="btn" disabled={!!busy} onClick={()=>void switchAll(false)}><Pause/>{t('Pause the schedule')}</button>}</div>
         {overlaps.map(o=><p key={o.schedule} className="warning flex gap-2 items-center rounded-lg p-3">
           <TriangleAlert/>{t('Schedule overlap: {when}',{when:describeSchedule(o.schedule,locale,t)})} · {o.jobIds.map(id=>{const job=jobs.find(j=>j.id===id);return job?nameOf(job):id}).join(', ')}
         </p>)}
         <div className="table-wrap scheduler-jobs-table" role="region" aria-label={t('All jobs')} tabIndex={0}><table>
           <thead><tr><th>{t('Job')}</th><th>{t('Single owner')}</th><th>{t('Schedule')}</th><th>{t('Next run')}</th><th>{t('Enabled')}</th><th>{t('Manual run')}</th></tr></thead>
-          <tbody>{jobs.map(job=><tr key={job.id}>
+          <tbody>{builtIn.map(job=><tr key={job.id}>
             <td className="min-w-44"><span className="flex items-center gap-2"><StatusDot label={t(job.lastStatus==='error'?'Last run failed':job.enabled?'On':'Off')} tone={job.lastStatus==='error'?'destructive':job.enabled?'success':'neutral'}/><strong className="font-medium">{nameOf(job)}</strong></span><p className="muted">{jobDescription(job.id,job.type,job.description,t)}</p>
               {job.lastStatus==='error' && <p role="alert">{t('Last run failed.')} {job.lastSummary}</p>}</td>
             <td><span className="chip">{t(owners[job.owner])}</span></td>
@@ -114,7 +117,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
               onChange={enabled=>run('toggle/'+job.id,()=>api.toggleJob(job.id,enabled))}/></td>
             <td>{runButton(job)}</td>
           </tr>)}</tbody>
-        </table>{!jobs.length && <EmptyState icon={<Moon/>} title={t('A little more time for you')} description={t('Your scheduled routines will appear here.')}/>}</div>
+        </table>{!builtIn.length && <EmptyState icon={<Moon/>} title={t('A little more time for you')} description={t('Your scheduled routines will appear here.')}/>}</div>
       </section>
       <Disclosure title={t('Recent run logs')}>
         <div className="table-wrap">{runs.length ? <table>
@@ -122,13 +125,13 @@ export function SchedulerView({data,refresh}:ViewProps) {
           <tbody>{runs.map(r=><tr key={r.id}>
             <td className="whitespace-nowrap">{stamp(r.finishedAt,locale)}</td><td>{runName(r)}</td>
             <td><StatusPill tone={r.status==='ok'?'success':r.status==='stopped'?'neutral':'destructive'}>{t(r.status==='ok'?'Succeeded':r.status==='stopped'?'Stopped':'Failed')}</StatusPill></td>
-            <td className="whitespace-pre-line">{r.status==='error'?r.summary:r.jobType==='brief'?saidFirst(r.summary,RUN_TEXTS,locale):saidLines(r.summary,RUN_TEXTS,locale)}
+            <td className="whitespace-pre-line wrap-anywhere min-w-48">{r.status==='error'?r.summary:r.jobType==='brief'?saidFirst(r.summary,RUN_TEXTS,locale):saidLines(r.summary,RUN_TEXTS,locale)}
               {!!r.steps && <p><button className="btn" aria-label={t('Steps of the run from {date}',{date:stamp(r.finishedAt,locale)})} onClick={()=>setShownRun(r)}>{t('Steps')}</button></p>}</td>
           </tr>)}</tbody>
         </table> : <p className="empty">{t('Run a job to see its results here.')}</p>}</div>
       </Disclosure>
     </div>
-    {shownRun && <RunView jobId={shownRun.jobId} runId={shownRun.id} models={data.models} close={()=>setShownRun(undefined)}/>}
+    {shownRun && <RunView jobId={shownRun.jobId} runId={shownRun.id} catalog={shownRun.jobType==='own'?[]:undefined} models={data.models} close={()=>setShownRun(undefined)}/>}
     {editing && <ScheduleForm job={editing} timeZone={data.schedulerTimeZone} busy={!!busy} error={error} close={()=>{clear();setEditing(undefined)}}
       save={async schedule=>{if (await run('schedule/'+editing.id,()=>api.schedule(editing.id,schedule))) setEditing(undefined)}}/>}
   </>

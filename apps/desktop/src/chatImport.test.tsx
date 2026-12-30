@@ -11,7 +11,7 @@ const preview = (more: Partial<ChatPreview> = {}) => ({ preview: {
 } as ChatPreview })
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 const open = async () => {
-  render(<ConversationList workspace="/w" forest={false} disabled={false} open={() => {}} changed={() => {}} close={() => {}}/>)
+  render(<ConversationList workspace="/w" forest={false} open={() => {}}/>)
   await screen.findByText('ChatGPT · Jan 5, 2026'); fireEvent.click(button('Import chats'))
 }
 const look = async () => { fireEvent.change(screen.getByRole('textbox', { name: 'Zip file or folder on this computer' }), { target: { value: ' /export.zip ' } }); await act(async () => fireEvent.click(button('Show what would happen'))) }
@@ -50,20 +50,20 @@ it('takes the file as it was downloaded, and asks again when something has chang
 })
 
 
-it('keeps legacy archive search, rename, pin and explicit deletion guarded (component only, not mounted in Home)',async()=>{
+it('searches, renames, pins and deletes an older chat only after a yes',async()=>{
   const a={id:'a',title:'Archive A',pinned:false,onDevice:false,createdAt:'2026-01-05',updatedAt:'2026-01-05'} as Conversation
   const b={...a,id:'b',title:'Archive B',pinned:true}
   const list=vi.mocked(api.conversations).mockResolvedValue({conversations:[a,b]})
   const change=vi.spyOn(api,'updateConversation').mockImplementation(async(id,patch)=>({conversation:{...(id==='a'?a:b),...patch}}))
   const remove=vi.spyOn(api,'deleteConversation').mockResolvedValue({deleted:true})
-  const opened=vi.fn(),changed=vi.fn()
-  render(<ConversationList workspace="/w" forest={false} disabled={false} open={opened} changed={changed} close={vi.fn()}/>)
-  fireEvent.click(await screen.findByRole('button',{name:/^Archive A/}));expect(opened).toHaveBeenCalledWith('a')
+  const opened=vi.fn()
+  render(<ConversationList workspace="/w" forest={false} open={opened}/>)
+  fireEvent.click(await screen.findByRole('button',{name:/^Archive A/}));expect(opened).toHaveBeenCalledWith('a',expect.any(HTMLElement))
   await act(async()=>fireEvent.click(button('Pin Archive A')));expect(change).toHaveBeenLastCalledWith('a',{pinned:true})
   await act(async()=>fireEvent.click(await screen.findByRole('button',{name:'Unpin Archive B'})));expect(change).toHaveBeenLastCalledWith('b',{pinned:false})
   fireEvent.click(await screen.findByRole('button',{name:'Rename Archive A'}))
   fireEvent.change(screen.getByRole('textbox',{name:'Name of the chat'}),{target:{value:' New name '}});await act(async()=>fireEvent.click(button('Save')))
-  expect(change).toHaveBeenLastCalledWith('a',{title:'New name'});expect(changed).toHaveBeenCalledWith('a',expect.objectContaining({title:'New name'}))
+  expect(change).toHaveBeenLastCalledWith('a',{title:'New name'})
   fireEvent.change(screen.getByRole('searchbox',{name:'Search chats'}),{target:{value:'hel'}});await waitFor(()=>expect(list).toHaveBeenLastCalledWith('hel',expect.any(AbortSignal)))
   fireEvent.click(await screen.findByRole('button',{name:'Delete Archive A'}));expect(remove).not.toHaveBeenCalled()
   fireEvent.click(button('Cancel'));expect(remove).not.toHaveBeenCalled()

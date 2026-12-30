@@ -3,7 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { updateSettings } from "@solum/core";
+import { RecordTrash, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -48,6 +48,79 @@ it("connects, reads and removes a calendar for the user, and nothing else follow
   expect([(await call("GET", "")).data.accounts, events().length]).toEqual([[], 1]);
   const audit = JSON.stringify(ctx.db.listAudit());
   expect([audit.includes("private-key-1"), audit.includes(`read the calendars at ${new URL(address()).host}`), audit.includes("remove the calendars of Team and keep")]).toEqual([false, true, true]);
+});
+
+it("writes to a task list only after the user has said so, deletes one task after a yes for that one, and logs each choice without a title", async () => {
+  const files = new Map([["/t/a.ics", "Buy milk"], ["/t/b.ics", "Call Bo"]]), written: string[] = [], now = '"1"';
+  const one = (href: string, props: string) => `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+  const dav = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const multi = (inner: string) => res.writeHead(207).end(`<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${inner}</d:multistatus>`), list = '<d:resourcetype><c:calendar/></d:resourcetype><d:displayname>Errands</d:displayname><c:supported-calendar-component-set><c:comp name="VTODO"/></c:supported-calendar-component-set>';
+    if (req.method === "PROPFIND") return multi(one("/t/", `${list}<c:calendar-home-set><d:href>/t/</d:href></c:calendar-home-set>`));
+    if (req.method === "REPORT") return multi([...files].map(([href, title]) => one(href, `<d:getetag>${now}</d:getetag><c:calendar-data>BEGIN:VCALENDAR\nBEGIN:VTODO\nUID:${href}\nSUMMARY:${title}\nEND:VTODO\nEND:VCALENDAR</c:calendar-data>`)).join(""));
+    written.push(`${req.method} ${req.url} ${req.headers["if-match"]}`);
+    if (req.method === "DELETE") files.delete(req.url!); else files.set(req.url!, /SUMMARY:(.*)/.exec(body)![1]!.trim());
+    res.writeHead(204).end();
+  });
+  await listening(dav);
+  try {
+    const { data: { account } } = await call("POST", "", { kind: "caldav", address: `http://127.0.0.1:${(dav.address() as AddressInfo).port}/`, username: "ann", password: "made-up" });
+    expect([account.calendars, account.taskLists]).toMatchObject([[], [{ name: "Errands", chosen: false, writes: false }]]);
+    const taskList = account.taskLists[0].id, set = async (change: object) => { const { status } = await call("PATCH", `/${account.id}`, { taskList, ...change }); await ctx.calendars.sync(account.id); return status; };
+    const task = (title: string) => ctx.db.listRecords({ type: "task" }).find((record) => record.title === title)!, list = () => ctx.calendars.get(account.id)!.taskLists[0]!;
+    expect([await set({ writes: true }), await set({ chosen: true })]).toEqual([400, 200]);
+    ctx.db.updateRecord(task("Buy milk").id, { status: "done", title: "Buy oat milk" }, "desktop_ui");
+    await ctx.calendars.sync(account.id);
+    expect(written).toEqual([]);
+    expect(await set({ writes: true })).toBe(200);
+    expect([written, files.get("/t/a.ics")]).toEqual([['PUT /t/a.ics "1"'], "Buy oat milk"]);
+    const { id } = task("Call Bo");
+    new RecordTrash(ctx.db).put(id, "desktop_ui");
+    expect([await set({ task: "x", there: "delete" }), await set({ task: id }), await set({ task: id, there: "all" }), written.length, list().asks]).toEqual([404, 400, 400, 1, [{ id, title: "Call Bo" }]]);
+    expect(await set({ task: id, there: "delete" })).toBe(200);
+    expect([written.slice(1), [...files.keys()], list().asks]).toEqual([['DELETE /t/b.ics "1"'], ["/t/a.ics"], []]);
+    const audit = JSON.stringify(ctx.db.listAudit());
+    expect([audit.includes("write changes to the task list Errands of 127.0.0.1"), audit.includes(`delete the task ${id} in the task list Errands`), audit.includes("Call Bo"), audit.includes("oat")]).toEqual([true, true, false, false]);
+    expect((await call("PATCH", `/${account.id}`, { taskList, writes: true }, {})).status).toBe(403);
+  } finally { await ctx.calendars.close(); await ended(dav); }
+});
+
+it("writes to a calendar and puts new events there only after the user has said so, and logs each choice without a title", async () => {
+  const files = new Map([["/e/a.ics", ["Dinner", '"1"']], ["/e/b.ics", ["Call Bo", '"1"']]]), written: string[] = [];
+  const one = (href: string, props: string) => `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+  const dav = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const multi = (inner: string) => res.writeHead(207).end(`<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${inner}</d:multistatus>`), etag = (href: string) => `<d:getetag>${files.get(href)![1]}</d:getetag>`;
+    if (req.method === "PROPFIND") return multi(one("/e/", '<d:resourcetype><c:calendar/></d:resourcetype><d:displayname>Work</d:displayname><c:calendar-home-set><d:href>/e/</d:href></c:calendar-home-set>') + (req.headers.depth === "1" ? [...files.keys()].map((href) => one(href, etag(href))).join("") : ""));
+    if (req.method === "REPORT") return multi([...files].filter(([href]) => body.includes(href)).map(([href, [title]]) => one(href, `${etag(href)}<c:calendar-data>BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:${href}\nSUMMARY:${title}\nDTSTART:${soon}\nEND:VEVENT\nEND:VCALENDAR</c:calendar-data>`)).join(""));
+    written.push(`${req.method} ${req.url} ${req.headers["if-match"] ?? req.headers["if-none-match"]}`);
+    if (req.method === "DELETE") files.delete(req.url!); else files.set(req.url!, [/SUMMARY:(.*)/.exec(body)![1]!.trim(), `"${written.length + 1}"`]);
+    res.writeHead(204, { ETag: files.get(req.url!)?.[1] ?? "" }).end();
+  });
+  await listening(dav);
+  try {
+    const { data: { account } } = await call("POST", "", { kind: "caldav", address: `http://127.0.0.1:${(dav.address() as AddressInfo).port}/`, username: "ann", password: "made-up" });
+    const calendar = account.calendars[0].id, set = async (change: object) => { const { status } = await call("PATCH", `/${account.id}`, { calendar, ...change }); await ctx.calendars.sync(account.id); return status; };
+    const named = (title: string) => events().find((record) => record.title === title)!, work = () => ctx.calendars.get(account.id)!.calendars[0]!;
+    expect([account.calendars, await set({ writes: true }), await set({ chosen: true })]).toMatchObject([[{ name: "Work", chosen: false, writes: false, takesNew: false }], 400, 200]);
+    ctx.db.updateRecord(named("Dinner").id, { title: "Late dinner" }, "desktop_ui");
+    await ctx.calendars.sync(account.id);
+    expect(written).toEqual([]);
+    expect([await set({ writes: true }), written, files.get("/e/a.ics")![0]]).toEqual([200, ['PUT /e/a.ics "1"'], "Late dinner"]);
+    expect([await set({ takesNew: true }), work().takesNew]).toEqual([200, true]);
+    const { id: mine } = ctx.db.createRecord({ type: "event", title: "Mine", startAt: "2030-05-01", provenance: "user_direct" });
+    await ctx.calendars.sync(account.id);
+    expect(written.slice(1)).toEqual([`PUT /e/${mine}.ics *`]);
+    const { id } = named("Call Bo");
+    new RecordTrash(ctx.db).put(id, "desktop_ui");
+    expect([await set({ event: "x", there: "delete" }), await set({ event: id }), await set({ task: id, there: "delete" }), written.length, work().asks]).toEqual([404, 400, 400, 2, [{ id, title: "Call Bo" }]]);
+    expect([await set({ event: id, there: "delete" }), written.slice(2), work().asks]).toEqual([200, ['DELETE /e/b.ics "1"'], []]);
+    const audit = JSON.stringify(ctx.db.listAudit());
+    expect(["write changes to the calendar Work of 127.0.0.1", "put new events into the calendar Work", `delete the event ${id} in the calendar Work`, "Call Bo", "Late dinner"].map((text) => audit.includes(text))).toEqual([true, true, true, false, false]);
+    expect((await call("PATCH", `/${account.id}`, { calendar, writes: true }, {})).status).toBe(403);
+  } finally { await ctx.calendars.close(); await ended(dav); }
 });
 
 it("answers no other website, and says what is wrong", async () => {

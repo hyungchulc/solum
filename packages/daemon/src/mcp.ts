@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, budgetStatus, INCOGNITO_USE, isIncognito, checkReaderPath, getSettings, isAgentWritable, PermissionStore, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
+  AgentInbox, assertExecutionAllowed, budgetStatus, INCOGNITO_USE, isIncognito, checkReaderPath, getSettings, isAgentWritable, PermissionStore, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
   type AgentWay, type ProtectedActionType,
 } from "@solum/core";
 import { AgentAnswer, callerName, changeFor, type AgentCaller } from "./agentChanges.js";
@@ -119,6 +119,11 @@ function toolAgentName(params: Input, caller: AgentCaller, tool: string, args: I
  */
 export function forestGate(ctx: Pick<SolumContext, "db">, actor: AgentWay, caller: AgentCaller, tool: string): ForestGate {
   const agent = forestAgentFrom(caller.name);
+  // The id of an inbox agent stands for its token, which a name over MCP is not.
+  if (agent && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(agent.id) && new AgentInbox(ctx.db).agent(agent.id.toLowerCase())) {
+    auditForestRead(ctx, actor, agent.id, tool, false, "no inbox token");
+    throw new RpcError(EXECUTION_DENIED, "This name belongs to an agent of the inbox, which comes in with its token. Use another name.");
+  }
   if (!agent) {
     const reason = "An agent must give its name before it can read Memory Forest: clientInfo.name when it connects (or in _meta on 2026-07-28), or the agent argument of a read tool.";
     auditForestRead(ctx, actor, "unnamed", tool, false, "unnamed agent");
@@ -390,12 +395,13 @@ const TOOLS: Record<string, Tool> = {
     },
   },
   scheduler_list: {
-    description: "List scheduled jobs and recent runs.",
+    description: "List the scheduled jobs of Solum and their recent runs. The user's own jobs are not here.",
     properties: {},
+    // What a user has named a job of their own can say more than any agent has to know.
     // Agents have no way to app plugins, and what one says about its run is no text for a model.
     run: async (_args, ctx) => ({
-      jobs: (await ctx.scheduler.listJobs()).filter(({ type }) => type !== "app_plugin"),
-      runs: (await ctx.scheduler.listRuns()).filter(({ jobType }) => jobType !== "app_plugin").slice(0, 20),
+      jobs: (await ctx.scheduler.listJobs()).filter(({ type }) => type !== "own" && type !== "app_plugin"),
+      runs: (await ctx.scheduler.listRuns(100)).filter(({ jobType }) => jobType !== "own" && jobType !== "app_plugin").slice(0, 20),
     }),
   },
   scheduler_run: {
@@ -405,6 +411,7 @@ const TOOLS: Record<string, Tool> = {
     required: ["jobId"],
     run: async (args, ctx, actor, caller) => {
       const id = reqString(args, "jobId");
+      if ((await ctx.scheduler.getJob(id))?.type === "own") throw new Error("Unknown scheduler job: " + id);
       assertStandard(ctx, "run_job", actor, id, `scheduler_run ${id}`);
       return changeFor(ctx, "scheduler_run", { jobId: id }, actor, caller.name ?? optLabel(args, "agent"));
     },

@@ -15,7 +15,7 @@ export interface TaskReconciliationBlockers {blockers:TaskReconciliationPreview[
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
 export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
-import type { MeetingCompletionStatus } from "../../../packages/core/src/meetings/meetingCompletion"
+import type { MeetingCompletionStatus, SpeechFailure } from "../../../packages/core/src/meetings/meetingCompletion"
 import { initializeI18n, translate } from './i18n'
 import { isNativeTimelineWindow } from './nativeTimelineWindow'
 import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMediaAddress, managedDaemonGeneration, requireManagedGeneration, type ManagedMethod } from './daemonConnection'
@@ -45,23 +45,27 @@ import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { DatabaseRecovery, DatabaseIntegrityReport } from '../../../packages/core/src/db/recovery'
+import type { ModelSwitch } from '../../../packages/core/src/models/modelSwitch'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
 import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
 import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
+import type { OwnJob, OwnJobPreview, OwnJobSettings } from '../../../packages/core/src/scheduler/ownJobs'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { ApiKeyInfo, ApiVendorId } from '../../../packages/core/src/models/apiVendors'
-import type { CalendarAccountInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
 import type { AppleContactsHits, AppleContactsStatus, FoundAppleContact } from '../../../packages/core/src/connectors/appleContacts'
 import type { AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft } from '../../../packages/core/src/connectors/appleMail'
 import type { AppleMailDraft } from '../../../packages/core/src/connectors/appleMailDraft'
 import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
+import type { CalendarAccountInfo, CalendarInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
+import type { EventWritingChange } from '../../../packages/core/src/calendar/eventWriting'
+import type { TaskListChange, TaskListInfo } from '../../../packages/core/src/calendar/taskLists'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
 import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
-import type { PluginBlock, PluginField, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
+import type { PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
 import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
@@ -90,9 +94,17 @@ import type { OnboardingConnections } from '../../../packages/core/src/onboardin
 import type { AiInstallState } from '../../../packages/core/src/onboarding/install'
 /** What becomes of a recording by itself. `canAsk` is for one that Solum may still transcribe, while nothing else is transcribed. */
 export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; speech:{here:boolean;canAsk:boolean;progress?:{doneMs:number;totalMs:number}} }
+/** The words of each piece of what was said, and how many pieces are missing. Or why there are none. */
+export type SpokenWords = {lines:string[];gaps:number}|{reason:SpeechFailure|'cancelled'|'timedOut'}
 export type { OnboardingConnections }
+import type { MemoryFolderLook } from '../../../packages/core/src/memory/memoryHub'
+import type { PluginLook } from '../../../packages/core/src/memory/plugin'
+import type { MemoryCopyPreview } from '../../../packages/core/src/types'
+export type { MemoryCopyPreview, MemoryFolderLook }
+export type MemoryPluginLook = PluginLook & {/** The folder of the one with the same name that is there. */ replaces?:string}
 import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
 import type { ImportSource } from '../../../packages/core/src/transfer/notes'
+import type { NotionReadingState } from '../../../packages/core/src/transfer/notionApi'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
 import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
@@ -105,7 +117,7 @@ export type { Place, PlaceKind, RemovalStep }
 export type StoredPlaces = PlaceList & {mcp:string; added:AddedList}
 export type { AddedEntry, TakenEntry }
 export type { ElsewhereMemory, ExportPlan, ExportState, LeftOut }
-export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
+export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource, NotionReadingState }
 import type { GoogleStatusView } from './components/GoogleStatusCard'
 import type { GoogleSignIn } from '../../../packages/core/src/connectors/google'
 export interface GoogleSetupService { serviceId:string; name:string; state:string; available:string[]; enabledRead:boolean; readScopes:string[] }
@@ -137,10 +149,10 @@ export type * from '../../../packages/core/src/types'
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
 export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
 export type HiddenKind = OutboundKind
-export type { AppleContactsHits, AppleContactsStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { AppleContactsHits, AppleContactsStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
-export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView }
+export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
 export type { Permission, PermissionList, PermissionLogEntry }
 export type { Discarded, HeldChat, IncognitoEnded, IncognitoState }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
@@ -175,9 +187,11 @@ export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> 
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
+export type { OwnJob, OwnJobPreview, OwnJobSettings }
 export type { AgentAsk, BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+export type { ModelSwitch }
 export type { ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
 
 /** A new-model suggestion with its verified comparison against the current default model (#527, Slice 4). */
@@ -315,6 +329,8 @@ export interface Bootstrap {
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
   incognito: IncognitoState
+  /** The helper of the Mac app can write down a spoken message. Missing from older daemons. */
+  speaksHere?: boolean
   /** Running chats, jobs and agent tasks. Missing from older daemons. */
   activity?: LiveActivity
   audit: SecurityAuditEntry[]
@@ -355,7 +371,8 @@ export interface RecentMemory {
 
 /** What is imported, exactly as the preview was made for it. */
 export interface ChatsToImport { workspace:string; source:ImportSource }
-export interface NotesToImport { workspace:string; source:ImportSource; options:ImportOptions }
+/** `notion` is what solumd has read from there, by its id. */
+export interface NotesToImport { workspace:string; source:Pick<ImportSource,'path'|'files'>&{notion?:string}; options:ImportOptions }
 
 const sentQuery = ({left,...filter}:SentFilter,more:Record<string,string>|false) => new URLSearchParams({...filter,...(left&&{left:'true'}),...more})
 
@@ -519,13 +536,21 @@ function googleAccountRequest<T>(path:string,method:ManagedMethod='GET',body?:un
 export const api = {
   sidebarLayout: (signal?:AbortSignal) => request<unknown>('layouts/sidebar','GET',undefined,signal),
   saveSidebarLayout: (layout:import('../../../packages/core/src/settings/sidebarLayout').SidebarLayout,signal?:AbortSignal) => request<unknown>('layouts/sidebar','PUT',layout,signal,ASKED),
+  exportSidebarLayout: (signal?:AbortSignal) => request<unknown>('layouts/sidebar/export','GET',undefined,signal),
+  importSidebarLayout: (document:import('../../../packages/core/src/settings/layoutPresets').LayoutExportDocument<unknown>,signal?:AbortSignal) => request<unknown>('layouts/sidebar/import','POST',document,signal,ASKED),
   resetSidebarPreset: (presetId:import('../../../packages/core/src/settings/layoutPresets').LayoutPresetId,signal?:AbortSignal) => request<unknown>('layouts/sidebar/reset','POST',{presetId},signal,ASKED),
   dashboardSummary: (signal?:AbortSignal) => request<DashboardSummary>('dashboard/summary','GET',undefined,signal),
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
   previewChats: ({workspace,source}:ChatsToImport) => request<{preview:ChatPreview}>('chats/preview','POST',{workspace,...source}),
   importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
+  dashboardLayout: (signal?:AbortSignal) => request<{layout:unknown}>('layouts/dashboard','GET',undefined,signal),
   /** Does what the preview with this receipt showed, or nothing. */
   importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
+  /** What solumd reads from Notion itself. The token goes along once, and no answer has it. */
+  notionReading: async() => (await request<{reading:NotionReadingState|null}>('notes/notion')).reading,
+  readNotion: async(workspace:string,token:string) => (await post<{reading:NotionReadingState}>('notes/notion',{workspace,token})).reading,
+  /** Stops it, or throws away what it has read. */
+  stopNotion: async(which:string) => (await request<{reading:NotionReadingState|null}>('notes/notion/'+id(which),'DELETE')).reading,
   /** Into a new folder on this computer, or as a zip. */
   exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>
     post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string}>('notes/export',{workspace,...what}),
@@ -635,6 +660,8 @@ export const api = {
   /** What the user ignored, dismissed or snoozed. A plain store read: no provider is checked and nothing is written. */
   modelSuggestionState: (signal?:AbortSignal) => request<ModelSuggestionStateView>('models/suggestions/state','GET',undefined,signal),
   /** Ignore this model: never ask about the same provider, model and version/capability again. */
+  /** Puts the model where `change` says, which is what the user has seen. Refused when something else stands there by now. */
+  useModelSuggestion: (suggestion: ModelSuggestionDecision, change: ModelSwitch) => request<{settings:SolumSettings}>('models/suggestions/use','POST',{...modelDecision(suggestion),...change},undefined,ASKED),
   ignoreModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/ignore','POST',modelDecision(suggestion),undefined,ASKED),
   /** Dismiss this notice; the same version/capability stays quiet. */
   dismissModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/dismiss','POST',modelDecision(suggestion),undefined,ASKED),
@@ -704,6 +731,8 @@ export const api = {
   cancelTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/cancel','POST',{},undefined,ASKED),
   decideHomeCall: (call:string,approved:boolean,always?:{warned:boolean}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},undefined,ASKED),
   dropHomeCall: (call:string) => request<{dropped:boolean}>('home/calls/'+id(call),'DELETE',undefined,undefined,ASKED),
+  /** The text of a moment of the timeline as a file for the shared draft. */
+  homeMoment: (captureId:string) => request<{attachment:AttachmentMeta}>('home/moment','POST',{id:captureId},undefined,ASKED),
   cancelHome: (activeId:string) => request<{active?:HomeActive}>('home/cancel','POST',{id:activeId},undefined,ASKED),
   previewHomeReset: () => request<{token:string;conversations:number;turns:number;queued:number}>('home/reset','POST',{},undefined,ASKED),
   confirmHomeReset: (confirmToken:string) => request<{cleared:boolean;state:HomeConversationState}>('home/reset','POST',{confirmToken},undefined,ASKED),
@@ -755,7 +784,7 @@ export const api = {
   releaseSkill: (key:string,folder:SkillsState['folders'][number]['id']) => request<{state:SkillsState}>('skills/'+id(key)+'/places/'+folder,'DELETE'),
   calendars: () => request<{accounts:CalendarAccountInfo[]}>('calendars'),
   addCalendar: (account:NewCalendarAccount) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
-  changeCalendar: (key:string,change:{enabled:boolean}|{calendar:string;chosen:boolean}|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
+  changeCalendar: (key:string,change:{enabled:boolean}|({calendar:string}&({chosen:boolean}|EventWritingChange))|({taskList:string}&TaskListChange)|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
   removeCalendar: (key:string,records:'keep'|'trash') => request<{removed:boolean}>('calendars/'+id(key)+'?records='+records,'DELETE',undefined,undefined,ASKED),
   lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
   /** Answers at once, while it reads. */
@@ -794,7 +823,7 @@ export const api = {
   /** Reads the folder and runs nothing. */
   previewAppPlugin: (dir:string) => post<{preview:AppPluginPreview}>('app-plugins/preview',{dir}),
   /** Only as it was shown. solumd refuses when a file is another one by now. */
-  addAppPlugin: ({dir,digest}:AppPluginPreview) => request<{plugin:AppPluginInfo}>('app-plugins','POST',{dir,digest},undefined,ASKED),
+  addAppPlugin: ({dir,digest,look}:AppPluginPreview) => request<{plugin:AppPluginInfo}>('app-plugins','POST',{dir,digest,look},undefined,ASKED),
   switchAppPlugin: (key:string,enabled:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{enabled},undefined,ASKED),
   allowAppPlugin: (key:string,permission:PluginPermission,allowed:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{permission,allowed},undefined,ASKED),
   removeAppPlugin: (key:string) => request<{removed:boolean}>('app-plugins/'+id(key),'DELETE'),
@@ -840,7 +869,7 @@ export const api = {
   giveInboxTaskAgain: (task:string) => post<InboxState&{again:boolean}>('inbox/tasks/'+id(task)+'/again'),
   cancelInboxTask: (task:string) => post<InboxState&{cancelled:boolean}>('inbox/tasks/'+id(task)+'/cancel'),
   deleteInboxTask: (task:string) => request<InboxState>('inbox/tasks/'+id(task),'DELETE'),
-  conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
+  conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]; /** The one that Home shows. */ shared?:string}>('conversations?q='+id(q),'GET',undefined,signal),
   rateAnswer: (chat:string,turn:number,rating:FeedbackRating,reason?:FeedbackReason) => request<{rated:Rated}>(`conversations/${id(chat)}/answers/${turn}/rating`,'PUT',{rating,reason}),
   unrateAnswer: (chat:string,turn:number) => request<{removed:boolean}>(`conversations/${id(chat)}/answers/${turn}/rating`,'DELETE'),
   ratedAnswers: (rating:FeedbackRating) => request<{answers:RatedAnswer[]}>('rated-answers?rating='+rating),
@@ -887,6 +916,10 @@ export const api = {
   /** Of this one recording, after a press. */
   retryAutoSummary: (record:string,language:string)=>request<MeetingSpeechState>('records/'+id(record)+'/auto-summary/retry','POST',{language},undefined,ASKED),
   cancelAutoSummary: (record:string)=>post<MeetingSpeechState>('records/'+id(record)+'/auto-summary/cancel'),
+  /** Whether this Mac recognizes the language by itself, or why not. No sound is needed for that. */
+  checkSpoken: (language:string)=>request<{reason?:SpeechFailure}>('speech/language','POST',{language},undefined,ASKED),
+  /** What was said into a message, recognized on this Mac. solumd keeps nothing of the sound. */
+  recognizeSpoken: (language:string,wavBase64:string,signal:AbortSignal)=>request<SpokenWords>('speech','POST',{language,wavBase64},signal,ASKED),
   claimMeetingNotice: (record:string)=>post<{claimed:boolean}>('records/'+id(record)+'/auto-summary/notice'),
   makeMeetingTasks: (key:string,todos:string[]) => post<{made:{id:string;updatedAt:string}[];there:number}>('records/'+id(key)+'/todos',{todos}),
   undoMeetingTasks: (key:string,made:{id:string;updatedAt:string}[]) => post<{undone:number;kept:number}>('records/'+id(key)+'/todos/undo',{ids:made.map(task=>task.id),updatedAt:made.map(task=>task.updatedAt)}),
@@ -951,6 +984,13 @@ export const api = {
   /** Removes what the plan showed. solumd removes nothing when that has changed. */
   cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),
   /** Newest first. */
+  ownJobs: async () => (await request<{jobs:OwnJob[]}>('scheduler/own')).jobs,
+  /** Saves nothing. `yes` of it goes back with the job when the user agrees. */
+  previewOwnJob: async (job:OwnJobSettings) => (await request<{preview:OwnJobPreview}>('scheduler/own/preview','POST',{job})).preview,
+  saveOwnJob: ({job,yes}:OwnJobPreview,as:{of?:OwnJob;proposalId?:string}={}) => as.of
+    ? request<{job:SchedulerJob}>('scheduler/own/'+id(as.of.id),'PUT',{job,yes,version:as.of.version},undefined,ASKED)
+    : request<{job:SchedulerJob}>('scheduler/own','POST',{job,yes,proposalId:as.proposalId},undefined,ASKED),
+  deleteOwnJob: (job:OwnJob) => request<{deleted:true}>('scheduler/own/'+id(job.id)+'?version='+job.version,'DELETE'),
   jobRuns: (key:string,limit:number) => request<{runs:SchedulerRunRecord[]}>('scheduler/'+id(key)+'/runs?limit='+limit),
   /** With what each step did. `run` is missing while it goes on. */
   jobRun: (key:string,run:string,signal?:AbortSignal) => request<{detail:RunDetail}>('scheduler/'+id(key)+'/runs/'+id(run),'GET',undefined,signal),
@@ -993,12 +1033,21 @@ export const api = {
   checkForest:(phrase:boolean) => request<{report:ForestReport}>('forest/doctor','POST',{phrase},undefined,ASKED),
   bringToForest:() => request<{brought:number}>('forest/bring','POST',{},undefined,ASKED),
   leaveForest:() => request<ForestStatus>('forest','DELETE',undefined,undefined,ASKED),
+  /** Which agent may read which pages. The card looks at every row of an answer itself before it shows one. */
+  forestGrants:(signal?:AbortSignal) => request<unknown>('forest-grants','GET',undefined,signal),
+  allowForestAgent:(agentId:string,wanted:object) => request<unknown>('forest-grants/'+id(agentId),'PUT',wanted,undefined,ASKED),
+  revokeForestAgent:(agentId:string) => request<unknown>('forest-grants/'+id(agentId)+'/revoke','POST',{},undefined,ASKED),
+  declineForestAgent:(agentId:string) => request<unknown>('forest-grants/'+id(agentId)+'/decline','POST',{},undefined,ASKED),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
-  addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload},undefined,ASKED),
+  addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind,digest?:string) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload,digest},undefined,ASKED),
+  /** What it says of itself. None of its code runs. */
+  lookAtMemoryPlugin:async(dirPath:string) => (await request<{plugin:MemoryPluginLook}>('memory/plugins/look','POST',{dirPath},undefined,ASKED)).plugin,
+  lookAtMemoryFolder:async(dirPath:string) => (await request<{folder:MemoryFolderLook}>('memory/folder/look','POST',{dirPath},undefined,ASKED)).folder,
+  previewMigration:async(from:MemorySystemKind,to:MemorySystemKind) => (await request<{preview:MemoryCopyPreview}>('memory/migrate/preview','POST',{from,to},undefined,ASKED)).preview,
   removeMemoryPlugin:(kind:MemorySystemKind) => request<{removed:string}>('memory/plugins/'+id(kind.replace('custom:','')),'DELETE'),
-  migrate:(from:MemorySystemKind,to:MemorySystemKind) =>
-    post<{migrated:number;from:MemorySystemKind;to:MemorySystemKind}>('memory/migrate',{from,to}),
+  migrate:(from:MemorySystemKind,to:MemorySystemKind,digest?:string) =>
+    post<{migrated:number;from:MemorySystemKind;to:MemorySystemKind}>('memory/migrate',{from,to,digest}),
   commit:(proposalId:string) => post<{revisionId:string;path:string}>('memory/commit',{proposalId}),
   reject:(proposalId:string) => post<{proposal:MemoryProposal}>('memory/reject',{proposalId}),
   toggleJob:(key:string,enabled:boolean) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/toggle',{enabled}),
