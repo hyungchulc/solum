@@ -4,7 +4,7 @@ import { chmodSync, existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { OneDb,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
+import { MemoryHub,Notices,OneDb,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { liveActivity } from "./activity.js";
 import { createSolumServer,type SolumContext } from "./app.js";
@@ -43,6 +43,8 @@ it("admission and inspect do not dispatch; one explicit exact start runs two fak
   try{await expect(otherApi.start(other.id,second,signal())).rejects.toThrow("running");}
   finally{await otherApi.close();secondDb.close();}
   const done=await pending;expect(done.start).toBe("finished");expect(done.dispatch.workers.map(w=>[w.state,w.result])).toEqual([["succeeded","A"],["succeeded","B"]]);
+  // The bell says so once, and leads to the record. The one that never started is no news.
+  expect((await new Notices(db,new MemoryHub(db.workspaceDir)).list()).notices.filter(notice=>notice.kind==="task_ended")).toMatchObject([{id:`task:${run.id}`,recordId:run.recordId,title:"Synthetic task",outcome:"done",seen:false}]);
   await expect(api.start(run.id,exact,signal())).rejects.toThrow("changed");
 });
 it("same-tick privacy reversal invalidates an admitted payload, and a copied prior start is never replayed",async()=>{
