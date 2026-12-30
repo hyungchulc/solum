@@ -42,6 +42,7 @@ import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { DatabaseRecovery, DatabaseIntegrityReport } from '../../../packages/core/src/db/recovery'
+import type { ModelSwitch } from '../../../packages/core/src/models/modelSwitch'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
 import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
 import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
@@ -169,6 +170,7 @@ export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVers
 export type { AgentAsk, BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+export type { ModelSwitch }
 export type { ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
 
 /** A new-model suggestion with its verified comparison against the current default model (#527, Slice 4). */
@@ -615,6 +617,8 @@ export const api = {
   /** What the user ignored, dismissed or snoozed. A plain store read: no provider is checked and nothing is written. */
   modelSuggestionState: (signal?:AbortSignal) => request<ModelSuggestionStateView>('models/suggestions/state','GET',undefined,signal),
   /** Ignore this model: never ask about the same provider, model and version/capability again. */
+  /** Puts the model where `change` says, which is what the user has seen. Refused when something else stands there by now. */
+  useModelSuggestion: (suggestion: ModelSuggestionDecision, change: ModelSwitch) => request<{settings:SolumSettings}>('models/suggestions/use','POST',{...modelDecision(suggestion),...change},undefined,ASKED),
   ignoreModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/ignore','POST',modelDecision(suggestion),undefined,ASKED),
   /** Dismiss this notice; the same version/capability stays quiet. */
   dismissModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/dismiss','POST',modelDecision(suggestion),undefined,ASKED),

@@ -4579,5 +4579,19 @@ export const en = {
   "Show again": "Show again",
   "Show {model} again": "Show {model} again",
   "Model discovery": "Model discovery",
-  "Tell me about new models": "Tell me about new models",} as const
+  "Tell me about new models": "Tell me about new models",
+  "This model is not offered as it was shown any more. Nothing was changed. Check again.": "This model is not offered as it was shown any more. Nothing was changed. Check again.",
+  "Your choice of models has changed since this was shown. Nothing was changed. Check again.": "Your choice of models has changed since this was shown. Nothing was changed. Check again.",
+  "Look at them": "Look at them",
+  "A new model is there: {model}": "A new model is there: {model}",
+  "New models are there: {count}": "New models are there: {count}",
+  "Solum has changed nothing. You decide whether one is used.": "Solum has changed nothing. You decide whether one is used.",
+  "Use it": "Use it",
+  "Use {model}: {change}": "Use {model}: {change}",
+  "Use instead of {model}": "Use instead of {model}",
+  "Use as default model": "Use as default model",
+  "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.",
+  "You use this model already.": "You use this model already.",
+  "“{model}” is used now. {change}": "“{model}” is used now. {change}",
+} as const
 export type MessageKey = keyof typeof en

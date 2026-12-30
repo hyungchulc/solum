@@ -73,6 +73,29 @@ describe('Settings window integration',()=>{
     expect(api.updateSettings).toHaveBeenCalledWith({models:{newModelNotices:false}})
   })
 
+  it('leads from the bell to the new model, puts it in the place of the default model by one press, and shows that place at once',async()=>{
+    stored=mergeSettings(stored,{models:{defaultProvider:'codex'}})
+    const facts={name:'GPT-6',version:null,contextLength:null,efforts:[],fast:null,learns:false,pricingNote:null,releasedAt:null}
+    const card={id:'model-update:codex:codex/gpt-6:0123456789abcdef',provider:'codex',providerName:'Codex',providerKind:'cli' as const,modelId:'codex/gpt-6',fingerprint:'0123456789abcdef',discoveredAt:'2026-12-30T03:00:00Z',facts,
+      options:{reasoning:false,fast:false},autoSwitched:false as const,requiresConsent:false,consent:null,actions:[],comparison:{defaultModel:'codex',comparison:null,unavailable:'default-not-in-catalog' as const}}
+    vi.spyOn(api,'notices').mockResolvedValue({notices:[{id:'new-models:1',at:'2026-12-30T03:00:00Z',seen:false,kind:'new_models',models:[{provider:'codex',name:'GPT-6'}]}],unchecked:[]})
+    vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+    const list=vi.spyOn(api,'modelSuggestions').mockResolvedValue({suggestions:[card],baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,stored:true,mutedProviders:[]})
+    vi.spyOn(api,'modelSuggestionState').mockResolvedValue({entries:[],mutedProviders:[],counts:{ignored:0,dismissed:0,snoozed:0,expiredSnoozes:0}})
+    const use=vi.spyOn(api,'useModelSuggestion').mockImplementation(async(_,{to})=>{stored=mergeSettings(stored,{models:{defaultProvider:to}});return {settings:structuredClone(stored)}})
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    fireEvent.click(await screen.findByRole('button',{name:'Notices, 1 new'}))
+    fireEvent.click(screen.getByRole('button',{name:'Look at them'}))
+    const settings=within(await screen.findByRole('dialog'))
+    expect(settings.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
+    list.mockResolvedValue({suggestions:[],baseline:false,checkedAt:'2026-12-30T03:01:00Z',enabled:true,stored:true,mutedProviders:[]})
+    fireEvent.click(await settings.findByRole('button',{name:'Use codex/gpt-6: Default model: Codex → GPT-6'}))
+    await waitFor(()=>expect((settings.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).value).toBe('codex/gpt-6'))
+    expect(use).toHaveBeenCalledExactlyOnceWith({provider:'codex',modelId:'codex/gpt-6',fingerprint:'0123456789abcdef'},{from:'codex',to:'codex/gpt-6',places:['default']})
+    expect(await settings.findByText('“GPT-6” is used now. Default model: Codex → GPT-6')).toBeTruthy()
+    expect(api.updateSettings).not.toHaveBeenCalled()
+  })
+
   it.each([['ko','새 모델 알림','새 모델'],['ja','新しいモデルの通知','新しいモデル']] as const)('localizes the mounted model review in %s',async (locale,label,heading)=>{
     act(()=>{initializeI18n().setPreference(locale)})
     modal('models')

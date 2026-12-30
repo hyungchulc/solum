@@ -6,6 +6,7 @@ import { useApi } from '../workspace'
 import { formatCurrency, formatMoment, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorMessage, memoryNames, stamp } from './ui'
 import { nativeNotices } from '../nativeNotices'
+import { openedModels } from '../openedModels'
 import { jobName } from '../i18n/jobLabels'
 import { windowName } from '../limits'
 import { cliNames } from './DoctorPanel'
@@ -14,9 +15,9 @@ import { useOnline } from './OfflineNotice'
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
-export type NoticePage = 'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'
-const pages = {meeting_summary:'Meetings',job_failed:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
-const actions = {Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security'} as const satisfies Record<NoticePage,MessageKey>
+export type NoticePage = 'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'
+const pages = {meeting_summary:'Meetings',job_failed:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',budget:'Usage',limit:'Usage',new_models:'Models'} as const satisfies Record<Notice['kind'],NoticePage>
+const actions = {Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them'} as const satisfies Record<NoticePage,MessageKey>
 
 /** Bring the Solum window forward after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
 async function showWindow() {
@@ -48,6 +49,8 @@ function useWords(memory:MemorySystemKind) {
         return {title:t(notice.reached?'{model}: {limit} reached':'{model}: {limit} almost used up',{model:cliNames[notice.model]??notice.model,limit}),
           detail:[notice.usedPct===undefined?'':t('{percent}% used',{percent:formatNumber(locale,notice.usedPct)}),notice.resetsAt?t('resets {time}',{time:formatMoment(locale,notice.resetsAt)}):''].filter(Boolean).join(' · ')}
       }
+      case 'new_models': return {title:notice.models.length===1?t('A new model is there: {model}',{model:notice.models[0]!.name}):t('New models are there: {count}',{count:formatNumber(locale,notice.models.length)}),
+        detail:(notice.models.length===1?'':notice.models.map(({name})=>name).join(', ')+'. ')+t('Solum has changed nothing. You decide whether one is used.')}
     }
   }
 }
@@ -185,6 +188,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     setOpen(false); setPopup([]); if(notice.kind==='meeting_summary')go('Meetings',notice.recordId);else go(pages[notice.kind])
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])
+    // Before the settings are drawn, which look for it then.
+    if (notice.kind==='new_models') openedModels.set()
   }
 
   const unseen = notices.filter(notice=>!notice.seen)
