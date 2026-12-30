@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { Copy, ExternalLink, Send } from 'lucide-react'
 import { type Bootstrap, type ChannelChat, type ChannelLogin } from '../api'
 import { useApi } from '../workspace'
+import { useLedHere } from '../openedConnection'
 import { useI18n, type MessageKey } from '../i18n'
 import { defaultModelOf } from '../../../../packages/core/src/settings/settings'
 import { errorText } from '../i18n/said'
@@ -112,9 +113,10 @@ export function ChannelCard({channel,data,refresh}:{channel:Channel} & ViewProps
   const {chat} = channel
   const asked = defaultModelOf(data.settings.models)
   const model = data.models.find(({id})=>id===asked)?.name ?? asked
+  const led = useLedHere(channel.id)
   const enable = (on:boolean) => run('switch',()=>api.switchChannel(channel.id,on))
 
-  return <article className="card space-y-2">
+  return <article className="card space-y-2" ref={led} tabIndex={-1}>
     <div className="flex items-center gap-2 flex-wrap">
       <Send className="text-accent"/><h3>{channel.name}</h3>
       <span className="ml-auto flex items-center gap-2">

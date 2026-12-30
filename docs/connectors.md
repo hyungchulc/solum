@@ -66,6 +66,10 @@ before a token exchange made it `authenticated`. A capability can be turned off 
 after Gmail is connected and only if this build uses it. No token, secret, message or other provider content is in
 these tables.
 
+An account or a service in use that goes to `needs_reauth` is behind the bell until the user has signed in again
+(`outages.ts`, #721). Google is asked only when somebody needs it, so nothing is told when it only cannot be reached. A
+connector that becomes `available` needs a line in `WATCHED` there, and a test fails without one.
+
 ## Connecting Google
 
 The user brings their own Google OAuth client; Solum ships no client ID and no secret.

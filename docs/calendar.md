@@ -156,6 +156,10 @@ When a server fails, nothing changes here, and Solum waits 5, 10, 20 … minutes
 wrong password it waits for the user, because more tries could lock the account. An answer that is cut off, is no XML,
 has a document type, or is a list without the calendar itself counts as a failure and not as an empty calendar.
 
+A wrong password is behind the bell at once, and a server that fails for two hours is then. Until it works again, One DB says when the
+calendar was read last, and so do its events where a model, an agent or a paired device gets them (see 3.5.1 of the
+[blueprint](blueprint.md)).
+
 | Table | What it has | Export |
 | --- | --- | --- |
 | `calendar_accounts`, `calendars` | host, name at the server, which are chosen, how the last run went | without addresses, tokens and the name of the file with the password |

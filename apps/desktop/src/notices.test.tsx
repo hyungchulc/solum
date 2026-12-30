@@ -5,6 +5,7 @@ import { api, type Notice, type NoticeList } from './api'
 import { NoticeCenter } from './components/NoticeCenter'
 import { formatMoment, initializeI18n } from './i18n'
 import { nativeNotices } from './nativeNotices'
+import { openedConnection } from './openedConnection'
 
 const at='2026-12-28T10:00:00Z', job={id:'nightly',type:'nightly_maintenance' as const,name:'Nightly'}
 const failed=(id:string,seen=false):Notice=>({id,at,seen,kind:'job_failed',job,summary:'Out of reach'})
@@ -54,6 +55,29 @@ it('says what is gone when the list of a memory was damaged, and where the old o
   render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
   fireEvent.click(button('Notices, 1 new'))
   expect(screen.getByRole('listitem').textContent).toMatch(/^Solum began a new list of proposals for Memory Forest.*What waited for your approval there is not in the new list.*\/w\/state-damaged\.json/)
+})
+
+it('says which connection has stopped, since when and what is missing, and leads to its card without a word of it to the system',async()=>{
+  const since='2026-12-28T00:00:00Z', stopped=(id:string,more:object)=>({id,at:since,since,seen:false,kind:'connection_stopped',account:id,...more}) as unknown as Notice
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  const list=[stopped('work',{source:'calendar',of:'calendar',name:'Work of Ann',cause:'sign_in',lastRead:'2026-12-27T09:00:00Z'}),stopped('bot',{source:'telegram',of:'messages',name:'Telegram',cause:'away'}),
+    stopped('g',{source:'google',of:'service',name:'Google Workspace',cause:'sign_in',parts:['Gmail','Google Calendar']}),stopped('m',{source:'mcp',of:'tools',name:'Team',cause:'sign_in'})]
+  get.mockResolvedValue({notices:list,unchecked:[]})
+  rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
+  // The system hears that there is something new, and nothing else.
+  expect(native.mock.calls.at(-1)).toEqual([true,'en',expect.any(Function)])
+  fireEvent.click(button('Notices, 4 new'))
+  const [from,read]=[since,'2026-12-27T09:00:00Z'].map(time=>formatMoment('en',time))
+  expect(screen.getAllByRole('listitem').map(item=>[item.querySelector('strong')!.textContent,item.querySelector('p')!.textContent])).toEqual([
+    ['Work of Ann no longer lets Solum in',`Since ${from}. Only you can fix this. Nothing new has come in since ${read}, so what you see of it can be out of date.`],
+    ['Telegram is not working',`Since ${from}. Solum goes on trying. Messages there get no answer.`],
+    ['Google Workspace no longer lets Solum in',`Since ${from}. Only you can fix this. Out of reach now: Gmail, Google Calendar.`],
+    ['Team no longer lets Solum in',`Since ${from}. Only you can fix this. Its tools cannot be used until then.`]])
+  fireEvent.click(screen.getAllByRole('button',{name:'Open Connections'})[0]!); await settle()
+  expect([go.mock.calls,openedConnection.get()]).toEqual([[['Connections']],{source:'calendar',account:'work'}])
+  openedConnection.set(undefined)
 })
 
 it('announces only what comes up while the app is open, once',async()=>{

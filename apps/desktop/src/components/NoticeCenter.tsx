@@ -11,13 +11,14 @@ import { windowName } from '../limits'
 import { cliNames } from './DoctorPanel'
 import { useOnline } from './OfflineNotice'
 import { openedAsk } from '../openedAsk'
+import { openedConnection } from '../openedConnection'
 
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
-export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'
-const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
-const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security'} as const satisfies Record<NoticePage,MessageKey>
+export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Connections'
+const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',connection_stopped:'Connections',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
+const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Connections:'Open Connections'} as const satisfies Record<NoticePage,MessageKey>
 
 /** Bring the Solum window forward after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
 async function showWindow() {
@@ -46,6 +47,17 @@ function useWords(memory:MemorySystemKind) {
         +' '+t(notice.unclear?'Solum was stopped or could not go on while it did this, so it may have been done. Look before you allow it again.':'Nothing is changed before your yes.')}
       case 'forest_ask': return {title:t('An agent wants to read your memory'),detail:t(notice.viaInbox?'“{name}” comes in through the inbox, with the token that you gave it.':'It calls itself “{name}”, and Solum cannot check that.',{name:notice.agent})
         +' '+t('It reads nothing until you allow it, and then only the pages that you choose.')}
+      case 'connection_stopped': {
+        const since=formatMoment(locale,notice.since)
+        const missing={
+          messages:()=>t('Messages there get no answer.'),
+          calendar:()=>t('Nothing new has come in since {time}, so what you see of it can be out of date.',{time:formatMoment(locale,notice.lastRead??notice.since)}),
+          service:()=>notice.parts?t('Out of reach now: {services}.',{services:notice.parts.join(', ')}):'',
+          tools:()=>t('Its tools cannot be used until then.'),
+        }[notice.of]()
+        return {title:t(notice.cause==='sign_in'?'{name} no longer lets Solum in':'{name} is not working',{name:notice.name}),
+          detail:[t(notice.cause==='sign_in'?'Since {time}. Only you can fix this.':'Since {time}. Solum goes on trying.',{time:since}),missing].filter(Boolean).join(' ')}
+      }
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
       case 'limit': {
@@ -188,6 +200,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   },[open])
   function follow(notice:Notice) {
     if (notice.kind==='forest_ask') openedAsk.set(notice.agentId)
+    if (notice.kind==='connection_stopped') openedConnection.set({source:notice.source,account:notice.account})
     setOpen(false); setPopup([]); if(notice.kind==='meeting_summary'||notice.kind==='task_ended')go(pages[notice.kind],notice.recordId);else go(pages[notice.kind])
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])
