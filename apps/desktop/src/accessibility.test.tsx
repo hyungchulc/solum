@@ -64,7 +64,7 @@ beforeEach(() => {
   } })
   vi.spyOn(api, 'devices').mockResolvedValue({
     door: { enabled: true, open: true, port: 47824, address: 'https://mac.tail1.ts.net:9443', refused: 0 },
-    waiting: [{ id: 'w', name: 'Phone', may: ['note', 'today'], check: '012345', until: '2026-12-01T00:05:00Z' }], devices: [{ id: 'd', name: 'Tablet', may: ['today'], pairedAt: '2026-12-01T00:00:00Z' }],
+    waiting: [{ id: 'w', name: 'Phone', may: ['note', 'today'], check: '012345', until: '2026-12-01T00:05:00Z' }], wishes: [{ id: 'q', device: 'd', name: 'Tablet', may: ['today'], more: ['done'], until: '2026-12-01T00:05:00Z' }], devices: [{ id: 'd', name: 'Tablet', may: ['today'], mayNot: ['done'], since: { today: '2026-12-01T00:00:00Z' }, pairedAt: '2026-12-01T00:00:00Z' }],
   })
   vi.spyOn(api, 'inbox').mockResolvedValue({
     door: { enabled: true, open: true, agentsOff: false, port: 47823, url: 'https://mac.tail1.ts.net', refused: 1 },
