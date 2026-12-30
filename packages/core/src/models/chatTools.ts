@@ -5,6 +5,7 @@ import { McpError } from "../adapters/mcpReach.js";
 import { McpRpcError, type McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
+import type { KeptProject } from "../db/projects.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
@@ -59,6 +60,8 @@ export interface ToolStep {
   savedNote?: {recordId:string;title:string;receiptId:string};
   /** A task or an event that a message of the user asked to add or to change. Its receipt is in the history of the record. */
   change?: {recordId:string;title:string;receiptId:string;made:"create"|"edit";type:"task"|"event"|"project"};
+  /** Where this message belongs. It is written again when the user moves it. */
+  project?: KeptProject;
   /** It has words that the user excludes from meetings, so no model got its input and its text. */
   withheld?: true;
   /** The user took the permission back while it ran, so Solum stopped it. */

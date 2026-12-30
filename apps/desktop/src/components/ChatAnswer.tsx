@@ -13,6 +13,7 @@ import {RecordContextSources} from './RecordContextSources'
 import {AnswerSources} from './TurnHelp'
 import {NoteReceipts} from './NoteReceipt'
 import {ChangeReceipts} from './ChangeReceipt'
+import {ProjectReceipts} from './ProjectReceipt'
 import {TaskReceiptList} from './TaskReceipt'
 import {ToolsUsed} from './ChatTools'
 import {RulesUsed} from './RulesUsed'
@@ -51,7 +52,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   answer.recordContext?.sources.forEach((_,index)=>add('[R'+(index+1)+']'))
   answer.memoryContext?.sources.forEach((_,index)=>add('[M'+(index+1)+']'))
   answer.web?.pages.filter(page=>page.cited).forEach(page=>add('['+page.number+']'))
-  const tools=answer.tools?.filter(step=>!step.savedNote&&!step.change)
+  const tools=answer.tools?.filter(step=>!step.savedNote&&!step.change&&!step.project)
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
@@ -62,6 +63,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
     {/* Live approval and durable Task controls remain outside the disclosure. */}
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}
+    <ProjectReceipts steps={answer.tools} records={records} visible={visible} onOpenRecord={onOpenRecord}/>
     {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}
     {!!answer.web?.searched.length&&!answer.web.pages.length&&<p className="chat-answer-warning">{t('The search named no page, so check this answer yourself.')}</p>}
     {toolWarnings.map((step,index)=><p key={index} className="chat-answer-warning">{step.server}: {step.tool} · {step.outcome==='failed'&&t('Failed. It may have changed something all the same.')}{step.takenBack&&' '+t('You took the permission back while it ran, so Solum stopped it.')}{step.withheld&&' '+t('This has words that you have excluded, so no model got it.')}</p>)}

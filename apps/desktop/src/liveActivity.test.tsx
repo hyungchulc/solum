@@ -118,3 +118,34 @@ it('keeps chat out of Just finished and opens exact foreground receipt for a del
   await screen.findByText('Status: Cancelled');expect(screen.queryByRole('button',{name:'Stop'})).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'Close'}));expect(document.activeElement).toBe(row)
 })
+
+it('goes back to work from before a restart, page by page, and opens exactly the row that was chosen',async()=>{
+  const work=(n:number,extra={})=>({id:'job-'+n,kind:'job' as const,agent:'Solum',task:'Old job '+n,jobId:'j',jobRunId:'r'+n,status:'done' as const,startedAt:'2026-12-20T00:00:00Z',finishedAt:'2026-12-20T00:0'+n+':00.000Z',...extra})
+  const finishedActivity=vi.fn(async(before?:string)=>before?{items:[work(1)]}:{items:[work(3,{partial:true}),work(2)],next:'2026-12-20T00:02:00.000Z'})
+  const jobRun=vi.fn(async(_job:string,run:string)=>({detail:{id:run,jobName:'Old job',steps:[],run:{jobId:'j',summary:'What '+run+' did'}}}))
+  render(<WorkspaceApi value={{finishedActivity,jobRun} as unknown as Api}><LiveActivity activity={emptyLiveActivity()} models={models}/></WorkspaceApi>)
+  expect(finishedActivity).not.toHaveBeenCalled()
+  const earlier=screen.getByText('Earlier').closest('details')!
+  earlier.open=true
+  expect((await screen.findByRole('button',{name:'Open activity: Old job 3'})).textContent).toContain('Partly done')
+  fireEvent.click(screen.getByRole('button',{name:'Show more'}))
+  const oldest=await screen.findByRole('button',{name:'Open activity: Old job 1'})
+  expect(finishedActivity.mock.calls).toEqual([[undefined],['2026-12-20T00:02:00.000Z']])
+  expect(screen.getByRole('button',{name:'Open activity: Old job 3'})).toBeTruthy();expect(screen.queryByRole('button',{name:'Show more'})).toBeNull()
+  oldest.focus();fireEvent.click(oldest)
+  expect(await screen.findByText('What r1 did')).toBeTruthy();expect(jobRun.mock.calls[0]!.slice(0,2)).toEqual(['j','r1'])
+  fireEvent.click(screen.getByRole('button',{name:'Close'}));expect(document.activeElement).toBe(oldest)
+})
+
+it('leads from the details of a Task to its record',async()=>{
+  const run={id:'r',recordId:'rec',state:'admitted',plan:{workers:[{id:'a',role:'Writer',instruction:'x',destination:{model:'claude',place:{at:'provider'}}},{id:'b',role:'Checker',instruction:'y',destination:{model:'claude',place:{at:'provider'}}}]}}
+  const taskRun=vi.fn(async()=>({run,start:'finished',payloads:[],dispatch:{workers:[],waiting:[]},workerSummary:{planned:2,notStarted:0,sending:0,queued:0,claimed:0,succeeded:1,failed:1,held:0,cancelled:0,uncertain:0}}))
+  const openRecord=vi.fn()
+  const activity=assembleLiveActivity([],[{id:'w',kind:'task_worker',agent:'claude',task:'Fixture Task',taskRunId:'r',taskRecordId:'rec',actuallyStarted:true,status:'done',startedAt:'2026-12-29T00:00:00Z',finishedAt:'2026-12-29T00:01:00Z'}],[])
+  render(<WorkspaceApi value={{taskRun} as unknown as Api}><LiveActivity activity={activity} models={models} onOpenRecord={openRecord}/></WorkspaceApi>)
+  fireEvent.click(screen.getByRole('button',{name:'Open activity: Fixture Task'}))
+  // One worker of two has failed, so it is not simply finished.
+  expect(await screen.findByText('Partly done')).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button',{name:'Open task in One DB'}))
+  expect(openRecord).toHaveBeenCalledExactlyOnceWith('rec');expect(screen.queryByRole('dialog')).toBeNull()
+})

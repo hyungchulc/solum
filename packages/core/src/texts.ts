@@ -1007,6 +1007,8 @@ export const ERROR_TEXTS = [
   "The sync folder must not be the workspace, in it or around it. A sync service would copy the open database.",
   "This workspace is itself in a folder that a sync service copies. Move it to a local folder first.",
   "This passphrase does not open the sync folder, or its key file is not whole yet. Nothing was changed.",
+  "This message is not there any more.",
+  "Stale choice: this project is not there any more, or it is archived. Nothing was changed.",
   "Stale choice: sync is already on.",
   "Stale choice: the sync folder is not as it was when you looked at it. Look at it again.",
   "Stale choice: one of the two versions has changed since you looked. Look at them again.",
