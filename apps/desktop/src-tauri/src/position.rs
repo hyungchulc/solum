@@ -257,6 +257,10 @@ mod tests {
             serde_json::to_string(&Whereabouts::Nowhere(Nowhere::ServicesOff)).unwrap(),
             r#"{"nowhere":"services-off"}"#
         );
+        assert_eq!(
+            serde_json::to_string(&Nowhere::Timeout).unwrap(),
+            r#""timeout""#
+        );
     }
     #[test]
     fn asks_only_when_macos_allows_it_and_never_guesses() {
