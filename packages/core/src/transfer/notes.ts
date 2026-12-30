@@ -202,11 +202,11 @@ const nameOf = (path: string) => withoutNotionId(posix.basename(path).replace(/\
 
 const PLAIN = { within: [], related: [], attached: [], differences: [] } satisfies Partial<Draft>;
 
-function noteOf(path: string, text: string, origin: string): Draft {
+function noteOf(path: string, text: string, origin: string, isNotion = false): Draft {
   const { front, body: written } = splitFront(text), { name, id } = nameOf(path);
   const fields = fieldsOf([...front].filter(([key]) => lower(key) !== "title"));
   const own = [...front].find(([key]) => lower(key) === "title")?.[1];
-  let body = written.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd(), title = own === undefined || own === null ? "" : String(own).trim();
+  let body = withPlainTargets(written, isNotion).replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd(), title = own === undefined || own === null ? "" : String(own).trim();
   if (!title) {
     const heading = /^#[ \t]+(.+?)[ \t]*(?:\r?\n\s*|$)/.exec(body);
     title = heading?.[1] ?? name;
@@ -245,8 +245,26 @@ const linkOf = ({ target }: WrittenLink) => target.replace(/\\$/, "").trim();
 const isHtml = (path: string) => /\.html?$/i.test(path);
 /** The id at the end of an address of Notion, or of the name of a file. */
 const notionIdIn = (target: string) => /(?:^|[^0-9a-f])([0-9a-f]{32})(?:\.(?:md|html?)|(?:_all)?\.csv)?(?:[?#].*)?$/i.exec(target)?.[1]!.toLowerCase();
-/** Notion leaves the brackets of a title in the address of a link, which would end there. */
-const withPlainTargets = (text: string) => text.replace(/\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)+)\)/g, (_, target: string) => `](${target.replaceAll("(", "%28").replaceAll(")", "%29")})`);
+/** Where a Markdown link leads, when there are brackets in it, with < and > around it or without. */
+const BRACKETED = /(?<=\]\()(?:<([^<>\n]*[()][^<>\n]*)>|[^()\s<>]*(?:\([^()\s]*\)[^()\s]*)+)(?=(?:[ \t]+"[^"\n]*")?\))/g;
+/**
+ * "photo (1).png" is how computers call a second file, and other apps leave its brackets in the address of a link, which would end
+ * there. What is in code stays as it is written, and so do addresses on the web, unless Notion made them.
+ */
+function withPlainTargets(text: string, isNotion: boolean): string {
+  const plain = withoutCode(text);
+  return text.split(/(\r?\n)/).map((line, i) => {
+    if (i % 2) return line;
+    let made = "", end = 0;
+    for (const { 0: written, 1: inside, index } of plain[i / 2]!.matchAll(BRACKETED)) {
+      const target = inside ?? written;
+      if (!isNotion && leadsOut(target)) continue;
+      made += line.slice(end, index) + target.trim().replace(/[()\s]|%(?![\da-f]{2})/gi, (c) => (c === "(" ? "%28" : c === ")" ? "%29" : encodeURIComponent(c)));
+      end = index + written.length;
+    }
+    return made + line.slice(end);
+  }).join("");
+}
 /** In Markdown, Notion writes its callouts as <aside>. */
 function withQuotes(draft: Draft): Draft {
   const lines = draft.body.split(/\r?\n/), names: string[] = [];
@@ -312,7 +330,7 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
     }
     if (isNotion && isTwice(path, nameOf(path).id)) continue;
     const { front, body } = isExport ? splitFront(text) : { front: undefined, body: "" };
-    drafts.push(front?.has("solum_id") ? recordOf(path, front, body) : isNotion ? withQuotes(noteOf(path, withPlainTargets(text), origin)) : noteOf(path, text, origin));
+    drafts.push(front?.has("solum_id") ? recordOf(path, front, body) : isNotion ? withQuotes(noteOf(path, text, origin, true)) : noteOf(path, text, origin));
   }
   const notePath = finder([...contents.keys()].filter(isNote)), filePath = finder(files.map(({ path }) => path).filter((path) => !isNote(path)));
   const bySource = new Map(drafts.map((draft) => [draft.source, draft])), byIdentity = new Map<string, Draft>();

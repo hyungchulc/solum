@@ -17,6 +17,8 @@ export const toNote = (why: Error): AppPluginNote => {
 /** After a backup was restored, no plugin starts until the user has looked at it again. A backup can be somebody else's. */
 export function switchOffRestoredPlugins(sqlite: DatabaseSync): void {
   if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'app_plugins'").get()) return;
+  // The scheduler forgets their jobs. The next yes shows them again, and puts them back.
+  sqlite.exec("DELETE FROM scheduler_jobs WHERE type = 'app_plugin'");
   const why = told(StaleAppPluginError, "A backup was restored, so this plugin is off. Look at it again before you switch it on.");
   sqlite.prepare("UPDATE app_plugins SET enabled = 0, digest = NULL, note = ?").run(JSON.stringify(toNote(why)));
 }
