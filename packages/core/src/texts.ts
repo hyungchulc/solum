@@ -700,6 +700,8 @@ export const ERROR_TEXTS = [
   // memory pages
   "This page was changed elsewhere while it was open here. Nothing was saved.",
   "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}",
+  "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.",
+  "This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: {path}",
   "This page or folder of the memory cannot be read: {path}",
   "This is not a page of this memory: {path}",
   "This memory is read-only in Solum.",
@@ -821,6 +823,7 @@ export const ERROR_TEXTS = [
   "This recovery key does not open this library.",
   "This library of Reprise is damaged, or it is not one.",
   "No library of Reprise was found there.",
+  "Solum may not read this library. Allow it in the settings of your computer, and try again.",
   "There is not enough free space to read this library.",
   "Reprise is open, or it was not closed cleanly. Open Reprise, quit it, and try again.",
   "Reprise changed this library meanwhile. Quit Reprise and try again.",

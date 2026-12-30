@@ -337,6 +337,12 @@ fn review_copy(policy: &ReviewPolicy, language: &str) -> NativeReviewCopy {
     match language{
         "ko"=>NativeReviewCopy{title:"이 Mac에서 화면 텍스트를 한 번 캡처할까요?".into(),message:format!("화면 픽셀은 이 Mac의 메모리에서 OCR로 분석되고 텍스트만 저장됩니다. 이미지, 동영상, 오디오를 저장하거나 전송하지 않습니다. macOS 화면 기록 및 손쉬운 사용 권한이 별도로 필요할 수 있습니다.\n\n설정된 간격: {i}초 (이번에는 한 번만 캡처). 제외 앱 {a}개, 알림 앱 {n}개, 제외 알림 키워드 {k}개. 보안 입력은 캡처하지 않습니다. 비밀정보 제거: {}.\n\n동의 후 4초 안에 원하는 앱으로 전환하세요. 반복 캡처하지 않습니다.",if policy.scrub{"켜짐"}else{"꺼짐"}),cancel:"취소",confirm:"한 번 캡처"},
         "ja"=>NativeReviewCopy{title:"この Mac で画面テキストを一度収集しますか？".into(),message:format!("画面ピクセルをこの Mac のメモリで OCR 分析し、テキストのみを保存します。画像・動画・音声は保存または送信しません。macOS の画面収録・アクセシビリティ許可が別途必要な場合があります。\n\n設定された間隔: {i} 秒（今回は一度だけ）。除外アプリ {a}、通知アプリ {n}、除外通知キーワード {k}。セキュア入力は収集しません。機密情報の除去: {}。\n\n同意後 4 秒以内に対象のアプリに切り替えてください。繰り返し収集はしません。",if policy.scrub{"オン"}else{"オフ"}),cancel:"キャンセル",confirm:"一度収集"},
+        "zh-Hans"=>NativeReviewCopy{title:"要在这台 Mac 上截取一次屏幕文字吗？".into(),message:format!("屏幕像素只在这台 Mac 的内存中由 OCR 分析，仅存储文字。不会存储或发送图像、视频或音频。可能还需要另外给予 macOS 的屏幕录制和辅助功能权限。\n\n设置的间隔：{i} 秒（这次只截取一次）。排除的 App：{a} 个；通知 App：{n} 个；通知关键词：{k} 个。安全输入绝不会被截取。清除机密信息：{}。\n\n确认后，请在 4 秒内切换到你想截取的 App。不会重复截取。",if policy.scrub{"开启"}else{"关闭"}),cancel:"取消",confirm:"截取一次"},
+        "zh-Hant"=>NativeReviewCopy{title:"要在這部 Mac 上擷取一次螢幕文字嗎？".into(),message:format!("螢幕像素只在這部 Mac 的記憶體中以 OCR 分析，只儲存文字。不會儲存或傳送影像、影片或音訊。可能還需要另外給予 macOS 的螢幕錄製和輔助使用權限。\n\n設定的間隔：{i} 秒（這次只擷取一次）。排除的 App：{a} 個；通知 App：{n} 個；通知關鍵字：{k} 個。安全輸入絕不會被擷取。清除機密資訊：{}。\n\n確認後，請在 4 秒內切換到你想擷取的 App。不會重複擷取。",if policy.scrub{"開啟"}else{"關閉"}),cancel:"取消",confirm:"擷取一次"},
+        "es"=>NativeReviewCopy{title:"¿Capturar una vez el texto de la pantalla en este Mac?".into(),message:format!("Los píxeles de la pantalla se analizan con OCR solo en la memoria de este Mac; únicamente se guarda el texto. No se guardan ni se envían imágenes, video ni audio. Puede que hagan falta por separado los permisos de macOS de grabación de pantalla y de accesibilidad.\n\nIntervalo configurado: {i} segundos (esta vez, una sola captura). Apps excluidas: {a}; apps de notificaciones: {n}; palabras clave de notificaciones: {k}. La entrada segura nunca se captura. Eliminación de secretos: {}.\n\nDespués de confirmar, cambia a la app que quieras en menos de 4 segundos. No se repite la captura.",if policy.scrub{"activada"}else{"desactivada"}),cancel:"Cancelar",confirm:"Capturar una vez"},
+        "pt-BR"=>NativeReviewCopy{title:"Capturar o texto da tela uma vez neste Mac?".into(),message:format!("Os pixels da tela são analisados por OCR só na memória deste Mac; apenas o texto é guardado. Nenhuma imagem, vídeo ou áudio é guardado ou enviado. As permissões do macOS de Gravação de Tela e Acessibilidade podem ser necessárias à parte.\n\nIntervalo configurado: {i} segundos (desta vez, uma única captura). Apps excluídos: {a}; apps de notificação: {n}; palavras-chave de notificação: {k}. A entrada segura nunca é capturada. Remoção de segredos: {}.\n\nDepois de confirmar, mude para o app desejado em até 4 segundos. A captura não se repete.",if policy.scrub{"ativada"}else{"desativada"}),cancel:"Cancelar",confirm:"Capturar uma vez"},
+        "fr"=>NativeReviewCopy{title:"Capturer une fois le texte à l’écran sur ce Mac ?".into(),message:format!("Les pixels de l’écran sont analysés par OCR uniquement dans la mémoire de ce Mac ; seul le texte est enregistré. Aucune image, vidéo ou piste audio n’est enregistrée ni envoyée. Les autorisations macOS d’enregistrement de l’écran et d’accessibilité peuvent être nécessaires séparément.\n\nIntervalle configuré : {i} secondes (une seule capture cette fois). Apps exclues : {a} ; apps de notification : {n} ; mots-clés de notification : {k}. La saisie sécurisée n’est jamais capturée. Suppression des secrets : {}.\n\nAprès avoir confirmé, passez à l’app voulue dans les 4 secondes. La capture ne se répète pas.",if policy.scrub{"activée"}else{"désactivée"}),cancel:"Annuler",confirm:"Capturer une fois"},
+        "de"=>NativeReviewCopy{title:"Bildschirmtext auf diesem Mac einmal aufnehmen?".into(),message:format!("Die Bildpunkte des Bildschirms werden nur im Speicher dieses Mac per OCR ausgewertet; gespeichert wird nur Text. Bilder, Videos oder Ton werden weder gespeichert noch gesendet. Die macOS-Berechtigungen für Bildschirmaufnahme und Bedienungshilfen können zusätzlich nötig sein.\n\nEingestellter Abstand: {i} Sekunden (diesmal nur eine Aufnahme). Ausgeschlossene Apps: {a}; Apps für Mitteilungen: {n}; Stichwörter in Mitteilungen: {k}. Sichere Eingaben werden nie aufgenommen. Entfernen von Geheimnissen: {}.\n\nWechsle nach dem Bestätigen innerhalb von 4 Sekunden zur gewünschten App. Die Aufnahme wiederholt sich nicht.",if policy.scrub{"an"}else{"aus"}),cancel:"Abbrechen",confirm:"Einmal aufnehmen"},
         _=>NativeReviewCopy{title:"Capture screen text once on this Mac?".into(),message:format!("Screen pixels are analysed locally in memory for OCR; only text is stored on this Mac. No images, video or audio are stored or sent. macOS Screen Recording and Accessibility permissions may be required separately.\n\nConfigured interval: {i} seconds (one capture only). Excluded apps: {a}; notification apps: {n}; notification keywords: {k}. Secure input is never captured. Secret scrubbing: {}.\n\nAfter confirming, switch to your intended app within 4 seconds. No repeated capture.",if policy.scrub{"on"}else{"off"}),cancel:"Cancel",confirm:"Capture once"},
     }
 }
@@ -1562,6 +1568,18 @@ pub(super) mod tests {
             }
         ));
         assert_eq!(checked, 2);
+        let policy = review_policy(&bound, canonical).unwrap();
+        let mut titles = std::collections::HashSet::new();
+        for language in [
+            "en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de",
+        ] {
+            let copy = review_copy(&policy, language);
+            assert!(copy.message.contains('5') && copy.message.contains("OCR"));
+            assert_eq!(copy.message.matches("\n\n").count(), 2);
+            assert_ne!(copy.cancel, copy.confirm);
+            assert!(titles.insert(copy.title), "{language}");
+        }
+        assert_eq!(review_copy(&policy, "sv").cancel, "Cancel");
         assert!(!confirm_review(&bound, canonical, "en", || true, |_| false));
         let mut checks = 0;
         assert!(!confirm_review(
