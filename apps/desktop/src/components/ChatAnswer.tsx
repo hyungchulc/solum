@@ -9,6 +9,7 @@ import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
 import {MODE_NAMES,modelName as nameOfModel} from '../modelChoice'
 import {accountIn} from '../../../../packages/core/src/models/accountIds'
 import {insteadText} from '../limits'
+import {closeMarkdown} from '../markdown/partial'
 import {CopyButton,Markdown} from './Markdown'
 import {ContextSources,type SourceDoor} from './ContextSources'
 import {AnswerSources} from './TurnHelp'
@@ -26,6 +27,17 @@ const OLD_NO_AI='No language model was used. Solum Local cannot choose search to
 /** Whether this says that no AI has answered, and not something that Solum Local found. */
 export const isNoAi=({reply,modelUsed}:{reply:string;modelUsed?:string})=>modelUsed==='solum-local'&&(reply===OLD_NO_AI||(Object.values(NO_AI_TEXTS) as string[]).includes(reply))
 
+function AnswerHeader({identity,model,children}:{identity?:Identity;model?:string;children?:ReactNode}) {
+  return <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong>{model&&<span aria-hidden="true">·</span>}</>}{model&&<span dir="auto">{model}</span>}{children}</div>
+}
+
+/** What there is of an answer that is not complete. A screen reader gets the answer once, when it is there, and not each piece. */
+export function PartialAnswer({text,identity,model,writing}:{text:string;identity?:Identity;model?:string;writing:boolean}) {
+  return <article className="message-assistant chat-answer" aria-live="off" aria-busy={writing}>
+    <AnswerHeader identity={identity} model={model}/>
+    <Markdown text={closeMarkdown(text)}/>
+  </article>
+}
 const PLACES={records:'Notes, tasks and events',captures:'Captures of the screen',meetings:'Meetings',memory:'Memory'} as const satisfies Record<LookPlace,MessageKey>
 /** Where Solum looked for this answer. A place that failed once and was searched after that has been searched. */
 function looksOf(steps:readonly ToolStep[]=[]):{nothing:LookPlace[];failed:LookPlace[];keptBack:number} {
@@ -65,7 +77,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
-    <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong><span aria-hidden="true">·</span></>}<span dir="auto">{nameOf(answer.modelUsed)}</span>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</div>
+    <AnswerHeader identity={identity} model={nameOf(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
     <Markdown text={text} citations={citationActions}/>
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
