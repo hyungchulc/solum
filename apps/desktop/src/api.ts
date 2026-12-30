@@ -86,7 +86,7 @@ import type { OutboundKind } from '../../../packages/core/src/privacy/outboundRe
 import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft, AddedEntry, TakenEntry } from '../../../packages/core/src/extensions/extensions'
 import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../../../packages/core/src/extensions/skills'
 import type { SkillFinds, SkillSource } from '../../../packages/core/src/extensions/skillSources'
-import type { Device, DeviceDoor, WaitingDevice } from '../../../packages/core/src/adapters/devices'
+import type { Device, DeviceDoor, DeviceRight, DeviceWish, WaitingDevice } from '../../../packages/core/src/adapters/devices'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
 import type { FunnelLook } from '../../../packages/core/src/adapters/funnel'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
@@ -199,6 +199,8 @@ export interface DevicesState {
   /** Until when the code for pairing is good. The code itself is only in the answer that made it. */
   codeUntil?:string
   waiting:WaitingDevice[]
+  /** What devices that are let in ask for. */
+  wishes:DeviceWish[]
   devices:Device[]
 }
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
@@ -909,9 +911,13 @@ export const api = {
   devices: () => request<DevicesState>('devices'),
   changeDevices: (change:Partial<DeviceDoor>) => request<DevicesState>('devices','PATCH',change),
   newDeviceCode: () => post<DevicesState&{code:string}>('devices/code'),
-  /** A yes to exactly the device that was shown. */
-  allowDevice: (device:string) => post<DevicesState>('devices/waiting/'+id(device)),
+  /** A yes to exactly the device that was shown, for what is switched on. */
+  allowDevice: (device:string,may:DeviceRight[]) => post<DevicesState>('devices/waiting/'+id(device),{may}),
   refuseDevice: (device:string) => request<DevicesState>('devices/waiting/'+id(device),'DELETE'),
+  /** The same for exactly the question that was shown, of a device that is let in. */
+  allowDeviceWish: (wish:string,may:DeviceRight[]) => post<DevicesState>('devices/wishes/'+id(wish),{may}),
+  refuseDeviceWish: (wish:string) => request<DevicesState>('devices/wishes/'+id(wish),'DELETE'),
+  setDeviceRight: (device:string,right:DeviceRight,allowed:boolean) => request<DevicesState>('devices/'+id(device),'PATCH',{right,allowed}),
   endDevice: (device:string) => request<DevicesState>('devices/'+id(device),'DELETE'),
   inbox: () => request<InboxState>('inbox'),
   /** Closing it or another port can start Tailscale, for the address that Solum has opened. */

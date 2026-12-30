@@ -2,7 +2,7 @@ import http from "node:http";
 import type { Socket } from "node:net";
 import { BRIDGE_PORT, DEVICE_RIGHTS, reasonOf, textOf, told, type DeviceDoor, type DeviceRight, type Devices, type SolumText } from "@solum/core";
 import { Brake, INBOX_SERVER_LIMITS, readBody, Refused } from "./inboxServer.js";
-import { asObject, InputError, optStrings, reqString, type Input } from "./validate.js";
+import { asObject, InputError, optBoolean, optStrings, reqString, type Input } from "./validate.js";
 
 /** Connections, times and tries are those of the inbox for agents. */
 const { connections: MOST, headersMs, requestMs, connectionMs, wrong, requests } = INBOX_SERVER_LIMITS;
@@ -12,7 +12,23 @@ type Known = NonNullable<ReturnType<Devices["whose"]>>;
 const ROUTES: Record<string, { method: "GET" | "POST"; right: DeviceRight; run(devices: Devices, device: Known, body: Input): object }> = {
   "/v1/note": { method: "POST", right: "note", run: (devices, device, body) => devices.writeNote(device, { text: reqString(body, "text"), key: reqString(body, "key") }) },
   "/v1/today": { method: "GET", right: "today", run: (devices, device) => devices.dueToday(device) },
+  "/v1/done": {
+    method: "POST", right: "done", run: (devices, device, body) => {
+      const done = optBoolean(body, "done");
+      if (done === undefined) throw new InputError("done is required.");
+      return devices.checkOff(device, { id: reqString(body, "id"), done, key: reqString(body, "key") });
+    },
+  },
 };
+
+/** An app that is newer than this Solum hears what it can ask for. */
+class UnknownRight extends InputError {}
+/** Refused as a whole, so the user is never asked for less than the device wanted. */
+function rightsOf(body: Input): DeviceRight[] {
+  const may = optStrings(body, "may") ?? [];
+  if (may.some((right) => !(DEVICE_RIGHTS as readonly string[]).includes(right))) throw new UnknownRight(`A device can ask for: ${DEVICE_RIGHTS.join(", ")}.`);
+  return may as DeviceRight[];
+}
 
 /** The same for no token, a wrong one, a used code and a device that was ended, so that a stranger learns nothing from it. */
 const unknown = () => new Refused(401, "This needs a good token.", { "WWW-Authenticate": "Bearer" });
@@ -134,7 +150,7 @@ export class DeviceServer {
       if (error instanceof Refused) ({ status, headers } = error);
       else if (error instanceof InputError || error instanceof TypeError) status = 400;
       else { console.error(error); status = 500; }
-      body = { error: status === 500 ? "Internal error." : (error as Error).message };
+      body = { error: status === 500 ? "Internal error." : (error as Error).message, ...(error instanceof UnknownRight && { knows: DEVICE_RIGHTS }) };
     }
     res.writeHead(status, { ...headers, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" });
     res.end(JSON.stringify(body));
@@ -163,20 +179,37 @@ export class DeviceServer {
     if (brake.hit()) throw new Refused(429, "Too many requests. Wait a minute.", { "Retry-After": "60" });
     if (path === "/v1/device") {
       only(req, "GET");
-      return device.waits ? { state: "waiting" } : { state: "allowed", name: device.name, may: device.may };
+      return device.waits ? { state: "waiting" } : this.standing(device);
     }
     if (device.waits) throw new Refused(403, "The user has not said yes yet.");
-    const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined;
-    if (!route) throw new Refused(404, "There is nothing here.");
-    only(req, route.method);
-    const body = route.method === "POST" ? jsonOf(await readBody(req)) : {};
+    const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined, wishes = path === "/v1/rights";
+    if (!route && !wishes) throw new Refused(404, "There is nothing here.");
+    only(req, route?.method ?? "POST");
+    const body = req.method === "POST" ? jsonOf(await readBody(req)) : {};
     // The user can have ended the device or closed the door meanwhile. After this line, nothing waits before it is done.
     if (this.server !== server) throw new Refused(503, "The door for devices is closed.");
     const now = this.devices.whose(token!);
     if (now?.id !== device.id) throw this.stranger();
+    // Asking for a right needs none.
+    if (!route) return this.wish(now, body);
     if (!now.may.includes(route.right)) throw new Refused(403, "The user has not allowed this device to do that.");
     this.devices.seen(now.id);
     return route.run(this.devices, now, body);
+  }
+
+  /** How it stands with a device that is let in. */
+  private standing({ id, name, may }: Known): object {
+    const wish = this.devices.wishes().find(({ device }) => device === id);
+    return { state: "allowed", name, may, knows: DEVICE_RIGHTS, ...(wish && { asks: wish.more, until: wish.until }) };
+  }
+
+  private wish(device: Known, body: Input): object {
+    const wanted = rightsOf(body);
+    if (!wanted.length) throw new InputError("may must have something that the device wants to do.");
+    this.devices.seen(device.id);
+    const { again } = this.devices.wish(device.id, wanted);
+    if (again !== undefined) throw new Refused(429, "The user has not said yes to that, and is not asked again so soon.", { "Retry-After": `${Math.ceil(again / 1000)}` });
+    return this.standing(device);
   }
 
   private async pair(req: http.IncomingMessage, server: http.Server): Promise<object> {
@@ -184,10 +217,8 @@ export class DeviceServer {
     const raw = await readBody(req);
     if (this.server !== server) throw new Refused(503, "The door for devices is closed.");
     try {
-      const body = jsonOf(raw), may = optStrings(body, "may") ?? [], other = may.find((right) => !(DEVICE_RIGHTS as readonly string[]).includes(right));
-      // Refused as a whole, before the code is looked at, so the user is never asked for less than the device wanted.
-      if (other !== undefined) throw new InputError(`A device can ask for: ${DEVICE_RIGHTS.join(", ")}.`);
-      const asked = this.devices.ask(reqString(body, "secret"), { name: reqString(body, "name"), may: may as DeviceRight[] });
+      // The rights are looked at before the code, so that a wrong one does not use it up.
+      const body = jsonOf(raw), may = rightsOf(body), asked = this.devices.ask(reqString(body, "secret"), { name: reqString(body, "name"), may });
       if (asked) return { state: "waiting", ...asked };
     } catch (error) { throw this.stranger(error as Error); }
     throw this.stranger();

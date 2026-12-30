@@ -67,7 +67,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   memory: {
     activeSystem: "memory-forest", autoIndexCaptures: true, defaultSearchLimit: 20, timelineWindowDays: 30,
-    retrievalMode: "hybrid", keywordWeight: 60, vectorWeight: 40, hierarchyWeight: 20, rerank: true, embeddingModel: "",
+    retrievalMode: "hybrid", keywordWeight: 60, vectorWeight: 40, hierarchyWeight: 20, rerank: true, embeddingModel: "", homePlugin: "",
   },
   connections: {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
@@ -260,6 +260,7 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     if (path === "memory.activeSystem" && !/^(memory-forest|llm-wiki|custom:[a-z0-9-]+)$/.test(value)) {
       throw new TypeError(`${path} must be memory-forest, llm-wiki or custom: and the id of a memory plugin.`);
     }
+    if (path === "memory.homePlugin" && value && !/^custom:[a-z0-9-]+$/.test(value)) throw new TypeError(`${path} must be custom: and the id of a memory plugin, or empty.`);
     if (path === "scheduler.timeZone" && value.trim()) {
       try {
         zoneOffset(value.trim());
