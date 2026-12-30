@@ -37,16 +37,15 @@ async function run(path: string, args: string[], signal: AbortSignal, env: NodeJ
       const child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, detached: OWN_GROUP, env: { ...own, ...env } });
       const end = endsWithGroup(child);
       let stdout = "", stderr = "", bytes = 0, over = false, answer: UsageAnswer | undefined;
-      const stop = (found?: UsageAnswer) => {
+      const stop = (found?: UsageAnswer, soon = false) => {
+        if (soon) end(true);
         if (over) return;
         over = true; answer = found;
-        end();
-        // What has left the group could keep them open for ever.
-        child.stdout.destroy(); child.stderr.destroy();
+        end(soon);
       };
-      const aborted = () => stop();
+      const aborted = () => stop(undefined, true);
       signal.addEventListener("abort", aborted, { once: true });
-      if (signal.aborted) stop();
+      if (signal.aborted) aborted();
       child.once("error", () => { signal.removeEventListener("abort", aborted); resolve(undefined); });
       child.once("close", (code) => {
         signal.removeEventListener("abort", aborted);

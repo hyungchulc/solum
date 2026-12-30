@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkSignIn, findExecutable } from "./providers.js";
+import { checkSignIn, CODEX_OFF, findExecutable } from "./providers.js";
 import type { ModelLimit } from "./limits.js";
 import { endsWithGroup, OWN_GROUP } from "./ownGroup.js";
 import { askClaudeUsage, askGrokOrCursorUsage, type UsageAnswer } from "./usagePrograms.js";
@@ -122,28 +122,27 @@ async function cliQuota(path: string, model: string, signal: AbortSignal): Promi
     return await new Promise<unknown>((resolve) => {
       if (signal.aborted) return resolve(undefined);
       const codex = model === "codex";
-      const child = spawn(path, codex ? ["app-server", "--listen", "stdio://"] : ["usage", "--json"],
+      const child = spawn(path, codex ? ["app-server", "--listen", "stdio://", ...CODEX_OFF] : ["usage", "--json"],
         { cwd, stdio: [codex ? "pipe" : "ignore", "pipe", "ignore"], windowsHide: true, detached: OWN_GROUP });
       const end = endsWithGroup(child);
       let finished = false, data = "", bytes = 0, answer: unknown;
-      const finish = (value?: unknown) => {
+      const finish = (value?: unknown, soon = false) => {
+        if (soon) end(true);
         if (finished) return;
         finished = true; answer = value;
-        signal.removeEventListener("abort", stop);
-        child.stdin?.end();
-        end();
-        // What has left the group could keep it open for ever.
-        child.stdout?.destroy();
+        end(soon);
       };
-      const stop = () => finish();
+      const stop = () => finish(undefined, true);
       signal.addEventListener("abort", stop, { once: true });
       if (signal.aborted) stop();
-      child.on("error", () => { finish(); resolve(undefined); });
+      child.on("error", () => { signal.removeEventListener("abort", stop); finish(); resolve(undefined); });
       child.on("close", code => {
+        signal.removeEventListener("abort", stop);
         if (!codex && !finished && code === 0) { try { answer = JSON.parse(data); } catch { /* unknown */ } }
         finish(answer); resolve(answer);
       });
-      child.stdin?.on("error", stop);
+      // It has closed its input, so it is about to end.
+      child.stdin?.on("error", () => finish());
       const send = (value: ObjectMap) => { if (!finished) child.stdin?.write(JSON.stringify(value) + "\n"); };
       if (codex) send({ id: 1, method: "initialize", params: { clientInfo: { name: "solum", version: "0.1.0" }, capabilities: { experimentalApi: false, requestAttestation: false, explicitGatewayOauth: true } } });
       let initialized = false;

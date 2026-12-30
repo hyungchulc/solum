@@ -220,6 +220,10 @@ const SEALED_KEEP = [
   "SystemRoot", "SYSTEMROOT", "windir", "WINDIR", "ComSpec", "COMSPEC", "PATHEXT", "Pathext", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
 ] as const;
 
+/** For every start of Codex. It has no single switch for its tools. What a newer version adds still meets the read-only sandbox. */
+export const CODEX_OFF: readonly string[] = ["shell_tool", "unified_exec", "view_image", "apps", "plugins", "hooks", "multi_agent", "browser_use",
+  "computer_use", "image_generation"].flatMap((feature) => ["-c", `features.${feature}=false`]);
+
 const CLI_PROVIDERS: Record<string, CliProvider> = {
   claude: {
     name: "Claude",
@@ -301,9 +305,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     args: [
       "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
       "--sandbox", "read-only", "-c", 'web_search="disabled"',
-      // Codex has no single switch for its tools. What a newer version adds still meets the read-only sandbox.
-      ...["shell_tool", "unified_exec", "view_image", "apps", "plugins", "hooks", "multi_agent", "browser_use",
-        "computer_use", "image_generation"].flatMap((feature) => ["-c", `features.${feature}=false`]),
+      ...CODEX_OFF,
       "-",
     ],
     effort: (level) => ["-c", `model_reasoning_effort="${level}"`],

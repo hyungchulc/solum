@@ -35,7 +35,7 @@ describe("reported subscription quota",()=>{
     install("codex", `
       const args=process.argv.slice(2).join(" ");
       if(args==="login status") process.exit(0);
-      if(args!=="app-server --listen stdio://") process.exit(9);
+      if(!args.startsWith("app-server --listen stdio:// -c features.")) process.exit(9);
       require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
         const m=JSON.parse(line);
         if(m.method==="initialize")console.log(JSON.stringify({id:1,result:{userAgent:"fake"}}));
