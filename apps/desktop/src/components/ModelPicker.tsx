@@ -14,13 +14,15 @@ export const modelLabel=(id:string,models:Bootstrap['models'],t:ReturnType<typeo
 }
 
 /** Empty follows the default of the workspace, which solumd reads when it gets the request. */
-export function ModelPicker({models,label,picked,defaultModel,disabled,onChange,learn}:{
+export function ModelPicker({models,every=models,label,picked,defaultModel,disabled,onChange,learn}:{
   models:Bootstrap['models']; label:string; picked:string; defaultModel:string; disabled:boolean; onChange:(id:string)=>void
+  /** With the exact versions, one of which the default can be. They are not offered here. */
+  every?:Bootstrap['models']
   /** When given, picking a model whose terms say that what is sent to it may learn asks first, unless a yes to the current terms is on record. */
   learn?: LearnChoice
 }) {
   const {t}=useI18n()
-  const unavailableDefault=defaultModel==="grok"&&!models.some(model=>model.id==="grok"&&model.available)
+  const unavailableDefault=(defaultModel==="grok"||defaultModel.includes('/'))&&!every.some(model=>model.id===defaultModel&&model.available)
   const name=(id:string)=>modelLabel(id,models,t)
   const [asking,setAsking]=useState<Bootstrap['models'][number]>(), [problem,setProblem]=useState('')
   // A yes that was just kept here, so this picker asks nothing more before the workspace is read again.
@@ -41,7 +43,7 @@ export function ModelPicker({models,label,picked,defaultModel,disabled,onChange,
   }
   return <>
     <select className="field model-picker" aria-label={label} value={picked} disabled={disabled} onChange={e=>choose(e.target.value)}>
-      <option value="" disabled={unavailableDefault}>{t('Workspace default: {model}',{model:name(defaultModel)})}{unavailableDefault?' · '+t('Unavailable'):''}</option>
+      <option value="" disabled={unavailableDefault}>{t('Workspace default: {model}',{model:modelLabel(defaultModel,every,t)})}{unavailableDefault?' · '+t('Unavailable'):''}</option>
       {picked&&!models.some(m=>m.id===picked)&&<option value={picked}>{picked+' · '+t('Unavailable')}</option>}
       {models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{name(m.id)}{m.available?'':' · '+t('Unavailable')}</option>)}
     </select>
