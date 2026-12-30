@@ -1,3 +1,4 @@
+import type { TaskRepeat } from "./calendar/repeat.js";
 import type { CaptionLanguage } from "./captions/captions.js";
 import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
@@ -116,6 +117,8 @@ export interface OneDbRecord {
   dueAt?: string;
   startAt?: string;
   endAt?: string;
+  /** Of a task that repeats: how, and which one of the series this is. */
+  repeat?: TaskRepeat;
   /** Set while the record is bookmarked. */
   bookmarkedAt?: string;
   /** Ids of the records it is part of, such as the project of a task. Left out when there are none. */
@@ -600,6 +603,13 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
+    /** Tell when a task is due and before an event begins. */
+    dueReminders: boolean;
+    /** The hour at which a task or an event of a whole day is told. */
+    dueDayHour: number;
+    /** So many minutes before its time. 0 is at its time. */
+    dueTaskLeadMin: number;
+    dueEventLeadMin: number;
     /** What is spoken into the message field of a chat. Empty is the language of the captions, and without one that of the app. */
     voiceLanguage: "" | CaptionLanguage;
     /** Letting go of the microphone button of a chat also sends the message. */

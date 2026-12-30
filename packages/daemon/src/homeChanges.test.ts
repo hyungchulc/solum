@@ -93,7 +93,32 @@ describe("Home", () => {
     expect((await undo(done)).data.state).toBe("undone"); expect(ctx.db.getRecord(report)!.status).toBe("todo");
   });
 
+  it("makes a task that repeats in the user's words, closes one time of it, and leaves one open task after Undo", async () => {
+    model(CONSIDER, { tool: "create_task", title: "월세 내기", when: "2027-02-01", repeat: { rule: "FREQ=MONTHLY" } });
+    const rent = changeIn((await say("매달 1일에 월세 내기 할 일로 추가해줘")).data);
+    expect(ctx.db.getRecord(rent.recordId)).toMatchObject({ dueAt: "2027-02-01", repeat: { rule: "FREQ=MONTHLY;BYMONTHDAY=1", at: "2027-02-01", series: rent.recordId } });
+    expect(await look(rent)).toMatchObject({ state: "current", after: { repeat: { rule: "FREQ=MONTHLY;BYMONTHDAY=1" } } });
+    const open = () => ctx.db.listRecords({ type: "task" }).filter(({ title, status }) => title === "월세 내기" && status !== "done").map(({ dueAt }) => dueAt);
+
+    model(CONSIDER, { tool: "change_record", title: "월세 내기", status: "done" });
+    const done = changeIn((await say("월세 내기 끝냈어")).data);
+    expect([done.recordId, open(), (await look(done)).state]).toEqual([rent.recordId, ["2027-03-01"], "current"]);
+    // The earlier time has the same name, and is not the one that is meant.
+    model(CONSIDER, { tool: "change_record", title: "월세 내기", when: "2027-03-02" });
+    const moved = changeIn((await say("월세 내기 3월 2일로 옮겨줘")).data);
+    expect([open(), (await undo(moved)).data.state, open()]).toEqual([["2027-03-02"], "undone", ["2027-03-01"]]);
+    model(CONSIDER, { tool: "change_record", title: "월세 내기", status: "done" });
+    const again = changeIn((await say("월세 내기 끝냈어")).data);
+    expect([open(), (await undo(again)).data.state, open()]).toEqual([["2027-04-01"], "undone", ["2027-03-01"]]);
+    expect(ctx.db.getRecord(again.recordId)!.repeat).not.toHaveProperty("closed");
+  });
+
   it.each([
+    ["a task that repeats without a first day", "Add Water to my tasks every day", [CONSIDER, { tool: "create_task", title: "Water", repeat: { rule: "FREQ=DAILY" } }], HOME_CHANGE_TEXTS.unclear],
+    ["a rule that Solum does not know", "Add Water to my tasks every hour", [CONSIDER, { tool: "create_task", title: "Water", when: "2027-02-01", repeat: { rule: "FREQ=HOURLY" } }], HOME_CHANGE_TEXTS.unclear],
+    ["a rule with more in it", "Add Water to my tasks every day", [CONSIDER, { tool: "create_task", title: "Water", when: "2027-02-01", repeat: { rule: "FREQ=DAILY", series: "x" } }], HOME_CHANGE_TEXTS.unclear],
+    ["an event that repeats", "Add Swim to my calendar every Monday", [CONSIDER, { tool: "create_event", title: "Swim", when: "2027-02-01", repeat: { rule: "FREQ=WEEKLY" } }], HOME_CHANGE_TEXTS.unclear],
+    ["another rule for a task that is there", "Make the weekly report repeat each week", [CONSIDER, { tool: "change_record", title: "weekly report", when: "2027-02-01", repeat: { rule: "FREQ=WEEKLY" } }], HOME_CHANGE_TEXTS.unclear],
     ["a delete", "Delete the weekly report", [CONSIDER, { done: true }], HOME_CHANGE_TEXTS.unclear],
     ["a title that the message does not have", "Mark it as done", [CONSIDER, { tool: "change_record", title: "Weekly report", status: "done" }], HOME_CHANGE_TEXTS.unclear],
     ["a name that nothing has", "Mark the tax return as done", [CONSIDER, { tool: "change_record", title: "tax return", status: "done" }], HOME_CHANGE_TEXTS.unknown],
