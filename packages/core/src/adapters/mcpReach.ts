@@ -53,11 +53,15 @@ export function namedAddress(raw: unknown, local: boolean): URL {
 export interface Reached { status: number; text: string; headers: http.IncomingHttpHeaders }
 
 /** One request to such an address. A redirect is an answer like any other and is not followed. */
-export async function reach(url: URL, { form, json, xml, text, method, headers, local, signal, most = MAX_BYTES, within = ANSWER_MS }: {
+export async function reach(url: URL, { form, json, xml, text, method, headers, local, signal, most = MAX_BYTES, within = ANSWER_MS, take, large, late: slow }: {
   /** Any of these makes it a POST, unless there is a `method`. */
   form?: URLSearchParams; json?: object; xml?: string; text?: { type: string; body: string }; method?: string; headers?: Record<string, string>; local: boolean; signal?: AbortSignal;
   /** How many bytes and milliseconds an answer can take. */
   most?: number; within?: number;
+  /** Gets a good answer (2xx) piece by piece as it comes, and `text` is empty then. When this throws, the request ends with that. */
+  take?: (piece: Buffer) => void;
+  /** What is said of an answer that is over `most` or `within`, in place of the general words. */
+  large?: () => Error; late?: () => Error;
 }): Promise<Reached> {
   namedAddress(url.href, local);
   const late = AbortSignal.timeout(within), body = form ? form.toString() : xml ?? text?.body ?? (json && JSON.stringify(json));
@@ -69,20 +73,32 @@ export async function reach(url: URL, { form, json, xml, text, method, headers, 
         agent: false, ...(!local && { lookup: publicOnly }),
         headers: { Accept: "application/json", ...headers, ...(body !== undefined && { "Content-Type": form ? "application/x-www-form-urlencoded" : xml ? "application/xml; charset=utf-8" : text ? text.type : "application/json", "Content-Length": Buffer.byteLength(body) }) },
       }, (response) => {
-        const chunks: Buffer[] = [];
-        let size = 0;
-        response.on("data", (chunk: Buffer) => {
-          size += chunk.byteLength;
-          if (size > most) request.destroy(told(McpError, "The server's answer is too large.")); else chunks.push(chunk);
-        });
-        response.on("end", () => resolve({ status: response.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8"), headers: response.headers }));
+        const chunks: Buffer[] = [], status = response.statusCode ?? 0, tooLarge = () => large?.() ?? told(McpError, "The server's answer is too large.");
+        let size = 0, over = false;
+        const end = (error: Error) => { over = true; request.destroy(error); reject(error); };
         response.on("error", reject);
+        if (take && (status < 200 || status > 299)) {
+          // Nobody reads what it says beside its status, so it is not waited for.
+          resolve({ status, text: "", headers: response.headers });
+          request.destroy();
+          return;
+        }
+        if (take && Number(response.headers["content-length"]) > most) return end(tooLarge());
+        response.on("data", (chunk: Buffer) => {
+          if (over) return;
+          size += chunk.byteLength;
+          if (size > most) end(tooLarge());
+          else if (!take) chunks.push(chunk);
+          else try { take(chunk); } catch (error) { end(error as Error); }
+        });
+        response.on("end", () => resolve({ status, text: Buffer.concat(chunks).toString("utf8"), headers: response.headers }));
       });
       request.on("error", reject);
       request.end(body);
     });
   } catch (error) {
     signal?.throwIfAborted();
+    if (slow && late.aborted) throw slow();
     throw error instanceof McpError ? error : told(McpError, "Could not reach {host}.", { host: url.host });
   }
 }

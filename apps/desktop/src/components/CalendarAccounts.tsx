@@ -11,6 +11,8 @@ import { StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
 const LOOK_MS = 1500
 /** How many deleted tasks or events are asked about at once. Each has its own answer. */
 const ASKED = 5
+/** How many events that could not be read are named. */
+const NAMED = 5
 
 function AddCalendar({added}:{added:(account:CalendarAccountInfo)=>void}) {
   const api = useApi(), {t} = useI18n(), group = useId()
@@ -94,6 +96,8 @@ function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; cha
   const [leaving,setLeaving] = useState(false), [secret,setSecret] = useState<string>()
   const change = (key:string,what:Parameters<typeof api.changeCalendar>[1]) => run(key,async()=>changed((await api.changeCalendar(account.id,what)).account))
   const chosen = [...calendars,...taskLists].filter(one=>one.chosen), sum = (field:'events'|'unread'|'withheld') => calendars.reduce((all,one)=>all+one[field],0), subscription = account.kind==='ics'
+  // Some of them, so that the user can find them in the calendar.
+  const unread = calendars.flatMap(one=>one.unreadNames).slice(0,NAMED)
   const remove = (records:'keep'|'trash') => run('remove',async()=>{ await api.removeCalendar(account.id,records);removed() })
   return <article className="card space-y-3" aria-label={account.name}>
     <div className="flex items-center gap-2 flex-wrap"><CalendarSync className="text-accent"/><h3 className="break-words min-w-0">{account.name}</h3>
@@ -111,6 +115,7 @@ function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; cha
     </fieldset>}
     {subscription && <p className="muted">{t('Events: {count}',{count:sum('events')})}</p>}
     {!!sum('unread') && <p className="muted">{t('Events that Solum could not read in full: {count}. What was here of them stays as it was.',{count:sum('unread')})}</p>}
+    {!!unread.length && <p className="muted break-words">{t('Such as: {list}',{list:unread.map(({title,date})=>[title&&`“${title}”`,date].filter(Boolean).join(' ')).join(', ')})}</p>}
     {!!sum('withheld') && <p className="muted">{t('Events that your exclusion rules keep out, or whose notes they keep out: {count}',{count:sum('withheld')})}</p>}
     {!!chosen.length && <p className="muted">{account.lastOk?t('Last read {time}',{time:stamp(account.lastOk,locale)}):t('Not read yet.')}</p>}
     {secret!==undefined && <form className="flex gap-2 flex-wrap" onSubmit={e=>{ e.preventDefault();void change('secret',subscription?{address:secret.trim()}:{password:secret}).then(ok=>{ if (ok) setSecret(undefined) }) }}>
