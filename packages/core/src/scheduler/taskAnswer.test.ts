@@ -31,9 +31,9 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); db.close(); rmSync(r
 
 it("gives the last step its deadline in working time: a sleep does not use it up, and a model that takes too long is stopped", async () => {
   const ask = () => askTaskAnswer(db, taskAnswerPayload(db, run)!, run.plan!, [], { signal: new AbortController().signal, admit() {} });
-  const answer = ask(), up = os.uptime();
+  const answer = ask(), up = os.uptime;
   await vi.waitFor(() => expect(existsSync(join(root, "asked"))).toBe(true), { timeout: 5_000 });
-  vi.spyOn(os, "uptime").mockImplementation(() => up + 3_600);
+  vi.spyOn(os, "uptime").mockImplementation(() => up() + 3_600);
   writeFileSync(join(root, "go"), "");
   expect((await answer).reply).toBe("Together");
   rmSync(join(root, "go"));
