@@ -89,6 +89,19 @@ describe('Usage dashboard',()=>{
     expect(warn).not.toHaveBeenCalled();expect(error).not.toHaveBeenCalled()
   })
 
+  it('puts what is left of the subscriptions first, keeps the history closed below it, and the budget warning outside',async()=>{
+    const {container}=view()
+    await screen.findByText('Reported spend')
+    const history=container.querySelector<HTMLDetailsElement>('details.usage-history')!
+    expect(history.open).toBe(false)
+    expect(within(history).getByRole('heading',{name:'History'})).toBeTruthy()
+    for(const text of ['Reported spend','Recent requests','Daily usage over time']) expect(within(history).getAllByText(text).length).toBeGreaterThan(0)
+    const limits=screen.getByRole('heading',{name:'Limits of your subscriptions'})
+    expect(history.contains(limits)).toBe(false)
+    expect(limits.compareDocumentPosition(history)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(history.contains(screen.getByText('You reached your warning mark for this budget.'))).toBe(false)
+  })
+
   it('calls a total measured only when every request reported it, and shows no gauge without a budget',async()=>{
     const measured=report();measured.totals=[total('claude',{costUsd:0})];measured.budget={...budget,limitUsd:0,callsWithoutCost:0,warning:false}
     vi.mocked(api.usage).mockResolvedValue(measured)
@@ -112,6 +125,8 @@ describe('Usage dashboard',()=>{
     vi.mocked(api.usage).mockResolvedValue({...report(),totals:[],daily:[],calls:[]})
     fireEvent.click(screen.getByRole('button',{name:'Refresh'}))
     expect(await screen.findByText('No requests yet.')).toBeTruthy()
+    // No large charts of nothing.
+    expect(document.querySelector('.evil-chart')).toBeNull()
     expect(screen.getByText('Routing decisions appear after your next message.')).toBeTruthy()
   })
 
@@ -375,6 +390,16 @@ describe('compact usage and chat routing',()=>{
     expect(grok.querySelectorAll('progress')).toHaveLength(1)
     expect(screen.getByText('Report is stale')).toBeTruthy();expect(screen.getByText('Started over since')).toBeTruthy();expect(screen.getByText('Limit reached')).toBeTruthy()
     expect(container.querySelectorAll('progress')).toHaveLength(1);expect(container.textContent).not.toContain('85% left');expect(container.textContent).not.toContain('0% left')
+  })
+
+  it('says in the footer when a limit starts over, only where the provider has said so',()=>{
+    const now=Date.now(), at=new Date(now-60_000).toISOString(), soon=new Date(now+3_600_000).toISOString(), week=new Date(now+5*86_400_000).toISOString()
+    const data=fixture();data.limits=[{model:'claude',window:'five_hour',at,usedPct:20,reached:false,over:false,room:false,resetsAt:soon},
+      {model:'claude',window:'seven_day',at,usedPct:20,reached:true,over:false,room:false,resetsAt:week},
+      {model:'codex',window:'seven_day',at,usedPct:20,reached:false,over:false,room:false}]
+    const {container}=render(<CompactUsage data={data} current={false} open={vi.fn()}/>)
+    expect([...container.querySelectorAll('.compact-quota-window')].map(row=>row.querySelector('.compact-quota-reset')?.textContent)).toEqual([
+      undefined,`Resets ${formatMoment('en',soon)}.`,`Resets ${formatMoment('en',week)}.`])
   })
 
   it('refreshes real-provider quota data after startup and explicit refresh in the shared footer without claiming unsupported quota',async()=>{
