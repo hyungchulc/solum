@@ -1089,7 +1089,6 @@ export const ja = {
   "Not at the moment, because you keep Home on this computer in the settings.": "設定でホームをこのコンピュータの中だけで使うことにしているため、今は読みません。",
   "Solum has paused in {name}": "{name} での回答を一時停止しました",
   "Messages and answers went back and forth very often there, so it may be talking with another program. It said so in the chat. Whoever writes there again after a minute goes on.": "そこで何度もやり取りが続いたため、別のプログラムと話しているのかもしれません。チャットにもそう書きました。1 分ほどしてからもう一度書くと、続きます。",
-  "Open Connections": "接続を開く",
   "Last checked {time}": "最終確認:{time}",
   "Disconnect {name}": "{name} の接続を解除",
   "Solum forgets this chat and the password. Messages that were sent stay where they are.": "Solum はこのチャットとパスワードを忘れます。送信済みのメッセージはそのまま残ります。",

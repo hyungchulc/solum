@@ -1123,7 +1123,6 @@ export const ko = {
   "Not at the moment, because you keep Home on this computer in the settings.": "설정에서 홈을 이 컴퓨터 안에서만 쓰기로 해서 지금은 읽지 않습니다.",
   "Solum has paused in {name}": "{name}에서 답을 잠시 멈췄습니다",
   "Messages and answers went back and forth very often there, so it may be talking with another program. It said so in the chat. Whoever writes there again after a minute goes on.": "그곳에서 너무 자주 주고받아서 다른 프로그램과 이야기하는 것일 수 있습니다. 대화에도 그렇게 알렸습니다. 1분 뒤에 다시 쓰면 이어집니다.",
-  "Open Connections": "연결 열기",
   "Last checked {time}": "마지막 확인 {time}",
   "Disconnect {name}": "{name} 연결 끊기",
   "Solum forgets this chat and the password. Messages that were sent stay where they are.": "Solum이 이 대화와 비밀번호를 지웁니다. 이미 보낸 메시지는 그대로 남습니다.",

@@ -1121,7 +1121,6 @@ export const en = {
   "Not at the moment, because you keep Home on this computer in the settings.": "Not at the moment, because you keep Home on this computer in the settings.",
   "Solum has paused in {name}": "Solum has paused in {name}",
   "Messages and answers went back and forth very often there, so it may be talking with another program. It said so in the chat. Whoever writes there again after a minute goes on.": "Messages and answers went back and forth very often there, so it may be talking with another program. It said so in the chat. Whoever writes there again after a minute goes on.",
-  "Open Connections": "Open Connections",
   "Last checked {time}": "Last checked {time}",
   "Disconnect {name}": "Disconnect {name}",
   "Solum forgets this chat and the password. Messages that were sent stay where they are.": "Solum forgets this chat and the password. Messages that were sent stay where they are.",
