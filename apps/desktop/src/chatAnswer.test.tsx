@@ -40,3 +40,14 @@ it('does not hide an uncertain tool outcome or source-less search warning',()=>{
   expect(container.querySelectorAll('.chat-answer-warning')).toHaveLength(2)
   expect(container.querySelector('.chat-answer-warning')?.closest('details')).toBeNull()
 })
+
+it('shows who answers with the chosen name and icon, and the model beside it',()=>{
+  const turn=homeTurnFixture('Hello',{reply:'Hi!',modelUsed:'claude'})
+  const {container,rerender}=render(<ChatAnswer answer={turn} modelName={()=>'Claude'} identity={{assistantName:'Mochi',assistantIcon:'rabbit'}}/>)
+  const header=container.querySelector('.chat-answer-header')!
+  expect(header.querySelector('[data-assistant-icon]')?.getAttribute('data-assistant-icon')).toBe('rabbit')
+  expect(header.textContent).toBe('Mochi·Claude')
+  rerender(<ChatAnswer answer={turn} modelName={()=>'Claude'}/>)
+  expect(container.querySelector('.chat-answer-header')?.textContent).toBe('Claude')
+  expect(screen.queryByRole('button',{name:'Ask again'})).toBeNull()
+})

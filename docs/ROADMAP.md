@@ -9,6 +9,7 @@ Every feature below is tracked as a GitHub Issue grouped by milestone and delive
 - Every model runs through its **official installed CLI** (`claude`, `codex`, `grok`, `gemini`/`agy`, `cursor-agent`, `ollama`, etc.) using that CLI's own existing login.
 - Solum **never** runs its own OAuth flows for providers, **never** harvests or reuses CLI tokens, and **never** calls provider APIs directly with harvested credentials.
 - **Single exception:** for **GPT / OpenAI only**, Settings > Models offers a product option between **Codex CLI (default)** and **ChatGPT-account OAuth sign-in**. This is a product option, not an established provider capability: it is tied to an officially supported integration for Solum and fails closed when unavailable. Solum never reuses another client's OAuth client or CLI credentials, and Codex CLI remains the working default. No other provider gets an OAuth option.
+- **API keys of the user's own** (owner, 2026-12-30, #516): next to the CLIs, which stay the default, the user can add an own key for the official API of OpenAI, Anthropic, xAI or Gemini. It is billed by that company, off until the user has agreed to that, and never a silent way out for a CLI.
 - Provider availability is detected strictly from the CLI binary on `PATH` and its own login status command.
 
 ---

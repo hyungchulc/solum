@@ -9,6 +9,7 @@ import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type Sol
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
+import { API_VENDORS, apiChoice } from "./apiVendors.js";
 import type { CliStart, CliTurn } from "./cliStart.js";
 import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } from "./namedChoices.js";
 import { parseOllamaTags } from "./ollamaInventory.js";
@@ -60,6 +61,8 @@ export class ModelError extends Error {
   unsent?: true;
   /** The service itself said this, so it was reached. */
   answered?: true;
+  /** It went out and may have been answered, and nobody can tell. So Solum neither repeats it nor gives it to another model by itself. */
+  uncertain?: true;
   /** What it cost all the same, where the provider has said so. */
   usage?: ModelAnswer["usage"];
   /** What the program said about its limits before it gave up. */
@@ -812,7 +815,7 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
 /** Codes of a connection that nobody has taken, so nothing went over it. */
 const NO_CONNECTION = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "EHOSTDOWN", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
 
-const wasUnsent = (error: unknown) => {
+export const wasUnsent = (error: unknown) => {
   const { unsent, cause: { code = "", syscall = "connect" } = {} } = error as { unsent?: true; cause?: { code?: string; syscall?: string } };
   // A connection that was there can lose its route too.
   return unsent === true || (NO_CONNECTION.has(code) && ["connect", "getaddrinfo"].includes(syscall));
@@ -826,7 +829,7 @@ export const OLLAMA_PREFIX = "ollama/";
 
 /** Whether askModel knows how to run this model. It may still not be installed. "ollama" and "opencode" stand for all of their models. */
 export const canAsk = (modelId: string) =>
-  runnerOf(modelId) !== undefined || Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
+  runnerOf(modelId) !== undefined || apiChoice(modelId) !== undefined || Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
 /**
  * Whether an incognito chat may go to this model. Ollama has no history of its API, only a log. What keeps a history is the program, so it
@@ -923,7 +926,8 @@ export async function askModel(
 /** Where a request to this model goes, as far as can be known from here. */
 export async function placeOf(modelId: string): Promise<SentPlace> {
   modelId=providerOfChoice(modelId);
-  const cli = runnerOf(modelId)?.cli;
+  const cli = runnerOf(modelId)?.cli, api = apiChoice(modelId);
+  if (api) return { at: "provider", name: API_VENDORS[api.vendor].name };
   if (cli) return { at: "provider", name: cli.name };
   if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
   try {
