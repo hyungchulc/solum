@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
+import { isIncognito } from "../incognito/session.js";
 import { Credentials } from "../security/credentials.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { textOf, told, type SolumText } from "../texts.js";
@@ -268,9 +269,9 @@ export class Calendars {
     return true;
   }
 
-  /** Those whose time has come. */
+  /** Those whose time has come. In an incognito session they wait, because Solum takes in nothing by itself then: only what the user reads by hand. */
   runDue(): Promise<unknown> {
-    const due = this.closed ? [] : this.db.sqlite.prepare("SELECT id FROM calendar_accounts WHERE enabled = 1 AND next_at <= ?").all(this.now().toISOString()) as Row[];
+    const due = this.closed || isIncognito(this.db) ? [] : this.db.sqlite.prepare("SELECT id FROM calendar_accounts WHERE enabled = 1 AND next_at <= ?").all(this.now().toISOString()) as Row[];
     return Promise.all(due.map(({ id }) => this.sync(id as string)));
   }
 
@@ -289,9 +290,14 @@ export class Calendars {
     await now?.done;
   }
 
+  /** For the beginning of an incognito session. What is read already stays, and the rest is read after it, because its time has still come. */
+  async rest(): Promise<void> {
+    await Promise.all([...this.running.keys()].map((id) => this.halt(id)));
+  }
+
   async close(): Promise<void> {
     this.closed = true;
-    await Promise.all([...this.running.keys()].map((id) => this.halt(id)));
+    await this.rest();
   }
 
   private async run(id: string, signal: AbortSignal) {

@@ -1,5 +1,6 @@
 import type { OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
+import { isIncognito } from "../incognito/session.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { PermissionStore } from "../security/permissions.js";
 import { evaluateExecutionGate } from "../security/provenanceGate.js";
@@ -230,7 +231,8 @@ export class AppPlugins {
     const entry = { digest, process: undefined as unknown as PluginProcess };
     entry.process = new PluginProcess(copy, (method, params) => this.answer(id, digest, entry.process, denied, method, params), (fault) => {
       if (this.running.get(id) === entry) this.running.delete(id);
-      if (!fault || this.closed) return;
+      // What it printed can hold what the user wrote into it just now. Whoever waits for it gets the error all the same.
+      if (!fault || this.closed || isIncognito(this.db)) return;
       try {
         this.db.transaction(() => {
           this.db.sqlite.prepare("UPDATE app_plugins SET note = ? WHERE id = ? AND digest = ?").run(JSON.stringify(toNote(fault)), id, digest);
@@ -263,6 +265,8 @@ export class AppPlugins {
       denied.add(permission);
       throw new PluginRefused("not_allowed", `The user does not allow "${permission}".`);
     };
+    // Asked in the transaction of each write. It is told no reason, because a plugin is not the user.
+    const mayWrite = () => { if (isIncognito(this.db)) throw new PluginRefused("not_allowed", "Solum takes no changes from plugins at the moment. Try again later."); };
     switch (method) {
       case "records.search": {
         const allowed = () => need("records.search", "agent_service_call", "search records");
@@ -288,8 +292,10 @@ export class AppPlugins {
         if (!Array.isArray(tags) || tags.length > 20 || !tags.every((tag) => typeof tag === "string" && tag.trim() && tag.length <= 60)) throw invalid("tags must be a list of at most 20 short texts.");
         if (dueAt !== undefined && (typeof dueAt !== "string" || !(DAY.test(dueAt) || MOMENT.test(dueAt)) || Number.isNaN(Date.parse(dueAt)))) throw invalid("dueAt must be a day such as 2026-12-31, or a time in UTC such as 2026-12-31T09:00:00Z.");
         if (process.created >= PLUGIN_LIMITS.created) throw new PluginRefused("too_much", `A plugin can make at most ${PLUGIN_LIMITS.created} records at a time.`);
+        mayWrite();
         process.created++;
         return this.db.transaction(() => {
+          mayWrite();
           const record = this.db.createRecord({ type, title: title.trim(), body, tags: tags as string[], ...(dueAt !== undefined && { dueAt: dueAt as string }), provenance: "tool_output", properties: { plugin: id } });
           this.audit(id, "create_record", record.id, true, "Allowed by the permissions that the user gave this plugin.");
           return { id: record.id };
@@ -303,6 +309,7 @@ export class AppPlugins {
           const row = this.db.sqlite.prepare("SELECT value FROM app_plugin_storage WHERE plugin_id = ? AND key = ?").get(id, key);
           return row ? JSON.parse(row.value as string) as PluginJson : null;
         }
+        mayWrite();
         if (method === "storage.delete") return void this.db.sqlite.prepare("DELETE FROM app_plugin_storage WHERE plugin_id = ? AND key = ?").run(id, key);
         if (value === undefined) throw invalid("value must be something that JSON can hold.");
         return this.store(id, key, JSON.stringify(value));
