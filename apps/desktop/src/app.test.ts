@@ -25,6 +25,7 @@ import App from './App'
 import { createSidebarPreset, type LayoutPresetId } from '../../../packages/core/src/settings/layoutPresets'
 import { mockHome } from './homeTestFixture'
 import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
+import { emptyLiveActivity } from '../../../packages/core/src/activity/liveActivity'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
 import { HomeView } from './components/HomeView'
 import { OneDbView } from './components/OneDbView'
@@ -548,6 +549,35 @@ describe('desktop workflow preservation', () => {
     fireEvent.click(screen.getByRole('button',{name:'Apply sidebar layout'}));fireEvent.click(screen.getByRole('button',{name:'Confirm sidebar layout'}))
     await screen.findByText('Current sidebar layout: Default');fireEvent.keyDown(window,{key:'Escape'})
     expect(names()).toContain('One DB');expect(names()).not.toContain('Search');expect(names()).not.toContain('Usage')
+  })
+
+  it('is not drawn again by a look at what is running that finds the same, and does not look while it is hidden', async () => {
+    const data=fixture(), {general}=data.settings
+    let drawn=0
+    // Every drawing of the window reads the name of the assistant from here.
+    Object.defineProperty(data.settings,'general',{enumerable:true,get(){drawn++;return general}})
+    vi.spyOn(api,'bootstrap').mockResolvedValue(data)
+    const task={id:'job-1',kind:'job' as const,agent:'Solum',task:'Daily brief',status:'running' as const,startedAt:'2026-12-28T12:00:00Z',projectIds:[]}
+    let now={...emptyLiveActivity()}
+    const look=vi.spyOn(api,'activity').mockImplementation(async()=>structuredClone(now))
+    vi.useFakeTimers({now:new Date('2026-12-28T12:00:00Z')})
+    try {
+      render(h(App)); await act(async()=>{await vi.advanceTimersByTimeAsync(2000)})
+      fireEvent.click(screen.getByRole('button',{name:'Rules'})); await act(async()=>{await vi.advanceTimersByTimeAsync(2000)})
+      drawn=0; look.mockClear()
+      await act(async()=>{await vi.advanceTimersByTimeAsync(4500)})
+      expect(look).toHaveBeenCalledTimes(3)
+      // React may run it once more before it stops at the same object, and then draws nothing below it.
+      expect(drawn).toBeLessThanOrEqual(1)
+      now={...now,running:1,items:[task]} as typeof now
+      await act(async()=>{await vi.advanceTimersByTimeAsync(1500)})
+      expect(drawn).toBeGreaterThan(0)
+      const hidden=vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden')
+      look.mockClear(); await act(async()=>{await vi.advanceTimersByTimeAsync(6000)})
+      expect(look).not.toHaveBeenCalled()
+      hidden.mockReturnValue('visible'); await act(async()=>{document.dispatchEvent(new Event('visibilitychange'))})
+      expect(look).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
   })
 
   it('navigates the six views, persists appearance only in Settings, and toggles panes with physical macOS shortcuts', async () => {
