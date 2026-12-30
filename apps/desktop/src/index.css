@@ -892,6 +892,12 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .captions-choice .field { width: auto; }
 .captions-answers { display: grid; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--separator); max-height: 40vh; overflow: auto; overscroll-behavior: none; }
 .captions-answers p { margin: 0; }
+/* The window above other apps is as high as what is in it, so nothing here goes by the height of the window. */
+.captions-window { block-size: 100%; overflow: auto; overscroll-behavior: none; background: var(--bg-elevated); }
+.captions-window .captions { position: static; width: auto; max-height: none; overflow: visible; border-radius: 0; box-shadow: none; }
+.captions-window .captions-answers { max-height: 260px; }
+.captions-window p { margin: 0; }
+.captions-start { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 8px; }
 .captions-sources { margin: 0; padding: 0; list-style: none; font-size: 0.8rem; }
 
 /* The steps of a scheduled job. The line shows where a dragged one would go. */

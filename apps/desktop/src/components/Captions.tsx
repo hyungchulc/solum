@@ -2,6 +2,7 @@ import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore,
 import { CircleStop, GripVertical, Languages, LoaderCircle, Mic, SlidersHorizontal, X } from 'lucide-react'
 import { CAPTION_LANGUAGES, SPOKEN } from '../../../../packages/core/src/captions/captions'
 import type { Bootstrap, SolumSettings } from '../api'
+import { microphone, useCaptionsOverlay } from '../captionsOverlay'
 import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
@@ -24,10 +25,12 @@ const clamp = (value: number) => Math.round(Math.max(0, Math.min(100, value)))
  * What is said, over the page. It listens and translates only after a press here, and only for as long as it is open: neither is
  * saved, so opening it again starts nothing. Only how it looks and the languages are settings.
  */
-export function Captions({ data, defaultModel, asked, save, savePause, close, openRecord }: {
+export function Captions({ data, defaultModel, asked, overApps = false, save, savePause, close, openRecord }: {
   data: Bootstrap; defaultModel: string
   /** Goes up when the user asks for an answer with the shortcut. */
   asked: number
+  /** The user wants them above other apps too, while Solum is not in front. */
+  overApps?: boolean
   openRecord: (id: string) => void
   save: (patch: Partial<Look>) => Promise<void>; savePause: (ms: number) => void; close: () => void
 }) {
@@ -90,6 +93,27 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
   useEffect(() => { if (answered.current !== asked) { answered.current = asked; help.ask() } })
   const translate = () => setSession({ source, terms, translator: createTranslator((ask, signal) => api.translateCaptions({ ...ask, to, modelId, onDevice: stays }, signal), redraw) })
   const problem = translator?.problem()
+
+  useEffect(() => { if (heard.step === 'listening') microphone.opened = true }, [heard.step])
+  const { given: [newest] } = help
+  // Not while Solum is incognito, because the other window stands above everything.
+  useCaptionsOverlay(overApps && !data.incognito?.session, {
+    language: data.settings.general.language, appearance: look, step: heard.step, playing: playing?.title, translatedTo: translator && names(to), translating: !!translator?.busy(),
+    lines: lines.map(line => ({ ...line, other: translator?.of(line) })), interim, problem: heard.problem, translationProblem: problem === undefined ? undefined : errorMessage(problem),
+    unseen: document.visibilityState === 'hidden',
+    listen: listening || playing ? undefined : !speech.supported() ? 'never' : local === undefined ? 'wait' : !microphone.opened ? 'first' : local ? 'here' : 'away',
+    ready: help.ready, asking: help.asking, deciding: !!help.deciding, answerProblem: help.problem === undefined ? undefined : errorMessage(help.problem),
+    answer: newest && { id: newest.id, about: newest.about.slice(0, 80) + (newest.about.length > 80 ? '…' : ''), text: newest.answer, model: data.models.find(({ id }) => id === newest.modelUsed)?.name ?? newest.modelUsed, withheld: newest.withheld, leftOut: newest.leftOut },
+  }, action => {
+    // The same questions as for the buttons here, looked at again with what is known now.
+    if (action.kind === 'listen') { if (!listening && !playing && microphone.opened && local !== undefined && (local || action.away)) speech.start(data.workspaceKey, spoken, local) }
+    else if (action.kind === 'stop') speech.stop()
+    else if (action.kind === 'stopTranslating') stopTranslating()
+    else if (action.kind === 'answer') help.ask()
+    else if (action.kind === 'stopAnswer') help.stop()
+    else if (action.kind === 'open') setOptions(true)
+    else if (action.kind === 'close') close()
+  })
 
   /** The box is always inside of the window, because its place is a part of the room that is left around it. */
   const move = (event: PointerEvent) => {
