@@ -18,6 +18,33 @@ const USES = {
   default: 'Default provider', auto: 'The list of Auto', embedding: 'Search by meaning', chat: 'Chat', coding: 'Coding', analysis: 'Analysis', quick_lookup: 'Quick Lookup', local_private: 'Local & Private',
 } satisfies Record<ModelUse, MessageKey>
 const REFERENCE_LABELS = { settings: 'Settings', home_conversation: 'Home', conversations: 'Chats', waiting_messages: 'Waiting', scheduled_jobs: 'Scheduled jobs', tasks: 'Tasks' } satisfies Record<ModelReferenceKind, MessageKey>
+type VerifiedReferences = Pick<ModelReferenceSummary,'total'|'counts'|'complete'>
+const REFERENCE_KINDS = Object.keys(REFERENCE_LABELS) as ModelReferenceKind[]
+const nonNegative = (value:unknown): value is number => typeof value==='number' && Number.isSafeInteger(value) && value>=0
+const object = (value:unknown): value is Record<string,unknown> => typeof value==='object' && value!==null && !Array.isArray(value)
+const code = (value:unknown): value is string => typeof value==='string' && value.length>0 && value.length<=300 && !/[\p{C}]/u.test(value)
+
+/** The preflight is only a display gate; the daemon remains authoritative for actual deletion. A partial or
+ * internally inconsistent reply cannot be treated as proof of zero references, even when it says complete. */
+function verifiedReferences(value:unknown, model:string):VerifiedReferences|undefined {
+  if(!object(value)||typeof value.model!=='string'||!sameModel(value.model,model)||!nonNegative(value.total)||typeof value.complete!=='boolean')return
+  const {counts,locations,unread,total,complete}=value
+  if(!object(counts)||Object.keys(counts).length!==REFERENCE_KINDS.length||!REFERENCE_KINDS.every(kind=>Object.hasOwn(counts,kind)&&nonNegative(counts[kind])))return
+  if(!Array.isArray(locations)||locations.length>1000||!Array.isArray(unread)||unread.length>1000||!unread.every(code)||new Set(unread).size!==unread.length||complete!==(unread.length===0))return
+  const summed=Object.fromEntries(REFERENCE_KINDS.map(kind=>[kind,0])) as Record<ModelReferenceKind,number>, seen=new Set<string>()
+  for(const item of locations){
+    if(!object(item)||typeof item.kind!=='string'||!Object.hasOwn(REFERENCE_LABELS,item.kind)||!code(item.location)||!nonNegative(item.count)||item.count===0)return
+    const kind=item.kind as ModelReferenceKind,key=JSON.stringify([kind,item.location])
+    if(seen.has(key))return
+    seen.add(key)
+    summed[kind]+=item.count
+    if(!Number.isSafeInteger(summed[kind]))return
+  }
+  const sum=REFERENCE_KINDS.reduce((n,kind)=>n+summed[kind],0)
+  if(!Number.isSafeInteger(sum)||sum!==total||REFERENCE_KINDS.some(kind=>summed[kind]!==counts[kind]))return
+  // The UI retains only validated fixed-category counts, not paths or internal codes.
+  return {total,complete,counts:summed}
+}
 const CAPABILITIES: Record<string, MessageKey> = { completion: 'Answers', vision: 'Sees pictures', tools: 'Uses tools', thinking: 'Thinks first', embedding: 'Compares texts' }
 
 const useText = () => {
@@ -29,7 +56,7 @@ function Model({ model, others, uses, busy, canDelete, remove }: { model: LocalM
   const { t, locale, size, list } = useText()
   const api = useApi()
   const [asked, setAsked] = useState(false)
-  const [references, setReferences] = useState<ModelReferenceSummary>()
+  const [references, setReferences] = useState<VerifiedReferences>()
   const [checking, setChecking] = useState(false), [referenceUnavailable, setReferenceUnavailable] = useState(false)
   const lookupRound = useRef(0)
   // A changed workspace or unmounted inventory must never reuse the previous preflight.
@@ -39,9 +66,10 @@ function Model({ model, others, uses, busy, canDelete, remove }: { model: LocalM
     const round = ++lookupRound.current
     setChecking(true); setReferences(undefined); setReferenceUnavailable(false)
     try {
-      const next = await api.localModelReferences(model.name)
+      const reply = await api.localModelReferences(model.name)
       if (round !== lookupRound.current) return
-      if (!sameModel(next.model, model.name)) { setReferenceUnavailable(true); return }
+      const next=verifiedReferences(reply,model.name)
+      if (!next) { setReferenceUnavailable(true); return }
       setReferences(next)
       if (confirm && next.complete === true && next.total === 0) setAsked(true)
     } catch {

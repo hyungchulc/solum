@@ -20,7 +20,12 @@ const job = (more: Partial<ModelDownload> = {}): ModelDownload => ({
 })
 const save = vi.fn(async () => true), changed = vi.fn(async () => undefined)
 let local: Inventory, downloads: ModelDownload[]
-const refs = (model: string, more: Partial<ModelReferenceSummary> = {}): ModelReferenceSummary => ({model, total: 0, complete: true, counts: {settings: 0, home_conversation: 0, conversations: 0, waiting_messages: 0, scheduled_jobs: 0, tasks: 0}, locations: [], unread: [], ...more})
+const refs = (model: string, more: Partial<ModelReferenceSummary> = {}): ModelReferenceSummary => {
+  const counts={settings:0,home_conversation:0,conversations:0,waiting_messages:0,scheduled_jobs:0,tasks:0,...more.counts}
+  const locations=Object.entries(counts).flatMap(([kind,count])=>count>0?[{kind:kind as keyof typeof counts,location:'fixture-'+kind,count}]:[])
+  const unread=more.unread??[]
+  return {model,total:Object.values(counts).reduce((a,b)=>a+b,0),complete:unread.length===0,counts,locations,unread,...more}
+}
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -96,6 +101,25 @@ describe('local models', () => {
     expect(remove).not.toHaveBeenCalled()
     await press('Delete chat:4b')
     expect(screen.getByRole('group', { name: 'Delete chat:4b' })).toBeTruthy()
+  })
+
+  it.each([
+    {model:'chat:4b',complete:true,total:0},
+    {model:'chat:4b',complete:true,total:1},
+    {...refs('chat:4b'),counts:{...refs('chat:4b').counts,tasks:1},locations:[{kind:'tasks',location:'main',count:1}]},
+    {...refs('chat:4b'),complete:true,unread:['tasks']},
+    {...refs('chat:4b'),counts:{...refs('chat:4b').counts,unknown_category:1}},
+    {...refs('chat:4b'),counts:{...refs('chat:4b').counts,tasks:-1}},
+    {...refs('chat:4b'),locations:[{kind:'tasks',location:'main',count:1}]},
+    {...refs('chat:4b',{counts:{...refs('chat:4b').counts,tasks:2}}),locations:[{kind:'tasks',location:'main',count:1},{kind:'tasks',location:'main',count:1}]}
+  ])('fails closed for malformed or contradictory preflight data',async response=>{
+    local=inventory({models:[model('chat:4b')]})
+    vi.mocked(api.localModelReferences).mockResolvedValueOnce(response as ModelReferenceSummary)
+    const remove=vi.spyOn(api,'removeModel').mockResolvedValue(inventory())
+    await show();await press('Delete chat:4b')
+    expect(screen.queryByRole('group',{name:'Delete chat:4b'})).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('Deleting Ollama models is unavailable')
+    expect(remove).not.toHaveBeenCalled()
   })
 
   it('fails closed when the daemon cannot verify references or its lookup fails', async () => {
