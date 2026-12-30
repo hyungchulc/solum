@@ -1254,6 +1254,8 @@ export interface Question {
   canonicalToken?:string;
   /** Only the authenticated managed canonical direct user turn may offer inert Task creation. */
   taskAuthorized?:boolean;
+  /** The request came from the app (X-Solum-Request), not an outside caller. */
+  asked?:boolean;
   /** Stable app conversation ID, independent of selected provider. */
   conversationId?:string;
 }
@@ -1276,7 +1278,7 @@ type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string;
 };
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, asked }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {
   if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
@@ -1306,7 +1308,10 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,directReply,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
-  const hits=home?[]:await ctx.memoryHub.search(message,{limit:5});
+  // The canonical Home admits every read itself (its own reads carry their citations), so it never runs this
+  // implicit one. A channel message reaches a model outside the app and reads the memory as always. A caller
+  // of the legacy /api/chat without the app's own header has no admission, so it reads nothing.
+  const hits=canonicalHome||home&&!canonicalToken&&!asked&&usedFor!=="channel"?[]:await ctx.memoryHub.search(message,{limit:5});
   const contextSnippets=[...attached,...(run?.snippets??hits.map(hit=>hit.excerpt).filter(Boolean))];
   const recordStats={
     total:ctx.db.countRecords(),tasks:ctx.db.countRecords({type:"task"}),projects:ctx.db.countRecords({type:"project"}),events:ctx.db.countRecords({type:"event"}),
@@ -1345,6 +1350,8 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     answer.routing={...run.routing,why:[...run.routing.why??[],...thinking],reason:[run.routing.reason,...thinking.map(inEnglish)].join(" ")};
   }
   const recordSources=run?.records.map(r=>({...r.source}))??[],memorySources=run?.memories.flatMap(x=>x.citations)??[];
+  // The memory pages that went along, by path, for a rating of this answer. The canonical Home reads carry their own.
+  const pages=(run?.memories.flatMap(x=>x.citations.map(c=>c.path))??hits.filter(({excerpt})=>excerpt).map((hit)=>hit.path)).filter((value,index,list)=>list.indexOf(value)===index);
   if(run&&!answer.generatedDashboard){
     answer.reply=answer.reply.replace(/\[([RM])(\d+)\]/g,(label,kind:string,n:string)=>{
       const index=Number(n)-1,sources=kind==="R"?recordSources:memorySources;
@@ -1355,8 +1362,6 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   }
   const memoryContext=memorySources.length&&!answer.generatedDashboard?checkedChatMemoryContext({revision:run!.memories[0]!.revision,sources:memorySources}):undefined;
   const recordContext=recordSources.length&&!answer.generatedDashboard?checkedChatRecordContext({sources:recordSources}):undefined;
-  // The pages that went along, for a rating of this answer.
-  const pages=hits.filter(({excerpt})=>excerpt).map((hit)=>hit.path);
   return {...answer,contextSnippets,recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages})};
 }
 
@@ -1424,7 +1429,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   if(sessionId!==undefined&&!asked)throw new HttpError(403,"A local lookup attached to a chat requires an explicit app request.");
   const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
   const question: ChatQuestion = {
-    message, localSearchSession, canonicalToken,taskAuthorized, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
+    message, localSearchSession, canonicalToken,taskAuthorized, asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };

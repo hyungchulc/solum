@@ -55,6 +55,8 @@ export interface AssistantReply {
   rules?: number[];
   /** The call in model_usage that wrote it. Missing when no model was asked. */
   usageId?: string;
+  /** The memory pages that went along, by path. */
+  pages?: string[];
   generatedDashboard?: LiveDashboardSpec;
 }
 

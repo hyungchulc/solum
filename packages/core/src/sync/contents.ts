@@ -39,7 +39,7 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
   // here, and the same chat can have been imported on two devices.
   conversations: { sent: "id title pinned created_at updated_at imported_from", not: "model on_device forest imported_id" },
   // Of `files` only the names. `rules` counts versions of the rules on this device.
-  conversation_turns: { sent: "message reply model_used on_device routing context files web tools imported created_at", not: "id conversation_id rules forest memory_context record_context" },
+  conversation_turns: { sent: "message reply model_used on_device routing context files web tools imported created_at", not: "id conversation_id rules forest memory_context record_context usage_id pages" },
 };
 
 /** Tables that stay on the device, whatever is in them. */
@@ -47,7 +47,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // A later part, if at all.
   "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes",
   // What was done here.
-  "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "chat_queue", "recordings", "notices_seen", "deleted_files", "picture_compaction", "picture_compaction_pending",
+  "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "chat_queue", "recordings", "notices_seen", "deleted_files", "picture_compaction", "picture_compaction_pending",
   "scheduler_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory",
   "model_usage", "model_limits", "sent_requests", "security_audit",
   // Routing decisions of One DB tasks are kept on the device where they were made (#517).
