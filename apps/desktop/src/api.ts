@@ -509,6 +509,7 @@ function googleAccountRequest<T>(path:string,method:ManagedMethod='GET',body?:un
 
 export const api = {
   sidebarLayout: (signal?:AbortSignal) => request<unknown>('layouts/sidebar','GET',undefined,signal),
+  saveSidebarLayout: (layout:import('../../../packages/core/src/settings/sidebarLayout').SidebarLayout,signal?:AbortSignal) => request<unknown>('layouts/sidebar','PUT',layout,signal,ASKED),
   resetSidebarPreset: (presetId:import('../../../packages/core/src/settings/layoutPresets').LayoutPresetId,signal?:AbortSignal) => request<unknown>('layouts/sidebar/reset','POST',{presetId},signal,ASKED),
   dashboardSummary: (signal?:AbortSignal) => request<DashboardSummary>('dashboard/summary','GET',undefined,signal),
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
@@ -790,6 +791,7 @@ export const api = {
   inboxTasks: (agent:string,before:number) => request<InboxTasks>('inbox/agents/'+id(agent)+'/tasks?before='+before),
   /** The same `key` again leaves one task. */
   postInboxTask: (agent:string,text:string,key:string) => post<InboxState>('inbox/agents/'+id(agent)+'/tasks',{text,key}),
+  giveInboxTaskAgain: (task:string) => post<InboxState&{again:boolean}>('inbox/tasks/'+id(task)+'/again'),
   cancelInboxTask: (task:string) => post<InboxState&{cancelled:boolean}>('inbox/tasks/'+id(task)+'/cancel'),
   deleteInboxTask: (task:string) => request<InboxState>('inbox/tasks/'+id(task),'DELETE'),
   conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),

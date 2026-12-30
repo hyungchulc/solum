@@ -52,7 +52,8 @@ Two header rules matter for wiring:
   a check inside the handler (the list is in §4.3).
 - **Managed authority** (`X-Solum-Request: 1` **and** the managed launch credential **and** an explicit
   `X-Solum-Workspace` equal to the open workspace) — the real owner-authority boundary. Required by the six
-  `/api/task-runs` routes, `GET /api/desktop/context` and `POST /api/records/:id/auto-summary/retry`. A plain
+  `/api/task-runs` routes, `GET /api/desktop/context`, `POST /api/records/:id/auto-summary/retry` and the non-GET
+  `/api/sync*` routes (which are still behind the product gate below). A plain
   loopback app call gets 403 "Authenticated workspace … request required." Marked **yes (managed)**.
 
 ### 1.2 Columns
@@ -234,6 +235,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/task-runs/:id/cancel` | yes (managed) | write | — | #385 | Cancels a Task run |
 | GET | `/api/inbox/tasks/:id` | — | read | — | #385 | One inbox task |
 | POST | `/api/inbox/tasks/:id/cancel` | — | write | — | — | Cancels an inbox task |
+| POST | `/api/inbox/tasks/:id/again` | — | write | — | — | Lets a task that its agent went silent on be picked up once more |
 | DELETE | `/api/inbox/tasks/:id` | — | write | — | — | Forgets an inbox task |
 
 ### 3.5 Home, chat, conversations, channels & model providers (25)
@@ -471,7 +473,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PUT | `/api/team/rbac/memberships/:personId` | **yes** | write | — | **#159** · #594 | Stores `{ roles, groups }` for one person (normalized/checked as the retrieval filter reads them; both empty removes the mapping); bad list/key 400, unknown person 404; audited with the person id only |
 | DELETE | `/api/team/rbac/memberships/:personId` | **yes** | write | — | **#159** · #594 | Removes a person's stored keys; unknown person 404; no-op without keys is not audited |
 | POST | `/api/team/rbac/evaluate` | **yes** | pure | no secrets | **#159** · #599, #610 | Dry run of the gate: `{ policy?, principal? \| personId?, items }` (≤ 100 items, each `{ id, path?, tags? }`) → `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource: "provided" \| "stored" \| "none" }`. Stores/changes/audits nothing, reads no document or page and (since #610) installs no team schema on any read path |
-| POST | `/api/team/search` | **yes** | write | — | **#159** · #605 | Local owner's **search-as preview** through the real `team.ask(caller)` path: `{ personId, query, limit? }` (default 10, clamped 1–50) → `{ hits, heldCount, policyId, policyRevision }`. The person's first verified channel identity opens the question (agent `team_search_preview`), so the stored policy and keys gate every candidate before ranking; a switched-off/unlinked person reads as nobody and gets nothing. `heldCount` only — never an id, title, path or text of what was held back. 409 personal workspace, 404 unknown person. **Not a member-facing authenticated API** — see §4.2 |
+| POST | `/api/team/search` | **yes** | write | — | **#159** · #605 · #607 | Local owner's **search-as preview** through the real `team.ask(caller)` path, behind the managed exact-workspace owner request (`taskAuthorized`, #607): `{ personId, query, limit? }` (default 10, clamped 1–50) → `{ hits, heldCount, policyId, policyRevision }`. The person's first verified channel identity opens the question (agent `team_search_preview`) and one `security_audit` row (`team_search_preview`, actor `workspace_owner`) names the simulated person, policy revision and exact returned ids; a switched-off/unlinked person reads as nobody and gets nothing. `heldCount` only — never an id, title, path or text of what was held back. 403 unproven, 409 personal workspace, 404 unknown person. **Not a member-facing authenticated API** — see §4.2 |
 
 ### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (55)
 
@@ -516,12 +518,12 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/backups/restore` | — | write | — | — | Prepares a restore at the next start (`confirm: true` + seen workspace/folder/digest); while in recovery-only mode it needs managed authority + `X-Solum-Request: 1` + exact workspace header |
 | DELETE | `/api/backups/restore/:id` | — | write | — | #385 | Cancels a waiting restore (managed authority + header in recovery-only mode, as above) |
 | GET | `/api/sync` | — | read | — | — | Device sync status |
-| POST | `/api/sync/look` | yes | read | — | — | Looks at the sync folder |
-| POST | `/api/sync` | yes | write | — | — | Starts sync — **403 "Device sync is not available in this build."** (all non-GET `/api/sync*` are switched off in the handler) |
-| DELETE | `/api/sync` | yes | write | — | — | Stops sync — 403 in this build |
-| POST | `/api/sync/now` | yes | write | — | — | Syncs now — 403 in this build |
-| DELETE | `/api/sync/devices/:id` | yes | write | — | — | Forgets a sync device — 403 in this build |
-| POST | `/api/sync/conflicts/:id` | — | write | — | — | Settles a sync conflict — 403 in this build |
+| POST | `/api/sync/look` | yes (managed) | read | — | — | Looks at the sync folder — needs managed authority; the product gate answers 403 "Device sync is not available in this build." |
+| POST | `/api/sync` | yes (managed) | write | — | — | Starts sync — needs managed authority (else 403 "Authenticated workspace sync request required."); the product gate keeps 403 "Device sync is not available in this build." |
+| DELETE | `/api/sync` | yes (managed) | write | — | — | Stops sync — needs managed authority; product gate 403 in this build |
+| POST | `/api/sync/now` | yes (managed) | write | — | — | Syncs now — needs managed authority; product gate 403 in this build |
+| DELETE | `/api/sync/devices/:id` | yes (managed) | write | — | — | Forgets a sync device — needs managed authority; product gate 403 in this build |
+| POST | `/api/sync/conflicts/:id` | yes (managed) | write | — | — | Settles a sync conflict — needs managed authority; product gate 403 in this build |
 | GET | `/api/harness` | — | read | — | — | Standing model rules (harness) |
 | PUT | `/api/harness` | — | write | — | — | Saves the harness |
 | GET | `/api/harness/versions` | — | read | — | — | Harness version history |
@@ -549,10 +551,12 @@ permissions/proposals, Team RBAC admin, the annotation overlay.
 ### 4.2 Caveats the UI work has to carry
 
 1. **`POST /api/team/search` is a local search-as preview, not a member API (#607).** `personId` comes from the
-   body; the route only checks the `X-Solum-Request: 1` marker. It must not be put on a shared transport until an
-   authenticated owner authority and a server-bound member identity are in front of it — that is open issue
-   **#607**. Do not treat it as enterprise completion, and do not build a "search as anyone" control into a
-   shared build.
+   body. The team routes now require the same managed, exact-workspace owner request as sensitive Task/recovery
+   routes (managed transport proof + `X-Solum-Request: 1` + exact `X-Solum-Workspace`), and the preview writes an
+   audit entry with actor `workspace_owner`, the simulated person, policy revision and exact returned ids. It still
+   has no server-bound member identity, so it must not be put on a shared transport until a server binds the
+   verified member server-side and refuses cross-member impersonation. Do not treat it as enterprise completion,
+   and do not build a "search as anyone" control into a shared build.
 2. **Team RBAC reads are read-only without DDL since #610 (merged 2026-12-30, `17310264`).**
    `GET /api/team/rbac` and the stored-policy/`personId` reads of `POST /api/team/rbac/evaluate` now probe
    `sqlite_schema` and read directly instead of calling `Team.of()`; a legacy team workspace answers
@@ -607,8 +611,11 @@ permissions/proposals, Team RBAC admin, the annotation overlay.
 12. **`DELETE /api/conversations/:id` is registered twice** (lines 2728, 2732). The first (which runs
     `refuseLegacyHome` before deleting) answers; the second is unreachable. Nothing to call differently — noted
     so a grep of `app.ts` is not read as two behaviours.
-13. **Non-GET `/api/sync*` is hard-disabled in this build** (403 "Device sync is not available in this build.").
-    `GET /api/sync` still answers status. Do not wire sync controls until the build enables it.
+13. **Non-GET `/api/sync*` needs managed authority and is still hard-disabled in this build.** Without the managed
+    launch credential, `X-Solum-Request: 1` and the exact current `X-Solum-Workspace` the answer is 403
+    "Authenticated workspace sync request required." (401 with no launch credential, 409 for a stale workspace).
+    With all three the product gate answers 403 "Device sync is not available in this build." `GET /api/sync`
+    still answers status. Do not wire sync controls until the build enables it.
 14. **`/api/task-runs*`, `GET /api/desktop/context`, `POST /api/records/:id/auto-summary/retry`** answer 403 to a
     plain loopback call: they require the managed launch credential **plus** `X-Solum-Request: 1` **plus** the
     exact `X-Solum-Workspace`. They are for the packaged/managed app only.
