@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { formatMoment, formatNumber, useI18n, type SupportedLocale } from '../i18n'
 
 /**
- * The landing dashboard's read-only summary cards (`#519`, Slice 5) — one card per section of
+ * The landing dashboard's read-only summary cards (`519`, Slice 5) — one card per section of
  * `GET /api/dashboard/summary` (`packages/daemon/src/dashboardSummary.ts`).
  *
  * The daemon already answers with counts, booleans, provider ids and UTC timestamps only, each section isolated
@@ -25,9 +25,11 @@ import { formatMoment, formatNumber, useI18n, type SupportedLocale } from '../i1
  * <DashboardSummaryCards workspaceKey={workspaceKey} loadSummary={loadSummary} />
  * ```
  *
- * Section titles and row labels are English text for now: the locale catalogs (`i18n/locales/*`) are a hot file with
- * no owner since #385 merged (AGENTS.md §1), so this lane does not edit them. Shared state words (Loading…, Refresh,
- * Try again, Unavailable, Connected, …, Unknown, Never) use the existing catalog keys through `t()`.
+ * Copy for the new section and row labels lives in `COPY` below and is rendered through it. The locale catalogs
+ * (`i18n/locales/*`) are a hot file with no owner since the Mac milestone merged (AGENTS.md §1), so this lane does
+ * not edit them; the labels move into the EN/KO/JA catalogs when the locale lane owns them. Generic state words the
+ * catalogs already know (Loading…, Refresh, Try again, Unavailable, Connected, Not connected, Manual, Auto, Saved,
+ * Default, Never, Unknown, Yes, No) keep using `t()`.
  */
 
 /** A section that could not be read now. Matches `DashboardSectionUnavailable` in the daemon. */
@@ -147,6 +149,33 @@ export interface DashboardSummaryCardsProps {
  */
 export const CLI_PROBE_COUNT_BOUND = 500
 
+/** The cards' copy, rendered through expressions so it can move into the locale catalogs as one block. */
+const COPY = {
+  forestProposals: {
+    title: 'Memory Forest proposals', pending: 'Pending', approved: 'Approved', rejected: 'Rejected',
+    changedSinceProposed: 'Changed since proposed', lastDecided: 'Last decided',
+  },
+  modelSuggestions: {
+    title: 'New model suggestions', waiting: 'Waiting', byProvider: 'By provider', needsConsent: 'Needs consent',
+    mutedProviders: 'Muted providers', checked: 'Checked', off: 'Off in Settings',
+    baseline: 'First check — the models already here were recorded.',
+  },
+  connections: {
+    title: 'Connections', connectedServices: 'Connected services', activeGrants: 'Active grants',
+    googleAccount: 'Google account', googleReadable: 'Google services readable', googleNeedsAttention: 'Google needs attention',
+    googlePicker: 'Google Drive Picker', picked: 'picked', notSetUp: 'Not set up',
+  },
+  cliPermissions: { title: 'CLI permissions', bypass: 'Bypass', probes: 'Capability probes', lastProbe: 'Last probe', orMore: 'or more' },
+  layouts: { title: 'Workspace layouts', sidebar: 'Sidebar layout', dashboard: 'Dashboard layout' },
+  taskRouting: { title: 'Task routing', decisions: 'Decisions', last24h: 'Last 24 hours', last7d: 'Last 7 days', lastDecided: 'Last decided' },
+  teamRbac: {
+    title: 'Team access', policyActive: 'Policy active', policies: 'Policies', peopleWithRoles: 'People with roles',
+    personal: 'Personal workspace — no team policies.',
+  },
+  loadFailed: 'The dashboard summary could not be loaded.',
+  refreshFailed: 'The dashboard summary could not be refreshed. The last loaded summary is shown.',
+} as const
+
 type Dict = Record<string, unknown>
 const isDict = (value: unknown): value is Dict => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -162,7 +191,7 @@ const timeText = (value: unknown, locale: SupportedLocale): string | undefined =
 }
 
 /** A section that starts as `{ available: true }` and passes `valid`; anything else is not shown as data. */
-function openSection<T>(value: unknown, valid: (data: Dict) => boolean): Dict | undefined {
+function openSection(value: unknown, valid: (data: Dict) => boolean): Dict | undefined {
   if (!isDict(value) || value.available !== true || !valid(value)) return undefined
   return value
 }
@@ -273,13 +302,13 @@ function ForestProposalsCard({ value, idPrefix }: { value: unknown; idPrefix: st
   const { locale } = useI18n()
   const data = forestProposalsOf(value)
   return (
-    <Card section="forestProposals" title="Memory Forest proposals" id={`${idPrefix}-forestProposals`} ready={!!data}>
+    <Card section="forestProposals" title={COPY.forestProposals.title} id={`${idPrefix}-forestProposals`} ready={!!data}>
       {data && <>
-        <Row label="Pending" value={formatNumber(locale, data.pending)} />
-        <Row label="Approved" value={formatNumber(locale, data.approved)} />
-        <Row label="Rejected" value={formatNumber(locale, data.rejected)} />
-        {data.stale !== undefined && <Row label="Changed since proposed" value={formatNumber(locale, data.stale)} />}
-        {data.lastDecidedAt && <Row label="Last decided" value={formatMoment(locale, data.lastDecidedAt)} />}
+        <Row label={COPY.forestProposals.pending} value={formatNumber(locale, data.pending)} />
+        <Row label={COPY.forestProposals.approved} value={formatNumber(locale, data.approved)} />
+        <Row label={COPY.forestProposals.rejected} value={formatNumber(locale, data.rejected)} />
+        {data.stale !== undefined && <Row label={COPY.forestProposals.changedSinceProposed} value={formatNumber(locale, data.stale)} />}
+        {data.lastDecidedAt && <Row label={COPY.forestProposals.lastDecided} value={formatMoment(locale, data.lastDecidedAt)} />}
       </>}
     </Card>
   )
@@ -290,15 +319,15 @@ function ModelSuggestionsCard({ value, idPrefix }: { value: unknown; idPrefix: s
   const data = modelSuggestionsOf(value)
   const providers = data ? Object.entries(data.byProvider).filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) : []
   return (
-    <Card section="modelSuggestions" title="New model suggestions" id={`${idPrefix}-modelSuggestions`} ready={!!data}>
+    <Card section="modelSuggestions" title={COPY.modelSuggestions.title} id={`${idPrefix}-modelSuggestions`} ready={!!data}>
       {data && <>
-        {!data.enabled && <p className="muted">Off in Settings</p>}
-        <Row label="Waiting" value={formatNumber(locale, data.pending)} />
-        {providers.length > 0 && <Row label="By provider" value={providers.map(([provider, count]) => `${provider} ${formatNumber(locale, count)}`).join(', ')} />}
-        {data.requiresConsent > 0 && <Row label="Needs consent" value={formatNumber(locale, data.requiresConsent)} />}
-        {data.mutedProviders > 0 && <Row label="Muted providers" value={formatNumber(locale, data.mutedProviders)} />}
-        {data.baseline && <p className="muted">First check — the models already here were recorded.</p>}
-        <Row label="Checked" value={formatMoment(locale, data.checkedAt)} />
+        {!data.enabled && <p className="muted">{COPY.modelSuggestions.off}</p>}
+        <Row label={COPY.modelSuggestions.waiting} value={formatNumber(locale, data.pending)} />
+        {providers.length > 0 && <Row label={COPY.modelSuggestions.byProvider} value={providers.map(([provider, count]) => `${provider} ${formatNumber(locale, count)}`).join(', ')} />}
+        {data.requiresConsent > 0 && <Row label={COPY.modelSuggestions.needsConsent} value={formatNumber(locale, data.requiresConsent)} />}
+        {data.mutedProviders > 0 && <Row label={COPY.modelSuggestions.mutedProviders} value={formatNumber(locale, data.mutedProviders)} />}
+        {data.baseline && <p className="muted">{COPY.modelSuggestions.baseline}</p>}
+        <Row label={COPY.modelSuggestions.checked} value={formatMoment(locale, data.checkedAt)} />
       </>}
     </Card>
   )
@@ -309,16 +338,16 @@ function ConnectionsCard({ value, idPrefix }: { value: unknown; idPrefix: string
   const data = connectionsOf(value)
   const google = data?.google
   return (
-    <Card section="connections" title="Connections" id={`${idPrefix}-connections`} ready={!!data}>
+    <Card section="connections" title={COPY.connections.title} id={`${idPrefix}-connections`} ready={!!data}>
       {data && <>
-        <Row label="Connected services" value={formatNumber(locale, data.connectedServices)} />
-        <Row label="Active grants" value={formatNumber(locale, data.activeGrants)} />
+        <Row label={COPY.connections.connectedServices} value={formatNumber(locale, data.connectedServices)} />
+        <Row label={COPY.connections.activeGrants} value={formatNumber(locale, data.activeGrants)} />
         {google ? <>
-          <Row label="Google account" value={google.connected ? t('Connected') : t('Not connected')} />
-          <Row label="Google services readable" value={`${formatNumber(locale, google.readGrantedCount)} / ${formatNumber(locale, google.totalBuiltServices)}`} />
-          {google.attentionCount > 0 && <Row label="Google needs attention" value={formatNumber(locale, google.attentionCount)} />}
-          <Row label="Google Drive Picker" value={google.pickerConfigured ? `${formatNumber(locale, google.pickedCount)} picked` : 'Not set up'} />
-        </> : <Row label="Google account" value={t('Unavailable')} />}
+          <Row label={COPY.connections.googleAccount} value={google.connected ? t('Connected') : t('Not connected')} />
+          <Row label={COPY.connections.googleReadable} value={`${formatNumber(locale, google.readGrantedCount)} / ${formatNumber(locale, google.totalBuiltServices)}`} />
+          {google.attentionCount > 0 && <Row label={COPY.connections.googleNeedsAttention} value={formatNumber(locale, google.attentionCount)} />}
+          <Row label={COPY.connections.googlePicker} value={google.pickerConfigured ? `${formatNumber(locale, google.pickedCount)} ${COPY.connections.picked}` : COPY.connections.notSetUp} />
+        </> : <Row label={COPY.connections.googleAccount} value={t('Unavailable')} />}
       </>}
     </Card>
   )
@@ -328,16 +357,16 @@ function CliPermissionsCard({ value, idPrefix }: { value: unknown; idPrefix: str
   const { t, locale } = useI18n()
   const data = cliPermissionsOf(value)
   const probes = data && data.probesCount >= CLI_PROBE_COUNT_BOUND
-    ? `${formatNumber(locale, CLI_PROBE_COUNT_BOUND)} or more`
+    ? `${formatNumber(locale, CLI_PROBE_COUNT_BOUND)} ${COPY.cliPermissions.orMore}`
     : data ? formatNumber(locale, data.probesCount) : ''
   return (
-    <Card section="cliPermissions" title="CLI permissions" id={`${idPrefix}-cliPermissions`} ready={!!data}>
+    <Card section="cliPermissions" title={COPY.cliPermissions.title} id={`${idPrefix}-cliPermissions`} ready={!!data}>
       {data && <>
         <Row label={t('Manual')} value={formatNumber(locale, data.manual)} />
         <Row label={t('Auto')} value={formatNumber(locale, data.auto)} />
-        <Row label="Bypass" value={formatNumber(locale, data.bypass)} />
-        <Row label="Capability probes" value={probes} />
-        <Row label="Last probe" value={timeValue(data.lastProbedAt, locale, t)} />
+        <Row label={COPY.cliPermissions.bypass} value={formatNumber(locale, data.bypass)} />
+        <Row label={COPY.cliPermissions.probes} value={probes} />
+        <Row label={COPY.cliPermissions.lastProbe} value={timeValue(data.lastProbedAt, locale, t)} />
       </>}
     </Card>
   )
@@ -352,10 +381,10 @@ function LayoutsCard({ value, idPrefix }: { value: unknown; idPrefix: string }) 
     return at ? `${t('Saved')} · ${at}` : t('Saved')
   }
   return (
-    <Card section="layouts" title="Workspace layouts" id={`${idPrefix}-layouts`} ready={!!data}>
+    <Card section="layouts" title={COPY.layouts.title} id={`${idPrefix}-layouts`} ready={!!data}>
       {data && <>
-        <Row label="Sidebar layout" value={describe(data.sidebar)} />
-        <Row label="Dashboard layout" value={describe(data.dashboard)} />
+        <Row label={COPY.layouts.sidebar} value={describe(data.sidebar)} />
+        <Row label={COPY.layouts.dashboard} value={describe(data.dashboard)} />
       </>}
     </Card>
   )
@@ -365,12 +394,12 @@ function TaskRoutingCard({ value, idPrefix }: { value: unknown; idPrefix: string
   const { t, locale } = useI18n()
   const data = taskRoutingOf(value)
   return (
-    <Card section="taskRouting" title="Task routing" id={`${idPrefix}-taskRouting`} ready={!!data}>
+    <Card section="taskRouting" title={COPY.taskRouting.title} id={`${idPrefix}-taskRouting`} ready={!!data}>
       {data && <>
-        <Row label="Decisions" value={formatNumber(locale, data.total)} />
-        <Row label="Last 24 hours" value={formatNumber(locale, data.last24h)} />
-        <Row label="Last 7 days" value={formatNumber(locale, data.last7d)} />
-        <Row label="Last decided" value={timeValue(data.lastDecidedAt, locale, t)} />
+        <Row label={COPY.taskRouting.decisions} value={formatNumber(locale, data.total)} />
+        <Row label={COPY.taskRouting.last24h} value={formatNumber(locale, data.last24h)} />
+        <Row label={COPY.taskRouting.last7d} value={formatNumber(locale, data.last7d)} />
+        <Row label={COPY.taskRouting.lastDecided} value={timeValue(data.lastDecidedAt, locale, t)} />
       </>}
     </Card>
   )
@@ -380,12 +409,12 @@ function TeamRbacCard({ value, idPrefix }: { value: unknown; idPrefix: string })
   const { t, locale } = useI18n()
   const data = teamRbacOf(value)
   return (
-    <Card section="teamRbac" title="Team access" id={`${idPrefix}-teamRbac`} ready={!!data}>
+    <Card section="teamRbac" title={COPY.teamRbac.title} id={`${idPrefix}-teamRbac`} ready={!!data}>
       {data && (data.teamEnabled ? <>
-        <Row label="Policy active" value={data.hasActivePolicy ? t('Yes') : t('No')} />
-        <Row label="Policies" value={formatNumber(locale, data.policyCount)} />
-        <Row label="People with roles" value={formatNumber(locale, data.membershipCount)} />
-      </> : <p className="muted">Personal workspace — no team policies.</p>)}
+        <Row label={COPY.teamRbac.policyActive} value={data.hasActivePolicy ? t('Yes') : t('No')} />
+        <Row label={COPY.teamRbac.policies} value={formatNumber(locale, data.policyCount)} />
+        <Row label={COPY.teamRbac.peopleWithRoles} value={formatNumber(locale, data.membershipCount)} />
+      </> : <p className="muted">{COPY.teamRbac.personal}</p>)}
     </Card>
   )
 }
@@ -454,14 +483,14 @@ export function DashboardSummaryCards({ loadSummary, workspaceKey, heading = 'Da
       {!summary && busy && <p role="status" className="muted">{t('Loading…')}</p>}
       {!summary && failed && !busy && (
         <div role="alert" className="card space-y-2">
-          <p>The dashboard summary could not be loaded.</p>
+          <p>{COPY.loadFailed}</p>
           <button type="button" className="btn" onClick={() => void run(loadSummary, true)}>{t('Try again')}</button>
         </div>
       )}
       {summary && <>
         {failed && (
           <div role="alert" className="card space-y-2">
-            <p>The dashboard summary could not be refreshed. The last loaded summary is shown.</p>
+            <p>{COPY.refreshFailed}</p>
             <button type="button" className="btn" onClick={() => void run(loadSummary, false)}>{t('Try again')}</button>
           </div>
         )}
