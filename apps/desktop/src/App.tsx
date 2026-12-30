@@ -736,6 +736,7 @@ export default function App() {
         <button className="icon" title={t('Toggle sidebar')+shown('sidebar')} aria-label={t('Toggle sidebar')} aria-keyshortcuts="Meta+Alt+S" aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}><PanelLeft/></button>
         <div className="toolbar-heading"><h1 ref={heading} tabIndex={-1}>{page==='Home'&&<AssistantAvatar icon={identity.assistantIcon} size={18}/>}<span className="truncate" dir="auto">{displayPage}</span></h1><span>{t(current.subtitle)}</span></div>
         <div className="toolbar-actions">
+          {data.settings?.privacy?.privateMode&&<button type="button" className="running-indicator" title={t('Private mode is on. Press to see what it does.')} onClick={()=>setSettingsTab('privacy')}><ShieldCheck size={14} aria-hidden="true"/><span>{t('Private mode')}</span></button>}
           <RunningIndicator activity={activity} open={()=>{ showView('Home',true); setInspectorOpen(true) }}/>
           <button className="command-palette-trigger" aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
             title={t('Open command palette')} onClick={()=>openPalette('commands')}>
