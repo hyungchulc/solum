@@ -24,6 +24,9 @@ const STATUS: &str = "tray-status";
 const OPEN: &str = "tray-open";
 const TIMELINE: &str = "tray-timeline";
 const CAPTURE: &str = "tray-capture";
+/// Where no key works in every app, as under Wayland, this is the way to a quick note.
+#[cfg(not(target_os = "macos"))]
+const NOTE: &str = "tray-note";
 #[cfg(target_os = "macos")]
 const CAPTURE_ONCE: &str = "tray-capture-one-window";
 const QUIT: &str = "tray-quit";
@@ -40,6 +43,7 @@ pub struct TrayLabels {
     pub status_offline: String,
     pub open: String,
     pub timeline: String,
+    pub note: String,
     pub pause: String,
     pub resume: String,
     pub quit: String,
@@ -106,6 +110,7 @@ pub struct TrayLabelInput {
     status_offline: String,
     open: String,
     timeline: String,
+    note: String,
     pause: String,
     resume: String,
     quit: String,
@@ -126,23 +131,141 @@ pub fn show_main(app: &tauri::AppHandle) {
 
 impl TrayLabels {
     fn fallback(locale: &str) -> Self {
-        let text = |en: &'static str, ko: &'static str, ja: &'static str| match locale {
-            "ko" => ko,
-            "ja" => ja,
-            _ => en,
+        // In the order of `LANGUAGES` in packages/core/src/languages.ts.
+        let at = match locale {
+            "ko" => 1,
+            "ja" => 2,
+            "zh-Hans" => 3,
+            "zh-Hant" => 4,
+            "es" => 5,
+            "pt-BR" => 6,
+            "fr" => 7,
+            "de" => 8,
+            _ => 0,
         };
+        let text = |texts: [&str; 9]| texts[at].to_string();
         Self {
-            status_idle: text("Idle", "대기 중", "待機中").into(),
-            status_recording: text("Recording", "녹음 중", "録音中").into(),
-            status_agents: text("Running agents", "에이전트 실행 중", "エージェント実行中").into(),
-            status_paused: text("Capture paused", "캡처 일시 정지됨", "キャプチャ一時停止中")
-                .into(),
-            status_offline: text("Not connected", "연결되지 않음", "未接続").into(),
-            open: text("Open Solum", "Solum 열기", "Solum を開く").into(),
-            timeline: text("Open Timeline", "타임라인 열기", "タイムラインを開く").into(),
-            pause: text("Pause capture", "캡처 일시 정지", "キャプチャを一時停止").into(),
-            resume: text("Resume capture", "캡처 재개", "キャプチャを再開").into(),
-            quit: text("Quit Solum", "Solum 종료", "Solum を終了").into(),
+            status_idle: text([
+                "Idle",
+                "대기 중",
+                "待機中",
+                "空闲",
+                "閒置",
+                "Inactivo",
+                "Inativo",
+                "Inactif",
+                "Bereit",
+            ]),
+            status_recording: text([
+                "Recording",
+                "녹음 중",
+                "録音中",
+                "正在录音",
+                "錄音中",
+                "Grabando",
+                "Gravando",
+                "Enregistrement",
+                "Aufzeichnung",
+            ]),
+            status_agents: text([
+                "Running agents",
+                "에이전트 실행 중",
+                "エージェント実行中",
+                "智能体正在运行",
+                "代理程式執行中",
+                "Agentes en ejecución",
+                "Agentes em execução",
+                "Agents en cours",
+                "Laufende Agenten",
+            ]),
+            status_paused: text([
+                "Capture paused",
+                "캡처 일시 정지됨",
+                "キャプチャ一時停止中",
+                "截屏已暂停",
+                "擷取已暫停",
+                "Captura en pausa",
+                "Captura pausada",
+                "Capture en pause",
+                "Aufnahme pausiert",
+            ]),
+            status_offline: text([
+                "Not connected",
+                "연결되지 않음",
+                "未接続",
+                "未连接",
+                "未連線",
+                "No conectado",
+                "Não conectado",
+                "Non connecté",
+                "Nicht verbunden",
+            ]),
+            open: text([
+                "Open Solum",
+                "Solum 열기",
+                "Solum を開く",
+                "打开 Solum",
+                "打開 Solum",
+                "Abrir Solum",
+                "Abrir o Solum",
+                "Ouvrir Solum",
+                "Solum öffnen",
+            ]),
+            timeline: text([
+                "Open Timeline",
+                "타임라인 열기",
+                "タイムラインを開く",
+                "打开时间线",
+                "打開時間軸",
+                "Abrir Cronología",
+                "Abrir a Linha do tempo",
+                "Ouvrir la chronologie",
+                "Zeitleiste öffnen",
+            ]),
+            note: text([
+                "Write a note or a task",
+                "메모나 할 일 쓰기",
+                "ノートかタスクを書く",
+                "写笔记或任务",
+                "寫筆記或任務",
+                "Escribir una nota o una tarea",
+                "Escrever uma nota ou tarefa",
+                "Écrire une note ou une tâche",
+                "Notiz oder Aufgabe schreiben",
+            ]),
+            pause: text([
+                "Pause capture",
+                "캡처 일시 정지",
+                "キャプチャを一時停止",
+                "暂停截屏",
+                "暫停擷取",
+                "Pausar la captura",
+                "Pausar captura",
+                "Mettre la capture en pause",
+                "Aufnahme pausieren",
+            ]),
+            resume: text([
+                "Resume capture",
+                "캡처 재개",
+                "キャプチャを再開",
+                "继续截屏",
+                "繼續擷取",
+                "Reanudar la captura",
+                "Retomar captura",
+                "Reprendre la capture",
+                "Aufnahme fortsetzen",
+            ]),
+            quit: text([
+                "Quit Solum",
+                "Solum 종료",
+                "Solum を終了",
+                "退出 Solum",
+                "結束 Solum",
+                "Salir de Solum",
+                "Encerrar o Solum",
+                "Quitter Solum",
+                "Solum beenden",
+            ]),
         }
     }
 
@@ -155,6 +278,7 @@ impl TrayLabels {
             status_offline: input.status_offline,
             open: input.open,
             timeline: input.timeline,
+            note: input.note,
             pause: input.pause,
             resume: input.resume,
             quit: input.quit,
@@ -167,6 +291,7 @@ impl TrayLabels {
             &labels.status_offline,
             &labels.open,
             &labels.timeline,
+            &labels.note,
             &labels.pause,
             &labels.resume,
             &labels.quit,
@@ -279,14 +404,26 @@ fn system_locale() -> String {
     let raw = std::env::var("LC_ALL")
         .or_else(|_| std::env::var("LC_MESSAGES"))
         .or_else(|_| std::env::var("LANG"))
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if raw.starts_with("ko") {
-        "ko".into()
-    } else if raw.starts_with("ja") {
-        "ja".into()
-    } else {
-        "en".into()
+        .unwrap_or_default();
+    locale_for(&raw).into()
+}
+
+/// The language of the app for a locale such as `zh_TW.UTF-8`.
+fn locale_for(raw: &str) -> &'static str {
+    let raw = raw.to_ascii_lowercase().replace('_', "-");
+    let traditional = ["zh-hant", "zh-tw", "zh-hk", "zh-mo"];
+    if traditional.iter().any(|tag| raw.starts_with(tag)) {
+        return "zh-Hant";
+    }
+    match raw.get(..2).unwrap_or_default() {
+        "ko" => "ko",
+        "ja" => "ja",
+        "zh" => "zh-Hans",
+        "es" => "es",
+        "pt" => "pt-BR",
+        "fr" => "fr",
+        "de" => "de",
+        _ => "en",
     }
 }
 
@@ -387,7 +524,8 @@ fn snapshot_from_body(body: &str) -> Option<Snapshot> {
             value.get("recording")?.as_bool()?,
             value.get("agents")?.as_bool()?,
         ),
-        capture_enabled: value.get("captureEnabled")?.as_bool()?,
+        // Only a Mac captures, so nothing is paused elsewhere, whatever the workspace brings along.
+        capture_enabled: value.get("captureEnabled")?.as_bool()? || cfg!(not(target_os = "macos")),
         reachable: true,
         workspace: Some(workspace.into()),
     })
@@ -428,6 +566,8 @@ struct TrayMenu {
     status: MenuItem<tauri::Wry>,
     open: MenuItem<tauri::Wry>,
     timeline: MenuItem<tauri::Wry>,
+    #[cfg(not(target_os = "macos"))]
+    note: MenuItem<tauri::Wry>,
     capture: MenuItem<tauri::Wry>,
     #[cfg(target_os = "macos")]
     capture_once: Option<MenuItem<tauri::Wry>>,
@@ -466,6 +606,9 @@ fn build_menu(
     let capture_once = if !tauri::is_dev() && crate::native_capture_identity::capture_profile_configured() {
         let label = match system_locale().as_str() {
             "ko" => "화면 텍스트 한 번 캡처…", "ja" => "画面テキストを一度収集…",
+            "zh-Hans" => "截取一次屏幕文字…", "zh-Hant" => "擷取一次螢幕文字…",
+            "es" => "Capturar el texto de la pantalla una vez…", "pt-BR" => "Capturar o texto da tela uma vez…",
+            "fr" => "Capturer une fois le texte à l’écran…", "de" => "Bildschirmtext einmal aufnehmen…",
             _ => "Capture screen text once…",
         };
         Some(MenuItem::with_id(app, CAPTURE_ONCE, label,
@@ -479,14 +622,25 @@ fn build_menu(
         Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, &separator, &quit])
     }.map_err(|error| error.to_string())?;
     #[cfg(not(target_os = "macos"))]
-    let menu = Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, &separator, &quit])
+    let note = MenuItem::with_id(app, NOTE, &labels.note, true, None::<&str>)
         .map_err(|error| error.to_string())?;
+    // Without the switch for the capture, which only a Mac has.
+    #[cfg(not(target_os = "macos"))]
+    let menu = Menu::with_items(
+        app,
+        &[
+            &status, &separator, &open, &timeline, &note, &separator, &quit,
+        ],
+    )
+    .map_err(|error| error.to_string())?;
     Ok((
         menu,
         TrayMenu {
             status,
             open,
             timeline,
+            #[cfg(not(target_os = "macos"))]
+            note,
             capture,
             #[cfg(target_os = "macos")]
             capture_once,
@@ -499,6 +653,8 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     let _ = menu.status.set_text(labels.status_text(snapshot));
     let _ = menu.open.set_text(&labels.open);
     let _ = menu.timeline.set_text(&labels.timeline);
+    #[cfg(not(target_os = "macos"))]
+    let _ = menu.note.set_text(&labels.note);
     let _ = menu.capture.set_text(labels.capture_text(snapshot));
     let _ = menu.capture.set_enabled(snapshot.reachable);
     #[cfg(target_os = "macos")]
@@ -602,6 +758,13 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             show_main(app);
             if let Some(main) = app.get_webview_window("main") {
                 let _ = main.eval("window.dispatchEvent(new Event('solum:tray-open-timeline'))");
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        NOTE => {
+            // The page knows whether Setup is done, and opens the small window as its own button does.
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.eval("window.dispatchEvent(new Event('solum:tray-open-note'))");
             }
         }
         CAPTURE => {
@@ -785,8 +948,37 @@ mod tests {
     fn fallback_labels_are_localized() {
         assert_eq!(TrayLabels::fallback("ko").open, "Solum 열기");
         assert_eq!(TrayLabels::fallback("ja").quit, "Solum を終了");
-        assert_eq!(TrayLabels::fallback("fr").timeline, "Open Timeline");
+        assert_eq!(TrayLabels::fallback("zh-Hans").open, "打开 Solum");
+        assert_eq!(TrayLabels::fallback("zh-Hant").open, "打開 Solum");
+        assert_eq!(TrayLabels::fallback("es").quit, "Salir de Solum");
+        assert_eq!(TrayLabels::fallback("pt-BR").quit, "Encerrar o Solum");
+        assert_eq!(TrayLabels::fallback("fr").timeline, "Ouvrir la chronologie");
+        assert_eq!(TrayLabels::fallback("de").pause, "Aufnahme pausieren");
+        assert_eq!(TrayLabels::fallback("sv").timeline, "Open Timeline");
         assert_eq!(TrayLabels::fallback("en").pause, "Pause capture");
+    }
+
+    #[test]
+    fn system_locales_find_the_language_of_the_app() {
+        for (raw, locale) in [
+            ("ko_KR.UTF-8", "ko"),
+            ("ja_JP.UTF-8", "ja"),
+            ("zh_CN.UTF-8", "zh-Hans"),
+            ("zh_SG", "zh-Hans"),
+            ("zh-Hans-HK", "zh-Hans"),
+            ("zh_TW.UTF-8", "zh-Hant"),
+            ("zh_HK", "zh-Hant"),
+            ("zh_MO", "zh-Hant"),
+            ("es_MX.UTF-8", "es"),
+            ("pt_PT.UTF-8", "pt-BR"),
+            ("fr_CA", "fr"),
+            ("de_AT@euro", "de"),
+            ("sv_SE.UTF-8", "en"),
+            ("C", "en"),
+            ("", "en"),
+        ] {
+            assert_eq!(locale_for(raw), locale, "{raw}");
+        }
     }
 
     #[test]
@@ -799,6 +991,7 @@ mod tests {
             status_offline: "Not connected".into(),
             open: "Open Solum".into(),
             timeline: "Open Timeline".into(),
+            note: "Write a note or a task".into(),
             pause: "Pause capture".into(),
             resume: "Resume capture".into(),
             quit: "Quit Solum".into(),

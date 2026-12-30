@@ -686,11 +686,13 @@ export class OneDb {
     migrateLegacySettingsTable(this.sqlite);
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA + AGENT_HISTORY_SCHEMA);
     addColumn(this, "meeting_completion", "failure_reason", "TEXT");
+    addColumn(this, "agent_history_records", "project", "TEXT NOT NULL DEFAULT ''");
     addColumn(this, "meeting_completion", "speech_language", "TEXT");
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
     // What the import wrote, to tell later what the user has changed. And for a deleted record, where it came from.
     addColumn(this, "imported_notes", "written", "TEXT");
     addColumn(this, "trash", "imported", "TEXT");
+    addColumn(this, "record_changes", "receipt", "TEXT");
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.

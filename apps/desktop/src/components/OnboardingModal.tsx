@@ -84,7 +84,8 @@ function SetupFrame({firstRun,close,busy,children}:{firstRun:boolean;close:()=>v
 export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,suggest=firstRun,complete}:ViewProps & {
   defaultModel:string; close:()=>void; firstRun?:boolean
   /** Start with the AI that is signed in. Not for somebody who has chosen before, such as when Setup is opened again. */
-  suggest?:boolean; complete?:(verified:ViewProps['data'])=>void
+  suggest?:boolean; /** `histories` when the person wants to go on with their earlier conversations. */
+  complete?:(verified:ViewProps['data'],histories?:boolean)=>void
 }) {
   const api = useApi()
   const {t,locale} = useI18n()
@@ -98,6 +99,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   const [asking,setAsking] = useState<ViewProps['data']['models'][number]>()
   const [askError,setAskError] = useState('')
   const [folder,setFolder] = useState('')
+  const [histories,setHistories] = useState(false)
   const [looked,setLooked] = useState<MemoryFolderLook>(), folderNow = useRef('')
   const [found,setFound] = useState<OnboardingConnections>()
   const [detecting,setDetecting] = useState(false)
@@ -187,7 +189,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         await verify()
       }
     })
-    if(ok&&alive.current){if(firstRun&&verified)complete?.(verified);else if(!firstRun)close()}
+    if(ok&&alive.current){if(firstRun&&verified)complete?.(verified,histories);else if(!firstRun)close()}
     return ok
   }
 
@@ -303,6 +305,8 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
           setKind(added);setFolder('');setLooked(undefined)
         })}/>
       </Disclosure>
+      {firstRun&&<label className="flex items-start gap-2"><input type="checkbox" className="mt-1 accent-accent" checked={histories} disabled={!!busy} onChange={e=>setHistories(e.target.checked)}/>
+        <span>{t('Then show me how earlier conversations can come into the memory')}<span className="block muted">{t('Those with Claude Code and Codex on this computer. Nothing is read before you choose it there, and you find it later in Settings, Memory.')}</span></span></label>}
       <Disclosure title={t('What Solum filters')}>
         <p className="muted">{t('Review what Solum filters before saving content to {memory}.',{memory:data.memoryStatuses.find(status=>status.kind===kind)?.name??memoryNames[kind]})}</p>
         <ExclusionEditor rules={opened.current.rules} busy={!!busy} formId={formId} save={rules=>{ void finish(rules) }} children={null}/>

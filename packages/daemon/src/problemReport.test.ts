@@ -37,7 +37,7 @@ const report = async (description = "", parts: readonly string[] = REPORT_PARTS)
   expect(status, data.error).toBe(200);
   return data.report;
 };
-const failed = (type: string, status = "error") => ctx.db.sqlite.prepare("INSERT INTO scheduler_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+const failed = (type: string, status = "error") => ctx.db.sqlite.prepare("INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
   .run(crypto.randomUUID(), `${MARK}-job`, `${MARK} job`, type, "solum_daemon", "2026-12-01T00:00:00Z", "2026-12-01T00:00:01Z", status, `Could not open /Users/${MARK}/notes`, "{}");
 
 /** All kinds of things that a user has, each with the mark. */
@@ -68,6 +68,11 @@ async function fill() {
   db.setSetting("memory.plugins", { [MARK]: `/Users/${MARK}/plugin` });
   db.setSetting("memory.activeSystem", `custom:${MARK}`);
   failed("backup"); failed("backup", "ok"); failed(MARK); failed("custom");
+  // Logs that something else has written into.
+  await mkdir(path.join(ctx.workspaceDir, "recovery"), { recursive: true });
+  const entry = { at: "2026-12-01T00:00:00.000Z", kind: "TypeError", code: "ENOENT", place: "core/dist/db/oneDb.js:1:2", version: "0.1.0", message: MARK };
+  await writeFile(path.join(ctx.workspaceDir, "recovery", "errors.jsonl"), [{ ...entry, count: 2 }, { ...entry, count: 1, from: "app", place: "HomeView" }, { ...entry, count: 1, kind: `Of ${MARK}` }, { ...entry, count: 1, place: `/Users/${MARK}:1:2` }].map((line) => JSON.stringify(line)).join("\n"));
+  await writeFile(path.join(ctx.workspaceDir, "recovery", "crashes.jsonl"), JSON.stringify({ at: entry.at, kind: "unclean_stop", title: MARK, reason: { ...entry, code: MARK } }) + "\n");
   // An installed command that says more than it should.
   await writeFile(path.join(root, "bin", "codex"), `#!/bin/sh\necho "signed in as ${MARK}@example.com"\necho "token ${MARK}" >&2\nexit 3\n`, { mode: 0o755 });
   return id;
@@ -76,13 +81,17 @@ async function fill() {
 /** Every line that a report can have, apart from what the user wrote. A new kind of line has to be allowed here first. */
 const ALLOWED = [
   /^$/, /^Solum problem report, made on \d{4}-\d\d-\d\dT\d\d:\d\dZ$/, /^What happened$/, /^\(nothing written\)$/,
-  /^(Versions and system|Setup health, as solum doctor gives it|Counts|Settings|Failed jobs, by kind)$/,
+  /^(Versions and system|Setup health, as solum doctor gives it|Counts|Settings|Failed jobs, by kind|Stops and errors of Solum itself)$/,
   /^(Solum|Node\.js|SQLite): \d+(\.\d+)*$/, /^System: [a-z0-9]+ [\d.]+, [a-z0-9]+$/,
   /^(PASS|WARN|FAIL) +(node|workspace|database|port|scheduler|embedding|memory|config|cli)(\.(permissions|integrity|filesystem|runtime|active|memory-forest|llm-wiki|plugin\.\d+|codex|claude|grok|agy|cursor-agent|opencode|general\.defaultLandingView))?: [A-Z][\w ,.;'()/-]+$/,
+  /^ {5}cli\.(codex|claude|grok|agy|cursor-agent|opencode): (the chosen program is gone from|(used|chosen|another one), (an unknown program|Claude Code|Codex|Grok Build|Antigravity CLI|Cursor CLI|OpenCode)( [\d.]+(-(alpha|beta|rc)(\.\d+)?)?)?, in) (~\/(\.local|\.grok|\.cargo|\.bun|\.volta)\/bin|\/opt\/homebrew\/bin|\/usr\/local\/bin|another folder)$/,
   /^Records, (task|event|note|project|artifact|capture|dashboard): \d+$/, /^[A-Z][A-Za-z ]+: \d+$/, /^Size of the database: \d+ MB$/,
   /^[a-z]+\.[A-Za-z]+: (true|false|\(default\)|\(changed\)|\(not set\)|[A-Za-z][A-Za-z -]*)$/,
   /^(brief|nightly_maintenance|retrieval_eval|answer_eval|benchmark_eval|backup|reprise_sync|custom): \d+ of the last \d+ runs failed, and the last one (failed too|worked)$/,
   /^No job failed in its last \d+ runs\.$/,
+  /^Safe mode: (on|off)$/, /^No stop without a clean end and no error is in the logs\.$/,
+  /^Stopped without a clean end: \d{4}-\d\d-\d\dT\d\d:\d\dZ, (for a reason that Solum could not note|[A-Z]\w+( [A-Z_\d]+)? at [\w./-]+(:\d+){0,2}, version \d+\.\d+\.\d+)$/,
+  /^Error( that ended it| in the window)?: [A-Z]\w+( [A-Z_\d]+)? at [\w./-]+(:\d+){0,2}, version \d+\.\d+\.\d+, \d+ times, last \d{4}-\d\d-\d\dT\d\d:\d\dZ$/,
 ];
 
 describe("the report about a problem", () => {
@@ -111,6 +120,8 @@ describe("the report about a problem", () => {
       "models.defaultProvider: (changed)", "models.tokenLimits: (changed)", "memory.activeSystem: (changed)", "scheduler.timeZone: (changed)", "advanced.dataRetentionDays: (default)", "appearance.captionSpoken: (not set)",
       "backup: 1 of the last 2 runs failed, and the last one worked", "custom: 1 of the last 1 runs failed, and the last one failed too",
       "FAIL memory.plugin.1: Registered plugin folder, manifest or entry file is unavailable or invalid. Check it in Memory settings.",
+      "Safe mode: off", "Stopped without a clean end: 2026-12-01T00:00Z, TypeError at core/dist/db/oneDb.js:1:2, version 0.1.0",
+      "Error: TypeError ENOENT at core/dist/db/oneDb.js:1:2, version 0.1.0, 2 times, last 2026-12-01T00:00Z", "Error in the window: TypeError ENOENT at HomeView, version 0.1.0, 1 times, last 2026-12-01T00:00Z",
       "WARN cli.codex: CLI could not confirm sign-in. Check its version and status in your terminal.",
     ]));
     // Each setting once, so that none is left out in silence.
@@ -126,15 +137,29 @@ describe("the report about a problem", () => {
 
   it("has only the parts that were chosen, and names the others", async () => {
     const started = path.join(root, "started");
-    await writeFile(path.join(root, "bin", "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+    await writeFile(path.join(root, "bin", "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, process.argv.slice(2).join(" ") + "\\n");`, { mode: 0o755 });
     const text = await report("It stopped.", ["counts"]);
     expect(text).toMatch(/^Solum problem report, made on [\dT:Z-]+\n\nWhat happened\nIt stopped\.\n\nCounts\nRecords, task: \d+\n/);
-    expect(text).toMatch(/\n\nLeft out by the user\nVersions and system\nSetup health, as solum doctor gives it\nSettings\nFailed jobs, by kind\n$/);
+    expect(text).toMatch(/\n\nLeft out by the user\nVersions and system\nSetup health, as solum doctor gives it\nSettings\nFailed jobs, by kind\nStops and errors of Solum itself\n$/);
     expect(text).not.toMatch(/Node\.js|general\.language|PASS/);
-    // Without the setup, no program is asked anything.
+    // Without the setup, no program is asked anything. With it, only for its version and its account.
     expect(await readFile(started, "utf8").catch(() => "")).toBe("");
     await report("", ["setup"]);
-    expect(await readFile(started, "utf8")).toBe("x");
+    expect((await readFile(started, "utf8")).trim().split("\n")).toEqual(["--version", "login status"]);
+  });
+
+  it("says where programs are only as far as every computer has that folder, and no name in a version", async () => {
+    const home = path.join(root, "home", MARK), put = async (folder: string, says: string) => { await mkdir(folder, { recursive: true }); await writeFile(path.join(folder, "codex"), `#!/bin/sh\necho "${says}"\n`, { mode: 0o755 }); return folder; };
+    vi.spyOn(os, "homedir").mockReturnValue(home); vi.stubEnv("HOME", home);
+    try {
+      vi.stubEnv("PATH", [await put(path.join(home, ".local/bin"), "codex-cli 0.163.0-beta.2"), await put(path.join(home, MARK, "bin"), `codex-cli 0.150.0-${MARK}`), await put(path.join(root, "other"), `${MARK} 1`)].join(path.delimiter));
+      const text = await report("", ["setup"]);
+      expect(text.split("\n").filter((line) => line.startsWith("     "))).toEqual([
+        "     cli.codex: used, Codex 0.163.0-beta.2, in ~/.local/bin", "     cli.codex: another one, Codex 0.150.0, in another folder", "     cli.codex: another one, an unknown program, in another folder",
+      ]);
+      expect(text).not.toContain(MARK);
+      expect(text).not.toContain(home);
+    } finally { vi.restoreAllMocks(); }
   });
 
   it("holds the words of the user as they are, and a text that a file can hold", async () => {
@@ -167,7 +192,7 @@ describe("the report about a problem", () => {
     expect((await ask({ parts: [] }, {})).status).toBe(403);
     expect((await ask({ parts: [] }, { "X-Solum-Request": "1", Origin: "https://untrusted.example" })).status).toBe(403);
     expect((await ask({ parts: [] }, { "X-Solum-Request": "1", "X-Solum-Workspace": "another" })).status).toBe(409);
-    expect(await ask({ parts: ["logs"] })).toMatchObject({ status: 400, data: { error: "parts must be some of: system, setup, counts, settings, jobs." } });
+    expect(await ask({ parts: ["logs"] })).toMatchObject({ status: 400, data: { error: "parts must be some of: system, setup, counts, settings, jobs, stops." } });
     expect((await ask({ description: 1 })).status).toBe(400);
   });
 });

@@ -2,9 +2,10 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { endsWithAll, inGroup } from "../processTree.js";
 import { catalogIdentity } from "./catalogProcess.js";
 import { helpHasCommand } from "./grokCompatibility.js";
-import { endsWithGroup, OWN_GROUP } from "./ownGroup.js";
+import { recognizeProgram } from "./programs.js";
 
 // How Claude Code, Cursor and Grok are asked for their usage. None of these sends a prompt, and none opens a file with a sign-in.
 
@@ -28,20 +29,20 @@ interface Ran { code: number | null; stdout: string; stderr: string; answer?: Us
 type Talk = (send: (line: Json) => void) => (line: Json) => UsageAnswer | undefined;
 
 /** Undefined when it did not end in time, could not be started, or wrote too much or no JSON where it should. */
-async function run(path: string, args: string[], signal: AbortSignal, env: NodeJS.ProcessEnv = {}, talk?: Talk): Promise<Ran | undefined> {
+async function run(path: string, args: string[], signal: AbortSignal, env: NodeJS.ProcessEnv = process.env, talk?: Talk): Promise<Ran | undefined> {
   if (signal.aborted) return undefined;
   const cwd = await mkdtemp(join(tmpdir(), "solum-quota-"));
   try {
     return await new Promise((resolve) => {
-      const own = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^SOLUM_/i.test(name)));
-      const child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, detached: OWN_GROUP, env: { ...own, ...env } });
-      const end = endsWithGroup(child);
+      const own = Object.fromEntries(Object.entries(env).filter(([name]) => !/^SOLUM_/i.test(name)));
+      const child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, detached: inGroup(), env: own });
+      const end = endsWithAll(child);
       let stdout = "", stderr = "", bytes = 0, over = false, answer: UsageAnswer | undefined;
       const stop = (found?: UsageAnswer) => {
         if (over) return;
         over = true; answer = found;
         end();
-        // What has left the group could keep them open for ever.
+        // What is out of reach could keep them open for ever.
         child.stdout.destroy(); child.stderr.destroy();
       };
       const aborted = () => stop();
@@ -79,13 +80,13 @@ const isOn = (value: string | undefined) => !!value && !/^(0|false|no|off)$/i.te
  * One request for its numbers and no message, so no model gets anything. The rest is what every request of Solum has: without the user's own
  * setup, servers, commands and tools. Its documented `-p /usage` is not used, because a version without that command sends it to the model as text.
  */
-export async function askClaudeUsage(path: string, signal: AbortSignal): Promise<UsageAnswer> {
-  // With this, Claude Code repeats what it knew before. It is the user's own switch, so it stays, and an old number is none.
+export async function askClaudeUsage(path: string, signal: AbortSignal, env?: NodeJS.ProcessEnv): Promise<UsageAnswer> {
+  // With this, Claude Code repeats what it knew before. It is the user's own switch, so it holds for every account, and an old number is none.
   if (isOn(process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC)) return {};
   const ran = await run(path, [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
     "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence",
-  ], signal, {}, (send) => {
+  ], signal, env, (send) => {
     send({ type: "control_request", request_id: "usage", request: { subtype: "get_usage", skip_behaviors: true } });
     return ({ type, response }) => {
       const { request_id: id, subtype, response: data } = obj(response);
@@ -99,8 +100,8 @@ const UNKNOWN_METHOD = -32601;
 /** As in every start of Grok by Solum. */
 const GROK_ENV = { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" };
 
-async function askGrok(path: string, signal: AbortSignal): Promise<UsageAnswer> {
-  const ran = await run(path, ["agent", "--no-leader", "stdio"], signal, GROK_ENV, (send) => {
+async function askGrok(path: string, signal: AbortSignal, env: NodeJS.ProcessEnv): Promise<UsageAnswer> {
+  const ran = await run(path, ["agent", "--no-leader", "stdio"], signal, { ...env, ...GROK_ENV }, (send) => {
     send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } } });
     let began = false;
     // What it asks for by itself gets no answer.
@@ -121,18 +122,18 @@ async function askGrok(path: string, signal: AbortSignal): Promise<UsageAnswer> 
 
 /** What a program is and can be asked. Looked up again when the file changes. A word that a program does not know as a command could be a prompt for it. */
 const known = new Map<string, "grok" | "cursor" | "neither">();
-async function kindOf(command: "grok" | "cursor-agent", path: string, signal: AbortSignal): Promise<{ executable: string; kind: "grok" | "cursor" | "neither" } | undefined> {
+async function kindOf(command: "grok" | "cursor-agent", path: string, signal: AbortSignal, env: NodeJS.ProcessEnv): Promise<{ executable: string; kind: "grok" | "cursor" | "neither" } | undefined> {
   const identity = await catalogIdentity(path);
   if (!identity) return undefined;
   const { executable, key } = identity, before = known.get(key);
   if (before) return { executable, kind: before };
   const look = async () => {
     // Grok Build installs itself as cursor-agent, too. What the name leads to and its version tell the two apart.
-    const version = command === "grok" || /^grok\b/i.test(basename(executable)) ? undefined : await run(executable, ["--version"], signal);
+    const version = command === "grok" || /^grok\b/i.test(basename(executable)) ? undefined : await run(executable, ["--version"], signal, env);
     if (version && version.code !== 0 || signal.aborted) return undefined;
-    const isGrok = !version || /^\s*grok\b/i.test(version.stdout);
-    if (!isGrok && !/^\s*\d{4}\.\d{2}\.\d{2}\b/.test(version!.stdout)) return "neither";
-    const help = await run(executable, ["--help"], signal, isGrok ? GROK_ENV : {});
+    const is = version ? recognizeProgram(command, version.stdout).is : "grok", isGrok = is === "grok";
+    if (!isGrok && is !== "cursor") return "neither";
+    const help = await run(executable, ["--help"], signal, isGrok ? { ...env, ...GROK_ENV } : env);
     return !help || help.code !== 0 ? undefined : !helpHasCommand(help.stdout, isGrok ? "agent" : "usage") ? "neither" : isGrok ? "grok" : "cursor";
   };
   const kind = await look();
@@ -142,13 +143,13 @@ async function kindOf(command: "grok" | "cursor-agent", path: string, signal: Ab
   return { executable, kind };
 }
 
-/** Of Grok, and of whatever the command cursor-agent is. */
-export async function askGrokOrCursorUsage(command: "grok" | "cursor-agent", path: string, signal: AbortSignal): Promise<UsageAnswer> {
-  const found = await kindOf(command, path, signal);
+/** Of Grok, and of whatever the command cursor-agent is. `env` is that of one account. */
+export async function askGrokOrCursorUsage(command: "grok" | "cursor-agent", path: string, signal: AbortSignal, env: NodeJS.ProcessEnv = process.env): Promise<UsageAnswer> {
+  const found = await kindOf(command, path, signal, env);
   if (!found) return FAILED;
   if (found.kind === "neither") return {};
-  if (found.kind === "grok") return { ...await askGrok(found.executable, signal), ...(command === "cursor-agent" && { grokBuild: true }) };
-  const ran = await run(found.executable, ["usage", "--json"], signal);
+  if (found.kind === "grok") return { ...await askGrok(found.executable, signal, env), ...(command === "cursor-agent" && { grokBuild: true }) };
+  const ran = await run(found.executable, ["usage", "--json"], signal, env);
   if (!ran) return FAILED;
   // It says so only there. Nothing else of it is read.
   if (ran.code !== 0) return !ran.stdout.trim() && /\bnot (signed|logged) in\b/i.test(ran.stderr) ? { signedOut: true } : FAILED;

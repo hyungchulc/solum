@@ -20,7 +20,7 @@ const none = new AbortController().signal;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-limits-"));
   db = new OneDb({ workspaceDir: dir });
-  vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9"); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "");
+  vi.stubEnv("PATH", dir); vi.stubEnv("SOLUM_AI_ACCOUNTS_DIR", join(dir, "accounts")); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9"); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "");
   settings({ general: { onboardingCompleted: true }, models: { routingMode: "auto", providerPriority: ["claude", "codex"] } });
   codex();
 });

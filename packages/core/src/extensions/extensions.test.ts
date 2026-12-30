@@ -121,6 +121,23 @@ it("installs one server everywhere, each in the format of the CLI, and exactly a
   expect([(await extensions.state()).items, chat]).toEqual([[], []]);
 });
 
+it("does not take a cursor-agent for Cursor that is Grok Build, or that does not say whose it is", async () => {
+  const says = (version: string) => put(join(root, "bin", "cursor-agent"), `#!/bin/sh\necho "${version}"\n`, 0o755), here = async () => (await extensions.state()).clis.find(({ id }) => id === "cursor")?.here;
+  const notes = async () => (await extensions.preview(install({ ...docs, secrets: [] }, ["cursor"]))).changes[0]!.notes.map((said) => said.text);
+  says("grok 2.0.7 (11c359439e88)");
+  expect(await here()).toBe(false);
+  // Cursor itself can be here without its command, and then its file is its own.
+  put(path("cursor"), "{}");
+  expect(await here()).toBe(true);
+  expect(await notes()).toContainEqual({ key: "The command cursor-agent is {program} here. This is written for Cursor, and Solum does not know whether {program} reads it.", params: { program: "Grok Build" } });
+  rmSync(dirname(path("cursor")), { recursive: true });
+  says("2.0.13");
+  expect(await here()).toBe(false);
+  says("2026.10.21-3f7a9c1");
+  expect(await here()).toBe(true);
+  expect(await notes()).toEqual([]);
+});
+
 it("writes a reference where the CLI has one, and the value nowhere but into the credentials of the chat", async () => {
   installAll();
   const preview = await extensions.preview(install(docs, ["solum", ...ALL]));

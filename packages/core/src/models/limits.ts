@@ -1,5 +1,6 @@
 import type { OneDb } from "../db/oneDb.js";
 import type { SolumText } from "../texts.js";
+import { accountChangedAt } from "./accountIds.js";
 
 /** The windows that programs name in their output, with how long each one lasts. A name that is not here is not known, and gives no value. */
 export const WINDOW_MS = { five_hour: 5 * 3_600_000, seven_day: 7 * 86_400_000, seven_day_opus: 7 * 86_400_000, seven_day_sonnet: 7 * 86_400_000,
@@ -172,6 +173,8 @@ export class LimitLog {
   save(model: string, readings: LimitReading[], { answered, name, now }: { answered: boolean; name?: string | null; now: Date }): void {
     const { sqlite } = this.db;
     this.db.transaction(() => {
+      // Of another account, which was signed in there before.
+      sqlite.prepare("DELETE FROM model_limits WHERE model = ? AND at < ?").run(model, accountChangedAt(model));
       if (answered) {
         const end = sqlite.prepare("UPDATE model_limits SET reached = 0, used_pct = NULL WHERE model = ? AND window = ? AND reached = 1");
         for (const window of ["", ...Object.keys(WINDOW_MS)]) if (name === undefined || !window || countsFor(window as LimitWindow, name ?? undefined)) end.run(model, window);
@@ -193,7 +196,7 @@ export class LimitLog {
   list(now = new Date()): (ModelLimit & { knownAs?: string })[] {
     return this.db.sqlite.prepare("SELECT * FROM model_limits ORDER BY model, window").all().flatMap((row) => {
       const window = row.window as string, at = row.at as string, age = now.getTime() - Date.parse(at);
-      if (window && !isWindow(window)) return [];
+      if (window && !isWindow(window) || at < accountChangedAt(row.model as string)) return [];
       const length = window ? LIMIT_WINDOW_MS[window as LimitWindow] : undefined;
       const left = row.resets_at === null ? undefined : Date.parse(row.resets_at as string) - now.getTime();
       const over = left === undefined ? length !== undefined && age >= length : left <= 0;

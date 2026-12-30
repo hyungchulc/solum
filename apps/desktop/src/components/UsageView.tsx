@@ -5,7 +5,8 @@ import { type Bootstrap, type ModelCall, type ModelLimit, type ModelUsageTotal, 
 import { useApi } from '../workspace'
 import { intlLocale, formatCurrency, formatDate, formatMoment, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { inLocale, whyText } from '../i18n/said'
-import { MODE_NAMES } from '../modelChoice'
+import { counted, countedName, MODE_NAMES } from '../modelChoice'
+import { withoutAccount } from '../../../../packages/core/src/models/accountIds'
 import { ago, hitText, windowName } from '../limits'
 import { compactQuotaState, quotaReadings } from './CompactUsage'
 import { quotaGroups,quotaPercent,quotaGroupName,quotaName,withoutQuota } from '../quotaPresentation'
@@ -65,9 +66,9 @@ function ProviderLimits({ limits, models, priority, showBadges, quota, live, bus
   const [,tick]=useState(0)
   const now=Date.now()
   // The free models of a program report a limit only once it is reached.
-  const ids = [...new Set([...models.filter(model => model.id === model.command && model.kind === 'cli' && model.available).map(model => model.id), ...limits.map(limit => limit.model),
+  const ids = [...new Set([...counted(models).filter(model => (model.id === model.command || model.account) && model.kind === 'cli' && model.available).map(model => model.id), ...limits.map(limit => limit.model),
     // Solum does not ask these for answers. They stand here because their subscriptions are asked for their usage.
-    ...(live??[]).filter(status => models.some(({ id }) => id === status.model)).map(status => status.model)])]
+    ...(live??[]).filter(status => models.some(({ id }) => id === withoutAccount(status.model))).map(status => status.model)])]
   useEffect(()=>{if(!ids.length) return;const timer=setInterval(()=>tick(value=>value+1),30_000);return ()=>clearInterval(timer)},[ids.length])
   if (!ids.length) return null
   const rank=(id:string)=>{const i=priority.indexOf(id);return i<0?priority.length:i}
@@ -82,7 +83,7 @@ function ProviderLimits({ limits, models, priority, showBadges, quota, live, bus
     </div>
     {error&&<p role="alert">{error}</p>}
     <ul className="provider-quota-grid subscription-quota-grid" aria-labelledby="provider-limits">{cards.map(({id,status,own,groups}) => {
-      const name = quotaName(models.find(model => model.id === id)?.name ?? id, status), asks = models.some(model => model.id === id && model.available)
+      const name = quotaName(models, id, status, t), asks = models.some(model => model.id === id && model.available)
       const measured=own.some(limit=>['remaining','reached'].includes(compactQuotaState(limit,now).kind))
       return <li className="usage-panel provider-quota-card subscription-quota-card" key={id}>
         <div className="usage-panel-heading"><strong>{name}</strong><SourceBadge source="Measured" show={showBadges && measured}/></div>
@@ -131,7 +132,7 @@ export function UsageView({ data, refresh, openModelSettings, live, onQuotaStatu
   useEffect(() => { void load(); return () => pending.current?.abort() }, [load, data.settings])
 
   const showBadges = data.settings.usage.showEstimatedBadges
-  const modelName = (id: string) => data.models.find(model => model.id === id)?.name ?? id
+  const modelName = (id: string) => countedName(data.models, id, t)
   const number = (value: number) => formatNumber(locale, value)
   const money = (value: number) => formatCurrency(locale, value)
   const kpis = ({ days, totals, budget }: UsageReport) => [

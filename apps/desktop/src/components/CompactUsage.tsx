@@ -5,6 +5,7 @@ import { LIMIT_NAMES, LIMIT_READING_FRESH_MS, LIMIT_WINDOW_MS } from '../../../.
 import type { Bootstrap, ModelLimit } from '../api'
 import { formatMoment, formatNumber, useI18n } from '../i18n'
 import { ago } from '../limits'
+import { counted, countedName } from '../modelChoice'
 import { quotaGroups,quotaPercent,quotaGroupName,withoutQuota } from '../quotaPresentation'
 
 /** A missing, reset or stale reading is not a current quota. Never infer utilization from a limit error. */
@@ -27,7 +28,8 @@ export function quotaReadings(stored: QuotaRow[], status?: QuotaStatus): QuotaRo
   if (!status) return stored
   if (status.signedIn !== true) return []
   if (status.readings.length) return status.readings
-  return status.supported ? [] : stored
+  // Before that, somebody else was signed in.
+  return status.supported ? [] : stored.filter(({ at }) => !status.since || at >= status.since)
 }
 
 /** Show only actual readings for installed providers, in the user's preference order. An installed CLI is not necessarily signed in. */
@@ -37,7 +39,7 @@ function quotaProviders(data: Bootstrap, live?:QuotaStatus[]) {
   const priority = data.settings.models.providerPriority
   const rank = (id: string) => { const i = priority.indexOf(id); return i < 0 ? priority.length : i }
   const windows = Object.keys(LIMIT_NAMES)
-  return data.models.filter(model => model.kind === 'cli' && model.available)
+  return counted(data.models).filter(model => model.kind === 'cli' && model.available)
     .map(model => ({ model, status:live?.find(x=>x.model===model.id), activity: data.providerActivity?.find(item=>item.model===model.id && Number.isFinite(Date.parse(item.at))), windows: (data.limits ?? []).filter(limit => limit.model === model.id && (!limit.window || Object.hasOwn(LIMIT_NAMES, limit.window)))
       .sort((a,b) => windows.indexOf(a.window ?? '') - windows.indexOf(b.window ?? '')) }))
     .map(item => ({ ...item, windows: quotaReadings(item.windows as QuotaRow[], item.status) }))
@@ -63,7 +65,7 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
   return <button type="button" className="compact-usage" aria-current={current ? 'page' : undefined} onClick={open}>
     <span className="compact-usage-heading"><BarChart3 aria-hidden="true"/>{t('Usage')}</span>
     {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity, status }) => <span className="compact-quota-provider" key={model.id}>
-      <span className="compact-quota-name">{model.name}</span>
+      <span className="compact-quota-name">{countedName(data.models,model.id,t)}</span>
       {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t(withoutQuota(status))}</span></span>}
       {quotaGroups(windows).map(group=><span className="compact-quota-group" key={group.name??''}>{group.name&&<span className="compact-quota-group-name" title={quotaGroupName(locale,group.name)}>{quotaGroupName(locale,group.name)}</span>}{group.windows.map(limit => {
         const state = compactQuotaState(limit, now)

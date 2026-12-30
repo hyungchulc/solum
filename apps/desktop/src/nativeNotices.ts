@@ -1,15 +1,18 @@
 import type { SupportedLocale } from './i18n'
 
-type ActionEvent = { actionId?: unknown }
+type ActionEvent = { actionId?: unknown; notification?: { id?: unknown } | null }
 type ActionListener = { unregister(): Promise<void> }
 type Plugin = {
   isPermissionGranted(): Promise<boolean>
   requestPermission(): Promise<string>
-  showGenericNotice(locale:SupportedLocale): Promise<void>
+  /** `id` is a number that the click comes back with, and the only thing that goes along. */
+  showGenericNotice(locale:SupportedLocale,id:number): Promise<void>
   onAction(listener:(event:ActionEvent)=>void): Promise<ActionListener>
 }
 type Env = {isNative():boolean; storage:Pick<Storage,'getItem'|'setItem'>; load():Promise<Plugin>}
 const KEY = 'solum.native-notices.enabled'
+/** How many shown notifications are remembered. A click on an older one opens the list. */
+const REMEMBERED = 50
 export type NativeNoticeResult = 'enabled'|'disabled'|'denied'|'unavailable'
 
 /** Device-local consent is never restored from the workspace database or exposed to MCP/settings writes. */
@@ -21,7 +24,11 @@ export function createNativeNoticeController(env:Env) {
   let listener: { generation:number; handle:ActionListener } | undefined
   /** A registration still resolving, with the generation that asked for it. */
   let listening: { generation:number; promise:Promise<void> } | undefined
-  const taps = new Set<() => void>()
+  const taps = new Set<(about: readonly string[]) => void>()
+  /** Which notices each shown notification was for. Only here, in memory. */
+  const shown = new Map<number, readonly string[]>()
+  // Not from 1 again after a reload, when a notification from before can still be clicked.
+  let nextId = Math.floor(Math.random() * 2 ** 30)
   function enabled() {
     if (!env.isNative() || storageFailed) return false
     try { return env.storage.getItem(KEY)==='true' } catch { return false }
@@ -29,7 +36,7 @@ export function createNativeNoticeController(env:Env) {
   /**
    * A click on the system notification is reported only while a click listener exists, so the listener is
    * registered before any notification is shown. What reaches it is the generic notification Solum sent,
-   * which holds no notice content: a tap only asks the app to come forward and show its notices.
+   * which holds no notice content but its number, and by that this controller knows which notices it was for.
    *
    * Every registration and callback is bound to the consent generation that asked for it. A registration that
    * resolves after consent was switched off — or off and on again — is removed on arrival and can never act,
@@ -47,8 +54,9 @@ export function createNativeNoticeController(env:Env) {
         if (generation!==mine || !enabled()) return
         const handle = await source.onAction(event=>{
           if (event?.actionId!=='tap' || generation!==mine || !enabled()) return
+          const id = event.notification?.id, about = typeof id==='number' ? shown.get(id) ?? [] : []
           for (const tap of [...taps]) {
-            try { tap() } catch { /* A listener error must not reach the native event loop. */ }
+            try { tap(about) } catch { /* A listener error must not reach the native event loop. */ }
           }
         })
         // The consent this registration was for is gone, even if it was switched on again since: the older
@@ -88,8 +96,8 @@ export function createNativeNoticeController(env:Env) {
       return 'enabled'
     } catch { storageFailed=true; await stopListener(); return 'unavailable' }
   }
-  /** Called once per accepted list. No notice IDs, summaries, titles, paths, model names or counts reach the OS. */
-  async function observe(hasNew:boolean,locale:SupportedLocale,current=()=>true) {
+  /** Called once per accepted list. `about` are the new notices, for a click on what is shown. No notice IDs, summaries, titles, paths, model names or counts reach the OS. */
+  async function observe(hasNew:boolean,locale:SupportedLocale,current=()=>true,about:readonly string[]=[]) {
     if(!enabled()) return
     if(suppressFirst){suppressFirst=false;return}
     if(!hasNew || !current()) return
@@ -101,11 +109,14 @@ export function createNativeNoticeController(env:Env) {
       if(!await plugin.isPermissionGranted() || mine!==generation || !enabled() || !current()) return
       await ensureListener(plugin)
       if(mine!==generation || !enabled() || !current()) return
-      await plugin.showGenericNotice(locale)
+      const id = nextId++
+      shown.set(id, about)
+      if (shown.size>REMEMBERED) shown.delete(shown.keys().next().value!)
+      await plugin.showGenericNotice(locale, id)
     } catch { /* A missing plugin or denied OS request must not break the in-app notices. */ }
   }
-  /** Calls `handler` when the user clicks a system notification Solum sent while this listener existed. */
-  function onTap(handler:()=>void) {
+  /** Calls `handler` with the notices it was for when the user clicks a system notification Solum sent while this listener existed. None when that is not known. */
+  function onTap(handler:(about:readonly string[])=>void) {
     taps.add(handler)
     void ensureListener()
     return () => { taps.delete(handler) }
@@ -119,6 +130,6 @@ export const nativeNotices=createNativeNoticeController({
   storage:{getItem:key=>window.localStorage.getItem(key),setItem:(key,value)=>window.localStorage.setItem(key,value)},
   load:async()=>{
     const [{isPermissionGranted,requestPermission,onAction},{invoke}]=await Promise.all([import('@tauri-apps/plugin-notification'),import('@tauri-apps/api/core')])
-    return {isPermissionGranted,requestPermission,onAction,showGenericNotice:locale=>invoke<void>('show_generic_notice',{locale})}
+    return {isPermissionGranted,requestPermission,onAction,showGenericNotice:(locale,id)=>invoke<void>('show_generic_notice',{locale,id})}
   },
 })

@@ -252,7 +252,7 @@ it("refuses a filter that is none, and keeps older clients and the lists as they
     const { res, answer } = await listen(notifications as object);
     expect([res.status, answer?.error?.code], JSON.stringify(notifications)?.slice(0, 80)).toEqual([400, -32602]);
   }
-  const legacy = async (method: string, params: object = {}) => (await (await fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json()) as Message;
+  const legacy = async (method: string, params: object = {}) => (await (await fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json()) as Message;
   expect((await legacy("subscriptions/listen", { notifications: {} })).error?.code).toBe(-32601);
   // They would ask with `resources/subscribe`, which Solum does not have.
   expect((await legacy("initialize", { protocolVersion: "2025-06-18" })).result.capabilities.resources).toEqual({ subscribe: false, listChanged: false });
@@ -284,7 +284,7 @@ it("does not begin a request whose client has gone, unless it is an older one", 
     ctx.followSettings = vi.fn(async () => { await held; await follow(); });
     const stop = new AbortController(), params = { name: "db_create_record", arguments: { type: "note", title: "Left behind" } };
     const asked = modern ? post("tools/call", params, { signal: stop.signal })
-      : fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", signal: stop.signal, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }) });
+      : fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", signal: stop.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }) });
     asked.catch(() => {});
     await vi.waitFor(() => expect(ctx.followSettings).toHaveBeenCalled());
     stop.abort();
