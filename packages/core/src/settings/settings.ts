@@ -36,6 +36,9 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
     // The sound leaves this computer, and a message goes without being read first, only once the user says so.
     voiceLanguage: "", voiceSendOnRelease: false, voiceElsewhere: false,
+    // Nothing is heard, read or inserted in another app before the user turns it on, and no text of a model lands there unseen.
+    quickWrite: false, quickWriteDictateShortcut: "Control+Shift+D", quickWriteAskShortcut: "Control+Shift+W", quickWriteTypeShortcut: "Control+Shift+T",
+    quickWriteCleanUp: false, quickWriteContext: true, quickWritePreview: "always", quickWriteHistory: true,
     onboardingCompleted: false, defaultRecordView: "Table",
   },
   appearance: {
@@ -112,6 +115,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "general.defaultRecordView": [...VIEW_MODES, "last"],
   "general.language": ["system", ...LANGUAGES],
   "general.voiceLanguage": ["", ...CAPTION_LANGUAGES],
+  "general.quickWritePreview": ["always", "long"],
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],
@@ -143,6 +147,9 @@ const SHORTCUTS = {
   "general.meetingShortcut": { name: "meetingShortcut", taken: "This is the shortcut of recording a meeting. Choose another one." },
   "general.captionsShortcut": { name: "captionsShortcut", taken: "This is the shortcut of the captions. Choose another one." },
   "general.answerShortcut": { name: "answerShortcut", taken: "This is the shortcut of the answers in a meeting. Choose another one." },
+  "general.quickWriteDictateShortcut": { name: "quickWriteDictateShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
+  "general.quickWriteAskShortcut": { name: "quickWriteAskShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
+  "general.quickWriteTypeShortcut": { name: "quickWriteTypeShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
 } as const;
 
 /** Inclusive. All are whole numbers except the budget. */
