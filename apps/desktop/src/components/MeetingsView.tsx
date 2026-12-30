@@ -8,6 +8,7 @@ import { nowPlaying } from '../captions'
 import { isImeEvent } from '../commandPalette'
 import { recorder } from '../recorder'
 import { useApi } from '../workspace'
+import { useComputer } from '../computer'
 import { SPOKEN } from '../../../../packages/core/src/captions/captions'
 import { MeetingSpeech } from './MeetingSpeech'
 import { MeetingSummary, useSummaries } from './MeetingSummary'
@@ -21,7 +22,7 @@ const megabytes = (bytes: number) => Math.max(1, Math.round(bytes / 1024 / 1024)
 
 /** Meetings are records in One DB. This page plays their recording beside their transcript. It stays mounted, so a summary is still there after a look at another page. */
 export function MeetingsView({ data, refresh, visible, defaultModel, opened, open, start, place }: ViewProps & { visible: boolean; defaultModel: string; /** A second of a meeting to go to. */ place?: { id: string; ms: number }; opened?: string; open: (id: string) => void; start: (title: string) => void }) {
-  const { t, locale } = useI18n()
+  const { t, locale } = useI18n(), here = useComputer()
   const api = useApi()
   const { step, record: recorded } = useRecorder()
   const { run, busy, error } = useAction(refresh)
@@ -47,7 +48,7 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
         <button className="btn primary" disabled={step !== 'off' || !!elsewhere?.alive}><Mic/>{t('Record a meeting')}</button>
       </div>
       <p className="muted">{t('Only the microphone is recorded, and it stays on this computer. Tell the others that you are recording them.')}</p>
-      {data.settings.privacy.meetingAutoSummary==='solum-local'&&<p className="muted">{t('After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}</p>}
+      {here.speech&&data.settings.privacy.meetingAutoSummary==='solum-local'&&<p className="muted">{t('After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}</p>}
       <p className="muted"><strong>{t('Automatic meeting recording')}: {t('Unavailable in this build')}</strong><br/>{t('Solum does not yet have a verified meeting join/end source. No meeting starts recording automatically. Use Record a meeting for a call you have permission to record.')}</p>
       {elsewhere && <div className="flex flex-wrap items-center gap-2" role="status">
         <span>{t(elsewhere.alive ? 'Another window is recording “{title}”.' : 'The recording of “{title}” was interrupted. What was recorded until then is kept.', { title: elsewhere.title })} {clockOf(elsewhere.ms)}</span>

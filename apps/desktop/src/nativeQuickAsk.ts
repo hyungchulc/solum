@@ -1,6 +1,6 @@
 import {usesManagedDaemon} from './daemonConnection'
 import {createNativeCaptureController,createNativeCapturePreference,isNativeQuickCapture} from './nativeQuickCapture'
-import {isTakenShortcut,normalizeShortcut,shortcutsClash} from '../../../packages/core/src/shortcuts/shortcuts'
+import {isTakenOnMac,normalizeShortcut,shortcutsClash} from '../../../packages/core/src/shortcuts/shortcuts'
 import {isApplePlatform} from './shortcuts'
 
 export const DEFAULT_QUICK_ASK_SHORTCUT='Alt+Space'
@@ -11,7 +11,7 @@ export function validQuickAskShortcut(value:string,otherShortcuts:readonly strin
   const normalized=normalizeShortcut(value)
   // Do not take Spotlight, macOS input-source switching, the normal editing/
   // navigation shortcuts, or any other current Solum shortcut.
-  return !normalized||isTakenShortcut(normalized)||['Command+Space','Control+Space','Command+Tab','Command+Alt+Space',...otherShortcuts].some(other=>shortcutsClash(normalized,other))?null:normalized
+  return !normalized||isTakenOnMac(normalized)||['Command+Space','Control+Space','Command+Tab','Command+Alt+Space',...otherShortcuts].some(other=>shortcutsClash(normalized,other))?null:normalized
 }
 export function createQuickAskShortcutPreference(storage:Pick<Storage,'getItem'|'setItem'>,native:()=>boolean) {
   return {
