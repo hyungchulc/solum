@@ -3,8 +3,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { SentLog, type AttachmentMeta } from "@solum/core";
-import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { SentLog, type AttachmentMeta } from "@solum/core";import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 let dir: string, ctx: SolumContext, server: Server;
 beforeEach(async () => {
@@ -17,13 +16,11 @@ afterEach(async () => {
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   ctx.db.close();
-  vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  vi.unstubAllEnvs();  rmSync(dir, { recursive: true, force: true });
 });
 const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }) => {
   const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/${path}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
-  return { status: response.status, data: await response.json() as { attachment: AttachmentMeta; picture?: AttachmentMeta; error?: string } };
-};
+  return { status: response.status, data: await response.json() as { attachment: AttachmentMeta; picture?: AttachmentMeta; error?: string } };};
 const capture = (body: string, properties: Record<string, unknown> = { app: "Browser" }) =>
   ctx.db.createRecord({ type: "capture", title: "Invented page", body, properties, provenance: "user_direct", startAt: "2026-12-30T05:00:00.000Z" });
 

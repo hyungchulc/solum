@@ -832,7 +832,7 @@ export const canAsk = (modelId: string) =>
   runnerOf(modelId) !== undefined || apiChoice(modelId) !== undefined || Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
 /** Whether an incognito chat may go to this model. Ollama has no history of its API, only a log. */
-export const forgets = (modelId: string) => !Object.hasOwn(CLI_PROVIDERS, modelId) || FORGETTING_CLIS.includes(modelId);
+export const forgets = (modelId: string) => !Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || FORGETTING_CLIS.includes(providerOfChoice(modelId));
 
 /** How long a model can be told to think. Empty for one that has no such choice. */
 export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]!.efforts ?? ["low", "medium", "high"] : [];

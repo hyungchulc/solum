@@ -345,8 +345,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
       </div>
       {workspaceKey&&onExpandHome&&<TimelineConversation workspaceKey={workspaceKey} onExpandHome={onExpandHome} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault}
         takeMark={takeMark} drawing={drawing} onDraw={setDrawing}
-        moment={current&&{id:current.id,text:!!current.text.trim(),picture:shown===current.id,name:[time.format(current.at),current.app].filter(Boolean).join(' · ')}}/>}
-    </div>
+        moment={current&&{id:current.id,text:!!current.text.trim(),picture:shown===current.id,name:[time.format(current.at),current.app].filter(Boolean).join(' · ')}}/>}    </div>
     <div ref={strip} className="timeline-strip" data-moving={moving || undefined} role="slider" tabIndex={frames.length?0:-1} aria-disabled={!frames.length} aria-label={t('Captured moments')} aria-valuemin={0} aria-valuemax={Math.max(0, frames.length - 1)} aria-valuenow={index}
       aria-valuetext={current ? full.format(current.at) + ', ' + appName(current) + ', ' + current.title : ''}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { drag.current = undefined; settle() }}>

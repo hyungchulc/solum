@@ -188,6 +188,7 @@ describe('protected native timeline window',()=>{
       expect(screen.queryByRole('application')).toBeNull()
     })
   })
+
   it('edits the shared draft and Cmd+Enter expands Home without submitting',async()=>{
     render(<NativeTimelineWindow/>)
     const input=await screen.findByRole('textbox',{name:'Message Solum'})

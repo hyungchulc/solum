@@ -909,8 +909,7 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
                     .keys()
                     .all(|k| matches!(k.as_str(), "id" | "region" | "picture"))
         }
-        ("POST", "/api/home/cancel") => {
-            fields.len() == 1
+        ("POST", "/api/home/cancel") => {            fields.len() == 1
                 && fields
                     .get("id")
                     .and_then(|v| v.as_str())
@@ -1148,6 +1147,8 @@ pub async fn desktop_open_link(window:WebviewWindow,workspace:String,address:Str
 pub async fn desktop_save_file(window:WebviewWindow,workspace:String,name:String,content_base64:String,language:String)->Result<Option<String>,String>{
     use crate::desktop_actions as desktop;
     let _guard=desktop::ActionGuard::acquire().ok_or("Desktop action unavailable.")?;
+    // Only main has something to save.
+    if window.label()!="main"{return Err("Invalid native caller.".into())}
     let bytes=desktop::decode(&name,&content_base64).ok_or("Invalid or oversized download.")?;
     let generation=desktop_generation(&window,&workspace).await?;
     let detail=format!("{name} ({} bytes)",bytes.len());
@@ -1971,8 +1972,7 @@ mod timeline_scope_tests {
         assert!(!timeline_request(&request));
         request.path = "/api/home/ask".into();
         request.body = Some(format!(r#"{{"message":"fixture","attachmentIds":[],"expectedRevision":1{}}}"#, " ".repeat(128 * 1024)));
-        assert!(!timeline_request(&request));
-        request.path = "/api/home/reset".into();
+        assert!(!timeline_request(&request));        request.path = "/api/home/reset".into();
         assert!(!timeline_request(&request));
         request.path = "/api/chat".into();
         assert!(!timeline_request(&request));
