@@ -5017,6 +5017,7 @@ export const ko = {
   "Write quick notes": "빠른 메모 쓰기",
   "See the tasks and events that are due today or overdue": "오늘까지이거나 기한이 지난 할 일과 일정 보기",
   "Check off tasks that are due today or overdue": "오늘까지이거나 기한이 지난 할 일을 완료로 표시하기",
+  "See the titles and times of the tasks and events of the next two weeks": "앞으로 2주 동안의 할 일과 일정의 제목과 시간 보기",
   "It could then do this. Switch off what it should not do.": "승인하면 아래 일을 할 수 있습니다. 허용하지 않을 일은 끄십시오.",
   "{name} may: {what}": "{name} 허용: {what}",
   "{name} wants to do more": "{name}에서 더 많은 일을 요청합니다",

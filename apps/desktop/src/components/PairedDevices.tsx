@@ -8,7 +8,8 @@ import { QrPicture } from './QrPicture'
 import { CopyText, StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
 
 type Right = DevicesState['devices'][number]['may'][number]
-export const RIGHTS = { note:'Write quick notes', today:'See the tasks and events that are due today or overdue', done:'Check off tasks that are due today or overdue' } as const satisfies Record<Right,MessageKey>
+export const RIGHTS = { note:'Write quick notes', today:'See the tasks and events that are due today or overdue', done:'Check off tasks that are due today or overdue',
+  ahead:'See the titles and times of the tasks and events of the next two weeks' } as const satisfies Record<Right,MessageKey>
 const ORDER = Object.keys(RIGHTS) as Right[]
 const LOOK_MS = 3_000
 /** Funnel, the public way of Tailscale, cannot use this port. */

@@ -5015,6 +5015,7 @@ export const en = {
   "Write quick notes": "Write quick notes",
   "See the tasks and events that are due today or overdue": "See the tasks and events that are due today or overdue",
   "Check off tasks that are due today or overdue": "Check off tasks that are due today or overdue",
+  "See the titles and times of the tasks and events of the next two weeks": "See the titles and times of the tasks and events of the next two weeks",
   "It could then do this. Switch off what it should not do.": "It could then do this. Switch off what it should not do.",
   "{name} may: {what}": "{name} may: {what}",
   "{name} wants to do more": "{name} wants to do more",

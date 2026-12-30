@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { buildQuickCaptureRecord } from "../capture/quickCapture.js";
 import { ChangeReceipts } from "../db/changeReceipts.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
-import { applyView, DEFAULT_VIEW } from "../db/recordViews.js";
+import { applyView, beginsAt, DEFAULT_VIEW, isWithinDays } from "../db/recordViews.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import type { OneDbRecord, RecordStatus } from "../types.js";
@@ -48,12 +48,14 @@ export const DEVICE_LIMITS = {
   note: 20_000, key: 200,
   /** Of the list of what is due. */
   due: 200,
+  /** Of the list of the next days, today included. */
+  days: 14, ahead: 500,
   /** How many requests of one device are known again. */
   requests: 1_000,
 } as const;
 
 /** All that a device can be allowed. Nothing else has a route on its port. */
-export const DEVICE_RIGHTS = ["note", "today", "done"] as const;
+export const DEVICE_RIGHTS = ["note", "today", "done", "ahead"] as const;
 export type DeviceRight = typeof DEVICE_RIGHTS[number];
 
 export interface DeviceDoor { enabled: boolean; port: number; /** The https address that leads to the port, such as from Tailscale Serve. */ address: string }
@@ -72,6 +74,19 @@ export interface DeviceWish { id: string; device: string; name: string; may: Dev
 /** What is true of a task now. `missing` is also something that is no task. */
 export type DeviceTaskState = "open" | "done" | "archived" | "trash" | "missing";
 export interface DueItem { id: string; type: "task" | "event"; title: string; dueAt?: string; startAt?: string; overdue: boolean }
+/**
+ * One of the next two weeks. A whole day has its date only, `YYYY-MM-DD`, wherever the device is. Everything else is a moment, and `timeZone`
+ * is the one that its calendar has for it.
+ */
+export interface AheadItem { id: string; type: "task" | "event"; title: string; allDay: boolean; dueAt?: string; startAt?: string; endAt?: string; timeZone?: string; done: boolean }
+export interface Ahead {
+  day: string; timeZone: string;
+  /** Everything from today on that begins before this moment is in the list, and nothing is said about what comes later. */
+  until: string;
+  items: AheadItem[];
+  /** The list was too long, so it ends earlier than after two weeks. */
+  more: boolean;
+}
 
 /** Of one device, for the log of permissions. */
 export const devicePermission = (id: string) => `device:${id}`;
@@ -276,13 +291,37 @@ export class Devices {
 
   /** Open tasks and events up to the end of this day, by the clock of this computer. Titles and times only. */
   dueToday(device: Pick<Device, "id" | "name">): { day: string; timeZone: string; items: DueItem[]; more: boolean } {
-    const now = new Date(this.now()), two = (part: number) => String(part).padStart(2, "0");
+    const now = new Date(this.now());
     const records = (["task", "event"] as const).flatMap((type) => this.db.listRecords({ type }));
     const all = (["overdue", "today"] as const).flatMap((due) => applyView(records, { ...DEFAULT_VIEW, due, sort: { field: "dueAt", direction: 1 } }, now)
       .filter(({ status }) => status !== "done" && status !== "archived")
       .map(({ id, type, title, dueAt, startAt }): DueItem => ({ id, type: type as DueItem["type"], title, ...(dueAt && { dueAt }), ...(startAt && { startAt }), overdue: due === "overdue" })));
     this.used(device);
-    return { day: `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, items: all.slice(0, DEVICE_LIMITS.due), more: all.length > DEVICE_LIMITS.due };
+    return { ...clockOf(now), items: all.slice(0, DEVICE_LIMITS.due), more: all.length > DEVICE_LIMITS.due };
+  }
+
+  /**
+   * Tasks and events of today and the thirteen days after it, done or not, by the clock of this computer. Each time of a row that repeats is
+   * a record of its own, up to half a year ahead, so it is here as the app shows it. Nothing of a text, a place or a person is even read.
+   */
+  ahead(device: Pick<Device, "id" | "name">): Ahead {
+    const now = new Date(this.now()), end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + DEVICE_LIMITS.days), around = (at: Date, days: number) => new Date(at.getTime() + days * 24 * 60 * MINUTE).toISOString().slice(0, 10);
+    // Two days more on both sides, because a time can be written in any zone. What is exactly in it is decided below.
+    const rows = this.db.sqlite.prepare(`SELECT id, type, title, status, due_at AS dueAt, start_at AS startAt, end_at AS endAt, json_extract(properties, '$.timeZone') AS timeZone FROM records
+      WHERE type IN ('task', 'event') AND status <> 'archived' AND substr(COALESCE(due_at, start_at), 1, 10) <= ? AND substr(COALESCE(due_at, MAX(start_at, COALESCE(end_at, start_at))), 1, 10) >= ?`)
+      .all(around(end, 2), around(now, -2)) as { [name: string]: string | null }[];
+    const all = rows.map((row) => ({ ...row, dueAt: row.dueAt ?? undefined, startAt: row.startAt ?? undefined, endAt: row.endAt ?? undefined }) as Partial<OneDbRecord> & { timeZone: unknown })
+      .filter((row) => isWithinDays(row, DEVICE_LIMITS.days, now)).map((row) => ({ at: beginsAt(row), row })).sort((a, b) => a.at - b.at || (a.row.id! < b.row.id! ? -1 : 1));
+    // Of those that begin at the same moment, all are there or none, so that `until` is true.
+    const next = all[DEVICE_LIMITS.ahead], shown = next ? all.slice(0, DEVICE_LIMITS.ahead).filter(({ at }) => at < next.at) : all;
+    this.used(device);
+    return {
+      ...clockOf(now), until: iso(next ? next.at : end.getTime()),
+      items: shown.map(({ row: { id, type, title, status, dueAt, startAt, endAt, timeZone } }) => ({
+        id: id!, type: type as AheadItem["type"], title: title!, allDay: (dueAt ?? startAt)!.length === 10, ...(dueAt && { dueAt }), ...(startAt && { startAt }), ...(endAt && { endAt }),
+        ...(isZone(timeZone) && { timeZone }), done: status === "done",
+      })), more: !!next,
+    };
   }
 
   /**
@@ -360,6 +399,17 @@ export function deviceAddress(text: string): string {
 
 function checkKey(key: string) {
   if (!key.trim() || key.length > DEVICE_LIMITS.key) throw new TypeError(`key must have 1 to ${DEVICE_LIMITS.key} characters.`);
+}
+
+/** This day and the zone of this computer. */
+function clockOf(now: Date): { day: string; timeZone: string } {
+  const two = (part: number) => String(part).padStart(2, "0");
+  return { day: `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+}
+
+/** The user can give a record any property, so only the name of a zone goes out. */
+function isZone(name: unknown): name is string {
+  try { return typeof name === "string" && !!new Intl.DateTimeFormat("en", { timeZone: name }); } catch { return false; }
 }
 
 /** What the user has chosen of what was shown. Never more, and never nothing. */

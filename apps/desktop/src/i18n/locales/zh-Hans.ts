@@ -4255,6 +4255,7 @@ export const zhHans: LoadedTexts = {
   "Write quick notes": "写快速笔记",
   "See the tasks and events that are due today or overdue": "查看今天到期或已逾期的任务和日程",
   "Check off tasks that are due today or overdue": "勾选完成今天到期或已过期的任务",
+  "See the titles and times of the tasks and events of the next two weeks": "查看未来两周的任务和日程的标题与时间",
   "It could then do this. Switch off what it should not do.": "之后它可以做这些。请关闭不想让它做的事。",
   "{name} may: {what}": "{name} 可以：{what}",
   "{name} wants to do more": "{name} 想做更多事",

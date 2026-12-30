@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import http from "node:http";
 import type { Socket } from "node:net";
 import { BRIDGE_PORT, DEVICE_RIGHTS, reasonOf, textOf, told, type DeviceDoor, type DeviceRight, type Devices, type SolumText } from "@solum/core";
@@ -12,6 +13,7 @@ type Known = NonNullable<ReturnType<Devices["whose"]>>;
 const ROUTES: Record<string, { method: "GET" | "POST"; right: DeviceRight; run(devices: Devices, device: Known, body: Input): object }> = {
   "/v1/note": { method: "POST", right: "note", run: (devices, device, body) => devices.writeNote(device, { text: reqString(body, "text"), key: reqString(body, "key") }) },
   "/v1/today": { method: "GET", right: "today", run: (devices, device) => devices.dueToday(device) },
+  "/v1/ahead": { method: "GET", right: "ahead", run: (devices, device) => devices.ahead(device) },
   "/v1/done": {
     method: "POST", right: "done", run: (devices, device, body) => {
       const done = optBoolean(body, "done");
@@ -152,8 +154,11 @@ export class DeviceServer {
       else { console.error(error); status = 500; }
       body = { error: status === 500 ? "Internal error." : (error as Error).message, ...(error instanceof UnknownRight && { knows: DEVICE_RIGHTS }) };
     }
-    res.writeHead(status, { ...headers, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" });
-    res.end(JSON.stringify(body));
+    const text = JSON.stringify(body), always = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" };
+    // The device has kept the answer with this mark, so it need not come again over a phone line when nothing is different.
+    const mark = status === 200 && req.method === "GET" ? `"${createHash("sha256").update(text).digest("base64url")}"` : undefined, same = mark !== undefined && marksOf(req).includes(mark);
+    if (same) res.writeHead(304, { ...always, ETag: mark }).end();
+    else res.writeHead(status, { ...headers, ...(mark && { ETag: mark }), ...always, "Content-Type": "application/json; charset=utf-8" }).end(text);
     // What is still coming is not kept, but read, so that the other side gets the answer.
     req.resume();
   }
@@ -234,6 +239,9 @@ export class DeviceServer {
 function only({ method: used }: http.IncomingMessage, method: string) {
   if (used !== method) throw new Refused(405, `Use ${method}.`, { Allow: method });
 }
+
+/** A proxy on the way that packs answers marks an ETag as weak. */
+const marksOf = (req: http.IncomingMessage) => (req.headers["if-none-match"] ?? "").split(",").map((mark) => mark.trim().replace(/^W\//, ""));
 
 function jsonOf(raw: string): Input {
   let body: unknown;

@@ -1,6 +1,6 @@
 # Your phone and other devices
 
-The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note, see what is due today, and check a task of that off. **There is no Solum app for phones yet.** This is the part of solumd that such an app needs, and a program of your own can use it now.
+The way in for your own devices ([#158](https://github.com/hyungchulc/solum/issues/158)). A paired device can write a quick note, see what is due today and in the next two weeks, and check a task of today off. **There is no Solum app for phones yet.** This is the part of solumd that such an app needs, and a program of your own can use it now.
 
 **Not tried** with a real phone or a real Tailscale. It is tested with made-up devices over real HTTP on `127.0.0.1`.
 
@@ -24,6 +24,7 @@ To take the address away again: `tailscale serve --https=9443 off`. Solum cannot
 | --- | --- | --- |
 | `note` | `POST /v1/note` | Saves a note as the quick note of the app does, with `#tags`. It gets the property `device` |
 | `today` | `GET /v1/today` | Titles, times and ids of open tasks and events that are due today or overdue. No text of them, no captures, no notes |
+| `ahead` | `GET /v1/ahead` | Titles, times and ids of the tasks and events of the next two weeks, today included, and whether each is done. No text, no place, no people, and not from which calendar |
 | `done` | `POST /v1/done` | Checks a task off that is due today or overdue, or takes that back. Nothing else of it changes |
 
 A device asks for everything that it can use, and gets exactly what you left on. Nothing else has a route on this port: no chat, search, memory, settings, passwords, permissions, backups, sync, and no other devices.
@@ -45,12 +46,15 @@ POST /v1/pair    {"secret": "…", "name": "My phone", "may": ["note", "today", 
               -> {"state": "waiting", "id": "…", "token": "solum_device_…", "check": "012345", "until": "…"}
 GET  /v1/device  Authorization: Bearer <token>
               -> {"state": "waiting"}   ask again every few seconds
-              -> {"state": "allowed", "name": "My phone", "may": ["note", "today"], "knows": ["note", "today", "done"]}
+              -> {"state": "allowed", "name": "My phone", "may": ["note", "today"], "knows": ["note", "today", "done", "ahead"]}
 POST /v1/rights  {"may": ["done"]}
               -> {"state": "allowed", …, "may": ["note", "today"], "asks": ["done"], "until": "…"}
 POST /v1/note    {"text": "Buy milk #home", "key": "<one for each note>"}
               -> {"saved": "<id of the note>"}
 GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue"}], "more": false}
+GET  /v1/ahead   If-None-Match: <the ETag of the last answer>
+              -> 304, or {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "until": "2030-01-15T23:00:00.000Z", "more": false,
+                  "items": [{"id", "type", "title", "allDay", "dueAt", "startAt", "endAt", "timeZone", "done"}]}
 POST /v1/done    {"id": "<from the list of today>", "done": true, "key": "<one for each change>"}
               -> {"id": "…", "state": "done"}
 ```
@@ -70,6 +74,12 @@ POST /v1/done    {"id": "<from the list of today>", "done": true, "key": "<one f
 | `missing` | There is no task with this id: deleted for good, or a note, an event or nothing at all |
 
 - The day and what is overdue go by the clock of the computer.
+- **The next two weeks:** `items` has everything from the start of `day` on that begins before `until`, sorted by its beginning, with what goes on from before. After `until` nothing is said, so a phone that has only this list must not say "nothing" there. Usually `until` is the end of the 14th day. With more than 500 items the list ends earlier, `more` is true, and `until` says where.
+  - `allDay` says that the times are days, `YYYY-MM-DD`: the same day wherever the phone is, and `endAt` is the last one. Otherwise they are moments in UTC, or with their offset. Show them in the zone of the phone. `timeZone` of an item is the one that its calendar has for it, when it has one.
+  - A task has `dueAt`, or only `startAt`. An event has `startAt`, and `endAt` when it lasts. Every time of an event that repeats is an item of its own, with its own `id`.
+  - What is overdue from before today is not in it, only in the list of today. What is done is in it, with `done`. What is in the archive or the trash is not.
+  - Send the `ETag` of the last answer along as `If-None-Match`. When nothing is different, the answer is 304 without a body. It is another one each day.
+  - The computer reads connected calendars about every 15 minutes, and this request does not make it read them.
 
 | Status | Meaning |
 | --- | --- |

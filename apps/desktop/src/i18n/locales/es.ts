@@ -4255,6 +4255,7 @@ export const es: LoadedTexts = {
   "Write quick notes": "Escribir notas rápidas",
   "See the tasks and events that are due today or overdue": "Ver las tareas y los eventos que vencen hoy o están vencidos",
   "Check off tasks that are due today or overdue": "Marcar como hechas las tareas que vencen hoy o están atrasadas",
+  "See the titles and times of the tasks and events of the next two weeks": "Ver los títulos y las horas de las tareas y los eventos de las próximas dos semanas",
   "It could then do this. Switch off what it should not do.": "Entonces podría hacer esto. Desactiva lo que no deba hacer.",
   "{name} may: {what}": "{name} puede: {what}",
   "{name} wants to do more": "{name} quiere hacer más cosas",

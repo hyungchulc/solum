@@ -4255,6 +4255,7 @@ export const ptBR: LoadedTexts = {
   "Write quick notes": "Escrever notas rápidas",
   "See the tasks and events that are due today or overdue": "Ver as tarefas e os eventos de hoje ou atrasados",
   "Check off tasks that are due today or overdue": "Marcar como concluídas as tarefas que vencem hoje ou estão atrasadas",
+  "See the titles and times of the tasks and events of the next two weeks": "Ver os títulos e horários das tarefas e dos eventos das próximas duas semanas",
   "It could then do this. Switch off what it should not do.": "Ele poderia então fazer isto. Desative o que ele não deve fazer.",
   "{name} may: {what}": "{name} pode: {what}",
   "{name} wants to do more": "{name} quer fazer mais coisas",

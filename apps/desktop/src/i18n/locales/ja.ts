@@ -5017,6 +5017,7 @@ export const ja = {
   "Write quick notes": "クイックノートを書く",
   "See the tasks and events that are due today or overdue": "今日が期限、または期限を過ぎたタスクと予定を見る",
   "Check off tasks that are due today or overdue": "今日が期限、または期限を過ぎたタスクを完了にする",
+  "See the titles and times of the tasks and events of the next two weeks": "今後2週間のタスクと予定の、タイトルと時刻を見る",
   "It could then do this. Switch off what it should not do.": "承認すると次のことができます。させたくないことはオフにしてください。",
   "{name} may: {what}": "{name} に許可: {what}",
   "{name} wants to do more": "{name} がさらに許可を求めています",

@@ -9,6 +9,8 @@ import { createSolumContext, createSolumServer, type SolumContext } from "./app.
 import { INBOX_SERVER_LIMITS } from "./inboxServer.js";
 
 const NAME = "my-mac.tail1234.ts.net", ADDRESS = `https://${NAME}:9443`;
+/** All that a device can ask for. */
+const KNOWS = ["note", "today", "done", "ahead"];
 let workspaceDir: string, ctx: SolumContext, server: http.Server, port: number, said: string[];
 const freePort = () => new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
 
@@ -48,7 +50,7 @@ const ok = async (...args: Parameters<typeof app>) => { const { status, data } =
 function device(method: string, route: string, { token, body, headers = {} }: { token?: string; body?: unknown; headers?: http.OutgoingHttpHeaders } = {}) {
   return new Promise<{ status: number; headers: http.IncomingHttpHeaders; data: any }>((resolve, reject) => {
     const req = http.request({ host: "127.0.0.1", port, method, path: route, agent: false, headers: { Host: `${NAME}:9443`, ...(token && { Authorization: `Bearer ${token}` }), ...headers } }, (res) => {
-      let raw = ""; res.setEncoding("utf8").on("data", (chunk) => { raw += chunk; }).on("end", () => resolve({ status: res.statusCode!, headers: res.headers, data: JSON.parse(raw) }));
+      let raw = ""; res.setEncoding("utf8").on("data", (chunk) => { raw += chunk; }).on("end", () => resolve({ status: res.statusCode!, headers: res.headers, data: raw ? JSON.parse(raw) : undefined }));
     });
     req.on("error", reject);
     req.end(body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body));
@@ -81,7 +83,7 @@ describe("the user's own devices", () => {
     expect(shown).toMatchObject({ waiting: [{ id, name: "John's phone", check, may: ["note", "today"] }], devices: [] });
     expect(shown.codeUntil).toBeUndefined();
     expect((await ok("POST", `devices/waiting/${id}`))).toMatchObject({ waiting: [], devices: [{ id, name: "John's phone", may: ["note", "today"] }] });
-    expect((await device("GET", "/v1/device", { token })).data).toEqual({ state: "allowed", name: "John's phone", may: ["note", "today"], knows: ["note", "today", "done"] });
+    expect((await device("GET", "/v1/device", { token })).data).toEqual({ state: "allowed", name: "John's phone", may: ["note", "today"], knows: KNOWS });
     expect((await app("POST", `devices/waiting/${id}`)).status).toBe(409);
 
     expect((await note(token, "우유 사기 #home\n두 개")).status).toBe(200);
@@ -300,7 +302,7 @@ describe("the user's own devices", () => {
     expect((await wish(token, ["done"])).data).toMatchObject({ may: ["note", "today"], asks: ["done"] });
     const { wishes: [asked] } = await ok("GET", "devices");
     await ok("POST", `devices/wishes/${asked.id}`);
-    expect((await device("GET", "/v1/device", { token })).data).toEqual({ state: "allowed", name: "Phone", may: ["note", "today", "done"], knows: ["note", "today", "done"] });
+    expect((await device("GET", "/v1/device", { token })).data).toEqual({ state: "allowed", name: "Phone", may: ["note", "today", "done"], knows: KNOWS });
   });
 
   it("gets one more right with a yes in the app only, keeps its token and id, and gets nothing by a no or by waiting", async () => {
@@ -326,7 +328,7 @@ describe("the user's own devices", () => {
     pass(DEVICE_LIMITS.waitMs - 1_000); const [late] = await wishes(); expect(late.more).toEqual(["today"]);
     pass(1_000); expect(await wishes()).toEqual([]);
     expect([(await app("POST", `devices/wishes/${late.id}`)).status, (await device("GET", "/v1/today", { token })).status, (await wish(token, ["today"])).status]).toEqual([409, 403, 429]);
-    expect((await device("GET", "/v1/device", { token })).data).toEqual({ state: "allowed", name: "Phone", may: ["note"], knows: ["note", "today", "done"] });
+    expect((await device("GET", "/v1/device", { token })).data).toEqual({ state: "allowed", name: "Phone", may: ["note"], knows: KNOWS });
     pass(DEVICE_LIMITS.restMs);
     await wish(token, ["done"]); const [yes] = await wishes();
     expect(await ok("POST", `devices/wishes/${yes.id}`)).toMatchObject({ wishes: [], devices: [{ id, may: ["note", "done"], mayNot: ["today"], since: { done: new Date().toISOString() } }] });
@@ -345,8 +347,8 @@ describe("the user's own devices", () => {
     expect((await ok("GET", "permissions/log")).entries).toHaveLength(before);
     expect([(await wish(waits.token, ["done"])).status, (await wish("solum_device_" + "x".repeat(43), ["done"])).status]).toEqual([403, 401]);
     for (const may of [[], ["settings"], ["done", "*"], "done"]) expect((await wish(token, may)).status).toBe(400);
-    expect((await wish(token, ["calendar"])).data.knows).toEqual(["note", "today", "done"]);
-    expect((await ask(await newCode(), { may: ["note", "calendar"] })).data.knows).toEqual(["note", "today", "done"]);
+    expect((await wish(token, ["calendar"])).data.knows).toEqual(KNOWS);
+    expect((await ask(await newCode(), { may: ["note", "calendar"] })).data.knows).toEqual(KNOWS);
     await ok("DELETE", `devices/${id}`);
     expect((await ok("GET", "devices")).wishes).toEqual([]);
     expect((await app("POST", `devices/wishes/${wishes[0].id}`)).status).toBe(409);
@@ -437,6 +439,43 @@ describe("the user's own devices", () => {
     // More in the request changes nothing more.
     const task = add("task"); await device("POST", "/v1/done", { token, body: { id: task, done: true, key: "k", title: "Changed", status: "archived" } });
     expect(ctx.db.getRecord(task)).toMatchObject({ title: "Private title", status: "done" });
+  });
+
+  it("shows the next two weeks with titles and times only, says up to when, and sends nothing again when nothing has changed", async () => {
+    await open();
+    const { token } = await pair({ may: ["ahead"] }), look = (headers: http.OutgoingHttpHeaders = {}) => device("GET", "/v1/ahead", { token, headers });
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2030, 0, 2, 12) });
+    const at = (day: number, hour: number) => new Date(2030, 0, day, hour).toISOString(), secret = "private words";
+    const add = (type: "task" | "event" | "capture" | "note", title: string, more: object) => ctx.db.createRecord({ type, title, body: secret, provenance: "web", tags: ["private"], ...more }).id;
+    const flight = add("event", "Flight", { startAt: at(5, 9), endAt: at(5, 11), properties: { timeZone: "Asia/Seoul", location: secret, calendar: secret, link: `https://${secret}` } });
+    add("event", "Trip", { startAt: "2030-01-01", endAt: "2030-01-03", properties: { timeZone: secret } }); add("task", "This morning", { dueAt: at(2, 8) }); add("task", "Done", { dueAt: "2030-01-04", status: "done" }); add("task", "Last day", { dueAt: "2030-01-15" });
+    for (const [title, more] of [["Yesterday", { dueAt: "2030-01-01" }], ["Too late", { dueAt: "2030-01-16" }], ["Archived", { dueAt: "2030-01-04", status: "archived" }], ["No day", {}], ["No date", { dueAt: "soon" }]] as const) add("task", title, more);
+    add("note", "A note", { dueAt: "2030-01-04" }); add("capture", "A screen", { startAt: at(4, 9) });
+    const first = await look(), { data } = first;
+    expect(data).toMatchObject({ day: "2030-01-02", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, until: new Date(2030, 0, 16).toISOString(), more: false });
+    expect(data.items.map(({ id: _, ...item }: any) => item)).toEqual([
+      { type: "event", title: "Trip", allDay: true, startAt: "2030-01-01", endAt: "2030-01-03", done: false }, { type: "task", title: "This morning", allDay: false, dueAt: at(2, 8), done: false },
+      { type: "task", title: "Done", allDay: true, dueAt: "2030-01-04", done: true }, { type: "event", title: "Flight", allDay: false, startAt: at(5, 9), endAt: at(5, 11), timeZone: "Asia/Seoul", done: false },
+      { type: "task", title: "Last day", allDay: true, dueAt: "2030-01-15", done: false }]);
+    expect(data.items[3].id).toBe(flight); expect(JSON.stringify(data)).not.toContain("private");
+    // The same again has no body. A change, and the next day, bring all of it.
+    const mark = first.headers.etag!, raw = await look({ "If-None-Match": `W/${mark}, "x"` });
+    expect([raw.status, raw.data, raw.headers.etag]).toEqual([304, undefined, mark]);
+    ctx.db.updateRecord(flight, { title: "Flight home" });
+    expect([(await look({ "If-None-Match": mark })).status, (await look()).data.items[3].title]).toEqual([200, "Flight home"]);
+    vi.setSystemTime(new Date(2030, 0, 3, 0, 1));
+    expect((await look()).data).toMatchObject({ day: "2030-01-03", until: new Date(2030, 0, 17).toISOString() });
+    // The list of today is another right.
+    expect([(await device("GET", "/v1/today", { token })).status, (await device("POST", "/v1/ahead", { token, body: {} })).status]).toEqual([403, 405]);
+  });
+
+  it("says that a list is cut, and up to when it is whole then", async () => {
+    const db = new OneDb({ workspaceDir: path.join(workspaceDir, "../many") }), devices = new Devices(db, () => new Date(2030, 0, 2, 12).getTime());
+    const at = (minute: number) => new Date(2030, 0, 3, 0, minute).toISOString(), add = (minute: number) => db.createRecord({ type: "task", title: `T${minute}`, dueAt: at(minute), provenance: "user_direct" });
+    db.transaction(() => { for (let i = 0; i < DEVICE_LIMITS.ahead - 1; i++) add(i); for (let i = 0; i < 3; i++) add(DEVICE_LIMITS.ahead); });
+    const list = devices.ahead({ id: "d", name: "Phone" });
+    expect([list.items.length, list.more, list.until]).toEqual([DEVICE_LIMITS.ahead - 1, true, at(DEVICE_LIMITS.ahead)]);
+    db.close();
   });
 
   it("has room for a few devices only, and says so before a code is made", async () => {
