@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
+import { causeOf, Outages } from "../connectors/outages.js";
 import { Credentials } from "../security/credentials.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { textOf, told, type SolumText } from "../texts.js";
@@ -94,6 +95,8 @@ export interface CalendarAccountInfo {
   id: string; kind: CalendarKind; name: string; host: string; username?: string; enabled: boolean; lastOk?: string; nextAt?: string;
   problem?: { at: string; error: string; errorText?: SolumText; signIn?: boolean };
   running: boolean;
+  /** Since when it has stopped, once that is told. What was read of it before can be out of date. */
+  stopped?: string;
   /** Each is only read until the user allows more. */
   calendars: CalendarInfo[];
   /** Its lists of tasks, which can be written to as well. */
@@ -119,6 +122,7 @@ export class Calendars {
   private readonly trash: RecordTrash;
   private readonly taskLists: TaskLists;
   private readonly writing: EventWriting;
+  private readonly outages: Outages;
   private readonly running = new Map<string, { stop: AbortController; done: Promise<void> }>();
   private closed = false;
 
@@ -126,6 +130,7 @@ export class Calendars {
     db.sqlite.exec(TABLES);
     this.credentials = new Credentials(db.workspaceDir, "credentials-calendar");
     this.trash = new RecordTrash(db);
+    this.outages = new Outages(db, () => this.now().getTime());
     const about = { now: () => this.now(), zone: () => this.zone(), actor: CALENDAR_ACTOR };
     this.taskLists = new TaskLists(db, this.trash, rules, about);
     this.writing = new EventWriting(db, (text, etag, calendar, own) => this.written(text, etag, calendar, own), about);
@@ -142,9 +147,11 @@ export class Calendars {
       (SELECT COALESCE(SUM(unread), 0) FROM calendar_files f WHERE f.calendar_id = c.id) AS unread,
       (SELECT COALESCE(SUM(withheld), 0) FROM calendar_files f WHERE f.calendar_id = c.id) AS withheld
       FROM calendars c WHERE account_id = ? ORDER BY name COLLATE NOCASE, id`);
+    const stopped = new Map(this.outages.list().filter(({ source }) => source === "calendar").map(({ account, since }) => [account, since]));
     return (sqlite.prepare("SELECT * FROM calendar_accounts ORDER BY created_at, id").all() as Row[]).map((row) => ({
       id: row.id as string, kind: row.kind as CalendarKind, name: row.name as string, host: row.host as string, enabled: !!row.enabled, running: this.running.has(row.id as string),
       ...(row.username && { username: row.username as string }), ...(row.last_ok && { lastOk: row.last_ok as string }), ...(row.next_at && { nextAt: row.next_at as string }),
+      ...(stopped.has(row.id as string) && { stopped: stopped.get(row.id as string)! }),
       ...(row.problem && { problem: JSON.parse(row.problem as string) as CalendarAccountInfo["problem"] }),
       calendars: (calendars.all(row.id!) as Row[]).map((one) => ({
         id: one.id as string, name: one.name as string, chosen: !!one.chosen, ...(one.synced_at && { syncedAt: one.synced_at as string }),
@@ -232,7 +239,7 @@ export class Calendars {
     this.credentials.add(file, JSON.stringify(met.secret));
     const saved = this.db.transaction(() => {
       const { changes } = this.db.sqlite.prepare("UPDATE calendar_accounts SET secret_file = ?, host = ?, tries = 0, problem = NULL, next_at = ? WHERE id = ? AND secret_file = ?").run(file, new URL(met.secret.url).host, this.later(0), id, row.secret_file!);
-      if (changes) this.keepCalendars(id, met.calendars);
+      if (changes) { this.keepCalendars(id, met.calendars); this.outages.end("calendar", id); }
       return !!changes;
     });
     this.credentials.delete(saved ? row.secret_file as string : file);
@@ -362,9 +369,11 @@ export class Calendars {
       if (signal.aborted || error instanceof Ended) return;
       problem = error;
     }
-    if (!problem) return end(0, this.later(EVERY_MS), null);
+    if (!problem) { this.outages.works("calendar", id); return end(0, this.later(EVERY_MS), null); }
     const tries = Number(row.tries) + 1, { signIn, waitMs = 0 } = problem as CalendarError, error = (problem as Error).message, errorText = textOf(problem);
-    end(tries, signIn ? null : this.later(Math.max(waitMs, Math.min(FIRST_WAIT_MS * 2 ** Math.min(tries - 1, 10), LONGEST_WAIT_MS))), { at: this.now().toISOString(), error, ...(errorText && { errorText }), ...(signIn && { signIn }) });
+    const againMs = Math.max(waitMs, Math.min(FIRST_WAIT_MS * 2 ** Math.min(tries - 1, 10), LONGEST_WAIT_MS));
+    this.outages.stopped("calendar", id, causeOf(problem), againMs);
+    end(tries, signIn ? null : this.later(againMs), { at: this.now().toISOString(), error, ...(errorText && { errorText }), ...(signIn && { signIn }) });
   }
 
   /** False when so much is missing at once that nothing goes on before the user has said what to do. */

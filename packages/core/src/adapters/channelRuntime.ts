@@ -13,6 +13,7 @@ import { ChannelError, getDefaultChannelAdapters, type ChannelChat, type Channel
 import { Slack } from "./slack.js";
 import { Telegram } from "./telegram.js";
 import { reasonOf, textOf, told, type SolumText } from "../texts.js";
+import { Outages } from "../connectors/outages.js";
 
 export type ChannelId = ChannelAdapterInfo["id"];
 
@@ -89,6 +90,7 @@ export class ChannelRuntime {
   private readonly problems = new Map<ChannelId, { error: Error; reply?: Error }>();
   private readonly checked = new Map<ChannelId, string>();
   private readonly sent: SentLog;
+  private readonly outages: Outages;
   /** Connections that stay open between checks. Each one belongs to one consent. */
   private readonly live = new Map<ChannelId, { consent: string; connector: ChannelConnector }>();
   /** Messengers that could not be reached. They are asked less and less often, until one answers or something says that it is worth a try. */
@@ -102,6 +104,7 @@ export class ChannelRuntime {
   ) {
     this.credentials = new Credentials(db.workspaceDir);
     this.sent = new SentLog(db, () => new Date(now()));
+    this.outages = new Outages(db, now);
   }
 
   /** Whether this version can use the messenger at all. */
@@ -315,11 +318,12 @@ export class ChannelRuntime {
       this.hangUp(id);
       // Another process has just replaced or removed this connection.
       if (!this.isCurrent(id, connection)) return;
+      this.outages.stopped(id, connection.id, "sign_in");
       throw error;
     }
     if (this.isHalted(id)) throw tooMany();
     const since = Math.max(connection.since, this.now() - TOO_OLD_MS);
-    const { messages, cursor } = await connector.receive(connection.chat.id, connection.cursor, since, signal);
+    const { messages, cursor } = await this.outages.watch(id, connection.id, signal, () => connector.receive(connection.chat.id, connection.cursor, since, signal));
     let failed: ChannelError | undefined;
     for (const message of messages) {
       if (!this.isCurrent(id, connection) || isIncognito(this.db)) return;

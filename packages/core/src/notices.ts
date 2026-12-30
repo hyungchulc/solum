@@ -1,4 +1,5 @@
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
+import { Outages, type Outage } from "./connectors/outages.js";
 import type { OneDb } from "./db/oneDb.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
@@ -32,6 +33,8 @@ export type Notice = {
   | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
+  /** A connection that has stopped (#721): refused at once, and out of reach after a while. `of` is what stops with it. */
+  | { kind: "connection_stopped"; of: Outage["kind"] } & Omit<Outage, "id" | "kind">
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
   | { kind: "limit"; model: string } & LimitReading
 );
@@ -59,7 +62,7 @@ export class Notices {
     const { found, unchecked } = await this.proposals();
     const { notices: jobs, held } = this.jobs();
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
-    const all: Fresh[] = [...jobs, ...this.tasks(now), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...jobs, ...this.tasks(now), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.outages(now), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
     return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
@@ -164,6 +167,11 @@ export class Notices {
     const inbox = new Set(sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_agents'").get() ? sqlite.prepare("SELECT id FROM inbox_agents").all().map(({ id }) => id as string) : []);
     // With the time, because one that asks again after its permission has expired is news again.
     return asks.map(({ agentId, agentName, askedAt }) => ({ id: `forest-ask:${agentId}:${askedAt}`, kind: "forest_ask", at: askedAt, agentId, agent: agentName ?? agentId, ...(inbox.has(agentId) && { viaInbox: true }) }));
+  }
+
+  /** One for each outage. Its id stays over a restart, and goes when the connection works again, is switched off or is removed. */
+  private outages(now: Date): Fresh[] {
+    return new Outages(this.db, () => now.getTime()).list().map(({ id, kind, ...outage }) => ({ id: `stopped:${id}`, kind: "connection_stopped", at: outage.since, of: kind, ...outage }));
   }
 
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */
