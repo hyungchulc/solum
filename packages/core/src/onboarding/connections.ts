@@ -3,7 +3,9 @@ import { type InboxAgent, type InboxKind } from "../adapters/agentInbox.js";
 import { inboxSight } from "../adapters/agentServices.js";
 import { checkSignIn, detectAvailableModels, findExecutable, type SignInCheck } from "../models/providers.js";
 import type { CallOptions } from "../models/providers.js";
+import { isWindowsScript } from "../models/programNames.js";
 import { canInstall, INSTALLERS, isInstallable, programFolder, type Installer } from "./install.js";
+import { takeNewFolders } from "./windowsPath.js";
 
 export interface OnboardingCli {
   id: string;
@@ -15,8 +17,8 @@ export interface OnboardingCli {
   /** Null when the command was not asked, or gave no clear answer. */
   signedIn: boolean | null;
   note: string;
-  /** With `signIn`, Solum can start its sign-in. With `from`, it can also fetch it, from that site. Otherwise `page` says how to get it. `unasked` is one that Solum sends nothing to yet. `elsewhere` is one that is here, but not from Solum or the maker's own installer. */
-  install?: { product: string; maker: string; page: string; from?: string; elsewhere?: boolean; signIn?: boolean; unasked?: boolean };
+  /** With `signIn`, Solum can start its sign-in. With `from`, it can also fetch it, from that site. Otherwise `page` says how to get it. `unasked` is one that Solum sends nothing to yet. `elsewhere` is one that is here, but not from Solum or the maker's own installer. `script` is one that npm has put there on Windows, which Solum cannot start yet, so `page` is the way on. */
+  install?: { product: string; maker: string; page: string; from?: string; elsewhere?: boolean; script?: boolean; signIn?: boolean; unasked?: boolean };
   compatibility?:import("../types.js").GrokCompatibility;
   compatibilityNote?:string;
 }
@@ -51,11 +53,14 @@ export interface OnboardingConnections {
   signInChecked: boolean;
 }
 
-const installFrom = async (id: keyof typeof INSTALLERS, installed: boolean) => {
+/** What Setup says about one of them. On Windows Solum has fetched none and looks at no signature, so each that is there is from elsewhere. */
+export function installFrom(id: keyof typeof INSTALLERS, found: string | undefined, platform: NodeJS.Platform = process.platform): NonNullable<OnboardingCli["install"]> {
   const { product, maker, page, release, signIn, unasked }: Installer = INSTALLERS[id];
-  const found = installed ? await findExecutable(id) : undefined;
-  return { product, maker, page, ...(signIn && { signIn: true }), ...(unasked && { unasked }), ...(found && dirname(found) !== programFolder() && { elsewhere: true }), ...(release && canInstall(id) && { from: new URL(release.url).hostname }) };
-};
+  return {
+    product, maker, page, ...(signIn && { signIn: true }), ...(unasked && { unasked }), ...(found && (platform === "win32" || dirname(found) !== programFolder()) && { elsewhere: true }),
+    ...(found && signIn && isWindowsScript(found, platform) && { script: true }), ...(release && canInstall(id, { platform }) && { from: new URL(release.url).hostname }),
+  };
+}
 
 type InboxSight = Pick<InboxAgent, "kind" | "token" | "lastSeenAt">&Partial<Pick<InboxAgent,"tokenMadeAt">>;
 
@@ -71,6 +76,8 @@ export async function detectOnboardingConnections({
   /** Ask each installed runnable CLI whether it is signed in. Off unless the user asked. */
   checkSignIn?: boolean;
 } & CallOptions): Promise<OnboardingConnections> {
+  // Setup shows first what it knows already, and then looks anew, as with "Check again".
+  if (askSignIn) await takeNewFolders({ signal });
   const models = await detectAvailableModels({ includeOllama: askSignIn });
   const clis = await Promise.all(models.filter((model) => model.kind === "cli").map(async (model): Promise<OnboardingCli> => {
     const installed = model.installed??model.note !== "Command unavailable on PATH.";
@@ -86,7 +93,7 @@ export async function detectOnboardingConnections({
     }
     return {
       id: model.id, name: model.name, command: model.command ?? model.id,
-      installed, runnable, signedIn, note, ...(isInstallable(model.id) && process.platform !== "win32" && { install: await installFrom(model.id, installed) }),...(compatibility&&{compatibility}),...(compatibilityNote&&{compatibilityNote}),
+      installed, runnable, signedIn, note, ...(isInstallable(model.id) && { install: installFrom(model.id, installed ? await findExecutable(model.id) : undefined) }),...(compatibility&&{compatibility}),...(compatibilityNote&&{compatibilityNote}),
     };
   }));
   const ollamaModels = models.filter((model) => model.command === "ollama");

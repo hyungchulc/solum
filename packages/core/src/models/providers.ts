@@ -9,6 +9,7 @@ import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type Sol
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
+import { endTree, inGroup } from "../processTree.js";
 import { API_VENDORS, apiChoice } from "./apiVendors.js";
 import type { CliStart, CliTurn } from "./cliStart.js";
 import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } from "./namedChoices.js";
@@ -1031,12 +1032,12 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000,
   }
   const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
     const child = spawn(executable, signInStatus, {
-      cwd: tmpdir(), ...(exactly ? { detached: process.platform !== "win32" } : { signal: combined }), ...(modelId === "grok" && { killSignal: "SIGKILL" }),
+      cwd: tmpdir(), ...(exactly ? { detached: inGroup() } : { signal: combined }), ...(modelId === "grok" && { killSignal: "SIGKILL" }),
       stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: exactly ? { ...env, ...exactly.env } : { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" }) },
     });
     let stdout = "";
     // With all that it has started, and not only asked to end. The answer waits until it is gone.
-    const end = () => { if (child.pid) try { process.kill(process.platform === "win32" ? child.pid : -child.pid, "SIGKILL"); } catch { /* It has ended by itself. */ } };
+    const end = () => endTree(child);
     if (exactly) { if (combined.aborted) end(); else combined.addEventListener("abort", end, { once: true }); }
     const over = (result: { code: number | null; stdout: string }) => { combined.removeEventListener("abort", end); resolve(result); };
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });

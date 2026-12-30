@@ -1198,6 +1198,7 @@ export const ko = {
   "Solum sends nothing to it yet.": "Solum은 아직 여기에 아무것도 보내지 않습니다.",
   "Others that Solum does not use yet": "Solum이 아직 쓰지 않는 다른 AI",
   "Solum starts no sign-in for this.": "Solum은 이 프로그램의 로그인을 시작하지 않습니다.",
+  "{product} is here only as a script, such as from npm, and on Windows Solum cannot start that yet. {maker} shows how to get the program itself.": "{product}은(는) npm 등으로 설치한 스크립트로만 있는데, Windows에서는 아직 Solum이 그것을 시작하지 못합니다. 프로그램 자체를 받는 방법은 {maker} 페이지에 있습니다.",
   "Installing {product}… This can take a few minutes.": "{product} 설치 중… 몇 분 걸릴 수 있습니다.",
   "Checking {product}…": "{product} 확인 중…",
   "Finish the sign-in in your browser. Solum goes on by itself.": "브라우저에서 로그인을 마치세요. 그다음은 Solum이 알아서 이어 갑니다.",

@@ -2,13 +2,13 @@ import {spawn} from "node:child_process";
 import {access,constants,mkdtemp,realpath,rm,stat} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {delimiter,join} from "node:path";
+import {programNames} from "./programNames.js";
 
 /** Existing PATH lookup, shared by model execution and fixed metadata probes. */
 export async function findExecutable(command:string):Promise<string|undefined>{
-  const extensions=process.platform==="win32"?(process.env.PATHEXT??".EXE;.CMD;.BAT").split(";"):[""];
-  for(const dir of (process.env.PATH??"").split(delimiter).filter(Boolean)){
-    for(const ext of extensions){
-      const path=join(dir,command+ext);
+  for(const names of programNames(command))for(const dir of (process.env.PATH??"").split(delimiter).filter(Boolean)){
+    for(const name of names){
+      const path=join(dir,name);
       try{await access(path,constants.X_OK);if((await stat(path)).isFile())return path;}catch{}
     }
   }

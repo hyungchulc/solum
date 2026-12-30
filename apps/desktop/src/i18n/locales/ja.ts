@@ -1164,6 +1164,7 @@ export const ja = {
   "Solum sends nothing to it yet.": "Solum はまだここに何も送りません。",
   "Others that Solum does not use yet": "Solum がまだ使わないほかの AI",
   "Solum starts no sign-in for this.": "Solum はこのプログラムのサインインを始めません。",
+  "{product} is here only as a script, such as from npm, and on Windows Solum cannot start that yet. {maker} shows how to get the program itself.": "{product} は npm などで入れたスクリプトとしてのみあり、Windows ではまだ Solum から起動できません。プログラム本体の入手方法は {maker} のページにあります。",
   "Installing {product}… This can take a few minutes.": "{product} をインストールしています… 数分かかることがあります。",
   "Checking {product}…": "{product} を確認しています…",
   "Finish the sign-in in your browser. Solum goes on by itself.": "ブラウザでサインインを終えてください。続きは Solum が自動で進めます。",
