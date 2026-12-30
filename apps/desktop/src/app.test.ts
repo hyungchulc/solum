@@ -1733,7 +1733,7 @@ describe('runtime localization', () => {
       act(()=>initializeI18n().setPreference('ko'))
       expect(screen.getAllByText('일일 작업 공간 브리핑')).toHaveLength(2)
       expect(screen.getByText('일일 작업 공간 브리핑 일정')).toBeTruthy()
-      expect(screen.getByText('최근 메모리와 검토 대기 중인 제안을 확인합니다.')).toBeTruthy()
+      expect(screen.getByText('오늘의 일정과 마감, 결정을 기다리는 것, 새로 생긴 것을 모아 보여 줍니다.')).toBeTruthy()
       expect(screen.getByText(builtin.name)).toBeTruthy()
       expect(screen.getByText('My custom eval')).toBeTruthy()
       expect(screen.getByText('Original run summary')).toBeTruthy()

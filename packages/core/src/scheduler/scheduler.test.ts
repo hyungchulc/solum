@@ -10,6 +10,7 @@ import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { setSafeMode } from "../recovery/recovery.js";
+import { Notices } from "../notices.js";
 import { resetSettings, updateSettings } from "../settings/settings.js";
 import type { MemoryLayer, SchedulerJob } from "../types.js";
 import { nextSlot, previousSlot } from "./cron.js";
@@ -29,6 +30,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   db.close();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -37,6 +39,12 @@ const job = (input: Partial<SchedulerJob> = {}): SchedulerJob => ({
   id: "extra", name: "Extra", type: "custom", schedule: "15 5 * * *", owner: "solum_daemon",
   enabled: true, description: "Test job", ...input,
 });
+
+/** The brief looks at the notices, so this is what happens while it runs. */
+const whileBrief = (work: () => unknown) => {
+  const list = Notices.prototype.list;
+  return vi.spyOn(Notices.prototype, "list").mockImplementation(async function (this: Notices, now) { await work(); return list.call(this, now); });
+};
 
 const addPages = (layer: MemoryLayer, pages: Record<string, string>) =>
   hub.importEntries(Object.entries(pages).map(([path, content]) =>
@@ -151,8 +159,7 @@ describe("runJobNow", () => {
   it("shows a job without steps as running, but does not pretend that it can be stopped", async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
-    const status = hub.status.bind(hub);
-    const spy = vi.spyOn(hub, "status").mockImplementation(async () => { await held; return status(); });
+    const spy = whileBrief(() => held);
     try {
       const running = engine.runJobNow("brief", hub);
       await vi.waitFor(() => expect(engine.runningJobs()).toMatchObject([{ id: "brief", owned:true,stoppable:false,runId:expect.any(String) }]));
@@ -322,7 +329,7 @@ describe("runJobNow", () => {
   it("persists run history and job status", async () => {
     const first = await engine.runJobNow("brief", hub);
     const second = await engine.runJobNow("retrieval_eval", hub);
-    expect(first).toMatchObject({ status: "ok", metrics: { fileCount: 2, pendingProposals: 0 } });
+    expect(first).toMatchObject({ status: "ok", metrics: { told: 0 }, summary: "Nothing is due and nothing waits for you today." });
 
     const reopened = new SchedulerEngine(db);
     expect(await reopened.listRuns()).toEqual([second, first]);
@@ -473,11 +480,10 @@ describe("runDue", () => {
     const otherDb = new OneDb({ workspaceDir: dir });
     const other = new SchedulerEngine(otherDb);
     let resume = () => {};
-    const status = await hub.status();
-    vi.spyOn(hub, "status").mockImplementationOnce(() => new Promise((resolve) => { resume = () => resolve(status); }));
+    const held = new Promise<void>((resolve) => { resume = resolve; }), brief = whileBrief(() => held);
 
     const first = ran(at(10, 12, 1));
-    await vi.waitFor(() => expect(hub.status).toHaveBeenCalled());
+    await vi.waitFor(() => expect(brief).toHaveBeenCalled());
     expect(await ran(at(10, 12, 2), other)).toEqual([]);
     await expect(other.runJobNow("brief", hub)).rejects.toThrow("already running");
     await expect(other.toggleJob("brief", false)).rejects.toThrow("already running");
@@ -560,22 +566,14 @@ describe("runDue", () => {
     it("starts no further job when it is paused while one runs", async () => {
       await engine.registerJob(job({ type: "brief", schedule: "* * * * *" }));
       db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
-      const status = hub.status.bind(hub);
-      vi.spyOn(hub, "status").mockImplementation(() => {
-        updateSettings(other, { scheduler: { enabled: false } });
-        return status();
-      });
+      whileBrief(() => updateSettings(other, { scheduler: { enabled: false } }));
       expect(await ran(minutes(1))).toEqual(["brief"]);
     });
 
     it("starts no further job when safe mode is turned on while one runs, and keeps the missed slot for after", async () => {
       await engine.registerJob(job({ type: "brief", schedule: "* * * * *" }));
       db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
-      const status = hub.status.bind(hub);
-      vi.spyOn(hub, "status").mockImplementation(async () => {
-        setSafeMode(dir, true, new Date("2029-12-31T00:00:00Z"));
-        return status();
-      });
+      whileBrief(() => setSafeMode(dir, true, new Date("2029-12-31T00:00:00Z")));
       expect(await ran(minutes(1))).toEqual(["brief"]);
       // The second due job did not claim its slot while safe mode was on.
       expect(await engine.listRuns()).toHaveLength(1);
@@ -967,10 +965,9 @@ describe("a run that comes late", () => {
     expect((await lateOf(at(12, 8, 20))).brief).toEqual({ due: iso(12, 8), why: "incognito" });
 
     let resume = () => {};
-    const status = await hub.status();
-    vi.spyOn(hub, "status").mockImplementationOnce(() => new Promise((resolve) => { resume = () => resolve(status); }));
+    const held = new Promise<void>((resolve) => { resume = resolve; }), brief = whileBrief(() => held);
     const running = engine.runJobNow("brief", hub);
-    await vi.waitFor(() => expect(hub.status).toHaveBeenCalled());
+    await vi.waitFor(() => expect(brief).toHaveBeenCalled());
     looks(at(12, 8, 21), at(12, 11));
     resume();
     await running;
@@ -1121,10 +1118,7 @@ describe("jobs that wait for a change of the memory", () => {
     await ran();
     await addPages("daily", { "05-daily/2030-01-02.md": "A change" });
     // While "brief" runs, the user moves the next job to another time.
-    vi.spyOn(hub, "timeline").mockImplementationOnce(async () => {
-      await engine.setSchedule("later", "0 0 1 1 *");
-      return [];
-    });
+    whileBrief(() => engine.setSchedule("later", "0 0 1 1 *"));
     expect(await ran(later(2))).toEqual(["brief"]);
   });
 

@@ -19,11 +19,11 @@ import { openedConnection } from '../openedConnection'
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
-export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Stop'|'Log'
-const pages = {due:'One DB',task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',connection_stopped:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',stopped:'Stop'} as const satisfies Record<Notice['kind'],NoticePage>
+export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Stop'|'Log'|'Dashboard'
+const pages = {due:'One DB',task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',connection_stopped:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',stopped:'Stop',brief:'Dashboard'} as const satisfies Record<Notice['kind'],NoticePage>
 /** With nothing cut off, only the log has more to say about a stop. */
 const pageOf = (notice:Notice):NoticePage => notice.kind==='stopped'&&!notice.work.length ? 'Log' : pages[notice.kind]
-const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections',Stop:'Show what was cut off',Log:'View log'} as const satisfies Record<NoticePage,MessageKey>
+const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections',Stop:'Show what was cut off',Log:'View log',Dashboard:'Open the brief'} as const satisfies Record<NoticePage,MessageKey>
 
 type Due = Extract<Notice,{kind:'due'}>
 /** What is due is told as it comes, and not when a window opens long after: then it is only behind the bell. */
@@ -71,6 +71,7 @@ function useWords(memory:MemorySystemKind) {
       }
       case 'stopped': return {title:t('Solum stopped unexpectedly'),detail:notice.work.length?t('Cut off: {work}',{work:notice.work.map(work=>workName(work,t)).join(', ')}):t('Nothing was cut off.')}
       case 'job_done': return {title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
+      case 'brief': return {title:t('Your brief for today is ready'),detail:t('Things for today: {count}.',{count:formatNumber(locale,notice.count)})}
       case 'jobs_late': {
         const name=(job:typeof notice.jobs[number])=>jobName(job.id,job.type,job.name,t),[first,...others]=notice.jobs
         return others.length?{title:t('{count} jobs did not run on time',{count:formatNumber(locale,notice.jobs.length)}),detail:lateReason(notice,t,locale)+' '+notice.jobs.map(name).join(', ')}

@@ -2,9 +2,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
-import { api, type Bootstrap, type OneDbRecord } from './api'
+import { api, type Bootstrap, type Brief, type OneDbRecord } from './api'
 import App from './App'
 import { todayOf } from './components/FirstScreen'
+import { MorningBrief } from './components/MorningBrief'
 import { mockHome } from './homeTestFixture'
 import { initializeI18n } from './i18n'
 
@@ -31,6 +32,57 @@ describe('what today has', () => {
   })
 })
 
+describe('the brief of the morning', () => {
+  const day = new Date().toLocaleDateString('sv')
+  const review = { item: 'record:e1', part: 'today' as const, record: { id: 'e1', type: 'event' as const, title: 'Review', startAt: `${day}T10:00:00`, place: 'Room 2' } }
+  const rent = { item: 'record:t1', part: 'due' as const, when: 'overdue' as const, record: { id: 't1', type: 'task' as const, title: 'Pay the rent', dueAt: '2026-12-01' } }
+  const failed = { item: 'notice:run:r1', part: 'news' as const, notice: { id: 'run:r1', at: '2026-12-30T00:00:00Z', seen: false, kind: 'job_done' as const, run: 'r1', job: { id: 'own-1', type: 'own' as const, name: 'Plan' } } }
+  const brief = (extra: Partial<Brief> = {}): Brief => ({ day, at: `${day}T08:00:00`, items: [review, rent, failed], more: { due: 3 }, told: 6, ...extra })
+  const data = { activeMemorySystem: 'memory-forest', models: [{ id: 'claude', name: 'Claude Code', kind: 'cli', available: true, note: '' }] } as unknown as Bootstrap
+  const open = vi.fn(), go = vi.fn()
+  const show = async (first: Brief | null) => { const get = vi.spyOn(api, 'brief').mockResolvedValue(first); const { rerender } = render(<MorningBrief data={data} open={open} go={go}/>); await act(async () => {}); return { get, again: async () => { rerender(<MorningBrief data={{ ...data }} open={open} go={go}/>); await act(async () => {}) } } }
+  beforeEach(() => { open.mockClear(); go.mockClear(); act(() => initializeI18n().setPreference('en')) })
+  afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+  it('lists what the day has, and every line leads to its source', async () => {
+    await show(brief())
+    const lines = screen.getAllByRole('listitem').map(item => item.textContent)
+    expect(lines).toEqual([expect.stringMatching(/^10:00\sAMReview · Room 2$/), expect.stringMatching(/^Overdue · Dec 1Pay the rent$/), expect.stringMatching(/^Plan has an answer$/)])
+    expect(within(screen.getByRole('region', { name: 'Due and overdue' })).getByText('3 more')).toBeTruthy()
+  })
+
+  it('opens what a line is about', async () => {
+    await show(brief())
+    fireEvent.click(screen.getByText('Pay the rent')); fireEvent.click(screen.getByText('Plan has an answer'))
+    expect([open.mock.calls, go.mock.calls]).toEqual([[['t1']], [['Scheduler', undefined]]])
+  })
+
+  it('marks a task as done and drops what is not needed, and goes when nothing is left', async () => {
+    const { get } = await show(brief({ items: [review, rent] }))
+    const done = vi.spyOn(api, 'update').mockResolvedValue({} as never), drop = vi.spyOn(api, 'dropFromBrief').mockResolvedValue({ dropped: true })
+    // An event is not a thing to do.
+    expect(screen.queryByRole('button', { name: 'Mark as done: Review' })).toBeNull()
+    get.mockResolvedValue(brief({ items: [review] })); fireEvent.click(screen.getByRole('button', { name: 'Mark as done: Pay the rent' })); await act(async () => {})
+    expect([done.mock.calls, screen.queryByText('Pay the rent')]).toEqual([[['t1', { status: 'done' }]], null])
+    drop.mockRejectedValueOnce(new Error('Out of reach')); fireEvent.click(screen.getByRole('button', { name: 'Not needed: Review' })); await act(async () => {})
+    expect(screen.getByRole('alert').textContent).toBe('Out of reach'); expect(screen.getByText('Review')).toBeTruthy()
+    get.mockResolvedValue(brief({ items: [] })); fireEvent.click(screen.getByRole('button', { name: 'Not needed: Review' })); await act(async () => {})
+    expect(drop).toHaveBeenLastCalledWith('record:e1'); expect(screen.queryByRole('region', { name: 'This morning' })).toBeNull()
+  })
+
+  it('is one line for an empty day, nothing without a brief, and names the model that wrote', async () => {
+    const { get, again } = await show(brief({ items: [], more: {}, told: 0 }))
+    expect(screen.getByRole('region', { name: 'This morning' }).textContent).toBe('This morningNothing is due and nothing waits for you today.')
+    get.mockResolvedValue(null); await again()
+    expect(screen.queryByRole('region')).toBeNull()
+    get.mockResolvedValue(brief({ overview: 'The review matters most.', model: 'claude' })); await again()
+    expect(screen.getByText(/The review matters most\./).textContent).toMatch(/Written by Claude.*from your data\.$/)
+    // While solumd is away, the last one stays.
+    get.mockRejectedValue(new Error('Away')); await again()
+    expect(screen.getByText(/The review matters most\./)).toBeTruthy()
+  })
+})
+
 describe('the first screen', () => {
   let data: Bootstrap, home: ReturnType<typeof mockHome>
   beforeEach(() => {
@@ -52,6 +104,7 @@ describe('the first screen', () => {
     vi.spyOn(api, 'bootstrap').mockImplementation(async () => structuredClone(data))
     vi.spyOn(api, 'dashboardLayout').mockRejectedValue(new Error('not there'))
     vi.spyOn(api, 'notices').mockResolvedValue({ notices: [], unchecked: [] })
+    vi.spyOn(api, 'brief').mockResolvedValue(null)
     act(() => initializeI18n().setPreference('en'))
   })
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })

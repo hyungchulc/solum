@@ -10,6 +10,7 @@ import { useApi } from '../workspace'
 import { CompactUsage } from './CompactUsage'
 import { DashboardPicker } from './Dashboard'
 import { LiveActivity, type LiveActivityData } from './LiveActivity'
+import { MorningBrief } from './MorningBrief'
 import { pointAt, useWords, noticePage, type NoticePage } from './NoticeCenter'
 import { StoppedCalendars } from './StoppedCalendars'
 import { dateOf, shortDate, StatusDot } from './ui'
@@ -146,7 +147,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     }
   }, [activity, answering, data, go, notes, open, openModelSettings, quotas, t])
   return <div className="first-screen">
-    <div className="first-grid">{layout.cards.filter(card => !card.hidden).map(card => <section key={card.id} className="card first-card" data-kind={card.kind} data-running={card.kind === 'live-activity' && activity.running > 0 || undefined}
+    <div className="first-grid"><MorningBrief data={data} open={open} go={go}/>{layout.cards.filter(card => !card.hidden).map(card => <section key={card.id} className="card first-card" data-kind={card.kind} data-running={card.kind === 'live-activity' && activity.running > 0 || undefined}
       style={{ gridColumn: `span ${card.span ?? DASHBOARD_CARD_DEFAULT_SPANS[card.kind]}` }} aria-label={card.label ?? t(names[card.kind])}>
       <h3>{card.kind === 'today-calendar' && <CalendarDays aria-hidden="true"/>}<span dir="auto">{card.label ?? t(names[card.kind])}</span></h3>
       {card.kind === 'today-calendar' ? <Today data={data} now={now} open={open} go={go}/> : body(card)}
