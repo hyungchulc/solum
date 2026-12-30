@@ -792,7 +792,7 @@ export const api = {
   postInboxTask: (agent:string,text:string,key:string) => post<InboxState>('inbox/agents/'+id(agent)+'/tasks',{text,key}),
   cancelInboxTask: (task:string) => post<InboxState&{cancelled:boolean}>('inbox/tasks/'+id(task)+'/cancel'),
   deleteInboxTask: (task:string) => request<InboxState>('inbox/tasks/'+id(task),'DELETE'),
-  conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
+  conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]; /** The one that Home shows. */ shared?:string}>('conversations?q='+id(q),'GET',undefined,signal),
   rateAnswer: (chat:string,turn:number,rating:FeedbackRating,reason?:FeedbackReason) => request<{rated:Rated}>(`conversations/${id(chat)}/answers/${turn}/rating`,'PUT',{rating,reason}),
   unrateAnswer: (chat:string,turn:number) => request<{removed:boolean}>(`conversations/${id(chat)}/answers/${turn}/rating`,'DELETE'),
   ratedAnswers: (rating:FeedbackRating) => request<{answers:RatedAnswer[]}>('rated-answers?rating='+rating),

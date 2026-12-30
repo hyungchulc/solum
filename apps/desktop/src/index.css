@@ -380,7 +380,7 @@
   .home-view { display: flex; flex: 1; min-height: 0; position: relative; flex-direction: column; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; contain: paint; }
   .home-actions { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding: 12px 24px 0; }
   .home-actions h2 { font: 500 calc(12.5px * var(--text-scale))/calc(17px * var(--text-scale)) var(--font-sans); color: var(--label-secondary); }
-  .chat-list { position: absolute; z-index: 5; inset-block: 48px 16px; inset-inline-end: 24px; width: min(340px, calc(100% - 48px)); display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; overscroll-behavior: none; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 14px; box-shadow: var(--composer-shadow); }
+  .chat-list { max-height: 60dvh; display: flex; flex-direction: column; gap: 10px; padding: 2px; overflow: auto; overscroll-behavior: none; }
   .chat-list li { display: flex; align-items: center; gap: 2px; border-radius: 8px; padding: 2px 4px; }
   .chat-list li > form, .chat-list li > [role="group"] { flex: 1; min-width: 0; padding: 6px 4px; }
   .chat-list li:hover { background: var(--fill-subtle); }
