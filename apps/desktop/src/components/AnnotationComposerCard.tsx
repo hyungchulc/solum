@@ -9,17 +9,25 @@ import { formatNumber, useI18n } from '../i18n'
 import { StatusPill } from './ui'
 
 /**
- * The annotation composer card (issue 520, slice FO): the standalone UI for choosing a screen region, adding a
- * short question, preparing the annotation turn against `POST /api/annotations/prepare` and — only on an explicit
- * click — recording the numbers-only summary through `POST /api/annotations/sent`.
+ * The annotation composer card (issue 520, slice FO): a standalone, non-recording Prepare/Preview surface for one
+ * annotation turn against `POST /api/annotations/prepare`.
  *
  * Standalone and network-free: no `api.ts` method and no default client, so the shared API file that other lanes
- * edit stays untouched. The integration PR wires it in one line with a stable client object (a `useMemo` or a
- * module-level object — a new identity is a new source and resets the composer):
+ * edit stays untouched. The integration PR wires it in one line with a stable client object and the real selected
+ * route (a `useMemo` or a module-level object — a new identity is a new source):
  *
  * ```tsx
- * <AnnotationComposerCard workspaceKey={workspaceKey} client={client} />
+ * <AnnotationComposerCard workspaceKey={workspaceKey} client={client} route={route} />
  * ```
+ *
+ * **Nothing is sent and nothing is recorded here.** `POST /api/annotations/prepare` is a pure computation: it
+ * builds the context, decides whether the crop picture may go and computes the crop geometry. This card therefore
+ * has no Send button, no sent-log call and no `POST /api/annotations/sent` write: recording a turn that was never
+ * dispatched in "What leaves your computer" would fabricate outbound evidence. The actual sent-log entry belongs
+ * to the transport boundary that really dispatches the request and has the verified destination, text and image
+ * receipt — with zero sent entries for canceled, blocked or failed-before-send attempts, and uncertain completion
+ * labeled as such there. The `sent` summary in a prepare answer is ignored here and never shown as if it were a
+ * record.
  *
  * What it does:
  *
@@ -30,33 +38,38 @@ import { StatusPill } from './ui'
  *   so the daemon can answer the crop geometry; they are numbers, not image data.
  * - **Short question or note.** Empty means the default ask ("explain what is in the selected region"). The text
  *   is trimmed and bounded by the core annotation limit (`ANNOTATION_LIMITS.question`).
- * - **Prepare.** Calls `client.prepare(request, signal)` — the same body as `POST /api/annotations/prepare`: the
+ * - **Route comes from the real selected route, not a toggle here.** `route` carries what the screen's own model
+ *   selection knows: `destination` (`"local"` only for a model positively on this computer; anything else is sent
+ *   as `"cloud"` and held to the remote gates), `modelSupportsVision` (only a literal `true` counts), and the
+ *   optional `modelId` / `providerId`. Nothing in the card can assert picture support or a destination, so a
+ *   user cannot check a box to make an unsupported model look vision-capable. When the route changes, an
+ *   in-flight Prepare is aborted and the shown result is cleared.
+ * - **Crop consent binds the exact region and route.** The consent control stores the region box, picture size,
+ *   maximum edge and route values it was given for, and the request sends `userConfirmedCrop: true` only while
+ *   all of them are still exactly those values; changing the region, picture size or selected route clears the
+ *   consent (editing only the question keeps it). Without it the daemon answers `confirmation_required`, which
+ *   the card shows as blocked like any other refusal.
+ * - **Prepare.** Calls `client.prepare(request, signal)` — the body of `POST /api/annotations/prepare`: the
  *   version 1 annotation (anchor, region, no marks, optional question), `destination`, `modelSupportsVision`,
- *   `userConfirmedCrop` and the optional `imageSize` / `maxEdge`. The privacy and offline settings are read by the
- *   daemon from its own database and network state and are never sent from here. The answer is validated field by
- *   field before anything is shown; an answer that does not fit the contract (an unknown reason code, `allowed`
- *   that disagrees with the reason or with `sent.includesImage`, a crop on a refused picture) is shown only as
- *   "could not be read" and its raw values are never echoed.
+ *   `userConfirmedCrop`, optional `modelId` / `providerId` and optional `imageSize` / `maxEdge`. Workspace privacy
+ *   settings and the offline state are read by the daemon from its own database and network state and are never
+ *   sent from here. The answer is validated field by field before anything is shown; an answer that does not fit
+ *   the contract (an unknown reason code, `allowed` that disagrees with the reason, a crop on a refused picture,
+ *   a provenance other than `ocr`) is shown only as "could not be read" and its raw values are never echoed.
  * - **Image send decision.** `allowed: true` (`reason: "send_crop"`) is shown as allowed next to the fixed reason
  *   code; anything else is shown as blocked with the reason code from the closed list
  *   (`ANNOTATION_IMAGE_SEND_REASONS`) and a fixed sentence saying what it means. The privacy hold
  *   (`local_only_policy`) and the offline hold (`offline`) are called out in their own words. The crop geometry
- *   (`cropRect`, optional `fitSize`) is shown only when the picture was allowed, in whole pixels.
- * - **What leaves your computer.** The numbers-only summary (`textLength`, `includesImage`, `regionAreaRatio`,
- *   `destination`, optional model/provider id) is shown as numbers. The context prompt, OCR text, window titles,
- *   coordinates of the screen and any picture bytes are never read from the answer and never rendered; extra
- *   keys in an answer (or inside its `sent`) are dropped, and only the validated summary is handed to
- *   `client.recordSent`.
- * - **Send.** Enabled only after a successful Prepare, never called on its own. One explicit click calls
- *   `client.recordSent(sent, signal)`; success shows the recorded id and disables the button so the same turn is
- *   not recorded twice. The card says plainly that no assistant or model request is sent from here — Send only
- *   records the prepared turn in the sent log ("What leaves your computer"); connecting the assistant request is
- *   a separate step. A failed Prepare or record shows only a generic message with Try again; the rejection text
- *   (which can carry a path, SQL or a token) is never shown.
- * - **Source identity.** When `client` or `workspaceKey` changes (or the card unmounts), in-flight Prepare and
- *   Send requests are aborted, late answers are ignored, and the composer resets to its initial state. Editing
- *   any field after a Prepare aborts an in-flight Prepare and clears the shown result, so Send can never record
- *   a stale turn.
+ *   (`cropRect`, optional `fitSize`) is shown only when the picture was allowed, in whole pixels. What would go
+ *   with the turn is described in numbers only (context length, needs-image, normalized region); the context
+ *   prompt, OCR text, window titles and any picture bytes are never read from the answer and never rendered.
+ * - **Loading / error / retry.** `aria-busy` and a `Loading…` status while busy; Prepare is disabled in flight.
+ *   A failed Prepare shows only a generic alert with `Try again` — the rejection text (which can carry a path,
+ *   SQL or a token) is never shown.
+ * - **Source identity / stale safety.** Changing `client`, `workspaceKey` or the route, or unmounting, aborts an
+ *   in-flight Prepare, ignores late answers and clears what was shown (a new client or workspace resets the
+ *   whole composer, the form included). Editing any field clears the shown result and aborts an in-flight
+ *   Prepare, so a result can never belong to different values than the ones on screen.
  *
  * Copy for the card lives in `COPY` below and is rendered through expressions; the locale catalogs
  * (`i18n/locales/*`) are a hot file this lane does not edit (AGENTS.md §1), so the labels move into EN/KO/JA
@@ -98,6 +111,18 @@ export interface AnnotationCropRectView {
   height: number
 }
 
+/**
+ * The real selected model route, as the screen's own model selection knows it. The card cannot change or assert
+ * it: `destination` must literally be `"local"` for a model on this computer (anything else is sent as
+ * `"cloud"`), and only a literal `true` for `modelSupportsVision` says the model accepts pictures.
+ */
+export interface AnnotationRoute {
+  destination: AnnotationImageDestination
+  modelSupportsVision: boolean
+  modelId?: string
+  providerId?: string
+}
+
 /** The request body of `POST /api/annotations/prepare`, as far as this card builds it. */
 export interface AnnotationPrepareRequest {
   annotation: {
@@ -110,6 +135,8 @@ export interface AnnotationPrepareRequest {
   destination: AnnotationImageDestination
   modelSupportsVision: boolean
   userConfirmedCrop: boolean
+  modelId?: string
+  providerId?: string
   imageSize?: AnnotationImageSizeView
   maxEdge?: number
 }
@@ -135,43 +162,27 @@ export interface AnnotationCropView {
   fitSize?: AnnotationImageSizeView
 }
 
-/** The numbers-only summary for "What leaves your computer"; never text, coordinates or picture bytes. */
-export interface AnnotationSentInput {
-  textLength: number
-  includesImage: boolean
-  regionAreaRatio: number
-  destination: AnnotationImageDestination
-  modelId?: string
-  providerId?: string
-}
-
-/** The answer of `POST /api/annotations/prepare`, as `AnnotationPrepareAnswer` in the daemon. */
+/** The parts of the `POST /api/annotations/prepare` answer this card reads; `sent` and the prompt are ignored. */
 export interface AnnotationPrepareAnswer {
   context: AnnotationPreparedContextView
   provenance: 'ocr'
   imageSend: AnnotationImageSendView
   crop?: AnnotationCropView
-  sent: AnnotationSentInput
 }
 
-/** The answer of `POST /api/annotations/sent`. */
-export interface AnnotationSentResult {
-  ok: true
-  id: string
-}
-
-/** The typed calls the screen wires to the daemon routes; no default client lives in this component. */
+/** The typed call the screen wires to `POST /api/annotations/prepare`. Nothing here writes the sent log. */
 export interface AnnotationComposerClient {
   prepare: (request: AnnotationPrepareRequest, signal?: AbortSignal) => Promise<AnnotationPrepareAnswer>
-  recordSent: (sent: AnnotationSentInput, signal?: AbortSignal) => Promise<AnnotationSentResult>
 }
 
 export interface AnnotationComposerCardProps {
   /**
-   * The typed daemon calls. Pass a stable object (a `useMemo` or a module-level object): a new identity is a new
+   * The typed prepare call. Pass a stable object (a `useMemo` or a module-level object): a new identity is a new
    * source, so anything in flight is aborted and the composer resets.
    */
   client: AnnotationComposerClient
+  /** The real selected model route. Read-only here: no field in the card can change or assert it. */
+  route: AnnotationRoute
   /** The workspace the composer is for; a change aborts in-flight requests and resets the composer. */
   workspaceKey?: string
   /** Accessible name of the region and its visible heading. */
@@ -183,6 +194,8 @@ export interface AnnotationComposerCardProps {
 /** The card's copy, rendered through expressions so it can move into the locale catalogs as one block. */
 const COPY = {
   intro: 'Pick the region as fractions of the frame, add a short question, then prepare. Nothing here reads, cuts or shows the original picture or its pixels.',
+  previewOnlyPill: 'Preview only — nothing is sent or recorded',
+  nonRecordingNotice: 'Preparing is a local preview. This card sends nothing to a model and writes nothing to "What leaves your computer" (the sent log); recording belongs to the step that actually sends a request.',
   regionTitle: 'Selected region (normalized, 0 to 1)',
   regionHint: 'Left and top are the top-left corner; width and height are the box size. The box must stay inside the frame.',
   regionX: 'Left (x)',
@@ -195,12 +208,21 @@ const COPY = {
   questionHint: 'Leave empty to ask what is in the selected region. Up to {max} characters.',
   questionCount: '{count} / {max}',
   questionTooLong: 'The question is longer than {max} characters.',
-  routeTitle: 'Where the answer would run',
-  destinationLabel: 'Model destination',
-  destinationLocal: 'On this computer (local model)',
-  destinationCloud: 'Elsewhere (cloud or unknown — held to the privacy and offline gates)',
-  visionLabel: 'The chosen model accepts pictures',
-  confirmLabel: 'I confirm sending this crop picture if the policy allows it',
+  routeTitle: 'Selected route (read-only)',
+  routeSource: 'Taken from the route the screen has selected. This card cannot change it or assert what a model supports.',
+  routeDestination: 'Destination',
+  routeVision: 'Accepts pictures',
+  routeModel: 'Model',
+  routeProvider: 'Provider',
+  notSet: 'Not set',
+  destinationLocalShort: 'On this computer (local)',
+  destinationCloudShort: 'Elsewhere (cloud)',
+  consentTitle: 'Crop send consent',
+  consentLabel: 'I allow sending the crop of this exact region to this exact route',
+  consentBound: 'Bound to: {region} → {route}',
+  consentBoundNote: 'Consent is bound to this region and route. It sends the confirmation flag only — nothing is transmitted here.',
+  consentHint: 'Changing the region, the picture size or the selected route clears this consent.',
+  consentUnavailable: 'Fix the region and picture size before giving consent.',
   pictureTitle: 'Original picture size (optional, whole pixels)',
   pictureHint: 'Only used to compute the crop rectangle. The picture itself is never read here.',
   pictureWidth: 'Picture width (px)',
@@ -210,8 +232,9 @@ const COPY = {
   maxEdgeInvalid: 'A model maximum edge needs the picture size and must be a positive whole number.',
   prepare: 'Prepare',
   prepareFailed: 'The annotation could not be prepared. Nothing was sent or recorded.',
-  prepareUnreadable: 'The prepare answer could not be read, so nothing will be sent or recorded.',
-  resultTitle: 'Prepared annotation',
+  prepareUnreadable: 'The prepare answer could not be read, so nothing is shown.',
+  prepareNote: 'Prepare is a pure computation: nothing is sent to a model, stored, or written to the sent log.',
+  resultTitle: 'Prepared annotation preview',
   rowQuestion: 'Question',
   rowDefaultQuestion: 'No question was written, so the default ask is used.',
   rowCharacters: 'Context length (characters)',
@@ -238,17 +261,6 @@ const COPY = {
   cropRectValue: 'x {x} · y {y} · {width} × {height} px',
   fitSize: 'Sent size',
   fitSizeValue: '{width} × {height} px',
-  sentTitle: 'What leaves your computer (numbers only)',
-  sentTextLength: 'Text length',
-  sentIncludesImage: 'Includes the crop picture',
-  sentAreaRatio: 'Region area of the frame',
-  sentDestination: 'Destination',
-  destinationLocalShort: 'On this computer (local)',
-  destinationCloudShort: 'Elsewhere (cloud)',
-  send: 'Send',
-  notConnectedNotice: 'No assistant or model request is sent from this card yet. Send only records this prepared turn in "What leaves your computer" (the sent log); connecting the assistant request is a separate step.',
-  recorded: 'Recorded in the sent log (entry {id}).',
-  recordFailed: 'The sent log entry could not be recorded. Nothing else was sent.',
 } as const
 
 const REASON_TEXT: Record<AnnotationImageSendReason, string> = {
@@ -266,18 +278,17 @@ interface FormState {
   width: string
   height: string
   question: string
-  destination: AnnotationImageDestination
-  vision: boolean
-  confirmed: boolean
   imageWidth: string
   imageHeight: string
   maxEdge: string
 }
 
 const INITIAL_FORM: FormState = {
-  x: '0.1', y: '0.1', width: '0.5', height: '0.4', question: '', destination: 'cloud', vision: false, confirmed: false,
-  imageWidth: '', imageHeight: '', maxEdge: '',
+  x: '0.1', y: '0.1', width: '0.5', height: '0.4', question: '', imageWidth: '', imageHeight: '', maxEdge: '',
 }
+
+/** The fields the crop consent is bound to: editing any of them clears it. Only the question is left out. */
+const CONSENT_FIELDS: readonly string[] = ['x', 'y', 'width', 'height', 'imageWidth', 'imageHeight', 'maxEdge']
 
 type Dict = Record<string, unknown>
 const isDict = (value: unknown): value is Dict => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -328,7 +339,50 @@ function readFormPicture(form: FormState): PictureInput {
   return { ok: true, imageSize: { width, height }, maxEdge }
 }
 
-function buildRequest(form: FormState, anchorSource: AnnotationAnchorInput, at: number): AnnotationPrepareRequest | undefined {
+function readRouteId(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!trimmed || [...trimmed].length > ID_LIMIT || CONTROL.test(trimmed)) return undefined
+  return trimmed
+}
+
+interface RouteView {
+  destination: AnnotationImageDestination
+  modelSupportsVision: boolean
+  modelId?: string
+  providerId?: string
+}
+
+/** Fail-closed reading of the route prop: only a literal `"local"` stays local and only a literal `true` accepts pictures. */
+function readRoute(route: unknown): RouteView {
+  const raw = isDict(route) ? route : {}
+  const modelId = readRouteId(raw.modelId), providerId = readRouteId(raw.providerId)
+  return {
+    destination: raw.destination === 'local' ? 'local' : 'cloud',
+    modelSupportsVision: raw.modelSupportsVision === true,
+    ...(modelId !== undefined && { modelId }),
+    ...(providerId !== undefined && { providerId }),
+  }
+}
+
+/**
+ * What the crop consent is bound to: the exact region box, picture size, maximum edge and route. The consent
+ * control stores this value and the request sends `userConfirmedCrop: true` only while the current values still
+ * produce the same key, so a changed region or route can never ride on an earlier approval.
+ */
+function consentKeyOf(region: AnnotationRegionBox | undefined, picture: PictureInput, route: RouteView): string | undefined {
+  if (!region || !picture.ok) return undefined
+  return JSON.stringify([
+    region.x, region.y, region.width, region.height,
+    picture.imageSize ? [picture.imageSize.width, picture.imageSize.height] : null,
+    picture.maxEdge ?? null,
+    route.destination, route.modelSupportsVision, route.modelId ?? null, route.providerId ?? null,
+  ])
+}
+
+function buildRequest(
+  form: FormState, anchorSource: AnnotationAnchorInput, at: number, route: RouteView, userConfirmedCrop: boolean,
+): AnnotationPrepareRequest | undefined {
   const region = readFormRegion(form)
   if (!region) return undefined
   const question = form.question.trim()
@@ -345,9 +399,11 @@ function buildRequest(form: FormState, anchorSource: AnnotationAnchorInput, at: 
       version: 1, anchor, region, marks: [],
       ...(question && { question }),
     },
-    destination: form.destination,
-    modelSupportsVision: form.vision,
-    userConfirmedCrop: form.confirmed,
+    destination: route.destination,
+    modelSupportsVision: route.modelSupportsVision,
+    userConfirmedCrop: userConfirmedCrop === true,
+    ...(route.modelId !== undefined && { modelId: route.modelId }),
+    ...(route.providerId !== undefined && { providerId: route.providerId }),
     ...(picture.imageSize && { imageSize: picture.imageSize }),
     ...(picture.maxEdge !== undefined && { maxEdge: picture.maxEdge }),
   }
@@ -361,30 +417,6 @@ function readImageSend(value: unknown): AnnotationImageSendView | undefined {
   // Only `send_crop` allows the picture, and `send_crop` always allows it: anything else is a broken answer.
   if (allowed !== (reason === 'send_crop')) return undefined
   return { allowed, reason: reason as AnnotationImageSendReason }
-}
-
-function readOptionalId(value: unknown): string | undefined | null {
-  if (value === undefined) return undefined
-  if (typeof value !== 'string') return null
-  const trimmed = value.trim()
-  if (!trimmed || [...trimmed].length > ID_LIMIT || CONTROL.test(trimmed)) return null
-  return trimmed
-}
-
-function readSent(value: unknown): AnnotationSentInput | undefined {
-  if (!isDict(value)) return undefined
-  const { textLength, includesImage, regionAreaRatio, destination } = value
-  if (!isNonNegativeWhole(textLength)) return undefined
-  if (typeof includesImage !== 'boolean') return undefined
-  if (typeof regionAreaRatio !== 'number' || !Number.isFinite(regionAreaRatio) || regionAreaRatio < 0 || regionAreaRatio > 1) return undefined
-  if (destination !== 'local' && destination !== 'cloud') return undefined
-  const modelId = readOptionalId(value.modelId), providerId = readOptionalId(value.providerId)
-  if (modelId === null || providerId === null) return undefined
-  // Only the validated fields are kept: any other key in the answer (text, image bytes, coordinates) is dropped.
-  return {
-    textLength, includesImage, regionAreaRatio, destination,
-    ...(modelId !== undefined && { modelId }), ...(providerId !== undefined && { providerId }),
-  }
 }
 
 function readCrop(value: unknown): AnnotationCropView | undefined {
@@ -421,10 +453,6 @@ function readPreparedAnswer(raw: unknown): AnnotationPrepareAnswer | undefined {
   if (raw.provenance !== 'ocr') return undefined
   const imageSend = readImageSend(raw.imageSend)
   if (!imageSend) return undefined
-  const sent = readSent(raw.sent)
-  if (!sent) return undefined
-  // The picture is included in what leaves the computer exactly when the policy allowed it: no other pairing is valid.
-  if (sent.includesImage !== imageSend.allowed) return undefined
   let crop: AnnotationCropView | undefined
   if (raw.crop !== undefined) {
     // A refused picture carries no crop at all, so a crop on a refusal is a broken answer.
@@ -434,14 +462,8 @@ function readPreparedAnswer(raw: unknown): AnnotationPrepareAnswer | undefined {
   }
   return {
     context: { question, askedByDefault, needsImage, ...(region && { region }), characters },
-    provenance: 'ocr', imageSend, ...(crop && { crop }), sent,
+    provenance: 'ocr', imageSend, ...(crop && { crop }),
   }
-}
-
-function readSentResult(raw: unknown): { id: string } | undefined {
-  if (!isDict(raw) || raw.ok !== true) return undefined
-  const id = readOptionalId(raw.id)
-  return id ? { id } : undefined
 }
 
 function Row({ label, value }: { label: string; value: ReactNode }) {
@@ -454,71 +476,73 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
 }
 
 /**
- * The standalone annotation composer card: normalized region box with a schematic preview, a short question, Prepare
- * (showing the fixed image-send decision and reason code, the crop geometry and the numbers-only summary) and an
- * explicit Send approval that records the summary in the sent log. See the module comment for the full contract.
+ * The standalone, non-recording annotation preview card: normalized region box with a schematic preview, a short
+ * question, the selected route read-only, region-and-route-bound crop consent, and Prepare (showing the fixed
+ * image-send decision and reason code plus the crop geometry). It sends nothing and writes no sent-log entry.
  */
-export function AnnotationComposerCard({ client, workspaceKey, heading = 'Annotation composer', anchorSource = { kind: 'screen' } }: AnnotationComposerCardProps) {
+export function AnnotationComposerCard({ client, route, workspaceKey, heading = 'Annotation preview', anchorSource = { kind: 'screen' } }: AnnotationComposerCardProps) {
   const { t, locale } = useI18n()
   const baseId = useId()
   const fieldId = (name: string) => `${baseId}-${name}`
 
   const [form, setForm] = useState<FormState>(INITIAL_FORM)
+  const [consent, setConsent] = useState<string | undefined>(undefined)
   const [prepareBusy, setPrepareBusy] = useState(false)
   const [prepared, setPrepared] = useState<AnnotationPrepareAnswer | undefined>(undefined)
   const [prepareFailed, setPrepareFailed] = useState(false)
   const [unreadable, setUnreadable] = useState(false)
-  const [sendBusy, setSendBusy] = useState(false)
-  const [sendFailed, setSendFailed] = useState(false)
-  const [recorded, setRecorded] = useState<string | undefined>(undefined)
 
   const prepareAbort = useRef<AbortController | undefined>(undefined)
-  const sendAbort = useRef<AbortController | undefined>(undefined)
   const prepareGen = useRef(0)
-  const sendGen = useRef(0)
 
   const cancelPrepare = useCallback(() => {
     prepareAbort.current?.abort()
     prepareAbort.current = undefined
     prepareGen.current += 1
   }, [])
-  const cancelSend = useCallback(() => {
-    sendAbort.current?.abort()
-    sendAbort.current = undefined
-    sendGen.current += 1
-  }, [])
+
+  /** Clears whatever Prepare showed: used by every edit, consent toggle and route change. */
+  const clearResult = () => {
+    setPrepared(undefined)
+    setPrepareFailed(false)
+    setUnreadable(false)
+  }
 
   // A new client or workspace is a new composer: abort anything in flight, drop a late answer and reset everything.
   useEffect(() => {
     cancelPrepare()
-    cancelSend()
     setForm(INITIAL_FORM)
+    setConsent(undefined)
     setPrepareBusy(false)
     setPrepared(undefined)
     setPrepareFailed(false)
     setUnreadable(false)
-    setSendBusy(false)
-    setSendFailed(false)
-    setRecorded(undefined)
     return () => {
       prepareAbort.current?.abort()
       prepareGen.current += 1
-      sendAbort.current?.abort()
-      sendGen.current += 1
     }
-  }, [cancelPrepare, cancelSend, client, workspaceKey])
+  }, [cancelPrepare, client, workspaceKey])
 
-  /** Any edit aborts an in-flight Prepare and a pending Send and clears what was shown: Send must never be stale. */
-  const edit = (patch: Partial<FormState>) => {
+  const routeView = readRoute(route)
+  const routeKey = JSON.stringify([routeView.destination, routeView.modelSupportsVision, routeView.modelId ?? null, routeView.providerId ?? null])
+
+  // A different selected route is different values: abort an in-flight Prepare, clear the shown result and drop
+  // the crop consent, which was bound to the route that changed.
+  useEffect(() => {
     cancelPrepare()
-    cancelSend()
     setPrepareBusy(false)
     setPrepared(undefined)
     setPrepareFailed(false)
     setUnreadable(false)
-    setSendBusy(false)
-    setSendFailed(false)
-    setRecorded(undefined)
+    setConsent(undefined)
+  }, [cancelPrepare, routeKey])
+
+  /** Any edit aborts an in-flight Prepare and clears what was shown: a result never belongs to other values. */
+  const edit = (patch: Partial<FormState>) => {
+    cancelPrepare()
+    setPrepareBusy(false)
+    clearResult()
+    if (Object.keys(patch).some(key => CONSENT_FIELDS.includes(key))) setConsent(undefined)
     setForm(previous => ({ ...previous, ...patch }))
   }
 
@@ -529,21 +553,25 @@ export function AnnotationComposerCard({ client, workspaceKey, heading = 'Annota
   const questionTooLong = questionLength > ANNOTATION_LIMITS.question
   const formValid = !!region && picture.ok && !questionTooLong
 
+  const currentConsent = consentKeyOf(region, picture, routeView)
+  const confirmed = currentConsent !== undefined && consent === currentConsent
+
+  const toggleConsent = (checked: boolean) => {
+    cancelPrepare()
+    setPrepareBusy(false)
+    clearResult()
+    setConsent(checked && currentConsent !== undefined ? currentConsent : undefined)
+  }
+
   const onPrepare = async () => {
-    const request = buildRequest(form, anchorSource, Date.now())
+    const request = buildRequest(form, anchorSource, Date.now(), routeView, confirmed)
     if (!request) return
     const mine = ++prepareGen.current
     prepareAbort.current?.abort()
     const controller = new AbortController()
     prepareAbort.current = controller
-    cancelSend()
     setPrepareBusy(true)
-    setPrepared(undefined)
-    setPrepareFailed(false)
-    setUnreadable(false)
-    setSendBusy(false)
-    setSendFailed(false)
-    setRecorded(undefined)
+    clearResult()
     try {
       const raw: unknown = await client.prepare(request, controller.signal)
       if (mine !== prepareGen.current || controller.signal.aborted) return
@@ -559,33 +587,25 @@ export function AnnotationComposerCard({ client, workspaceKey, heading = 'Annota
     }
   }
 
-  const onSend = async () => {
-    if (!prepared || sendBusy || recorded) return
-    const mine = ++sendGen.current
-    sendAbort.current?.abort()
-    const controller = new AbortController()
-    sendAbort.current = controller
-    setSendBusy(true)
-    setSendFailed(false)
-    try {
-      const raw: unknown = await client.recordSent(prepared.sent, controller.signal)
-      if (mine !== sendGen.current || controller.signal.aborted) return
-      const result = readSentResult(raw)
-      if (!result) { setSendFailed(true); return }
-      setRecorded(result.id)
-    } catch {
-      if (mine !== sendGen.current || controller.signal.aborted) return
-      setSendFailed(true)
-    } finally {
-      if (mine === sendGen.current) setSendBusy(false)
-    }
-  }
+  const regionLabel = region
+    ? fill(COPY.regionValue, {
+      x: ratioText(region.x), y: ratioText(region.y), width: ratioText(region.width), height: ratioText(region.height),
+    })
+    : ''
+  const routeLabel = [routeView.destination === 'local' ? COPY.destinationLocalShort : COPY.destinationCloudShort,
+    routeView.modelId ?? routeView.providerId].filter(Boolean).join(' · ')
 
   return (
-    <section role="region" aria-label={heading} aria-busy={prepareBusy || sendBusy} className="annotation-composer-card space-y-3">
+    <section
+      role="region" aria-label={heading} aria-busy={prepareBusy} data-recording="none"
+      className="annotation-composer-card space-y-3">
       <header className="space-y-1">
-        <h2 className="font-medium">{heading}</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="font-medium">{heading}</h2>
+          <StatusPill tone="info">{COPY.previewOnlyPill}</StatusPill>
+        </div>
         <p className="muted">{COPY.intro}</p>
+        <p className="muted">{COPY.nonRecordingNotice}</p>
       </header>
 
       <div className="card space-y-4">
@@ -641,27 +661,6 @@ export function AnnotationComposerCard({ client, workspaceKey, heading = 'Annota
         </div>
 
         <fieldset className="space-y-2">
-          <legend className="font-medium">{COPY.routeTitle}</legend>
-          <label htmlFor={fieldId('destination')} className="block text-sm">
-            <span className="muted">{COPY.destinationLabel}</span>
-            <select
-              id={fieldId('destination')} className="field" value={form.destination}
-              onChange={event => edit({ destination: event.target.value === 'local' ? 'local' : 'cloud' })}>
-              <option value="local">{COPY.destinationLocal}</option>
-              <option value="cloud">{COPY.destinationCloud}</option>
-            </select>
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={form.vision} onChange={event => edit({ vision: event.target.checked })} />
-            <span>{COPY.visionLabel}</span>
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={form.confirmed} onChange={event => edit({ confirmed: event.target.checked })} />
-            <span>{COPY.confirmLabel}</span>
-          </label>
-        </fieldset>
-
-        <fieldset className="space-y-2">
           <legend className="font-medium">{COPY.pictureTitle}</legend>
           <p className="muted">{COPY.pictureHint}</p>
           <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
@@ -684,8 +683,32 @@ export function AnnotationComposerCard({ client, workspaceKey, heading = 'Annota
           )}
         </fieldset>
 
+        <div className="space-y-2" data-route>
+          <h3 className="font-medium">{COPY.routeTitle}</h3>
+          <p className="muted">{COPY.routeSource}</p>
+          <Row label={COPY.routeDestination} value={routeView.destination === 'local' ? COPY.destinationLocalShort : COPY.destinationCloudShort} />
+          <Row label={COPY.routeVision} value={routeView.modelSupportsVision ? t('Yes') : t('No')} />
+          <Row label={COPY.routeModel} value={routeView.modelId ?? COPY.notSet} />
+          <Row label={COPY.routeProvider} value={routeView.providerId ?? COPY.notSet} />
+        </div>
+
+        <fieldset className="space-y-2" data-consent>
+          <legend className="font-medium">{COPY.consentTitle}</legend>
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox" checked={confirmed} disabled={currentConsent === undefined}
+              onChange={event => toggleConsent(event.target.checked)} />
+            <span>{COPY.consentLabel}</span>
+          </label>
+          {currentConsent !== undefined
+            ? <p className="muted">{fill(COPY.consentBound, { region: regionLabel, route: routeLabel })}</p>
+            : <p className="muted">{COPY.consentUnavailable}</p>}
+          {confirmed && <p className="muted" data-consent-bound="true">{COPY.consentBoundNote}</p>}
+          <p className="muted">{COPY.consentHint}</p>
+        </fieldset>
+
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn" disabled={!formValid || prepareBusy || sendBusy} onClick={() => void onPrepare()}>
+          <button type="button" className="btn" disabled={!formValid || prepareBusy} onClick={() => void onPrepare()}>
             {COPY.prepare}
           </button>
           {prepareBusy && <span role="status" className="muted">{t('Loading…')}</span>}
@@ -755,30 +778,7 @@ export function AnnotationComposerCard({ client, workspaceKey, heading = 'Annota
             </div>
           )}
 
-          <div className="space-y-1" data-sent-summary>
-            <h4 className="font-medium">{COPY.sentTitle}</h4>
-            <Row label={COPY.sentTextLength} value={formatNumber(locale, prepared.sent.textLength)} />
-            <Row label={COPY.sentIncludesImage} value={prepared.sent.includesImage ? t('Yes') : t('No')} />
-            <Row label={COPY.sentAreaRatio} value={ratioText(prepared.sent.regionAreaRatio)} />
-            <Row
-              label={COPY.sentDestination}
-              value={prepared.sent.destination === 'local' ? COPY.destinationLocalShort : COPY.destinationCloudShort} />
-          </div>
-
-          <div className="space-y-2 border-t pt-3">
-            <button type="button" className="btn" disabled={sendBusy || !!recorded} onClick={() => void onSend()}>
-              {COPY.send}
-            </button>
-            <p className="muted">{COPY.notConnectedNotice}</p>
-            {sendBusy && <span role="status" className="muted">{t('Loading…')}</span>}
-            {recorded && <p role="status" data-recorded="true">{fill(COPY.recorded, { id: recorded })}</p>}
-            {sendFailed && (
-              <div role="alert" className="space-y-2">
-                <p>{COPY.recordFailed}</p>
-                <button type="button" className="btn" onClick={() => void onSend()}>{t('Try again')}</button>
-              </div>
-            )}
-          </div>
+          <p className="muted">{COPY.prepareNote}</p>
         </div>
       )}
     </section>
