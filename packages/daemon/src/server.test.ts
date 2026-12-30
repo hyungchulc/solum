@@ -138,6 +138,31 @@ describe("deleting for good", () => {
 });
 
 describe("server basics", () => {
+  it("conditional bootstrap omits only records/captures; fresh status remains and edits require full records", async()=>{
+    const payload="synthetic ".repeat(8192);
+    const record=ctx.db.createRecord({type:"note",title:"conditional fixture",body:payload,provenance:"user_direct"});
+    const first=await ok("GET","/api/bootstrap");
+    expect(first.recordsRevision).toMatch(/^[0-9a-f-]{36}$/);
+    const path="/api/bootstrap?recordsRevision="+first.recordsRevision;
+    ctx.bridgeSeenAt="2030-01-01T00:00:00.000Z"; // live observation, no SQLite write
+    const second=await ok("GET",path);
+    expect(second).toMatchObject({workspaceKey:first.workspaceKey,recordsRevision:first.recordsRevision,recordsUnchanged:true,settings:first.settings});
+    expect(second).not.toHaveProperty("records");
+    expect(second).not.toHaveProperty("captures");
+    expect(second.grokBotBridge.seenAt).toBe(ctx.bridgeSeenAt);
+    expect(first.grokBotBridge.seenAt).toBeUndefined();
+    const fullBytes=Buffer.byteLength(JSON.stringify(first)),unchangedBytes=Buffer.byteLength(JSON.stringify(second));
+    expect(fullBytes-unchangedBytes).toBeGreaterThan(payload.length-100);
+    console.log("bootstrap loopback whole payload bytes full/conditional",fullBytes,unchangedBytes);
+    for(const key of ["models","memoryStatuses","jobs","audit","activity","limits","channels","budget","databaseIntegrity"])
+      expect(second).toHaveProperty(key);
+    ctx.db.sqlite.prepare("UPDATE records SET title=? WHERE id=?").run("fresh fixture",record.id);
+    const changed=await ok("GET",path);
+    expect(changed.records).toEqual(expect.arrayContaining([expect.objectContaining({title:"fresh fixture"})]));
+    expect(changed.recordsRevision).not.toBe(first.recordsRevision);
+    expect((await ok("GET","/api/bootstrap?recordsRevision=invalid")).records).toEqual(changed.records);
+  });
+
   it("shares exact bounded local search sessions without model calls or duplicate history; invalidates changed sources and workspace", async()=>{
     const query="unique nightjar fixture";
     const record=ctx.db.createRecord({type:"note",title:query,body:"Synthetic record text",provenance:"user_direct"});
@@ -229,7 +254,7 @@ describe("server basics", () => {
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "incognito", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "providerActivity", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
+      "overlaps", "providerActivity", "records", "recordsRevision", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);

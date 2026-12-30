@@ -76,7 +76,8 @@ async function connectDrive(scopes: readonly string[] = [DRIVE_FILE_SCOPE]): Pro
   store.markConnected("google", "drive");
   const dir = path.join(workspaceDir, "credentials-connectors");
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(path.join(dir, "google-tokens"), JSON.stringify({ access: FAKE_ACCESS, scopes, expiresAt: Date.now() + HOUR }), { mode: 0o600 });
+  await writeFile(path.join(dir, "google-account-subject"), "synthetic-account-subject", { mode: 0o600 });
+  await writeFile(path.join(dir, "google-tokens"), JSON.stringify({ subject: "synthetic-account-subject", access: FAKE_ACCESS, scopes, expiresAt: Date.now() + HOUR }), { mode: 0o600 });
 }
 
 /** The user's own yes (the route's store call) for agent `pickle` to read Drive. */

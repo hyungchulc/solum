@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Copy, FileCheck, GripVertical, ListTree, Pencil, Plus, RotateCcw, ScrollText, Square, Trash2 } from 'lucide-react'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { RUN_TEXTS } from '../../../../packages/core/src/texts'
@@ -10,10 +10,10 @@ import { jobName } from '../i18n/jobLabels'
 import { MODE_NAMES } from '../modelChoice'
 import { describeSchedule } from '../schedule'
 import { OnDeviceSwitch } from './ModelPicker'
+import { useRowDrag, type RowPlace } from './rowDrag'
 import { formatBytes } from './StoragePanel'
 import { errorMessage, Modal, stamp, StatusPill, Toggle, useAction, type StatusTone } from './ui'
 
-const DRAGGED = 'application/x-solum-step'
 const POLL = 2000
 const LOCAL = 'solum-local'
 
@@ -196,7 +196,6 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
   const [reply, setReply] = useState<PipelineReply>()
   const [failure, setFailure] = useState('')
   const [said, setSaid] = useState('')
-  const [over, setOver] = useState<{ id: string; after: boolean }>()
   const [adding, setAdding] = useState(false)
   const [writing, setWriting] = useState<Writing>()
   const [allowing, setAllowing] = useState<{ info: StepInfo; step?: PipelineStep }>()
@@ -205,6 +204,7 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
   const [resetting, setResetting] = useState<PipelineReply['pipeline']>()
   const [shownRun, setShownRun] = useState<string>()
   const asked = useRef(0), sending = useRef(false), list = useRef<HTMLOListElement>(null), focus = useRef<{ id: string; control: string }>(undefined)
+  const { held, over, hold } = useRowDrag(list, job.id, drop)
 
   const load = useCallback(async () => {
     // What it would read can be from before the change.
@@ -262,14 +262,11 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
     const rest = steps.filter(item => item !== step)
     void change([...rest.slice(0, to), step, ...rest.slice(to)], t('{step} is now number {place} of {count}.', { step: nameOf(step), place: to + 1, count: steps.length }), control ? { id: step.id, control } : undefined)
   }
-  function drop(event: DragEvent, target: PipelineStep, after: boolean) {
-    const step = steps.find(({ id }) => id === event.dataTransfer.getData(DRAGGED))
-    if (!step || step === target) return
-    const place = steps.filter(item => item !== step).indexOf(target) + (after ? 1 : 0)
-    move(step, place)
+  function drop(id: string, at: RowPlace) {
+    const step = steps.find(item => item.id === id), target = steps.find(item => item.id === at.id)
+    if (!step || !target || step === target) return
+    move(step, steps.filter(item => item !== step).indexOf(target) + (at.after ? 1 : 0))
   }
-  const isAfter = (event: DragEvent) => { const box = event.currentTarget.getBoundingClientRect(); return event.clientY >= box.top + box.height / 2 }
-  const ours = (event: DragEvent) => event.dataTransfer.types.includes(DRAGGED)
   const byKey = (event: KeyboardEvent, step: PipelineStep, index: number) => {
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
     event.preventDefault()
@@ -324,13 +321,10 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
       // What it does right now, or what it did the last time.
       const shown = now && now.state !== 'waiting' ? now : last
       const handles = { 'data-step': step.id }
-      return <li key={step.id} className="card pipeline-step space-y-3" data-off={!step.enabled || undefined} data-drop={over?.id === step.id ? (over.after ? 'after' : 'before') : undefined}
-        draggable onDragStart={event => { event.dataTransfer.setData(DRAGGED, step.id); event.dataTransfer.effectAllowed = 'move' }} onDragEnd={() => setOver(undefined)}
-        onDragOver={event => { if (ours(event)) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; const after = isAfter(event); if (over?.id !== step.id || over.after !== after) setOver({ id: step.id, after }) } }}
-        onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(undefined) }}
-        onDrop={event => { if (!ours(event)) return; event.preventDefault(); setOver(undefined); drop(event, step, isAfter(event)) }}>
+      return <li key={step.id} data-id={step.id} className={'card pipeline-step space-y-3 select-none' + (held === step.id ? ' cursor-grabbing opacity-70' : '')} data-off={!step.enabled || undefined} data-drop={over?.id === step.id ? (over.after ? 'after' : 'before') : undefined}
+        onPointerDown={event => { if (!busy) hold(event, step.id) }}>
         <div className="flex items-center gap-2">
-          <span role="button" tabIndex={0} className="icon pipeline-handle" {...handles} data-control="handle" aria-label={t('Move {step} with the arrow keys up and down', { step: name })} title={t('Drag, or use the arrow keys')} onKeyDown={event => byKey(event, step, index)}><GripVertical/></span>
+          <span role="button" tabIndex={0} className="icon pipeline-handle touch-none" {...handles} data-control="handle" aria-label={t('Move {step} with the arrow keys up and down', { step: name })} title={t('Drag, or use the arrow keys')} onKeyDown={event => byKey(event, step, index)}><GripVertical/></span>
           <h3 className="me-auto min-w-0 break-words"><span className="muted tabular-nums">{index + 1}</span> {name}</h3>
           {now && <StatePill state={now.state}/>}
           <Toggle label={t('Run {step}', { step: name })} checked={step.enabled} onChange={enabled => void patch(step, { enabled }, t(enabled ? '{step} is on.' : '{step} is off.', { step: name }))}/>
