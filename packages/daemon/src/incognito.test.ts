@@ -368,7 +368,7 @@ describe("an incognito session", () => {
     const { port } = free.address() as AddressInfo;
     await new Promise((done) => free.close(done));
     await ok("POST", `/api/inbox/agents/${id}/tasks`, { text: "Look it up", key: "k" });
-    await ctx.inboxServer.change({ enabled: true, port });
+    await ctx.inboxServer.change({ enabled: true, port, url: "" });
     try {
       await enter();
       const before = everything(), claim = () => fetch(`http://127.0.0.1:${port}/v1/inbox/claim`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: "{}" });

@@ -5,11 +5,11 @@ import { ForestReadGrants } from "../memory/forestGrants.js";
 import { SentLog } from "../models/sentLog.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
+import type { KeptPort } from "./portKeeper.js";
 
 /**
  * The inbox for agents that live in the cloud and cannot reach this computer, such as Pickle and Muse. The user leaves a task here,
- * and the agent looks for it, claims it and leaves its answer. Nothing in here knows how a request came in, so another way in, such
- * as a shared sheet, can use the same states.
+ * and the agent looks for it, claims it and leaves its answer. Nothing in here knows how a request came in.
  *
  *   waiting -> claimed -> done | failed | cancelled
  *      ^---------'  when the lease of the claim runs out, up to `INBOX_LIMITS.claims` times
@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS inbox_notes (
 CREATE INDEX IF NOT EXISTS idx_inbox_notes_task ON inbox_notes(task_id);`;
 
 /** Whether agents can come in from outside. It is no setting, so that nothing that changes settings can switch it. */
-const DOOR_KEY = "agentInbox.door";
+const DOOR_KEY = "agentInbox.door", KEPT_KEY = "agentInbox.keptPorts";
 export const INBOX_PORT = 47823;
 
 const MINUTE = 60_000, DAY = 86_400_000;
@@ -138,7 +138,7 @@ export interface InboxAgent {
   waiting: number;
   claimed: number;
 }
-export interface InboxDoor { enabled: boolean; port: number; /** The https address that the tunnel of the user has. */ url: string }
+export interface InboxDoor { enabled: boolean; port: number; /** The https address of the tunnel. */ url: string; /** The address that the user has let Solum open with Tailscale. It is there only while solumd runs. */ funnel?: { address: string } }
 
 export interface ClaimedTask { id: string; claim: string; text: string; /** 1 for the first time. */ attempt: number; leaseUntil: string }
 
@@ -179,6 +179,11 @@ export class AgentInbox {
     this.db.setSetting(DOOR_KEY, door);
     return door;
   }
+
+  /** The ports that a program of Solum keeps when solumd ends, with what only that program and Solum know. Also those where it is not found any more. */
+  keptPorts(): KeptPort[] { return this.db.getSetting<KeptPort[]>(KEPT_KEY) ?? []; }
+
+  setKeptPorts(ports: KeptPort[]) { if (ports.length || this.keptPorts().length) this.db.setSetting(KEPT_KEY, ports); }
 
   agents(): InboxAgent[] {
     this.settleNow();
