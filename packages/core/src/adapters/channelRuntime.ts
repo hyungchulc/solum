@@ -234,11 +234,11 @@ export class ChannelRuntime {
       throw error;
     }
     this.codes = this.codes.filter((item) => item.channel !== id || item.chat.id !== chatId);
-    if (old) this.forget(old);
+    if (old) this.letGo(old);
   }
 
   /** What was known here of a connection that is gone. */
-  private forget({ id }: Connection) {
+  private letGo({ id }: Connection) {
     this.credentials.delete(id);
     this.problems.delete(id);
     this.checked.delete(id);
@@ -298,7 +298,7 @@ export class ChannelRuntime {
       return before;
     });
     this.hangUpUnused(id);
-    for (const one of old) this.forget(one);
+    for (const one of old) this.letGo(one);
   }
 
   /** Chats that the user has not decided about yet, the first one first. */
