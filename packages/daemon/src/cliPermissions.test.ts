@@ -585,4 +585,38 @@ describe("CLI permission probe history API (#525, Slice 7)", () => {
     expect(migrated.applyProbe({ cli: "codex", status: "ok", capabilities: gptCaps("0.164.0") }))
       .toMatchObject({ invalidated: true, previousMode: "auto", currentMode: "manual", reason: "version_changed" });
   });
+
+  it("lists a recoverable orphan probe snapshot read-only before any store open, without writing or dropping it", async () => {
+    ctx.db.sqlite.exec("DROP TABLE IF EXISTS cli_permission_probes; DROP TABLE IF EXISTS cli_permission_probes_snapshot");
+    ctx.db.sqlite.exec("CREATE TABLE cli_permission_probes (id INTEGER PRIMARY KEY, cli TEXT NOT NULL, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    ctx.db.sqlite.exec("CREATE TABLE cli_permission_probes_snapshot (cli TEXT PRIMARY KEY, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    ctx.db.sqlite.prepare("INSERT INTO cli_permission_probes_snapshot VALUES (?, ?, ?, ?)")
+      .run("codex", "0.163.0", "legacy-fp", "2026-12-29T00:00:00.000Z");
+    ctx.db.sqlite.prepare("INSERT INTO cli_permission_probes_snapshot VALUES (?, ?, ?, ?)")
+      .run("claude", "2.1.197", "claude-fp", "2026-12-29T01:00:00.000Z");
+    const tables = () => (ctx.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'cli_permission_probes%' ORDER BY name").all() as { name: string }[]).map(({ name }) => name);
+    const count = (table: string) => Number((ctx.db.sqlite.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count);
+
+    const listed = await ok("GET", "/api/cli-permissions/probes");
+    expect(listed).toEqual({ entries: [
+      { id: 2, cli: "claude", cliVersion: "2.1.197", capabilityFingerprint: "claude-fp", probedAt: "2026-12-29T01:00:00.000Z" },
+      { id: 1, cli: "codex", cliVersion: "0.163.0", capabilityFingerprint: "legacy-fp", probedAt: "2026-12-29T00:00:00.000Z" },
+    ], limit: 50 });
+    expect(await ok("GET", "/api/cli-permissions/probes?cli=codex&limit=5")).toEqual({ entries: [
+      { id: 1, cli: "codex", cliVersion: "0.163.0", capabilityFingerprint: "legacy-fp", probedAt: "2026-12-29T00:00:00.000Z" },
+    ], limit: 5 });
+
+    // The read wrote nothing: the orphan is still there, the main table still empty, the schema untouched.
+    expect(tables()).toEqual(["cli_permission_probes", "cli_permission_probes_snapshot"]);
+    expect(count("cli_permission_probes")).toBe(0);
+    expect(count("cli_permission_probes_snapshot")).toBe(2);
+
+    // The first store open recovers the orphan in the same order and the re-probe guard holds.
+    const recovered = store();
+    expect(tables()).toEqual(["cli_permission_probes"]);
+    expect(recovered.getProbeSnapshot("claude")).toMatchObject({ cliVersion: "2.1.197", capabilityFingerprint: "claude-fp" });
+    recovered.setPreset("claude", "auto");
+    expect(recovered.applyProbe({ cli: "claude", status: "ok", capabilities: { version: "2.1.198", flags: [], accepts: [] } }))
+      .toMatchObject({ invalidated: true, previousMode: "auto", currentMode: "manual", reason: "version_changed" });
+  });
 });

@@ -701,31 +701,68 @@ export class CliPermissionStore {
 const hasTable = (sqlite: DatabaseSync, name: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name);
 
 /**
+ * Every probe row in insertion order, without writing: an orphan snapshot's rows first (its rowid order — they predate
+ * the main table), then the main table's rows (its id order, or rowid for a legacy table), deduplicated. This is the
+ * exact order the migration inserts, so the main history's own insertion order decides which row is latest even when
+ * the wall clock moved backwards between the orphan and the main table.
+ */
+function probeHistoryRows(sqlite: DatabaseSync): Row[] {
+  const mainColumns = hasTable(sqlite, "cli_permission_probes")
+    ? sqlite.prepare("PRAGMA table_info(cli_permission_probes)").all() as Row[] : [];
+  const orphan = hasTable(sqlite, "cli_permission_probes_snapshot");
+  const rows: Row[] = [];
+  if (orphan) {
+    rows.push(...sqlite.prepare("SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes_snapshot ORDER BY rowid").all() as Row[]);
+  }
+  if (mainColumns.length > 0) {
+    const order = mainColumns.some((column) => column.name === "id") ? "id" : "rowid";
+    rows.push(...sqlite.prepare(`SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes ORDER BY ${order}`).all() as Row[]);
+  }
+  const seen = new Set<string>(), out: Row[] = [];
+  for (const row of rows) {
+    const key = JSON.stringify([row.cli, row.cli_version, row.capability_fingerprint, row.probed_at]);
+    if (seen.has(key)) continue;
+    seen.add(key); out.push(row);
+  }
+  return out;
+}
+
+/**
  * Reads the probe history without creating, migrating or writing anything: safe for the first read of a workspace
  * whose `cli_permission_probes` is still the pre-Slice-7 one-row-per-CLI table (its implicit rowid is the id). No
- * table returns no rows. The caller clamps `limit` to `CLI_PERMISSION_PROBES_LIMITS` and an unknown `cli` throws.
+ * table returns no rows. When an interrupted migration left a `cli_permission_probes_snapshot` orphan, the read shows
+ * the merged order the next store open would recover (orphan rows first, then the main table's rows, deduplicated,
+ * dense ids) even if the main table is empty — still without writing. The caller clamps `limit` to
+ * `CLI_PERMISSION_PROBES_LIMITS` and an unknown `cli` throws.
  */
 export function listProbeHistory(db: OneDb, options: CliProbeListOptions = {}): CliProbeHistoryEntry[] {
   const raw = options.limit;
   const limit = typeof raw === "number" && Number.isFinite(raw)
     ? Math.min(CLI_PERMISSION_PROBES_LIMITS.max, Math.max(1, Math.floor(raw))) : CLI_PERMISSION_PROBES_LIMITS.default;
   const cli = options.cli === undefined ? undefined : cleanCli(options.cli);
-  const table = hasTable(db.sqlite, "cli_permission_probes") ? "cli_permission_probes"
-    : hasTable(db.sqlite, "cli_permission_probes_snapshot") ? "cli_permission_probes_snapshot" : null;
-  if (table === null) return [];
-  const rows = (cli === undefined
-    ? db.sqlite.prepare(`SELECT rowid AS id, cli, cli_version, capability_fingerprint, probed_at FROM ${table} ORDER BY rowid DESC LIMIT ?`).all(limit)
-    : db.sqlite.prepare(`SELECT rowid AS id, cli, cli_version, capability_fingerprint, probed_at FROM ${table} WHERE cli = ? ORDER BY rowid DESC LIMIT ?`).all(cli, limit)) as Row[];
-  return rows.map(probeFromRow);
+  const main = hasTable(db.sqlite, "cli_permission_probes");
+  const orphan = hasTable(db.sqlite, "cli_permission_probes_snapshot");
+  if (!main && !orphan) return [];
+  if (!orphan) {
+    const rows = (cli === undefined
+      ? db.sqlite.prepare("SELECT rowid AS id, cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes ORDER BY rowid DESC LIMIT ?").all(limit)
+      : db.sqlite.prepare("SELECT rowid AS id, cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes WHERE cli = ? ORDER BY rowid DESC LIMIT ?").all(cli, limit)) as Row[];
+    return rows.map(probeFromRow);
+  }
+  const rows = probeHistoryRows(db.sqlite).map((row, index): CliProbeHistoryEntry => probeFromRow({ ...row, id: index + 1 }));
+  const matching = cli === undefined ? rows : rows.filter((row) => row.cli === cli);
+  return matching.slice().reverse().slice(0, limit);
 }
 
 /**
  * Brings `cli_permission_probes` to the Slice 7 append-only history in one transaction (the caller holds it):
  *
- * - A legacy pre-Slice 7 table (one row per CLI, `cli` as its key) is rebuilt as the history, its rows kept.
+ * - A legacy pre-Slice 7 table (one row per CLI, `cli` as its key) is rebuilt as the history, its rows kept in
+ *   insertion (rowid) order.
  * - An orphan `cli_permission_probes_snapshot` from an interrupted earlier migration is never ignored: its rows are
- *   merged with what the main table holds (deduplicated, oldest first) so the last snapshot stays for the recheck.
- *   An empty new-shaped main table next to the orphan is therefore recovered rather than taken as "no snapshot".
+ *   merged with what the main table holds — orphan rows first, then the main table's rows in their id order,
+ *   deduplicated — so the latest snapshot stays for the recheck even when the main table looks empty, and the main
+ *   history's insertion order (not the wall clock) decides the latest row.
  * - All DDL and copies run under the caller's BEGIN IMMEDIATE, so a stop at any point rolls back to the legacy table
  *   (or the orphan) instead of leaving a half-migrated one.
  */
@@ -737,22 +774,11 @@ function migrateProbeHistoryTable(sqlite: DatabaseSync): void {
     sqlite.exec("CREATE INDEX IF NOT EXISTS cli_permission_probes_cli_id ON cli_permission_probes (cli, id)");
     return;
   }
-  const rows: Row[] = [];
-  if (columns.length > 0) {
-    rows.push(...sqlite.prepare("SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes").all() as Row[]);
-  }
-  if (orphan) {
-    rows.push(...sqlite.prepare("SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes_snapshot").all() as Row[]);
-  }
-  rows.sort((a, b) => String(a.probed_at).localeCompare(String(b.probed_at)) || String(a.cli).localeCompare(String(b.cli)));
+  const rows = probeHistoryRows(sqlite);
   sqlite.exec("DROP TABLE IF EXISTS cli_permission_probes; DROP TABLE IF EXISTS cli_permission_probes_snapshot;");
   sqlite.exec(`CREATE TABLE cli_permission_probes ${PROBE_HISTORY_COLUMNS}`);
   const insert = sqlite.prepare("INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at) VALUES (?, ?, ?, ?)");
-  const seen = new Set<string>();
   for (const row of rows) {
-    const key = JSON.stringify([row.cli, row.cli_version, row.capability_fingerprint, row.probed_at]);
-    if (seen.has(key)) continue;
-    seen.add(key);
     insert.run(row.cli as string, row.cli_version as string, row.capability_fingerprint as string, row.probed_at as string);
   }
   sqlite.exec("CREATE INDEX IF NOT EXISTS cli_permission_probes_cli_id ON cli_permission_probes (cli, id)");

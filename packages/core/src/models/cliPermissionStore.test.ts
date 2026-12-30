@@ -16,7 +16,7 @@ import {
 } from "./cliPermissions.js";
 import {
   clearRestoredCliPermissions, CLI_BYPASS_AUDIT_LIMITS, CLI_BYPASS_AUDIT_PRUNE_LIMITS, CLI_PERMISSION_PROBES_LIMITS,
-  CLI_PERMISSION_PROBES_PRUNE_LIMITS, CliPermissionStore, type AcceptBypassInput, type CliBypassAuditEntry,
+  CLI_PERMISSION_PROBES_PRUNE_LIMITS, CliPermissionStore, listProbeHistory, type AcceptBypassInput, type CliBypassAuditEntry,
 } from "./cliPermissionStore.js";
 
 let dir: string, workspace: string, db: OneDb, store: CliPermissionStore;
@@ -849,5 +849,37 @@ describe("probe history listing and pruning (#525, Slice 7)", () => {
     const retried = new CliPermissionStore(db, clock);
     expect(retried.getProbeSnapshot("grok")).toMatchObject({ cliVersion: "1.0.116", capabilityFingerprint: "fp-1.0.116" });
     expect(tables()).toEqual(["cli_permission_probes"]);
+
+    // The main history's insertion order decides the latest snapshot, not wall-clock time: a main row stamped before
+    // the orphan's row is still the newest because it was inserted later.
+    reset();
+    db.sqlite.exec("CREATE TABLE cli_permission_probes (id INTEGER PRIMARY KEY, cli TEXT NOT NULL, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    db.sqlite.prepare("INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at) VALUES (?, ?, ?, ?)")
+      .run("claude", "2.1.199", "fp-2.1.199", "2026-12-20T00:00:00.000Z");
+    db.sqlite.exec(legacyTable("cli_permission_probes_snapshot"));
+    insertLegacy("cli_permission_probes_snapshot", "claude", "2.1.197", "2026-12-29T00:00:00.000Z");
+    const clockBack = new CliPermissionStore(db, clock);
+    expect(clockBack.getProbeSnapshot("claude")).toMatchObject({ cliVersion: "2.1.199", probedAt: "2026-12-20T00:00:00.000Z" });
+    expect(clockBack.listProbes().map(({ cliVersion }) => cliVersion)).toEqual(["2.1.199", "2.1.197"]);
+    clockBack.setPreset("claude", "auto");
+    expect(clockBack.applyProbe({ cli: "claude", status: "ok", capabilities: verified("claude", "auto", "2.1.200") }))
+      .toMatchObject({ invalidated: true, currentMode: "manual", reason: "version_changed" });
+
+    // The read-only listing shows the merged order even when the main table is empty next to the orphan, and writes nothing.
+    reset();
+    db.sqlite.exec("CREATE TABLE cli_permission_probes (id INTEGER PRIMARY KEY, cli TEXT NOT NULL, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    db.sqlite.exec(legacyTable("cli_permission_probes_snapshot"));
+    insertLegacy("cli_permission_probes_snapshot", "codex", "0.163.0", "2026-12-29T00:00:00.000Z");
+    insertLegacy("cli_permission_probes_snapshot", "claude", "2.1.197", "2026-12-29T01:00:00.000Z");
+    expect(listProbeHistory(db)).toEqual([
+      { id: 2, cli: "claude", cliVersion: "2.1.197", capabilityFingerprint: "fp-2.1.197", probedAt: "2026-12-29T01:00:00.000Z" },
+      { id: 1, cli: "codex", cliVersion: "0.163.0", capabilityFingerprint: "fp-0.163.0", probedAt: "2026-12-29T00:00:00.000Z" },
+    ]);
+    expect(listProbeHistory(db, { cli: "codex", limit: 1 })).toEqual([
+      { id: 1, cli: "codex", cliVersion: "0.163.0", capabilityFingerprint: "fp-0.163.0", probedAt: "2026-12-29T00:00:00.000Z" },
+    ]);
+    expect(tables()).toEqual(["cli_permission_probes", "cli_permission_probes_snapshot"]);
+    expect(Number((db.sqlite.prepare("SELECT COUNT(*) AS count FROM cli_permission_probes").get() as { count: number }).count)).toBe(0);
+    expect(Number((db.sqlite.prepare("SELECT COUNT(*) AS count FROM cli_permission_probes_snapshot").get() as { count: number }).count)).toBe(2);
   });
 });
