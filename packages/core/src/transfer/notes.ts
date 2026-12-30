@@ -245,8 +245,19 @@ const linkOf = ({ target }: WrittenLink) => target.replace(/\\$/, "").trim();
 const isHtml = (path: string) => /\.html?$/i.test(path);
 /** The id at the end of an address of Notion, or of the name of a file. */
 const notionIdIn = (target: string) => /(?:^|[^0-9a-f])([0-9a-f]{32})(?:\.(?:md|html?)|(?:_all)?\.csv)?(?:[?#].*)?$/i.exec(target)?.[1]!.toLowerCase();
-/** Notion leaves the brackets of a title in the address of a link, which would end there. */
-const withPlainTargets = (text: string) => text.replace(/\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)+)\)/g, (_, target: string) => `](${target.replaceAll("(", "%28").replaceAll(")", "%29")})`);
+/** Notion leaves the brackets of a title in the address of a link, which would end there. What is in code stays as it is written. */
+function withPlainTargets(text: string): string {
+  const plain = withoutCode(text);
+  return text.split(/(\r?\n)/).map((line, i) => {
+    if (i % 2) return line;
+    let made = "", end = 0;
+    for (const { 1: target, index } of plain[i / 2]!.matchAll(/\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)+)\)/g)) {
+      made += line.slice(end, index + 2) + target!.replaceAll("(", "%28").replaceAll(")", "%29");
+      end = index + 2 + target!.length;
+    }
+    return made + line.slice(end);
+  }).join("");
+}
 /** In Markdown, Notion writes its callouts as <aside>. */
 function withQuotes(draft: Draft): Draft {
   const lines = draft.body.split(/\r?\n/), names: string[] = [];

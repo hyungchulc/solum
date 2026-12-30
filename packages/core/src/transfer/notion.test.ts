@@ -128,6 +128,12 @@ describe("moving from an export of Notion in Markdown and CSV", () => {
     expect(told(seen, "집")).toEqual({ callout: ["💡 Mind this"] });
   });
 
+  it("leaves code as it is, also where that looks like a link with brackets in it", async () => {
+    const code = "Call `run[0](go(1))`.\r\n\r\n```js\r\nhandlers[i](event(x))\r\n```";
+    await bring({ [`집 ${HOME}.md`]: `# 집\r\n\r\n${code}\r\n\r\n[Plan](${at("집", `Plan (2026) ${PLAN}.md`)}) and [Plan](${at("집", `Plan (2026) ${PLAN}.md`)})`, [`집/Plan (2026) ${PLAN}.md`]: "# Plan" });
+    expect(titled("집").body).toBe(`${code}\r\n\r\n${link("Plan")} and ${link("Plan")}`);
+  });
+
   it("writes nothing in the preview", async () => {
     await look(markdown());
     expect([db.listRecords(), await readdir(db.workspaceDir)]).toEqual([[], expect.not.arrayContaining(["uploads"])]);
