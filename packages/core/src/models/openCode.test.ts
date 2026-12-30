@@ -152,7 +152,8 @@ it("takes no garbage for an answer, and survives fields of another shape", async
 /** A process that has ended but was not reaped yet (a zombie) is not alive. */
 const alive = (pid: number) => {
   try { process.kill(pid, 0); } catch { return false; }
-  try { return !/ Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return true; }
+  // One that has just been collected has no file there any more. Where there is no /proc at all, the signal above has said it.
+  try { return !/ Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return !existsSync("/proc"); }
 };
 /** Whether a process with `needle` among its arguments or path runs. Reads /proc on Linux, and ps elsewhere. */
 const running = (needle: string) => existsSync("/proc")
