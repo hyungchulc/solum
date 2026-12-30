@@ -11,8 +11,12 @@ export const hitText = (locale: SupportedLocale, { window, resetsAt }: HitLimit)
   resetsAt ? translate(locale, 'resets {time}', { time: formatMoment(locale, resetsAt) }) : translate(locale, 'reset time not known'),
 ].join(' · ')
 
-/** One line for an answer that came from another model because of a limit. Undefined when no limit had a part in it. */
+const STANDS_IN = ['Solum could not reach the service, so a model on this computer answered, as you chose in Settings.', 'Solum could not reach the service, so a model on this computer answered without the web and without your tools, as you chose in Settings.'] as const
+
+/** One line for an answer that came from another model because of a limit or a missing connection. Undefined when neither had a part in it. */
 export function insteadText(locale: SupportedLocale, routing: Routing | undefined, answered: string, name: (model: string) => string): string | undefined {
+  const standsIn = STANDS_IN.find(text => routing?.why?.some(({ key }) => key === text))
+  if (standsIn) return translate(locale, standsIn)
   const limited = routing?.skipped.flatMap(({ model, limit }) => limit ? [`${name(model)}: ${hitText(locale, limit)}`] : [])
   if (!limited?.length) return undefined
   // A limit can be for one model of a program alone.

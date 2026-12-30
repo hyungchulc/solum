@@ -11,7 +11,8 @@ import { CompactUsage } from './CompactUsage'
 import { DashboardPicker } from './Dashboard'
 import { LiveActivity, type LiveActivityData } from './LiveActivity'
 import { MorningBrief } from './MorningBrief'
-import { useWords, noticePage, type NoticePage } from './NoticeCenter'
+import { pointAt, useWords, noticePage, type NoticePage } from './NoticeCenter'
+import { StoppedCalendars } from './StoppedCalendars'
 import { dateOf, shortDate, StatusDot } from './ui'
 
 const names = {
@@ -68,6 +69,7 @@ function Today({ data, now, open, go }: { data: Bootstrap; now: number; open: (i
   return <>
     <p className="first-clock"><span>{new Date(now).toLocaleDateString(intlLocale(locale), { weekday: 'long', month: 'long', day: 'numeric' })}</span><time>{new Date(now).toLocaleTimeString(intlLocale(locale))}</time></p>
     {next && <p className="muted">{t('Next: {what}, {when}', { what: next.title, when: timeLeft(next.at! - now, locale, t) })}</p>}
+    <StoppedCalendars records={data.records} always fresh={data}/>
     {!entries.length && <p className="muted">{t('Nothing is planned for today.')}</p>}
     <ul className="first-list">{listed.map((entry, i) => <li key={entry.id} data-over={over(entry) || undefined} data-now={i === mark || undefined}>
       <button type="button" onClick={() => entry.record ? open(entry.id) : go('Scheduler')}>
@@ -90,7 +92,7 @@ function Tasks({ data, card, open }: { data: Bootstrap; card: DashboardCard; ope
   </section>)}</>
 }
 
-function Notices({ data, go }: { data: Bootstrap; go: (place: Place, recordId?: string) => void }) {
+function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string) => void; go: (place: Place, recordId?: string) => void }) {
   const { t } = useI18n(), api = useApi(), words = useWords(data.activeMemorySystem)
   const [notices, setNotices] = useState<Notice[]>()
   useEffect(() => {
@@ -101,7 +103,7 @@ function Notices({ data, go }: { data: Bootstrap; go: (place: Place, recordId?: 
   }, [api, data])
   if (!notices) return null
   if (!notices.length) return <p className="muted">{t('No notices.')}</p>
-  return <ul className="first-list">{notices.slice(0, NOTES).map(notice => <li key={notice.id}><button type="button" onClick={() => go(noticePage(notice), 'recordId' in notice ? notice.recordId as string : undefined)}>
+  return <ul className="first-list">{notices.slice(0, NOTES).map(notice => <li key={notice.id}><button type="button" onClick={() => { pointAt(notice); if (notice.kind === 'due' && notice.records.length === 1) open(notice.records[0]!.id); else go(noticePage(notice), 'recordId' in notice ? notice.recordId as string : undefined) }}>
     {!notice.seen && <StatusDot tone="info" label={t('Not seen yet')}/>}<span className="min-w-0" dir="auto">{words(notice).title}</span></button></li>)}</ul>
 }
 
@@ -137,7 +139,7 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
     switch (card.kind) {
       case 'live-activity': return <LiveActivity activity={activity} models={data.homeModels ?? data.models} onOpenModelSettings={openModelSettings}/>
       case 'onedb-board': return <Tasks data={data} card={card} open={open}/>
-      case 'notifications': return <Notices data={data} go={go}/>
+      case 'notifications': return <Notices data={data} open={open} go={go}/>
       case 'notes': return notes.length ? <ul className="first-list">{notes.map(note => <li key={note.id}><button type="button" onClick={() => open(note.id)}><span className="min-w-0" dir="auto">{note.title}</span></button></li>)}</ul> : <p className="muted">{t('No notes yet.')}</p>
       case 'connections': return <><p className="muted">{answering.length ? t('AI that can answer: {names}', { names: [...new Set(answering.map(model => model.name))].slice(0, NOTES).join(', ') }) : t('No AI is connected yet.')}</p><button type="button" className="btn" onClick={() => go('Connections')}>{t('Open Connections')}</button></>
       case 'usage': return <CompactUsage data={data} live={quotas} current={false} open={() => go('Usage')}/>

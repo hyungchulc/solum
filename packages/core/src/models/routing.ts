@@ -5,7 +5,7 @@ import type { Effort, ModelProviderInfo, ModelRole, ModelRoutingMode, TaskCatego
 import { namedChoice, namedModelRows, ledgerOf, providerOfChoice } from "./namedChoices.js";
 import { accountIn, isAccountProgram, OWN_LOGIN, withoutAccount } from "./accountIds.js";
 import { accountLabel, atAccount, withAccounts } from "./aiAccounts.js";
-import { attempts, byQuota, LEVEL_TEXTS, nearestEffort, needOf, TIER_TEXTS, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
+import { attempts, byQuota, LEVEL_TEXTS, lengthOf, nearestEffort, needOf, TIER_TEXTS, tokensUsed, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
@@ -32,6 +32,8 @@ export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   pinnedName?: string | null;
   /** What stands behind `contextSnippets` and `findings`, by name. */
   about?: SentPart[];
+  /** Where the user is, as they allowed it for this message. A search of the web gets it too. `findings` has it already. */
+  place?: { text: string; hide: (text: string) => string };
 }
 
 /** What a message asks for. Whether it must stay on this computer is the caller's choice, never a guess. */
@@ -50,13 +52,13 @@ export interface Routing {
 
 /** A guess from the words of the message. It only decides the order of models the user has already allowed. */
 export function classifyTask(message: string): ModelTask {
-  if (/```|\b(code|coding|bugs?|debug|function|typescript|javascript|python|swift|rust|sql|regex|refactor|compile|stack trace)\b|코드|코딩|버그|함수|리팩터|컴파일|(?<![A-Za-zァ-ヶー証])コード|コーディング|バグ|関数|リファクタ|コンパイル/i.test(message)) {
+  if (/```|\b(code|coding|bugs?|debug|function|typescript|javascript|python|swift|rust|sql|regex|refactor|compile|stack trace)\b|(?<!바)코드|코딩|버그|디버깅|함수|리팩[터토]|컴파일|파이썬|자바스크립트|타입스크립트|정규 ?(표현)?식|(?<![A-Za-zァ-ヶー証])コード|コーディング|バグ|関数|リファクタ|コンパイル|デバッグ|パイソン|正規表現|スタックトレース/i.test(message)) {
     return "coding";
   }
-  if (message.length > 600 || /\b(analy[sz]e|analysis|compare|comparison|evaluate|trade-?offs?|strategy|pros and cons)\b|분석|비교|평가|전략|장단점|分析|比較|評価|戦略|長所と短所/i.test(message)) {
+  if (lengthOf(message) > 600 || /\b(analy[sz]e|analysis|compare|comparison|evaluate|trade-?offs?|strategy|pros and cons)\b|분석|비교|평가|전략|장단점|장점과 ?단점|트레이드 ?오프|分析|比較|評価|戦略|長所と短所|トレードオフ/i.test(message)) {
     return "analysis";
   }
-  return message.length <= 60 ? "quick_lookup" : "chat";
+  return lengthOf(message) <= 60 ? "quick_lookup" : "chat";
 }
 
 const isOnDevice = (id: string, models: ModelProviderInfo[]) => ["local", "builtin"].includes(models.find((model) => model.id === id)?.kind ?? "");
@@ -87,7 +89,7 @@ export function chosenNow(db: OneDb, picked?: string): string {
 }
 
 const SUMMARY = /\b(summari[sz]e|summary)\b|요약|간추려|要約|まとめて/i;
-const WRITING = /\b(write|draft|rewrite|rephrase|proofread)\b|작성해|초안|다듬어|써 ?줘|書いて|下書き|添削/i;
+const WRITING = /\b(write|draft|rewrite|rephrase|proofread)\b|작성해|초안|다듬어|교정 ?(봐|해)|(?<![애힘])써 ?(줘|주)|書いて|書き直|言い換え|下書き|添削|校正/i;
 /** The role that a message is for. It is finer than the task, which also decides about the rules that go along. */
 export const roleOf = (message: string, task: ModelTask): ModelRole => task === "coding" ? task : SUMMARY.test(message) ? "summary" : WRITING.test(message) ? "writing" : task;
 
@@ -318,6 +320,8 @@ export interface RoutedCall {
   bare?: boolean;
   /** It belongs to an incognito chat. */
   incognito?: boolean;
+  /** Takes out of the log what goes to the model and is written down nowhere, such as where the user is. */
+  hide?: (text: string) => string;
   /** With the standing rules and the user's settings for that model. Nothing for a model that takes none. */
   run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">, send: Send): Promise<AssistantReply>;
 }
@@ -330,7 +334,7 @@ const KEEPS: SolumText = { key: "Its program can keep a history of its own, and 
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: given, onDevice: onlyHere, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, incognito, run }: RoutedCall,
+  { usedFor, about, modelId: given, onDevice: onlyHere, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, incognito, hide = (text) => text, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
@@ -368,6 +372,8 @@ export async function runRouted(
     const at = now();
     const started = performance.now();
     const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
+    // The callers count letters, and how many of them make a token depends on the language.
+    let went = "";
     const send: Send = async (request, options = {}) => {
       // A local-only place is proven by askModel on its exact destination — verified on this computer right before the call —
       // before the final callback runs. Unknown, changed and remote-only destinations are refused there.
@@ -392,7 +398,9 @@ export async function runRouted(
         const latest = privateMode(db);
         if (!localOnly && (latest.localOnly || latest.on && !cover)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
         if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system: start?.system(system) ?? system, prompt }, incognito: secret });
+        const rules = start?.system(system) ?? system;
+        went += rules + prompt;
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system: hide(rules), prompt: hide(prompt) }, characters: rules.length + prompt.length, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
       } })).catch((error: unknown) => {
@@ -402,7 +410,7 @@ export async function runRouted(
         throw error;
       });
       start?.end("answered");
-      sent.set(entry, answer.searched);
+      sent.set(entry, answer.searched?.map(hide));
       if (!secret) limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
       return cover ? { ...answer, text: cover.show(answer.text) } : answer;
     };
@@ -420,7 +428,7 @@ export async function runRouted(
     try {
       const reply = await run(modelId, standing ? { system: standing.prompt, ...(effort && { effort }) } : {}, send);
       const usageId = reply.modelUsed === LOCAL_MODEL ? undefined : record({ status: "ok", ...rules, ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
-          inputTokens: Math.ceil(textLength / 4), outputTokens: Math.ceil(reply.reply.length / 4), usageSource: "estimated",
+          inputTokens: tokensUsed(went, textLength), outputTokens: tokensUsed(reply.reply), usageSource: "estimated",
         }) });
       // Solum answers some messages itself, such as one that asks for a dashboard. The model got nothing then, so it had no rules either.
       return { ...reply, ...(reply.modelUsed !== LOCAL_MODEL && rules), ...(usageId && { usageId }), routing: { task, mode, reason, why, skipped } };
@@ -532,7 +540,7 @@ export async function answerChat(
   return runRouted(db, {
     usedFor, about: [{ kind: "message" }, { kind: "earlier", count: history.length }, ...about],
     modelId: request.modelId,
-    onDevice: request.onDevice, effort: request.effort, pinnedName: request.pinnedName, because: request.because, task, role, incognito: options.incognito,
+    onDevice: request.onDevice, effort: request.effort, pinnedName: request.pinnedName, because: request.because, task, role, incognito: options.incognito, hide: request.place?.hide,
     need: needOf(request.message, role, !!findings || about.some(({ kind, names }) => kind === "files" && !!names?.length)),
     textLength: request.message.length + request.contextSnippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
     run: (modelId, standing, send) => generateAssistantReply({ ...request, ...standing, modelId }, (asked) => send(asked, options)),

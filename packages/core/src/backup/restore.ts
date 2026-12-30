@@ -9,6 +9,7 @@ import { clearRestoredAsks } from "../security/agentAsks.js";
 import { clearRestoredForestGrants } from "../memory/forestGrants.js";
 import { clearRestoredForestProposals } from "../memory/forestProposals.js";
 import { clearRestoredConnectors } from "../connectors/connectorStore.js";
+import { clearRestoredOutages } from "../connectors/outages.js";
 import { clearRestoredPickedDriveFiles } from "../connectors/pickedDriveFiles.js";
 import { clearRestoredConnectionGrants } from "../connectors/connectionGrants.js";
 import { clearRestoredCliPermissions } from "../models/cliPermissionStore.js";
@@ -21,6 +22,7 @@ import {
   type BackupSummary, type OpenedBackup,
 } from "./backup.js";
 import { ENCRYPTION_KEY, isKey } from "./encryption.js";
+import { FileCount, onDatabase, REMOVING, type OnStart } from "./progress.js";
 import { narrower } from "./restoredSettings.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
@@ -35,6 +37,7 @@ import { endRestoredDevices } from "../adapters/devices.js";
 import { restoreRights, rightsIn } from "../team/restore.js";
 import { APPLE_CONTACTS_KEY } from "../connectors/appleContacts.js";
 import { APPLE_MAIL_KEY } from "../connectors/appleMail.js";
+import { APPLE_LOCATION_KEY } from "../connectors/appleLocation.js";
 import { APPLE_NOTES_KEY } from "../connectors/appleNotes.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
@@ -100,6 +103,8 @@ export interface SeenBackup {
   digest: string;
 }
 
+/** Copying it can take longer than a start may say nothing. */
+const LARGE = 64 * 1024 * 1024;
 const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_KEYS = ["advanced.backupDir", "advanced.backupsKept"];
 /** What lets somebody else in or something out, with the value that stops it. */
 const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
@@ -110,7 +115,8 @@ const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
   ["models.autoFallbackOnRateLimit", false], ["models.whenOffline", "tell"],
   ["privacy.skipSecureFields", true], ["privacy.scrubCaptures", true], ["privacy.flagSuspiciousDirectives", true],
   ["privacy.meetingAutoSummary", "off"], ["privacy.keepSentText", false], ["privacy.telemetryShare", false], ["privacy.telemetryCollectionAuthorized", false],
-  ["general.voiceElsewhere", false], ["general.voiceSendOnRelease", false],
+  ["general.voiceElsewhere", false], ["general.voiceSendOnRelease", false], ["general.voiceAnswers", false],
+  ["general.quickWrite", false], ["general.quickWriteCleanUp", false],
 ];
 /** A damaged or absent current database provides no consent, even when the backed-up setting was once enabled.
  * Preserve ordinary records/appearance/history, but require new user action before outward or automatic work. */
@@ -127,6 +133,9 @@ const UNKNOWN_CONSENT: typeof SWITCHED_OFF = [
 const PRIVATE_NAMES_KEY = "privacy.privateNames";
 const home = (workspaceDir: string) => join(workspaceDir, "restore");
 const stateFile = (workspaceDir: string) => join(home(workspaceDir), "state.json");
+/** Beside the copy and not in it, because nothing that the manifest does not list may be in there. */
+const checkedName = (copy: string) => `${copy}.checked`;
+const keepFor = (workspaceDir: string, copy: string) => ({ file: join(home(workspaceDir), checkedName(copy)), copy });
 
 function readState(workspaceDir: string): RestoreState | null {
   try {
@@ -229,7 +238,7 @@ const busy = () => told(BackupError, "Another restore is being prepared or cance
  * is decrypted here, so its passphrase is needed now and never again. With `confirmRecovery`, the state publication that makes
  * the restore ready also records the owner's recovery confirmation (restore id, backup, digest, journal fingerprint).
  */
-export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: string, name: string, seen?: SeenBackup, passphrase?: string, options: { confirmRecovery?: { journal: string; workspaceId: string } } = {}): Promise<RestoreStatus> {
+export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: string, name: string, seen?: SeenBackup, passphrase?: string, options: { confirmRecovery?: { journal: string; workspaceId: string }; /** For a start that does this by itself. */ progress?: OnStart } = {}): Promise<RestoreStatus> {
   const { workspaceDir } = db;
   // Before anything else, so that nobody can be told that there is nothing to cancel while this one is on its way.
   return alone(workspaceDir, busy, async () => {
@@ -249,17 +258,27 @@ export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: st
       if (!passphrase) throw told(BackupError, "This backup is encrypted. Enter the passphrase that was set when it was made.");
       opened = await openBackup(from, shown.digest, passphrase);
     }
-    const manifest = await verifyFolder(from);
+    const tell = options.progress && ((progress: object) => options.progress!({ step: "restore", ...progress }));
+    const manifest = await verifyFolder(from, { tell });
     if (shown.digest !== manifest.digest) throw stale();
     const copy = `ready-${randomUUID()}`, dir = join(home(workspaceDir), copy);
+    tell?.({ quiet: REMOVING });
     await removeLeftovers(workspaceDir);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     try {
       let digest = manifest.digest;
       if (opened) digest = await opened.unpack(dir);
-      else for (const path of [...manifest.files.map((file) => file.path), "manifest.json"]) await copyPrivate(join(from, path), join(dir, path));
-      // What is used later is the copy, so the copy is what has to be right.
-      const checked = await verifyFolder(dir);
+      else {
+        const count = tell && new FileCount(manifest.files, tell);
+        for (const { path, bytes } of [...manifest.files, { path: "manifest.json", bytes: 0 }]) {
+          if (bytes > LARGE) count?.quiet(bytes);
+          await copyPrivate(join(from, path), join(dir, path));
+          count?.bytes(bytes);
+          count?.file();
+        }
+      }
+      // What is used later is the copy, so the copy is what has to be right. The start that puts it in place reads again only what has changed since.
+      const checked = await verifyFolder(dir, { tell, keep: keepFor(workspaceDir, copy) });
       if (checked.digest !== digest) throw stale();
       if (options.confirmRecovery) {
         // A displayed manifest ID is only a claim. The actual verified/decrypted database must carry that ID itself.
@@ -285,6 +304,7 @@ export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: st
       });
     } catch (error) {
       await rm(dir, { recursive: true, force: true });
+      await rm(keepFor(workspaceDir, copy).file, { force: true });
       throw error;
     }
     await removeLeftovers(workspaceDir);
@@ -296,7 +316,7 @@ export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: st
 async function removeLeftovers(workspaceDir: string): Promise<void> {
   const copy = readState(workspaceDir)?.copy;
   const names = await readdir(home(workspaceDir)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; return []; });
-  for (const name of names) if (name !== "state.json" && name !== copy) await rm(join(home(workspaceDir), name), { recursive: true, force: true });
+  for (const name of names) if (name !== "state.json" && name !== copy && (!copy || name !== checkedName(copy))) await rm(join(home(workspaceDir), name), { recursive: true, force: true });
 }
 
 /**
@@ -351,18 +371,20 @@ function closeDatabase(path: string): void {
  * Puts a prepared restore in place. Only solumd calls this, before it opens anything. The workspace of before is moved into a
  * folder of its own and never deleted. When it cannot be moved, everything stays as it was and the restore waits.
  */
-export async function applyRestore(workspaceDir: string): Promise<RestoreStatus | null> {
+export async function applyRestore(workspaceDir: string, progress?: OnStart): Promise<RestoreStatus | null> {
   if ((readState(workspaceDir)?.step ?? "done") === "done") return null;
   // Two that start at the same time would move each other's folders.
-  return alone(workspaceDir, started, () => exchange(workspaceDir));
+  return alone(workspaceDir, started, () => exchange(workspaceDir, progress));
 }
 
-async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
+async function exchange(workspaceDir: string, progress?: OnStart): Promise<RestoreStatus | null> {
   const state = readState(workspaceDir);
   if (!state || state.step === "done") return null;
   const ready = join(home(workspaceDir), state.copy), aside = join(workspaceDir, state.aside);
   const at = (dir: string, item: string) => join(dir, item);
+  const exchanging = () => progress?.(onDatabase("exchange", ...[ready, workspaceDir, aside].map((dir) => at(dir, DATABASE))));
 
+  if (state.step === "moving_in") exchanging();
   if (state.step === "ready" || state.step === "setting_aside") {
     try {
       // Before an exchange begins, the exact recovery choice must still be the one the owner answered.
@@ -377,8 +399,10 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
         }
       };
       checkChoice();
-      if ((await verifyFolder(ready)).digest !== (state.opened ?? state.backup).digest) throw told(BackupError, "This backup is damaged: its manifest does not make sense.");
+      const tell = progress && ((news: object) => progress({ step: "restore", ...news }));
+      if ((await verifyFolder(ready, { tell, keep: keepFor(workspaceDir, state.copy) })).digest !== (state.opened ?? state.backup).digest) throw told(BackupError, "This backup is damaged: its manifest does not make sense.");
       checkChoice();
+      exchanging();
       delete state.problem;
       delete state.problemText;
       state.step = "setting_aside";
@@ -411,6 +435,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
   prepareDatabase(workspaceDir, at(aside, DATABASE), state);
   flush(workspaceDir, "r");
   rmSync(ready, { recursive: true, force: true });
+  rmSync(keepFor(workspaceDir, state.copy).file, { force: true });
   writeState(workspaceDir, { ...state, step: "done", finishedAt: new Date().toISOString() });
   return restoreStatus(workspaceDir);
 }
@@ -564,6 +589,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     }
     // Neither are calendars. Their passwords are not in the backup either.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_accounts'").get()) sqlite.exec("UPDATE calendar_accounts SET enabled = 0");
+    // What came due between the backup and now was told then, or is long over.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'due_sources'").get()) sqlite.prepare("UPDATE due_sources SET since = ?").run(new Date().toISOString());
     // Nothing is written to a task list or a calendar before the user says so again, and no yes to a deletion there counts any more.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_task_lists'").get()) {
       sqlite.exec("UPDATE calendar_task_lists SET writes = 0, new_since = NULL, mark = NULL, missing = 0, missing_go = NULL; UPDATE calendar_tasks SET wish = NULL WHERE wish = 'delete'");
@@ -575,6 +602,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     clearRestoredForestGrants(sqlite);
     clearRestoredForestProposals(sqlite);
     clearRestoredConnectors(sqlite);
+    clearRestoredOutages(sqlite);
     clearRestoredPickedDriveFiles(sqlite);
     clearRestoredConnectionGrants(sqlite);
     clearRestoredCliPermissions(sqlite);
@@ -584,8 +612,9 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     restoreRights(sqlite, now.rights);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
-    // Nothing of Apple Notes is read again before the user has connected it and chosen folders, and nobody is looked up in Apple Contacts and no mail in Apple Mail.
-    for (const key of [APPLE_NOTES_KEY, APPLE_CONTACTS_KEY, APPLE_MAIL_KEY]) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+    // Nothing of Apple Notes is read again before the user has connected it and chosen folders, nobody is looked up in Apple Contacts
+    // and no mail in Apple Mail, and no model can ask where the user is.
+    for (const key of [APPLE_NOTES_KEY, APPLE_CONTACTS_KEY, APPLE_MAIL_KEY, APPLE_LOCATION_KEY]) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
     // Automatic meeting completion needs a fresh local opt-in after every restore.
     // Explicit Off is essential now that a new workspace defaults to local completion.
     sqlite.prepare("INSERT INTO settings (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")

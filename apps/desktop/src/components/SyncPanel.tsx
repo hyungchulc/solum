@@ -19,7 +19,7 @@ const WAITS = {
   here: 'File {file} of {device} could not be taken over yet:',
 } satisfies Record<string, MessageKey>
 /** The columns of a record or a chat, as the history of a record calls them. */
-const COLUMNS: Record<string, RecordField> = { due_at: 'dueAt', start_at: 'startAt', end_at: 'endAt' }
+const COLUMNS: Record<string, RecordField> = { due_at: 'dueAt', start_at: 'startAt', end_at: 'endAt', repeats: 'repeat' }
 const OTHERS: Record<string, MessageKey> = { provenance: 'Where it is from', bookmarked: 'Bookmarked', partOf: 'Part of', trashed: 'In the trash', pinned: 'Pinned', turns: 'Messages from where the two part', imported_from: 'Where it is from' }
 
 function useShown() {

@@ -46,6 +46,8 @@ beforeEach(() => {
   // So do the accounts of the programs, here for somebody who has only one.
   vi.spyOn(api,'aiAccounts').mockResolvedValue({programs:[],oneLogin:[]})
   vi.spyOn(api,'modelKeys').mockResolvedValue([])
+  // It asks each program of this computer for its version when the page of models is open.
+  vi.spyOn(api,'programs').mockResolvedValue([])
   // Settings → Models also reads the non-consuming metadata summary; keep this isolated fixture network-free.
   vi.spyOn(api,'modelSuggestionsSummary').mockResolvedValue({count:0,byProvider:{},requiresConsent:0,baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,mutedProviders:[]})
 })
@@ -206,6 +208,12 @@ describe('why a model was asked',()=>{
     const routing=(answered:string)=>insteadText('en',{task:'chat',reason:'',skipped:[{model:'claude',reason:'',limit:{window:'seven_day_opus'}}]},answered,id=>id)
     expect(routing('claude')).toBe('claude: weekly Opus limit reached · reset time not known · another model of claude answered')
     expect(routing('codex')).toMatch(/codex answered instead$/)
+  })
+  it('says above the details that a model on this computer stands in, and why',()=>{
+    const key='Solum could not reach the service, so a model on this computer answered without the web and without your tools, as you chose in Settings.' as const
+    const routing={task:'chat' as const,reason:key,why:[{key}],skipped:[{model:'claude',reason:'Unreached'}]}
+    expect(insteadText('en',routing,'ollama/small',id=>id)).toBe(key)
+    expect(insteadText('ko',routing,'ollama/small',id=>id)).toMatch(/이 컴퓨터의 모델이/)
   })
   it('is said in the language of the app, also with a time and for what an earlier version has stored',()=>{
     const why: SolumText[]=[{key:'{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.',params:{left:62,window:{key:'weekly'},resetsAt:'2030-01-10T12:00:00.000Z'}},{key:'Thinking: {level}.',params:{level:{key:'Low'}}}]

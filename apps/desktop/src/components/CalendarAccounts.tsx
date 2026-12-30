@@ -3,6 +3,7 @@ import { CalendarSync } from 'lucide-react'
 import { type CalendarAccountInfo, type TaskListChange, type TaskListInfo } from '../api'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
+import { useLedHere } from '../openedConnection'
 import { useI18n } from '../i18n'
 import type { MessageKey } from '../i18n/locales/en'
 import { StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
@@ -11,6 +12,8 @@ import { StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
 const LOOK_MS = 1500
 /** How many deleted tasks or events are asked about at once. Each has its own answer. */
 const ASKED = 5
+/** How many events that could not be read are named. */
+const NAMED = 5
 
 function AddCalendar({added}:{added:(account:CalendarAccountInfo)=>void}) {
   const api = useApi(), {t} = useI18n(), group = useId()
@@ -44,26 +47,27 @@ function AddCalendar({added}:{added:(account:CalendarAccountInfo)=>void}) {
 /** A list of tasks and a calendar have the same choices, in words of their own. */
 const WORDS = {
   tasks: {
-    count:'Tasks: {count}',write:'Write my changes to this list',readonly:'The server only lets you read this list.',add:'Put new tasks into this list',
+    count:'Tasks: {count}',tells:'Tell me when its tasks are due',write:'Write my changes to this list',readonly:'The server only lets you read this list.',add:'Put new tasks into this list',
     onlyRead:'Tasks that Solum only reads, such as ones that repeat: {count}. What you change in them stays here.',refused:'Changes that the server did not accept: {count}. They stay here.',
     missing:'{count} tasks are missing at the server all at once. Solum has changed nothing here and writes nothing there until you say what to do, or until they are there again.',asked:'You deleted “{title}” here. It is still in this list.',leave:'Leave it there',remove:'Delete it there too',
   },
   events: {
-    count:'Events: {count}',write:'Write my changes to this calendar',readonly:'The server only lets you read this calendar.',add:'Put new events into this calendar',
+    count:'Events: {count}',tells:'Tell me before its events begin',write:'Write my changes to this calendar',readonly:'The server only lets you read this calendar.',add:'Put new events into this calendar',
     onlyRead:'Events that Solum only reads: {count}. They repeat, have guests or an organizer, or have something that Solum does not know. What you change in them stays here, so the server sends nobody an invitation.',refused:'Changes and new events that could not be written there: {count}. They stay here.',
     missing:'{count} events are missing at the server all at once. Solum has not taken them away here and writes nothing there until you say what to do, or until they are there again.',asked:'You deleted “{title}” here. It is still in this calendar.',leave:'Leave it in the calendar',remove:'Delete it in the calendar too',
   },
 } as const satisfies Record<string,Record<string,MessageKey>>
-type Choice = {chosen:boolean}|{writes:boolean}|{takesNew:boolean}|{missing:'trash'|'keep'}|{asked:string;there:'delete'|'keep'}
+type Choice = {chosen:boolean}|{tells:boolean}|{writes:boolean}|{takesNew:boolean}|{missing:'trash'|'keep'}|{asked:string;there:'delete'|'keep'}
 
-/** That Solum reads it, that it writes to it, and that new ones go there are three choices, and each is off at first. */
-function Place({kind,place,count,busy,change,children}:{kind:keyof typeof WORDS; place:Omit<TaskListInfo,'tasks'|'unread'|'withheld'>; count:number; busy:boolean; change:(what:Choice)=>void; children?:ReactNode}) {
+/** That Solum reads it, that it tells when something in it is due, that it writes to it, and that new ones go there are choices of their own, and each is off at first. */
+function Place({kind,place,count,busy,change,children}:{kind:keyof typeof WORDS; place:Omit<TaskListInfo,'tasks'|'unread'|'withheld'>&{tells:boolean}; count:number; busy:boolean; change:(what:Choice)=>void; children?:ReactNode}) {
   const {t} = useI18n(), {name} = place, words = WORDS[kind]
   const tick = (label:string,checked:boolean,set:(on:boolean)=>void,off=false) => <label className="flex items-center gap-2 ml-6"><input type="checkbox" checked={checked} disabled={off} onChange={e=>set(e.target.checked)}/><span className="break-words min-w-0">{label}</span></label>
   return <div className="space-y-1" role="group" aria-label={name}>
     <label className="flex items-center gap-2"><input type="checkbox" checked={place.chosen} disabled={busy} onChange={e=>change({chosen:e.target.checked})}/>
       <span className="break-words min-w-0">{name}</span>{!!count && <span className="muted">{t(words.count,{count})}</span>}</label>
     {place.chosen && <>
+      {tick(t(words.tells),place.tells,tells=>change({tells}),busy)}
       {tick(t(words.write),place.writes&&!place.readonly,writes=>change({writes}),busy||place.readonly)}
       {place.readonly && <p className="muted ml-6">{t(words.readonly)}</p>}
       {place.writes && !place.readonly && tick(t(words.add),place.takesNew,takesNew=>change({takesNew}),busy)}
@@ -81,7 +85,7 @@ function Place({kind,place,count,busy,change,children}:{kind:keyof typeof WORDS;
   </div>
 }
 
-function TaskList({list,busy,change}:{list:TaskListInfo; busy:boolean; change:(what:TaskListChange)=>void}) {
+function TaskList({list,busy,change}:{list:CalendarAccountInfo['taskLists'][number]; busy:boolean; change:(what:TaskListChange|{tells:boolean})=>void}) {
   const {t} = useI18n()
   return <Place kind="tasks" place={list} count={list.tasks} busy={busy} change={what=>change('asked' in what?{task:what.asked,there:what.there}:what)}>
     {!!list.unread && <p className="muted">{t('Tasks that Solum could not read: {count}. What was here of them stays as it was.',{count:list.unread})}</p>}
@@ -94,8 +98,11 @@ function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; cha
   const [leaving,setLeaving] = useState(false), [secret,setSecret] = useState<string>()
   const change = (key:string,what:Parameters<typeof api.changeCalendar>[1]) => run(key,async()=>changed((await api.changeCalendar(account.id,what)).account))
   const chosen = [...calendars,...taskLists].filter(one=>one.chosen), sum = (field:'events'|'unread'|'withheld') => calendars.reduce((all,one)=>all+one[field],0), subscription = account.kind==='ics'
+  // Some of them, so that the user can find them in the calendar.
+  const unread = calendars.flatMap(one=>one.unreadNames).slice(0,NAMED)
   const remove = (records:'keep'|'trash') => run('remove',async()=>{ await api.removeCalendar(account.id,records);removed() })
-  return <article className="card space-y-3" aria-label={account.name}>
+  const led = useLedHere('calendar',account.id)
+  return <article className="card space-y-3" aria-label={account.name} ref={led} tabIndex={-1}>
     <div className="flex items-center gap-2 flex-wrap"><CalendarSync className="text-accent"/><h3 className="break-words min-w-0">{account.name}</h3>
       <StatusPill tone={!account.enabled?'neutral':problem?'destructive':'success'}>{t(!account.enabled?'Off':account.running?'Reading':problem?.signIn?'Sign-in needed':problem?'Did not answer':'Connected')}</StatusPill>
       <span className="ml-auto"><Toggle label={t('Read the calendars of {name}',{name:account.name})} checked={account.enabled} disabled={!!busy} onChange={enabled=>void change('switch',{enabled})}/></span></div>
@@ -110,7 +117,9 @@ function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; cha
       {taskLists.map(list=><TaskList key={list.id} list={list} busy={!!busy} change={what=>void change('tasks',{taskList:list.id,...what})}/>)}
     </fieldset>}
     {subscription && <p className="muted">{t('Events: {count}',{count:sum('events')})}</p>}
+    {subscription && calendars.filter(one=>one.chosen).map(one=><label key={one.id} className="flex items-center gap-2"><input type="checkbox" checked={one.tells} disabled={!!busy} onChange={e=>void change('choose',{calendar:one.id,tells:e.target.checked})}/><span>{t(WORDS.events.tells)}</span></label>)}
     {!!sum('unread') && <p className="muted">{t('Events that Solum could not read in full: {count}. What was here of them stays as it was.',{count:sum('unread')})}</p>}
+    {!!unread.length && <p className="muted break-words">{t('Such as: {list}',{list:unread.map(({title,date})=>[title&&`“${title}”`,date].filter(Boolean).join(' ')).join(', ')})}</p>}
     {!!sum('withheld') && <p className="muted">{t('Events that your exclusion rules keep out, or whose notes they keep out: {count}',{count:sum('withheld')})}</p>}
     {!!chosen.length && <p className="muted">{account.lastOk?t('Last read {time}',{time:stamp(account.lastOk,locale)}):t('Not read yet.')}</p>}
     {secret!==undefined && <form className="flex gap-2 flex-wrap" onSubmit={e=>{ e.preventDefault();void change('secret',subscription?{address:secret.trim()}:{password:secret}).then(ok=>{ if (ok) setSecret(undefined) }) }}>

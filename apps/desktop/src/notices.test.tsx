@@ -5,6 +5,7 @@ import { api, type Notice, type NoticeList } from './api'
 import { NoticeCenter } from './components/NoticeCenter'
 import { formatMoment, initializeI18n } from './i18n'
 import { nativeNotices } from './nativeNotices'
+import { openedConnection } from './openedConnection'
 import { openedModels } from './openedModels'
 
 const at='2026-12-28T10:00:00Z', job={id:'nightly',type:'nightly_maintenance' as const,name:'Nightly'}
@@ -46,6 +47,10 @@ it('says how a task in the background ended, and leads to its record',async()=>{
   fireEvent.click(button('Notices, 3 new'))
   expect(screen.getAllByRole('listitem').map(item=>item.textContent)).toEqual([expect.stringMatching(/^A task is finishedCompare the offers/),expect.stringMatching(/^A task did not succeed/),
     expect.stringMatching(/^A task was cut off.*Solum does not start it again by itself/)])
+  // When Solum itself had stopped, it says that and not only that nobody knows.
+  get.mockResolvedValue({notices:[task('done'),task('failed'),{...task('unclear'),kind:'task_ended',cutOff:true} as Notice],unchecked:[]})
+  rerender(<NoticeCenter fresh={4} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(screen.getAllByRole('listitem')[2]!.textContent).toMatch(/^A task was cut offCompare the offers · Solum stopped while it ran\. It may have done a part of its work\./)
   fireEvent.click(screen.getAllByRole('button',{name:'Open the record'})[1]!); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','r-failed'); expect(see).toHaveBeenCalledExactlyOnceWith(['task:failed'])
 })
@@ -67,6 +72,38 @@ it('says what is gone when the list of a memory was damaged, and where the old o
   render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
   fireEvent.click(button('Notices, 1 new'))
   expect(screen.getByRole('listitem').textContent).toMatch(/^Solum began a new list of proposals for Memory Forest.*What waited for your approval there is not in the new list.*\/w\/state-damaged\.json/)
+})
+
+it('says which connection has stopped, since when and what is missing, and leads to its card without a word of it to the system',async()=>{
+  const since='2026-12-28T00:00:00Z', stopped=(id:string,more:object)=>({id,at:since,since,seen:false,kind:'connection_stopped',account:id,...more}) as unknown as Notice
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  const list=[stopped('work',{source:'calendar',of:'calendar',name:'Work of Ann',cause:'sign_in',lastRead:'2026-12-27T09:00:00Z'}),stopped('bot',{source:'telegram',of:'messages',name:'Telegram',cause:'away'}),
+    stopped('g',{source:'google',of:'service',name:'Google Workspace',cause:'sign_in',parts:['Gmail','Google Calendar']}),stopped('m',{source:'mcp',of:'tools',name:'Team',cause:'sign_in'})]
+  get.mockResolvedValue({notices:list,unchecked:[]})
+  rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
+  // The system hears that there is something new, and nothing else. The ids stay in this window, see nativeNotices.test.ts.
+  expect(native.mock.calls.at(-1)).toEqual([true,'en',expect.any(Function),['work','bot','g','m']])
+  fireEvent.click(button('Notices, 4 new'))
+  const [from,read]=[since,'2026-12-27T09:00:00Z'].map(time=>formatMoment('en',time))
+  expect(screen.getAllByRole('listitem').map(item=>[item.querySelector('strong')!.textContent,item.querySelector('p')!.textContent])).toEqual([
+    ['Work of Ann no longer lets Solum in',`Since ${from}. Only you can fix this. Nothing new has come in since ${read}, so what you see of it can be out of date.`],
+    ['Telegram is not working',`Since ${from}. Solum goes on trying. Messages there get no answer.`],
+    ['Google Workspace no longer lets Solum in',`Since ${from}. Only you can fix this. Out of reach now: Gmail, Google Calendar.`],
+    ['Team no longer lets Solum in',`Since ${from}. Only you can fix this. Its tools cannot be used until then.`]])
+  fireEvent.click(screen.getAllByRole('button',{name:'Open Connections'})[0]!); await settle()
+  expect([go.mock.calls,openedConnection.get()]).toEqual([[['Connections']],{source:'calendar',account:'work'}])
+  openedConnection.set(undefined)
+})
+
+it('says that a chat of a messenger has paused, and leads to its card',async()=>{
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[{id:'c',at,seen:false,kind:'channel_paused',name:'Telegram'}],unchecked:[]}); vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 1 new'))
+  expect(screen.getByRole('listitem').textContent).toMatch(/^Solum has paused in Telegram.*writes there again after a minute/)
+  fireEvent.click(button('Open Connections')); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Connections')
 })
 
 it('announces only what comes up while the app is open, once',async()=>{
@@ -302,6 +339,39 @@ it('announces a completed local meeting only after winning its durable claim, ev
   expect(screen.getByRole('status').textContent).toBe('')
   fireEvent.click(button('Notices, 1 new'));fireEvent.click(button('Open Meetings'));await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','fixture')
+})
+
+it('tells once what is due, at its time and after a restart, and leads to the record',async()=>{
+  const began=new Date(at); vi.setSystemTime(began)
+  const day='2026-12-28', due=(id:string,when:'ahead'|'now'|'late',...records:Extract<Notice,{kind:'due'}>['records']):Notice=>({id,at:new Date().toISOString(),seen:false,kind:'due',when,records})
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[],nextAt:new Date(began.getTime()+20_000).toISOString()}), see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const claimed=new Set<string>(), claim=vi.spyOn(api,'claimNotice').mockImplementation(async id=>{const first=!claimed.has(id);claimed.add(id);return {claimed:first}}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
+  const pass=(ms:number)=>act(async()=>{ await vi.advanceTimersByTimeAsync(ms) }), popup=()=>screen.getByRole('status').textContent, show=()=>render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>)
+  const first=show();await settle()
+  await pass(19_000); expect(get).toHaveBeenCalledOnce()
+  // It does not wait for the minute to be over.
+  const one=due('due:1','now',{id:'t',type:'task',due:'2026-12-28T10:00:20.000Z',title:'Dentist'})
+  get.mockResolvedValue({notices:[one],unchecked:[]}); await pass(1_000)
+  expect(popup()).toMatch(/^A task is dueDentist · Dec 28/)
+  expect(native.mock.calls.filter(([hasNew])=>hasNew)).toHaveLength(1)
+  await pass(120_000); expect(claim).toHaveBeenCalledExactlyOnceWith('due:1')
+  first.unmount(); show(); await settle(); expect(popup()).toBe('')
+  cleanup()
+  // What came while Solum was off is one message, also at the first look.
+  const many=due('due:2','late',{id:'a',type:'task',due:day,title:'Tax'},{id:'b',type:'event',due:'2026-12-28T09:30:00.000Z',title:'Team'})
+  get.mockResolvedValue({notices:[many],unchecked:[]}); show(); await settle()
+  expect(popup()).toMatch(/^2 tasks and events came due while you were awayTax · Team/)
+  fireEvent.click(button('Show them'))
+  const list=within(screen.getByRole('region',{name:'Notices'}))
+  expect([popup(),list.queryByRole('button',{name:'Open the record'}),list.getByRole('button',{name:/^Tax/}).textContent]).toEqual(['',null,'Tax · Dec 28'])
+  fireEvent.click(list.getByRole('button',{name:/^Team/})); await settle()
+  expect(go).toHaveBeenLastCalledWith('One DB','b'); expect(see).toHaveBeenLastCalledWith(['due:2'])
+  cleanup()
+  // Incognito it says that something is due and not what. An old message is only behind the bell.
+  get.mockResolvedValue({notices:[due('due:3','now',{id:'a',type:'event',due:day}),{...due('due:4','now',{id:'c',type:'task',due:day},{id:'d',type:'task',due:day}),at:new Date(Date.now()-600_000).toISOString()}],unchecked:[]}); show(); await settle()
+  expect(popup()).toMatch(/^An event is todayDec 28Open/); expect(claimed.has('due:4')).toBe(false)
+  fireEvent.click(button(/^Notices/)); expect(screen.getByRole('region').textContent).toMatch(/2 tasks and events are due/)
+  fireEvent.click(button('Open the record')); await settle(); expect(go).toHaveBeenLastCalledWith('One DB','a')
 })
 
 it('opens the notices list when the system notification is clicked',async()=>{

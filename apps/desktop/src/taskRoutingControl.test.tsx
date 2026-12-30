@@ -56,3 +56,15 @@ it('keeps the target of a new task with the task, and needs a name to hand it to
   expect(screen.queryByLabelText('Execution target')).toBeNull();await click('Create record');expect(create.mock.calls[0]![0]).not.toHaveProperty('properties')
   expect(api.saveTaskRouting).not.toHaveBeenCalled()
 })
+
+it('reads what became of a Task only when the user opens it in its record, where a notice leads, and offers the review there',async()=>{
+  const taskRun=vi.spyOn(api,'taskRun').mockResolvedValue({run:{id:'run-1',recordId:record.id,state:'admitted',uncertain:false,plan:null},dispatch:{workers:[],waiting:[]},start:'uncertain',payloads:[],
+    reconciliation:{runId:'run-1',recordId:record.id,admissionState:'admitted',startedAt:'2026-12-30T00:00:00Z',finishedAt:'2026-12-30T01:00:00Z',eligible:true,reason:'ready',cutOff:true,digest:'d'.repeat(64),reservedCostMicros:3000,reservedTokens:[{model:'claude',tokens:100}],workers:[]}} as unknown as Awaited<ReturnType<typeof api.taskRun>>)
+  show();expect(screen.queryByText('Workers, results and review')).toBeNull();cleanup()
+  show({...record,properties:{taskAdmissionId:'run-1'}});expect(taskRun).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByText('Workers, results and review'))
+  expect(await screen.findByText(/^Solum stopped while this Task was running/)).toBeTruthy();expect(taskRun).toHaveBeenCalledWith('run-1')
+  // The review is no change of the record.
+  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Review uncertain task'}))});await act(async()=>{fireEvent.click(screen.getByRole('checkbox'))})
+  await click('Close');expect(close).toHaveBeenCalledOnce()
+})

@@ -33,6 +33,12 @@ that moment. There is no copy that could say something else, and nothing can be 
 - An address is shown without what follows a `?`, and in a command the value of an option or a variable that is
   called like a key is `[redacted]`. A secret in another place, such as the path of an address, is not recognized.
 
+## Where this Mac is
+
+Location is no entry of this list, because there is no standing yes for it. The switch in **Connections → Location** only lets a model in Home
+ask. Each question shows what would go and to whom, and needs a yes of its own. Each yes is in the audit log as `Solum: current location`,
+without the place. macOS keeps a permission of its own for the app, in System Settings. See [apple-connections.md](apple-connections.md#location).
+
 ## What a permission is
 
 A grant belongs to one **subject** and one **capability**:

@@ -388,6 +388,16 @@ A job of the user is a prompt that goes to a model by itself (`scheduler/ownJobs
 - A mail is text from elsewhere. It is shown as plain text, so nothing in it runs or loads, and with the warning for text that reads like orders to an AI when that setting is on. It goes to no model.
 - The answer goes to the window that asked. It is in no database, export, sync or log. The audit log has that it was connected or disconnected, how many mailboxes were chosen, and that a draft was opened, without a name, an address or a word of it. solumd remembers the numbers of the last found mails until the next search, and nothing else of them.
 
+## Location
+
+- Off until the user switches it on. Then a model that answers in Home can ask where they are, once in a message, and gets it only after a yes for that message. The question shows the exact text, the model, where it runs and whether it can search the web with it. There is no yes for good.
+- Only the main window of the packaged Mac app can get a position from macOS, one at a time and only while it is in front. solumd has no way to ask for one and no route that gives one. It takes one only together with the yes, makes the text itself from checked numbers, and refuses a text that is another one than was shown.
+- Rounded to about 1 km on the Mac side already, unless the user has chosen the exact one.
+- A model can ask only before anything of the workspace or the web was read in that turn. A record, a page or an answer of a tool that says "ask where the user is" does not reach a model that still can. A message with such words pasted in can, and so can what was said earlier in the same chat, and then the user sees the question.
+- The coordinates are in no database, export, sync or log, also not when the exact words of requests are kept. "What leaves your computer" says that a position went. The answer of the model stays in the chat and can name the area.
+- It is not there over MCP, in jobs, messengers, meetings, other chats, plugins or Incognito. The switch is off after every restore.
+- See [apple-connections.md](apple-connections.md#location).
+
 ## App plugins
 
 The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-does-not).
@@ -434,9 +444,9 @@ The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-doe
 ## Reports about a problem
 
 - Solum sends no telemetry and no report. Setup asks once whether to share anonymous usage. The choice is off unless the user opts in, and it is stored in the workspace as a preference. That preference does not authorize collection, collection stays unauthorized in this version, and this version still sends nothing either way. A later collection policy must ask again. A report is a text that solumd makes when the user asks for it. The app shows it whole, and saves or copies that same text. solumd keeps neither the report nor what the user wrote for it.
-- It is made from fixed lines and values of a known form (`packages/daemon/src/problemReport.ts`), and not by taking things out of a log: versions, the kind of system, the messages of `solum doctor`, numbers, switches, choices from fixed lists, and the kinds of jobs that failed. A setting that holds anything else is only "(default)" or "(changed)", so a new setting with text cannot get in by mistake. When a part cannot be read, the report says so without the error.
+- It is made from fixed lines and values of a known form (`packages/daemon/src/problemReport.ts`), and not by taking things out of a log: versions, the kind of system, the messages of `solum doctor`, whose AI programs are there with their versions as numbers and the folder where every computer can have it (“another folder” for any other), numbers, switches, choices from fixed lists, and the kinds of jobs that failed. A setting that holds anything else is only "(default)" or "(changed)", so a new setting with text cannot get in by mistake. When a part cannot be read, the report says so without the error.
 - solumd writes no log file, so none goes along.
-- `POST /api/problem-report` needs the header `X-Solum-Request: 1`, because the setup check asks installed commands whether they are signed in. Agents cannot ask for a report over MCP.
+- `POST /api/problem-report` needs the header `X-Solum-Request: 1`, because the setup check asks installed commands for their version and whether they are signed in. Agents cannot ask for a report over MCP.
 - What the user writes is not looked through. The app says so beside the field.
 
 ## Privacy at a glance

@@ -18,6 +18,8 @@ interface Narrower<T> {
 type Decision<T> = "back" | "now" | Narrower<T>;
 
 const offWins: Narrower<boolean> = { pick: (now, backup) => now && backup, narrowest: false };
+/** It acts in other apps, so the user turns it on again after every restore. */
+const offAgain: Narrower<boolean> = { pick: () => false, narrowest: false };
 const onWins: Narrower<boolean> = { pick: (now, backup) => now || backup, narrowest: true };
 const { privacy, models } = DEFAULT_SOLUM_SETTINGS;
 const idsOf = (...maps: object[]) => [...new Set(maps.flatMap(Object.keys))];
@@ -77,7 +79,13 @@ export const RESTORED: {
     general: {
       defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
-      voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins,
+      // When Solum tells of a task or an event. It is a notice on this computer.
+      dueReminders: "back", dueDayHour: "back", dueTaskLeadMin: "back", dueEventLeadMin: "back",
+      voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins, voiceAnswers: offWins, voiceAnswerVoice: "back", voiceAnswerSpeed: "back",
+      quickWrite: offAgain, quickWriteDictateShortcut: "back", quickWriteAskShortcut: "back", quickWriteTypeShortcut: "back", quickWriteCleanUp: offWins, quickWriteContext: offWins,
+      quickWritePreview: { pick: (now, backup) => now === "always" ? now : backup, narrowest: "always" },
+      // Nothing is added to the list while Quick write is off.
+      quickWriteHistory: offWins,
       // What Solum calls itself, and how it looks. Neither lets it do anything.
       assistantName: "back", assistantIcon: "back",
       // How One DB opens.
@@ -193,10 +201,14 @@ export const RESTORED: {
     "appleContacts.connection": "narrower",
     // And for Apple Mail with the chosen mailboxes.
     "appleMail.connection": "narrower",
+    // The same for the location of this Mac.
+    "appleLocation.connection": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.
     "devices.door": "now",
     // The folder of device sync and the list of downloaded models are of this computer. A restore ends no sync and downloads nothing.
     "sync.folder": "now", "ollama.downloads": "now",
+    // So is the file that is used for each AI program.
+    "models.programs": "now",
     // They say that a cleanup of this version was done once here. A true from a backup would keep the cleanup from running here.
     "models.learnsCleared": "now", "auto.listCleared": "now",
     // Whether Solum is incognito is about now, not about the time of the backup: the session of now goes on through the restore.
@@ -254,12 +266,18 @@ export const RESTORED: {
     calendar_accounts: "narrower", calendars: "narrower", calendar_files: "back", calendar_events: "back",
     // A list of tasks and a calendar come back as ones that are only read, and a yes to delete something there is over.
     calendar_task_lists: "narrower", calendar_tasks: "narrower", calendar_writes: "narrower", calendar_event_writes: "narrower",
+    // What was told comes back. Solum begins to tell anew at the restore, so that nothing from before it is told once more.
+    due_told: "back", due_sources: "narrower",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.
     connection_grants: "narrower", connector_accounts: "narrower", connector_services: "narrower", drive_picked_files: "narrower",
+    // No connection is on again by itself, so none has stopped.
+    connection_outages: "narrower",
     // The Home thread comes back with what the user wrote, without the model of its draft and without the turn that was running.
     home_conversation: "narrower", home_conversation_summaries: "narrower",
     // The receipt of a note that was saved from a chat. It holds no text of its own.
     chat_note_origins: "back",
+    // What the user has inserted into other apps with Quick write. The list goes on only once they turn it on again.
+    quick_writes: "back",
     // What this Solum decided about routing here. None of it comes back.
     task_routing_audit: "now",
     // What a meeting's completion has done comes back. An open claim is over, and the lane counts from a new generation.

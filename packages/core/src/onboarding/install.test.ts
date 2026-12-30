@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AiInstaller, canInstall, INSTALLERS, failureCode, programFolder, type InstallTools } from "./install.js";
+import { AiInstaller, canInstall, INSTALLERS, failureCode, programEnvironment, programFolder, type InstallTools } from "./install.js";
 
 let home: string;
 beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "solum-ai-")); vi.stubEnv("PATH", "/usr/bin:/bin"); vi.stubEnv("HOME", home); });
@@ -289,6 +289,37 @@ describe("a sign-in", () => {
     await installer.settled();
     await new Promise((resolve) => setTimeout(resolve, 2300));
     expect((await readdir(home)).includes("late")).toBe(false);
+  });
+});
+
+/** There is no Windows here: these run its way of doing things with programs of this system. */
+describe("a sign-in on Windows", () => {
+  const taskkill = async () => { const path = join(home, "taskkill"); await writeFile(path, `#!/bin/sh\necho "$@" >> "${home}/killed"\npkill -9 -P "$2"; kill -9 "$2"`); await chmod(path, 0o755); return path; };
+
+  it("starts the program that was put into the user's folder by hand, and fetches none", async () => {
+    await put("claude.exe"); const fetched = site(), installer = await make({ platform: "win32", fetch: fetched });
+    expect(() => installer.start("claude")).toThrow("Solum cannot install this here");
+    expect(await end(installer, "signIn")).toEqual({ id: "claude", step: "done", installed: true });
+    expect(await lines("calls")).toEqual(["auth status", "auth login", "auth status"]);
+    expect(await lines("checked")).toEqual([]); expect(fetched).not.toHaveBeenCalled();
+  });
+
+  it("ends with what it has started, through the tool of Windows", async () => {
+    await put("codex.exe", `#!/bin/sh\necho "$@" >> "${home}/calls"\ncase "$*" in "login status") exit 1 ;; login) (sleep 1; touch "${home}/late") & sleep 30 ;; esac`);
+    const installer = await make({ platform: "win32", taskkill: await taskkill() });
+    installer.signIn("codex");
+    await vi.waitFor(async () => expect(await lines("calls")).toEqual(["login status", "login"]), { timeout: 5000 });
+    installer.stop(); await installer.settled();
+    expect(seen(installer)).toEqual({ id: "codex", step: "stopped", installed: true });
+    expect(await lines("killed")).toEqual([expect.stringMatching(/^\/PID \d+ \/T \/F$/)]);
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    expect((await readdir(home)).includes("late")).toBe(false);
+  });
+
+  it("gets the folders that Windows needs, and no key", () => {
+    const env = programEnvironment("C:\\Users\\Ana", "win32", { PATH: "C:\\Tools;C:\\Windows\\System32", SystemRoot: "C:\\Windows", APPDATA: "C:\\Users\\Ana\\AppData\\Roaming", USERPROFILE: "C:\\other", ANTHROPIC_API_KEY: "hidden", SOLUM_SECRET: "hidden" });
+    expect(env).toEqual({ SystemRoot: "C:\\Windows", APPDATA: "C:\\Users\\Ana\\AppData\\Roaming", USERPROFILE: "C:\\Users\\Ana", PATH: "C:\\Tools;C:\\Windows\\System32;C:\\Users\\Ana\\.local\\bin;C:\\Windows" });
+    expect(programEnvironment("/home/ana", "linux", { PATH: "/opt/bin", APPDATA: "x" })).toEqual({ HOME: "/home/ana", PATH: "/opt/bin:/home/ana/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin" });
   });
 });
 
