@@ -4411,7 +4411,8 @@ export const ko = {
   "Another program has port {port} now, and a public address may still lead there. Switch that address off at once where you opened it, because Solum cannot do that. Then give your agents new tokens.": "지금 다른 프로그램이 포트 {port}을(를) 쓰고 있는데, 공개 주소가 아직 그리로 이어질 수 있습니다. Solum은 그 주소를 끌 수 없으니, 주소를 연 곳에서 지금 바로 끄세요. 그다음 에이전트마다 새 토큰을 만들어 주세요.",
   "Solum could not start the small program that keeps port {port} when Solum ends. So the inbox is closed there. Switch it on again to try once more.": "Solum이 꺼져도 포트 {port}을(를) 지키는 작은 프로그램을 시작하지 못했습니다. 그래서 작업함을 닫아 두었습니다. 다시 켜서 한 번 더 시도하세요.",
   "Solum could not start the small program that keeps port {port} when Solum ends. An address may only lead to a port that is kept, so nothing was changed. Try it again.": "Solum이 꺼져도 포트 {port}을(를) 지키는 작은 프로그램을 시작하지 못했습니다. 주소는 지켜지는 포트로만 이어질 수 있어서 아무것도 바꾸지 않았습니다. 다시 시도하세요.",
-  "It is there only while the inbox is open. Solum does not open it again by itself after a restart: press Open it again when you want it.": "작업함이 열려 있는 동안에만 열려 있습니다. Solum이 다시 시작될 때 저절로 다시 열지 않으니, 원할 때 '다시 열기'를 누르세요.",
+  "It is there only while Solum runs and the inbox is open. When Solum starts again, it opens this address again by itself, until you switch it off or close the inbox.": "Solum이 켜져 있고 작업함이 열려 있는 동안에만 열려 있습니다. Solum을 다시 켜면 이 주소도 자동으로 다시 열리며, 주소를 끄거나 작업함을 닫으면 더는 열리지 않습니다.",
+  "It opens again by itself when Solum starts, until you close it.": "닫을 때까지는 Solum을 다시 켜도 자동으로 다시 열립니다.",
   "Solum does not try the address by itself. Press the button to try it.": "Solum이 주소를 저절로 시험해 보지 않습니다. 시험해 보려면 버튼을 누르세요.",
   "The inbox opens only with the exact port and address that you were shown. Look at them again and say yes.": "작업함은 보여 준 포트와 주소를 그대로 지정해야만 열립니다. 다시 확인한 뒤 승인하세요.",
 

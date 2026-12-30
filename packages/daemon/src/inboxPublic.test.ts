@@ -280,13 +280,17 @@ describe("a public address with Tailscale Funnel", () => {
     for (const call of acts()) expect(call).toMatch(/^funnel --https=443 \d+$/);
   });
 
-  it.skipIf(process.platform === "win32")("keeps refusing everybody at a persisted address of the user's own across a restart, until the user opens the inbox again", async () => {
+  it.skipIf(process.platform === "win32")("opens again at an address of the user's own after a restart, and refuses everybody there when it was not opened by a press", async () => {
     await open(); await ok("PATCH", "", { url: OWN }); const { token } = await ok("POST", "/agents", { kind: "other", name: "Mine" });
     expect(await knock(port, token)).toBe(200);
     await ctx.inboxServer.close();
     // Something public may still lead to this port, so the next solumd keeps it, refusing everybody, also this agent's token.
     const next = await createSolumContext({ workspaceDir: path.join(dir, "workspace"), port: 0 });
     next.inbox.setDoor(ctx.inbox.door()); next.inbox.setKeptPorts(ctx.inbox.keptPorts());
+    const again = await createSolumContext({ workspaceDir: path.join(dir, "workspace"), port: 0 });
+    try { await again.inboxServer.start(); expect(again.inboxServer.status()).toMatchObject({ enabled: true, open: true, url: OWN }); expect(await knock(port, token)).toBe(200); }
+    finally { await again.inboxServer.close(); again.db.close(); }
+    next.inbox.setDoor({ approved: undefined });
     try {
       await next.inboxServer.start();
       expect(next.inbox.door().enabled).toBe(false); expect(next.inboxServer.status()).toMatchObject({ enabled: false, open: false, url: OWN, held: port });
@@ -317,7 +321,7 @@ describe("a public address with Tailscale Funnel", () => {
     expect(ctx.inboxServer.status()).toMatchObject({ open: true, url: "" }); expect(await knock(port, token)).toBe(401);
   });
 
-  it("is gone when solumd stops, and neither it nor the inbox comes back by itself when it starts", async () => {
+  it("is gone when solumd stops, and comes back with the inbox when it starts, at the same address and no other", async () => {
     await open(); await publish();
     const { token } = ctx.inbox.add("other", "Mine");
     await Promise.all([ctx.inboxServer.close(), ctx.funnel.stop()]);
@@ -326,18 +330,27 @@ describe("a public address with Tailscale Funnel", () => {
     try {
       expect(next.inbox.door()).toMatchObject({ enabled: true, url: FIRST, funnel: { address: FIRST } });
       await next.inboxServer.start();
-      // Nothing opens by itself: the inbox stays closed, nothing serves the agent's token, and nothing is opened in Tailscale.
-      expect(next.inbox.door().enabled).toBe(false); expect(next.inboxServer.status()).toMatchObject({ open: false }); expect(next.funnel.status()).toBeUndefined();
-      for (const answer of [await knock(port), await knock(port, token)]) expect([undefined, 401]).toContain(answer); expect(opened()).toEqual([]); expect(acts()).toHaveLength(1);
-      // Only the user's press opens it again, at the exact port and address that were shown.
-      await next.inboxServer.change({ enabled: true, port, url: FIRST });
-      expect(next.inboxServer.status()).toMatchObject({ open: true, url: FIRST }); expect(await knock(port, token)).toBe(200);
-      // 443 is what the user said yes to, so another free one would not do. The address too waits for the user's press.
-      expect(opened()).toEqual([]); await next.funnel.open(FIRST); expect(next.funnel.status()).toMatchObject({ state: "open", address: FIRST }); expect(opened()).toHaveLength(1);
+      expect(next.inboxServer.status()).toMatchObject({ enabled: true, open: true, url: FIRST }); expect(await knock(port, token)).toBe(200);
+      // 443 is what the user said yes to, so another free one would not do.
+      expect(opened()).toEqual([]); await next.funnel.resume(); expect(next.funnel.status()).toMatchObject({ state: "open", address: FIRST }); expect(opened()).toHaveLength(1);
+      expect(next.inboxServer.status()).toMatchObject({ open: true, url: FIRST }); await next.funnel.resume(); expect(acts()).toHaveLength(2);
       await next.funnel.close(); set({ mode: "hang" });
       const opening = next.funnel.open(FIRST); await vi.waitFor(() => expect(acts()).toHaveLength(3), 30_000);
       await Promise.all([next.inboxServer.close(), next.funnel.stop(), opening.catch(() => {})]); expect(next.inbox.door().funnel).toBeUndefined();
     } finally { await next.inboxServer.close(); await next.funnel.stop(); next.db.close(); }
+  });
+
+  it("opens no address again that is not the one of the inbox any more", async () => {
+    await open(); await publish(); await Promise.all([ctx.inboxServer.close(), ctx.funnel.stop()]); const before = acts().length;
+    const next = await createSolumContext({ workspaceDir: path.join(dir, "workspace"), port: 0 });
+    try {
+      await next.inboxServer.start(); set({ mode: "hang" });
+      const again = next.funnel.resume(); await vi.waitFor(() => expect(acts()).toHaveLength(before + 1), 30_000);
+      // The user takes another one while Tailscale is still at it.
+      await next.inboxServer.change({ enabled: true, port, url: OWN }); await again;
+      expect(next.inbox.door().url).toBe(OWN); expect(opened()).toEqual([]); expect(next.inboxServer.status()).toMatchObject({ open: true, url: OWN });
+      await next.funnel.close(); await next.funnel.resume(); expect(acts()).toHaveLength(before + 1); expect(next.inbox.door()).toMatchObject({ url: OWN });
+    } finally { next.inbox.setDoor({ url: "", funnel: undefined }); set({ mode: "ok", config: null }); await Promise.all([next.inboxServer.close(), next.funnel.stop()]); next.db.close(); for (const pid of holders()) process.kill(Number(pid), "SIGKILL"); }
   });
 
   it.skipIf(process.platform === "win32")("keeps the public target refusing everybody after solumd is killed, until the route is gone", async () => {

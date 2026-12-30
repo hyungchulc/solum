@@ -138,7 +138,10 @@ export interface InboxAgent {
   waiting: number;
   claimed: number;
 }
-export interface InboxDoor { enabled: boolean; port: number; /** The https address of the tunnel. */ url: string; /** The address that the user has let Solum open with Tailscale. It is there only while solumd runs. */ funnel?: { address: string } }
+export interface InboxDoor { enabled: boolean; port: number; /** The https address of the tunnel. */ url: string; /** The address that the user has let Solum open with Tailscale. It is there only while solumd runs. */ funnel?: { address: string }; approved?: ApprovedDoor }
+
+/** The user's last press that opened the inbox, for this exact workspace, port and address. Only with it does the inbox open again after a start. */
+export interface ApprovedDoor { workspace: string; port: number; url: string }
 
 export interface ClaimedTask { id: string; claim: string; text: string; /** 1 for the first time. */ attempt: number; leaseUntil: string }
 
