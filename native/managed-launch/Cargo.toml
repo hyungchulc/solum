@@ -3,6 +3,7 @@ name = "solum-managed-launch"
 version = "0.1.0"
 edition = "2021"
 publish = false
+license-file = "../../LICENSE"
 description = "Solum managed daemon startup receipt protocol"
 
 [dependencies]

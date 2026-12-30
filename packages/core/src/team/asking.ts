@@ -52,6 +52,9 @@ export class Asking {
 
   private constructor(private readonly team: Team, private readonly caller: Caller, private readonly person: string, private readonly explicitRbac?: RetrievalRbac) {}
 
+  /** The id of this question's row in `team_log`: the row that holds the number kept back and the stored policy that applied. */
+  get logId(): string { return this.id; }
+
   static async open(team: Team, { channel, id, agent }: Caller, rbac?: RetrievalRbac): Promise<Asking> {
     const { sqlite } = team.db;
     const row = sqlite.prepare("SELECT p.id FROM team_identities i JOIN team_people p ON p.id = i.person_id WHERE i.channel = ? AND i.external_id = ? AND p.active = 1").get(channel, id);
@@ -87,6 +90,16 @@ export class Asking {
     }
     if (this.explicitRbac) gates.push(this.explicitRbac);
     return gates;
+  }
+
+  /**
+   * What the gates of this question are made of right now (the stored policy with its revision or none, the person's stored
+   * keys, an explicit rbac) as text, so that a change during an await is seen (#159).
+   */
+  private gateKey(): string {
+    const stored = this.team.retrievalPolicy();
+    const keys = this.person ? this.team.memberships(this.person) : null;
+    return JSON.stringify([stored ? [stored.id, stored.revision, stored.policy] : null, keys, this.explicitRbac ?? null]);
   }
 
   /** Writes the id and revision of the stored policy into the log row of this question, and nothing else about it. */
@@ -199,6 +212,8 @@ export class Asking {
   private async find(query: string, { limit, records = limit, pages = limit, ...filters }: RecordSearchFilters & { limit: number; records?: number; pages?: number }): Promise<TeamHit[]> {
     const { db, hub } = this.team;
     const gates = this.gate();
+    // What the gates were made of before anything is awaited, so a change while the searches run keeps what was found back.
+    const gateKey = this.gateKey();
     const found = await new RecordSearch(db).searchAmong(query, () => readableRecords(this.person, this.caller, this.rights()), {
       ...filters, limit: records,
       // Candidates that the company policy keeps back are gone before anything is ranked or counted, so they move nothing either.
@@ -221,6 +236,8 @@ export class Asking {
       ...inMemory.map(({ path, title, excerpt }) => ({ id: `page:${place}${path}` as const, title, type: "page" as const, excerpt })),
       ...found.hits.map(({ recordId, title, type, at, excerpt }) => ({ id: `record:${recordId}` as const, title, type, at, excerpt })),
     ];
+    // The policy, the keys or the explicit gate changed while the searches were awaited: what was found under the older gate does not go out.
+    if (this.gateKey() !== gateKey) return [];
     // Reading the pages took a while.
     return this.still(hits);
   }
@@ -230,10 +247,15 @@ export class Asking {
     return items.filter(({ id }) => allowed.has(id));
   }
 
-  /** Records and memory pages, best first, pages in front. With a filter, only records, because pages have none of that. */
-  async search(query: string, { limit = 20, ...filters }: RecordSearchFilters & { limit?: number } = {}): Promise<TeamHit[]> {
+  /**
+   * Records and memory pages, best first, pages in front. With a filter, only records, because pages have none of that.
+   * `limit` bounds records and pages alike; `total`, when given, bounds the entries in all, and only the ones returned
+   * are recorded in the log as given out.
+   */
+  async search(query: string, { limit = 20, total, ...filters }: RecordSearchFilters & { limit?: number; total?: number } = {}): Promise<TeamHit[]> {
     await this.look();
-    const hits = await this.find(query, { ...filters, limit });
+    const all = await this.find(query, { ...filters, limit });
+    const hits = total === undefined ? all : all.slice(0, Math.max(0, Math.floor(total)));
     this.note(hits.map(({ id }) => id));
     return hits;
   }

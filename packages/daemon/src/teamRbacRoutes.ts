@@ -2,11 +2,11 @@ import {
   assertExecutionAllowed, canRetrieveItem, cleanRetrievalMemberships, RETRIEVAL_RBAC_LIMITS, RETRIEVAL_RBAC_REASONS, Team,
   validateRetrievalItemMeta, validateRetrievalPolicy,
   type MembershipKeys, type RetrievalAccessPolicy, type RetrievalDecision, type RetrievalItemMeta, type RetrievalPrincipal,
-  type StoredMembership, type StoredRetrievalPolicy,
+  type StoredMembership, type StoredRetrievalPolicy, type TeamHit,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
-import { InputError, optBoolean, optStrings, reqString, type Input } from "./validate.js";
+import { InputError, optBoolean, optCount, optStrings, reqString, type Input } from "./validate.js";
 
 /**
  * The daemon's part of the team retrieval policy and each person's role and group keys of #159 (Slice 4). The store
@@ -15,7 +15,9 @@ import { InputError, optBoolean, optStrings, reqString, type Input } from "./val
  *
  * - `GET /api/team/rbac` — the active policy, every stored policy (active or switched off) with its id and revision,
  *   and the stored role and group keys of each person. Read-only and not audited; a personal workspace (no team
- *   tables) answers `{ teamEnabled: false, policy: null, policies: [], memberships: [] }`.
+ *   tables) answers `{ teamEnabled: false, policy: null, policies: [], memberships: [] }`. It reads through
+ *   `sqlite_schema` probes and direct SELECTs, never through `Team.of` (which installs the team schema), so a legacy
+ *   team workspace made before the #159 tables keeps its schema and answers `teamEnabled: true` with no policy or keys.
  * - `PUT /api/team/rbac/policy` — body `{ id, policy }`: saves a policy under that id and makes it the active one
  *   (revision +1 on every save of the same id). Needs the header `X-Solum-Request: 1` (403 without it). The policy is
  *   checked with `validateRetrievalPolicy` — the same reader the retrieval filter uses — before anything is audited
@@ -37,7 +39,17 @@ import { InputError, optBoolean, optStrings, reqString, type Input } from "./val
  *   stores nothing, changes no row, writes no audit entry and reads no document or page — only the id, path and tags
  *   the caller passes in each item. Needs the header. `policy` left out uses the active stored policy (`policySource`
  *   `"provided"`, `"stored"`, or `"none"` when no policy is in effect); `principal` or `personId` names who is asking
- *   (`personId` reads that person's stored role and group keys, as a question does).
+ *   (`personId` reads that person's stored role and group keys, as a question does). It uses the same read-only probes
+ *   as `GET /api/team/rbac` and installs no team schema on a legacy team workspace.
+ * - `POST /api/team/search` — a local owner's **search-as preview** through the real `team.ask(caller)` search path
+ *   (Slice 7): body `{ personId, query, limit? }` (`limit` default 10, clamped to 1–50) answers `{ hits, heldCount,
+ *   policyId, policyRevision }`. Needs the header (403 without it); a personal workspace is 409 and an unknown
+ *   `personId` is 404. The question is opened as one of the person's verified channel identities and marked in its log
+ *   row with agent `team_search_preview`, so `team.ask` itself loads the stored policy and the person's keys, gates
+ *   every candidate before any ranking and leaves its own `team_log` row — no model is called and no filter is copied
+ *   here. `hits` (and the log's given ids) are bounded to `limit` in all; `heldCount` never names what was kept back.
+ *   It takes `personId` from the body and is not a member-facing authenticated API. No audit entry is written: the
+ *   question's `team_log` row is the record.
  *
  * Every write needs a team in this workspace: in a personal workspace the reads answer `teamEnabled: false` and the
  * writes are 409. The local request boundary (another site's `Origin` 403, another workspace's `X-Solum-Workspace`
@@ -119,11 +131,70 @@ function personExists(team: Team, personId: string): boolean {
   return team.db.sqlite.prepare("SELECT 1 FROM team_people WHERE id = ?").get(personId) !== undefined;
 }
 
-/** The current policies and keys of the workspace, or the safe empty answer of a personal workspace. */
+/** Whether a table is in the schema. Reads `sqlite_schema` only — the probe never creates the table. */
+function hasTable(ctx: SolumContext, name: string): boolean {
+  return ctx.db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) !== undefined;
+}
+
+/** A stored policy row read back as `Team.listRetrievalPolicies()` reads it; a policy that cannot be parsed is null (fail-closed). */
+function storedPolicy(row: Record<string, unknown>): StoredRetrievalPolicy {
+  let policy: RetrievalAccessPolicy | null;
+  try { policy = JSON.parse(row.policy as string) as RetrievalAccessPolicy; } catch { policy = null; }
+  return { id: row.id as string, revision: row.revision as number, active: row.active === 1, policy: policy as RetrievalAccessPolicy, updatedAt: row.updated_at as string };
+}
+
+/** The active stored policy, read without installing the team schema; null when the #159 table or an active row is absent. */
+function readActivePolicy(ctx: SolumContext): StoredRetrievalPolicy | null {
+  if (!hasTable(ctx, "team_rbac_policies")) return null;
+  const row = ctx.db.sqlite.prepare("SELECT id, revision, active, policy, updated_at FROM team_rbac_policies WHERE active = 1 ORDER BY updated_at DESC, id DESC LIMIT 1").get();
+  return row ? storedPolicy(row as Record<string, unknown>) : null;
+}
+
+/** Every stored policy (active or switched off), read without installing the team schema; empty when its table is absent. */
+function readStoredPolicies(ctx: SolumContext): StoredRetrievalPolicy[] {
+  if (!hasTable(ctx, "team_rbac_policies")) return [];
+  return (ctx.db.sqlite.prepare("SELECT id, revision, active, policy, updated_at FROM team_rbac_policies ORDER BY id").all() as Record<string, unknown>[])
+    .map(storedPolicy);
+}
+
+/** Parse the role and group keys of one `team_rbac_people` row as `Team.memberships()` does: bad JSON or non-arrays are null. */
+function membershipKeys(row: { roles: unknown; groups: unknown }): MembershipKeys | null {
+  try {
+    const roles: unknown = JSON.parse(row.roles as string), groups: unknown = JSON.parse(row.groups as string);
+    if (!Array.isArray(roles) || !Array.isArray(groups)) return null;
+    return { roles: roles as string[], groups: groups as string[] };
+  } catch { return null; }
+}
+
+/** One person's stored role and group keys, read without installing the team schema; null when the table or row is absent. */
+function readMembership(ctx: SolumContext, personId: string): MembershipKeys | null {
+  if (!hasTable(ctx, "team_rbac_people")) return null;
+  const row = ctx.db.sqlite.prepare("SELECT roles, groups FROM team_rbac_people WHERE person_id = ?").get(personId) as { roles: unknown; groups: unknown } | undefined;
+  return row ? membershipKeys(row) : null;
+}
+
+/** Every person's stored keys, read without installing the team schema; empty when the table is absent, damaged rows left out. */
+function readAllMemberships(ctx: SolumContext): StoredMembership[] {
+  if (!hasTable(ctx, "team_rbac_people")) return [];
+  const rows = ctx.db.sqlite.prepare("SELECT person_id, roles, groups, updated_at FROM team_rbac_people ORDER BY person_id").all() as
+    { person_id: unknown; roles: unknown; groups: unknown; updated_at: unknown }[];
+  const out: StoredMembership[] = [];
+  for (const row of rows) {
+    const keys = membershipKeys(row);
+    if (keys) out.push({ personId: row.person_id as string, ...keys, updatedAt: row.updated_at as string });
+  }
+  return out;
+}
+
+/**
+ * The current policies and keys of the workspace, or the safe empty answer of a personal workspace (#159, Slice 9).
+ * Read-only: it probes `sqlite_schema` and SELECTs directly instead of going through `Team.of`, which installs the
+ * team schema. A legacy team workspace (made before the #159 tables) answers as a team with no stored policy or keys
+ * and keeps its schema untouched.
+ */
 export function teamRbacStatus(ctx: SolumContext): TeamRbacStatus {
-  const team = teamOf(ctx);
-  if (!team) return { teamEnabled: false, policy: null, policies: [], memberships: [] };
-  return { teamEnabled: true, policy: team.retrievalPolicy(), policies: team.listRetrievalPolicies(), memberships: team.listMemberships() };
+  if (!hasTable(ctx, "team_people")) return { teamEnabled: false, policy: null, policies: [], memberships: [] };
+  return { teamEnabled: true, policy: readActivePolicy(ctx), policies: readStoredPolicies(ctx), memberships: readAllMemberships(ctx) };
 }
 
 /** `GET /api/team/rbac`: reads the active policy, every stored policy and every person's keys. Writes nothing, audits nothing. */
@@ -299,9 +370,10 @@ export function evaluateTeamRbac({ ctx, body, asked }: TeamRbacCall): TeamRbacEv
     throw new InputError("principal must be an object.");
   }
 
-  // The team is opened only when the stored policy or a person's stored keys are needed: a dry run with a provided
-  // policy and principal reads nothing from the database at all.
-  const team = providedPerson !== undefined || providedPolicy === undefined ? teamOf(ctx) : null;
+  // The team store is probed only when the stored policy or a person's stored keys are needed: a dry run with a provided
+  // policy and principal reads nothing from the database at all. Reads go through the read-only probes above, never
+  // through `Team.of`, so a legacy team workspace keeps its schema (no DDL).
+  const hasTeam = (providedPerson !== undefined || providedPolicy === undefined) && hasTable(ctx, "team_people");
 
   let policy: RetrievalAccessPolicy | null = null;
   let policySource: TeamRbacPolicySource = "none";
@@ -309,8 +381,8 @@ export function evaluateTeamRbac({ ctx, body, asked }: TeamRbacCall): TeamRbacEv
     try { validateRetrievalPolicy(providedPolicy); } catch (error) { throw new InputError((error as Error).message); }
     policy = providedPolicy as RetrievalAccessPolicy;
     policySource = "provided";
-  } else if (team) {
-    const stored = team.retrievalPolicy();
+  } else if (hasTeam) {
+    const stored = readActivePolicy(ctx);
     // A stored row that cannot be read back comes as a null policy: it stays "stored" and the filter denies everything.
     if (stored) { policy = stored.policy; policySource = "stored"; }
   }
@@ -319,12 +391,12 @@ export function evaluateTeamRbac({ ctx, body, asked }: TeamRbacCall): TeamRbacEv
   if (providedPrincipal !== undefined) {
     principal = providedPrincipal as RetrievalPrincipal;
   } else {
-    if (!team) throw new HttpError(409, "This workspace has no team, so a person's stored role and group keys cannot be read.");
+    if (!hasTeam) throw new HttpError(409, "This workspace has no team, so a person's stored role and group keys cannot be read.");
     const personId = providedPerson as string;
-    const row = team.db.sqlite.prepare("SELECT active FROM team_people WHERE id = ?").get(personId);
+    const row = ctx.db.sqlite.prepare("SELECT active FROM team_people WHERE id = ?").get(personId) as { active?: unknown } | undefined;
     if (!row) throw new HttpError(404, "There is no such person.");
     // As in a question: a person who is switched off has no keys, so the empty principal keeps everything back.
-    const keys = row.active === 1 ? team.memberships(personId) : null;
+    const keys = row.active === 1 ? readMembership(ctx, personId) : null;
     principal = { id: personId, roles: keys?.roles ?? [], groups: keys?.groups ?? [] };
   }
 
@@ -336,4 +408,63 @@ export function evaluateTeamRbac({ ctx, body, asked }: TeamRbacCall): TeamRbacEv
   });
   const allowedCount = results.filter((result) => result.allowed).length;
   return { results, allowedCount, deniedCount: results.length - allowedCount, policySource };
+}
+
+/** The default and the upper bound of `limit` on a team search. A larger value is clamped to the bound. */
+const SEARCH_LIMIT_DEFAULT = 10, SEARCH_LIMIT_MAX = 50;
+/** The agent noted on the question's log row: a local "search as this person" preview of the workspace's owner, not a message from the person's channel. */
+const SEARCH_AGENT = "team_search_preview";
+
+/** What `POST /api/team/search` answers: the hits of the question, and as a number and ids only what it kept back and the stored policy that applied. */
+export interface TeamSearchResult {
+  /** What `team.ask` found for the query, best first (memory pages in front, then records); nothing it kept back is in here. */
+  hits: TeamHit[];
+  /** How many entries the question kept back, from its own `team_log` row. Only the number. */
+  heldCount: number;
+  /** The id of the stored company retrieval policy that was in effect for the question, or null when none was. */
+  policyId: string | null;
+  /** The revision of that stored policy, or null when none was in effect. */
+  policyRevision: number | null;
+}
+
+/**
+ * `POST /api/team/search`: one question of a person through the real `team.ask(caller)` search path (#159, Slice 7).
+ * The caller is one of the person's verified channel identities (the first by channel and id), so the stored active
+ * policy and the stored role and group keys of that person gate every candidate inside `team.ask` before anything is
+ * ranked or counted, with no model call and no second filter here. This is the local owner's **search-as preview**
+ * behind the daemon's local boundary and the app header — `personId` comes from the body, so it is not a member-facing
+ * authenticated API and must not be put on a shared transport until a server binds the request's verified principal
+ * itself. The log row names the simulated target as its person and marks the preview with `agent` `team_search_preview`.
+ * A switched-off or unlinked person reads as nobody and gets nothing (fail-closed). The answer carries the hits and,
+ * from the question's own `team_log` row, the held count and the stored policy id and revision — never an id, title,
+ * path or text of what was kept back. Needs the header `X-Solum-Request: 1` (403 without it); a personal workspace is
+ * 409 and an unknown person is 404.
+ */
+export async function searchTeam({ ctx, body, asked }: TeamRbacCall): Promise<TeamSearchResult> {
+  requireAsked(asked, "A team search");
+  onlyKeys(body, ["personId", "query", "limit"], "A team search");
+  const personId = reqString(body, "personId"), query = reqString(body, "query");
+  const limit = Math.min(SEARCH_LIMIT_MAX, Math.max(1, optCount(body, "limit") ?? SEARCH_LIMIT_DEFAULT));
+  const team = teamOf(ctx);
+  if (!team) throw new HttpError(409, "This workspace has no team, so a team search cannot be run.");
+  if (!personExists(team, personId)) throw new HttpError(404, "There is no such person.");
+
+  // One of the identities a front end has verified for this person. A person with none linked cannot be opened as
+  // anybody, so the question reads as a stranger's and finds nothing, as a question without a verified identity does.
+  const identity = team.db.sqlite.prepare(
+    "SELECT channel, external_id FROM team_identities WHERE person_id = ? ORDER BY channel, external_id LIMIT 1",
+  ).get(personId) as { channel: string; external_id: string } | undefined;
+  const asking = await team.ask(identity
+    ? { channel: identity.channel, id: identity.external_id, agent: SEARCH_AGENT }
+    : { channel: "", id: "", agent: SEARCH_AGENT });
+  // The search of the real question, bounded to `limit` entries in all (memory pages first, then records as team.ask
+  // orders them), so the question's log lists exactly the entries that are answered.
+  const hits = await asking.search(query, { limit, total: limit });
+  // The values team.ask itself left in the question's row: how many it kept back, and the stored policy that applied.
+  const row = team.db.sqlite.prepare("SELECT held, policy_id, policy_revision FROM team_log WHERE id = ?").get(asking.logId) as
+    { held: number; policy_id: string | null; policy_revision: number | null } | undefined;
+  return {
+    hits, heldCount: row?.held ?? 0,
+    policyId: row?.policy_id ?? null, policyRevision: row?.policy_revision ?? null,
+  };
 }

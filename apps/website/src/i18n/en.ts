@@ -6,11 +6,11 @@ export const en = {
   "otherLangName": "Switch to Korean",
   "meta": {
     "title": "Solum | Save Your Breath. It Read the Screen.",
-    "description": "Solum sees what is on your screen and knows you through one local memory shared across Claude Code, Codex, Antigravity, and other AI agents, so your AI gets the work done without the explanation. Free for personal use. Join the waitlist for macOS, Windows, Linux, iOS, or Android.",
+    "description": "Solum sees what is on your screen and knows you through one local memory shared across Claude Code, Codex, Antigravity, and other AI agents, so your AI gets the work done without the explanation. Personal non-commercial self-builds from authorized source are free; official installers may be offered separately. Join the waitlist for macOS, Windows, Linux, iOS, or Android.",
     "privacyTitle": "Your memories stay yours",
     "privacyDescription": "See what Solum keeps on your device, what it shares with AI services, and what this site stores when you join the waitlist.",
-    "licenseTitle": "Free for personal use",
-    "licenseDescription": "Solum is free for personal, non-commercial use. Companies and organizations need a separate license.",
+    "licenseTitle": "License",
+    "licenseDescription": "Personal, non-commercial self-builds from authorized source are free. Official installers may be offered separately, and companies and organizations need a separate prior written license.",
     "notFoundTitle": "No memory of this page",
     "ogAlt": "Solum. Save your breath. It read the screen.",
     "ogTitle": "Save your breath. It read the screen.",
@@ -225,8 +225,8 @@ export const en = {
       },
       {
         "icon": "free",
-        "title": "Free for individuals",
-        "body": "Bring your own AI accounts. Personal, non-commercial use costs nothing."
+        "title": "Personal self-build free",
+        "body": "Bring your own AI accounts. Personal, non-commercial self-builds from authorized source are free; official installers with updates may be offered separately."
       }
     ],
     "moreLink": "See how we protect your privacy"
@@ -271,7 +271,7 @@ export const en = {
   "companies": {
     "label": "Teams & companies",
     "title": "Bring Solum to your team.",
-    "body": "Solum is free for personal use. If your company or organization wants to use it, tell us a bit about your team.",
+    "body": "Personal, non-commercial self-builds from authorized source are free, and official installers may be offered separately. If your company or organization wants to use Solum (built from source or from an official installer), tell us a bit about your team.",
     "licenseLink": "Read license summary",
     "form": {
       "company": "Company or organization",
@@ -380,24 +380,28 @@ export const en = {
   },
   "license": {
     "kicker": "License",
-    "title": "Free for personal use",
-    "lead": "A plain-language summary. The full license text shipped with the app is the binding version.",
+    "title": "Proprietary license",
+    "lead": "A plain-language summary. The full license text included with Solum is the binding version.",
     "rows": [
       [
-        "Individuals",
-        "Free for your own personal, non-commercial use."
+        "Personal self-build",
+        "Where the source is made available by the owner, individuals may build from source and use their self-built copy free of charge for personal, non-commercial purposes."
+      ],
+      [
+        "Official builds & updates",
+        "Prebuilt, signed, packaged, or auto-updating official installers are not granted free under the source terms and may be offered separately (free or paid)."
       ],
       [
         "Companies & organizations",
-        "Requires a separate written license, including work use by employees or contractors."
+        "Requires a separate prior written license, including work use by employees or contractors, regardless of whether Solum is built from source or installed from an official build."
       ],
       [
         "What is not allowed without permission",
-        "Copying, redistributing, modifying, reverse engineering, selling, renting, or offering Solum as a service to others."
+        "Reselling, selling, redistributing, rebranding, repackaging, distributing unchanged or modified copies or paid/free bundles, or hosting Solum as a service to others."
       ],
       [
-        "Third-party components",
-        "Bundled libraries and fonts keep their respective licenses."
+        "GitHub & third-party rights",
+        "The source is public on GitHub; GitHub Terms of Service platform rights apply on GitHub only, and bundled third-party library and font licenses remain respected."
       ],
       [
         "Warranty",
@@ -412,7 +416,7 @@ export const en = {
     "title": "What Solum is today",
     "definition": "Solum is a local-first desktop workspace for one person. It keeps notes, tasks, projects, chats, meetings, and memory in a folder on your own computer, and lets the AI models and agents you already use work with them.",
     "status": "Solum is still in development. There is no public download, released version, or release date yet. Today it runs on macOS. It does not record your screen yet: screen capture, writing at your cursor, voice mode, phone apps, and sync between devices are still to come.",
-    "license": "Solum is free for personal, non-commercial use. Companies and organizations need a separate license.",
+    "license": "Personal, non-commercial self-builds from authorized source are free. Official installers may be offered separately, and companies and organizations need a separate prior written license.",
     "pageNote": "Overview of Solum, what works today, what is planned, and the waitlist.",
     "faqLink": "Questions and answers",
     "compareLink": "Compare with Notion and Obsidian"
@@ -455,8 +459,8 @@ export const en = {
         "id": "price",
         "q": "How much does Solum cost?",
         "a": [
-          "Solum is free for individuals for personal, non-commercial use. The AI accounts you connect are your own, and their providers set what those cost.",
-          "Any use by or for a company or organization needs a separate written license. That includes using it for work as an employee or contractor. To ask for one, contact the owner on GitHub."
+          "Personal, non-commercial self-builds from authorized source are free; official installers with automatic updates may be offered separately (free or paid). The AI accounts you connect are your own, and their providers set what those cost.",
+          "Any use by or for a company or organization needs a separate prior written license, whether Solum is built from source or installed from an official build. That includes using it for work as an employee or contractor. To ask for one, contact the owner on GitHub."
         ],
         "links": [
           [
@@ -473,7 +477,7 @@ export const en = {
         "id": "source",
         "q": "Is Solum open source?",
         "a": [
-          "No. Solum is proprietary software and is not open source. It may not be copied, changed, or redistributed without permission."
+          "No. Solum is proprietary software and is not open source. Individuals may clone, build and modify the source locally for their own personal, non-commercial use, but it may not be redistributed, resold, or offered as a service without permission."
         ],
         "links": [
           [
@@ -580,7 +584,7 @@ export const en = {
       ],
       [
         "Price",
-        "Free for personal, non-commercial use. Companies need a license.",
+        "Personal non-commercial self-builds from authorized source are free; official installers may be offered separately. Companies need a license.",
         "Free plan. Plus is listed at $10 and Business at $20 per seat and month. Enterprise on request.",
         "Free, also for work. Optional: Sync from $4 a month, Publish from $8 a month, and a commercial license at $50 per user and year."
       ],
