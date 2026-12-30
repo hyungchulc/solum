@@ -240,7 +240,7 @@ it('has no button where no speech can be recognized, and is a button that everyb
 })
 
 it('says in the settings where the speech is recognized, as it is here and not as it usually is', async () => {
-  const page = render(<WhereVoiceRuns language="ko-KR"/>); await pass(0); expect(said()).toBe('The speech is recognized on this computer.')
-  Engine.here = 'unavailable'; page.rerender(<WhereVoiceRuns language="ja-JP"/>); expect(said()).toBe('Checking…'); await pass(0); expect(said()).toContain('cannot promise that the sound stays on this computer')
-  vi.stubGlobal('SpeechRecognition', undefined); page.rerender(<WhereVoiceRuns language="en-US"/>); await pass(0); expect(said()).toBe('This app cannot recognize speech here.')
+  const page = render(<WhereVoiceRuns data={{} as Bootstrap} language="ko-KR"/>); await pass(0); expect(said()).toBe('The speech is recognized on this computer.')
+  Engine.here = 'unavailable'; page.rerender(<WhereVoiceRuns data={{} as Bootstrap} language="ja-JP"/>); expect(said()).toBe('Checking…'); await pass(0); expect(said()).toContain('cannot promise that the sound stays on this computer')
+  vi.stubGlobal('SpeechRecognition', undefined); page.rerender(<WhereVoiceRuns data={{} as Bootstrap} language="en-US"/>); await pass(0); expect(said()).toBe('This app cannot recognize speech here.')
 })

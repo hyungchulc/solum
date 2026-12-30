@@ -296,7 +296,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'voiceLanguage', 'Spoken language', [{ value: '', label: t('Same as the captions') }, ...CAPTION_LANGUAGES.map(code => ({ value: code, label: languageNames.of(code) ?? code }))])}
           {field('general', 'voiceSendOnRelease', 'Send as soon as I let go', undefined, 'The whole message is sent, with what was written before. Off, it waits for you to read it.')}
           {field('general', 'voiceElsewhere', 'Allow speech recognition that may send the sound away', undefined, 'Only used where the speech cannot be recognized on this computer, and never in private mode or for a chat that stays here.')}
-          <div className="px-4 pb-3"><WhereVoiceRuns language={spokenLanguage(settings, locale)}/></div>
+          <div className="px-4 pb-3"><WhereVoiceRuns data={data} language={spokenLanguage(settings, locale)}/></div>
         </Group>
         <Group title={t('Startup')} >
           {field('general', 'launchAtLogin', 'Launch at login')}

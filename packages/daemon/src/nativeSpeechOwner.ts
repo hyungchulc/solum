@@ -8,7 +8,7 @@ import {AUDIO,RECORDING_LIMITS,isIncognito,wavHeader,TRANSCRIPT_LIMITS,getSettin
 
 const HEADER=44,MAX_AUDIO=HEADER+RECORDING_LIMITS.seconds*AUDIO.bytesPerSecond,MAX_REPLY=2*1024*1024,MAX_REQUEST=8*1024;
 /** The longest message that is spoken, as in the app, and how long solumd works on one before it gives up. */
-const SPOKEN_MS=120_000,SPOKEN_BYTES=HEADER+SPOKEN_MS/1000*AUDIO.bytesPerSecond,SPOKEN_DEADLINE_MS=125_000;
+const SPOKEN_MS=120_000,SPOKEN_BYTES=HEADER+SPOKEN_MS/1000*AUDIO.bytesPerSecond,SPOKEN_DEADLINE_MS=125_000,CHECK_MS=10_000;
 /** The folder of a message that is being recognized. Its own name, because only these are removed after a crash. */
 const SPOKEN_FOLDER=".solum-voice-",SPOKEN_LEFT=/^\.solum-voice-[A-Za-z0-9]{6}$/;
 const FRAME=AUDIO.bytesPerSecond/10,LEAST=200,MOST=600,PAUSE=5;
@@ -411,7 +411,7 @@ export class NativeSpeechService{
     if(!this.hears)return "helperUnavailable";
     if(this.active)return "busy";
     if(this.known.has(language))return;
-    const mine=(this.checking??Promise.resolve()).then(()=>this.known.has(language)?undefined:this.owner!.language!(language,this.checks.signal)).catch(():SpeechFailure=>"recognitionFailed");
+    const mine=(this.checking??Promise.resolve()).then(()=>this.known.has(language)?undefined:this.owner!.language!(language,AbortSignal.any([this.checks.signal,AbortSignal.timeout(CHECK_MS)]))).catch(():SpeechFailure=>"recognitionFailed");
     this.checking=mine;
     const problem=await mine;
     if(!problem)this.known.add(language);

@@ -184,6 +184,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/recording` | — | write | — | — | Starts a manual recording (`title`, optional `lease`) |
 | POST | `/api/recording/audio` | — | write | — | — | Accepts recorded audio for the active recording |
 | POST | `/api/recording/end` | cond. | write | — | — | Ends a recording; `completed: true` (a normal stop, needs `lease`) is honoured only with `X-Solum-Request: 1`, otherwise audio is kept without enrolling a transcript/summary |
+| POST | `/api/speech` | yes (managed) | pure | — | #184 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else |
+| POST | `/api/speech/language` | yes (managed) | pure | — | #184 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito |
 | POST | `/api/captions/translate` | — | pure | — | — | Translates live caption lines |
 | POST | `/api/captions/answer` | — | write | ⚠ sent text | — | Answers a question from meeting captions with the allowed tools: sends captions to a model (outbound, recorded in the sent log) |
 | POST | `/api/views` | — | write | — | — | Creates a saved view |
@@ -635,7 +637,7 @@ Beyond the 72 `startsPrograms` routes (`yes` in the tables), these handlers chec
 `DELETE /api/connectors/google/drive/picked/:fileId`, the seven writes/evaluate/search of `/api/team/*`
 (not `GET /api/team/rbac`). Conditional: `POST /api/chat` with `sessionId`, `POST /api/recording/end` with
 `completed: true`. Managed: the six `/api/task-runs*` routes, `GET /api/desktop/context`,
-`POST /api/records/:id/auto-summary/retry`. In **recovery-only mode**, every non-GET route still allowed
+`POST /api/records/:id/auto-summary/retry`, `POST /api/speech`, `POST /api/speech/language`. In **recovery-only mode**, every non-GET route still allowed
 (`POST /api/backups/restore`, `DELETE /api/backups/restore/:id`, `POST /api/recovery/continue-empty`) also needs
 the managed credential, `X-Solum-Request: 1` and the exact `X-Solum-Workspace` (403 otherwise).
 

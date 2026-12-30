@@ -1,4 +1,5 @@
 import type { MessageKey } from './i18n'
+import { macSpeech, whereNow, WHY_NOT, type Mac, type MacProblem } from './macSpeech'
 import { speech, voiceSpeech, type SpeechProblem } from './speech'
 import { joinSpoken } from './voiceText'
 
@@ -16,39 +17,46 @@ const ENDED = {
   captions: 'Nobody listens for the message any more, because the captions listen now.',
   solumd: 'Nobody listens any more, because solumd does not answer.',
 } as const satisfies Record<VoiceEnd, MessageKey>
-export type VoiceNote = (typeof ENDED)[VoiceEnd] | SpeechProblem | typeof OTHERS[number]
+type Problem = SpeechProblem | MacProblem
+export type VoiceNote = (typeof ENDED)[VoiceEnd] | Problem | typeof OTHERS[number]
 const OTHERS = [
   'The words are in the message.', 'Nothing was heard, so nothing was added.', 'It was let go of before Solum could listen. Wait for “Listening” and then speak.',
   'Cancelled. The message is as it was.', 'The captions listen now. Stop them first, and then speak the message.',
   'Solum did not listen. The speech recognition of this app may send the sound to its maker, such as Apple or Google, and you have not allowed that for voice input.',
   'Solum did not listen. This chat stays on this computer or private mode is on, and the speech recognition of this app may send the sound to its maker, such as Apple or Google.',
+  'Solum may recognize speech on this Mac now. Hold the button and speak.',
 ] as const satisfies readonly MessageKey[]
 
 export interface VoiceState {
   step: 'off' | 'starting' | 'listening' | 'ending'
+  /** This Mac writes it down by itself, and only once nobody speaks any more. */
+  onMac?: boolean
   /** What will not change any more, and all of it with what still can. */
   settled: string; text: string
   note?: VoiceNote
+  /** Why it is not this Mac that recognizes it, where the sound may go somewhere else instead. */
+  why?: MacProblem
   /** The user can allow what the note is about. */
   asks?: boolean
 }
 /** After these, the message field is another one, and what was said was not for that. */
-const ELSEWHERE: readonly (SpeechProblem | undefined)[] = ['Another workspace was opened, so nobody listens any more.', 'Solum went incognito or left it, so nobody listens any more.']
-const OFF: VoiceState = { step: 'off', settled: '', text: '' }
+const ELSEWHERE: readonly (Problem | undefined)[] = ['Another workspace was opened, so nobody listens any more.', 'Solum went incognito or left it, so nobody listens any more.']
+const OFF: VoiceState = { step: 'off', onMac: undefined, settled: '', text: '', note: undefined, why: undefined, asks: false }
 
 /**
- * Speaking into a message, from a press until it is let go of. It hears only with `voiceSpeech`, and gives what it heard to `write`:
- * a text and nothing else, so nothing that was said is ever a yes or an order. `released` is only true when the user ended it.
+ * Speaking into a message, from a press until it is let go of. It hears with `macSpeech` where the Mac app can, else with
+ * `voiceSpeech`, and gives what it heard to `write`: a text and nothing else, so nothing that was said is ever a yes or an order.
+ * `released` is only true when the user ended it.
  */
-export function createVoice(hears = voiceSpeech, captions = speech) {
-  interface Run { write: (text: string, released: boolean) => void; quiet: () => void; released: boolean; why?: VoiceEnd; heard: boolean }
+export function createVoice(web = voiceSpeech, captions = speech, onMac = macSpeech) {
+  interface Run { hears: Pick<typeof onMac, 'stop' | 'finish'>; write: (text: string, released: boolean) => void; quiet: () => void; released: boolean; why?: VoiceEnd; heard: boolean }
   let state = OFF, run: Run | undefined
   const listeners = new Set<() => void>()
   const set = (next: Partial<VoiceState>) => { state = { ...state, ...next }; listeners.forEach(listener => listener()) }
-  const refuse = (note: VoiceNote, asks = false) => set({ ...OFF, note, asks })
+  const refuse = (note: VoiceNote, asks = false, why?: MacProblem) => set({ ...OFF, note, asks, why })
 
   /** Over, with the words that are there. */
-  function settle(mine: Run, problem?: SpeechProblem) {
+  function settle(mine: Run, problem?: Problem) {
     if (run !== mine) return
     run = undefined; mine.quiet()
     const text = ELSEWHERE.includes(problem) ? '' : state.text,
@@ -60,9 +68,9 @@ export function createVoice(hears = voiceSpeech, captions = speech) {
   }
   function finish(mine: Run) {
     // Nobody has said anything yet, and the engine may only be asking for the microphone.
-    if (state.step === 'starting') { hears.stop(); settle(mine); return }
+    if (state.step === 'starting') { mine.hears.stop(); settle(mine); return }
     set({ step: 'ending' })
-    void hears.finish().then(() => settle(mine))
+    void mine.hears.finish().then(() => settle(mine))
   }
 
   const end = (why: VoiceEnd) => { if (run && state.step !== 'ending') { run.why = why; finish(run) } }
@@ -71,23 +79,30 @@ export function createVoice(hears = voiceSpeech, captions = speech) {
     get: () => state,
     watch: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     /** After a press only. Whether the sound stays here is asked every time, because it can be something else by now. */
-    async start(workspace: string, language: string, elsewhere: Elsewhere, write: Run['write']) {
+    async start(workspace: string, language: string, elsewhere: Elsewhere, write: Run['write'], mac?: Mac) {
       if (run) return
       // An engine has one recognition at a time, so one would end the other.
       if (captions.get().step !== 'off') { refuse('The captions listen now. Stop them first, and then speak the message.'); return }
-      const mine: Run = run = { write, quiet: () => {}, released: false, heard: false }
-      set({ ...OFF, step: 'starting', note: undefined, asks: false })
-      const local = await hears.staysHere(language)
+      const mine: Run = run = { hears: web, write, quiet: () => {}, released: false, heard: false }
+      set({ ...OFF, step: 'starting' })
+      const { by, why } = await whereNow(language, mac, web), said = why && WHY_NOT[why]
       if (run !== mine) return
-      if (!local && elsewhere !== 'allowed') {
+      if (by === 'none') { run = undefined; refuse(said ?? 'This app cannot recognize speech here.'); return }
+      if (by === 'away' && elsewhere !== 'allowed') {
         run = undefined
-        if (elsewhere === 'ask') refuse('Solum did not listen. The speech recognition of this app may send the sound to its maker, such as Apple or Google, and you have not allowed that for voice input.', true)
-        else refuse('Solum did not listen. This chat stays on this computer or private mode is on, and the speech recognition of this app may send the sound to its maker, such as Apple or Google.')
+        if (elsewhere === 'ask') refuse('Solum did not listen. The speech recognition of this app may send the sound to its maker, such as Apple or Google, and you have not allowed that for voice input.', true, said)
+        else refuse('Solum did not listen. This chat stays on this computer or private mode is on, and the speech recognition of this app may send the sound to its maker, such as Apple or Google.', false, said)
         return
       }
+      const hears = by === 'mac' ? onMac : web
+      mine.hears = hears
+      // Never without a word, also when it was allowed.
+      set({ onMac: by === 'mac', why: by === 'away' ? said : undefined })
       const unwatch = hears.watch(() => {
         if (run !== mine) return
         const { step, lines, interim, problem } = hears.get()
+        // The microphone was taken away, and what it heard until then is written down.
+        if (step === 'writing' && state.step === 'listening') set({ step: 'ending' })
         // With `ending`, `finish` says when it is over.
         if (step === 'off') { if (problem || state.step !== 'ending') settle(mine, problem); return }
         const settled = joinSpoken(lines.map(({ text }) => text))
@@ -97,7 +112,8 @@ export function createVoice(hears = voiceSpeech, captions = speech) {
       const unwatchCaptions = captions.watch(() => { if (captions.get().step !== 'off') end('captions') })
       const timer = setTimeout(() => end('limit'), LONGEST_MS)
       mine.quiet = () => { clearTimeout(timer); unwatch(); unwatchCaptions() }
-      hears.start(workspace, language, local)
+      if (by === 'mac') onMac.start(workspace, language, mac!.api)
+      else web.start(workspace, language, by === 'here')
     },
     /** The user let go, or pressed again. */
     release() { if (run && state.step !== 'ending') { run.released = true; finish(run) } },
@@ -106,9 +122,11 @@ export function createVoice(hears = voiceSpeech, captions = speech) {
     cancel(note: VoiceNote | undefined = 'Cancelled. The message is as it was.') {
       const mine = run
       if (!mine) return
-      run = undefined; mine.quiet(); hears.stop(); set({ ...OFF, note, asks: false })
+      run = undefined; mine.quiet(); mine.hears.stop(); refuse(note)
     },
+    /** Something else to say while nobody listens. */
+    tell(note: VoiceNote) { if (!run) refuse(note) },
     /** Takes away what was said about the last time. */
-    forget() { if (!run && state.note) set({ ...OFF, note: undefined, asks: false }) },
+    forget() { if (!run && state.note) set(OFF) },
   }
 }

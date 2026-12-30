@@ -44,7 +44,7 @@ Settings > Privacy & Security > Meeting automation offers **On** (default for a 
 - Status/cancel endpoints expose no claim, digest or source path. They do not
   publish transcripts. The Meetings screen shows how far the transcription is,
   with **Stop**, and for each reason of a failure one sentence and what helps:
-  **Allow speech recognition** (the only place that asks macOS, after a press),
+  **Allow speech recognition** (asks macOS, after a press; the microphone button of Home has the only other one, for a [spoken message](meeting-automation.md#speaking-a-message-184)),
   **Try again**, or another spoken language. Every start is of this one recording
   and only while the status says `canAsk`. A record without a completion row,
   such as an old one, gets no such offer. The window sends the language that is

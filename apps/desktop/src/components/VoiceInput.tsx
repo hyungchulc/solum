@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type RefObject } from 'react'
 import { Mic } from 'lucide-react'
 import { SPOKEN } from '../../../../packages/core/src/captions/captions'
-import type { Bootstrap } from '../api'
+import type { Api, Bootstrap } from '../api'
 import { isImeEvent } from '../commandPalette'
 import { packagedDaemonUnavailable, watchManagedDaemon } from '../daemonConnection'
 import { useI18n } from '../i18n'
+import { whereNow, WHY_NOT, type Mac } from '../macSpeech'
 import { microphone } from '../microphone'
 import { voiceSpeech } from '../speech'
+import { requestSpeechPermission, SPEECH_SETTINGS } from '../speechPermission'
 import { createVoice } from '../voice'
 import { insertSpoken } from '../voiceText'
 import { useApi } from '../workspace'
@@ -19,6 +21,8 @@ const ALIVE_MS = 3000
 
 export const spokenLanguage = ({ general, appearance }: Bootstrap['settings'], locale: keyof typeof SPOKEN) => general.voiceLanguage || appearance.captionSpoken || SPOKEN[locale]
 
+const macOf = (data: Bootstrap, api: Api): Mac | undefined => data.speaksHere ? { api, incognito: !!data.incognito?.session } : undefined
+
 interface Props {
   data: Bootstrap; refresh: () => Promise<void>
   field: RefObject<HTMLTextAreaElement | null>; draft: string; setDraft: (value: string) => void
@@ -30,19 +34,21 @@ interface Props {
 }
 
 /** The button that puts what is said into the message field. It is not there where no speech can be recognized; Settings says so. */
-export const VoiceInput = (props: Props) => voiceSpeech.supported() ? <SpeakButton {...props}/> : null
+export const VoiceInput = (props: Props) => props.data.speaksHere || voiceSpeech.supported() ? <SpeakButton {...props}/> : null
 
 function SpeakButton(props: Props) {
   const { data, field, draft, visible, disabled } = props
   const { t, locale } = useI18n()
   const api = useApi()
   const [voice] = useState(() => createVoice())
-  const { step, settled, text, note, asks } = useSyncExternalStore(voice.watch, voice.get)
+  const { step, onMac, settled, text, note, asks, why } = useSyncExternalStore(voice.watch, voice.get)
   const beside = useSyncExternalStore(microphone.watch, voiceSpeech.beside)
   const [failure, setFailure] = useState('')
   const now = useRef(props); now.current = props
   const held = useRef<{ by: 'pointer' | 'key'; at: number }>(undefined), pointed = useRef(false), clicks = useRef(false)
   const composing = useRef(false), touched = useRef(false), caret = useRef<{ value: string; at: number; focus: boolean }>(undefined)
+  /** The message when it was let go of. */
+  const letGoWith = useRef('')
   const waiting = useRef<{ text: string; released: boolean; workspace: string }>(undefined)
   const on = step !== 'off', listens = step === 'starting' || step === 'listening'
 
@@ -56,7 +62,8 @@ function SpeakButton(props: Props) {
     const { value, caret: at } = insertSpoken(draft, box && touched.current ? box.selectionEnd : draft.length, words.text)
     caret.current = { value, at, focus: pointed.current && words.released }
     setDraft(value)
-    if (!words.released || !send || !now.current.data.settings.general.voiceSendOnRelease) return
+    // It can take a while, and what was written meanwhile is not finished yet.
+    if (!words.released || !send || draft !== letGoWith.current || !now.current.data.settings.general.voiceSendOnRelease) return
     voice.forget()
     void send(value)
   }
@@ -115,12 +122,13 @@ function SpeakButton(props: Props) {
     // Ends a syllable that is only half written, and the cursor stays.
     if (document.activeElement === field.current) field.current?.blur()
     const workspace = data.workspaceKey
-    void voice.start(workspace, spokenLanguage(data.settings, locale), elsewhere, (text, released) => { waiting.current = { text, released, workspace }; latest.current() })
+    void voice.start(workspace, spokenLanguage(data.settings, locale), elsewhere, (text, released) => { waiting.current = { text, released, workspace }; latest.current() }, macOf(data, api))
   }
+  const release = () => { letGoWith.current = draft; voice.release() }
   /** The first press begins, and the next one ends what a short press has begun. */
   const press = (by?: 'pointer' | 'key') => {
     pointed.current = by === 'pointer'
-    if (voice.get().step !== 'off') { held.current = undefined; voice.release(); return }
+    if (voice.get().step !== 'off') { held.current = undefined; release(); return }
     if (by) held.current = { by, at: Date.now() }
     start()
   }
@@ -128,7 +136,7 @@ function SpeakButton(props: Props) {
     const mine = held.current
     if (mine?.by !== by) return
     held.current = undefined
-    if (Date.now() - mine.at >= TAP_MS) voice.release()
+    if (Date.now() - mine.at >= TAP_MS) release()
   }
   const down = (event: PointerEvent<HTMLButtonElement>) => {
     if (event.button || event.ctrlKey) return
@@ -151,8 +159,19 @@ function SpeakButton(props: Props) {
     try { await api.updateSettings({ general: { voiceElsewhere: true } }); await props.refresh(); voice.forget() } catch (problem) { setFailure(errorMessage(problem)) }
   }
 
+  /** macOS shows its question only after this press, and takes the window away for that. */
+  const permit = async () => {
+    setFailure('')
+    try {
+      const answer = await requestSpeechPermission()
+      if (answer === 'prompt') setFailure(t('macOS has no answer yet. Try again.'))
+      else voice.tell(answer === 'granted' ? 'Solum may recognize speech on this Mac now. Hold the button and speak.' : WHY_NOT[answer])
+    } catch (problem) { setFailure(errorMessage(problem)) }
+  }
+
   const how = t('Hold it and speak, or press it once to start and once more to stop. Escape cancels.')
-  const warning = beside && t('A meeting is being recorded. The speech recognition of this computer opens the microphone once more beside that. When the recording then says that it hears nothing, stop listening.')
+  // The helper of the Mac app gets the sound of the one microphone, so it opens none.
+  const warning = beside && !(on ? onMac : data.speaksHere && !data.incognito?.session) && t('A meeting is being recorded. The speech recognition of this computer opens the microphone once more beside that. When the recording then says that it hears nothing, stop listening.')
   return <>
     <button type="button" className="btn !px-2" style={{ touchAction: 'none' }} aria-label={t('Speak')} title={warning ? how + ' ' + warning : how} aria-pressed={listens} disabled={disabled && !on}
       onPointerDown={down} onPointerUp={() => letGo('pointer')} onPointerCancel={() => lose('pointer')} onContextMenu={event => { if (held.current) event.preventDefault() }}
@@ -160,9 +179,12 @@ function SpeakButton(props: Props) {
     {/* In a row of its own below the buttons, so that none of them moves. */}
     <div className={on || note || failure ? 'order-last w-full min-w-0 muted' : 'sr-only'}>
       {/* A screen reader gets what is settled, once. What can still change is only to be seen. */}
-      <span role="status" aria-atomic="false">{step === 'starting' ? t('Starting…') : step === 'listening' ? t('Listening') : step === 'ending' ? t('Writing the last words…') : note && t(note)}
+      <span role="status" aria-atomic="false">{step === 'starting' ? t('Starting…') : step === 'listening' ? t('Listening') : step === 'ending' ? t(onMac ? 'Turning it into text…' : 'Writing the last words…') : note && [why && t(why), t(note)].filter(Boolean).join(' ')}
+        {on && why && ' ' + t(why) + ' ' + t('The speech recognition of this app listens instead. It may send the sound to its maker, such as Apple or Google, as you have allowed.')}
         {on && settled && <span className="sr-only"> {settled}</span>}</span>
       {asks && <> <button type="button" className="btn" onClick={() => void allow()}>{t('Allow it for voice input')}</button></>}
+      {note === WHY_NOT.permission && <> <button type="button" className="btn" onClick={() => void permit()}>{t('Allow speech recognition')}</button></>}
+      {note === WHY_NOT.denied && <> <a className="btn" href={SPEECH_SETTINGS}>{t('Open System Settings')}</a></>}
       {on && text && <p aria-hidden="true" className="break-words">{text}</p>}
       {on && warning && <p>{warning}</p>}
       {failure && <p role="alert">{failure}</p>}
@@ -170,15 +192,21 @@ function SpeakButton(props: Props) {
   </>
 }
 
-/** For Settings: what holds for the recognition of this app in this language, and not what is usual. */
-export function WhereVoiceRuns({ language }: { language: string }) {
-  const { t } = useI18n()
-  const [found, setFound] = useState<{ language: string; local: boolean }>()
+/** For Settings: who would recognize the next message in this language, and not who usually does. */
+export function WhereVoiceRuns({ data, language }: { data: Bootstrap; language: string }) {
+  const { t } = useI18n(), api = useApi()
+  const here = !!data.speaksHere, incognito = !!data.incognito?.session, key = [language, here, incognito].join()
+  const [found, setFound] = useState<Awaited<ReturnType<typeof whereNow>> & { key: string }>()
   useEffect(() => {
     let live = true
-    void voiceSpeech.staysHere(language).then(local => { if (live) setFound({ language, local }) })
-    return () => { live = false }
-  }, [language])
-  return <p className="settings-hint" role="status">{!voiceSpeech.supported() ? t('This app cannot recognize speech here.') : found?.language !== language ? t('Checking…')
-    : found.local ? t('The speech is recognized on this computer.') : t('The speech recognition of this app cannot promise that the sound stays on this computer in this language. It may send it to its maker, such as Apple or Google.')}</p>
+    const look = () => void whereNow(language, here ? { api, incognito } : undefined, voiceSpeech).then(place => { if (live) setFound({ ...place, key }) })
+    look()
+    // Whoever comes back from the settings of the computer may have changed it there.
+    window.addEventListener('focus', look)
+    return () => { live = false; window.removeEventListener('focus', look) }
+  }, [api, language, here, incognito, key])
+  const where = !found || found.key !== key ? [t('Checking…')] : found.by === 'mac' ? [t('The speech is recognized on this Mac once you let go. The sound is sent nowhere, and is removed right after.')]
+    : [found.why && t(WHY_NOT[found.why]), found.by === 'here' ? t('The speech is recognized on this computer.') : found.by === 'away' ? t('The speech recognition of this app cannot promise that the sound stays on this computer in this language. It may send it to its maker, such as Apple or Google.')
+      : (!found.why || !voiceSpeech.supported()) && t('This app cannot recognize speech here.')]
+  return <p className="settings-hint" role="status">{where.filter(Boolean).join(' ')}</p>
 }
