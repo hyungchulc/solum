@@ -192,6 +192,92 @@ export function report(touched) {
   return lines.join("\n");
 }
 
+const PUBLIC_HIT = ({ id, title, owner, tests, why, matched: files }) => ({ id, title, owner, tests, why, files });
+
+/** Read-only `gh` JSON query in this repository (it uses the caller's own `gh` login). */
+function ghJson(args) {
+  const out = execFileSync("gh", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return JSON.parse(out || "null");
+}
+
+/** `--pr` numbers read one PR each; `--open` reads every open PR. Both only ever run `gh pr view` or `gh pr list`. */
+function loadPullRequests(options) {
+  if (options.open) {
+    const list = ghJson(["pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,url,state,isDraft,files,body"]);
+    return [...(list ?? [])].sort((a, b) => a.number - b.number);
+  }
+  return options.pr.map((number) => ghJson(["pr", "view", String(number), "--json", "number,title,url,state,isDraft,files,body"]));
+}
+
+/** One pull request's hot groups and PR-body check, from a `gh pr view` / `gh pr list` record. */
+export function summarizePr(pr, root = ROOT) {
+  const files = (pr.files ?? []).map((file) => (typeof file === "string" ? file : file.path));
+  const touched = matchHotFiles(files);
+  return {
+    number: pr.number,
+    title: pr.title ?? "",
+    url: pr.url ?? "",
+    state: pr.state ?? "",
+    isDraft: Boolean(pr.isDraft),
+    touched,
+    problems: checkBody(touched, pr.body ?? "", root),
+  };
+}
+
+/** The hot groups the given PR summaries touch, in HOT_FILES order, with the PRs and files of each. */
+export function groupPrsByHotFile(prs) {
+  const groups = [];
+  for (const group of HOT_FILES) {
+    const entries = [];
+    for (const pr of prs) {
+      const hit = pr.touched.find((candidate) => candidate.id === group.id);
+      if (hit) entries.push({ number: pr.number, files: hit.matched });
+    }
+    if (!entries.length) continue;
+    entries.sort((a, b) => a.number - b.number);
+    groups.push({ id: group.id, title: group.title, owner: group.owner, tests: group.tests, why: group.why, prs: entries, overlap: entries.length > 1 });
+  }
+  return groups;
+}
+
+/** One block per hot group naming every PR that touches it; a group touched by two or more PRs is flagged. */
+export function prBoard(prs, { details = true } = {}) {
+  if (!prs.length) return "No pull requests found.";
+  const label = (pr) => `#${pr.number} ${pr.title}${pr.isDraft ? " [draft]" : ""}`;
+  const groups = groupPrsByHotFile(prs);
+  if (!groups.length) return `No hot files touched by ${prs.length} PR(s) (see AGENTS.md): ${prs.map(label).join(", ")}`;
+  const lines = [`Hot files across ${prs.length} PR(s) (see AGENTS.md):`, ""];
+  for (const group of groups) {
+    lines.push(`${group.id} — ${group.title}`);
+    lines.push(`  owner: ${group.owner}`);
+    lines.push(`  guard tests: ${group.tests.join(", ")}`);
+    for (const entry of group.prs) {
+      const pr = prs.find((candidate) => candidate.number === entry.number);
+      const notes = [];
+      if (pr.isDraft) notes.push("draft");
+      notes.push(pr.problems.length ? `body check: ${pr.problems.length} problem(s)` : "body check: ok");
+      lines.push(`  #${pr.number}  ${pr.title}  [${notes.join("; ")}]`);
+      lines.push(`        files: ${entry.files.join(", ")}`);
+    }
+    if (group.overlap) {
+      lines.push(`  OVERLAP: ${group.prs.length} PRs touch ${group.id} (${group.prs.map((entry) => `#${entry.number}`).join(", ")}) — one owner edits it per milestone; coordinate before merging (AGENTS.md §1)`);
+    }
+    lines.push("");
+  }
+  const none = prs.filter((pr) => !pr.touched.length);
+  if (none.length) lines.push(`No hot files touched: ${none.map(label).join(", ")}`);
+  const flagged = details ? prs.filter((pr) => pr.problems.length) : [];
+  if (flagged.length) {
+    if (lines[lines.length - 1] !== "") lines.push("");
+    lines.push("PR body problems:");
+    for (const pr of flagged) {
+      lines.push(`  #${pr.number} ${pr.title} — ${pr.problems.length} problem(s)`);
+      for (const problem of pr.problems) lines.push(`    - ${problem}`);
+    }
+  }
+  return lines.join("\n").trimEnd();
+}
+
 const USAGE = `Usage: node scripts/hot-files.mjs [options]
 
 Lists the hot files this branch touches (diff against origin/main), with the owner
@@ -202,14 +288,17 @@ See AGENTS.md for the ownership and claim rules.
   --files <a,b,...>  check these paths instead of a git diff (may be repeated)
   --template         print only the "## Hot files" lines to paste into the PR body
   --body <file>      also check a PR body file; exit 1 when a touched group is missing
+  --pr <number>      show the hot groups and body check of the given PR(s) (gh, read-only);
+                     repeatable or comma-separated; two PRs in one group are flagged
+  --open             show which open PR(s) touch each hot group, overlaps flagged (gh, read-only)
   --json             print machine-readable JSON
   -h, --help         show this message
 
-Exit codes: 0 ok, 1 the PR body check found a problem, 2 usage or git error.
+Exit codes: 0 ok, 1 the PR body check found a problem (--body, --pr), 2 usage, git or gh error.
 Read-only: nothing is changed.`;
 
 function main(argv) {
-  const options = { base: "origin/main", files: null, body: null, json: false, template: false };
+  const options = { base: null, files: null, body: null, json: false, template: false, pr: [], open: false };
   const value = (name, i) => {
     const given = argv[i];
     if (given === undefined) throw new Error(`${name} needs a value`);
@@ -221,21 +310,58 @@ function main(argv) {
       if (arg === "-h" || arg === "--help") { console.log(USAGE); return 0; }
       else if (arg === "--json") options.json = true;
       else if (arg === "--template") options.template = true;
+      else if (arg === "--open") options.open = true;
       else if (arg === "--base") options.base = value(arg, ++i);
       else if (arg === "--body") options.body = value(arg, ++i);
-      else if (arg === "--files") {
+      else if (arg === "--pr") {
+        for (const part of value(arg, ++i).split(",")) {
+          const digits = part.trim().replace(/^#/, "");
+          if (!/^\d+$/.test(digits)) throw new Error(`--pr needs a PR number, got "${part.trim()}"`);
+          const number = Number(digits);
+          if (!options.pr.includes(number)) options.pr.push(number);
+        }
+      } else if (arg === "--files") {
         options.files = options.files ?? [];
         options.files.push(...value(arg, ++i).split(",").map(normalizePath).filter(Boolean));
       } else throw new Error(`unknown argument: ${arg}`);
+    }
+    if (options.open && options.pr.length) throw new Error("choose --pr or --open, not both");
+    if ((options.open || options.pr.length) && (options.base !== null || options.files !== null || options.body !== null || options.template)) {
+      throw new Error("--pr and --open cannot be combined with --base, --files, --template or --body");
     }
   } catch (error) {
     console.error(`${error.message}\n\n${USAGE}`);
     return 2;
   }
 
+  if (options.open || options.pr.length) {
+    let prs;
+    try {
+      prs = loadPullRequests(options);
+    } catch (error) {
+      console.error(`Could not read the pull request(s) with gh: ${String(error.stderr || error.message).split("\n")[0]}`);
+      return 2;
+    }
+    if (!Array.isArray(prs) || prs.some((pr) => !pr || typeof pr.number !== "number")) {
+      console.error("Could not read the pull request(s) with gh: unexpected response");
+      return 2;
+    }
+    const summaries = prs.map((pr) => summarizePr(pr));
+    const groups = groupPrsByHotFile(summaries);
+    if (options.json) {
+      console.log(JSON.stringify({
+        prs: summaries.map((pr) => ({ ...pr, touched: pr.touched.map(PUBLIC_HIT) })),
+        groups,
+      }, null, 2));
+    } else {
+      console.log(prBoard(summaries, { details: !options.open }));
+    }
+    return !options.open && summaries.some((pr) => pr.problems.length) ? 1 : 0;
+  }
+
   let paths;
   try {
-    paths = options.files ?? touchedPaths(options.base);
+    paths = options.files ?? touchedPaths(options.base ?? "origin/main");
   } catch (error) {
     console.error(`Could not read the changed paths: ${String(error.message).split("\n")[0]}`);
     return 2;
@@ -256,7 +382,7 @@ function main(argv) {
 
   if (options.json) {
     console.log(JSON.stringify({
-      touched: touched.map(({ id, title, owner, tests, why, matched: files }) => ({ id, title, owner, tests, why, files })),
+      touched: touched.map(PUBLIC_HIT),
       ...(options.body !== null && { problems }),
     }, null, 2));
   } else if (options.template) {
