@@ -8,9 +8,9 @@ import { budgetStatus } from "./models/usage.js";
 import { modelUpdatePolicy } from "./models/modelUpdateCatalog.js";
 import { foundModels, MODEL_UPDATES_FILE, readModelUpdatesFile, type FoundModels } from "./models/modelUpdates.js";
 import { isOnce } from "./scheduler/cron.js";
-import { outages, type JobState, type Outage } from "./scheduler/outages.js";
 import { OwnJobs } from "./scheduler/ownJobs.js";
 import { AgentAsks } from "./security/agentAsks.js";
+import { outages, type JobState, type Outage } from "./scheduler/outages.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, RunLate, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
