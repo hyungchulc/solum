@@ -53,21 +53,21 @@ export function namedAddress(raw: unknown, local: boolean): URL {
 export interface Reached { status: number; text: string; headers: http.IncomingHttpHeaders }
 
 /** One request to such an address. A redirect is an answer like any other and is not followed. */
-export async function reach(url: URL, { form, json, xml, method, headers, local, signal, most = MAX_BYTES, within = ANSWER_MS }: {
+export async function reach(url: URL, { form, json, xml, text, method, headers, local, signal, most = MAX_BYTES, within = ANSWER_MS }: {
   /** Any of these makes it a POST, unless there is a `method`. */
-  form?: URLSearchParams; json?: object; xml?: string; method?: string; headers?: Record<string, string>; local: boolean; signal?: AbortSignal;
+  form?: URLSearchParams; json?: object; xml?: string; text?: { type: string; body: string }; method?: string; headers?: Record<string, string>; local: boolean; signal?: AbortSignal;
   /** How many bytes and milliseconds an answer can take. */
   most?: number; within?: number;
 }): Promise<Reached> {
   namedAddress(url.href, local);
-  const late = AbortSignal.timeout(within), body = form ? form.toString() : xml ?? (json && JSON.stringify(json));
+  const late = AbortSignal.timeout(within), body = form ? form.toString() : xml ?? text?.body ?? (json && JSON.stringify(json));
   try {
     return await new Promise<Reached>((resolve, reject) => {
       const request = (url.protocol === "https:" ? https : http).request(url, {
         method: method ?? (body === undefined ? "GET" : "POST"), signal: signal ? AbortSignal.any([signal, late]) : late,
         // No connection of somebody else is used again, because where that one goes was not looked at.
         agent: false, ...(!local && { lookup: publicOnly }),
-        headers: { Accept: "application/json", ...headers, ...(body !== undefined && { "Content-Type": form ? "application/x-www-form-urlencoded" : xml ? "application/xml; charset=utf-8" : "application/json", "Content-Length": Buffer.byteLength(body) }) },
+        headers: { Accept: "application/json", ...headers, ...(body !== undefined && { "Content-Type": form ? "application/x-www-form-urlencoded" : xml ? "application/xml; charset=utf-8" : text ? text.type : "application/json", "Content-Length": Buffer.byteLength(body) }) },
       }, (response) => {
         const chunks: Buffer[] = [];
         let size = 0;

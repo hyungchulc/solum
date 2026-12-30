@@ -55,6 +55,11 @@ describe("reminders two-way sync planner", () => {
     }]);
   });
 
+  it("takes a deadline that is a whole day as it is, and no day that is none", () => {
+    expect(plan({ tasks: [task({ dueAt: "2026-12-31", updatedAt: T2 })], links: [link()], items: [item()] }).actions).toMatchObject([{ kind: "update-remote", draft: { dueAt: "2026-12-31" } }]);
+    expect(() => plan({ tasks: [task({ dueAt: "2026-13-41" })] })).toThrow(/ISO 8601/);
+  });
+
   it("pulls only the remote change, including completion and priority, when the local side is unchanged", () => {
     const result = plan({
       tasks: [task()], links: [link()],

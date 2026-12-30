@@ -41,6 +41,7 @@ import { HelpWindow } from './components/HelpWindow'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
 import { PluginWindow } from './components/AppPlugins'
 import { emptyLiveActivity, RunningIndicator } from './components/LiveActivity'
+import { microphone } from './microphone'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
 import { useI18n, type MessageKey } from './i18n'
@@ -366,7 +367,8 @@ export default function App() {
     if(shownKey===undefined) return
     // Another window can go incognito or leave it, and nobody may have to press anything here to see that.
     const timer=setInterval(()=>{
-      if(document.visibilityState==='hidden') return
+      // A window that listens has to know it also while nobody looks at it.
+      if(document.visibilityState==='hidden'&&!microphone.used()) return
       const asked=latest.current
       apiOf(shownKey).incognito().then(({incognito})=>{ if(asked===latest.current) showIncognito(incognito) },()=>{})
     },INCOGNITO_MS)
@@ -374,8 +376,9 @@ export default function App() {
   },[shownKey])
   const incognitoSince=data?.incognito?.session?.id
   useEffect(()=>{
-    // solumd has ended it already. The microphone closes here at once, and not with the next piece that is refused.
-    if(incognitoSince!==undefined&&['starting','recording','paused'].includes(recorder.get().step)) recorder.stop()
+    // Going in and coming out. solumd has ended a recording already, and the microphone closes here at once, not with the next piece that
+    // is refused. The captions end too: who listens on, or again, is for the user to say, and what was said in there goes no further.
+    microphone.end('incognito')
     if(incognitoSince===undefined) setLeaving(false)
   },[incognitoSince])
   useEffect(()=>{
@@ -460,11 +463,12 @@ export default function App() {
   }
   /** After choosing another view, focus its heading unless something else was given focus in the same turn. */
   const focusHeading = () => {
-    const from = document.activeElement
+    // A palette that closes gives the focus back to where it was opened from.
+    const from = [document.activeElement,paletteReturn.current]
     requestAnimationFrame(()=>{
       const active = document.activeElement
       // A control that was focused on purpose after the choice (another toolbar button, a field) keeps that focus.
-      const untouched = active === from || !active || active === document.body || active === document.documentElement
+      const untouched = from.includes(active) || !active || active === document.body || active === document.documentElement
       if (untouched && heading.current?.isConnected) heading.current.focus()
     })
   }
@@ -542,7 +546,7 @@ export default function App() {
     return()=>{live=false;stops.forEach(stop=>stop())}
   },[data?.workspaceKey])
   if(waiting)return <RecoveryScreen waiting={waiting} refresh={refresh} refreshing={refreshing} problem={error}/>
-  if (!data) return <main className="loading-screen">
+  if (!data) return <main className="loading-screen" data-tauri-drag-region>
     <Mark width={40}/>
     {error ? <>
       <h1>{t('Couldn’t load your workspace')}</h1>
