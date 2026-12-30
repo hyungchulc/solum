@@ -228,6 +228,14 @@ describe('Canonical Home conversation',()=>{
     const reset=vi.spyOn(api,'confirmHomeReset').mockImplementation(async()=>{daemon.replace(cleared);return {cleared:true,state:cleared}})
     render(<HomeView {...props} selectModel={vi.fn()}/>)
     await screen.findByText('Old answer')
+    // Before anything is cleared, what is there can be read.
+    HTMLDialogElement.prototype.showModal=function(){this.open=true};HTMLDialogElement.prototype.close=function(){this.open=false}
+    vi.spyOn(api,'conversations').mockResolvedValue({conversations:[],shared:'a'})
+    await click('Show older chats')
+    const older=await screen.findByRole('dialog',{name:'Older chats'})
+    expect(within(older).getByRole('searchbox',{name:'Search chats'})).toBeTruthy()
+    await act(async()=>{fireEvent.click(within(older).getByRole('button',{name:'Close'}))})
+    expect(screen.queryByRole('dialog',{name:'Older chats'})).toBeNull()
     await click('Review old conversation history')
     expect(preview).toHaveBeenCalledOnce()
     expect(reset).not.toHaveBeenCalled()

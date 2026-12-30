@@ -30,7 +30,7 @@ export function OlderChats({ data }: { data: Bootstrap }) {
   </>
 }
 
-function OlderChatsWindow({ data, incognito, close }: { data: Bootstrap; incognito: boolean; close: () => void }) {
+export function OlderChatsWindow({ data, incognito, close }: { data: Bootstrap; incognito: boolean; close: () => void }) {
   const { t } = useI18n()
   const [reading, setReading] = useState<string>()
   const from = useRef<HTMLElement>(null)
