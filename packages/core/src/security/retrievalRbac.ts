@@ -373,6 +373,14 @@ export function validateRetrievalPolicy(policy: unknown): void {
 }
 
 /**
+ * Whether any rule of a policy speaks about tags, so that an item needs its tags to be decided (#159). A malformed
+ * policy needs none, because it keeps every item back anyway. Nothing is changed.
+ */
+export function retrievalPolicyNeedsTags(policy: unknown): boolean {
+  try { return cleanPolicy(policy).needsTags; } catch { return false; }
+}
+
+/**
  * Checks and normalizes role or group keys the way `canRetrieveItem` reads them: NFC, trimmed, without case and without
  * repeats. Throws a TypeError when the list or one of its keys is malformed (#159).
  */

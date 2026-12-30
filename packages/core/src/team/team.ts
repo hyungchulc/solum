@@ -181,7 +181,8 @@ export class Team {
 
   /** Opens a question of somebody. Who is not known gets one too, and it finds nothing. With a company's `rbac`, the roles and groups
    * of the asker are a second gate in front of every retrieval candidate (#159). Without one, the stored active policy and the
-   * caller's stored role and group keys are that gate; with no stored policy nothing changes. */
+   * caller's stored role and group keys are that gate; with no stored policy nothing changes. With both a stored policy and
+   * an explicit `rbac`, a candidate has to pass both: the explicit one cannot loosen what is stored. */
   ask(caller: Caller, { rbac }: { rbac?: RetrievalRbac } = {}): Promise<Asking> { return Asking.open(this, caller, rbac); }
 
   private run(sql: string, ...values: SQLInputValue[]) { return Number(this.db.sqlite.prepare(sql).run(...values).changes); }

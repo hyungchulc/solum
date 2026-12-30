@@ -136,7 +136,13 @@ describe("a stored company policy and the role keys of each person", () => {
   it("keeps a record out by its tags when that is the stored policy", async () => {
     team.saveRetrievalPolicy("company-tags", tagPolicy);
     const ceo = await team.ask(from("ceo")), intern = await team.ask(from("intern"));
-    expect(ids(await ceo.search("plan"))).toEqual(["record:budget", "record:campaign", "record:faq", "record:payroll"]);
+    // The pages of this fixture have no front matter, so they carry no tags: the role rule of the policy opens them for the
+    // CEO, and the intern has no tag to match.
+    expect(ids(await ceo.search("plan"))).toEqual(ids([
+      { id: "record:budget" }, { id: "record:campaign" }, { id: "record:faq" }, { id: "record:payroll" },
+      { id: team.pageId(PAGES.payroll.path) }, { id: team.pageId(PAGES.severance.path) },
+      { id: team.pageId(PAGES.campaign.path) }, { id: team.pageId(PAGES.launch.path) },
+    ]));
     expect(ids(await intern.search("plan"))).toEqual(["record:campaign", "record:faq"]);
     expect([await ceo.count(), await intern.count()]).toEqual([4, 2]);
     const kept = await intern.prompt("What is the plan?");
@@ -219,10 +225,58 @@ describe("a stored company policy and the role keys of each person", () => {
     expect(ids(await asking.search("plan"))).toEqual(["record:campaign", "record:faq"]);
   });
 
-  it("lets an explicit rbac of team.ask decide when the caller passes one, and leaves the log without a stored policy", async () => {
+  it("keeps the stored policy when an explicit rbac is passed beside it: both have to allow a candidate", async () => {
     team.saveRetrievalPolicy("company-tags", tagPolicy);
-    const intern = await team.ask(from("intern"), { rbac: { principal: { id: internPerson, roles: ["ceo"], groups: [] }, policy: tagPolicy } });
-    expect(ids(await intern.search("plan"))).toEqual(["record:budget", "record:campaign", "record:faq", "record:payroll"]);
+    // A looser explicit rbac of the intern — the CEO's role, which the stored policy does not give them — opens nothing new.
+    const looser = await team.ask(from("intern"), { rbac: { principal: { id: internPerson, roles: ["ceo"], groups: [] }, policy: tagPolicy } });
+    expect(ids(await looser.search("plan"))).toEqual(["record:campaign", "record:faq"]);
+    expect(await looser.count()).toBe(2);
+    expect(await looser.read("record:payroll")).toBeNull();
+    expect(await looser.read("record:campaign")).toMatchObject({ text: RECORDS.campaign.body });
+    expect((await looser.prompt("What is the plan?"))!.prompt).not.toContain("SALARY");
+    // The stored policy was in effect, so this question's row names it.
+    expect(team.log({ person: internPerson })[0]).toMatchObject({ policyId: "company-tags", policyRevision: 1 });
+
+    // The other way round: the stored policy allows the intern's marketing and public records, and an explicit rbac that
+    // allows only the CEO role keeps them back.
+    const stricter = await team.ask(from("intern"), { rbac: { principal: { id: internPerson, roles: ["marketing_intern"], groups: ["marketing"] }, policy: ceoOnly } });
+    expect([await stricter.search("plan"), await stricter.count(), await stricter.prompt("What is the plan?")]).toEqual([[], 0, null]);
+    expect(await stricter.read("record:campaign")).toBeNull();
+
+    // Where a stored policy and an explicit rbac both allow a candidate, it goes through.
+    const both = await team.ask(from("intern"), { rbac: { principal: { id: internPerson, roles: ["ceo"], groups: [] }, policy: ceoOnly } });
+    expect(ids(await both.search("plan"))).toEqual(["record:campaign", "record:faq"]);
+  });
+
+  it("intersects a stored folder policy with an explicit tag policy: only what both allow gets through", async () => {
+    team.saveRetrievalPolicy("company-folders", folderPolicy);
+    // The stored policy allows the intern the two marketing and public pages, the explicit one the campaign and FAQ records.
+    const intern = await team.ask(from("intern"), { rbac: { principal: { id: internPerson, roles: ["marketing_intern"], groups: ["marketing"] }, policy: tagPolicy } });
+    expect([await intern.search("plan"), await intern.count(), await intern.prompt("What is the plan?")]).toEqual([[], 0, null]);
+    // The stored policy allows the CEO the four pages and no record (a record has no folder); the explicit one allows both.
+    const ceo = await team.ask(from("ceo"), { rbac: { principal: { id: ceoPerson, roles: ["ceo"], groups: ["executive"] }, policy: tagPolicy } });
+    expect(ids(await ceo.search("plan"))).toEqual(ids([
+      { id: team.pageId(PAGES.payroll.path) }, { id: team.pageId(PAGES.severance.path) },
+      { id: team.pageId(PAGES.campaign.path) }, { id: team.pageId(PAGES.launch.path) },
+    ]));
+  });
+
+  it("keeps everything back when either gate is malformed, and lets an explicit rbac decide alone when no policy is stored", async () => {
+    team.saveRetrievalPolicy("company-tags", tagPolicy);
+    const malformed = { principal: { id: ceoPerson, roles: ["ceo"], groups: [] }, policy: { allow: "everything" } as unknown as RetrievalAccessPolicy };
+    const broken = await team.ask(from("ceo"), { rbac: malformed });
+    expect([await broken.search("plan"), await broken.count(), await broken.prompt("What is the plan?")]).toEqual([[], 0, null]);
+
+    // A stored row that cannot be read back keeps everything back, whatever rbac is passed beside it.
+    team.db.sqlite.prepare("UPDATE team_rbac_policies SET policy = 'not json' WHERE id = 'company-tags'").run();
+    const beside = await team.ask(from("ceo"), { rbac: { principal: { id: ceoPerson, roles: ["ceo"], groups: [] }, policy: tagPolicy } });
+    expect([await beside.search("plan"), await beside.count(), await beside.prompt("What is the plan?")]).toEqual([[], 0, null]);
+
+    // With no active stored policy an explicit rbac decides alone, as before, and the log names no stored policy.
+    team.setRetrievalPolicyActive("company-tags", false);
+    const alone = await team.ask(from("intern"), { rbac: { principal: { id: internPerson, roles: ["ceo"], groups: [] }, policy: ceoOnly } });
+    expect(ids(await alone.search("plan"))).toContain("record:payroll");
+    expect(await alone.count()).toBe(4);
     expect(team.log({ person: internPerson })[0]!.policyId).toBeUndefined();
   });
 

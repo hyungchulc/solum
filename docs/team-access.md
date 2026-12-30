@@ -63,24 +63,36 @@ A team also **stores** the policy and the role and group keys of each person, so
   switches one on or off, and `deleteRetrievalPolicy` removes it. One policy is active at a time.
 - `setMemberships(personId, { roles, groups })` stores the role and group keys of one person (normalized as the filter reads them);
   `memberships(personId)` reads them and `clearMemberships` takes them away. Both lists empty removes the mapping.
-- `team.ask(caller, opts)` uses an explicit `opts.rbac` when one is given. Without one, if a stored policy is active, the question
-  loads that policy and the stored keys of the verified caller. A policy is resolved again at every operation of the question, so a
-  save, a switch-off or a removed key applies at once, also to a question that is already open.
+- `team.ask(caller, opts)` takes an explicit `opts.rbac` and also loads a stored policy when one is active. **When both are there,
+  a candidate has to pass both**: a looser explicit `rbac` cannot open what the stored policy keeps back, and an explicit one that
+  denies keeps a candidate back even where the stored policy allows it. Either one malformed, or an empty principal of either, keeps
+  everything back. Only with no stored policy active (or every policy switched off) does an explicit `opts.rbac` decide alone, as
+  before. A policy is resolved again at every operation of the question, so a save, a switch-off or a removed key applies at once,
+  also to a question that is already open.
 - With a stored policy on and no role or group key for the caller — or a caller the team does not know — the principal is empty and
   **everything is kept back**: there is no way around the policy by being unlisted.
-- With no stored policy, or every policy switched off, a question reads exactly as before. A stored policy that cannot be read back
-  denies everything, so a damaged row never opens a question.
+- With no stored policy, or every policy switched off, and no explicit `rbac`, a question reads exactly as before. A stored policy
+  that cannot be read back denies everything, so a damaged row never opens a question.
 
 - A record is matched by its **tags**. A record has no folder, so a policy that names folders keeps every record back.
-- A memory page is matched by its **path** in the memory. Its front matter is not read here, so a policy that names tags keeps every
-  page back. A company that needs both writes its policy for the collection it reads: folders for pages, tags for records.
+- A memory page is matched by its **path** in the memory and by the **tags of its YAML front matter** (`tags: [a, b]`,
+  `tags: a, b`, or a `- a` list below `tags:`, read with the same `tagsOfPage` helper that Memory Forest read grants use). A page
+  without a front matter block carries `tags: []`: a rule that names a tag does not match it, while a rule that allows by role can.
+  A front matter that cannot be read back — no closing `---` inside the first 200 lines or 16 KiB, a tab indent, a `tags` value in
+  another shape (a mapping, a `|` block), or a tag that is empty, carries a control character or is longer than 100 characters —
+  counts as malformed and keeps the page back for **everybody**, the CEO included; it never passes as a page without tags.
+- A gate that names tags reads the front matter of every page the asker may read before the memory searches, so a page it keeps
+  back is in no ranking, score, count or request. A gate that names paths alone reads no page for it.
+- A memory that gives out no list of its pages (`outlines`) cannot prove a page's tags before a search ranks it, so a search
+  gated by tags brings no page back from it; a page read by its id is still decided by its own front matter.
 - Only the number of what was kept back is left, in the log's `held`; no id, title or text of it is given out or written down.
 - Without a policy a question reads exactly as before. A policy that cannot be read, or a principal with no role and no group, keeps
   everything back: nothing is retrieved, counted, read by its id or put into a request.
 - With a policy on, `count` reads the tags of every record the person may read instead of asking the database for one number.
 
-A search over 2,000 pages with such a policy took 73–91 ms against 108–130 ms without one, because the pages it keeps back are not
-read; the decision itself took about 9 µs per page.
+A search over 2,000 pages with a folder policy took 73–91 ms against 108–130 ms without one, because the pages it keeps back are not
+read; the decision itself took about 9 µs per page. A policy that names tags reads the front matter of every readable page first,
+so its search is slower than one that names paths alone.
 
 The daemon serves the stored policy and keys to the app over `/api/team/rbac` (Slice 4):
 
@@ -109,10 +121,11 @@ It is a proposal, with the yes that every page of an agent needs. Its list is th
 ## The log
 
 One row for each question: time, person, channel, agent, model, the tools that were used, the ids of what was given out and **how many**
-were held back. With a stored policy the row also names its id and revision (`policy_id`, `policy_revision`); a question without one,
-and one with an explicit `rbac`, has neither. No question, answer, title or text, and no id, title or text of what the policy kept
-back. Held back are records that match the words, memory pages that were left out unread
-(all of them, matching or not), tools that were not offered, and refused ids of entries that exist. The number is only in the log, never in what the asker or a model gets.
+were held back. With a stored policy in effect the row also names its id and revision (`policy_id`, `policy_revision`) — also when
+the question passed an explicit `rbac` beside it. A question with only an explicit `rbac` and no stored policy has neither. No
+question, answer, title or text, and no id, title or text of what the policy kept back. Held back are records that match the words,
+memory pages that were left out unread (all of them, matching or not), tools that were not offered, and refused ids of entries that
+exist. The number is only in the log, never in what the asker or a model gets.
 An unknown caller has a row without a person. A page id has its path, which can say something, so the log is for administrators.
 
 ## Export, removal and restore
@@ -138,6 +151,8 @@ An unknown caller has a row without a person. A page id has its path, which can 
   question: a policy and the role keys of each person can be stored, loaded and changed over `/api/team/rbac`, but there is no admin
   screen yet, and nothing checks who may change them beyond the app's own local request (header and local boundary) and the audit
   entry. Only one policy is active at a time; there are no per-group policies or quotas.
+- A page's tags are read from a top-level `tags` key in its YAML front matter only, in the forms named above and inside the first
+  200 lines / 16 KiB. Nested YAML or another tag syntax keeps the page back instead of being guessed.
 - Attachments, links between records and bookmarks are not given out at all. Tools: whether one may be used, not what it answers. That needs the rights of the asker at the tool.
 - Search by meaning (embeddings) is off here, because its vectors are kept for all pages together. An Agent Memory Forest finds nothing here, because its own program ranks over all pages. The search of a plugin is not used either; its pages are read one by one.
 - Of more than 1,000 readable matches, only the newest 1,000 are ranked.
