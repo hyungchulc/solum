@@ -1,4 +1,4 @@
-import { Projects, type ProjectView } from "@solum/core";
+import { assertExecutionAllowed, Projects, type ProjectView } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError, refuse } from "./refuse.js";
 import type { ProjectTaskRun } from "./taskLifecycle.js";
@@ -25,7 +25,9 @@ export function projectView(call: Call): ProjectDetail {
 export function placeInProject(call: Call) {
   const to = call.body.projectId;
   if (to !== null && (typeof to !== "string" || !to)) throw new InputError("projectId must be the id of a project, or null.");
-  const placed = here(call).place(call.params[0]!, to, UI_ACTOR);
+  const { db } = call.ctx;
+  const placed = here(call).place(call.params[0]!, to, UI_ACTOR, (id) =>
+    void assertExecutionAllowed({ action: "delete_record", target: id, provenance: "user_direct", actor: UI_ACTOR }, (decision) => db.recordAudit({ ...decision, actor: UI_ACTOR })));
   if (!placed) throw refuse(404, "This message is not there any more.");
   return placed;
 }

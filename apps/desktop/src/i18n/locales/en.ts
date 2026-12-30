@@ -1207,6 +1207,7 @@ export const en = {
   "The backup could not be verified.": "The backup could not be verified.",
   "The backup could not be restored safely.": "The backup could not be restored safely.",
   "The backup folder could not be opened.": "The backup folder could not be opened.",
+  "No backup is available to restore: no backup folder is set, or it has no backups.": "No backup is available to restore: no backup folder is set, or it has no backups.",
   "The recovery journal could not be verified.": "The recovery journal could not be verified.",
   "Recovery was interrupted and needs review.": "Recovery was interrupted and needs review.",
   "The backup list could not be matched to this recovery. Refresh to check again.": "The backup list could not be matched to this recovery. Refresh to check again.",

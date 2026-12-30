@@ -113,9 +113,9 @@ export class Projects {
 
   /**
    * Puts a message and the Task that came of it in another project, or in none. A project that this message made goes to the trash
-   * when nothing else is in it and nobody has changed it. Null when there is no such message.
+   * when nothing else is in it and nobody has changed it, and `remove` is asked before. Null when there is no such message.
    */
-  place(receiptId: string, to: string | null, actor: string): { project: KeptProject; removed: boolean } | null {
+  place(receiptId: string, to: string | null, actor: string, remove: (id: string) => void): { project: KeptProject; removed: boolean } | null {
     return this.db.transaction(() => {
       const row = this.db.sqlite.prepare(`SELECT t.id, t.tools ${TURNS} AND json_extract(step.value, '$.project.receiptId') = ?`).get(receiptId);
       if (!row) return null;
@@ -133,8 +133,9 @@ export class Projects {
       const project: KeptProject = { receiptId, ...(target && { id: target.id }), title: target?.title ?? before.title };
       this.db.sqlite.prepare("UPDATE conversation_turns SET tools = ? WHERE id = ?")
         .run(JSON.stringify(tools.map((step) => step.project?.receiptId === receiptId ? stepOf(project) : step)), row.id!);
-      const removed = !!before.made && !!before.id && this.untouched(before.id) && new RecordTrash(this.db).put(before.id, actor);
-      return { project, removed };
+      if (!before.made || !before.id || !this.untouched(before.id)) return { project, removed: false };
+      remove(before.id);
+      return { project, removed: new RecordTrash(this.db).put(before.id, actor) };
     });
   }
   private untouched(id: string): boolean {
