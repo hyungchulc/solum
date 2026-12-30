@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import {
-  appPluginPermission, assertExecutionAllowed, channelPermission, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
-  type ChannelId, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
+  appPluginPermission, assertExecutionAllowed, channelPermission, CLI_NAMES, cliPermission, CliPermissionStore, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
+  type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
@@ -103,6 +103,13 @@ function appPlugins({ appPlugins }: SolumContext): Found[] {
   return appPlugins.known().filter(({ enabled }) => enabled).map(({ id, name, dir }): Found => ({ id: appPluginPermission(id), kind: "app-plugin", name, level: "on", place: dir, tracked: true }));
 }
 
+/** What each program may do when a message in the chat starts it. In Manual it may do nothing, so that is not on the list. */
+function programs({ db }: SolumContext): Found[] {
+  return new CliPermissionStore(db).listPresets().filter(({ preset }) => preset !== "manual").map(({ cli, preset, updatedAt }): Found => ({
+    id: cliPermission(cli), kind: "cli", name: CLI_NAMES[cli], level: preset === "bypass" ? "free" : "on", ...(updatedAt && { since: updatedAt }), tracked: true,
+  }));
+}
+
 function rest({ db, scheduler: jobs, sync }: SolumContext): Found[] {
   const { models, connections, advanced, scheduler } = getSettings(db), auto = models.routingMode === "auto";
   const asked = (auto ? [...new Set([...Object.values(models.taskOverrides), ...models.providerPriority])] : [models.defaultProvider]).filter((id) => id && id !== LOCAL_MODEL);
@@ -129,7 +136,7 @@ const isFeature = (item: Found): item is Found & FeaturePermission => item.kind 
 
 /** Read from each feature at this moment. Starts nothing and asks nobody else. */
 function current(ctx: SolumContext): Found[] {
-  const all = [...tools(ctx), ...agents(ctx), ...inbox(ctx), ...devices(ctx), ...channels(ctx), ...memory(ctx), ...appPlugins(ctx), ...rest(ctx), ...rules(ctx)];
+  const all = [...tools(ctx), ...agents(ctx), ...inbox(ctx), ...devices(ctx), ...channels(ctx), ...memory(ctx), ...appPlugins(ctx), ...programs(ctx), ...rest(ctx), ...rules(ctx)];
   // A server can list two tools with one name. They are allowed and taken back together.
   return [...new Map(all.map((item) => [item.id, item])).values()];
 }
@@ -221,6 +228,7 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
     // What the app shows was read as its agent.
     if (!memoryHub.unavailableDir("memory-forest")) memoryHub.registerAdapter(memoryHub.getAdapter("memory-forest"));
   },
+  cli: ({ db }, { id }) => new CliPermissionStore(db).setPreset(id.slice("cli:".length) as CliPermissionCli, "manual"),
   models: ({ db }) => updateSettings(db, { models: { routingMode: "manual", defaultProvider: LOCAL_MODEL } }),
   capture: async (ctx) => { updateSettings(ctx.db, { connections: { repriseCaptureEnabled: false } }); await ctx.followSettings(); },
   backup: ({ scheduler }) => scheduler.stopBackups(),
