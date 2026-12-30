@@ -16,6 +16,7 @@ import { checkOutcome, checkView } from "./view.js";
 
 // Each run starts a program, and a busy computer takes its time for that.
 vi.setConfig({ testTimeout: 40_000 });
+const HOURLY = { id: "tick", title: "Tick", every: "hour" };
 const SAMPLE = join(import.meta.dirname, "../../../../examples/app-plugin");
 let root: string, dir: string, db: OneDb, plugins: AppPlugins;
 beforeEach(() => {
@@ -89,8 +90,8 @@ describe("the folder of a plugin", () => {
   });
 
   it.each([
-    [{ apiVersion: 2, whatever: 1 }, "This plugin is made for version {version} of the plugin SDK. This Solum knows version {own}."],
-    [{ apiVersion: "1" }, '"apiVersion" must be 1.'],
+    [{ apiVersion: 3, whatever: 1 }, "This plugin needs a newer Solum. It is made for version {version} of the plugin SDK, and this Solum knows the versions up to {own}."],
+    [{ apiVersion: "1" }, '"apiVersion" must be a whole number from 1 to 2.'],
     [{ jobs: [] }, 'it has "jobs"'],
     [{ contributes: { views: [] } }, '"contributes" has "views"'],
     [{ id: "../x" }, '"id" must be'],
@@ -101,7 +102,12 @@ describe("the folder of a plugin", () => {
     [{ permissions: ["network"] }, 'there is no permission "network"'],
     [{ permissions: "all" }, '"permissions" must be a list'],
     [{ contributes: { commands: [{ id: "a", title: "A" }, { id: "a", title: "B" }] } }, "the same id"],
-  ])("is refused with %j in the manifest", async (extra, reason) => {
+    [{ permissions: ["jobs.run"], contributes: { jobs: [HOURLY] } }, 'jobs need "apiVersion": 2'],
+    [{ apiVersion: 2, contributes: { jobs: [HOURLY] } }, '"jobs" and the permission "jobs.run" go together'],
+    [{ apiVersion: 2, permissions: ["jobs.run"] }, '"jobs" and the permission "jobs.run" go together'],
+    ...[{ every: "minute" }, { every: "hour", at: "07:00" }, { every: "day" }, { every: "day", at: "24:00" }, { every: "day", at: "7:00" }].map((when) =>
+      [{ apiVersion: 2, permissions: ["jobs.run"], contributes: { jobs: [{ id: "tick", title: "Tick", ...when }] } }, 'a job has "every": "hour"'] as const),
+  ] as const)("is refused with %j in the manifest", async (extra, reason) => {
     write("", extra);
     const error = await problem(readPlugin(dir));
     expect(textOf(error)?.key === reason || error.message.includes(reason)).toBe(true);
@@ -114,9 +120,9 @@ it("runs the sample, only after a yes, and leaves an account of it", async () =>
   db.createRecord({ type: "capture", title: "Dune on the screen", body: "Dune", provenance: "ocr" });
   expect(await plugins.runCommand("reading-list", "open")).toBeNull();
   const preview = await plugins.preview(dir);
-  expect(preview).toMatchObject({ id: "reading-list", permissions: ["records.search", "records.create"], files: [{ path: "index.mjs" }, { path: "solum-plugin.json" }] });
+  expect(preview).toMatchObject({ id: "reading-list", permissions: ["records.search", "records.create", "jobs.run"], files: [{ path: "index.mjs" }, { path: "solum-plugin.json" }] });
   expect(plugins.known()).toEqual([]);
-  expect(await plugins.add(preview)).toMatchObject({ enabled: true, unread: false, permissions: [{ allowed: true }, { allowed: true }] });
+  expect(await plugins.add(preview)).toMatchObject({ enabled: true, unread: false, permissions: [{ allowed: true }, { allowed: true }, { allowed: true }] });
   expect(readdirSync(join(root, "tmp"))).toEqual([]);
 
   expect(await plugins.runCommand("reading-list", "open")).toEqual({ outcome: { panel: "list" } });

@@ -103,12 +103,12 @@ export class Notices {
   private jobs(): { notices: Fresh[]; held: Set<string> } {
     const { scheduler } = getSettings(this.db);
     const rows = this.db.sqlite.prepare(
-      `SELECT j.id, j.name, j.type, j.enabled, r.id AS run, r.finished_at, r.status, r.summary, r.metrics FROM scheduler_jobs j
+      `SELECT j.id, j.name, j.type, j.enabled, j.owner, r.id AS run, r.finished_at, r.status, r.summary, r.metrics FROM scheduler_jobs j
        JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)`,
     ).all();
     const held = new Set<string>();
     const notices = rows.flatMap((row): Fresh[] => {
-      if (!scheduler.enabled || row.enabled !== 1) {
+      if (!scheduler.enabled || row.enabled !== 1 || row.owner === "disabled") {
         held.add(`run:${row.run}`).add(`cases:${row.run}`);
         return [];
       }
