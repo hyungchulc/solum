@@ -2,7 +2,9 @@ import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { DEFAULT_RESERVE, defaultModelOf, getSettings, isChoosing } from "../settings/settings.js";
 import type { Effort, ModelProviderInfo, ModelRole, ModelRoutingMode, TaskCategory } from "../types.js";
-import { namedChoice, namedModelRows, providerOfChoice } from "./namedChoices.js";
+import { namedChoice, namedModelRows, ledgerOf, providerOfChoice } from "./namedChoices.js";
+import { accountIn, isAccountProgram, OWN_LOGIN, withoutAccount } from "./accountIds.js";
+import { accountLabel, atAccount, withAccounts } from "./aiAccounts.js";
 import { attempts, byQuota, LEVEL_TEXTS, lengthOf, nearestEffort, needOf, TIER_TEXTS, tokensUsed, within, type Attempt, type Need, type QuotaState, type Room } from "./choice.js";
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
@@ -59,8 +61,12 @@ export function classifyTask(message: string): ModelTask {
 
 const isOnDevice = (id: string, models: ModelProviderInfo[]) => ["local", "builtin"].includes(models.find((model) => model.id === id)?.kind ?? "");
 
-/** What is on this computer, and the models of the companies for which the user has added a key. */
-const modelsNow = async (db: OneDb) => [...await detectAvailableModels(), ...new ApiKeys(db).models()];
+/** What is on this computer, with each account of a program that was added, and the models of the companies for which the user has added a key. */
+const modelsNow = async (db: OneDb) => [...withAccounts(await detectAvailableModels()), ...new ApiKeys(db).models()];
+/** The names of a list with the account that each one means now. Two names can mean the same one, and that is asked once. */
+const throughAccounts = (ids: string[]) => [...new Set(ids.map(atAccount))];
+/** The other way round, for what is noted by account: "claude" there is the login of this computer. */
+const fromLedger = (id: string) => isAccountProgram(id) ? atAccount(`${id}@${OWN_LOGIN}`) : id;
 
 /** Turns the names in the settings into model ids. "ollama" stands for every Ollama model that runs on this computer. */
 export const resolveModels = (names: string[], models: ModelProviderInfo[]) => [...new Set(names.flatMap((name) => {
@@ -89,7 +95,7 @@ export const roleOf = (message: string, task: ModelTask): ModelRole => task === 
 type Asked = Pick<RoutedCall, "task" | "role" | "onDevice" | "paced"> & { quota: boolean; /** It is incognito. */ secret?: boolean };
 
 /** The user's names of the models of a program. None for one that Solum cannot tell which one to use. */
-const namesFor = (db: OneDb, id: string) => takesModel(id) ? getSettings(db).models.tierModels[id] ?? {} : {};
+const namesFor = (db: OneDb, id: string) => takesModel(id) ? getSettings(db).models.tierModels[withoutAccount(id)] ?? {} : {};
 
 /** The user's choices for the role and the list, as they are now. A role without a choice of its own goes by the task. */
 function listed(db: OneDb, { task, role = task, onDevice }: Asked, models: ModelProviderInfo[]) {
@@ -100,8 +106,8 @@ function listed(db: OneDb, { task, role = task, onDevice }: Asked, models: Model
     settings, picked, // Models that run here have neither names nor strengths.
     range: onDevice ? { min: "light", max: "top" } as const : settings.roles[role],
     effort: leveled ? settings.roles[leveled].effort as Exclude<typeof settings.reasoningEffort, ""> : settings.reasoningEffort,
-    chosen: resolveModels(picked ? [settings.taskOverrides[picked]] : [], models),
-    order: resolveModels(ordered ? settings.roles[ordered].order : settings.providerPriority, models),
+    chosen: throughAccounts(resolveModels(picked ? [settings.taskOverrides[picked]] : [], models)),
+    order: throughAccounts(resolveModels(ordered ? settings.roles[ordered].order : settings.providerPriority, models)),
   };
 }
 
@@ -111,7 +117,8 @@ const busyOf = (db: OneDb) => working.get(db) ?? working.set(db, new Map()).get(
 
 function quotaState(db: OneDb, ids: string[], now: Date): QuotaState {
   const { reserves, quotaTurns } = getSettings(db).models;
-  return { limits: new LimitLog(db).list(now), reserve: (id) => reserves[id] ?? DEFAULT_RESERVE, turns: quotaTurns, last: new UsageLog(db).lastAnswered(ids), busy: busyOf(db), now };
+  const last = new UsageLog(db).lastAnswered(ids.map(ledgerOf));
+  return { limits: new LimitLog(db).list(now).map((limit) => ({ ...limit, model: fromLedger(limit.model) })), reserve: (id) => reserves[ledgerOf(id)] ?? DEFAULT_RESERVE, turns: quotaTurns, ...(last && { last: fromLedger(last) }), busy: busyOf(db), now };
 }
 
 /** The models that may be asked, best first. It never adds one that is not in the user's settings. */
@@ -151,7 +158,7 @@ function whyOf(db: OneDb, attempt: Attempt, asked: Asked, need: Need | undefined
     ...(need ? [{ key: NEED_TEXTS[need.why], params: { task, tier: TIER_TEXTS[need.tier] } }] : []),
     ...(wanted !== (need?.tier ?? "standard") ? [{ key: "Your limits for {task} make it a {tier}." as const, params: { task, tier } }] : []),
     attempt.picked ? asked.onDevice ? { key: "Your choice for messages that stay on this computer." } : { key: "Your choice for {task}.", params: { task: (picked ?? asked.task).replace("_", " ") } }
-      : attempt.room ? roomText(attempt.room, settings.reserves[attempt.id] ?? DEFAULT_RESERVE, settings.quotaTurns)
+      : attempt.room ? roomText(attempt.room, settings.reserves[ledgerOf(attempt.id)] ?? DEFAULT_RESERVE, settings.quotaTurns)
         : attempt.later ? { key: asked.quota ? "It runs on this computer and uses up no subscription." : "The others in your list come first for this kind of task." }
           : attempt.model && wanted !== "standard" && attempt.tier === wanted ? { key: "First available in your list for {task} with a {tier}.", params: { task, tier } }
             : { key: "First available in your list for {task}.", params: { task } },
@@ -164,7 +171,8 @@ function whyOf(db: OneDb, attempt: Attempt, asked: Asked, need: Need | undefined
 interface Refusal { reason: SolumText; limit?: HitLimit; only?: true }
 
 /** Which limit of the user a model is at. Those of the programs are not in it. */
-function overLimit(db: OneDb, id: string, here: boolean, now: Date): SolumText | undefined {
+function overLimit(db: OneDb, of: string, here: boolean, now: Date): SolumText | undefined {
+  const id = ledgerOf(of);
   const budget = budgetStatus(db, now);
   if (budget.usedUp && !here) return { key: "This month's budget of ${limit} is used up.", params: { limit: budget.limitUsd } };
   const own = budget.models.find((one) => one.model === id);
@@ -198,7 +206,7 @@ function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, mod
   const room = asked.quota && !here ? byQuota([{ id, model }], quotaState(db, [], now))[0]!.room : undefined;
   if (asked.paced && room?.state === "reserve") return { reason: { key: "Only the part of its limit that you keep is left, and nothing that runs by itself uses that." } };
   if (!settings.autoFallbackOnRateLimit && !(asked.paced && room?.state === "used")) return undefined;
-  const last = new UsageLog(db).lastOutcome(id);
+  const last = new UsageLog(db).lastOutcome(ledgerOf(id));
   // Only as long as the program itself said. Without a time, asking it is the only way to know. An answer in between ends it, too.
   // One that is for some of its models does not stand in the way of the others that the user has named. It does for the program's own
   // choice, when that is what met it.
@@ -206,7 +214,7 @@ function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, mod
     return { reason: limitText(last.limit), limit: last.limit, ...(last.limit.window && !countsFor(last.limit.window) && { only: true }) };
   }
   // An answer of another model of the same program says nothing about a limit that is only for this one.
-  const special = model ? new LimitLog(db).list(now).find((one) => one.model === id && one.reached && one.resetsAt && !countsFor(one.window) && countsFor(one.window, model)) : undefined;
+  const special = model ? new LimitLog(db).list(now).find((one) => one.model === ledgerOf(id) && one.reached && one.resetsAt && !countsFor(one.window) && countsFor(one.window, model)) : undefined;
   // Quota keeps away from one that has reported all of it as used, also when the program would still go on.
   const hit = special ?? (room?.state === "used" ? room : undefined);
   if (hit) {
@@ -229,12 +237,12 @@ export interface Reach {
 /** As far as it depends on settings alone. */
 export function bounds(db: OneDb, to: Destination[], modelId: string): Omit<Reach, "to"> {
   const { autoFallbackOnRateLimit, monthlyBudgetUsd, tokenLimits } = getSettings(db).models;
-  return { fallback: isChoosing(modelId) && autoFallbackOnRateLimit, budget: monthlyBudgetUsd, limits: to.map(({ model }) => tokenLimits[providerOfChoice(model)] ?? 0) };
+  return { fallback: isChoosing(modelId) && autoFallbackOnRateLimit, budget: monthlyBudgetUsd, limits: to.map(({ model }) => tokenLimits[ledgerOf(model)] ?? 0) };
 }
 
 /** Who would get this message for a service now. */
 export async function reachOf(db: OneDb, modelId: string, message: string, now = new Date()): Promise<Reach> {
-  let ids = [modelId];
+  let ids = [atAccount(modelId)];
   if (isChoosing(modelId)) {
     const models = await modelsNow(db), task = classifyTask(message), role = roleOf(message, task);
     const asked: Asked = { task, role, paced: false, quota: modelId !== "auto" };
@@ -262,10 +270,10 @@ export function staysWithin(now: Reach, written: Reach): boolean {
 
 /** The order in which Quota would ask the programs now, and why. For the usage view: it asks nobody anything. */
 export function quotaOrder(db: OneDb, now = new Date()): { model: string; why: SolumText; reserve: number }[] {
-  const { providerPriority, reserves, quotaTurns } = getSettings(db).models, ids = providerPriority.filter((id) => canAsk(id) && countsForCap(id));
+  const { providerPriority, reserves, quotaTurns } = getSettings(db).models, ids = throughAccounts(providerPriority.filter((id) => canAsk(id) && countsForCap(id)));
   const rows = byQuota(ids.map((id) => ({ id })), quotaState(db, ids, now)).map(({ id, room }) => {
-    const reserve = reserves[id] ?? DEFAULT_RESERVE, over = overLimit(db, id, false, now);
-    return { over: !!over, model: id, reserve, why: over ?? (room.state === "used" ? limitText(room) : room.state === "reserve" ? { key: "Only the {reserve}% that you keep is left.", params: { reserve } }
+    const reserve = reserves[ledgerOf(id)] ?? DEFAULT_RESERVE, over = overLimit(db, id, false, now);
+    return { over: !!over, model: ledgerOf(id), reserve, why: over ?? (room.state === "used" ? limitText(room) : room.state === "reserve" ? { key: "Only the {reserve}% that you keep is left.", params: { reserve } }
       : quotaTurns ? { key: "Your subscriptions take turns." } : roomText(room, reserve, false)) };
   });
   // Quota passes over one at a limit of the user, so it comes last here.
@@ -322,12 +330,12 @@ const KEEPS: SolumText = { key: "Its program can keep a history of its own, and 
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: wanted, onDevice: onlyHere, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, incognito, run }: RoutedCall,
+  { usedFor, about, modelId: given, onDevice: onlyHere, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, incognito, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
   const harness = new Harness(db), busy = busyOf(db);
-  const mode: ModelRoutingMode = isChoosing(wanted) ? wanted : "manual";
+  const mode: ModelRoutingMode = isChoosing(given) ? given : "manual", wanted = atAccount(given);
   // Private mode can keep every request here, as a message can ask for itself.
   const onDevice = privateMode(db).localOnly || onlyHere;
   // One that begins incognito stays so in the logs, also when the session ends before it does. The other way round, the logs look themselves.
@@ -352,11 +360,11 @@ export async function runRouted(
   const hand: typeof askModel = (id, request, options) => apiChoice(id) ? new ApiKeys(db).ask(id, request, options) : askModel(id, request, options);
   const ask = async (modelId: string, name: string | undefined, because: SolumText[], models: ModelProviderInfo[] = [], refusedNow?: () => Refusal | undefined, localOnly = onDevice === true) => {
     // Without a name it is the program's own choice, which can be any of its models.
-    const accountingId=providerOfChoice(modelId);
+    const accountingId=ledgerOf(modelId), account=accountIn(modelId);
     const asName = name ?? (Object.values(namesFor(db, accountingId)).some(Boolean) ? null : undefined);
     const { effort, why: level } = thinking(modelId, models);
     // Requests without the rules of the user bring a level of their own.
-    let why = [...because, ...(name ? [{ key: "Model: {model}." as const, params: { model: name } }] : []), ...(canAsk(modelId) && !bare ? level : [])], reason = why.map(inEnglish).join(" ");
+    let why = [...because, ...(account && account.account !== OWN_LOGIN ? [{ key: "Account: {name}." as const, params: { name: accountLabel(modelId) } }] : []), ...(name ? [{ key: "Model: {model}." as const, params: { model: name } }] : []), ...(canAsk(modelId) && !bare ? level : [])], reason = why.map(inEnglish).join(" ");
     const at = now();
     const started = performance.now();
     const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
@@ -380,6 +388,7 @@ export async function runRouted(
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
         if (refused) throw new PassedOver(refused);
+        if (mode === "manual" && atAccount(given) !== modelId) throw Object.assign(told(ModelError, "Another account was chosen for {name} just now, so nothing was sent. Try it again.", { name: providerOfChoice(given) }), { unsent: true as const });
         // A session can have begun while the request got ready.
         if (isIncognito(db) && !forgets(modelId)) throw told(ModelError, "{name}: {reason}", { name: modelId, reason: KEEPS });
         const latest = privateMode(db);
@@ -439,9 +448,9 @@ export async function runRouted(
     if(exact){
       if(onDevice)throw onlyHere ? told(ModelError,"This message may only go to a model on this computer. Choose one of those.")
         : told(ModelError,"Private mode lets only models on this computer answer. Choose one of those, or change it under Privacy & Security in the settings.");
-      const row=(await namedModelRows(models,{includeAccountCatalogs:true})).find(model=>model.id===wanted);
+      const row=(await namedModelRows(models,{includeAccountCatalogs:true,at:accountIn(wanted)?wanted:undefined})).find(model=>model.id===withoutAccount(wanted));
       if(!row||pinnedName!==undefined&&pinnedName!==exact.model)throw Object.assign(told(ModelError,"The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
-      models.push(row);
+      models.push({...row,id:wanted});
     }
     if(wanted==="grok"){
       const grok=models.find(model=>model.id===wanted);
@@ -468,7 +477,7 @@ export async function runRouted(
   let offline = false, unsent = true;
   const skip = (model: string, reason: string | SolumText, limit?: HitLimit) => {
     skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }) });
-    reasons.push({ key: "{name}: {reason}", params: { name: model, reason } });
+    reasons.push({ key: "{name}: {reason}", params: { name: accountLabel(model), reason } });
   };
   const first = candidates(db, asked, need(), models, now()), done = new Set<string>(), key = ({ id, tier }: Attempt) => `${id}\n${tier}`;
   const passOver = (attempt: Attempt, { reason, limit, only }: Refusal) => {
@@ -486,7 +495,7 @@ export async function runRouted(
     const { id, model } = attempt;
     // Only after a failure, and by the program's own word. It asks no model.
     let refused = refusal(db, attempt, asked, models, now());
-    if (!refused && usage.failedLast(id)) {
+    if (!refused && usage.failedLast(ledgerOf(id))) {
       const signedOut = (await checkSignIn(id, { timeoutMs: 5000 }))?.signedIn === false;
       refused = refusal(db, attempt, asked, models, now()) ?? (signedOut ? { reason: { key: "It is not signed in." } } : undefined);
     }
