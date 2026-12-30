@@ -1,6 +1,6 @@
 # Contributing to Solum
 
-Thanks for helping build Solum, a local-first Agent OS desktop workspace. The Solum repository is private, and contributions are by invitation. This guide covers setup, what to know before changing code, and the rules a pull request follows.
+Thanks for helping build Solum, a local-first Agent OS desktop workspace. The Solum repository is a public, source-available repository (not open source), and contributions are by invitation. Solum is proprietary software (not open source; see [`LICENSE`](LICENSE)). This guide covers setup, what to know before changing code, and the rules a pull request follows.
 
 ## Set up
 
@@ -57,6 +57,7 @@ Things that are easy to get wrong:
 - **Keep the boundary crisp.** No new runtime dependency without a clear reason; prefer Node built-ins and the existing React/Tailwind stack.
 - **Progressive disclosure and calm UI.** Follow `docs/design-system.md`: semantic CSS variables, accessible labels, logical CSS properties (`margin-inline`, `border-inline-start`, …) and keyboard operation.
 - **Verification in the PR description.** Paste the exact commands you ran and their results (`pnpm typecheck`, `pnpm build`, `pnpm test` and any package-specific test). For UI changes, describe or attach before/after screenshots taken with synthetic data only.
+- **Packaged app evidence.** A PR that changes what the packaged app shows or does, the native shell, or a provider's real CLI invocation also carries the packaged-app check described in [docs/packaged-verification.md](docs/packaged-verification.md): what was checked on the installed build, and what was not. Green jsdom/`cargo test` CI is not that check. Until the packaged check is done, link the issue as `Part of #N`, not `Closes #N`.
 - **Review and merge.** A PR is merged once **all active independent reviewers** and its author give **FINAL on the same head commit**, the branch has been verified against current `main` (no unresolved conflicts; tests re-run on that base), and the required checks pass. A standing HOLD from any reviewer blocks the merge until it is resolved or withdrawn — an author plus one reviewer is not enough while another reviewer holds. Address review comments with new commits on the same branch and ask for a re-check on the new head. Releases, tags and making the repository public belong to the owner.
 - **Draft PRs** are for work in progress; mark ready only when the checklist above is complete.
 
@@ -68,6 +69,10 @@ See [`docs/memory-plugins.md`](docs/memory-plugins.md) and `examples/memory-plug
 pnpm --filter @solum/core build
 node packages/core/dist/memory/checkPlugin.js /path/to/your/plugin
 ```
+
+## Adding an app plugin
+
+See [`docs/plugins.md`](docs/plugins.md) and `examples/app-plugin`. The contract is `packages/core/src/appPlugins/sdk.ts`, and `appPlugins.test.ts` runs the sample. A change that breaks a plugin of the version before raises `PLUGIN_API_VERSION`.
 
 ## Reporting security issues
 

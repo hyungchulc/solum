@@ -8,8 +8,9 @@ import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { canUseTools, detectAvailableModels, ModelError } from "../models/providers.js";
 import { runRouted } from "../models/routing.js";
-import { SentLog } from "../models/sentLog.js";
+import { hiddenPart, SentLog } from "../models/sentLog.js";
 import { budgetStatus } from "../models/usage.js";
+import type { PrivateCover } from "../privacy/privateMode.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
 import { textOf, told, type RUN_TEXTS, type SolumText } from "../texts.js";
@@ -308,11 +309,12 @@ export class ForestPasses {
 
   private async letWork({ pass, settings: { modelId }, goOn, signal, copy, baseline, id, name }: { pass: ForestPass; settings: PassSettings; goOn: () => void; signal?: AbortSignal; copy: string; baseline: string; id: string; name: string }) {
     const cut = new AbortController(), log = new SentLog(this.db);
-    let why: { error: unknown } | undefined, entry: string | undefined;
+    let why: { error: unknown } | undefined, entry: string | undefined, cover: PrivateCover | undefined;
     const tools = new ForestTools({
       root: copy, pass, agent: id, baseline, check: goOn,
       withheld: (text) => this.withheld(text),
-      going: (about, text) => { if (entry) log.more(entry, about, text); },
+      going: (about, text) => { if (entry) log.more(entry, about, text, cover && hiddenPart(cover)); },
+      cover: () => cover,
       stop: (error) => { why ??= { error }; cut.abort(); },
     });
     const { server, close } = await serveTools(tools);
@@ -323,7 +325,7 @@ export class ForestPasses {
         run: async (model, _, send) => {
           const { limitUsd, spentUsd } = budgetStatus(this.db);
           const { text, usage } = await send({ system, prompt, tools: { ...server, ...(limitUsd && { maxUsd: Math.max(0.01, limitUsd - spentUsd) }) } }, {
-            signal: signal ? AbortSignal.any([signal, cut.signal]) : cut.signal, timeoutMs: this.limits.passMs ?? PASS_MS, check: goOn, began: (sent) => { entry = sent; },
+            signal: signal ? AbortSignal.any([signal, cut.signal]) : cut.signal, timeoutMs: this.limits.passMs ?? PASS_MS, check: goOn, began: (sent, hides) => { entry = sent; cover = hides; },
           });
           if (!tools.reached) throw told(ModelError, "Its program did not connect to the tools of Solum, so it could do nothing. An older version may not be able to.");
           return { reply: text, modelUsed: model, ...(usage && { usage }) };

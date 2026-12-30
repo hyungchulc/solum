@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
 import { CLI_IDS, CLIS, commandOf, type CliId, type CliPlace } from "./clis.js";
-import { EXTENSION_TABLES, note, saidOf, type ExtensionChoices, type Said } from "./extensions.js";
+import { EXTENSION_TABLES, note, saidOf, type Added, type ExtensionChoices, type Said, type TakenEntry } from "./extensions.js";
 import { aboutSkill, checkedPaths, differences, digestOf, isSkillName, readFront, SKILL_FILE, SKILL_LIMITS, textOfFile, visible, type FileDifference, type SkillAbout, type SkillFile } from "./skill.js";
 import { failed, folderPath, foldersFor, foldersOf, hasOwnGeminiHome, isSameFolder, keepSkill, lookAt, putSkill, readSkill, realOf, recoverSkill, SKILL_FOLDERS, skillsIn, spotOf, standingKey, takesOne, type Owner, type SkillFolderId, type Standing } from "./skillFolders.js";
 import { checkedSource, type SkillFinds, type SkillSource, type SkillSources } from "./skillSources.js";
@@ -78,6 +78,8 @@ export interface FoundSkill { path: string; name: string; description?: string; 
 export interface SkillFolderInfo { id: SkillFolderId; path: string; clis: string[]; /** Whether a new skill is meant for it, by what the user has chosen for the CLIs. */ chosen: boolean; /** It is the same folder as this one. */ same?: SkillFolderId }
 export interface SkillsState { folders: SkillFolderInfo[]; items: InstalledSkill[]; found: FoundSkill[] }
 export interface SkillResult { folder: SkillFolderId; path: string; ok: boolean; problem?: Said; /** Where a copy of what somebody else had made is, also when the change has failed. */ copy?: string }
+
+type OneFolder = { action: "remove"; id: string; folders: [SkillFolderId] };
 
 const STALE = "Stale preview: something has changed since you looked at it. Nothing was written. Look at it again.";
 const STOPPED = "Solum was stopped before this was done.";
@@ -172,6 +174,33 @@ export class Skills {
     return this.carryOut(request, digest, await this.here());
   }
 
+  /** Everything of Solum's in the folders of the CLIs, each by itself. */
+  async added(): Promise<Added<OneFolder>[]> {
+    const here = await this.here();
+    this.settle();
+    const rows = this.rows();
+    return SKILL_FOLDERS.flatMap((folder) => rows.filter((row) => this.known(row).has(folder)).map(({ id, name }): Added<OneFolder> => {
+      const request: OneFolder = { action: "remove", id, folders: [folder] }, step = this.plan(request, here).steps[0]!, { clis, path, change, notes } = step;
+      return { request, before: seenAt(step), entry: { kind: "skill", name, programs: clis, file: path, goes: change === "remove", notes } };
+    }));
+  }
+
+  /** Takes out what goes in `seen`. Each is a try of its own, and one that is not as it was seen stays. */
+  async takeOut(seen: Added<OneFolder>[]): Promise<TakenEntry[]> {
+    const here = await this.here();
+    return seen.filter(({ entry }) => entry.goes).map(({ entry: { kind, name, programs, file }, request, before }) => {
+      let problem: Said | undefined;
+      try {
+        const { preview: { digest }, steps: [now] } = this.plan(request, here);
+        if (now!.change !== "remove" || seenAt(now!) !== before) problem = note("{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.", { file });
+        else ({ problem } = this.carryOut(request, digest, here).results[0]!);
+      } catch (error) {
+        problem = saidOf(error as Error);
+      }
+      return { kind, name, programs, file, ok: !problem, ...(problem && { problem }) };
+    });
+  }
+
   private carryOut(request: SkillRequest, digest: string, here: CliId[]) {
     const { preview, steps } = this.plan(request, here);
     if (preview.digest !== digest) throw told(Error, STALE);
@@ -224,7 +253,7 @@ export class Skills {
     const source = fresh?.source ?? row!.source, moved = (one: Step) => (one.problem ? [] : [{ path: one.path, there: one.change === "none" ? !!one.before : one.change !== "remove" }]);
     const changes = steps.map(({ before, mine, files, ...change }) => change);
     const preview = { action: request.action, name, source, ...(about && { about }), ...(request.action === "update" && { differences: differences(this.files(row!.id), files!) }), changes, notes: this.twice(name, here, steps.flatMap(moved)) };
-    const digest = createHash("sha256").update(JSON.stringify([request, row ?? null, [...known], preview, steps.map(({ path, before }) => [realOf(path), standingKey(before)])])).digest("hex");
+    const digest = createHash("sha256").update(JSON.stringify([request, row ?? null, [...known], preview, steps.map(seenAt)])).digest("hex");
     return { preview: { ...preview, digest }, steps };
   }
 
@@ -386,3 +415,6 @@ export class Skills {
     for (const { path, executable, content } of files) put.run(id, path, executable ? 1 : 0, content);
   }
 }
+
+/** Stands for what is in this place, and for where that really is. */
+const seenAt = ({ path, before }: Step) => JSON.stringify([realOf(path), standingKey(before)]);

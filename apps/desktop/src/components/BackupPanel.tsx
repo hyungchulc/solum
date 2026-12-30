@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { type Backups, type BackupSummary, type SchedulerJob } from '../api'
 import { useApi } from '../workspace'
-import { formatNumber, useI18n } from '../i18n'
+import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { jobName } from '../i18n/jobLabels'
 import { errorText, said } from '../i18n/said'
 import { STEP_TEXTS } from '../../../../packages/core/src/texts'
@@ -11,6 +11,27 @@ import { formatBytes } from './StoragePanel'
 import { errorMessage, stamp, Toggle, useAction } from './ui'
 
 const JOB = 'backup'
+
+/** Where a setting is that allows less than in the restored backup, in the words that are there. A test holds it against the ones of the core. */
+export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:MessageKey]> = {
+  'general.launchAtLogin':['General','Launch at login'],
+  'models.routingMode':['Models','Routing mode'], 'models.defaultProvider':['Models','Default provider'], 'models.providerPriority':['Models','Provider priority'],
+  'models.taskOverrides':['Models','Per-task overrides'], 'models.monthlyBudgetUsd':['Models','Monthly budget (USD)'], 'models.autoFallbackOnRateLimit':['Models','Auto-fallback on rate limit'], 'models.tokenLimits':['Models','Soft limits for Auto'], 'models.whenOffline':['Models','When there is no connection'],
+  'models.dailyTokenLimits':['Models','Soft limits for a day'], 'models.tokenCapDay':['Models','All models together, in tokens a day'], 'models.tokenCapMonth':['Models','All models together, in tokens a month'],
+  'models.roles':['Models','Roles'], 'models.autoDifficulty':['Models','Go by how hard a message is'], 'models.tierModels':['Models','Names of the models of a program'], 'models.reserves':['Models','Reserves for Quota'], 'models.autoTaskProposals':['Models','Automatically propose Tasks'],
+  'memory.autoIndexCaptures':['Memory','Auto-index captures'],
+  'connections.mcpServerEnabled':['Connections','MCP server enabled'], 'connections.mcpHttpEnabled':['Connections','HTTP MCP transport enabled'], 'connections.repriseCaptureEnabled':['Connections','Reprise capture enabled'],
+  'connections.captureIntervalSec':['Connections','Capture interval (sec)'], 'connections.tailscaleBridgeEnabled':['Connections','Tailscale SSH VM Bridge'],
+  'scheduler.enabled':['Scheduler','Unified scheduler enabled'],
+  'privacy.gateStrictness':['Privacy & Security','Execution Gate strictness'], 'privacy.flagSuspiciousDirectives':['Privacy & Security','Flag suspicious directives'],
+  'privacy.excludeApps':['Privacy & Security','Excluded Apps'], 'privacy.excludeNotificationApps':['Privacy & Security','Excluded Notification Apps'], 'privacy.excludeNotificationKeywords':['Privacy & Security','Excluded Notification Keywords'],
+  'privacy.skipSecureFields':['Privacy & Security','Skip capture while a password field is active'], 'privacy.scrubCaptures':['Privacy & Security','Remove keys and passwords from captured text'],
+  'privacy.keepSentText':['Privacy & Security','Keep the exact words, too'], 'privacy.sentRetentionDays':['Privacy & Security','Keep the list for (days)'],
+  'privacy.homeLocalOnly':['Privacy & Security','Keep Home chats on this computer'], 'privacy.homeWebSearch':['Privacy & Security','Allow automatic web search in Home'],
+  'privacy.privateMode':['Privacy & Security','Private mode'], 'privacy.privateLocalOnly':['Privacy & Security','Only models on this computer'],
+  'privacy.privateNames':['Privacy & Security','Names and words to take out'],
+  'advanced.dataRetentionDays':['Advanced','Keep captures for (days)'], 'advanced.shrinkCapturePicturesDays':['Advanced','Shrink old capture pictures (days)'], 'advanced.soundRetentionDays':['Advanced','Keep the sound of meetings for (days)'], 'advanced.trashRetentionDays':['Advanced','Keep the trash for (days)'],
+}
 
 /** Makes, checks and restores backups in the folder that the user has chosen. `folder` is the stored one, so a change is read again. */
 export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJob[];changed:()=>Promise<void>}) {
@@ -58,6 +79,10 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
     {restore?.done && <div role="group" aria-label={t('Restore')} className="card space-y-2">
       <p>{t('Restored the backup from {date}. The workspace from before is in the folder {folder} of your workspace. Delete it when you no longer need it.',{date:stamp(restore.backup.createdAt,locale),folder:restore.aside})}</p>
       <p>{t('Messengers are off. Turn them on again in Connections.')}</p>
+      {!!restore.settingsKept?.length && <div><p>{t('These settings are not as in the backup, because this workspace allowed less or deleted later. On a new computer that is how Solum starts. Change the ones that you want:')}</p>
+        <ul className="muted">{restore.settingsKept.map(path=>{ const known = NARROWED_LABELS[path]; return <li key={path}>{known?`${t(known[0])}: ${t(known[1])}`:path}</li> })}</ul></div>}
+      {!!restore.serversOff?.length && <p>{t('These MCP servers are off: {names}. A tool that this workspace did not allow is off too, and every other one asks first. Look at them in Connections before you turn them on.',{names:restore.serversOff.join(', ')})}</p>}
+      {!!restore.chatsKept?.length && <p>{t('Chats that keep the model from before the restore, or stay on this computer as before: {count}',{count:count(restore.chatsKept.length)})}</p>}
       {!!restore.pluginsLeftOut?.length && <p>{t('These memory plugins were not started, because this workspace did not have them: {names}. Add them again in Memory if you trust them.',{names:restore.pluginsLeftOut.join(', ')})}</p>}
       {!!restore.foldersLeftOut?.length && <p>{t('These memory folders were not connected, because this workspace did not have them connected: {folders}. Connect them again in Memory if they are yours.',{folders:restore.foldersLeftOut.join(', ')})}</p>}
       {!!restore.jobsOff?.length && <p>{t('These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.',{names:restore.jobsOff.map(id=>{ const job = jobs.find(item=>item.id===id); return job?jobName(job.id,job.type,job.name,t):id }).join(', ')})}</p>}
@@ -82,10 +107,12 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
           <button type="button" className="btn" disabled={!!busy} aria-label={t('Check {name}',{name:item.name})} onClick={()=>void act('verify',async()=>{ await api.verifyBackup(item.name); return checked(item) })}>{t('Check')}</button>
           <button type="button" className="btn" disabled={!!busy} aria-label={t('Restore {name}',{name:item.name})} onClick={()=>{setDone('');ask({shown:found,backup:item})}}>{t('Restore…')}</button></>}
       </li>)}</ul> : <p className="muted">{t('There are no backups in this folder yet.')}</p>)}
+      {!!found?.unfinished?.length && <p className="break-words">{t('Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.',{names:found.unfinished.join(', ')})}</p>}
     </>}
     {asking && <div role="group" aria-label={t('Restore this backup?')} className="card space-y-2">
       <p>{t('Everything in this workspace is replaced by the backup from {date}: records, chats, files, settings and the memory in the workspace.',{date:stamp(asking.createdAt,locale)})} {contents(asking)}</p>
       <p>{t('The workspace of now is set aside and not deleted. It happens when you restart Solum. Close agents that are connected to Solum first.')}</p>
+      <p>{t('What this workspace does not allow stays off, even if the backup had it on. A new computer allows only what Solum starts with. Afterwards you see here which settings that were.')}</p>
       {gaps(asking)}
       {outside(asking)}
       {asking.encrypted && <><label className="block">{t('Passphrase of this backup')}<input className="field" type="password" autoComplete="off" spellCheck={false} value={passphrase} disabled={!!busy} onChange={event=>setPassphrase(event.target.value)}/></label>

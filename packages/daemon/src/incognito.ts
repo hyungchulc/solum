@@ -1,5 +1,6 @@
 import { beginIncognito, endIncognito, INCOGNITO_FILE_BYTES, INCOGNITO_KEY, incognitoSession, isIncognito, readSettingFromDatabase, RecordSearch, Recordings, type OneDb, type AttachmentMeta, type Discarded, type IncognitoEnded, type IncognitoState } from "@solum/core";
 import { expireCall, type SolumContext } from "./app.js";
+import { existingHomeConversation } from "./homeConversation.js";
 import { refuse } from "./refuse.js";
 import { optBoolean, reqString, type Input } from "./validate.js";
 
@@ -25,6 +26,9 @@ export async function enterIncognito({ ctx, body }: { ctx: SolumContext; body: I
   }
   beginIncognito(db, reads);
   if (!before) {
+    // A turn of the shared conversation that was on its way is stopped here. Nothing of the session goes into that conversation,
+    // and its row is not written until the session is over.
+    existingHomeConversation(ctx)?.attempt?.controller.abort();
     for (const id of [...ctx.toolRuns.keys()]) { expireCall(ctx, id); ended.calls++; }
     ctx.chatQueue.rest();
     ended.jobs = ctx.scheduler.rest();
@@ -49,7 +53,17 @@ export function leaveIncognito({ ctx, body }: { ctx: SolumContext; body: Input }
   // In this order, so that no answer on its way finds a workspace that takes it. After a stop in between, the session is still on.
   const discarded = ctx.incognito.discardAll();
   endIncognito(ctx.db);
+  settleHome(ctx);
   return { incognito: incognitoState(ctx), discarded };
+}
+
+/** A turn of the shared conversation that the session stopped is settled now that its row may be written again. */
+function settleHome(ctx: SolumContext): void {
+  const home = existingHomeConversation(ctx), attempt = home?.attempt;
+  if (!home || !attempt) return;
+  home.attempt = undefined;
+  if (attempt.waiting) expireCall(ctx, attempt.waiting.id);
+  home.store.finish(attempt.id, false);
 }
 
 /** A file for an incognito chat. It is never on the disk. */

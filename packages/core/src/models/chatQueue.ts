@@ -6,11 +6,11 @@ import type { OneDb } from "../db/oneDb.js";
 import { GENERATION_KEY, keyOf, workspaceKey } from "../db/workspaceKey.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { lockJob } from "../scheduler/jobLock.js";
-import { getSettings } from "../settings/settings.js";
+import { getSettings, isChoosing } from "../settings/settings.js";
 import { reasonOf, textOf, told, type SolumText } from "../texts.js";
-import { AUTO_MODEL } from "./modelRouter.js";
 import { ModelError, nobodyGot, type CallOptions, type Destination } from "./providers.js";
 import { bounds, chosenNow, reachOf, sameDestination, staysWithin, type Reach } from "./routing.js";
+import { HOME_LOCAL, HOME_CHANGES, installHomePolicy } from "./homePolicy.js";
 import { budgetStatus } from "./usage.js";
 
 /** A chat message that nobody has got yet. */
@@ -48,6 +48,7 @@ const stopped = (key: SolumText["key"], params?: SolumText["params"]) => told(Mo
 const OTHERS = "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.";
 const HELD = {
   consent: "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
+  homeConsent: "Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself.",
   chat: "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
   earlier: "An earlier message of this chat was not sent, so Solum did not send this one either.",
   midway: "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.",
@@ -85,6 +86,7 @@ export class ChatQueue {
   ) {
     // It makes the table.
     void new Conversations(db);
+    installHomePolicy(db);
     // Counts every change of the choice, also one of another Solum and one that puts it back to the default. The time of a change
     // cannot tell two in the same millisecond apart, or two around a new time of the clock.
     db.sqlite.exec(Object.entries({ insert: "NEW.key", delete: "OLD.key", update: "OLD.value <> NEW.value AND NEW.key" }).map(([write, key]) => `
@@ -96,13 +98,21 @@ export class ChatQueue {
   }
 
   /** What the user has said about waiting, as it is now. Empty when messages are not to wait. */
-  consent(): string {
+  consent(): string { return this.consentState().consent; }
+
+  private consentState() {
     // Makes sure that there is one.
     workspaceKey(this.db);
     // One statement, so that all three are of the same moment. Another Solum can take the yes back and give a new one between two.
     const of = (key: string) => `(SELECT value FROM settings WHERE key = '${key}')`;
-    const { choice, changes, generation } = this.db.sqlite.prepare(`SELECT ${of(CHOICE)} AS choice, ${of(CHOICES)} AS changes, ${of(GENERATION_KEY)} AS generation`).get()!;
-    return choice === JSON.stringify("wait") ? `${changes ?? 0} ${keyOf(this.db, JSON.parse(generation as string) as string)}` : "";
+    const { choice, changes, generation, local, policyChanges } = this.db.sqlite.prepare(`SELECT ${of(CHOICE)} AS choice, ${of(CHOICES)} AS changes, ${of(GENERATION_KEY)} AS generation, ${of(HOME_LOCAL)} AS local, ${of(HOME_CHANGES)} AS policyChanges`).get()!;
+    const localOnly = local!==null && local!=="false", policyTag=String(policyChanges??"");
+    const consent=choice===JSON.stringify("wait") && !localOnly ? `${changes??0} ${keyOf(this.db,JSON.parse(generation as string) as string)}${policyTag?` home:${policyTag}`:""}` : "";
+    return {consent, localOnly, policyTag};
+  }
+
+  private consentReason(saved:string, state:ReturnType<ChatQueue["consentState"]>) {
+    return state.localOnly || (saved.split(" home:")[1]??"")!==state.policyTag ? HELD.homeConsent : HELD.consent;
   }
 
   /** In the order in which they were written. */
@@ -163,9 +173,30 @@ export class ChatQueue {
 
   /** Whatever waits on a choice that is not the user's any more is held. Asked again before each one is sent, so this is for the eye. */
   settle(): void {
-    const consent = this.consent();
-    this.db.sqlite.prepare("UPDATE chat_queue SET state = 'held', reason = ? WHERE state = 'waiting' AND consent <> ?").run(JSON.stringify({ key: HELD.consent }), consent);
-    if (this.current && !this.db.sqlite.prepare("SELECT 1 FROM chat_queue WHERE id = ? AND consent = ?").get(this.current.id, consent)) this.current.stop.abort(HELD.consent);
+    const state = this.consentState(), { consent, localOnly, policyTag }=state;
+    // An UPDATE takes the lock for writing even when it finds nothing, and each look at the queue comes by here.
+    if (this.db.sqlite.prepare("SELECT 1 FROM chat_queue WHERE state = 'waiting' AND consent <> ? LIMIT 1").get(consent)) {
+      // Keep the old, translated reason for an offline/restore-only change, including old stored queues.
+      // A Home privacy generation mismatch gets its distinct reason; it is display metadata, not the authorization check.
+      this.db.sqlite.prepare(`UPDATE chat_queue SET state='held', reason=CASE
+        WHEN ? OR COALESCE(CASE WHEN instr(consent,' home:')>0 THEN substr(consent,instr(consent,' home:')+6) END,'')<>?
+        THEN ? ELSE ? END WHERE state='waiting' AND consent<>?`).run(localOnly?1:0,policyTag,
+          JSON.stringify({key:HELD.homeConsent}),JSON.stringify({key:HELD.consent}),consent);
+    }
+    if (this.current) {
+      const row=this.db.sqlite.prepare("SELECT consent FROM chat_queue WHERE id=?").get(this.current.id);
+      if (!row || row.consent!==consent) this.current.stop.abort(this.consentReason(String(row?.consent??""),state));
+    }
+  }
+
+  /** Managed product Home no longer sends legacy queued chats automatically. Call only
+   * while holding exclusive workspace ownership, before starting any worker. Keep the
+   * original messages and distinguish an attempt that may already have arrived. */
+  holdLegacyForCanonicalHome(): void {
+    this.db.transaction(()=>{
+      this.db.sqlite.prepare("UPDATE chat_queue SET state='held',claim=NULL,reason=? WHERE state='sending'").run(JSON.stringify({key:HELD.midway}));
+      this.db.sqlite.prepare("UPDATE chat_queue SET state='held',claim=NULL,reason=? WHERE state='waiting'").run(JSON.stringify("An older queued chat is held. Solum does not send it by itself."));
+    });
   }
 
   /** Something says that the connection may be back, such as the window of the app. It is no more than a hint. */
@@ -181,6 +212,7 @@ export class ChatQueue {
   /** Sends what waits, in its order, when it is time for another try. Its answers belong into chats that are saved, so nothing goes out in an incognito session. */
   async run(signal: AbortSignal): Promise<void> {
     if (isIncognito(this.db)) return;
+    await this.db.scrubbing;
     if (!this.db.sqlite.prepare("SELECT 1 FROM chat_queue WHERE state <> 'held' LIMIT 1").get()) return;
     // Another Solum on this workspace may be at it.
     const release = lockJob(this.db, "chat queue");
@@ -222,7 +254,8 @@ export class ChatQueue {
     const mine = "id = ? AND state = 'sending' AND claim = ?";
     const allowed = (texts: readonly string[], to = reach.to[0]) => {
       if (isIncognito(this.db)) throw new IncognitoError();
-      if (consent !== this.consent()) throw stopped(HELD.consent);
+      const state=this.consentState();
+      if (consent!==state.consent) throw stopped(this.consentReason(consent,state));
       // No row means that the user took it back, or deleted the chat.
       if (sqlite.prepare(`SELECT c.on_device FROM chat_queue JOIN conversations c ON c.id = conversation_id WHERE chat_queue.id = ? AND state = 'sending' AND claim = ?`).get(id, claim)?.on_device !== 0) throw stopped(HELD.chat);
       if (chosenNow(this.db, queued.modelId) !== queued.chosen) throw stopped("Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.");
@@ -263,9 +296,11 @@ export class ChatQueue {
 
   /** The user is not there to see what it costs. Auto looks at this itself, and may ask a model on this computer then. */
   private checkBudget(chosen: string) {
-    if (chosen === AUTO_MODEL) return;
-    const { limitUsd, usedUp, models } = budgetStatus(this.db, new Date(this.now())), limit = models.find(({ model }) => model === chosen);
+    if (isChoosing(chosen)) return;
+    const { limitUsd, usedUp, models, caps } = budgetStatus(this.db, new Date(this.now())), limit = models.find(({ model }) => model === chosen);
     if (usedUp) throw stopped("This month's budget of ${limit} is used up.", { limit: limitUsd });
+    const cap=caps?.find(cap=>cap.usedUp&&(!cap.model||cap.model===chosen));
+    if(cap)throw stopped(cap.model?"Your limit for Auto of {limit} tokens a day for it is reached.":cap.period==="day"?"Your limit for Auto of {limit} tokens a day for all models is reached.":"Your limit for Auto of {limit} tokens a month for all models is reached.",{limit:cap.limitTokens.toLocaleString("en-US")});
     if (limit?.usedUp) throw stopped("Your limit for Auto of {limit} tokens a month for it is reached.", { limit: limit.limitTokens.toLocaleString("en-US") });
   }
 }

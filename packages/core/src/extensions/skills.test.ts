@@ -2,6 +2,8 @@ import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempS
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { createBackup } from "../backup/backup.js";
+import { applyRestore, prepareRestore } from "../backup/restore.js";
 import { OneDb } from "../db/oneDb.js";
 import type { CliId } from "./clis.js";
 import { Extensions } from "./extensions.js";
@@ -402,4 +404,33 @@ it("shows only what differs", () => {
   expect(diffLines("a\nb\nc\nd\ne\nf\ng", "a\nb\nc\nD\ne\nf\ng")).toEqual([null, [" ", "b"], [" ", "c"], ["-", "d"], ["+", "D"], [" ", "e"], [" ", "f"], null]);
   expect(diffLines("x\n", "x\ny\n")).toEqual([[" ", "x"], ["+", "y"], [" ", ""]]);
   expect(diffLines(Array(3000).fill("a").map((x, n) => x + n).join("\n"), Array(3000).fill("b").map((x, n) => x + n).join("\n"))).toBeUndefined();
+});
+
+it("knows after a restore which content it has put into the folders, whenever that was", async () => {
+  for (const name of ["later", "gone"]) skill(name);
+  const id = await addTo(["agents", "claude"]), gone = await addTo(["agents"], "gone");
+  // A server with the same name is another extension.
+  db.sqlite.prepare("INSERT INTO extensions (id, kind, name, title, source, spec, added_at) VALUES ('s', 'mcp', 'later', 'later', '{\"type\":\"found\"}', '{\"url\":\"https://later.example/\",\"settings\":{},\"secrets\":[]}', 'x')").run();
+  const { name } = await createBackup(db, join(root, "backups"));
+  skill("notes", "Do it better.\n");
+  await apply({ action: "update", id, skill: await look() });
+  expect(skills.release(id, "claude")).toBe(true);
+  await apply({ action: "remove", id: gone });
+  db.sqlite.prepare("DELETE FROM extensions WHERE id = 's'").run();
+  await addTo(["claude"], "later");
+  await prepareRestore(db, join(root, "backups"), name);
+  db.close();
+  expect(await applyRestore(join(root, "workspace"))).toMatchObject({ done: true });
+  db = new OneDb({ workspaceDir: join(root, "workspace") });
+  skills = make();
+  const state = await skills.state();
+  // Each is what this workspace had, and the one that was removed is in the list again, in no folder.
+  expect([states(state), states(state, "later"), states(state, "gone")]).toEqual([{ agents: "ok", claude: "theirs" }, { agents: "absent", claude: "ok" }, { agents: "gone", claude: "absent" }]);
+  expect([read(at("agents", "notes", "SKILL.md")), existsSync(at("agents", "gone"))]).toEqual([md("notes", "Do it better.\n"), false]);
+  expect(db.sqlite.prepare("SELECT kind FROM extensions WHERE name = 'later' ORDER BY kind").all()).toEqual([{ kind: "mcp" }, { kind: "skill" }]);
+  // With its files, so it can be written again after a new yes.
+  expect((await apply({ action: "write", id: gone, folders: ["agents"] })).results).toMatchObject([{ ok: true }]);
+  expect(read(at("agents", "gone", "SKILL.md"))).toBe(md("gone"));
+  expect((await apply({ action: "remove", id })).results).toMatchObject([{ folder: "agents", ok: true }]);
+  expect([existsSync(at("agents", "notes")), existsSync(at("claude", "notes"))]).toEqual([false, true]);
 });

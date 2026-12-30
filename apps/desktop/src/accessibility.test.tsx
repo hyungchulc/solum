@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import axe from 'axe-core'
 import { api, type Bootstrap, type OneDbRecord, type SkillPreview, type SkillsState, type UsageReport } from './api'
 import App from './App'
+import { mockHome } from './homeTestFixture'
 import { EmptyState } from './components/ui'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
 import { initializeTheme } from './theme'
@@ -47,6 +48,7 @@ beforeAll(() => {
   HTMLCanvasElement.prototype.getContext = (() => null) as never
 })
 beforeEach(() => {
+  mockHome(fixture().workspaceKey)
   vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => ({ settings: mergeSettings(structuredClone(DEFAULT_SOLUM_SETTINGS), patch) }))
   vi.spyOn(api, 'usage').mockResolvedValue(report)
@@ -54,17 +56,25 @@ beforeEach(() => {
   vi.spyOn(api, 'rules').mockResolvedValue({ rules: [] })
   vi.spyOn(api, 'ruleVersions').mockResolvedValue({ versions: [] })
   vi.spyOn(api, 'recording').mockResolvedValue({ recording: null })
+  vi.spyOn(api, 'sync').mockResolvedValue({ sync: { on: false, dir: '', name: '', suggestedName: 'laptop', running: false, toSend: 0, waiting: [], excluded: 0, others: 0, devices: [], conflicts: [], conflictCount: 0, filesThere: false } })
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: {
     clis: [{ id: 'codex', name: 'Codex', file: '/home/me/.codex/config.toml', here: true }], choices: { sync: true, out: [] },
     items: [{ id: 'docs', kind: 'mcp', name: 'docs', title: 'Docs', source: { type: 'registry', ref: 'a/docs', version: '1.0.0' }, url: 'https://docs.example/mcp', settings: {}, secrets: [], addedAt: '2026-12-01T00:00:00Z', leaving: false, places: [{ target: 'solum', state: 'absent' }, { target: 'codex', state: 'gone', file: '/home/me/.codex/config.toml' }] }],
     found: [{ cli: 'codex', name: 'mine', url: 'https://mine.example/mcp', settings: {}, secrets: [], more: [] }],
   } })
+  vi.spyOn(api, 'devices').mockResolvedValue({
+    door: { enabled: true, open: true, port: 47824, address: 'https://mac.tail1.ts.net:9443', refused: 0 },
+    waiting: [{ id: 'w', name: 'Phone', may: ['note', 'today'], check: '012345', until: '2026-12-01T00:05:00Z' }], devices: [{ id: 'd', name: 'Tablet', may: ['today'], pairedAt: '2026-12-01T00:00:00Z' }],
+  })
   vi.spyOn(api, 'inbox').mockResolvedValue({
     door: { enabled: true, open: true, agentsOff: false, port: 47823, url: 'https://mac.tail1.ts.net', refused: 1 },
     agents: [{ id: 'p', kind: 'pickle', name: 'Pickle', createdAt: '2026-12-01T00:00:00Z', token: 'active', tokenMadeAt: '2026-12-01T00:00:00Z', waiting: 1, claimed: 0,
       tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
   })
+  vi.spyOn(api, 'calendars').mockResolvedValue({ accounts: [] })
+  vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
+  vi.spyOn(api, 'agentAsks').mockResolvedValue({ asks: [{ id: 'a', digest: 'd', at: '2026-12-29T10:00:00Z', until: '2026-12-29T11:00:00Z', way: 'mcp_stdio', agent: 'codex', change: { kind: 'record', record: { type: 'note', title: 'Ferns', body: 'Water them' } } }], unclear: [{ id: 'u', at: '2026-12-29T10:00:00Z', way: 'mcp_http', job: { id: 'brief', type: 'brief', name: 'Daily Workspace Brief' } }] })
   vi.spyOn(api, 'permissions').mockResolvedValue({ recordedSince: '2026-12-01T00:00:00Z', permissions: [
     { id: 'mcp:m', revision: 'r-mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 1, tracked: true },
     { id: 'mcp:m:send', revision: 'r-mcp:m:send', kind: 'mcp-tool', name: 'Mail: send', tool: 'send', server: 'm', digest: 'd', level: 'free', readOnly: false, tracked: true },
@@ -101,8 +111,8 @@ describe('automated accessibility check', () => {
     await screen.findByRole('heading', { name: 'Home' })
     await settle()
     await expectNoViolations('Home')
-    for (const page of ['Search', 'One DB', 'Memory', 'Meetings', 'Scheduler', 'Rules', 'Connections', 'Usage', 'Security']) {
-      fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: page }))
+    for (const page of ['One DB', 'Memory', 'Meetings', 'Scheduler', 'Rules', 'Connections', 'Usage', 'Security']) {
+      fireEvent.click(page === 'Usage' ? screen.getByRole('button', { name: /Open usage dashboard/ }) : within(screen.getByRole('navigation')).getByRole('button', { name: page }))
       await screen.findByRole('heading', { name: page })
       await settle()
       await expectNoViolations(page)
@@ -169,8 +179,8 @@ describe('visible label in accessible name (WCAG 2.5.3)', () => {
     await screen.findByRole('heading', { name: 'Home' })
     await settle()
     expect(screen.getByRole('button', { name: /^Search\s.*Open command palette$/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /^(?:Auto|Manual)\s.*Open usage dashboard$/ })).toBeTruthy()
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Usage' }))
+    expect(screen.getByRole('button', { name: /^Usage\s.*Open usage dashboard$/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Open usage dashboard/ }))
     await screen.findByRole('heading', { name: 'Usage' })
     await settle()
     expect(screen.getByRole('button', { name: /^(?:Auto|Manual)\s.*Open model routing settings$/ })).toBeTruthy()
@@ -199,8 +209,8 @@ describe('keyboard and landmarks', () => {
     const home = await screen.findByRole('heading', { name: 'Home', level: 1 })
     await settle()
     expect(document.activeElement).not.toBe(home)
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
-    const search = await screen.findByRole('heading', { name: 'Search', level: 1 })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'One DB' }))
+    const search = await screen.findByRole('heading', { name: 'One DB', level: 1 })
     await settle()
     expect(document.activeElement).toBe(search)
     expect(search.tabIndex).toBe(-1)
@@ -214,10 +224,10 @@ describe('keyboard and landmarks', () => {
     await screen.findByRole('heading', { name: 'Home', level: 1 })
     await settle()
     const palette = screen.getByRole('button', { name: /Open command palette/ })
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'One DB' }))
     palette.focus()
     await settle()
-    expect(screen.getByRole('heading', { name: 'Search', level: 1 })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'One DB', level: 1 })).toBeTruthy()
     expect(document.activeElement).toBe(palette)
   })
 

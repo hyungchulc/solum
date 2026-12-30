@@ -16,6 +16,9 @@ import { UsageLog } from "../models/usage.js";
 import { NativeCaptureWriter, SECURE_SKIPS_KEY, type NativeCaptureContext } from "../reprise/nativeCaptureWriter.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { resetSettings, updateSettings } from "../settings/settings.js";
+import { Conversations } from "../db/conversations.js";
+import { MeetingCompletion } from "../meetings/meetingCompletion.js";
+import { prepareHomeContinuity } from "../models/homeContinuity.js";
 import { INCOGNITO_FILE_BYTES, IncognitoChats } from "./chats.js";
 import { beginIncognito, endIncognito, IncognitoError, incognitoSession, isIncognito } from "./session.js";
 
@@ -181,4 +184,39 @@ it("holds chats and files only for as long as they are wanted", () => {
   expect(chats.discardAll()).toEqual({ chats: 1, turns: 1, files: 1, unanswered: 2 });
   expect([late.signal.aborted, fresh.signal.aborted, period.aborted, chats.signal.aborted]).toEqual([true, true, true, false]);
   expect([late.answer(turn), fresh.answer(turn), chats.list()]).toEqual([null, null, []]);
+});
+
+it("makes no rolling summary, no meeting completion and no Task proposal or receipt while it is on", async () => {
+  const chats = new Conversations(db);
+  const long = (seed: string) => seed.repeat(2500);
+  const make = (name: string) => {
+    const id = chats.touch(undefined, name, "claude", false)!;
+    for (let i = 0; i < 4; i++) chats.add(id, { message: `${name} ${i}`, reply: long(`${name}${i} `), modelUsed: "claude", onDevice: false, context: [], files: [] });
+    return id;
+  };
+  const prepared = make("before"), made = make("later");
+  const summary = prepareHomeContinuity(db, prepared, false)!;
+  expect(summary.compact).toBeDefined();
+  const kept = summary.save("An earlier synopsis", "claude");
+  expect(kept).toBeDefined();
+  const later = prepareHomeContinuity(db, made, false)!;
+  expect(later.compact).toBeDefined();
+  const rows = () => db.sqlite.prepare("SELECT * FROM home_conversation_summaries ORDER BY conversation_id").all();
+  const before = rows();
+
+  beginIncognito(db, true);
+  // The rolling summary: none is prepared, saved or removed.
+  expect(prepareHomeContinuity(db, made, false)).toBeUndefined();
+  expect(later.save("A synopsis that must not be kept", "claude")).toBeUndefined();
+  expect(rows()).toEqual(before);
+  // Meeting completion: nothing is claimed, renewed, completed, retried, cancelled or announced.
+  const completion = new MeetingCompletion(db);
+  expect([completion.status("r"), completion.cancel("r"), completion.retry("r"), completion.pendingSource("r"), completion.claimNotice("r"), completion.canRetry("r")]).toEqual([null, null, null, null, false, false]);
+  expect(completion.renew({} as never)).toBe(false);
+  await expect(completion.claim("r", "a".repeat(64), true)).resolves.toBeNull();
+  expect(completion.complete({} as never, { version: 1, status: "transcribed", text: "secret" }, true)).toBeNull();
+  endIncognito(db);
+  const after = prepareHomeContinuity(db, made, false);
+  expect(after?.compact).toBeDefined();
+  expect(after?.save("A synopsis after the session", "claude")).toBeDefined();
 });

@@ -6,15 +6,19 @@ export const en = {
   "otherLangName": "Switch to Korean",
   "meta": {
     "title": "Solum | Save Your Breath. It Read the Screen.",
-    "description": "Solum sees what is on your screen and knows you through one local memory shared across Claude Code, Codex, Antigravity, and other AI agents, so your AI gets the work done without the explanation. Free for personal use. Join the waitlist for macOS, Windows, Linux, iOS, or Android.",
+    "description": "Solum sees what is on your screen and knows you through one local memory shared across Claude Code, Codex, Antigravity, and other AI agents, so your AI gets the work done without the explanation. Personal non-commercial self-builds from authorized source are free; official installers may be offered separately. Join the waitlist for macOS, Windows, Linux, iOS, or Android.",
     "privacyTitle": "Your memories stay yours",
     "privacyDescription": "See what Solum keeps on your device, what it shares with AI services, and what this site stores when you join the waitlist.",
-    "licenseTitle": "Free for personal use",
-    "licenseDescription": "Solum is free for personal, non-commercial use. Companies and organizations need a separate license.",
+    "licenseTitle": "License",
+    "licenseDescription": "Personal, non-commercial self-builds from authorized source are free. Official installers may be offered separately, and companies and organizations need a separate prior written license.",
     "notFoundTitle": "No memory of this page",
     "ogAlt": "Solum. Save your breath. It read the screen.",
     "ogTitle": "Save your breath. It read the screen.",
-    "ogDescription": "Sees your screen, knows you across every AI, and gets the work done without the explanation."
+    "ogDescription": "Sees your screen, knows you across every AI, and gets the work done without the explanation.",
+    "faqTitle": "Questions and answers",
+    "faqDescription": "Direct answers about Solum: what works today, what is planned, what it costs, where your data lives, and which AI models and agents it works with.",
+    "compareTitle": "Solum, Notion, and Obsidian compared",
+    "compareDescription": "What Solum, Notion, and Obsidian do differently: where notes live, price, AI, sync, and working together. Facts from each product’s own pages, with the date they were checked."
   },
   "nav": {
     "day": "How it works",
@@ -221,8 +225,8 @@ export const en = {
       },
       {
         "icon": "free",
-        "title": "Free for individuals",
-        "body": "Bring your own AI accounts. Personal, non-commercial use costs nothing."
+        "title": "Personal self-build free",
+        "body": "Bring your own AI accounts. Personal, non-commercial self-builds from authorized source are free; official installers with updates may be offered separately."
       }
     ],
     "moreLink": "See how we protect your privacy"
@@ -267,7 +271,7 @@ export const en = {
   "companies": {
     "label": "Teams & companies",
     "title": "Bring Solum to your team.",
-    "body": "Solum is free for personal use. If your company or organization wants to use it, tell us a bit about your team.",
+    "body": "Personal, non-commercial self-builds from authorized source are free, and official installers may be offered separately. If your company or organization wants to use Solum (built from source or from an official installer), tell us a bit about your team.",
     "licenseLink": "Read license summary",
     "form": {
       "company": "Company or organization",
@@ -323,7 +327,9 @@ export const en = {
     "tagline": "Reads the screen. Knows you across your AIs. Gets it done.",
     "privacy": "Privacy",
     "license": "License",
-    "github": "GitHub"
+    "github": "GitHub",
+    "faq": "FAQ",
+    "compare": "Compare"
   },
   "privacy": {
     "kicker": "Privacy & how it works",
@@ -374,24 +380,28 @@ export const en = {
   },
   "license": {
     "kicker": "License",
-    "title": "Free for personal use",
-    "lead": "A plain-language summary. The full license text shipped with the app is the binding version.",
+    "title": "Proprietary license",
+    "lead": "A plain-language summary. The full license text included with Solum is the binding version.",
     "rows": [
       [
-        "Individuals",
-        "Free for your own personal, non-commercial use."
+        "Personal self-build",
+        "Where the source is made available by the owner, individuals may build from source and use their self-built copy free of charge for personal, non-commercial purposes."
+      ],
+      [
+        "Official builds & updates",
+        "Prebuilt, signed, packaged, or auto-updating official installers are not granted free under the source terms and may be offered separately (free or paid)."
       ],
       [
         "Companies & organizations",
-        "Requires a separate written license, including work use by employees or contractors."
+        "Requires a separate prior written license, including work use by employees or contractors, regardless of whether Solum is built from source or installed from an official build."
       ],
       [
         "What is not allowed without permission",
-        "Copying, redistributing, modifying, reverse engineering, selling, renting, or offering Solum as a service to others."
+        "Reselling, selling, redistributing, rebranding, repackaging, distributing unchanged or modified copies or paid/free bundles, or hosting Solum as a service to others."
       ],
       [
-        "Third-party components",
-        "Bundled libraries and fonts keep their respective licenses."
+        "GitHub & third-party rights",
+        "The source is public on GitHub; GitHub Terms of Service platform rights apply on GitHub only, and bundled third-party library and font licenses remain respected."
       ],
       [
         "Warranty",
@@ -401,6 +411,236 @@ export const en = {
     "contact": "For a company license, use the team inquiry form on the home page or contact the owner on GitHub.",
     "textLink": "Read the full license",
     "formLink": "Team inquiry form"
+  },
+  "about": {
+    "title": "What Solum is today",
+    "definition": "Solum is a local-first desktop workspace for one person. It keeps notes, tasks, projects, chats, meetings, and memory in a folder on your own computer, and lets the AI models and agents you already use work with them.",
+    "status": "Solum is still in development. There is no public download, released version, or release date yet. Today it runs on macOS. It does not record your screen yet: screen capture, writing at your cursor, voice mode, phone apps, and sync between devices are still to come.",
+    "license": "Personal, non-commercial self-builds from authorized source are free. Official installers may be offered separately, and companies and organizations need a separate prior written license.",
+    "pageNote": "Overview of Solum, what works today, what is planned, and the waitlist.",
+    "faqLink": "Questions and answers",
+    "compareLink": "Compare with Notion and Obsidian"
+  },
+  "faq": {
+    "kicker": "FAQ",
+    "updated": "Checked against the current build on December 29, 2026",
+    "items": [
+      {
+        "id": "what",
+        "q": "What is Solum?",
+        "a": [
+          "Solum is a local-first desktop workspace for one person. It keeps notes, tasks, projects, chats, meetings, and memory in a folder on your own computer, and lets the AI models and agents you already use work with them.",
+          "Other agents can search and read the same memory, and each entry shows who wrote it."
+        ],
+        "links": []
+      },
+      {
+        "id": "download",
+        "q": "Can I download Solum?",
+        "a": [
+          "Not yet. Solum is still in development, and there is no public download, released version, or release date. The first beta is planned for macOS. You can join the waitlist to hear when it opens."
+        ],
+        "links": [
+          [
+            "Join the waitlist",
+            "/#waitlist"
+          ]
+        ]
+      },
+      {
+        "id": "platforms",
+        "q": "Which platforms does Solum run on?",
+        "a": [
+          "Today Solum is developed and run on macOS. Desktop builds for Windows and Linux, a web app, and apps for iOS and Android are planned and not available yet."
+        ],
+        "links": []
+      },
+      {
+        "id": "price",
+        "q": "How much does Solum cost?",
+        "a": [
+          "Personal, non-commercial self-builds from authorized source are free; official installers with automatic updates may be offered separately (free or paid). The AI accounts you connect are your own, and their providers set what those cost.",
+          "Any use by or for a company or organization needs a separate prior written license, whether Solum is built from source or installed from an official build. That includes using it for work as an employee or contractor. To ask for one, contact the owner on GitHub."
+        ],
+        "links": [
+          [
+            "License summary",
+            "/license/"
+          ],
+          [
+            "Owner on GitHub",
+            "https://github.com/hyungchulc"
+          ]
+        ]
+      },
+      {
+        "id": "source",
+        "q": "Is Solum open source?",
+        "a": [
+          "No. Solum is proprietary software and is not open source. Individuals may clone, build and modify the source locally for their own personal, non-commercial use, but it may not be redistributed, resold, or offered as a service without permission."
+        ],
+        "links": [
+          [
+            "Full license",
+            "/license.txt"
+          ]
+        ]
+      },
+      {
+        "id": "subscription",
+        "q": "Does Solum work with my Claude or Codex subscription?",
+        "a": [
+          "Solum starts the official command-line tools installed on your computer: Claude Code, Codex, Grok, and Antigravity. Each one uses its own existing login, and Solum does not read its tokens. What your plan includes and allows is up to its provider."
+        ],
+        "links": []
+      },
+      {
+        "id": "local",
+        "q": "Can I use a local model, or work without a connection?",
+        "a": [
+          "Yes. Solum can use models that run on your computer through Ollama. Without a connection, your notes, records, memory, and search keep working, and so do local models. Cloud models and web lookups need a connection."
+        ],
+        "links": []
+      },
+      {
+        "id": "data",
+        "q": "Where is my data, and what leaves my computer?",
+        "a": [
+          "Your data is in a folder on your computer. The current build sends no usage or crash reports. When you ask a cloud model, your message and the context added to it go to that model’s provider, through your own account. Solum keeps a list of the requests it sends to models and tools. What a connected agent reads from Solum is not on that list.",
+          "The local database is not encrypted, so anyone who can read your files can read it. Backups can be encrypted with a passphrase."
+        ],
+        "links": [
+          [
+            "Privacy and how it works",
+            "/privacy/"
+          ]
+        ]
+      },
+      {
+        "id": "screen",
+        "q": "Does Solum see my screen?",
+        "a": [
+          "Not yet. The current build does not record the screen. Its timeline shows captures imported from Reprise, a separate app. Screen capture on macOS is in development, and reading the context of the app you are working in is planned."
+        ],
+        "links": []
+      },
+      {
+        "id": "agents",
+        "q": "Can Claude Code, Codex, and other agents share Solum’s memory?",
+        "a": [
+          "Yes. Solum runs a local MCP server. Agents on your computer that support MCP can search and read memory and records, create records such as tasks, and propose new memory. A proposed memory waits until you approve it, and then shows which agent wrote it."
+        ],
+        "links": []
+      },
+      {
+        "id": "import",
+        "q": "Can I bring notes from Notion or Obsidian, and take them out again?",
+        "a": [
+          "Yes. Solum imports Markdown notes from an Obsidian vault or any folder, Notion’s “Markdown & CSV” export, and chats from the data exports of ChatGPT and Claude. Everything in a workspace can be exported again as Markdown, JSON, and your original files."
+        ],
+        "links": [
+          [
+            "Solum, Notion, and Obsidian compared",
+            "/compare/"
+          ]
+        ]
+      },
+      {
+        "id": "team",
+        "q": "Does Solum sync between devices or work for teams?",
+        "a": [
+          "Not today. Solum is for one person on one computer. Sync between your own devices and use by teams are planned."
+        ],
+        "links": []
+      },
+      {
+        "id": "languages",
+        "q": "Which languages does Solum support?",
+        "a": [
+          "The app is in English, Korean, and Japanese. This website is in English and Korean."
+        ],
+        "links": []
+      }
+    ]
+  },
+  "compare": {
+    "kicker": "Compare",
+    "lead": "All three keep notes. They differ in where the notes live, who can work on them, and what AI does with them. Notion and Obsidian are finished products you can use today. Solum is still in development.",
+    "checked": "Facts about Notion and Obsidian checked on their own pages on December 29, 2026. Prices and features change, so check there before you decide.",
+    "aspect": "Topic",
+    "tableTitle": "Side by side",
+    "rows": [
+      [
+        "Can you use it today?",
+        "No. In development, no public download yet. Runs on macOS.",
+        "Yes. Mac, Windows, iOS, Android, and the web.",
+        "Yes. macOS, Windows, Linux, iOS, and Android."
+      ],
+      [
+        "Where notes live",
+        "In a local database on your computer. Memory is Markdown files.",
+        "On Notion’s servers, in the United States unless an Enterprise customer moves them. Pages can be downloaded for offline use in the apps.",
+        "In a folder on your device, as Markdown files."
+      ],
+      [
+        "Price",
+        "Personal non-commercial self-builds from authorized source are free; official installers may be offered separately. Companies need a license.",
+        "Free plan. Plus is listed at $10 and Business at $20 per seat and month. Enterprise on request.",
+        "Free, also for work. Optional: Sync from $4 a month, Publish from $8 a month, and a commercial license at $50 per user and year."
+      ],
+      [
+        "AI",
+        "Uses the command-line tools you already have, such as Claude Code or Codex, or a local Ollama model.",
+        "Notion AI and agents are built in. Business and Enterprise include credits; Free and Plus have a limited trial.",
+        "None among its core plugins. The community makes plugins that add AI."
+      ],
+      [
+        "Access for other AI agents",
+        "Local MCP server. Agents can read, create records, and propose memory that you approve.",
+        "Hosted MCP server. Connected apps can read and write pages.",
+        "A command line and agent skills. Agents can also work on the files directly."
+      ],
+      [
+        "Working together",
+        "Not today. One person, one computer.",
+        "Yes. Many people can edit a page at once, with comments.",
+        "Shared vaults through the paid Sync."
+      ],
+      [
+        "Sync between devices",
+        "Planned, not available.",
+        "Yes, through Notion’s servers.",
+        "Paid Sync."
+      ],
+      [
+        "Encryption",
+        "The local database is not encrypted. Backups can be.",
+        "In transit and at rest.",
+        "Sync is end-to-end encrypted. Notes on the device are plain text files."
+      ],
+      [
+        "Taking notes out",
+        "Everything as Markdown, JSON, and original files.",
+        "PDF, HTML, or Markdown and CSV.",
+        "Notes are already Markdown files."
+      ]
+    ],
+    "choices": [
+      {
+        "h": "Notion fits when",
+        "p": "you work with other people on the same pages, want it on every device and in the browser, and are fine with your notes being on Notion’s servers."
+      },
+      {
+        "h": "Obsidian fits when",
+        "p": "you want your notes as plain files on your own devices, on every major system, in a finished app that is free to use, also at work."
+      },
+      {
+        "h": "Solum may fit later when",
+        "p": "you use several AI tools and want them to share one memory on your own computer, next to your notes, tasks, chats, and meetings. If you need something today, choose one of the other two. Notes from both can be imported into Solum."
+      }
+    ],
+    "sourcesTitle": "Sources",
+    "trademark": "Notion and Obsidian are products of their own companies. Solum is not affiliated with either company."
   },
   "notFound": {
     "title": "No memory of this page.",

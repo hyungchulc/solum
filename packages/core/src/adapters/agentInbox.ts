@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { ForestReadGrants } from "../memory/forestGrants.js";
 import { SentLog } from "../models/sentLog.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
@@ -203,7 +204,7 @@ export class AgentInbox {
   /** The one before is no longer good from the next request on. Open tasks stay. */
   renew(id: string): { agent: InboxAgent; token: string } | null {
     const token = newToken();
-    const { changes } = this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = ?, token_made_at = ?, token_ended = NULL WHERE id = ?").run(hash(token), this.now(), id);
+    const { changes } = this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = ?, token_made_at = ?, token_ended = NULL, last_seen_at = NULL, last_route = NULL WHERE id = ?").run(hash(token), this.now(), id);
     return changes ? { agent: this.agent(id)!, token } : null;
   }
 
@@ -213,6 +214,8 @@ export class AgentInbox {
       this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = NULL, token_ended = 'revoked' WHERE id = ?").run(id);
       this.db.sqlite.prepare("UPDATE inbox_tasks SET state = 'cancelled', reason = 'revoked', finished_at = ?, lease_until = NULL WHERE agent_id = ? AND state IN ('waiting', 'claimed')").run(this.now(), id);
     });
+    // The token is what the agent's access was tied to, so its Memory Forest permission goes with it (#524).
+    new ForestReadGrants(this.db).revoke(id);
     return this.agent(id);
   }
 
@@ -221,7 +224,10 @@ export class AgentInbox {
     return this.db.transaction(() => {
       for (const table of ["inbox_notes", "inbox_claims"]) this.db.sqlite.prepare(`DELETE FROM ${table} WHERE task_id IN (SELECT id FROM inbox_tasks WHERE agent_id = ?)`).run(id);
       this.db.sqlite.prepare("DELETE FROM inbox_tasks WHERE agent_id = ?").run(id);
-      return this.db.sqlite.prepare("DELETE FROM inbox_agents WHERE id = ?").run(id).changes > 0;
+      const removed = this.db.sqlite.prepare("DELETE FROM inbox_agents WHERE id = ?").run(id).changes > 0;
+      // An agent that is gone keeps no Memory Forest permission either (#524).
+      if (removed) new ForestReadGrants(this.db).revoke(id);
+      return removed;
     });
   }
 

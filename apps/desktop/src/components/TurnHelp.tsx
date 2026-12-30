@@ -107,7 +107,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, sessio
 }
 
 function Sources({ sources, openRecord }: { sources: TurnSource[]; openRecord: (id: string) => void }) {
-  return <ul className="captions-sources">{sources.map(source => <li key={source.number}>[{source.number}] {source.kind === 'page'
+  return <ul className="captions-sources">{sources.map(source => <li key={source.number} data-chat-citation={'['+source.number+']'} tabIndex={-1}>[{source.number}] {source.kind === 'page'
     ? <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
     : source.kind === 'record' ? <button type="button" className="underline text-left" onClick={() => openRecord(source.id)}>{source.title}</button>
       : <span title={source.path}>{source.title}</span>}{source.kind === 'page' && <small> {new URL(source.url).host}</small>}</li>)}</ul>

@@ -139,8 +139,9 @@ export class PluginAdapter extends MarkdownAdapter {
     stateDir: string,
     private readonly store: MemoryStore,
     onAudit?: MemoryAudit,
+    workspaceDir?: string,
   ) {
-    super(stateDir, onAudit);
+    super(stateDir, onAudit, workspaceDir);
   }
 
   protected layerOf(path: string): MemoryLayer | undefined {
@@ -197,7 +198,8 @@ export class PluginAdapter extends MarkdownAdapter {
 
   override async search(query: string, options: Parameters<MemoryAdapter["search"]>[1] = {}): Promise<MemorySearchHit[]> {
     const limit = Math.max(0, options.limit ?? 20);
-    if (!this.store.search || !limit) return super.search(query, options);
+    // The search of a store ranks and cuts over all of its pages.
+    if (!this.store.search || !limit || options.only) return super.search(query, options);
     // The store knows nothing of layers, so more is asked for when some of it may be dropped.
     const found = await this.store.search(query, { limit: options.layer ? limit * 5 : limit });
     const hits: MemorySearchHit[] = [];

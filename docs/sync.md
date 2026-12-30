@@ -1,0 +1,96 @@
+# Sync between your own devices
+
+**Prototype only.** Device sync is disabled in the grouped product; the API rejects all sync mutations and the daemon does not start a sync timer. Existing local and shared files are left intact, including after backup restoration. The design below describes the retained prototype, not a shipping capability.
+
+Settings, Advanced, Sync between your devices. It is off until you turn it on. Solum has no server and needs no account for it: your devices meet in a folder that something else brings to each of them, such as iCloud Drive, Dropbox, Syncthing or a network drive.
+
+## What is synced
+
+| Synced | Not synced |
+| --- | --- |
+| Records: title, text, type, status, dates, tags, other details, and where they are from | Attached files and recordings. A record comes without them, and does not say so on the other device |
+| Links between records, bookmarks, and what is in the trash | The history of a record. Each device keeps its own, also of what came in |
+| Chats: name, pin, messages, answers, their sources and the tools that were used | The model that you picked for a chat, the choice for a forest, and messages that wait to be sent. Files in a message come as names |
+| | Captures of the screen, and samples that you have not changed |
+| | Settings, rules, dashboards, saved views, profiles, memory, jobs, imports |
+| | Passwords, connections, everything that you have allowed, and all logs |
+
+`packages/core/src/sync/contents.ts` has a decision about every table, and about every column of those that are synced. A test fails for a new one that nobody has decided about.
+
+## Turning it on
+
+1. On the first device, enter a folder that your sync service or network has, and choose a passphrase of at least 12 characters. Solum makes the folder `solum-sync` in it.
+2. When the service has brought it to the second device, enter the same folder there, and the passphrase.
+
+**Nobody can recover the passphrase, and Solum does not keep it.** Without it no other device can join. Devices that have joined go on. A wrong passphrase changes nothing.
+
+The folder must not be the workspace, in it or around it. A workspace that is itself in a folder of a sync service cannot be synced: the service would copy an open database, and the same workspace would open on two computers. Move it first.
+
+Solum syncs when it starts, every two minutes, and when you press "Sync now".
+
+## When both devices have changed something
+
+- A change on one device only takes the place of what the other has. For a record, what was there before stays in its history.
+- When both have changed the same record or chat, and neither had seen the change of the other, both versions stay. Each device goes on with its own, and Settings shows the two side by side. You choose the one, the other, or both. "Both" makes a second record or chat. The choice goes to all devices, and counts only for the two versions that you saw.
+- A deletion against a change is such a conflict too, in the trash or for good.
+- When both have done the same, there is nothing to choose. Times alone are no difference.
+- Clocks play no part in this.
+- Two devices can link two records so that they would be part of each other. The newest link of such a circle then waits, on every device the same one.
+
+A chat is one thing here. When you go on with the same chat on two devices before they have synced, that is a conflict, and "both" keeps it as two chats.
+
+What comes in is data. It starts no job, no agent and no request, it is not handed on to a Memory Forest, and it is no yes to anything. A record keeps its provenance, so what came from the web is still untrusted. The exclusion rules of this device apply to records that name an app or a website. What they keep out stays out, and the panel says how many there are. A chat with a message that was to stay on its device is also kept to models on this computer here.
+
+## Deleting for good
+
+A record that is removed from the trash, by you or by the time limit, and a deleted chat, go on every device, unless one has changed them meanwhile. So the shortest time limit for the trash counts for all.
+
+Each device then writes its files anew without it and removes the old ones, when it syncs the next time. In the database the freed space is overwritten, as always. What Solum cannot do:
+
+- A device that does not sync any more leaves its files as they are. Remove them with "Remove its files" on another one.
+- Sync services keep deleted files and older versions, often for 30 days or more. Those are encrypted. Empty them there if you need to.
+- It says nothing about backups.
+
+## In the folder
+
+```
+solum-sync/
+  key.age                  the key, locked with the passphrase
+  devices/
+    <random id>/
+      000001.age           what this device has changed, in order
+      000002.age
+```
+
+- **Each device writes only in its own folder**, and never changes a file that is there. So a sync service never has two versions of one file. A file gets its name only when it is whole.
+- Every file is an [age](https://age-encryption.org) file, like an [encrypted backup](backups.md#encrypted-backups), locked to the key in `key.age`. In it, the first line says which sync folder, device and number it is, the next ones have a change each, and the last one is an HMAC with a key that comes from the same secret. A file in another place, from another folder, or made by somebody without the key is not taken.
+- The names say nothing about what is inside. Whoever can see the folder can see how many devices there are, when each has written, and how much.
+- The key is in the keychain or keyring of each device, or in `credentials-sync/` where there is none, and never in the database, a backup or a log.
+
+A file is taken over as a whole or not at all, and in its order. One that is missing, only in the cloud, cut off, damaged or from a newer Solum holds up what comes after it from that device, and the panel says which one it is. Everything else goes on. A file that has been read already may come again. Files that Solum did not write, such as a "conflicted copy", are counted and left alone.
+
+When there is much more in its folder than needed, a device writes everything that it has to say anew, and each of these files says where that begins. Then the old ones go. It does the same when one of its own files is missing or has another size.
+
+## How versions work
+
+Every record and chat has a stable id and a version: how often each device has changed it, such as `{laptop: 3, desktop: 1}`. A version that is at least as high for every device has seen the other one, and takes its place. When each is higher for some device, neither has seen the other. That is a conflict, unless both say the same.
+
+SQLite triggers note the id of what has changed. So changes by another program on the workspace count too, such as `solum-mcp`. The triggers are there only while sync is on. When you join, everything is compared once with what was known, so changes from the time between count as well.
+
+A number is counted in the database before its file is written. After a crash in between, the number is missing in the folder, and the device writes its files anew.
+
+**A restored or copied workspace is another device.** After a restore, the workspace has a new generation (`workspace.generation`), and in another folder another key. Sync is then off, and the device gets a new id. When you join again, everything newer in the folder still counts as newer, so nothing old goes over it. Only what the backup had changed and never sent can be a conflict. When the same workspace is in use on two computers at once, such as after moving to a new one, the second to sync finds a file with its own id that it did not write, turns itself off and becomes a new device too.
+
+## Turning it off
+
+"Turn off" leaves everything on this device, and its files in the folder. "Turn off and remove the files of this device" takes those away as well. The other devices then write what only these files had into their own, so a new device still finds everything. What none of them had read is gone from the folder.
+
+"Remove its files" does this for another device that is lost or no longer used. A lost device still has the key, and there is no way to take it back: to keep it out, turn sync off everywhere and begin in another folder with another passphrase.
+
+## Limits
+
+- A change sends the whole record or chat again, so a long chat makes for much traffic in the sync service.
+- That the newest file of a device has not arrived shows only when a later one is there.
+- A file that is damaged without a change of its size holds up what comes after it until its device writes anew. "Remove its files" is not possible before that. Turning sync off and on with "remove the files" on that device helps.
+- The same notes or chats, imported on two devices, are there twice.
+- iCloud Drive, Dropbox and the others have not been tried with it yet. The tests use folders in which files arrive late, in any order, cut off and twice.

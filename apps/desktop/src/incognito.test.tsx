@@ -19,7 +19,7 @@ const SECRET = 'zanzibar heron'
 let dir: string, bin: string, daemon: ChildProcess, key: string, stored: string[]
 const network = globalThis.fetch
 /** Another window, or a script. */
-const solumd = async <T,>(path: string, method = 'GET', body?: unknown) => (await fetch('/api/' + path, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })).json() as Promise<T>
+const solumd = async <T,>(path: string, method = 'GET', body?: unknown, headers: Record<string, string> = {}) => (await fetch('/api/' + path, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) })).json() as Promise<T>
 
 beforeEach(async () => {
   localStorage.clear()
@@ -33,9 +33,13 @@ beforeEach(async () => {
   mkdirSync(bin)
   writeFileSync(join(bin, 'claude'), `#!${process.execPath}
     const fs = require("node:fs"), dir = ${JSON.stringify(bin)};
-    fs.appendFileSync(dir + "/asked", fs.readFileSync(0, "utf8") + "\\n");
+    const input = fs.readFileSync(0, "utf8");
+    fs.appendFileSync(dir + "/asked", input + "\\n");
     while (fs.existsSync(dir + "/hold")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-    console.log(JSON.stringify({ type: "result", is_error: false, result: "Heard you." }));`)
+    // The decision whether to look on the web asks for JSON only; nothing has to be looked up here.
+    // The decision whether to look on the web is asked with WebSearch as its only tool, and wants JSON. Nothing has to be looked up here.
+    const result = process.argv.includes("WebSearch") ? JSON.stringify({ answer: "", pages: [] }) : "Heard you.";
+    console.log(JSON.stringify({ type: "result", is_error: false, result }));`)
   chmodSync(join(bin, 'claude'), 0o755)
   const free = createServer().listen(0, '127.0.0.1')
   await once(free, 'listening')
@@ -68,7 +72,8 @@ const type = (text: string) => fireEvent.change(field(), { target: { value: text
 /** What is looked for has to be there before: nothing is drawn inside of `act`. */
 const click = (element: HTMLElement) => act(async () => { fireEvent.click(element) })
 const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
-const send = async (text: string) => { type(text); await press('Send message') }
+const ready = () => waitFor(() => expect((screen.getByRole<HTMLSelectElement>('combobox', { name: 'Chat model' })).disabled).toBe(false))
+const send = async (text: string) => { await ready(); type(text); await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled).toBe(false)); await press('Send message') }
 /** The answer is there, and everything has been looked up again. */
 const answered = async () => { await screen.findByText('Heard you.'); await waitFor(() => expect(field().disabled).toBe(false)) }
 const box = (name: string) => screen.getByRole<HTMLInputElement>('checkbox', { name })
@@ -79,27 +84,33 @@ const command = async (name: string) => {
   await click(await within(palette).findByRole('option', { name: new RegExp('^' + name) }))
 }
 const bar = () => screen.queryByRole('region', { name: 'Incognito' })
+/** Home is the incognito chat now. */
+const inIncognitoHome = () => screen.findByText(/only in the memory of solumd until you leave incognito/)
 const titles = async () => (await solumd<{ conversations: { title: string }[] }>('conversations')).conversations.map(({ title }) => title)
 const refocus = () => act(async () => { window.dispatchEvent(new Event('focus')) })
 const draft = () => localStorage.getItem(CHAT_DRAFT_KEY + key)
+const sharedHome = () => solumd<{ draft: { value: string }; turns: { message: string }[] }>('home/conversation', 'GET', undefined, { 'X-Solum-Workspace': key, 'X-Solum-Request': '1' })
+const homeDraft = async () => (await sharedHome()).draft.value
 
 it('says on every page that Solum is incognito, keeps nothing of a chat, and shows what leaving has discarded', async () => {
   await open()
+  await ready()
   type('From before')
-  await waitFor(() => expect(draft()).toBe('From before'))
+  await waitFor(async () => expect(await homeDraft()).toBe('From before'))
   await command('Go incognito')
   await waitFor(() => expect(bar()?.textContent).toMatch(/^Incognito since .*Chats are not saved/))
-  await waitFor(() => expect([draft(), field().value]).toEqual([null, 'From before']))
-  expect([box('Incognito').checked, box('Incognito').disabled, box('Use my tools').disabled]).toEqual([true, true, true])
+  // Home is the chat that is only in the memory of solumd now, empty, and says so.
+  await inIncognitoHome()
+  expect(field().value).toBe('')
   expect(screen.queryByRole('button', { name: 'Build a live dashboard' })).toBeNull()
   await send(`About the ${SECRET}`)
   await answered()
   type(`More of the ${SECRET}`)
   expect(await titles()).toEqual([])
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Usage' })) })
+  await act(async () => { fireEvent.click(document.querySelector('.compact-usage')!) })
   expect(bar()).toBeTruthy()
   await click(await screen.findByRole('radio', { name: 'What leaves your computer' }))
-  expect(await screen.findByText(/^Incognito: only the time, how long it took/)).toBeTruthy()
+  expect((await screen.findAllByText(/^Incognito: only the time, how long it took/)).length).toBeGreaterThan(0)
 
   await press('Leave incognito')
   await waitFor(() => expect(bar()!.textContent).toContain('Chats: 1 · Messages with their answers: 1 · Files: 0'))
@@ -111,78 +122,73 @@ it('says on every page that Solum is incognito, keeps nothing of a chat, and sho
   expect(await screen.findByText('You have left incognito. Discarded: Chats: 2 · Messages with their answers: 2 · Files: 0')).toBeTruthy()
   expect(bar()).toBeNull()
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Home' })) })
-  expect([field().value, screen.queryByText('Heard you.'), box('Incognito').checked, await titles()]).toEqual(['', null, false, []])
+  // The shared conversation is back, with the draft that was there before the session and nothing of it.
+  await waitFor(() => expect(field().value).toBe('From before'))
+  expect([screen.queryByText('Heard you.'), await titles()]).toEqual([null, []])
   expect(stored.join()).not.toContain('heron')
   expect(stored.join()).not.toContain('incognito')
 }, 20_000)
 
-it('keeps one chat out of everything, and offers it until it is ended', async () => {
+it('keeps the incognito chat out of the shared conversation and its draft, which go on afterwards', async () => {
   await open()
   await send('A saved one')
   await answered()
-  expect(box('Incognito').disabled).toBe(true)
-  await press('New chat')
-  fireEvent.click(box('Incognito'))
-  type(`The ${SECRET}`)
-  expect(await screen.findByText(/^This chat is only in the memory of solumd, until you end it or Solum stops\./)).toBeTruthy()
-  fireEvent.click(box('Use my memory and records'))
-  await press('Send message')
+  await command('Go incognito')
+  await inIncognitoHome()
+  // The shared conversation is left as it was and is not shown while Solum is incognito.
+  expect(field().value).toBe('')
+  expect(screen.queryByText('A saved one')).toBeNull()
+  await send(`The ${SECRET}`)
   await answered()
-  expect(bar()).toBeNull()
+  type(`${SECRET} draft`)
+  await waitFor(async () => {
+    const home = await sharedHome()
+    expect([home.draft.value, home.turns.map(({ message }) => message)]).toEqual(['', ['A saved one']])
+  })
   expect(await titles()).toEqual(['A saved one'])
-  // Another chat meanwhile. This one is still there, in the list and apart from the saved ones.
-  await press('New chat')
-  expect(box('Incognito').checked).toBe(false)
-  await press('Chats')
-  expect(await screen.findByRole('heading', { name: 'Incognito, not saved' })).toBeTruthy()
-  await click(await screen.findByRole('button', { name: new RegExp(`^The ${SECRET}`) }))
-  await answered()
-  await press('End and discard')
-  await press('Discard')
-  expect(await screen.findByText('Discarded: Chats: 1 · Messages with their answers: 1 · Files: 0')).toBeTruthy()
-  expect((await solumd<{ incognito: Bootstrap['incognito'] }>('incognito')).incognito.chats).toEqual([])
+  await press('Leave incognito')
+  await waitFor(() => expect(bar()!.textContent).toContain('Chats: 1 · Messages with their answers: 1'))
+  await press('Discard and leave')
+  await waitFor(() => expect(bar()).toBeNull())
+  // Home is the shared conversation again: its turn and its draft, and none of the words of the session.
+  await waitFor(() => expect(field().value).toBe(''))
+  expect(await screen.findByText('A saved one')).toBeTruthy()
+  expect(screen.getAllByText('Heard you.')).toHaveLength(1)
   expect(stored.join()).not.toContain('heron')
 }, 20_000)
 
 it('sends nothing to a program that keeps a history of its own, and says so before', async () => {
   await solumd('settings', 'PATCH', { models: { defaultProvider: 'grok' } })
   await open()
-  type(`The ${SECRET}`)
+  await command('Go incognito')
+  await inIncognitoHome()
   const sending = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled
-  expect(sending()).toBe(false)
-  fireEvent.click(box('Incognito'))
   expect(await screen.findByText('Grok can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.')).toBeTruthy()
-  expect(sending()).toBe(true)
-}, 20_000)
-
-it('never lets text that was written in incognito into a saved chat or into the draft', async () => {
-  await open()
-  await send('A saved one')
-  await answered()
-  await press('New chat')
-  fireEvent.click(box('Incognito'))
   type(`The ${SECRET}`)
-  await press('New chat')
-  expect([box('Incognito').checked, field().value]).toEqual([true, `The ${SECRET}`])
-  await press('Chats')
-  await click(await screen.findByRole('button', { name: /^A saved one/ }))
-  expect(await screen.findByText(/^This chat is saved, so it cannot go on in incognito\./)).toBeTruthy()
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled).toBe(true)
-  expect(stored.join()).not.toContain('heron')
+  expect(sending()).toBe(true)
+  // Another model that forgets its runs can be chosen.
+  fireEvent.change(screen.getByRole('combobox', { name: 'Chat model' }), { target: { value: 'claude' } })
+  await waitFor(() => expect(screen.queryByText(/^Grok can keep a history of its own/)).toBeNull())
+  expect(sending()).toBe(false)
 }, 20_000)
 
-it('holds an attached file only for the chat that it was attached for', async () => {
+it('holds an attached file only in memory while Solum is incognito', async () => {
   await open()
-  fireEvent.click(box('Incognito'))
+  await command('Go incognito')
+  await inIncognitoHome()
   const attach = (name: string) => act(async () => { fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [new File(['a'], name)] } }) })
   const held = async () => (await solumd<{ incognito: Bootstrap['incognito'] }>('incognito')).incognito.holds.files
   await attach('plan.txt')
   await screen.findByRole('button', { name: 'Remove plan.txt' })
   expect(await held()).toBe(1)
-  fireEvent.click(box('Incognito'))
-  expect(await screen.findByText(/^Files stay with the kind of chat/)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Remove plan.txt' })).toBeNull()
+  // It is in no folder of the workspace.
+  expect(existsSync(join(dir, 'workspace', 'uploads')) ? readFileSync(join(dir, 'workspace', 'uploads', 'plan.txt')) : null).toBeNull()
+  await press('Leave incognito')
+  await waitFor(() => expect(bar()!.textContent).toContain('Chats: 0 · Messages with their answers: 0 · Files: 1'))
+  await press('Discard and leave')
+  await waitFor(() => expect(bar()).toBeNull())
   await waitFor(async () => expect(await held()).toBe(0))
+  expect(stored.join()).not.toContain('plan.txt')
 }, 20_000)
 
 it('follows another window into a session and out of it, also with an answer on its way', async () => {
@@ -192,9 +198,9 @@ it('follows another window into a session and out of it, also with an answer on 
   const { incognito } = await solumd<{ incognito: Bootstrap['incognito'] }>('incognito', 'PUT', { reads: false })
   await refocus()
   await waitFor(() => expect(bar()).toBeTruthy())
-  expect(screen.getByText(/^This chat is saved, so it cannot go on in incognito\./)).toBeTruthy()
-  await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'New chat' })[0]!) })
-  expect([box('Use my memory and records').checked, box('Use my memory and records').disabled]).toEqual([false, true])
+  await inIncognitoHome()
+  expect(field().value).toBe('')
+  expect(screen.queryByText('A saved one')).toBeNull()
   writeFileSync(join(bin, 'hold'), '')
   await send(`Slow ${SECRET}`)
   await vi.waitFor(() => { if (!existsSync(join(bin, 'asked')) || !readFileSync(join(bin, 'asked'), 'utf8').includes('heron')) throw new Error('not yet') }, { timeout: 5000 })
@@ -202,6 +208,9 @@ it('follows another window into a session and out of it, also with an answer on 
   await refocus()
   await waitFor(() => expect(bar()).toBeNull())
   await waitFor(() => expect(field().disabled).toBe(false))
+  // Home is the shared conversation again; the answer that was on its way went nowhere.
+  expect(await screen.findByText('A saved one')).toBeTruthy()
+  expect(screen.getAllByText('Heard you.')).toHaveLength(1)
   expect([field().value, await titles()]).toEqual(['', ['A saved one']])
   expect(stored.join()).not.toContain('heron')
 }, 20_000)

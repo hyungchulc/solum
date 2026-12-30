@@ -25,6 +25,10 @@ const attach = (recordId: string) => db.addAttachment({ name: "a.txt", bytes: Bu
 const files = () => (existsSync(join(dir, "uploads")) ? readdirSync(join(dir, "uploads")).length : 0);
 
 describe("the trash", () => {
+  it("never treats an unrelated untouched record as a saved-chat note",()=>{
+    add("a",{type:"task"});expect(trash.putUntouched("a","unrelated-receipt","me")).toEqual({state:"missing"});expect(db.getRecord("a")).not.toBeNull();
+  });
+
   it("takes a record out of every view, and brings it back whole", async () => {
     add("a", { tags: ["t"], properties: { n: { deep: 1 } }, dueAt: "2030-01-02" });
     attach("a");
@@ -102,6 +106,13 @@ describe("the trash", () => {
     expect(() => trash.purgeOldCaptures(0)).toThrow(TypeError);
     expect(trash.purgeOldCaptures(30, now)).toEqual({ removed: 1, filesLeft: 0 });
     expect([files(), trash.list({ query: "older" }).items]).toEqual([5, []]);
+  });
+
+  it("finds Korean that came from the Finder, where each letter is kept in parts", () => {
+    add("a", { title: "보고서 " + "한글.pdf".normalize("NFD"), tags: ["회의".normalize("NFD")] });
+    add("b", { title: "보고서 한글.pdf", tags: ["회의"] });
+    for (const id of ["a", "b"]) trash.put(id, "me");
+    for (const form of ["NFC", "NFD"]) expect(["보고서 한글", "회의"].map((query) => trash.list({ query: query.normalize(form) }).found)).toEqual([2, 2]);
   });
 
   it("lists page by page and by search, whatever comes in or goes out meanwhile", () => {

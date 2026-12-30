@@ -46,6 +46,9 @@ describe('editing',()=>{
   it('goes on with a list, and ends it at an empty item',()=>{
     const go=(source:string)=>{const [text,cursor]=at(source);return after(text,continueLine(text,cursor))}
     expect([go('- a|'),go('  9. a|b'),go('- [x] a|'),go('> a|'),go('* |'),go('x\n- [ ] |'),go('a|'),go('-a|')]).toEqual(['- a\n- |','  9. a\n  10. |b','- [x] a\n- [ ] |','> a\n> |','|','x\n|',undefined,undefined])
+    // Korean dates are no items. An item can begin with one, or with a number.
+    expect(['2026. 12. 29.|','2026. 12. 29. 회의|','  2026. 12. |','12. 29. 3시 회의|'].map(go)).toEqual([undefined,undefined,undefined,undefined])
+    expect(['1. 12. 29. 회의|','3. 1.5배|','1. 3 GB|','2026. 새해|'].map(go)).toEqual(['1. 12. 29. 회의\n2. |','3. 1.5배\n4. |','1. 3 GB\n2. |','2026. 새해\n2027. |'])
   })
   it('ticks the box that was meant, in every kind of list, and changes nothing else',()=>{
     const source='- [ ] a\r\n\r\n```\r\n- [ ] code\r\n```\r\n> 1. [ ] b [ ]\r\n>    - [X] c\n\n- - [ ] d\n- [ ]\n'
@@ -64,9 +67,9 @@ describe('editing',()=>{
 })
 
 describe('the field',()=>{
-  function Field({start=''}:{start?:string}) {
+  function Field({start='',more=[]}:{start?:string;more?:OneDbRecord[]}) {
     const [value,setValue]=useState(start)
-    return <NotesEditor value={value} change={setValue} records={[record('a',{title:'Plan [A] *b*'}),record('me')]} own="me"/>
+    return <NotesEditor value={value} change={setValue} records={[record('a',{title:'Plan [A] *b*'}),record('me'),...more]} own="me"/>
   }
   const field=()=>screen.getByLabelText('Notes') as HTMLTextAreaElement
   function type(text:string,composing=false) {
@@ -104,6 +107,11 @@ describe('the field',()=>{
     type('- 가',true); fireEvent.keyDown(field(),{key:'Enter',isComposing:true}); expect(field().value).toBe('- 가')
     fireEvent.compositionEnd(field()); fireEvent.keyDown(field(),{key:'Enter'}); expect(field().value).toBe('- 가\n- ')
   })
+  it('finds a record to link whose title came from the Finder, where Korean letters are kept in parts',()=>{
+    const title='한글.pdf'.normalize('NFD')
+    render(<Field more={[record('k',{title})]}/>); type('/link'); fireEvent.keyDown(field(),{key:'Enter'})
+    type('/한글'); expect(options()).toEqual([title])
+  })
   it('links to a record that can be found by its title',()=>{
     render(<Field/>); type('/link'); fireEvent.keyDown(field(),{key:'Enter'})
     expect([field().value,options()]).toEqual(['/',['Plan [A] *b*']])
@@ -112,6 +120,13 @@ describe('the field',()=>{
     expect(field().value).toBe('[Plan (A) \\*b\\*](solum://record/a)')
     expect([linkedRecord('solum://record/a%2Fb'),linkedRecord('solum://record/%'),linkedRecord('https://a')]).toEqual(['a/b',undefined,undefined])
     expect(insertRecordLink(0,0,{id:'a b',title:'x\ny'}).text).toBe('[x y](solum://record/a%20b)')
+  })
+  it('changes what is marked in a note with the line ends of Windows, and not the text beside it',()=>{
+    render(<Field start={'- one\r\n- two\r\n- three'}/>)
+    const from=field().value.indexOf('two'); field().setSelectionRange(from,from+3)
+    fireEvent.keyDown(field(),{key:'b',metaKey:true}); expect(field().value).toBe('- one\n- **two**\n- three')
+    cleanup(); render(<Field start={'- one\r\n- two\r\n- three'}/>); field().setSelectionRange(field().value.length,field().value.length)
+    fireEvent.keyDown(field(),{key:'Enter'}); expect(field().value).toBe('- one\n- two\n- three\n- ')
   })
   it('knows the shortcuts',()=>{
     render(<Field start="word"/>); field().setSelectionRange(0,4)
@@ -139,6 +154,51 @@ describe('the record form',()=>{
     expect(screen.queryByText(/taken out before this was stored/)).toBeNull()
     cleanup();form(record('a',{properties:{secretsRemoved:2}}))
     expect(screen.queryByText(/taken out before this was stored/)).toBeNull()
+  })
+  /** The browser says so to the dialog, whatever the key was meant for. */
+  const escape=()=>fireEvent(screen.getByRole('dialog'),new Event('cancel',{cancelable:true}))
+  it('asks before Escape or Cancel throws away what was written',()=>{
+    form(record('a',{body:'old'}))
+    fireEvent.click(screen.getByRole('button',{name:'Edit notes'}))
+    const notes=screen.getByLabelText<HTMLTextAreaElement>('Notes')
+    notes.focus()
+    fireEvent.input(notes,{target:{value:'an hour of notes'}})
+    escape()
+    expect(close).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(screen.getByRole('button',{name:'Keep writing'}))
+    // Once more, as people do, is no answer.
+    escape(); expect(close).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Keep writing'}))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect([notes.value,document.activeElement]).toEqual(['an hour of notes',notes])
+    for(const name of ['Close','Cancel']) {fireEvent.click(screen.getByRole('button',{name}));expect(close).not.toHaveBeenCalled()}
+    fireEvent.click(screen.getByRole('button',{name:'Discard'}))
+    expect(close).toHaveBeenCalledOnce()
+  })
+  it('closes at once when nothing was changed, also a new record',()=>{
+    form(record('a',{body:'old'})); escape(); expect(close).toHaveBeenCalledOnce()
+    cleanup();form(); escape(); expect(close).toHaveBeenCalledTimes(2)
+    cleanup();form()
+    fireEvent.change(screen.getByLabelText('Title'),{target:{value:'New'}}); escape(); expect(close).toHaveBeenCalledTimes(2)
+  })
+  it('keeps the draft when the user does not delete or go back after all',async()=>{
+    vi.spyOn(api,'recordHistory').mockResolvedValue({createdAt:'2026-12-01T00:00:00Z',changes:[{id:5,at:'2026-12-02T00:00:00Z',actor:'desktop_ui',action:'edit',before:{title:'Old'}}]})
+    const back=vi.spyOn(api,'revertRecord').mockResolvedValue({record:other})
+    form(record('a',{body:'old'}))
+    const title=()=>screen.getByLabelText<HTMLInputElement>('Title').value
+    fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Mine'}})
+    fireEvent.click(screen.getByRole('button',{name:'Delete record'}))
+    fireEvent.click(screen.getByRole('button',{name:'Cancel'}))
+    expect(title()).toBe('Mine')
+    fireEvent.click(screen.getByRole('button',{name:'Delete record'}));escape()
+    expect([title(),close.mock.calls.length]).toEqual(['Mine',0])
+    fireEvent.click(screen.getByRole('button',{name:'Keep writing'}))
+    fireEvent.click(screen.getByRole('button',{name:'History'}))
+    fireEvent.click(await screen.findByRole('button',{name:'Go back to before this'}))
+    expect([back.mock.calls.length,title()]).toEqual([0,'Mine'])
+    fireEvent.click(screen.getByRole('button',{name:'Discard'}))
+    await waitFor(()=>expect(close).toHaveBeenCalledOnce())
+    expect(back).toHaveBeenCalledExactlyOnceWith('a',5)
   })
   it('shows notes as they look, and saves a ticked box at once and alone',async()=>{
     const update=vi.spyOn(api,'update').mockResolvedValue({record:other})
@@ -200,8 +260,44 @@ describe('the record form',()=>{
     fireEvent.change(box.getByLabelText('cost'),{target:{value:''}}); fireEvent.change(box.getByLabelText('cost'),{target:{value:'-2.5'}})
     fireEvent.click(box.getByLabelText('done')); fireEvent.click(box.getByRole('button',{name:'Remove area'}))
     fireEvent.change(box.getByLabelText('Name of a new property'),{target:{value:' when '}}); fireEvent.change(box.getByLabelText('Kind of the new property'),{target:{value:'date'}})
+    // Safari gives the Enter that ends a Korean or Japanese word only this code.
+    fireEvent.keyDown(box.getByLabelText('Name of a new property'),{key:'Enter',keyCode:229}); expect(box.queryByLabelText('when')).toBeNull()
     fireEvent.keyDown(box.getByLabelText('Name of a new property'),{key:'Enter'}); fireEvent.change(box.getByLabelText('when'),{target:{value:'2026-05-06'}})
     save(); await waitFor(()=>expect(update).toHaveBeenCalledWith('b',{properties:{cost:-2.5,by:'2026-01-02',done:false,deep:{a:1},when:'2026-05-06'}},{properties:other.properties}))
+  })
+  it('does not split a tag from a file or from Notion that has a comma in it',async()=>{
+    const update=vi.spyOn(api,'update').mockResolvedValue({record:other}), had=['Seoul, Korea','work','a','a, b']
+    const saved=async(tags?:string)=>{
+      cleanup(); update.mockClear(); form(record('a',{tags:had}))
+      fireEvent.change(screen.getByLabelText('Title'),{target:{value:'New'}})
+      if(tags!==undefined) fireEvent.change(screen.getByLabelText('Tags'),{target:{value:tags}})
+      save()
+      await waitFor(()=>expect(update).toHaveBeenCalled())
+      return update.mock.calls[0]![1]
+    }
+    expect(await saved()).toEqual({title:'New'})
+    expect((await saved('Seoul, Korea, work, a, a, b, new')).tags).toEqual([...had,'new'])
+    expect((await saved('new,Seoul , Korea')).tags).toEqual(['new','Seoul, Korea'])
+    expect((await saved('Korea, Seoul')).tags).toEqual(['Korea','Seoul'])
+    expect((await saved('work, x, Seoul, Korea,')).tags).toEqual(['work','x','Seoul, Korea'])
+  })
+  it('keeps the time and the length of what is moved to another day',async()=>{
+    const update=vi.spyOn(api,'update').mockResolvedValue({record:other}), at=(day:number,hour:number)=>new Date(2026,11,day,hour,30).toISOString()
+    const move=async(item:Partial<OneDbRecord>,label:string,to:string,type?:string)=>{
+      cleanup();update.mockClear();close.mockClear();form(record('a',item))
+      if(type) fireEvent.change(screen.getByLabelText('Type'),{target:{value:type}})
+      fireEvent.change(screen.getByLabelText(label),{target:{value:to}});save()
+      await waitFor(()=>expect(close).toHaveBeenCalledOnce())
+      return update.mock.lastCall![1]
+    }
+    // Just after midnight in Seoul is still the day before in UTC.
+    const meeting={type:'event' as const,startAt:at(29,0),endAt:at(29,2)}
+    expect(await move(meeting,'Event date','2026-12-31')).toEqual({startAt:at(31,0),endAt:at(31,2)})
+    expect(await move({dueAt:at(29,17)},'Due date','2027-01-02')).toEqual({dueAt:new Date(2027,0,2,17,30).toISOString()})
+    expect(await move({type:'event',startAt:'2026-12-29',endAt:'2026-12-30'},'Event date','2027-01-01')).toEqual({startAt:'2027-01-01',endAt:'2027-01-02'})
+    expect(await move(meeting,'Due date','2026-12-31','task')).toEqual({type:'task',dueAt:at(31,0),startAt:null,endAt:null})
+    expect(await move(meeting,'Event date','')).toEqual({startAt:null,endAt:null})
+    expect(await move({},'Due date','2026-12-31')).toEqual({dueAt:'2026-12-31'})
   })
   it('does not let the details of a capture be changed, and makes a new record with notes and properties',async()=>{
     form(record('c',{type:'capture',properties:{appName:'Safari'}})); expect(screen.getByText('Safari')).toBeTruthy()

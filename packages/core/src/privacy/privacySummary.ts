@@ -268,9 +268,9 @@ export const PRIVACY_SUMMARY_TEXTS = {
   },
 
   "never.telemetry": {
-    en: "Solum sends no telemetry and no usage reports. Setup asks once, sharing stays off unless you opt in, that answer is a preference and does not authorize collection, and this version still sends nothing.",
-    ko: "Solum은 텔레메트리와 사용 기록을 보내지 않습니다. 첫 설정에서 한 번 묻고, 직접 허용하기 전에는 공유가 꺼져 있으며, 그 답은 선호일 뿐 수집을 허가하지 않고, 이 버전은 아직 아무것도 보내지 않습니다.",
-    ja: "Solum はテレメトリーも利用レポートも送りません。セットアップで一度尋ね、自分で許可するまで共有はオフで、その答えは好みであり収集を許可せず、このバージョンはまだ何も送りません。",
+    en: "Solum sends no telemetry and no usage reports. Sharing is off unless you switch it on in Settings, that switch is a preference and does not authorize collection, and this version still sends nothing.",
+    ko: "Solum은 텔레메트리와 사용 기록을 보내지 않습니다. 설정에서 직접 켜기 전에는 공유가 꺼져 있으며, 그 선택은 선호일 뿐 수집을 허가하지 않고, 이 버전은 아직 아무것도 보내지 않습니다.",
+    ja: "Solum はテレメトリーも利用レポートも送りません。設定で自分でオンにするまで共有はオフで、その選択は好みであり収集を許可せず、このバージョンはまだ何も送りません。",
   },
   "never.crash-reports": { en: "Solum sends no crash reports.", ko: "Solum은 충돌 보고서를 보내지 않습니다.", ja: "Solum はクラッシュレポートを送りません。" },
   "leaves.request-list": {
@@ -333,7 +333,7 @@ export interface PrivacySummaryInput {
   generatedAt: string;
   settings: SolumSettings;
   database: { bytes: number; encrypted: boolean; filePermissionsPrivate: boolean };
-  counts: { records: number; chats: number; chatMessages: number; memoryPages: number; captures: number; meetings: number; attachments: number; trash: number };
+  counts: { records: number; chats: number; chatMessages: number; /** Left out when the memory in use does not say how many it has. */ memoryPages?: number; captures: number; meetings: number; attachments: number; trash: number };
   backups: {
     encrypted: boolean;
     /**
@@ -378,7 +378,7 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   });
   add({ id: "local.records", group: "on-this-computer", tag: "local", key: "local.records", params: { count: whole(input.counts.records) }, screen: "storage" });
   add({ id: "local.chats", group: "on-this-computer", tag: "local", key: "local.chats", params: { count: whole(input.counts.chats), messages: whole(input.counts.chatMessages) }, screen: "storage" });
-  add({ id: "local.memory-pages", group: "on-this-computer", tag: "local", key: "local.memory-pages", params: { count: whole(input.counts.memoryPages) }, screen: "memory" });
+  if (input.counts.memoryPages !== undefined) add({ id: "local.memory-pages", group: "on-this-computer", tag: "local", key: "local.memory-pages", params: { count: whole(input.counts.memoryPages) }, screen: "memory" });
   add({ id: "local.captures", group: "on-this-computer", tag: "local", key: "local.captures", params: { count: whole(input.counts.captures) }, screen: "memory" });
   add({ id: "local.meetings", group: "on-this-computer", tag: "local", key: "local.meetings", params: { count: whole(input.counts.meetings) }, screen: "storage" });
   add({ id: "local.attachments", group: "on-this-computer", tag: "local", key: "local.attachments", params: { count: whole(input.counts.attachments) }, screen: "storage" });
@@ -407,7 +407,8 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   });
 
   // Can leave this computer when the user asks a model or a tool, or to a backup folder they chose.
-  const routing = settings.models.routingMode === "auto" ? "auto" : "manual";
+  // Auto, Quota and both together pick a model by themselves, and so would a mode that this does not know yet.
+  const routing = settings.models.routingMode === "manual" ? "manual" : "auto";
   add({
     id: "can-leave.routing", group: "can-leave", tag: routing === "auto" ? "leaves" : "optional",
     key: routing === "auto" ? "leaves.routing.auto" : "leaves.routing.manual", setting: "models.routingMode", screen: "models",

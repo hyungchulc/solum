@@ -10,7 +10,7 @@ export const VERSION_KEY = "search.indexVersion";
 // word, so SQLite must neither drop accents nor split at marks by itself.
 //
 // FTS5 keeps deleted rows as tombstones inside opaque segments and SQLite's secure_delete does not reach its shadow tables.
-// So a rebuild from the records that remain (resetSearchIndex, run by the scrub) is what actually removes the terms of a
+// So the scrub has FTS5 merge all segments into a new one (cleanSearchIndex), which is what actually removes the terms of a
 // deleted record from the index and its shadow tables.
 export const SEARCH_INDEX_SQL = `
 DROP TRIGGER IF EXISTS search_record_added;
@@ -50,6 +50,18 @@ const INDEX_OBJECTS: readonly { name: string; type: "table" | "trigger" }[] = [
 ];
 
 export const indexed = (text: string) => [...terms(text)].map(({ term }) => term).join(" ");
+
+/**
+ * For a search by the letters as they are. The Finder keeps "한" and "é" in parts, and people type them as one letter, so both
+ * sides are put together. `nfc` is of OneDb. It takes a while on long texts, and a query without such letters does not need it.
+ */
+export function holds(query: string) {
+  const whole = /[^\x00-\x7f]/.test(query);
+  return {
+    pattern: `%${query.trim().normalize("NFC").replace(/[\\%_]/g, "\\$&")}%`,
+    where: (column: string, pattern = "?") => `${whole ? `nfc(${column})` : column} LIKE ${pattern} ESCAPE '\\'`,
+  };
+}
 
 /** The stored index version, read straight from the settings table. Undefined when it was never written or cannot be read. */
 export function storedSearchIndexVersion(sqlite: DatabaseSync): number | undefined {
