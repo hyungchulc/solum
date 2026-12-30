@@ -81,6 +81,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "team_rbac_people", "team_rbac_policies",
   // What Solum makes again by itself.
   "search_docs", "search_index", "search_pending", "memory_vectors", "scrub_state",
+  // The first-run agent-history bootstrap: staging of local agent histories and the ledger of a Memory Forest on this computer (#622).
+  "agent_history_imports", "agent_history_records", "agent_history_imported",
   // Sync itself.
   "sync_items", "sync_changed", "sync_devices", "sync_links", "sync_conflicts",
   "meeting_completion", "meeting_completion_policy", "home_conversation_summaries", "home_conversation", "task_dispatch_workers", "task_api_starts", "task_api_tokens", "task_api_policy", "chat_note_origins",
