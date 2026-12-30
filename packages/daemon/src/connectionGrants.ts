@@ -54,7 +54,7 @@ export function connectionBrokerOf(db: OneDb): ConnectionBroker {
         // the advanced `drive.readonly` scope, when Google granted it, lifts the allowlist.
         new DriveReadOnlyAdapter(new DriveReader(google), {
           pickedFiles: pickedDriveFilesOf(db),
-          grantedScopes: () => google.store.service("google", "drive")?.scopes ?? [],
+          grantedScopes: () => google.currentService("drive")?.scopes ?? [],
         }),
         new DocsReadOnlyAdapter(new DocsReader(google)),
         new SheetsReadOnlyAdapter(new SheetsReader(google)),

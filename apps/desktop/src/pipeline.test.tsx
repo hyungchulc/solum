@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { apiOf, showWorkspace, type Api, type Bootstrap } from './api'
 import { SchedulerView } from './components/SchedulerView'
 import { initializeI18n } from './i18n'
+import { layRows, pointer } from './rowPointer'
 import { WorkspaceApi } from './workspace'
 
 // The app's own code against the real solumd, with a program that stands in for a model.
@@ -47,7 +48,7 @@ beforeEach(async () => {
   api = apiOf(data.workspaceKey)
 }, 20_000)
 afterEach(async () => {
-  cleanup(); showWorkspace(undefined)
+  cleanup(); showWorkspace(undefined); vi.restoreAllMocks()
   rmSync(join(bin, 'hold'), { force: true })
   const gone = once(daemon, 'exit')
   daemon.kill('SIGKILL'); await gone
@@ -91,23 +92,20 @@ it('shows what each step does, takes, gives and asks, before and after a run', a
 
 it('moves a step by drag and drop, by keys and by buttons, keeps the focus and says where it is', async () => {
   await show()
-  const transfer = { data: {} as Record<string, string>, types: [] as string[], effectAllowed: '', dropEffect: '', setData(type: string, value: string) { this.data[type] = value; this.types = Object.keys(this.data) }, getData(type: string) { return this.data[type] ?? '' } }
-  const at = (kind: 'dragOver' | 'drop', target: HTMLElement, clientY: number, dataTransfer: object = transfer) => {
-    vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top: 100, height: 40 } as DOMRect)
-    const event = createEvent[kind](target, { dataTransfer })
-    Object.defineProperty(event, 'clientY', { value: clientY })
-    fireEvent(target, event)
-    return event.defaultPrevented
-  }
-  fireEvent.dragStart(card('Remove old captures'), { dataTransfer: transfer })
-  expect(at('dragOver', card('Empty the old trash'), 135)).toBe(true)
-  expect(card('Empty the old trash').dataset.drop).toBe('after')
-  at('dragOver', card('Empty the old trash'), 105); expect(card('Empty the old trash').dataset.drop).toBe('before')
-  // A file, or anything else that is dragged over it, is no step.
-  expect(at('dragOver', card('Propose highlights'), 135, { types: ['Files'] })).toBe(false)
-  at('drop', card('Empty the old trash'), 135)
+  layRows(() => card('Propose highlights').parentElement!)
+  const save = vi.spyOn(api, 'savePipeline'), first = card('Remove old captures')
+  // The packaged macOS window swallows HTML5 drags.
+  expect(first.draggable).toBe(false)
+  pointer('down', within(first).getByRole('heading'), 100, 20); pointer('move', window, 100, 330)
+  expect([first.className.includes('opacity-70'), card('Empty the old trash').dataset.drop]).toEqual([true, 'before'])
+  // Between two of them it is the lower one.
+  pointer('move', window, 100, 395); expect(card('Collect daily notes').dataset.drop).toBe('before')
+  pointer('move', window, 100, 370); expect([card('Collect daily notes').dataset.drop, card('Empty the old trash').dataset.drop]).toEqual([undefined, 'after'])
+  expect(save).not.toHaveBeenCalled()
+  pointer('up', window, 100, 370); pointer('up', window, 100, 370)
   await waitFor(() => expect(names().slice(0, 3)).toEqual(['Shrink old capture pictures', 'Remove the sound of old meetings', 'Empty the old trash']))
-  expect(card('Empty the old trash').dataset.drop).toBeUndefined()
+  expect([card('Empty the old trash').dataset.drop, card('Remove old captures').className.includes('opacity-70')]).toEqual([undefined, false])
+  expect(save).toHaveBeenCalledOnce()
   expect(spoken()).toContain('Remove old captures is now number 4 of 7.')
 
   const handle = () => screen.getByRole('button', { name: /^Move Remove old captures with/ })
@@ -127,6 +125,90 @@ it('moves a step by drag and drop, by keys and by buttons, keeps the focus and s
   await waitFor(() => expect(names()).toHaveLength(6))
   expect(document.activeElement).toBe(handle())
 }, 30_000)
+
+it('saves nothing for a press, a control, or a drag that is cancelled, ends elsewhere or on itself', async () => {
+  await show()
+  layRows(() => card('Propose highlights').parentElement!)
+  const save = vi.spyOn(api, 'savePipeline'), first = card('Remove old captures'), title = within(first).getByRole('heading')
+  const marked = () => !!document.querySelector('[data-drop]'), escape = vi.fn()
+  const lift = (from: Element = title, more = {}) => { pointer('down', from, 100, 20, more); pointer('move', window, 100, 370, more); return marked() }
+  const end = () => { pointer('up', window, 100, 370); expect([marked(), first.className.includes('opacity-70')]).toEqual([false, false]) }
+  pointer('down', title, 100, 20); pointer('move', window, 103, 20); expect(marked()).toBe(false); pointer('up', window, 103, 20)
+  // The controls of a step stay what they are, and only the first button of a mouse drags.
+  for (const control of [within(first).getByRole('switch'), within(first).getByRole('combobox'), within(first).getByRole('button', { name: /^Remove / })]) { expect(lift(control)).toBe(false); end() }
+  expect(lift(title, { button: 2 })).toBe(false); end()
+
+  window.addEventListener('keydown', escape)
+  try {
+    expect(lift()).toBe(true); fireEvent.keyDown(first, { key: 'Escape' }); expect([marked(), escape.mock.calls.length]).toEqual([false, 0]); end()
+    fireEvent.keyDown(first, { key: 'Escape' }); expect(escape).toHaveBeenCalledOnce()
+  } finally { window.removeEventListener('keydown', escape) }
+  expect(lift()).toBe(true); pointer('cancel', window, 100, 370); end()
+  expect(lift()).toBe(true); fireEvent.blur(window); end()
+  // Let go where the window did not hear of it.
+  expect(lift()).toBe(true); pointer('move', window, 100, 360, { buttons: 0 }); end()
+  expect(lift()).toBe(true); pointer('move', window, 900, 370); expect(marked()).toBe(false); pointer('up', window, 900, 370); end()
+  expect(lift()).toBe(true); pointer('up', window, 100, 60); end()
+  // Where it is already, as the place before the next one.
+  expect(lift()).toBe(true); pointer('up', window, 100, 110); end()
+  expect(save).not.toHaveBeenCalled()
+  expect([names(), (await stored()).version]).toEqual([DEFAULT, 1])
+}, 30_000)
+
+it('drags with a finger by the handle, scrolls with it elsewhere, and does not mind a second one', async () => {
+  await show()
+  layRows(() => card('Propose highlights').parentElement!)
+  const save = vi.spyOn(api, 'savePipeline'), touch = { pointerType: 'touch', pointerId: 7 }, other = { pointerType: 'touch', pointerId: 8 }
+  const marked = () => document.querySelector<HTMLElement>('[data-drop]')?.dataset.drop
+  const handle = (name: string) => within(card(name)).getByRole('button', { name: /with the arrow keys/ })
+  pointer('down', within(card('Remove old captures')).getByRole('heading'), 100, 20, touch); pointer('move', window, 100, 370, touch); expect(marked()).toBeUndefined()
+  pointer('up', window, 100, 370, touch)
+  pointer('down', handle('Remove old captures'), 20, 20, touch); pointer('move', window, 20, 370, touch); expect(marked()).toBe('after')
+  pointer('down', handle('Propose highlights'), 20, 620, other); pointer('move', window, 20, 10, other); pointer('up', window, 20, 10, other); pointer('cancel', window, 20, 10, other)
+  expect([marked(), save.mock.calls.length]).toEqual(['after', 0])
+  // The page scrolls below a finger that stands still.
+  document.elementFromPoint = () => document.body; fireEvent.scroll(document.body); expect(marked()).toBeUndefined()
+  layRows(() => card('Propose highlights').parentElement!)
+  pointer('up', window, 20, 370, touch)
+  await waitFor(() => expect(names()[3]).toBe('Remove old captures'))
+  expect(save).toHaveBeenCalledOnce()
+}, 30_000)
+
+it('goes by the steps as they are now when they change in the middle of a drag, also while the job runs', async () => {
+  const { version, steps } = await stored()
+  await api.savePipeline(NIGHTLY, version, [...steps, { kind: 'prompt', enabled: true, onFailure: 'continue', prompt: { name: 'Kind words', prompt: 'One kind sentence.', modelId: 'claude', onDevice: false } }])
+  writeFileSync(join(bin, 'hold'), '')
+  await show()
+  layRows(() => card('Propose highlights').parentElement!)
+  fireEvent.click(within(screen.getByRole('region', { name: 'Steps of Nightly Memory Maintenance' })).getByRole('button', { name: 'Run Now' }))
+  await waitFor(() => expect(within(card('Kind words')).getByText('Running…')).toBeTruthy(), { timeout: 10_000 })
+  const elsewhere = async (gone: string) => {
+    const now = await stored()
+    await api.savePipeline(NIGHTLY, now.version, now.steps.filter(({ kind }) => kind !== gone))
+    await waitFor(() => expect(names()).toHaveLength(now.steps.length - 1), { timeout: 5000 })
+  }
+  // The one above goes, so others are below the pointer, and those are marked.
+  pointer('down', within(card('Kind words')).getByRole('heading'), 100, 720); pointer('move', window, 100, 110)
+  expect(card('Shrink old capture pictures').dataset.drop).toBe('before')
+  await elsewhere('old_captures')
+  expect([card('Shrink old capture pictures').dataset.drop, card('Remove the sound of old meetings').dataset.drop]).toEqual([undefined, 'before'])
+  pointer('up', window, 100, 110)
+  await waitFor(() => expect(names().slice(0, 3)).toEqual(['Shrink old capture pictures', 'Kind words', 'Remove the sound of old meetings']))
+  expect((await stored()).steps.map(({ kind }) => kind)).toEqual(['old_pictures', 'prompt', 'old_sound', 'old_trash', 'collect_notes', 'leave_out_repeats', 'propose_highlights'])
+
+  // The one that is held goes.
+  pointer('down', within(card('Empty the old trash')).getByRole('heading'), 100, 320); pointer('move', window, 100, 10)
+  expect(card('Shrink old capture pictures').dataset.drop).toBe('before')
+  await elsewhere('old_trash')
+  expect(document.querySelector('[data-drop]')).toBeNull()
+  const save = vi.spyOn(api, 'savePipeline')
+  pointer('up', window, 100, 10)
+  expect(save).not.toHaveBeenCalled()
+  // The next drag starts anew, and one that solumd refuses leaves the order as it was, with the reason.
+  pointer('down', within(card('Leave out repeated lines')).getByRole('heading'), 100, 420); pointer('move', window, 100, 10); pointer('up', window, 100, 10)
+  expect((await screen.findByRole('alert')).textContent).toContain('"Collect daily notes" has to be on and come first.')
+  expect([names()[0], save.mock.calls.length]).toEqual(['Shrink old capture pictures', 1])
+}, 40_000)
 
 it('says why a step cannot go somewhere, and changes nothing then', async () => {
   await show()

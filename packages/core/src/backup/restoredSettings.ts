@@ -215,7 +215,10 @@ export const RESTORED: {
     model_limits: "now",
     // What the user has, and what was. Nothing in these lets Solum do anything.
     records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", picture_compaction: "back", picture_compaction_pending: "back", deleted_files: "back", trash: "back", trash_links: "back",
-    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", answer_feedback: "back", harness_versions: "back",
+    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", harness_versions: "back",
+    // A saved case is asked again by itself on every run of Answer Eval, with the model that it names. Only this workspace's own choice for
+    // the same case may send it elsewhere: one that was deleted or set back since, or that has no state of before, runs on Solum Local.
+    answer_eval_cases: "narrower",
     channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
     sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back",
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
@@ -307,6 +310,7 @@ export function narrower(sqlite: DatabaseSync, before: string): NarrowerThanBack
   old.exec("PRAGMA secure_delete = ON");
   try {
     const writes: (() => void)[] = [], chats = narrowerChats(sqlite, old, writes), servers = narrowerServers(sqlite, old, writes);
+    narrowerEvalCases(sqlite, old, writes);
     usageOfBoth(sqlite, old, writes);
     narrowerProfiles(sqlite, old, writes);
     extensionsOfBoth(sqlite, old, writes);
@@ -405,6 +409,24 @@ function narrowerChats(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => v
     writes.push(() => sqlite.prepare("UPDATE conversations SET model = ?, on_device = ? WHERE id = ?").run(next, stays, id!));
     return [id as string];
   });
+}
+
+/**
+ * A saved answer eval case is asked again by itself on each run of Answer Eval, with the model that it stores. A restore is no new yes for
+ * that: a case that this workspace has with the same id and another model asks no more than both allow, and one that it does not have (it
+ * was deleted, was set back to Solum Local, or there is no state of before) runs on Solum Local until the user picks a model for it again.
+ * Once asked for this computer only, a question stays so. Its past results stay as they are.
+ */
+function narrowerEvalCases(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {
+  if (!has(sqlite, "answer_eval_cases")) return;
+  const find = has(old, "answer_eval_cases") ? old.prepare("SELECT run_with, on_device FROM answer_eval_cases WHERE id = ?") : undefined;
+  for (const { id, run_with: runWith, on_device: onDevice } of sqlite.prepare("SELECT id, run_with, on_device FROM answer_eval_cases").all()) {
+    const here = find?.get(id!) as { run_with?: unknown; on_device?: unknown } | undefined;
+    // Nobody knows where a model of the backup alone would run, so only the one of this workspace can say so.
+    const next = here && typeof here.run_with === "string" && here.run_with ? narrowerModel(here.run_with, runWith as string) : LOCAL, stays = Number(here?.on_device || onDevice);
+    if (next === runWith && stays === onDevice) continue;
+    writes.push(() => sqlite.prepare("UPDATE answer_eval_cases SET run_with = ?, on_device = ? WHERE id = ?").run(next, stays, id!));
+  }
 }
 
 type Row = Record<string, SQLInputValue>;

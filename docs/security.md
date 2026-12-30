@@ -299,6 +299,11 @@ The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-doe
 - A skill folder is listed only when its own entries include `SKILL.md` with exactly that name, so a disk that ignores capitals does not offer a lowercase-only `skill.md` that import would refuse. Skills that the CLIs have already are read when the user opens this list, and nothing is taken over without a press. An update is looked for only when the user asks. Neither a restored backup nor a changed choice writes anything, and a list from a backup is checked like a new skill before Solum uses it.
 - Agents over MCP have no tool for any of this, and what is written goes to the audit log. Solum's own models get no skill.
 
+## Ratings of answers
+
+- A thumbs up or down, its reason, and the cases that are made of it are rows in One DB. No model is told of a rating, agents cannot read or write one over MCP, and nothing is sent anywhere. Deleting a chat deletes its ratings. A saved case keeps the question, because the user chose to save it, until they delete the case.
+- The JSONL file is made only on a press and saved by the user. The words of questions and answers are in it only while “Keep the exact words, too” is on.
+
 ## Reports about a problem
 
 - Solum sends no telemetry and no report. Setup asks once whether to share anonymous usage. The choice is off unless the user opts in, and it is stored in the workspace as a preference. That preference does not authorize collection, collection stays unauthorized in this version, and this version still sends nothing either way. A later collection policy must ask again. A report is a text that solumd makes when the user asks for it. The app shows it whole, and saves or copies that same text. solumd keeps neither the report nor what the user wrote for it.

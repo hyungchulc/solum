@@ -11,6 +11,7 @@ import { OneDb } from "../db/oneDb.js";
 import { FOREST_AGENT_KEY, ForestAgent } from "../memory/forestAgent.js";
 import { ForestPasses, yesTo } from "../memory/forestPasses.js";
 import { MemoryHub } from "../memory/memoryHub.js";
+import { AnswerEvalCases } from "../models/answerEvalCases.js";
 import { EVERY_MODEL, Harness } from "../models/harness.js";
 import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
@@ -652,5 +653,78 @@ describe("a restore", () => {
     expect(await restoreAfter(() => {})).toEqual({ wide: [], off: [] });
     await expect(run()).rejects.toThrow();
     expect(asked()).toHaveLength(1);
+  });
+
+  // A saved answer eval case is asked again by itself on each Answer Eval, with the model that it stores. A choice in a backup is no new yes to send it.
+  const insertCase = (id: string, runWith = "claude") => db.sqlite.prepare(
+    "INSERT INTO answer_eval_cases (id, created_at, updated_at, question, cited, model, task, rules, expectation, source, run_with, on_device) VALUES (?, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z', 'When does the heron fly?', ?, 'claude', NULL, NULL, ?, ?, ?, 0)")
+    .run(id, JSON.stringify({ recordIds: [], pageIds: [] }), JSON.stringify({ kind: "says-it-does-not-know" }), JSON.stringify({ feedbackId: "f", conversationId: "c", turnId: "t", rating: "down" }), runWith);
+  const runnerOfCase = (id: string) => (db.sqlite.prepare("SELECT run_with FROM answer_eval_cases WHERE id = ?").get(id) as { run_with: string } | undefined)?.run_with;
+
+  it("asks no model elsewhere for a saved case that this workspace deleted or set back to Solum Local, though Answer Eval stayed on", async () => {
+    const folder = join(dir, "backups");
+    mkdirSync(folder, { recursive: true });
+    installClaude("The heron flies on Friday.");
+    new AnswerEvalCases(db);
+    save([step("answer_eval")]);
+    insertCase("deleted"); insertCase("set-back");
+    db.sqlite.prepare("INSERT INTO answer_eval_results (case_id, at, outcome, model, answer) VALUES ('set-back', '2030-01-01T00:00:00.000Z', 'pass', 'claude', 'It does not know.')").run();
+    const { name } = await createBackup(db, folder);
+    // Since the backup the owner deleted one case and set the other back to Solum Local, and left Answer Eval on.
+    db.sqlite.prepare("DELETE FROM answer_eval_cases WHERE id = 'deleted'").run();
+    db.sqlite.prepare("UPDATE answer_eval_cases SET run_with = 'solum-local' WHERE id = 'set-back'").run();
+    await prepareRestore(db, folder, name);
+    db.close();
+    expect(await applyRestore(workspace)).toMatchObject({ done: true });
+    await open();
+    expect([runnerOfCase("deleted"), runnerOfCase("set-back"), view().steps.map(({ kind, enabled }) => [kind, enabled])])
+      .toEqual(["solum-local", "solum-local", [["answer_eval", true]]]);
+    // A result is only a record, and comes back as it was.
+    expect(db.sqlite.prepare("SELECT case_id, outcome, model FROM answer_eval_results").all()).toEqual([{ case_id: "set-back", outcome: "pass", model: "claude" }]);
+    const ran = await run();
+    expect(ran).toMatchObject({ status: "ok", metrics: { savedCases: 2 } });
+    expect(asked()).toEqual([]);
+  });
+
+  it("keeps the model of a saved case that this workspace had chosen the same way, and asks it", async () => {
+    const folder = join(dir, "backups");
+    mkdirSync(folder, { recursive: true });
+    installClaude("The heron flies on Friday.");
+    new AnswerEvalCases(db);
+    save([step("answer_eval")]);
+    insertCase("kept");
+    const { name } = await createBackup(db, folder);
+    await prepareRestore(db, folder, name);
+    db.close();
+    expect(await applyRestore(workspace)).toMatchObject({ done: true });
+    await open();
+    expect(runnerOfCase("kept")).toBe("claude");
+    const ran = await run();
+    expect(ran).toMatchObject({ status: "ok", metrics: { savedCases: 1 } });
+    expect(asked()).toHaveLength(1);
+  });
+
+  it("runs a restored case on Solum Local when no state of before says what this workspace allows, also once Answer Eval is on again", async () => {
+    const folder = join(dir, "backups");
+    mkdirSync(folder, { recursive: true });
+    installClaude("The heron flies on Friday.");
+    new AnswerEvalCases(db);
+    save([step("answer_eval")]);
+    insertCase("from-backup");
+    const { name } = await createBackup(db, folder);
+    await prepareRestore(db, folder, name);
+    db.close();
+    // The database of before cannot say what it allowed.
+    writeFileSync(join(workspace, "solum.db"), Buffer.alloc(8192, 7));
+    expect(await applyRestore(workspace)).toMatchObject({ done: true });
+    await open();
+    expect(runnerOfCase("from-backup")).toBe("solum-local");
+    // The job and its step came back off with no state of before; turned on again they still send nothing elsewhere.
+    expect(view().steps).toMatchObject([{ kind: "answer_eval", enabled: false }]);
+    db.sqlite.prepare("UPDATE scheduler_jobs SET enabled = 1 WHERE type = 'nightly_maintenance'").run();
+    save(view().steps.map((item) => ({ ...item, enabled: true })));
+    const ran = await run();
+    expect(ran).toMatchObject({ status: "ok", metrics: { savedCases: 1 } });
+    expect(asked()).toEqual([]);
   });
 });
