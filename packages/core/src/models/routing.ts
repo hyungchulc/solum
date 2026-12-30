@@ -15,6 +15,9 @@ import { inEnglish, reasonOf, told, GROK_COMPATIBILITY_NOTES, type SolumText } f
 import { hasLearnConsent } from "./openCodeTerms.js";
 import { hasLearnOnce, takeLearnOnce } from "./learnOnce.js";
 import { withModelUse } from "./modelDeletionGuard.js";
+import { ApiKeys } from "./apiKeys.js";
+import { apiChoice } from "./apiVendors.js";
+import { CliStart } from "./cliStart.js";
 
 export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   /** Ask only models that run on this computer. */
@@ -55,6 +58,9 @@ export function classifyTask(message: string): ModelTask {
 }
 
 const isOnDevice = (id: string, models: ModelProviderInfo[]) => ["local", "builtin"].includes(models.find((model) => model.id === id)?.kind ?? "");
+
+/** What is on this computer, and the models of the companies for which the user has added a key. */
+const modelsNow = async (db: OneDb) => [...await detectAvailableModels(), ...new ApiKeys(db).models()];
 
 /** Turns the names in the settings into model ids. "ollama" stands for every Ollama model that runs on this computer. */
 export const resolveModels = (names: string[], models: ModelProviderInfo[]) => [...new Set(names.flatMap((name) => {
@@ -230,7 +236,7 @@ export function bounds(db: OneDb, to: Destination[], modelId: string): Omit<Reac
 export async function reachOf(db: OneDb, modelId: string, message: string, now = new Date()): Promise<Reach> {
   let ids = [modelId];
   if (isChoosing(modelId)) {
-    const models = await detectAvailableModels(), task = classifyTask(message), role = roleOf(message, task);
+    const models = await modelsNow(db), task = classifyTask(message), role = roleOf(message, task);
     const asked: Asked = { task, role, paced: false, quota: modelId !== "auto" };
     const need = getSettings(db).models.autoDifficulty && modelId !== "quota" ? needOf(message, role) : undefined;
     const first = candidates(db, asked, need, models, now);
@@ -308,6 +314,9 @@ export interface RoutedCall {
   run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">, send: Send): Promise<AssistantReply>;
 }
 
+/** How long one may work that uses its own tools. */
+const ACT_MS = 15 * 60_000;
+
 const KEEPS: SolumText = { key: "Its program can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito." };
 
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
@@ -339,13 +348,15 @@ export async function runRouted(
   };
 
   const skipped: Routing["skipped"] = [];
+  /** Its program or Ollama, or the company itself for a model with a key of the user. */
+  const hand: typeof askModel = (id, request, options) => apiChoice(id) ? new ApiKeys(db).ask(id, request, options) : askModel(id, request, options);
   const ask = async (modelId: string, name: string | undefined, because: SolumText[], models: ModelProviderInfo[] = [], refusedNow?: () => Refusal | undefined, localOnly = onDevice === true) => {
     // Without a name it is the program's own choice, which can be any of its models.
     const accountingId=providerOfChoice(modelId);
     const asName = name ?? (Object.values(namesFor(db, accountingId)).some(Boolean) ? null : undefined);
     const { effort, why: level } = thinking(modelId, models);
     // Requests without the rules of the user bring a level of their own.
-    const why = [...because, ...(name ? [{ key: "Model: {model}." as const, params: { model: name } }] : []), ...(canAsk(modelId) && !bare ? level : [])], reason = why.map(inEnglish).join(" ");
+    let why = [...because, ...(name ? [{ key: "Model: {model}." as const, params: { model: name } }] : []), ...(canAsk(modelId) && !bare ? level : [])], reason = why.map(inEnglish).join(" ");
     const at = now();
     const started = performance.now();
     const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
@@ -360,21 +371,26 @@ export async function runRouted(
       // Only a place that askModel proves to be this computer gets the words as they are.
       const privateNow = privateMode(db), cover = privateNow.on && !localOnly ? privateNow.cover() : undefined;
       const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
-      const answer = await withModelUse(db, modelId, () => askModel(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
+      // Everything but a message of the user in the chat runs locked down, whatever is stored: jobs, messengers, meetings, choices of a tool.
+      const start = options.turn && usedFor === "chat" && !secret ? new CliStart(db, accountingId, options.turn) : undefined;
+      const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
         if (refused) throw new PassedOver(refused);
         const latest = privateMode(db);
         if (!localOnly && (latest.localOnly || latest.on && !cover)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system, prompt }, incognito: secret });
+        if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system: start?.system(system) ?? system, prompt }, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
       } })).catch((error: unknown) => {
+        start?.end(error instanceof ModelError ? error.kind : "failed");
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         if (error instanceof ModelError && error.limits && !secret) limits.save(accountingId, error.limits, { answered: false, now: now() });
         throw error;
       });
+      start?.end("answered");
       sent.set(entry, answer.searched);
       if (!secret) limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
       return cover ? { ...answer, text: cover.show(answer.text) } : answer;
@@ -413,7 +429,7 @@ export async function runRouted(
 
   if (mode === "manual") {
     if (secret && !forgets(wanted)) throw told(ModelError, "{name}: {reason}", { name: wanted, reason: KEEPS });
-    const models = await detectAvailableModels();
+    const models = await modelsNow(db);
     const exact=namedChoice(wanted);
     if(exact){
       if(onDevice)throw onlyHere ? told(ModelError,"This message may only go to a model on this computer. Choose one of those.")
@@ -441,7 +457,7 @@ export async function runRouted(
     return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, routing };
   }
 
-  const models = await detectAvailableModels();
+  const models = await modelsNow(db);
   const reasons: SolumText[] = [];
   // The message may go out again only when none of those that were asked can have it.
   let offline = false, unsent = true;
@@ -479,7 +495,7 @@ export async function runRouted(
       if (error instanceof PassedOver) { passOver(attempt, error.refused); continue; }
       // Never twice in one request, whatever else it could answer with.
       done.add(id);
-      if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout") throw error;
+      if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout" || error.uncertain) throw error;
       if (error.kind === "limit" && !getSettings(db).models.autoFallbackOnRateLimit) throw error;
       if (certifiedUnsentOnly && error.unsent !== true) throw error;
       offline ||= error.kind === "offline";

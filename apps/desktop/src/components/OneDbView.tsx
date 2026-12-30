@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from '
 import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, Images, LayoutDashboard, Paperclip, Plus, Search, Star, Table2, Trash2 } from 'lucide-react'
 import { type OneDbRecord, type RecordStatus, type SavedView } from '../api'
 import { useApi } from '../workspace'
-import { applyView, DEFAULT_VIEW, partsOf, propertyText, rollup, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
+import { applyView, DEFAULT_VIEW, partsOf, propertyText, rollup, VIEW_MODES, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
 import { formatNumber, intlLocale, useI18n, type MessageKey } from '../i18n'
 import { colors, dateOf, dayKey, EmptyState, priorities, recordTypes, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
 import { fields, hiddenFilters, sortName, ViewBar } from './ViewBar'
@@ -13,7 +13,9 @@ import { BookmarkButton } from './BookmarkButton'
 import { NoteTransfer } from './NoteTransfer'
 import { TrashView } from './TrashView'
 import { useUploads } from './uploads'
+import { sourceText } from '../recordSources'
 import { DashboardPicker } from './Dashboard'
+import { ChosenTarget } from './TaskRoutingControl'
 
 const modes={Table:Table2,Board:Columns3,Gallery:Images,Calendar:CalendarDays,Dashboard:LayoutDashboard}
 type Mode=keyof typeof modes
@@ -25,6 +27,8 @@ const boards={
   type:{names:recordTypes,values:types},
 } satisfies Record<RecordViewSpec['group'],{names:Record<string,MessageKey>;values:string[]}>
 const HOLD=5
+/** Thousands of rows at once make the window slow. More come with a press. */
+const PAGE=200
 
 function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbRecord)=>void;drop:ReturnType<typeof useUploads>['dropProps']}) {
   const {t,locale}=useI18n()
@@ -64,22 +68,30 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
         return <div key={key} className={'border-r border-b p-1.5 '+(weekly?'min-h-80':'min-h-24 ')+(day.getMonth()!==month&&!weekly?' bg-canvas text-tertiary':'')}>
           <span className={'grid place-content-center rounded-full size-6 text-xs '+(key===dayKey(new Date())?'bg-accent text-accent-contrast':'')}>{day.getDate()}</span>
           {byDate.get(key)?.map(r=><button key={r.id} {...drop(r.id)} onClick={()=>edit(r)} title={r.title}
-            className="block w-full text-left text-xs break-words p-1.5 mt-1 rounded-md bg-accent-soft hover:bg-accent-soft text-accent">{r.title}</button>)}
+            className="block w-full text-left text-xs break-words p-1.5 mt-1 rounded-md bg-accent-soft hover:bg-accent-soft text-(--accent-hover)">{r.title}</button>)}
         </div>
       })}
     </div>
   </div>
 }
 
+const lastMode=(workspace:string)=>'solum.oneDbView:'+workspace
+/** How One DB opens without a saved view, as the setting says. */
+function firstMode({settings,workspaceKey}:ViewProps['data']):RecordViewSpec['mode'] {
+  const chosen=settings.general.defaultRecordView
+  if(chosen!=='last') return chosen??DEFAULT_VIEW.mode
+  try {return VIEW_MODES.find(mode=>mode===localStorage.getItem(lastMode(workspaceKey)))??DEFAULT_VIEW.mode} catch {return DEFAULT_VIEW.mode}
+}
+
 /** What the command palette asked One DB to open: a new record, or one record by its id. */
 export type OneDbIntent = {kind:'new'} | {kind:'record'; record:OneDbRecord}
 
 /** `savedId` is the saved view that is open. The sidebar shows it too, so the app holds it. It starts with that view, and opening another one here changes it. */
-export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:ViewProps & {savedId?:string; setSavedId:(id?:string)=>void; intent?:OneDbIntent; onIntentDone?:()=>void}) {
+export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,openHome}:ViewProps & {savedId?:string; setSavedId:(id?:string)=>void; intent?:OneDbIntent; onIntentDone?:()=>void; openHome?:()=>void}) {
   const api=useApi()
   const {t,locale}=useI18n()
   const saved=data.savedViews.find(({id})=>id===savedId)
-  const [view,setView]=useState<RecordViewSpec>(saved?.view??{...DEFAULT_VIEW})
+  const [view,setView]=useState<RecordViewSpec>(()=>saved?.view??{...DEFAULT_VIEW,mode:firstMode(data)})
   /** The open view as it was last there. Another window can delete it. Its filters would then hide records under "All records". */
   const known=useRef(saved?.id)
   useEffect(()=>{
@@ -95,6 +107,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
   const mode:Mode=dashboard?'Dashboard':view.mode
   const [uploadRecord,setUploadRecord]=useState('')
   const uploadTarget=data.records.some(record=>record.id===uploadRecord)?uploadRecord:''
+  const [shown,setShown]=useState(PAGE)
   const [editing,setEditing]=useState<OneDbRecord|'new'>()
   const [trash,setTrash]=useState(false)
   const [transfer,setTransfer]=useState(false)
@@ -108,8 +121,11 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
   const {busy,error,run}=useAction(refresh)
   const uploads=useUploads(undefined,refresh)
   const {sort}=view
-  const records=applyView(data.records,view)
+  const records=applyView(data.records,view),rows=records.slice(0,shown)
+  const more=()=>setShown(shown+PAGE)
   const filtering=!!view.text.trim()||!!view.type||view.bookmarked||!!hiddenFilters(view)
+  /** Like a property, it has a column while it is asked for. */
+  const bySource=!!view.source||sort?.field==='source'
   const parts=partsOf(data.records)
   const properties=[...new Set([...view.properties.map(({name})=>name),...(sort&&sortName(sort.field)?[sortName(sort.field)!]:[])])]
   useEffect(()=>{
@@ -203,7 +219,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
     <div className="view-actions"><button className="btn ml-auto" onClick={()=>setTransfer(true)}><ArrowLeftRight/>{t('Import or export')}</button><button className="btn" onClick={()=>setTrash(true)}><Trash2/>{t('Trash')}</button><button className="btn primary" onClick={()=>setEditing('new')}><Plus/>{t('New Record')}</button></div>
     <div className="page">
       <div className="flex flex-wrap gap-3 justify-between items-center">
-        <SegmentedControl label={t('Database view')} value={mode} onChange={next=>{setDashboard(next==='Dashboard');if(next!=='Dashboard') change({mode:next})}} options={(Object.keys(modes) as Mode[]).map(m=>{
+        <SegmentedControl label={t('Database view')} value={mode} onChange={next=>{setDashboard(next==='Dashboard');if(next!=='Dashboard') {change({mode:next});try {localStorage.setItem(lastMode(data.workspaceKey),next)} catch { /* It opens as a table then. */ }}}} options={(Object.keys(modes) as Mode[]).map(m=>{
           const Icon=modes[m]
           return {value:m,label:<><Icon/>{t(m)}</>}
         })}/>
@@ -222,7 +238,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
       <div className="upload-bar" {...(uploadTarget?uploads.dropProps(uploadTarget):{onDragOver:(e:DragEvent)=>e.preventDefault(),onDrop:(e:DragEvent)=>e.preventDefault()})}>
         <Paperclip/><span>{t(uploads.pending?'Uploading…':'Attach files or folders')}</span>
         <select className="field upload-target" aria-label={t('Upload destination record')} value={uploadTarget} onChange={e=>setUploadRecord(e.target.value)} disabled={!!uploads.pending}>
-          <option value="">{t('Choose a record…')}</option>{data.records.map(record=><option key={record.id} value={record.id}>{record.title}</option>)}
+          <option value="">{t('Choose a record…')}</option>{[...data.records.filter(({id})=>id===uploadTarget&&!rows.some(record=>record.id===id)),...rows].map(record=><option key={record.id} value={record.id}>{record.title}</option>)}
         </select>
         <label className={'btn '+(!uploadTarget||uploads.pending?'upload-disabled':'')}>{t('Choose files')}<input className="sr-only" type="file" multiple aria-label={t('Upload files to One DB')} disabled={!uploadTarget||!!uploads.pending}
           onChange={e=>{void uploads.add(Array.from(e.target.files??[]),uploadTarget);e.target.value=''}}/></label>
@@ -231,21 +247,23 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
       {mode!=='Dashboard'&&data.captures.listed<data.captures.total&&(!view.type||view.type==='capture')&&<p className="muted">{t('Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.',{total:formatNumber(locale,data.captures.total)})}</p>}
       {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
       {mode==='Table'&&<div className="table-wrap one-db-table" role="region" aria-label={t('Table')} tabIndex={0}><table><thead><tr>
-        {(Object.keys(fields) as (keyof typeof fields)[]).map(field=>heading(field,t(fields[field])))}
+        {(Object.keys(fields) as (keyof typeof fields)[]).filter(field=>field!=='source'||bySource).map(field=>heading(field,t(fields[field])))}
         {properties.map(name=>heading(`property:${name}`,name))}
         {!!parts.size&&<th>{t('Includes')}</th>}
-      </tr></thead><tbody>{records.map(r=><tr key={r.id} {...uploads.dropProps(r.id)}>
+      </tr></thead><tbody>{rows.map(r=><tr key={r.id} {...uploads.dropProps(r.id)}>
         <td><div className="flex items-center gap-1"><BookmarkButton record={r} busy={!!busy} run={run}/><button className="text-left font-medium hover:text-accent min-w-40 break-words" onClick={()=>setEditing(r)}>{r.title}</button></div></td>
-        <td><span className="chip">{t(recordTypes[r.type])}</span></td>
+        <td><span className="chip">{t(recordTypes[r.type])}</span><ChosenTarget record={r}/></td>
         <td><button className="chip" disabled={!!busy} title={t('Cycle status')} onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
           <span className="size-2 rounded-full" style={{background:colors[r.status]}}/>{t(statuses[r.status])}</button></td>
         <td>{t(priorities[r.priority])}</td><td className="whitespace-nowrap">{r.dueAt||r.startAt?shortDate((r.dueAt||r.startAt)!,locale):'—'}</td>
         <td className="muted">{r.tags.join(', ')||'—'}</td>
         <td><label className="inline-flex items-center gap-1 cursor-pointer hover:text-accent" title={t('Attach files')}><Paperclip size={15}/>{r.attachments.length}
           <input type="file" aria-label={t('Attach files to {title}',{title:r.title})} multiple className="sr-only" disabled={!!uploads.pending} onChange={e=>{void uploads.add(Array.from(e.target.files??[]),r.id);e.target.value=''}}/></label></td>
+        {bySource&&<td className="break-words">{sourceText(r,t)}</td>}
         {properties.map(name=><td key={name} className="break-words">{propertyText(r.properties[name])||'—'}</td>)}
         {!!parts.size&&<td className="muted whitespace-nowrap">{parts.has(r.id)?<RollupText value={rollup(parts.get(r.id)!)}/>:'—'}</td>}
       </tr>)}</tbody></table>{!records.length&&<EmptyState icon={<Table2/>} title={t(filtering?'No matching records':'A place for everything')} description={t(filtering?'Try a different search or filter.':'Add a task, note, or project to get started.')} action={<button className="btn primary" onClick={()=>setEditing('new')}>{t('New Record')}</button>}/>}</div>}
+      {mode==='Table'&&records.length>shown&&<button className="btn" onClick={more}>{t('Show more')}</button>}
       {mode==='Calendar'&&<Calendar records={records} edit={setEditing} drop={uploads.dropProps}/>}
       {mode==='Gallery'&&(records.length?<RecordGallery records={records} edit={setEditing} drop={uploads.dropProps}/>:<EmptyState icon={<Images/>} title={t(filtering?'No matching records':'A place for everything')} description={t(filtering?'Try a different search or filter.':'Add a task, note, or project to get started.')}/>)}
       {mode==='Board'&&<div className="grid grid-cols-2 xl:grid-cols-4 gap-4 items-start">{values.map((value,i)=>{
@@ -253,21 +271,22 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
         return <section key={value} aria-label={nameOf(value)} data-board-column={value} data-dragging={over===value} className="bg-subtle rounded-xl p-3 space-y-3">
           <h3 className="flex gap-2 items-center !text-sm">{view.group==='status'&&<span className="size-2 rounded-full" style={{background:colors[value as RecordStatus]}}/>}{nameOf(value)}<span className="muted">{items.length}</span></h3>
           {!items.length&&<p className="muted py-4 text-center">{t('No records')}</p>}
-          {items.map(r=><article className={'card !p-3 space-y-2 '+(movable?'cursor-grab touch-none select-none ':'')+(heldId===r.id?'cursor-grabbing opacity-70':'')} key={r.id} {...uploads.dropProps(r.id)}
+          {items.slice(0,shown).map(r=><article className={'card !p-3 space-y-2 '+(movable?'cursor-grab touch-none select-none ':'')+(heldId===r.id?'cursor-grabbing opacity-70':'')} key={r.id} {...uploads.dropProps(r.id)}
             onPointerDown={e=>holdCard(e,r)}
             onClickCapture={e=>{if(!skipOpen.current) return; skipOpen.current=false; if(e.detail===0) return; e.preventDefault(); e.stopPropagation()}}>
             <button className="font-medium text-left break-words w-full hover:text-accent" onClick={()=>setEditing(r)}>{r.title}</button>
             <div className="flex items-center gap-1">
-              <span className="muted mr-auto">{t(recordTypes[r.type])}{r.dueAt&&' · '+shortDate(r.dueAt,locale)}</span>
+              <span className="muted mr-auto">{t(recordTypes[r.type])}{r.dueAt&&' · '+shortDate(r.dueAt,locale)}<ChosenTarget record={r}/></span>
               {movable&&i>0&&<button disabled={!!busy} className="icon" aria-label={t('Move to {status}',{status:nameOf(values[i-1])})} onClick={()=>moveTo(r,values[i-1])}><ChevronLeft/></button>}
               {movable&&i<values.length-1&&<button disabled={!!busy} className="icon" aria-label={t('Move to {status}',{status:nameOf(values[i+1])})} onClick={()=>moveTo(r,values[i+1])}><ChevronRight/></button>}
             </div>
           </article>)}
+          {items.length>shown&&<button className="btn" aria-label={t('Show more')+': '+nameOf(value)} onClick={more}>{t('Show more')}</button>}
         </section>
       })}</div>}
       {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={data.records} onRecordSelect={setEditing}/></div>}
     </div>
-    {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={()=>setEditing(undefined)}/>}
+    {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} openHome={data.incognito?.session?undefined:openHome} refresh={refresh} close={()=>setEditing(undefined)}/>}
     {transfer&&<NoteTransfer workspace={data.workspaceDir} incognito={!!data.incognito?.session} captures={data.captures.total} records={data.records} shown={records} refresh={refresh} close={()=>setTransfer(false)}/>}
     {trash&&<TrashView refresh={refresh} close={()=>setTrash(false)}/>}
   </>

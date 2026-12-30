@@ -36,6 +36,37 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 
 What was decided while building it: a workspace that had Auto before keeps it as it was (`autoDifficulty` is off) until its user chooses Auto or a preset again. "Take turns" is a switch of its own. With "Auto-fallback" off, Quota still begins with who has something left, but never goes on to another program after a limit. Solum has one login for each program, so "which login" means which program. A message that stays on this computer — by the switch, or because Auto or Quota picked a model of this computer under the preset "here" — is held back unless the models of Ollama say right before the call that it runs here: what cannot be said to be here now is not sent anywhere.
 
+## What Adds Records to One DB (2026-12-30, issue 517)
+
+| Decision | Impact on Solum |
+|---|---|
+| **The board is not the first view for everybody** | A table comes first, for the reasons below. |
+| **"Made by" is worked out, not stored** | `madeBy` in `recordViews.ts` reads the provenance first, which nobody can change later, and then what each source writes into its records. It is a filter, an order and, while asked for, a column. |
+| **No second switch for a source** | **Settings → Connections → What adds records by itself** says how each source stands and leads to its own switch. |
+
+Why the board is not the default for everybody:
+
+- Only tasks have a status that means something. Notes, captures and events begin in *Inbox* or *To Do* and stay there, so these two columns become a long list with less in it than the table has: no tags, no star, and no date for an event, because a card shows only the due date.
+- Archived records are on no column unless the filter asks for them, while the count above still includes them. As the first view, that looks like lost records.
+- In an empty workspace the table says what to do and has the button for it. The board says "No records" four times.
+- In a narrow window the board has two columns of about 230 px and the other two are below them, after everything in the first two. The table scrolls sideways in its own area.
+- Both pass the automated accessibility check and work with the keyboard: cards move with buttons that name the column. The table also has headers that say the order, which a screen reader can go through by column.
+
+For somebody who works with tasks the board is the better first view, so it has to be a choice (#683).
+
+What makes records without a press for each one:
+
+| Source | What the record says | A second run | The switch |
+|---|---|---|---|
+| Calendars | Provenance `web`, `calendar`, `calendarEvent` and `link` | The same event stays one record | Each account and calendar, in Connections |
+| Paired devices | `device` with its name; the id begins with `device-` | The same note under the same key is saved once | The door, and the right of each device, in Connections |
+| App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them. A plugin can search before it adds, and adds only when one of its commands or panels runs | The plugin and its permission to add records, in Connections |
+| Agents over MCP | Provenance `agent_service`, and since this change `agent` with the name it gave itself | Each one waits for a yes. The same call within a day does nothing again | The gate, or the MCP server, in Settings |
+| Tasks proposed in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Automatically propose Tasks |
+| Capture of the screen | Provenance `ocr`, `source`, `appName`, `capturedAt` | One picture is taken in once | Settings → Advanced. This version captures nothing yet |
+
+Not in this list: messengers and scheduled jobs make no records. No meeting is recorded by itself. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
+
 ## Architecture Decision Records (ADRs)
 
 - **ADR-001: Node 24 `node:sqlite` for local One-DB** — Chosen over `better-sqlite3` to eliminate C++ toolchain / `node-gyp` build failures for strangers cloning the repo on macOS, Linux, or Windows while keeping real SQLite WAL durability.
@@ -61,6 +92,8 @@ What was decided while building it: a workspace that had Auto before keeps it as
 - **MCP servers are not model providers:** a server that the user adds can ask for an OAuth sign-in, and Solum does that itself (#164). See [Security](security.md).
 - **Hard boundary:** Solum must never implement custom OAuth flows for model providers, never read/harvest/reuse CLI credential files or tokens, and never call provider HTTP APIs directly with harvested credentials.
 - **Single exception (GPT / OpenAI only):** In Settings > Models, GPT/OpenAI alone offers a product option between **Codex CLI (default)** and **ChatGPT-account OAuth sign-in**. This is a product option, not an established provider capability: tie it to an officially supported integration for Solum and fail closed when unavailable; never reuse another client's OAuth client or CLI credentials; Codex CLI stays the working default. No other provider exposes an OAuth option.
+- **API keys of the user's own (owner, 2026-12-30, #516):** The CLIs stay the default. Beside them, Solum may call the official HTTP API of OpenAI, Anthropic, xAI and Gemini with a key that the user has typed in for that. This does not loosen the boundary above: no key or token of a CLI is read or used, and a sign-in of a program that is pasted as a key is refused.
+- **Taken while building #516, not yet confirmed by the owner:** The yes to the bill is bound to the exact words and to the key. Nothing of the API is in Auto until the user puts it there. The user chooses which models of a company show up in Solum, because OpenAI alone lists dozens. Solum has no price list, so the monthly budget in dollars counts only what a company reports (xAI does), and the limits in tokens are there for the others. A request that breaks off after it went out is not given to another model.
 - **Taken while building #132 (2026-12-29), not yet confirmed by the owner:** A program is asked only when its documentation or source shows that text in a request cannot make it use a tool or read a file. Until then Solum shows it as found, with the reason. A new program is never added to the default list of Auto. Names of programs that Solum could never ask were on that list from the start. They are taken off once, also in a restored backup, so that a later version starts none of them by itself. Of the programs in #132, OpenCode passes, where no administrator has set something that ranks above Solum's configuration; Grok and Gemini (`agy`) were added later through their own issue (#338) with their own switches, and Cursor does not pass yet. See [research/cli-programs.md](research/cli-programs.md).
 - **Detection contract:** Provider availability is determined strictly by checking whether the CLI binary exists on `PATH` and querying its own login/status command.
 

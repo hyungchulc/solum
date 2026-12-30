@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -8,15 +9,27 @@ import {
 } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
 
 let workspaceDir: string;
 let ctx: SolumContext;
 let server: http.Server;
+let token: string;
+/** What each program says of itself when Solum looks, and nothing of it is started. */
+let installed: Partial<Record<CliPermissionCli, { version: string; flags: string[]; accepts: string[] }>>;
 
 beforeEach(async () => {
   workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-cli-permissions-api-"));
   ctx = await createSolumContext({ workspaceDir, port: 0 });
-  server = createSolumServer(ctx);
+  installed = {
+    claude: { version: "2.1.197", flags: ["--permission-mode"], accepts: ["auto", "bypassPermissions"] },
+    codex: { version: "0.163.0", flags: ["--approve-for-me", "--dangerously-bypass-approvals-and-sandbox"], accepts: [] },
+    grok: { version: "1.0.116", flags: ["--permission-mode", "--sandbox"], accepts: ["auto", "workspace", "off", "bypassPermissions"] },
+  };
+  ctx.cliProbe = async (cli) => installed[cli] ? { cli, status: "ok", capabilities: installed[cli]! } : { cli, status: "missing", capabilities: { version: null, flags: [], accepts: [] } };
+  const challenge = randomBytes(32).toString("hex");
+  token = createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
+  server = createSolumServer(ctx, http.createServer(), managedHttpVerifier(Buffer.from(challenge)));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 });
 
@@ -27,17 +40,28 @@ afterEach(async () => {
   await rm(workspaceDir, { recursive: true, force: true });
 });
 
-async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
-  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
-    method,
-    headers: { "Content-Type": "application/json", ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
+/** As the app asks: with its proof on the same connection, and for this workspace. A header that is given wins, and undefined leaves it out. */
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string | undefined> = {}) {
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 }), text = body === undefined ? undefined : JSON.stringify(body);
+  const send = (method: string, path: string, given: Record<string, string | undefined>, text?: string) => new Promise<{ status: number; data: any }>((resolve, reject) => {
+    const all = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)) as Record<string, string>;
+    const req = http.request({ host: "127.0.0.1", port: (server.address() as { port: number }).port, method, path, agent, headers: { ...all, ...(text !== undefined && { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)) }) } }, (res) => {
+      let raw = "";
+      res.on("data", (chunk) => { raw += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode!, data: raw ? JSON.parse(raw) : undefined }));
+    });
+    req.on("error", reject);
+    req.end(text);
   });
-  const text = await response.text();
-  return { status: response.status, data: text ? JSON.parse(text) : undefined };
+  try {
+    expect((await send("GET", "/api/managed-proof", { [MANAGED_NONCE_HEADER]: randomBytes(32).toString("hex") })).status).toBe(204);
+    return await send(method, route, { "X-Solum-Workspace": ctx.workspaceKey, ...headers, [MANAGED_HTTP_HEADER]: token }, text);
+  } finally {
+    agent.destroy();
+  }
 }
 
-async function ok(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
+async function ok(method: string, route: string, body?: unknown, headers: Record<string, string | undefined> = ASKED) {
   const { status, data } = await call(method, route, body, headers);
   expect(status, JSON.stringify(data)).toBe(200);
   return data;
@@ -103,15 +127,15 @@ describe("CLI permission presets API (#525, Slice 4)", () => {
     ]);
 
     // Another CLI's choice is its own, and the preset route never touches the Bypass path.
-    await ok("PUT", "/api/cli-permissions/grok/preset", { preset: "auto" });
-    expect(store().getPreset("grok")).toBe("auto");
+    await ok("PUT", "/api/cli-permissions/codex/preset", { preset: "auto" });
+    expect(store().getPreset("codex")).toBe("auto");
     expect(store().getPreset("claude")).toBe("manual");
 
     const invalid: unknown[] = [{}, { preset: null }, { preset: "yolo" }, { preset: "AUTO" }, { preset: "Bypass" }, { preset: 1 }, { preset: ["auto"] }];
-    for (const body of invalid) expect((await call("PUT", "/api/cli-permissions/codex/preset", body)).status, JSON.stringify(body)).toBe(400);
-    expect((await call("PUT", "/api/cli-permissions/nope/preset", { preset: "auto" })).status).toBe(400);
-    expect((await call("PUT", "/api/cli-permissions/%20/preset", { preset: "auto" })).status).toBe(400);
-    expect(store().getPreset("codex")).toBe("manual");
+    for (const body of invalid) expect((await call("PUT", "/api/cli-permissions/agy/preset", body, ASKED)).status, JSON.stringify(body)).toBe(400);
+    expect((await call("PUT", "/api/cli-permissions/nope/preset", { preset: "auto" }, ASKED)).status).toBe(400);
+    expect((await call("PUT", "/api/cli-permissions/%20/preset", { preset: "auto" }, ASKED)).status).toBe(400);
+    expect(store().getPreset("agy")).toBe("manual");
     expect(settingsChanges()).toHaveLength(3);
   });
 
@@ -156,6 +180,7 @@ describe("CLI permission presets API (#525, Slice 4)", () => {
     });
     expect(entryOf(await ok("GET", "/api/cli-permissions"), "claude")).toMatchObject({ consentStatus: "version_changed" });
 
+    installed.claude!.version = "2.1.198";
     // Re-consent for the newer version replaces the record and Bypass runs again.
     const renewed = await ok("POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", "2.1.198"));
     expect(entryOf(renewed, "claude")).toMatchObject({ preset: "bypass", consentStatus: "active", consent: expect.objectContaining({ cliVersion: "2.1.198" }) });
@@ -167,7 +192,7 @@ describe("CLI permission presets API (#525, Slice 4)", () => {
     // OpenCode documents no Bypass mode, so no body can consent to it.
     const opencode = await call("POST", "/api/cli-permissions/opencode/accept-bypass", {
       cliVersion: "2.0.1", capabilityFingerprint: "0".repeat(16), termsVersion: CLI_BYPASS_TERMS_VERSION, affirmative: true,
-    });
+    }, ASKED);
     expect(opencode.status).toBe(400);
     expect(opencode.data.error).toContain("no Bypass permissions mode");
 
@@ -194,11 +219,11 @@ describe("CLI permission presets API (#525, Slice 4)", () => {
       ["fingerprint with a control character", { ...good, capabilityFingerprint: "a".repeat(15) + "\t" }],
     ];
     for (const [label, body] of cases) {
-      const answer = await call("POST", "/api/cli-permissions/claude/accept-bypass", body);
+      const answer = await call("POST", "/api/cli-permissions/claude/accept-bypass", body, ASKED);
       expect(answer.status, label).toBe(400);
     }
     for (const cli of ["nope", "%20"]) {
-      expect((await call("POST", `/api/cli-permissions/${cli}/accept-bypass`, good)).status).toBe(400);
+      expect((await call("POST", `/api/cli-permissions/${cli}/accept-bypass`, good, ASKED)).status).toBe(400);
     }
 
     // Nothing was stored, no audit row was written, and every CLI is still Manual.
@@ -504,7 +529,7 @@ describe("CLI permission probe history API (#525, Slice 7)", () => {
     probeAt("codex", "0.163.0", at(300)); // only row: newest for codex, so kept even though 300 days old
     probeAt("grok", "1.0.116", new Date(nowMs - 7_200_000));
     probeAt("claude", "2.1.198", new Date(nowMs - 3_600_000));
-    await ok("POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", "2.1.198"));
+    store().acceptBypass({ cli: "claude", ...acceptBody("claude", "2.1.198") });
 
     // Without the header of the user's app nothing is removed.
     const refused = await call("POST", "/api/cli-permissions/probes/prune", {});
@@ -618,5 +643,74 @@ describe("CLI permission probe history API (#525, Slice 7)", () => {
     recovered.setPreset("claude", "auto");
     expect(recovered.applyProbe({ cli: "claude", status: "ok", capabilities: { version: "2.1.198", flags: [], accepts: [] } }))
       .toMatchObject({ invalidated: true, previousMode: "auto", currentMode: "manual", reason: "version_changed" });
+  });
+});
+
+describe("who can let a program do more, and for what (#525)", () => {
+  const ways = [["PUT", "/api/cli-permissions/claude/preset", { preset: "auto" }], ["POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", "2.1.197")]] as const;
+
+  it("is only the app of this workspace with its proof, and anybody may take it back", async () => {
+    for (const [method, route, body] of ways) {
+      expect((await call(method, route, body)).status, route).toBe(403);
+      expect((await call(method, route, body, { ...ASKED, "X-Solum-Workspace": undefined })).status, route).toBe(403);
+      expect((await call(method, route, body, { ...ASKED, "X-Solum-Workspace": "another-workspace" })).status, route).toBe(409);
+    }
+    // A daemon that nobody has started as the app has no such proof at all.
+    const open = createSolumServer(ctx);
+    await new Promise<void>((resolve) => open.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${(open.address() as { port: number }).port}`, headers = { "Content-Type": "application/json", "X-Solum-Workspace": ctx.workspaceKey, ...ASKED };
+    for (const [method, route, body] of ways) expect((await fetch(base + route, { method, headers, body: JSON.stringify(body) })).status, route).toBe(403);
+    expect(store().getPreset("claude")).toBe("manual");
+    expect(settingsChanges()).toEqual([]);
+    store().setPreset("claude", "auto");
+    expect((await fetch(`${base}/api/cli-permissions/claude/preset`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: '{"preset":"manual"}' })).status).toBe(200);
+    expect(store().getPreset("claude")).toBe("manual");
+    open.closeAllConnections();
+    await new Promise((resolve) => open.close(resolve));
+  });
+
+  it("refuses what the installed version does not list, and what Solum could not make true", async () => {
+    installed.claude!.accepts = ["plan"];
+    const refused = await call("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" }, ASKED);
+    expect([refused.status, refused.data.error]).toEqual([400, "The help of the installed version does not list what this needs: auto"]);
+    expect((await call("POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", "2.1.197"), ASKED)).status).toBe(400);
+    // Grok can do it, but Solum does not start Grok.
+    expect((await call("PUT", "/api/cli-permissions/grok/preset", { preset: "auto" }, ASKED)).data.error).toContain("does not start this program yet");
+    expect((await call("PUT", "/api/cli-permissions/agy/preset", { preset: "auto" }, ASKED)).data.error).toContain("could not be checked");
+    expect(settingsChanges()).toEqual([]);
+  });
+
+  it("takes a yes only for the version that is there now, and not when the choice has changed meanwhile", async () => {
+    installed.claude!.version = "2.1.198";
+    expect((await call("POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", "2.1.197"), ASKED)).status).toBe(409);
+    expect(store().getPreset("claude")).toBe("manual");
+    store().setPreset("claude", "auto");
+    const probe = ctx.cliProbe!;
+    // Another window takes it back while the program is looked at.
+    ctx.cliProbe = async (cli) => { store().setPreset("claude", "manual"); return probe(cli); };
+    expect((await call("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" }, ASKED)).status).toBe(409);
+    expect(store().getPreset("claude")).toBe("manual");
+  });
+
+  it("says with a look at the program what can be chosen", async () => {
+    const { results: [claude] } = await ok("POST", "/api/cli-permissions/probe", { agentId: "claude" });
+    expect(claude.offers).toMatchObject({ auto: { can: true, allows: { shell: true } }, bypass: { can: true, capabilityFingerprint: fingerprint("claude", "2.1.197") } });
+    const { results: [codex] } = await ok("POST", "/api/cli-permissions/probe", { agentId: "opencode" });
+    expect(codex.offers).toMatchObject({ auto: { can: false, problem: { key: expect.any(String) } }, bypass: { can: false } });
+  });
+
+  it("is on the list of what is allowed, and taking it back there counts as well", async () => {
+    const tables = () => ctx.db.sqlite.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name LIKE 'cli\\_%' ESCAPE '\\'").get()!.n;
+    expect((await ok("GET", "/api/permissions")).permissions.some(({ kind }: { kind: string }) => kind === "cli")).toBe(false);
+    expect(tables()).toBe(0);
+    await ok("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" });
+    await ok("POST", "/api/cli-permissions/codex/accept-bypass", acceptBody("codex", "0.163.0"));
+    const { permissions } = await ok("GET", "/api/permissions"), programs = permissions.filter(({ kind }: { kind: string }) => kind === "cli");
+    expect(programs).toMatchObject([{ id: "cli:claude", name: "Claude Code", level: "on" }, { id: "cli:codex", name: "Codex", level: "free" }]);
+    const taken = await ok("POST", "/api/permissions/revoke", { items: programs.map(({ id, revision }: { id: string; revision: string }) => ({ id, revision })) });
+    expect(taken.failed).toEqual([]);
+    expect([store().getPreset("claude"), store().getPreset("codex"), store().getConsent("codex")!.revokedAt]).toEqual(["manual", "manual", expect.any(String)]);
+    const { entries } = await ok("GET", "/api/permissions/log");
+    expect(entries.filter(({ subject }: { subject: string }) => subject === "cli:codex").map(({ event, level }: { event: string; level: string }) => [event, level])).toEqual([["revoked", "off"], ["granted", "free"]]);
   });
 });
