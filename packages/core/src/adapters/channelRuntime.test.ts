@@ -82,7 +82,7 @@ it("stays paused for as long as the user leaves it, whatever another chat does, 
   mine.ask();
   await check();
   expect(count("channel_sent", "imessage")).toBe(1);
-  runtime.disconnect("imessage");
+  await runtime.disconnect("imessage");
   expect([count("channel_sent", "imessage"), count("channel_messages", "imessage")]).toEqual([0, 0]);
 });
 

@@ -61,6 +61,12 @@ interface Attempt { ended: AbortController; until: string; host?: string }
 const SIGN_IN_MS = 10 * 60_000;
 const WANTED = "This server wants you to sign in.", AGAIN = "The sign-in at this server has ended. Sign in again under Connections.", OUT = "You are signed out of this server. Sign in again under Connections.";
 
+/** Kept for this address and this service, and not for something else. */
+function fitting(text: string | undefined, url: unknown, { issuer }: Stored): Kept | undefined {
+  const kept = text ? JSON.parse(text) as Kept : undefined;
+  return kept?.url === url && kept?.issuer === issuer ? kept : undefined;
+}
+
 /** Only then would a token go to a safe place, and only when the user has not given one. */
 export const canSignIn = (url: URL, secrets: string[]) => (url.protocol === "https:" || isHere(url)) && !secrets.some((name) => name.toLowerCase() === "authorization");
 
@@ -95,11 +101,10 @@ export class McpAccounts {
   /** For the app. A sign-in whose file is gone, such as after a restore, is none. */
   state(id: string): McpSignInState {
     const stored = this.stored(id), attempt = this.attempts.get(id), problem = this.problems.get(id);
-    let kept: Kept | undefined;
-    try { kept = this.kept(id); } catch { /* A file that cannot be read is no sign-in either. */ }
+    const there = [stored?.file, stored?.next].some((name) => name !== undefined && this.credentials.saved(name));
     if (stored) for (const name of ["asked", "file", "next"] as const) delete stored[name];
     return {
-      ...(stored && { account: { ...stored, state: stored.state === "in" && !kept ? "needed" : stored.state } }),
+      ...(stored && { account: { ...stored, state: stored.state === "in" && !there ? "needed" : stored.state } }),
       ...(attempt ? { signingIn: { until: attempt.until, ...(attempt.host && { host: attempt.host }) } } : problem && { signInProblem: problem }),
     };
   }
@@ -114,27 +119,27 @@ export class McpAccounts {
   auth(alone: boolean, id?: string): McpAuth {
     /** What the server has got from here or could know, also what was good before. */
     const secrets = new Set<string>();
-    const now = () => {
+    const now = async (signal: AbortSignal) => {
       const stored = id === undefined ? undefined : this.stored(id);
       // It was never signed in, so there is nothing that a request without a token could pretend.
       if (!stored?.issuer) return undefined;
-      const kept = stored.state === "in" ? this.kept(id!) : undefined;
-      if (!kept) throw told(McpError, stored.state === "out" ? OUT : AGAIN);
+      const kept = stored.state === "in" ? await this.kept(id!, signal) : undefined, state = this.stored(id!)?.state;
+      if (!kept || state !== "in") throw told(McpError, state === "out" ? OUT : AGAIN);
       for (const secret of [kept.tokens.access, kept.tokens.refresh, kept.client.secret]) if (secret) secrets.add(secret);
       return kept;
     };
     return {
       secrets: () => [...secrets],
-      token: () => now()?.tokens.access,
-      ready: async (signal) => {
-        const kept = now();
-        if (!kept?.renewAt || kept.renewAt > Date.now()) return;
+      token: async (signal, again) => {
+        const kept = await now(signal);
+        if (again || !kept?.renewAt || kept.renewAt > Date.now()) return kept?.tokens.access;
         try {
           await this.renewed(id!, kept, signal);
         } catch (error) {
           // It is still good for a moment, when the service only did not answer.
-          if (signal.aborted || !now() || kept.endsAt! <= Date.now()) throw error;
+          if (signal.aborted || !await now(signal) || kept.endsAt! <= Date.now()) throw error;
         }
+        return (await now(signal))?.tokens.access;
       },
       refused: async (status, challenge, token, again, signal) => {
         if (status === 403) {
@@ -152,7 +157,7 @@ export class McpAccounts {
           throw told(McpSignInNeeded, WANTED);
         }
         if (again) throw told(McpError, "The server did not accept the sign-in.");
-        const kept = now()!;
+        const kept = (await now(signal))!;
         if (kept.tokens.access === token) await this.renewed(id!, kept, signal);
         return true;
       },
@@ -174,7 +179,7 @@ export class McpAccounts {
     let callback: Callback | undefined;
     try {
       const local = isHere(url), service = await discover(url, await this.hooks.probe(id, during), local, during);
-      const state = newSecret(), stored = this.stored(id), kept = this.kept(id);
+      const state = newSecret(), stored = this.stored(id), kept = await this.kept(id, during);
       callback = await waitForCallback(state, getSettings(this.db).general.language);
       // What was given before stays, so that a sign-in for more does not take something away.
       const before = stored?.state === "out" ? [] : union(stored?.asked, stored?.more), scopes = before.length ? union(before, service.scopes) : service.scopes;
@@ -207,18 +212,19 @@ export class McpAccounts {
   /** At once here, and then there. `revoked` is false when the service has not said that the tokens are worth nothing now. */
   async signOut(id: string): Promise<{ revoked: boolean }> {
     this.cancel(id);
-    const kept = this.forget(id);
-    const { issuer, clientId } = this.stored(id) ?? {};
+    const { issuer, clientId } = this.stored(id) ?? {}, forgotten = this.forget(id);
+    // Before anything waits for the keychain.
     if (issuer) this.write(id, { state: "out", issuer, ...(clientId && { clientId }) }, true);
+    const kept = await forgotten;
     return { revoked: kept ? await this.revoke(kept, kept.client, kept.tokens) : false };
   }
 
   /** The server goes, and so does everything here. The service hears of it, but nobody waits for that. */
-  remove(id: string): void {
+  async remove(id: string): Promise<void> {
     this.cancel(id);
     // Even when no sign-in is stored for it (a header of the user's own, or none), a call that is under way still
     // uses the server: forget() runs the end hook once, which ends that running session too.
-    const kept = this.forget(id);
+    const kept = await this.forget(id);
     if (kept) void this.revoke(kept, kept.client, kept.tokens);
   }
 
@@ -252,37 +258,45 @@ export class McpAccounts {
   }
 
   /** The tokens, when they are there and for this address. */
-  private kept(id: string): Kept | undefined {
-    const stored = this.stored(id);
-    if (!stored?.file) return undefined;
-    // Solum has stopped right after the new ones were saved. The old ones are used up.
-    const next = stored.next && this.credentials.get(stored.next);
-    if (next) {
-      const { file, next: _, ...rest } = stored;
-      this.write(id, { ...rest, file: stored.next });
-      this.credentials.delete(file!);
+  private async kept(id: string, signal?: AbortSignal): Promise<Kept | undefined> {
+    for (;;) {
+      const stored = this.stored(id), url = this.urlOf(id);
+      if (!stored?.file) return undefined;
+      const { text, next } = await this.read(stored, signal), now = this.stored(id);
+      // Renewed, signed in anew or signed out while the keychain was asked.
+      if (now?.file !== stored.file || now?.next !== stored.next) continue;
+      // Solum has stopped right after the new ones were saved. The old ones are used up.
+      if (next) {
+        const { file, next: _, ...rest } = stored;
+        this.write(id, { ...rest, file: next });
+        await this.credentials.forget(file!);
+      }
+      const kept = fitting(text, url, stored);
+      // Made for something else, so they are good for nothing here.
+      if (!kept) await this.credentials.forget(next ?? stored.file);
+      return kept;
     }
-    const text = next || this.credentials.get(stored.file), kept = text ? JSON.parse(text) as Kept : undefined;
-    const row = this.db.sqlite.prepare("SELECT url FROM mcp_servers WHERE id = ?").get(id);
-    if (kept?.url === row?.url && kept?.issuer === stored.issuer) return kept;
-    // Made for something else, so they are good for nothing here.
-    this.credentials.delete(next ? stored.next! : stored.file);
-    return undefined;
   }
 
-  /** Ends what uses the tokens, and says what there was. */
-  private end(id: string): { kept?: Kept; files: string[] } {
-    let kept: Kept | undefined;
-    try { kept = this.kept(id); } catch { /* Then nobody can use it, and the file goes all the same. */ }
+  private urlOf(id: string) { return this.db.sqlite.prepare("SELECT url FROM mcp_servers WHERE id = ?").get(id)?.url; }
+
+  /** `next` when they are the new ones. */
+  private async read({ file, next }: Stored, signal?: AbortSignal): Promise<{ text?: string; next?: string }> {
+    const text = next && await this.credentials.get(next, signal);
+    return text ? { text, next } : { text: file && await this.credentials.get(file, signal) };
+  }
+
+  /** Ends at once what uses the tokens. Then they go, and this gives them for the last time. */
+  private async forget(id: string): Promise<Kept | undefined> {
+    const stored = this.stored(id), url = this.urlOf(id);
     this.hooks.end(id);
-    const { file, next } = this.stored(id) ?? {};
-    return { ...(kept && { kept }), files: [file, next].filter((name) => name !== undefined) };
+    return stored && this.takeAway(stored, url);
   }
 
-  /** Also takes them away. Gives them for the last time. */
-  private forget(id: string): Kept | undefined {
-    const { kept, files } = this.end(id);
-    for (const name of files) this.credentials.delete(name);
+  private async takeAway(stored: Stored, url: unknown): Promise<Kept | undefined> {
+    let kept: Kept | undefined;
+    try { kept = fitting((await this.read(stored)).text, url, stored); } catch { /* Then nobody can use it, and the file goes all the same. */ }
+    for (const name of [stored.file, stored.next]) if (name) await this.credentials.forget(name);
     return kept;
   }
 
@@ -303,28 +317,31 @@ export class McpAccounts {
       const answer = await callback.answer;
       show = answer.show;
       const tokens = await redeemCode(service, back, codeOf(service, answer.back)), { client } = back;
-      // Everything can have changed since the user was sent there.
-      const row = this.db.sqlite.prepare("SELECT url, enabled FROM mcp_servers WHERE id = ?").get(id);
-      if (signal.aborted || this.attempts.get(id) !== attempt || row?.url !== url.href || row.enabled !== 1) {
-        void this.revoke(service, client, tokens);
-        throw signal.aborted ? signal.reason : told(McpError, "This sign-in was ended.");
-      }
+      // Everything can have changed since the user was sent there, and again while the keychain was asked.
+      const still = () => {
+        const row = this.db.sqlite.prepare("SELECT url, enabled FROM mcp_servers WHERE id = ?").get(id);
+        if (signal.aborted || this.attempts.get(id) !== attempt || row?.url !== url.href || row.enabled !== 1) throw signal.aborted ? signal.reason : told(McpError, "This sign-in was ended.");
+      };
       const { local, resource, issuer, token, revoke } = service;
       const kept: Kept = { url: url.href, local, resource, issuer, token, ...(revoke && { revoke }), client, ...timed(tokens) }, file = randomUUID();
       try {
-        this.credentials.add(file, JSON.stringify(kept));
+        still();
+        await this.credentials.add(file, JSON.stringify(kept));
+        still();
       } catch (error) {
         void this.revoke(service, client, tokens);
+        await this.credentials.forget(file);
         throw error;
       }
-      const old = this.end(id), secrets = [tokens.access, tokens.refresh, client.secret].filter((value) => value !== undefined);
+      const before = this.stored(id), secrets = [tokens.access, tokens.refresh, client.secret].filter((value) => value !== undefined);
+      this.hooks.end(id);
       this.write(id, {
         state: "in", issuer, since: new Date().toISOString(), scopes: (tokens.scopes ?? back.scopes).filter((scope) => !secrets.some((secret) => scope.includes(secret))),
         asked: back.scopes, ...(client.entered && { clientId: client.id }), file,
       }, true);
-      for (const name of old.files) this.credentials.delete(name);
+      const old = before && await this.takeAway(before, url.href);
       // With the same client, the service could end the new ones along with these.
-      if (old.kept && old.kept.client.id !== client.id) void this.revoke(old.kept, old.kept.client, old.kept.tokens);
+      if (old && old.client.id !== client.id) void this.revoke(old, old.client, old.tokens);
       show(true);
       await this.hooks.look(id, signal).catch(() => undefined);
     } catch (error) {
@@ -363,14 +380,14 @@ export class McpAccounts {
   /** A service can end the old refresh token as soon as it has answered, so the name of the file for the new one is written down before. */
   private async renew(id: string, file: string, { tokens: old, ...kept }: Kept): Promise<void> {
     const mine = () => { const stored = this.stored(id); return stored?.state === "in" && stored.file === file ? stored : undefined; };
-    const over = () => {
+    const over = async () => {
       const stored = mine();
       if (!stored) return;
       const { file: _, next, more, ...rest } = stored;
       this.write(id, { ...rest, state: "needed" });
-      for (const name of [file, next]) if (name) this.credentials.delete(name);
+      for (const name of [file, next]) if (name) await this.credentials.forget(name);
     };
-    if (!old.refresh) { over(); throw told(McpError, AGAIN); }
+    if (!old.refresh) { await over(); throw told(McpError, AGAIN); }
     const next = randomUUID();
     this.write(id, { ...mine()!, next });
     let tokens: OAuthTokens;
@@ -378,20 +395,24 @@ export class McpAccounts {
       tokens = await renewTokens(kept, kept.client, old.refresh);
     } catch (error) {
       if (!(error instanceof OAuthRefusal) || !error.final) throw error;
-      over();
+      await over();
       throw told(McpError, AGAIN);
     }
-    const stored = mine();
-    if (!stored) {
-      // The user has signed out meanwhile, or anew.
-      if (this.kept(id)?.client.id !== kept.client.id) void this.revoke(kept, kept.client, tokens);
+    // The user has signed out meanwhile, or anew.
+    const ended = async () => {
+      await this.credentials.forget(next);
+      if ((await this.kept(id).catch(() => undefined))?.client.id !== kept.client.id) void this.revoke(kept, kept.client, tokens);
       throw told(McpError, OUT);
-    }
+    };
+    if (!mine()) await ended();
     // Without a new one, the old one stays good.
-    this.credentials.add(next, JSON.stringify({ ...kept, ...timed({ refresh: old.refresh, ...tokens }) }));
+    await this.credentials.add(next, JSON.stringify({ ...kept, ...timed({ refresh: old.refresh, ...tokens }) }));
+    const stored = this.stored(id);
+    // Who has read them since then has taken the new ones already.
+    if (stored?.state !== "in" || (stored.file !== file && stored.file !== next)) return ended();
     const { next: _, ...rest } = stored;
     this.write(id, { ...rest, file: next });
-    this.credentials.delete(file);
+    await this.credentials.forget(file);
   }
 }
 

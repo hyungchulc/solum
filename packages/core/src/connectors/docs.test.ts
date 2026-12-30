@@ -32,7 +32,7 @@ const doc = (documentId: string, extra: Record<string, unknown> = {}) => ({
 let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: GoogleConnection, reader: DocsReader;
 let clock = 1_780_000_000_000;
 const now = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
 const docsRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/docs"));
 
 async function connect(): Promise<void> {
@@ -82,8 +82,8 @@ describe("Docs reading before it is connected", () => {
     const connected = google.store.service("google", "docs")!;
     expect(connected).toMatchObject({ state: "authenticated", enabled: { read: true, write: false, send: false } });
     expect(connected.scopes).toEqual([DOCS_READONLY]);
-    expect(tokensOf()!.scopes).toContain(DOCS_READONLY);
-    expect(tokensOf()!.scopes).not.toContain("https://www.googleapis.com/auth/documents");
+    expect((await tokensOf())!.scopes).toContain(DOCS_READONLY);
+    expect((await tokensOf())!.scopes).not.toContain("https://www.googleapis.com/auth/documents");
 
     google.store.setEnabled("google", "docs", "read", false);
     await expect(reader.getDocument("doc1")).rejects.toBeInstanceOf(DocsError);
@@ -137,7 +137,7 @@ describe("Docs reading", () => {
 
     const call = docsRequests().find((request) => request.url.pathname === "/docs/v1/documents/doc1")!;
     expect(call.method).toBe("GET");
-    expect(call.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(call.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
     expect(call.url.search).toBe("");
 
     expect(google.store.service("google", "docs")?.state).toBe("connected");
@@ -317,20 +317,20 @@ describe("Docs errors", () => {
   });
 
   it("buys one new token after a 401 and goes on, and ends the sign-in when the new one is refused too", async () => {
-    const old = tokensOf()!.access;
+    const old = (await tokensOf())!.access;
     let refuseAll = false;
     fake.on("/docs/v1/documents/doc1", (request: FakeRequest) => {
       if (refuseAll || request.auth === `Bearer ${old}`) return { status: 401, body: { error: { code: 401, message: "Invalid Credentials", status: "UNAUTHENTICATED" } } };
       return { body: doc("doc1") };
     });
     expect(await reader.getDocument("doc1")).toMatchObject({ documentId: "doc1" });
-    expect(tokensOf()!.access).not.toBe(old);
+    expect((await tokensOf())!.access).not.toBe(old);
     expect(fake.requests.filter((request) => request.form.get("grant_type") === "refresh_token")).toHaveLength(1);
     expect(google.store.service("google", "docs")?.state).toBe("connected");
 
     refuseAll = true;
     await expect(reader.getDocument("doc1")).rejects.toBeInstanceOf(GoogleSignInNeeded);
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")?.state).toBe("needs_reauth");
     expect(google.store.service("google", "docs")?.state).toBe("needs_reauth");
   });

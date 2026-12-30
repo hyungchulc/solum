@@ -5621,4 +5621,11 @@ export const ko = {
   "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "지금은 Solum이 모델을 고르고, 이 제공자의 모델을 쓰는 역할이 없습니다. “역할” 또는 채팅에서 이 모델을 고를 수 있습니다.",
   "You use this model already.": "이미 사용 중인 모델입니다.",
   "“{model}” is used now. {change}": "이제 “{model}”을(를) 사용합니다. {change}",
+  "Solum cannot read its saved passwords, because the keychain is locked. Unlock it, and press “Try again” in the notices.": "키체인이 잠겨 있어 Solum이 저장된 비밀번호를 읽을 수 없습니다. 키체인 잠금을 풀고 알림에서 “다시 시도”를 누르세요.",
+  "Solum cannot read its saved passwords, because Windows does not hand them over now. Press “Try again” in the notices.": "지금 Windows에서 비밀번호를 내주지 않아 Solum이 저장된 비밀번호를 읽을 수 없습니다. 알림에서 “다시 시도”를 누르세요.",
+  "Solum cannot read its saved passwords": "Solum이 저장된 비밀번호를 읽을 수 없습니다",
+  "The keychain is locked, or the system is asking you in a window that may be behind this one. What needs a password waits. Everything else goes on.": "키체인이 잠겨 있거나, 시스템이 띄운 확인 창이 이 창 뒤에 있을 수 있습니다. 비밀번호가 필요한 연결만 기다리고, 나머지는 그대로 작동합니다.",
+  "Windows does not hand them over now. What needs a password waits. Everything else goes on.": "지금 Windows에서 비밀번호를 내주지 않습니다. 비밀번호가 필요한 연결만 기다리고, 나머지는 그대로 작동합니다.",
+  "There is still no answer, so nothing has changed. Unlock the keychain and try again.": "아직 응답이 없어 바뀐 것이 없습니다. 키체인 잠금을 풀고 다시 시도하세요.",
+  "There is still no answer from Windows, so nothing has changed. Try again later.": "아직 Windows에서 응답이 없어 바뀐 것이 없습니다. 나중에 다시 시도하세요.",
 } satisfies Record<MessageKey, string>

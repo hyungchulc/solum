@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { isIncognito, noteQuit, startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
+import { isIncognito, noteQuit, passwordGate, startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -71,6 +71,8 @@ function shutdown() {
   managed?.captureWriter?.close(); // revoke before any database shutdown
   ctx?.closing?.abort();
   const installerStopped = stopAiInstaller();
+  // First, because the others wait for what they are at, and that can be a question of the keychain that nobody answers.
+  const passwordsStopped = ctx && !ctx.recoveryOnly ? passwordGate(ctx.db.workspaceDir).stop() : Promise.resolve();
   const googleStopped=ctx&&!ctx.recoveryOnly?closeGoogleConnections(ctx.db):Promise.resolve();
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
@@ -82,7 +84,7 @@ function shutdown() {
   deadline.unref();
   server.close(async () => {
     try {
-      await Promise.all([stopped, installerStopped, googleStopped]);
+      await Promise.all([stopped, installerStopped, googleStopped, passwordsStopped]);
       // A request that has ended since then can have asked for a new token, and the old one is used up.
       await ctx?.mcpServers.close();
       ctx?.db.close();

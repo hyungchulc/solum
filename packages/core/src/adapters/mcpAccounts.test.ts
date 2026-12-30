@@ -319,7 +319,7 @@ describe("the way back", () => {
   it.each([
     ["the user calls it off", (id: string) => { servers.cancelSignIn(id); }],
     ["the server is switched off", (id: string) => { servers.setEnabled(id, false); }],
-    ["the server is removed", (id: string) => { servers.remove(id); }],
+    ["the server is removed", async (id: string) => { await servers.remove(id); }],
     ["the user starts anew", async (id: string) => { await servers.signIn(id); }],
     ["the user signs out", async (id: string) => { await servers.signOut(id); }],
     ["solumd stops", () => servers.close()],
@@ -447,9 +447,10 @@ describe("the tokens", () => {
   it("belong to the address and the service that they were made for", async () => {
     const id = await ready();
     db.sqlite.prepare("UPDATE mcp_servers SET url = ?").run(`${server.origin}/other`);
-    expect(servers.get(id)!.account!.state).toBe("needed");
     log.length = 0;
+    // A look at the state reads no token, so the first use finds it out.
     await expect(servers.open(id)).rejects.toThrow("has ended");
+    expect(servers.get(id)!.account!.state).toBe("needed");
     expect(log).toEqual([]);
     expect(files()).toEqual([]);
     db.sqlite.prepare("UPDATE mcp_servers SET url = ?").run(server.url);
@@ -548,7 +549,7 @@ describe("signing out", () => {
     server.hold = new Promise((resolve) => { go = resolve; });
     const call = session.call("look", {}).then(() => undefined, (error: Error) => error);
     await vi.waitFor(() => expect(asked("tools/call")).toHaveLength(1));
-    servers.remove(added.id);
+    await servers.remove(added.id);
     const outcome = await Promise.race([call, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 400))]);
     go();
     expect(outcome).not.toBe("still waiting");
@@ -566,7 +567,7 @@ describe("signing out", () => {
     server.hold = new Promise((resolve) => { go = resolve; });
     const call = session.call("look", {}).then(() => undefined, (error: Error) => error);
     await vi.waitFor(() => expect(asked("tools/call")).toHaveLength(1));
-    servers.remove(id);
+    await servers.remove(id);
     const outcome = await Promise.race([call, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 400))]);
     go();
     expect(outcome).not.toBe("still waiting");
@@ -583,7 +584,7 @@ describe("signing out", () => {
     await expect(session.call("look", {})).rejects.toThrow("signed in anew");
     await vi.waitFor(() => expect(valid.has(access)).toBe(false));
     expect(files()).toHaveLength(1);
-    servers.remove(id);
+    await servers.remove(id);
     await servers.close();
     expect([files(), valid.size]).toEqual([[], 0]);
   });

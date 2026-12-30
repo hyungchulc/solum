@@ -18,11 +18,11 @@ import { openedAsk } from '../openedAsk'
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
-export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Stop'|'Log'
-const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',budget:'Usage',limit:'Usage',new_models:'Models',stopped:'Stop'} as const satisfies Record<Notice['kind'],NoticePage>
+export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Stop'|'Log'
+const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',passwords_locked:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',stopped:'Stop'} as const satisfies Record<Notice['kind'],NoticePage>
 /** With nothing cut off, only the log has more to say about a stop. */
 const pageOf = (notice:Notice):NoticePage => notice.kind==='stopped'&&!notice.work.length ? 'Log' : pages[notice.kind]
-const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Stop:'Show what was cut off',Log:'View log'} as const satisfies Record<NoticePage,MessageKey>
+const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections',Stop:'Show what was cut off',Log:'View log'} as const satisfies Record<NoticePage,MessageKey>
 
 /** Bring the Solum window forward after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
 async function showWindow() {
@@ -58,6 +58,7 @@ function useWords(memory:MemorySystemKind) {
         +' '+t(notice.unclear?'Solum was stopped or could not go on while it did this, so it may have been done. Look before you allow it again.':'Nothing is changed before your yes.')}
       case 'forest_ask': return {title:t('An agent wants to read your memory'),detail:t(notice.viaInbox?'“{name}” comes in through the inbox, with the token that you gave it.':'It calls itself “{name}”, and Solum cannot check that.',{name:notice.agent})
         +' '+t('It reads nothing until you allow it, and then only the pages that you choose.')}
+      case 'passwords_locked': return {title:t('Solum cannot read its saved passwords'),detail:t(notice.windows?'Windows does not hand them over now. What needs a password waits. Everything else goes on.':'The keychain is locked, or the system is asking you in a window that may be behind this one. What needs a password waits. Everything else goes on.')}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
       case 'limit': {
@@ -81,6 +82,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   const [open,setOpen] = useState(false)
   const [popup,setPopup] = useState<string[]>([])
   const [error,setError] = useState('')
+  /** The keychain is asked once more, and the person may have to answer it. */
+  const [asking,setAsking] = useState(false)
   /** Whether the last look worked. Null before the first one. */
   const [read,setRead] = useState<boolean|null>(null)
   const known = useRef<Set<string>>(undefined)
@@ -161,6 +164,19 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
       schedule(EVERY)
     }
   }
+  async function askAgain(notice:Extract<Notice,{kind:'passwords_locked'}>) {
+    setError(''); setAsking(true); setPopup([]); setOpen(true)
+    try {
+      const {answered,...list} = await api.askKeychainAgain()
+      if (!mounted.current) return
+      ++asked.current; take(list); setRead(true); schedule(EVERY)
+      if (!answered) setError(t(notice.windows?'There is still no answer from Windows, so nothing has changed. Try again later.':'There is still no answer, so nothing has changed. Unlock the keychain and try again.'))
+    } catch (e) {
+      if (mounted.current) setError(errorMessage(e))
+    } finally {
+      if (mounted.current) setAsking(false)
+    }
+  }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
   // The system notification says nothing of the notice, but this window knows which ones it was shown for. One that is still
   // there is opened at once. For several, or one that is over or of another workspace, the list is.
@@ -207,6 +223,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     return ()=>{ watch?.disconnect(); window.removeEventListener('resize',place) }
   },[open])
   function follow(notice:Notice) {
+    // Only its own button asks the keychain again.
+    if (notice.kind==='passwords_locked') { setOpen(true); setPopup([]); return }
     if (notice.kind==='forest_ask') openedAsk.set(notice.agentId)
     setOpen(false); setPopup([]); if(notice.kind==='meeting_summary'||notice.kind==='task_ended')go(pages[notice.kind],notice.recordId)
     // One run is what the notice is about. Several are in the list of the Scheduler.
@@ -219,6 +237,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     if (notice.kind==='new_models') openedModels.set()
   }
 
+  const action = (notice:Notice) => notice.kind==='passwords_locked' ? <button className="btn" disabled={asking} onClick={()=>void askAgain(notice)}>{t('Try again')}</button>
+    : <button className="btn" onClick={()=>follow(notice)}>{t(actions[pageOf(notice)])}</button>
   const unseen = notices.filter(notice=>!notice.seen)
   const first = popups&&!open ? notices.find(notice=>notice.id===popup[0]) : undefined
   return <div className="notices" ref={root}>
@@ -237,14 +257,14 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
           <strong>{title}</strong><p className="break-words line-clamp-3">{detail}</p>
           <div className="flex items-center gap-2"><span className="muted me-auto">{stamp(notice.at,locale)}</span>
             {!notice.seen && <button className="btn" aria-label={t('Mark as seen: {title}',{title})} onClick={()=>void see([notice.id])}>{t('Mark as seen')}</button>}
-            <button className="btn" onClick={()=>follow(notice)}>{t(actions[pageOf(notice)])}</button></div>
+            {action(notice)}</div>
         </li>
       })}</ul> : read && !unchecked.length && <p className="muted">{t('Nothing needs you.')}</p>}
     </section>, document.body)}
     {createPortal(<div role="status">{first && <div className="notice-popup">
       <div className="min-w-0 flex-1"><strong>{words(first).title}</strong><p className="break-words line-clamp-3">{words(first).detail}</p>
         {popup.length>1 && <p className="muted">{t('And {count} more',{count:popup.length-1})}</p>}</div>
-      <button className="btn" onClick={()=>follow(first)}>{t(actions[pageOf(first)])}</button>
+      {action(first)}
       <button className="icon" aria-label={t('Close')} onClick={()=>setPopup([])}><X/></button>
     </div>}</div>, document.body)}
   </div>

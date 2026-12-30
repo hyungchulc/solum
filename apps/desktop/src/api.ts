@@ -649,6 +649,8 @@ export const api = {
   saveDesktopFile:(name:string,contentBase64:()=>Promise<string>,language:string)=>desktopAction<string|null>('desktop_save_file',async()=>({name,contentBase64:await contentBase64(),language})),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
+  /** Answers when the keychain has, which can take as long as the person needs to unlock it. */
+  askKeychainAgain: () => request<NoticeList&{answered:boolean}>('passwords/try-again','POST',{},undefined,ASKED),
   recovery: () => request<{recovery:RecoveryState}>('recovery'),
   setSafeMode: (on:boolean) => request<{recovery:RecoveryState}>('recovery/safe-mode','PUT',{on}),
   seeStop: (id:string,as:'told'|'closed') => request<{recovery:RecoveryState}>('recovery/stop','PUT',{id,as}),

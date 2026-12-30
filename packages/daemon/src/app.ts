@@ -14,7 +14,7 @@ import {
   AnswerEvalCases, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
-  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
+  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -442,7 +442,7 @@ export async function createSolumContext(
       endOpenAsks(db);
       ctx.modelDownloads.recall();
       // A restore has no row for them, so nobody could take them away in the settings.
-      try{new ApiKeys(db).tidy();}catch(error){console.error((error as Error).message);}
+      void new ApiKeys(db).tidy().catch((error:Error)=>console.error(error.message));
     }
     return ctx;
   } catch (error) {
@@ -970,6 +970,13 @@ async function seeNotices({ ctx, body }: RouteCall) {
   const notices = new Notices(ctx.db, ctx.memoryHub);
   await notices.markSeen(ids);
   return notices.list();
+}
+
+/** A press of the user after the keychain did not answer. What has waited for it goes on at once. `answered` is false when it still says nothing. */
+async function askKeychainAgain({ ctx }: RouteCall) {
+  const answered = await passwordGate(ctx.db.workspaceDir).tryAgain();
+  if (answered) { ctx.channels.hint(); void ctx.calendars.unlocked(); }
+  return { answered, ...await new Notices(ctx.db, ctx.memoryHub).list() };
 }
 
 function harnessState({ ctx }: RouteCall) {
@@ -2237,11 +2244,11 @@ async function switchChannel(call: RouteCall) {
   return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
 }
 
-function disconnectChannel(call: RouteCall) {
+async function disconnectChannel(call: RouteCall) {
   const { ctx } = call;
   const id = connectedChannel(call);
   authorizeUserAction(ctx, "settings_change", `disconnect the chat of ${id}`);
-  ctx.channels.disconnect(id);
+  await ctx.channels.disconnect(id);
   return { disconnected: id };
 }
 
@@ -2720,10 +2727,10 @@ async function signOutMcpServer({ ctx, params }: RouteCall) {
   return found(await ctx.mcpServers.signOut(params[0]!), "MCP server");
 }
 
-function removeMcpServer({ ctx, params }: RouteCall) {
+async function removeMcpServer({ ctx, params }: RouteCall) {
   const servers = ctx.mcpServers, { name } = found(servers.get(params[0]!), "MCP server");
   authorizeUserAction(ctx, "settings_change", `remove the MCP server ${name}`);
-  return { removed: servers.remove(params[0]!) };
+  return { removed: await servers.remove(params[0]!) };
 }
 
 /** The address of a calendar can be its own key, so the log has only its host. The name at the server is none, and says which account it is. */
@@ -3497,6 +3504,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/sync/conflicts/:id", settleSyncConflict),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
+  route("POST", "/api/passwords/try-again", startsPrograms(askKeychainAgain)),
   route("GET", "/api/harness", harnessState),
   route("PUT", "/api/harness", saveHarness),
   route("GET", "/api/harness/versions", harnessVersions),
@@ -3658,7 +3666,7 @@ async function readBody(req: http.IncomingMessage,limit=MAX_BODY_BYTES): Promise
 
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
-  if (error instanceof IncognitoError) return 409;
+  if (error instanceof IncognitoError || error instanceof PasswordsLocked) return 409;
   if ([StalePageError, StaleBackupError, StaleImportError, StaleAppPluginError].some((Kind) => error instanceof Kind)) return 409;
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;

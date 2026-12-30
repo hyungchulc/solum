@@ -86,7 +86,7 @@ describe("programs", () => {
     session.close();
     await expect(session.call("look", {})).rejects.toThrow("stopped");
     await vi.waitFor(() => expect(isRunning()).toBe(false), 5000);
-    expect(servers.remove(id)).toBe(true);
+    expect(await servers.remove(id)).toBe(true);
     expect([servers.list(), readdirSync(folder)]).toEqual([[], []]);
   });
 
@@ -347,7 +347,7 @@ describe("the version that a server speaks", () => {
       const { id } = await servers.add({ name: "a", url }), session = await servers.open(id);
       const reading = expect(session.readResource("memo://1", new AbortController().signal)).rejects.toThrow("removed meanwhile");
       await vi.waitFor(() => expect(asked).toContain("resources/read"));
-      servers.remove(id);
+      await servers.remove(id);
       await reading;
     });
   });

@@ -5621,4 +5621,11 @@ export const ja = {
   "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "現在は Solum がモデルを選んでおり、このプロバイダーのモデルを使う役割はありません。このモデルは「役割」またはチャットで選べます。",
   "You use this model already.": "このモデルはすでに使われています。",
   "“{model}” is used now. {change}": "「{model}」を使うようになりました。{change}",
+  "Solum cannot read its saved passwords, because the keychain is locked. Unlock it, and press “Try again” in the notices.": "キーチェーンがロックされているため、Solum は保存したパスワードを読み取れません。ロックを解除して、お知らせの「再試行」を押してください。",
+  "Solum cannot read its saved passwords, because Windows does not hand them over now. Press “Try again” in the notices.": "現在 Windows からパスワードを受け取れないため、Solum は保存したパスワードを読み取れません。お知らせの「再試行」を押してください。",
+  "Solum cannot read its saved passwords": "Solum が保存したパスワードを読み取れません",
+  "The keychain is locked, or the system is asking you in a window that may be behind this one. What needs a password waits. Everything else goes on.": "キーチェーンがロックされているか、システムの確認画面がこのウインドウの後ろに出ている可能性があります。パスワードが必要な接続だけが待機し、ほかはそのまま使えます。",
+  "Windows does not hand them over now. What needs a password waits. Everything else goes on.": "現在 Windows からパスワードを受け取れません。パスワードが必要な接続だけが待機し、ほかはそのまま使えます。",
+  "There is still no answer, so nothing has changed. Unlock the keychain and try again.": "まだ応答がないため、何も変わっていません。キーチェーンのロックを解除してから再試行してください。",
+  "There is still no answer from Windows, so nothing has changed. Try again later.": "まだ Windows から応答がないため、何も変わっていません。しばらくしてから再試行してください。",
 } satisfies Record<MessageKey, string>
