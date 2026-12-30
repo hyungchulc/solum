@@ -2604,6 +2604,14 @@ function cancelInboxTask({ ctx, params }: RouteCall) {
   return { cancelled: !!ctx.inbox.cancel(params[0]!), ...inboxStatus(ctx) };
 }
 
+/** Lets a task that an agent went silent on be picked up once more. It leaves this computer again then, as with a new task. */
+function giveInboxTaskAgain({ ctx, params }: RouteCall) {
+  assertNotIncognito(ctx.db);
+  const task = found(ctx.inbox.task(params[0]!), "Task"), agent = ctx.inbox.agents().find(({ id }) => ctx.inbox.has(id, task.id));
+  authorizeUserAction(ctx, "agent_service_call", `a task for ${found(agent, "Agent").name}`);
+  return { again: !!ctx.inbox.again(task.id), ...inboxStatus(ctx) };
+}
+
 /**
  * Opening the inbox, moving it or trying its public address is only for the app of this exact workspace, after Setup. Closing it,
  * switching its address off and revoking a token always work.
@@ -2818,6 +2826,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => ctx.inbox.tasks(found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
   route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),
   route("POST", "/api/inbox/tasks/:id/cancel", cancelInboxTask),
+  route("POST", "/api/inbox/tasks/:id/again", giveInboxTaskAgain),
   route("DELETE", "/api/inbox/tasks/:id", ({ ctx, params }) => ({ removed: ctx.inbox.forget(params[0]!), ...inboxStatus(ctx) })),
   route("GET", "/api/app-plugins", listAppPlugins),
   route("POST", "/api/app-plugins/preview", async ({ ctx, body }) => ({ preview: await ctx.appPlugins.preview(reqString(body, "dir")) })),
