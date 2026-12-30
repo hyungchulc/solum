@@ -424,7 +424,7 @@ describe("what this list goes by", () => {
   });
 
   /**
-   * The app says that Solum is a login item only when its switch was turned on (login_item.rs in the Mac shell), has no shortcut that stays without it, and has changed no
+   * The app says that Solum is a login item only when its switch was turned on (login_item.rs in the shell), has no shortcut that stays without it, and has changed no
    * configuration of other programs. When one of these fails, that is not true any more, or somebody has to look whether it is:
    * then add the new place to `findPlaces`, and change what the app says.
    */
@@ -556,7 +556,14 @@ describe("what this list goes by", () => {
     expect(native.flatMap((path) => {
       const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
       return references.length ? [[basename(path), references]] : [];
-    })).toEqual([["linux_instance.rs", [
+    })).toEqual([["autostart.rs", [
+      // Launch at login on Linux: one file in the `autostart` folder of the user's settings, only while its switch is on, and gone with it. Test fixtures after that.
+      "fs,", "fs::OpenOptionsExt", "fs::File", "fs::remove_file", "fs::create_dir_all", "fs::OpenOptions", "fs::rename", "fs::remove_file",
+      "fs::remove_dir_all", "fs::remove_dir_all", "fs::create_dir", "fs::read_dir", "fs::read_to_string", "fs::read_to_string", "fs::write", "fs::write", "fs::write", "fs::write",
+    ]], ["desktop_actions.rs", [
+      // Only a test: what desktop_download.c saves in a linked Downloads folder.
+      "fs,", "fs::{symlink,PermissionsExt}", "fs::remove_dir_all", "fs::create_dir_all", "fs::set_permissions", "fs::Permissions", "fs::read", "fs::read_dir", "fs::set_permissions", "fs::Permissions", "fs::remove_dir_all",
+    ]], ["linux_instance.rs", [
       // One Solum at a time on Linux: an empty lock and a socket in the runtime folder of the session, which the system clears at the end of the session.
       // Without such a folder they are in `solum-<number of the user>` in the temporary one. The writes after that are test fixtures.
       "fs::{self, DirBuilder, File, OpenOptions}", "fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}", "fs::remove_file", "fs::remove_file", "fs::symlink_metadata",
@@ -608,7 +615,7 @@ describe("what this list goes by", () => {
     const writes = native.find((path) => basename(path) === "quick_write.rs")!;
     expect([...readFileSync(writes, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()"]);
     // These name a file or a test folder by their own number, or add variables to the start of solumd. They start nothing.
-    const named = new Set(["linux_instance.rs"]);
+    const named = new Set(["autostart.rs", "desktop_actions.rs", "linux_instance.rs"]);
     const session = native.find((path) => basename(path) === "linux_session.rs")!;
     expect(readFileSync(session, "utf8").split("#[cfg(test)]")[0]).not.toMatch(/Command::new|\.(?:spawn|status|output)\(/);
     const writerFixture = native.find((path) => basename(path) === "native_capture_writer_bridge.rs")!;
