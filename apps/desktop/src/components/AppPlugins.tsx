@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Puzzle } from 'lucide-react'
-import type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView } from '../api'
+import type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
@@ -33,6 +33,14 @@ function Jobs({plugin:{jobs,note}}:{plugin:AppPluginInfo}) {
     {lastStatus==='error' && <p role="alert" className="whitespace-pre-wrap">{t('Last run failed.')} {lastSummary!==note?.error && lastSummary}</p>}</li>)}</ul>
 }
 
+/** What the Node.js of this computer does not keep a plugin from. solumd has tried that out, and does not go by the version. */
+function Gaps({gaps}:{gaps:PluginGap[]}) {
+  const {t} = useI18n()
+  return <p>{t(gaps.includes('network')
+    ? 'Nothing keeps it from the network. So it can send away what it gets, and through the local address of Solum it could read and change everything here, whatever you allow. Add only a plugin that you trust.'
+    : 'The Node.js of this computer also keeps it from the network. Add only a plugin that you trust all the same.')}</p>
+}
+
 /** What a yes would be for. The plugin has not run yet. */
 function Consent({preview,cancel,added}:{preview:AppPluginPreview;cancel:()=>void;added:(plugin:AppPluginInfo)=>void}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction(), heading = useRef<HTMLHeadingElement>(null), {jobs} = preview.contributes
@@ -47,8 +55,8 @@ function Consent({preview,cancel,added}:{preview:AppPluginPreview;cancel:()=>voi
     {preview.permissions.length ? <ul className="space-y-2">{preview.permissions.map(name=><li key={name}><strong>{t(permissions[name].title)}</strong><p className="muted">{t(permissions[name].text)}</p></li>)}</ul>
       : <p className="muted">{t('It asks for no permission. Every plugin can keep a little of its own in Solum.')}</p>}
     <div className="warning rounded-lg p-3 space-y-2">
-      <p>{t('A plugin is a program. Solum runs it apart from itself, and Node.js keeps it from your files and from starting other programs. That does not hold a program that is made to get out.')}</p>
-      <p>{t('Nothing keeps it from the network. So it can send away what it gets, and through the local address of Solum it could read and change everything here, whatever you allow above. Add only a plugin that you trust.')}</p>
+      <p>{t('A plugin is a program. Solum runs it apart from itself, with a Node.js that keeps it from your files and from starting or ending other programs. That does not hold a program that is made to get out.')}</p>
+      <Gaps gaps={preview.gaps}/>
     </div>
     <Disclosure title={t('Files: {count}',{count:preview.files.length})}>
       <ul className="space-y-1">{preview.files.map(({path,size})=><li key={path} className="flex gap-2 justify-between"><code className="break-all">{path}</code><span className="muted tabular-nums whitespace-nowrap">{(size/1024).toFixed(1)} KB</span></li>)}</ul>
@@ -85,6 +93,8 @@ function PluginCard({plugin,safeMode,look,changed,removed,open}:{plugin:AppPlugi
     {plugin.description && <p className="break-words">{plugin.description}</p>}
     <p className="muted break-all">{id} · {plugin.version} · <code>{plugin.dir}</code></p>
     {note && <div className="warning rounded-lg p-3"><p className="break-words whitespace-pre-wrap">{errorText(note.error,note.text,locale)}</p><p className="muted">{stamp(note.at,locale)}</p></div>}
+    {/* Also before it is switched on again, which asks nothing more. */}
+    {!enabled && !unread && <div className="warning rounded-lg p-3"><Gaps gaps={plugin.gaps}/></div>}
     <Adds {...plugin}/><Jobs plugin={plugin}/>
     {!!plugin.permissions.length && <ul className="space-y-2">{plugin.permissions.map(({name:permission,allowed})=><li key={permission} className="flex items-start gap-3">
       <div className="min-w-0 flex-1"><strong>{t(permissions[permission].title)}</strong><p className="muted">{t(permissions[permission].text)}</p></div>
