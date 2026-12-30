@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { signal as send, stoppable } from './testing/stoppable.mjs';
+import { signal as send, stoppable, surroundings } from './testing/stoppable.mjs';
 
 const entry = fileURLToPath(new URL('../packages/daemon/dist/server.js', import.meta.url));
 const marker = 'SOLUM_MANAGED_READY ';
@@ -71,7 +71,7 @@ async function withRoot(action) {
 function launch(workspace, home, port, managed = true, stdin = 'pipe') {
   const child = spawn(process.execPath, [...stoppable.args, entry], {
     cwd: home,
-    env: { PATH: '', HOME: home, USERPROFILE: home, SOLUM_WORKSPACE_DIR: workspace,
+    env: { ...surroundings, PATH: '', HOME: home, USERPROFILE: home, SOLUM_WORKSPACE_DIR: workspace,
       SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1', SOLUM_CREDENTIALS: 'file',
       ...(managed ? { SOLUM_MANAGED_LAUNCH: '1' } : {}) },
     stdio: [stdin, 'pipe', 'pipe', ...stoppable.stdio],

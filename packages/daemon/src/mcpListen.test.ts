@@ -10,7 +10,7 @@ import { createSolumContext, createSolumServer, type SolumContext } from "./app.
 import { forestGrantsOf } from "./forestGrants.js";
 import { handleMcpRequest } from "./mcp.js";
 import { httpOut, LISTEN_LIMITS, type McpOut } from "./mcpListen.js";
-import { signal as send, stoppable } from "../../../scripts/testing/stoppable.mjs";
+import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 
 const META = "io.modelcontextprotocol/", ID = META + "subscriptionId", VERSION = "2026-07-28";
 const _meta = { [META + "protocolVersion"]: VERSION, [META + "clientCapabilities"]: {}, [META + "clientInfo"]: { name: "t", version: "1" } };
@@ -363,7 +363,7 @@ it("keeps a tags-scope listener to the tagged pages, without list changes, and e
 }, 20_000);
 
 const start = (script: string, env: Record<string, string>) => {
-  const child = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", "tsx", `src/${script}`], { cwd: path.join(import.meta.dirname, ".."), env: { PATH: workspaceDir, HOME: workspaceDir, USERPROFILE: workspaceDir, TMPDIR: workspaceDir, TEMP: workspaceDir, OLLAMA_HOST: "127.0.0.1:1", ...env }, stdio: ["pipe", "pipe", "pipe", ...stoppable.stdio] });
+  const child = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", "tsx", `src/${script}`], { cwd: path.join(import.meta.dirname, ".."), env: { ...surroundings, PATH: workspaceDir, HOME: workspaceDir, USERPROFILE: workspaceDir, TMPDIR: workspaceDir, TEMP: workspaceDir, OLLAMA_HOST: "127.0.0.1:1", ...env }, stdio: ["pipe", "pipe", "pipe", ...stoppable.stdio] });
   children.push(child);
   const lines: string[] = [], waiting: ((line: string) => void)[] = [];
   createInterface({ input: child.stdout! }).on("line", (line) => { const first = waiting.shift(); if (first) first(line); else lines.push(line); });

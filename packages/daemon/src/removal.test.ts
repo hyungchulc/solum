@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Place } from "@solum/core";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
+import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 
 /** A real solumd on a computer of its own: with its own home, its own temporary folder and no programs but a stand-in for a model. */
 let dir: string, home: string, temporary: string, port: number, solumd: ChildProcess;
@@ -35,7 +36,7 @@ beforeEach(async () => {
   there = await files(dir);
   port = await freePort();
   solumd = spawn(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, path.join(import.meta.dirname, "server.ts")], {
-    cwd: home, stdio: ["ignore", "pipe", "pipe"], env: { PATH: path.join(dir, "bin"), HOME: home, USERPROFILE: home, TMPDIR: temporary, TEMP: temporary, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1", TSX_DISABLE_CACHE: "1" },
+    cwd: home, stdio: ["ignore", "pipe", "pipe"], env: { ...surroundings, PATH: path.join(dir, "bin"), HOME: home, USERPROFILE: home, TMPDIR: temporary, TEMP: temporary, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1", TSX_DISABLE_CACHE: "1" },
   });
   let log = "";
   for (const stream of [solumd.stdout!, solumd.stderr!]) stream.on("data", (part) => { log += part; });

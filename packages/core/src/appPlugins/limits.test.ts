@@ -83,7 +83,7 @@ describe("a plugin that tries to get out", () => {
     vi.stubEnv("NODE_OPTIONS", "--no-warnings");
     vi.stubEnv("MADE_UP_KEY", "made-up-secret");
     const out = await attempts({
-      spawn: `const { error } = (await import("node:child_process")).spawnSync(process.execPath, ["-v"]); if (error) throw error`, fork: `(await import("node:cluster")).default.fork()`, exec: `process.execve ? process.execve(process.execPath, ["node", "-v"], {}) : (await import("node:child_process")).execSync("ls")`,
+      spawn: `const { error } = (await import("node:child_process")).spawnSync(process.execPath, ["-v"]); if (error) throw error`, fork: `(await import("node:cluster")).default.fork()`, exec: `process.execve && process.platform !== "win32" ? process.execve(process.execPath, ["node", "-v"], {}) : (await import("node:child_process")).execSync("ls")`,
       worker: `new (await import("node:worker_threads")).Worker("1", { eval: true })`, wasi: `new (await import("node:wasi")).WASI({ version: "preview1", preopens: { "/": "/" } })`,
       inspect: `(await import("node:inspector")).open(0, "127.0.0.1")`, session: `new (await import("node:inspector")).Session().connect()`, binding: `process.binding("process_wrap")`,
       kill: `process.kill(process.ppid, 0)`, named: `(await import("node:process")).kill(process.ppid, 0)`, required: `process.getBuiltinModule("node:process").kill(process.ppid, 0)`, inner: `process._kill(process.ppid, 0)`,

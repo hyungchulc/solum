@@ -167,7 +167,9 @@ it("keeps the files, the database, programs and the environment of solumd from i
       sqlite: async () => new (await import("node:sqlite")).DatabaseSync(${JSON.stringify(db.dbPath)}),
       program: async () => (await import("node:child_process")).spawnSync("ls").pid,
       worker: async () => new (await import("node:worker_threads")).Worker("1", { eval: true }),
-      env: () => Object.entries(process.env).filter(([name, value]) => !name.startsWith("__CF") && value !== solum.dataDir).length,
+      // Windows does not start a program without the first three, and Solum leaves the names of the user empty.
+      env: () => Object.entries(process.env).filter(([name, value]) => !name.startsWith("__CF") && value !== solum.dataDir
+        && !(process.platform === "win32" && (/^(SYSTEMROOT|SYSTEMDRIVE|WINDIR)$/i.test(name) || !value || solum.dataDir === process.env.HOMEDRIVE + process.env.HOMEPATH && name.startsWith("HOME")))).length,
     };
     for (const [name, attempt] of Object.entries(tries)) out[name] = await (async () => attempt())().then(String, (error) => error.code);
     return { message: JSON.stringify(out) };`);

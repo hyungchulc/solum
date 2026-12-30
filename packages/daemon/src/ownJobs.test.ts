@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
-import { signal as send, stoppable } from "../../../scripts/testing/stoppable.mjs";
+import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 40_000 });
 
@@ -18,7 +18,7 @@ async function start() {
   log = "";
   daemon = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", pathToFileURL(join(dir, "clock.mjs")).href, "--import", "tsx", "src/server.ts"], {
     cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "pipe", "pipe", ...stoppable.stdio],
-    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, TZ: "Asia/Seoul", SOLUM_WORKSPACE_DIR: join(dir, "workspace"), SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" },
+    env: { ...surroundings, PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, TZ: "Asia/Seoul", SOLUM_WORKSPACE_DIR: join(dir, "workspace"), SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" },
   });
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on("data", (part) => { log += part; });
   await vi.waitFor(() => { if (!log.includes("listening on")) throw new Error(`solumd is not ready: ${log}`); }, { timeout: 15_000, interval: 50 });

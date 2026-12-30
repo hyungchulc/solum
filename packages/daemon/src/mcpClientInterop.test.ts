@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { openMcp } from "@solum/core";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { forestGrantsOf } from "./forestGrants.js";
 
@@ -52,7 +53,7 @@ it("reads Solum's own memory resources and prompt templates through the 2026-07-
 
 it("speaks 2026-07-28 with Solum's own program over stdio, and counts what else it has", async () => {
   // The real program, with a home and a workspace of its own.
-  const home = path.join(workspaceDir, "home"), env = { HOME: home, USERPROFILE: home, SOLUM_WORKSPACE_DIR: path.join(home, "workspace"), OLLAMA_HOST: "127.0.0.1:1" };
+  const home = path.join(workspaceDir, "home"), env = { ...surroundings, HOME: home, USERPROFILE: home, SOLUM_WORKSPACE_DIR: path.join(home, "workspace"), OLLAMA_HOST: "127.0.0.1:1" };
   await mkdir(home);
   // The workspace of the program gets a Memory Forest read grant for the agent "solum" (#524).
   const prepared = await createSolumContext({ workspaceDir: env.SOLUM_WORKSPACE_DIR, port: 0 });

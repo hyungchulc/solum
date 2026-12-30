@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { signal as send, stoppable } from './testing/stoppable.mjs';
+import { signal as send, stoppable, surroundings } from './testing/stoppable.mjs';
 
 const script = fileURLToPath(new URL('./stage-daemon.mjs', import.meta.url));
 const repo = resolve(dirname(script), '..');
@@ -36,7 +36,7 @@ async function freePort() {
 async function withDaemon(resource, workspace, isolatedHome, action) {
   const port = await freePort();
   const child = spawn(process.execPath, [...stoppable.args, join(resource, 'daemon', 'dist', 'server.js')],
-    { cwd: isolatedHome, env: { PATH: '', HOME: isolatedHome, USERPROFILE: isolatedHome,
+    { cwd: isolatedHome, env: { ...surroundings, PATH: '', HOME: isolatedHome, USERPROFILE: isolatedHome,
         SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' }, stdio: ['ignore','pipe','pipe',...stoppable.stdio] });
   let log = '';
   child.stdout.on('data', chunk => { log += chunk; });

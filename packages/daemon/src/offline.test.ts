@@ -365,7 +365,7 @@ it("sends nothing twice, whatever two models of Auto do", async () => {
       arrived.length = 0;
       const { data } = await say("Hi", { modelId: "auto" }), got = [first, second].findIndex((way) => way === "answered");
       const expected = order.filter((_, index) => (got < 0 || index <= got) && [first, second][index] !== "refused");
-      expect(arrived, label).toEqual(expected);
+      expect(arrived, `${label}: ${data.error}`).toEqual(expected);
       expect([!!data.reply, !!data.queued], label).toEqual([got >= 0, first === "refused" && second === "refused"]);
       if (!data.reply && !data.queued) expect(data.error, label).toMatch(/may have arrived|No model in your Auto list could answer/);
       // The connection is back. Only what nobody got goes out, once.
@@ -417,7 +417,8 @@ it("sends a message only to those that it was written for, and no further", asyn
       await models({ ...both, ...before });
       set({ claude: "refused", codex: "refused" });
       arrived.length = 0;
-      const id = (await say("Hi", { modelId: "auto" })).data.conversation.id;
+      const { data } = await say("Hi", { modelId: "auto" }); expect(data.error, label).toBeUndefined();
+      const { id } = data.conversation;
       await models(after);
       set({ claude: "answered", codex: "answered" });
       await run();

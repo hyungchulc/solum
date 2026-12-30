@@ -155,7 +155,8 @@ describe("Markdown folder memory plugin example (#71)", () => {
     await opened.write("big.md", texts[0]!);
     let writing = true;
     const seen = new Set<string>();
-    const reader = (async () => { while (writing) seen.add(await readFile(join(notes, "big.md"), "utf8")); })();
+    // Windows puts nothing in the place of a file that is open, so the reader closes it for a moment there, as every program does.
+    const reader = (async () => { while (writing) { seen.add(await readFile(join(notes, "big.md"), "utf8")); if (process.platform === "win32") await new Promise((resolve) => setTimeout(resolve, 5)); } })();
     for (let i = 0; i < 10; i++) await Promise.all(texts.map((text) => opened.write("big.md", text)));
     writing = false;
     await reader;

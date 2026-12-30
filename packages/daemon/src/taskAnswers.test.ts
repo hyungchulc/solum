@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb, updateSettings, workspaceKey } from "@solum/core";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
-import { signal as send, stoppable } from "../../../scripts/testing/stoppable.mjs";
+import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 
 /** What a stand-in program does with its part. It waits for `after`, a file in the test folder. */
 interface Act { says?: string; after?: string; fails?: true; tokens?: number }
@@ -53,7 +53,7 @@ async function start() {
   port = await new Promise<number>((resolve) => { const free = createServer().listen(0, "127.0.0.1", () => { const { port } = free.address() as { port: number }; free.close(() => resolve(port)); }); });
   solumd = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", "tsx", "src/server.ts"], {
     cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "pipe", ...stoppable.stdio],
-    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, CODEX_HOME: join(dir, "codex-home"), SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), SOLUM_MANAGED_LAUNCH: "1", OLLAMA_HOST: "127.0.0.1:1" },
+    env: { ...surroundings, PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, CODEX_HOME: join(dir, "codex-home"), SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), SOLUM_MANAGED_LAUNCH: "1", OLLAMA_HOST: "127.0.0.1:1" },
   });
   for (const stream of [solumd.stdout!, solumd.stderr!]) stream.on("data", (part) => { log += part; });
   solumd.stdin!.end(challenge + "\n");

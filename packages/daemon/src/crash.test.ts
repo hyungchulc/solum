@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
-import { signal as send, stoppable } from "../../../scripts/testing/stoppable.mjs";
+import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 
 /** The real solumd as the app starts it, so that it can be ended in every way (#724). */
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 90_000 });
@@ -22,7 +22,7 @@ async function start() {
   token = createHash("sha256").update("solum-managed-http-v1\0").update(challenge, "ascii").digest("hex");
   daemon = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", "tsx", "src/server.ts"], {
     cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "pipe", ...stoppable.stdio],
-    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: join(dir, "workspace"), SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1", SOLUM_MANAGED_LAUNCH: "1", SOLUM_CREDENTIALS: "file" },
+    env: { ...surroundings, PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: join(dir, "workspace"), SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1", SOLUM_MANAGED_LAUNCH: "1", SOLUM_CREDENTIALS: "file" },
   });
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on("data", (part) => { log += part; });
   daemon.stdin!.on("error", () => {});

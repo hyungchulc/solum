@@ -429,7 +429,7 @@ describe("MemoryForestAdapter", () => {
     await propose(forest, path, "stm", "- added\n");
     expect(readFileSync(file(path), "utf8")).toBe("# 긴 이름\n- added\n");
     const state = readFileSync(file(".solum-meta/state.json"), "utf8");
-    for (const longer of [`04-stm/${most}가.md`, `04-stm/${most}가가/page.md`]) {
+    for (const longer of [`04-stm/${most}가.md`, `04-stm/${most}가가가가/page.md`]) {
       await expect(propose(forest, longer, "stm", "x")).rejects.toThrow(`The name “${"가".repeat(30)}…” is too long for a file.`);
       await expect(forest.read(longer)).rejects.toThrow("too long for a file");
     }

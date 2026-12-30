@@ -85,7 +85,8 @@ export class PluginProcess {
       mkdirSync(dirname(join(code, path)), { recursive: true, mode: 0o700 });
       writeFileSync(join(code, path), content, { mode: 0o400, flag: "wx" });
     }
-    const windows = process.platform === "win32" && { SYSTEMROOT: process.env.SYSTEMROOT };
+    // Node adds those of the user when they are not given here, with their name and the folders of their programs.
+    const windows = process.platform === "win32" && { SYSTEMROOT: process.env.SYSTEMROOT, HOMEDRIVE: data.slice(0, 2), HOMEPATH: data.slice(2), LOGONSERVER: "", PATH: "", USERDOMAIN: "", USERNAME: "" };
     // Nothing of what solumd was started with, such as keys of other services or NODE_OPTIONS.
     this.child = spawn(process.execPath, pluginArguments(code, data, this.plugin.manifest.entry, this.plugin.manifest.apiVersion), {
       cwd: data, env: { ...windows, HOME: data, USERPROFILE: data, TMPDIR: data, TEMP: data, TMP: data }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
