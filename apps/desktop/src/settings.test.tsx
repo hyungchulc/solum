@@ -56,7 +56,7 @@ const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
   it('names each place that adds records by itself with the way to its switch',async()=>{
-    vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{enabled:true,calendars:[{chosen:true},{chosen:false},{chosen:true}]},{enabled:false,calendars:[{chosen:true}]}]} as never)
+    vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{enabled:true,calendars:[{chosen:true},{chosen:false}],taskLists:[{chosen:true},{chosen:false}]},{enabled:false,calendars:[{chosen:true}],taskLists:[{chosen:true}]}]} as never)
     vi.spyOn(api,'devices').mockResolvedValue({door:{enabled:false},devices:[{may:['note']}]} as never)
     const openConnections=vi.fn(),permissions=[{name:'records.create' as const,allowed:true}]
     const appPlugins=[{enabled:true,permissions},{enabled:false,permissions},{enabled:true,permissions:[{name:'records.create',allowed:false}]}] as never

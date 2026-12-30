@@ -58,6 +58,7 @@ import type { AppleContactsHits, AppleContactsStatus, FoundAppleContact } from '
 import type { AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft } from '../../../packages/core/src/connectors/appleMail'
 import type { AppleMailDraft } from '../../../packages/core/src/connectors/appleMailDraft'
 import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
+import type { TaskListChange, TaskListInfo } from '../../../packages/core/src/calendar/taskLists'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
 import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
@@ -139,7 +140,7 @@ export type * from '../../../packages/core/src/types'
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
 export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
 export type HiddenKind = OutboundKind
-export type { AppleContactsHits, AppleContactsStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { AppleContactsHits, AppleContactsStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView }
@@ -759,7 +760,7 @@ export const api = {
   releaseSkill: (key:string,folder:SkillsState['folders'][number]['id']) => request<{state:SkillsState}>('skills/'+id(key)+'/places/'+folder,'DELETE'),
   calendars: () => request<{accounts:CalendarAccountInfo[]}>('calendars'),
   addCalendar: (account:NewCalendarAccount) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
-  changeCalendar: (key:string,change:{enabled:boolean}|{calendar:string;chosen:boolean}|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
+  changeCalendar: (key:string,change:{enabled:boolean}|{calendar:string;chosen:boolean}|({taskList:string}&TaskListChange)|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
   removeCalendar: (key:string,records:'keep'|'trash') => request<{removed:boolean}>('calendars/'+id(key)+'?records='+records,'DELETE',undefined,undefined,ASKED),
   lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
   /** Answers at once, while it reads. */

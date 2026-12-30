@@ -6,7 +6,7 @@ import { ask, CalendarError, nextAddress, problemOf, type CalendarProvider, type
 import { escapeXml, readXml, type Xml } from "./xml.js";
 
 const DAV = "DAV:|", CAL = "urn:ietf:params:xml:ns:caldav|";
-const NAMESPACES = 'xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"';
+const NAMESPACES = 'xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:S="http://calendarserver.org/ns/"';
 /** How many events are asked for at once. */
 const AT_ONCE = 50;
 const MOST_FILES = 20_000;
@@ -33,6 +33,14 @@ function answersOf(text: string): { answers: Answer[]; token?: string } {
   return { answers, token: all(top, `${DAV}sync-token`)[0]?.text.trim() || undefined };
 }
 
+/** Whether this account can only read here (RFC 3744, 5.4). Undefined when the server does not say. */
+function readonlyIn(props: Map<string, Xml>): boolean | undefined {
+  const said = props.get(`${DAV}current-user-privilege-set`);
+  if (!said) return undefined;
+  const may = new Set(all(said, `${DAV}privilege`).flatMap(({ children }) => children).map(({ name }) => name.slice(DAV.length)));
+  return !(may.has("all") || may.has("write") || (may.has("write-content") && may.has("bind")));
+}
+
 /** Two servers can write the same path in two ways. */
 function samePath(path: string): string {
   try { return decodeURIComponent(path).replace(/\/+$/, ""); } catch { return path.replace(/\/+$/, ""); }
@@ -51,7 +59,7 @@ export class CalDav implements CalendarProvider {
   private async send(url: URL, method: "PROPFIND" | "REPORT", xml: string, depth: "0" | "1", signal: AbortSignal) {
     const answer = await ask(url, this.typed, { method, xml: `<?xml version="1.0" encoding="utf-8"?>${xml}`, signal, secret: true, headers: { ...this.headers, Depth: depth } });
     const problem = problemOf(answer);
-    if (problem) throw Object.assign(problem, { status: answer.status });
+    if (problem) throw problem;
     if (answer.status !== 207) throw told(CalendarError, "{host} does not answer like a calendar server.", { host: answer.url.host });
     return { ...answersOf(answer.text), url: answer.url };
   }
@@ -109,12 +117,13 @@ export class CalDav implements CalendarProvider {
   async calendars(signal: AbortSignal): Promise<FoundCalendar[]> {
     const found = new Map<string, FoundCalendar>();
     for (const home of this.homes) {
-      const { answers, url } = await this.find(new URL(home), "D:resourcetype D:displayname C:supported-calendar-component-set", "1", signal);
+      const { answers, url } = await this.find(new URL(home), "D:resourcetype D:displayname C:supported-calendar-component-set D:current-user-privilege-set", "1", signal);
       for (const { href: raw, props } of answers) {
         const kinds = props.get(`${CAL}supported-calendar-component-set`), href = nextAddress(raw, url, this.typed, true).href;
         // Without the list of what can be in it, everything can (RFC 4791, 5.2.3).
-        if (!all(props.get(`${DAV}resourcetype`) ?? NOTHING, `${CAL}calendar`).length || (kinds?.children.length && !kinds.children.some(({ attributes }) => attributes?.name?.toUpperCase() === "VEVENT"))) continue;
-        found.set(href, { href, name: props.get(`${DAV}displayname`)?.text.trim().slice(0, 200) || (samePath(new URL(href).pathname).split("/").at(-1) ?? href) });
+        const holds = (kind: string) => !kinds?.children.length || kinds.children.some(({ attributes }) => attributes?.name?.toUpperCase() === kind), readonly = readonlyIn(props);
+        if (!all(props.get(`${DAV}resourcetype`) ?? NOTHING, `${CAL}calendar`).length || !(holds("VEVENT") || holds("VTODO"))) continue;
+        found.set(href, { href, ...(!holds("VEVENT") && { noEvents: true as const }), ...(holds("VTODO") && { tasks: { ...(readonly !== undefined && { readonly }) } }), name: props.get(`${DAV}displayname`)?.text.trim().slice(0, 200) || (samePath(new URL(href).pathname).split("/").at(-1) ?? href) });
       }
     }
     return [...found.values()];
@@ -156,6 +165,45 @@ export class CalDav implements CalendarProvider {
     }
     for (const href of gone) yield { href, gone: true };
     yield { token: next };
+  }
+
+  /** A mark that is another one as soon as anything in the calendar has changed, where the server has such a thing, and whether it lets this account change something now. */
+  async standing(calendar: string, signal: AbortSignal): Promise<{ mark?: string; readonly?: boolean }> {
+    const { answers: [self] } = await this.find(new URL(calendar), "D:sync-token S:getctag D:current-user-privilege-set", "0", signal);
+    if (!self) throw damaged();
+    const mark = [`${DAV}sync-token`, "http://calendarserver.org/ns/|getctag"].map((name) => self.props.get(name)?.text.trim()).find(Boolean);
+    return { mark, readonly: readonlyIn(self.props) };
+  }
+
+  /** Every file with a task in it, with its text and the ETag of that text. One without a text is there, and the server did not give it. */
+  async tasks(calendar: string, signal: AbortSignal): Promise<{ href: string; etag?: string; text?: string }[]> {
+    const place = new URL(calendar), { answers } = await this.send(place, "REPORT", `<C:calendar-query ${NAMESPACES}><D:prop><D:getetag/><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VTODO"/></C:comp-filter></C:filter></C:calendar-query>`, "1", signal);
+    return answers.flatMap(({ href, status, props }) => {
+      const path = this.pathOf(href, place);
+      // Said of the list itself: this is not all of it, and what is missing would look deleted.
+      if (!path) { if (status >= 300) throw damaged(); return []; }
+      return [{ href: path, etag: props.get(`${DAV}getetag`)?.text.trim() || undefined, text: props.get(`${CAL}calendar-data`)?.text }];
+    });
+  }
+
+  /** Writes one file, only when it is as it was read, or not there yet. Gives its new ETag, unless the server has changed what it was given (RFC 4791, 5.3.4). */
+  async write(calendar: string, path: string, text: string, etag: string | null, signal: AbortSignal): Promise<string | undefined> {
+    const { headers } = await this.change(calendar, path, "PUT", etag === null ? { "If-None-Match": "*" } : { "If-Match": etag }, signal, { type: "text/calendar; charset=utf-8", body: text });
+    return typeof headers.etag === "string" ? headers.etag : undefined;
+  }
+
+  /** Deletes one file, only when it is as it was read. */
+  async erase(calendar: string, path: string, etag: string, signal: AbortSignal): Promise<void> {
+    await this.change(calendar, path, "DELETE", { "If-Match": etag }, signal);
+  }
+
+  private async change(calendar: string, path: string, method: "PUT" | "DELETE", guard: Record<string, string>, signal: AbortSignal, text?: { type: string; body: string }) {
+    const place = new URL(calendar);
+    // Never the list itself, or anything outside of it.
+    if (this.pathOf(path, place) === undefined) throw damaged();
+    const answer = await ask(new URL(path, place), this.typed, { method, text, signal, secret: true, headers: { ...this.headers, ...guard } }), problem = problemOf(answer);
+    if (problem) throw problem;
+    return answer;
   }
 
   /** The path of a file in this calendar. Anything else in an answer is not from it. */

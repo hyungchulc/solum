@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Api, CalendarAccountInfo } from './api'
+import type { Api, CalendarAccountInfo, TaskListInfo } from './api'
 import { CalendarAccounts } from './components/CalendarAccounts'
 import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
 const one = {id:'w',name:'Work',chosen:false,events:0,unread:0,withheld:0}
-const account:CalendarAccountInfo = {id:'k',kind:'caldav',name:'iCloud',host:'caldav.icloud.com',username:'ann',enabled:true,running:false,calendars:[one]}
+const account:CalendarAccountInfo = {id:'k',kind:'caldav',name:'iCloud',host:'caldav.icloud.com',username:'ann',enabled:true,running:false,calendars:[one],taskLists:[]}
 const api = {calendars:vi.fn(),addCalendar:vi.fn(),changeCalendar:vi.fn(),removeCalendar:vi.fn(),lookForCalendars:vi.fn(),syncCalendar:vi.fn()}
 const show = () => render(<WorkspaceApi value={api as unknown as Api}><CalendarAccounts/></WorkspaceApi>)
 const click = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
@@ -68,4 +68,28 @@ it('asks what should happen to the events before it removes a calendar',async()=
   api.removeCalendar.mockResolvedValue({removed:true})
   await click('Move them to the trash')
   expect([api.removeCalendar.mock.calls,screen.queryByRole('article')]).toEqual([[['k','trash']],null])
+})
+
+it('reads a task list, writes to it and puts new tasks there only after a choice for each, and asks about one deleted task at a time',async()=>{
+  const list:TaskListInfo = {id:'l',name:'Errands',chosen:false,writes:false,readonly:false,takesNew:false,tasks:0,unread:0,onlyRead:0,withheld:0,refused:0,missing:0,asks:[]}
+  const answer = (...changes:Partial<TaskListInfo>[]) => ({account:{...account,taskLists:changes.map(change=>({...list,...change}))}})
+  api.calendars.mockResolvedValue({accounts:[answer({},{id:'s',name:'Shared',chosen:true,readonly:true}).account]})
+  show()
+  const group = within(await screen.findByRole('group',{name:'Errands'})), shared = within(screen.getByRole('group',{name:'Shared'})), tick = (name:string|RegExp) => act(async()=>{ fireEvent.click(group.getByRole('checkbox',{name})) })
+  expect([group.getAllByRole('checkbox').length,(shared.getByRole('checkbox',{name:/Write my changes/}) as HTMLInputElement).disabled]).toEqual([1,true])
+  shared.getByText('The server only lets you read this list.')
+  api.changeCalendar.mockResolvedValueOnce(answer({chosen:true,tasks:3}))
+  await tick(/^Errands/)
+  const writes = group.getByRole('checkbox',{name:'Write my changes to this list'}) as HTMLInputElement
+  expect([writes.checked,group.queryByRole('checkbox',{name:/new tasks/})]).toEqual([false,null])
+  api.changeCalendar.mockResolvedValueOnce(answer({chosen:true,writes:true,tasks:3}))
+  await tick(/^Write my/)
+  api.changeCalendar.mockResolvedValueOnce(answer({chosen:true,writes:true,takesNew:true,tasks:3,missing:12,refused:1,onlyRead:2,asks:[{id:'x',title:'Call Bo'},{id:'y',title:'Milk'}]}))
+  await tick(/^Put new/)
+  group.getByText(/^12 tasks are missing/);group.getByText(/did not accept: 1/);group.getByText(/only reads.*: 2/)
+  api.changeCalendar.mockResolvedValue(answer({chosen:true,writes:true}))
+  const about = within(group.getByRole('group',{name:'Milk'}))
+  about.getByText('You deleted “Milk” here. It is still in this list.')
+  await act(async()=>{ fireEvent.click(about.getByRole('button',{name:'Delete it there too'})) })
+  expect(api.changeCalendar.mock.calls).toEqual([{chosen:true},{writes:true},{takesNew:true},{task:'y',there:'delete'}].map(change=>['k',{taskList:'l',...change}]))
 })

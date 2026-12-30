@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isHere, McpError, namedAddress, reach, type Reached } from "../adapters/mcpReach.js";
 import { told } from "../texts.js";
 
@@ -7,9 +8,17 @@ export class CalendarError extends McpError {
   signIn = false;
   /** How long it wants to be left alone. */
   waitMs?: number;
+  /** What the server answered, when it did. */
+  status?: number;
 }
 
-export interface FoundCalendar { href: string; name: string }
+export interface FoundCalendar {
+  href: string; name: string;
+  /** It has no events, only tasks. */
+  noEvents?: true;
+  /** It can hold tasks. `readonly` is what the server says of this account, and is missing when it says nothing. */
+  tasks?: { readonly?: boolean };
+}
 export type Change =
   | { href: string; etag: string | null; text: string }
   /** It is not there any more. */
@@ -21,13 +30,16 @@ export type Change =
 /** What is known of a file. A `stale` one is read again, whatever its ETag says. */
 export type KnownFiles = ReadonlyMap<string, { etag: string | null; stale: boolean }>;
 
-/** Where calendars come from. It only reads: there is nothing here that could change something at the other end. */
+/** Where calendars come from. It only reads: there is nothing here that could change something at the other end. Tasks have a way of their own, see `CalDavTasks`. */
 export interface CalendarProvider {
   calendars(signal: AbortSignal): Promise<FoundCalendar[]>;
   changes(calendar: { href: string; token: string | null }, known: KnownFiles, signal: AbortSignal): AsyncGenerator<Change>;
   /** Drops what is over, so what is missing in the past was not deleted. */
   readonly dropsPast: boolean;
 }
+
+/** To see that something has changed without keeping what it was. */
+export const digest = (value: string | null | undefined) => createHash("sha256").update(value ?? "\0").digest("base64url").slice(0, 16);
 
 /** Of a feed, as much as the parser takes. Of an account it is many events at once, and each can have a file in it. */
 const MOST_FEED = 5 * 1024 * 1024, MOST_ANSWER = 48 * 1024 * 1024, WITHIN_MS = 60_000;
@@ -57,7 +69,7 @@ export function nextAddress(raw: string, base: URL, typed: URL, secret: boolean)
 }
 
 /** One question, on the way that the server sends it. `typed` is what the user wrote, which can be in their own network. */
-export async function ask(start: URL, typed: URL, options: Pick<Parameters<typeof reach>[1], "method" | "xml" | "headers"> & { signal: AbortSignal; secret: boolean }): Promise<Reached & { url: URL }> {
+export async function ask(start: URL, typed: URL, options: Pick<Parameters<typeof reach>[1], "method" | "xml" | "text" | "headers"> & { signal: AbortSignal; secret: boolean }): Promise<Reached & { url: URL }> {
   const { secret, ...request } = options;
   for (let url = start, turn = 0; turn < 6; turn++) {
     const answer = await reach(url, { ...request, local: url.origin === typed.origin || isHere(typed), most: secret ? MOST_ANSWER : MOST_FEED, within: WITHIN_MS });
@@ -74,6 +86,7 @@ export function problemOf({ status, headers, url }: Pick<Reached, "status" | "he
   const error = refused ? told(CalendarError, "{host} did not accept the name or the password. iCloud and Fastmail want a password that you make there for one app.", { host: url.host })
     : told(CalendarError, "{host} answered with the error {status}.", { host: url.host, status });
   error.signIn = refused;
+  error.status = status;
   const after = headers["retry-after"], wait = after === undefined ? NaN : /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
   if (wait > 0) error.waitMs = Math.min(wait, 86_400_000);
   return error;
