@@ -144,6 +144,8 @@ export const RESTORED: {
       activeSystem: { pick: (now, backup) => backup.startsWith("custom:") && backup !== now ? now : backup, narrowest: "memory-forest" }, autoIndexCaptures: offWins, defaultSearchLimit: "back", timelineWindowDays: "back",
       // Solum embeds only with a model on this computer, whatever is written here.
       retrievalMode: "back", keywordWeight: "back", vectorWeight: "back", hierarchyWeight: "back", rerank: "back", embeddingModel: "back",
+      // A yes in a backup is none here, and the plugin of that name can be another one by now.
+      homePlugin: { pick: (now, backup) => now === backup ? now : "", narrowest: "" },
     },
     connections: {
       mcpServerEnabled: offWins, mcpHttpEnabled: offWins, repriseCaptureEnabled: offWins,
