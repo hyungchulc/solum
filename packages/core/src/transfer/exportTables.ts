@@ -240,6 +240,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   // CLI permission presets, Bypass consents, the Bypass audit log and the last verified CLI probe. A choice and a yes count only in this workspace, a restore drops the
   // presets, consents and probe snapshots, and the log names folders of this computer (#525).
   "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes",
+  // For which model companies there is a key, by the name of the key in the keychain, and which of their models were chosen. The yes to the bill counts only here (#516).
+  "model_api_keys",
   // Connector states and granted scopes. Tokens are not in a backup either, and a restore starts the connector over (#521).
   "connector_accounts", "connector_services",
   // Files picked in the Google Drive Picker: the pick belongs to this device's Google connection (whose tokens are not in a backup either) and its drive.file grant (#521).
