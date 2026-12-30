@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import {
   appPluginPermission, assertExecutionAllowed, channelPermission, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
-  type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
+  type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type OneDb, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
@@ -175,6 +175,11 @@ export function permissionLog({ db }: SolumContext, page: { before?: number; lim
   return { entries: entries.map((entry) => ({ ...entry, name: servers.get(entry.subject) ?? (entry.capability === "change_solum" ? entry.name.replace(/^mcp_\w+:/, "") : entry.name) })), ...rest };
 }
 
+/** Takes back the yes that Home may search this memory plugin. */
+export function noLongerInHome(db: OneDb, id: string): void {
+  if (getSettings(db).memory.homePlugin === `custom:${id}`) updateSettings(db, { memory: { homePlugin: "" } });
+}
+
 async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
   const { db, memoryHub, forest } = ctx, [, id] = item.id.split(":") as [string, string], plugin = item.kind === "plugin";
   const key = plugin ? PLUGIN_DIRS_KEY : CONNECTED_DIRS_KEY;
@@ -197,6 +202,7 @@ async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
     return;
   }
   const kind = `custom:${id}` as const;
+  noLongerInHome(db, id);
   forest.begin();
   if (getSettings(db).memory.activeSystem === kind) updateSettings(db, { memory: { activeSystem: "memory-forest" } });
   if (memoryHub.activeKind === kind) await memoryHub.switchSystem("memory-forest");

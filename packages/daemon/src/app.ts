@@ -66,7 +66,7 @@ import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyApple
 import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { NotionImport } from "./notionImport.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
-import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
+import { listPermissions, noLongerInHome, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
@@ -1441,6 +1441,8 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
+  // Before anything is taken from it, because a page that has changed is read again here. An answer that is there already was checked with it.
+  if(!run?.directReply)await run?.revalidate();
   // In a session, memory is searched only when the user allows it (reads). Otherwise main's admission holds: the canonical
   // Home reads for itself, a legacy /api/chat caller without the app's own header reads nothing, a channel reads as always.
   const hits=(incognito?!reads:canonicalHome||home&&!canonicalToken&&!asked&&usedFor!=="channel")?[]:await ctx.memoryHub.search(message,{limit:5});
@@ -1458,7 +1460,6 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   if(canonicalHome&&actualModel===LOCAL_MODEL&&(chosen!==LOCAL_MODEL||!isDashboardRequest(message)))
     return {reply:NO_AI_TEXTS[await noAiReason(ctx,chosen)],modelUsed:LOCAL_MODEL,contextSnippets:[],recordStats,...(run?.routing&&{routing:run.routing})};
   const citationRules=run&&sourceRules(run);
-  await run?.revalidate();
   const answer:Awaited<ReturnType<typeof answerChatFromWeb>>=run?.directReply??await((canonicalHome?run?.webRequested:web)?answerChatFromWeb:answerChat)(ctx.db,{
     onDevice:run?.onDevice??onDevice,message,history,contextSnippets,recordStats,findings:[findings,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
     noImplicitDashboard:canonicalHome&&chosen!==LOCAL_MODEL,
@@ -2115,6 +2116,8 @@ async function addPlugin({ ctx, body }: RouteCall) {
     throw refuse(409, "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.");
   }
   authorizeUserAction(ctx, "settings_change", `memory plugin ${id} in ${dirPath}`);
+  // The yes to search it in Home was for the code in the folder of then.
+  if (storedPlugins(ctx.db)[id] !== dirPath) noLongerInHome(ctx.db, id);
   // Whatever the plugin's code throws is for the user to see, not an error of Solum.
   const kind = await ctx.memoryHub.usePlugin(dirPath).catch((error: Error) => {
     throw new InputError(`The plugin could not be loaded: ${error?.message ?? error}`);
@@ -2131,6 +2134,7 @@ function removePlugin({ ctx, params }: RouteCall) {
   authorizeUserAction(ctx, "settings_change", `remove memory plugin ${id}`);
   ctx.memoryHub.removePlugin(`custom:${id}`);
   ctx.db.setSetting(MEMORY_PLUGINS_KEY, others);
+  noLongerInHome(ctx.db, id);
   return { removed: `custom:${id}` };
 }
 

@@ -120,6 +120,8 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ...["privacy.homeLocalOnly", "privacy.privateMode", "privacy.privateLocalOnly"].flatMap((path) => [[path, true, false, true], [path, false, true, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
   // The sound of voice input goes away, and what was said goes out unread, only where the user has it so now.
   ...["privacy.homeWebSearch", "models.autoTaskProposals", "general.voiceElsewhere", "general.voiceSendOnRelease"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
+  // One yes for one plugin, and none that only the backup has.
+  ["memory.homePlugin", "custom:mem0", "", ""], ["memory.homePlugin", "", "custom:mem0", ""], ["memory.homePlugin", "custom:mem0", "custom:mem0", "custom:mem0"], ["memory.homePlugin", "custom:a", "custom:b", ""],
   ["privacy.privateNames", ["Old", "Both"], ["Both", "New"], ["Both", "New", "Old"]], ["privacy.privateNames", [], ["New"], ["New"]],
 ];
 

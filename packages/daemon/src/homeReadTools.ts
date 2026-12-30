@@ -99,7 +99,7 @@ export interface HomeReadResult {
   guard:(to:Destination)=>void;
 }
 /** Same runRouted/send boundary as ToolRun, but distinct, strictly read-only local
- * tools. No MCP connector receives search results and no plugin is invoked. */
+ * tools. No MCP connector receives search results, and a memory plugin is asked only when the user has allowed that one. */
 export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;saveNote?:boolean;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean},signal:AbortSignal,
   guard:()=>void,check?:(text:string[],to:Destination)=>void):Promise<HomeReadResult> {
   let modelId=question.modelId,onDevice=question.onDevice,destination:string|undefined,actualDestination:Destination|undefined,pinnedName:string|null|undefined,selectedEffort:Effort|undefined,initialRouting:Routing|undefined;
@@ -110,8 +110,9 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     candidateRoute={name,effort};checkedDestination=undefined;
   };
   const day=new Date(),localDay=[day.getFullYear(),day.getMonth()+1,day.getDate()].map((value,index)=>String(value).padStart(index===0?4:2,"0")).join("-");
-  const memoryAvailable=(hub.activeKind==="memory-forest"||hub.activeKind==="llm-wiki")&&!hub.unavailableDir(hub.activeKind);
-  const sources=new HomeSources(db,hub,()=>assert(),()=>stopped()),{records,memories,snippets,steps,current}=sources,facts=questionFacts(question.message,day);
+  // A question that has to stay here is one that came with that, not one that a local model happens to answer.
+  const sources=new HomeSources(db,hub,()=>assert(),()=>stopped(),!!question.onDevice),{records,memories,snippets,steps,current}=sources,facts=questionFacts(question.message,day);
+  const memoryAvailable=!sources.refused&&!hub.unavailableDir(hub.activeKind);
   const stopped=()=>told(ModelError,"The memory or model settings changed while the answer was being prepared. Nothing more was sent.",undefined,"stopped");
   const assert=()=>{signal.throwIfAborted();guard();if(!current()||question.continuity&&!question.continuity.current())throw stopped();};
   const validate=(to:Destination)=>{
@@ -135,7 +136,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     bind(checkedDestination);
     if(pinnedName===undefined){pinnedName=candidateRoute.name;selectedEffort=candidateRoute.effort;}
   };
-  const revalidate=()=>sources.revalidate();
+  const revalidate=async()=>{await sources.revalidate();};
   const windowOf=(id:string)=>modelWindow(id,pinnedName);
   let dashboard:LiveDashboardSpec|undefined,webRequested=false,project:ProjectDecision|undefined;
   // A distinct typed LLM decision on the same pinned route, before compaction, previous turns, files,
@@ -239,7 +240,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     const promptOf=(earlier:object[])=>JSON.stringify({question:question.message,earlier,...(!question.directReply&&{summary:summary?.text}),results:snippets,
       ...(project&&{place:"Solum shows under your answer to which project of the user this message belongs. Do not tell the user that you made or changed one."}),
       ...(steps.length&&{observations:steps.map(({tool,outcome,text})=>({tool,outcome,text}))}),
-      capabilities:{memory:{system:memoryAvailable?hub.activeKind:"unavailable",search:memoryAvailable,readReturnedSources:memories.flatMap((p)=>p.citations).map((_,i)=>"M"+(i+1)),localDay,utcDay:day.toISOString().slice(0,10)},web:!!question.web&&!onDevice&&!snippets.length&&!webRequested,considerTask:mayConsiderTask,considerJob:mayConsiderJob,saveNote:maySaveNote}});
+      capabilities:{memory:{system:memoryAvailable?hub.activeKind:sources.refused?"a plugin that Home does not search":"unavailable",search:memoryAvailable,readReturnedSources:memories.flatMap((p)=>p.citations).map((_,i)=>"M"+(i+1)),localDay,utcDay:day.toISOString().slice(0,10)},web:!!question.web&&!onDevice&&!snippets.length&&!webRequested,considerTask:mayConsiderTask,considerJob:mayConsiderJob,saveNote:maySaveNote}});
     const rules=question.directReply?question.answerApart?.(modelId)?PLAN_RULES:DIRECT_RULES:RULES,prompt=promptOf(earlier);
     const planned=await runRouted(db,{usedFor:question.directReply?"chat":"tool_choice",about:[{kind:"message"},{kind:"earlier",count:earlier.length},{kind:"tool_list",names:["search_everything","search_records",...(records.length?["read_record"]:[]),...(memoryAvailable?["search_memory",...(memories.length?["read_memory"]:[])]:[]),"create_dashboard",...(question.web&&!onDevice&&!snippets.length&&!webRequested?["search_web"]:[]),...(mayConsiderTask?["consider_task"]:[]),...(mayConsiderJob?["consider_job"]:[]),...(maySaveNote?["consider_save_note"]:[])]},{kind:"records",names:records.map(x=>x.source.title)},{kind:"memory",names:memories.flatMap(x=>x.citations.map(c=>c.title))}],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:rules.length+facts.length+prompt.length,bare:!question.directReply,
       run:async(id,standing,send)=>{
@@ -256,6 +257,8 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     if(allowsDirect&&modelId!==LOCAL_MODEL){
       const answer=parseHomeAnswer(planned.reply);
       if(answer!==undefined&&question.answerApart?.(modelId))break;
+      // A page that it used has changed while it was written, so it is written again from the new text. Without another turn, the last request does that.
+      if(answer!==undefined&&await sources.revalidate(true))continue;
       if(answer!==undefined){directReply={...planned,reply:answer};break;}
     }
     if(mayConsiderTask&&requestsTaskConsideration(planned.reply)){

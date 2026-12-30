@@ -645,6 +645,8 @@ export interface SolumSettings {
     keywordWeight: number; vectorWeight: number; hierarchyWeight: number; rerank: boolean;
     /** An embedding model in Ollama on this computer. Empty means that pages are not compared by meaning. */
     embeddingModel: string;
+    /** The memory plugin that Home may search, or empty. It gets words of the question, and can be a program that sends them on, so a yes counts for this one alone. */
+    homePlugin: string;
   };
   connections: {
     mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;
