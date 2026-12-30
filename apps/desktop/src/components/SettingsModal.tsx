@@ -4,6 +4,7 @@ import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type Se
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, accentMetadata, initializeTheme, isCustomAccent } from '../theme'
+import { VIEW_MODES } from '../../../../packages/core/src/db/recordViews'
 import { normalizeAccent } from '../../../../packages/core/src/settings/accent'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
@@ -286,6 +287,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Preferences')}>
           {field('general', 'language', 'Language', [{ value: 'system', label: t('System language') }, ...SUPPORTED_LOCALES.map(code => ({ value: code, label: LOCALES[code].name }))], 'Uses the first supported system language; otherwise English.')}
           {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
+          {field('general', 'defaultRecordView', 'First view of One DB', options([...VIEW_MODES.map(mode => [mode, mode] as [string, MessageKey]), ['last', 'The view used last']]), 'For the next time that you open One DB. A saved view stays as it was saved.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
         </Group>

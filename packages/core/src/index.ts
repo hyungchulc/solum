@@ -12,6 +12,7 @@ export * from "./problemReport.js";
 
 export * from "./activity/index.js";
 export * from "./adapters/index.js";
+export * from "./agentHistory/index.js";
 export * from "./appPlugins/index.js";
 export * from "./backup/index.js";
 export * from "./calendar/index.js";
