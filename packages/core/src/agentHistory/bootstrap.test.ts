@@ -148,7 +148,7 @@ it("previews deterministically, writes nothing and never touches the sources", a
   const first = await previewAgentHistory(db, request(), { computer }), second = await previewAgentHistory(db, request(), { computer });
   expect(second).toEqual(first);
   expect(first.receipt).toMatch(/^[0-9a-f]{64}$/);
-  expect(first.counts).toEqual({ records: 15, owner: 6, agent: 4, data: 5, sessions: 4, excluded: 0, private: 1, leftOut: 2, duplicates: 1, malformed: 1, unreadable: 0, redacted: 1 });
+  expect(first.counts).toEqual({ records: 15, owner: 6, agent: 4, data: 5, sessions: 4, excluded: 0, private: 1, leftOut: 2, duplicates: 1, malformed: 1, unreadable: 0, redacted: 1, otherPeople: 0 });
   expect(first.since).toBe("2025-01-01T00:00:00.000Z");
   expect(first.until).toBe("2026-12-03T12:00:00.000Z");
   expect(first.sessions.map(({ key, records }) => [key, records])).toEqual([
@@ -316,7 +316,7 @@ it("keeps excluded, private and secret content out of staging and the handover p
   fullFixture();
   const scope = { since: "2026-12-01", excludeSessions: ["claude-code:sess-private"], excludeTerms: ["magpie-7"] };
   const preview = await previewAgentHistory(db, request({ scope }), { computer });
-  expect(preview.counts).toEqual({ records: 12, owner: 3, agent: 4, data: 5, sessions: 3, excluded: 3, private: 1, leftOut: 2, duplicates: 1, malformed: 1, unreadable: 0, redacted: 1 });
+  expect(preview.counts).toEqual({ records: 12, owner: 3, agent: 4, data: 5, sessions: 3, excluded: 3, private: 1, leftOut: 2, duplicates: 1, malformed: 1, unreadable: 0, redacted: 1, otherPeople: 0 });
   expect(preview.sessions.map(({ key }) => key)).toEqual(["claude-code:sess-1", "codex:codex-sess-1", "export:claude:chat-export-1"]);
 
   const seen = collector();

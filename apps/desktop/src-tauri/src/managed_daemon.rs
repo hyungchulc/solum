@@ -825,7 +825,9 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
     if (call.is_some() || next.is_some()) && request.method == "DELETE" {
         return request.body.is_none();
     }
-    let Some(body) = request.body.as_deref().filter(|b| b.len() <= 128 * 1024) else {
+    // Only a moment can bring a picture of the part that was marked. solumd takes 1.5 MB of it, which is 2 MB in Base64.
+    let most = if request.path == "/api/home/moment" { 2 * 1024 * 1024 } else { 128 * 1024 };
+    let Some(body) = request.body.as_deref().filter(|b| b.len() <= most) else {
         return false;
     };
     let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(body) else {
@@ -864,6 +866,27 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         .is_some_and(|value| matches!(value, "low" | "medium" | "high" | "xhigh" | "max"));
     let boolean = |key: &str| fields.get(key).is_some_and(|v| v.is_boolean());
     let optional = |key: &str, checked: bool| !fields.contains_key(key) || checked;
+    // The box around what was drawn, from 0 to 1 of the picture.
+    let region = || {
+        fields
+            .get("region")
+            .and_then(|v| v.as_object())
+            .is_some_and(|r| {
+                r.len() == 4
+                    && ["x", "y", "width", "height"].iter().all(|key| {
+                        r.get(*key)
+                            .and_then(|v| v.as_f64())
+                            .is_some_and(|n| (0.0..=1.0).contains(&n))
+                    })
+            })
+    };
+    let base64 = |key: &str| {
+        fields.get(key).and_then(|v| v.as_str()).is_some_and(|s| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+        })
+    };
     match (request.method.as_str(), request.path.as_str()) {
         ("PATCH", "/api/home/draft") => {
             revision()
@@ -888,7 +911,18 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
             // The compact composer offers no extra web/tool grant or arbitrary source ID.
             && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"))
         }
-        ("POST", "/api/home/cancel" | "/api/home/moment") => {
+        ("POST", "/api/home/moment") => {
+            fields
+                .get("id")
+                .and_then(|v| v.as_str())
+                .is_some_and(transport::valid_request_id)
+                && optional("region", region())
+                && optional("picture", fields.contains_key("region") && base64("picture"))
+                && fields
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "id" | "region" | "picture"))
+        }
+        ("POST", "/api/home/cancel") => {
             fields.len() == 1
                 && fields
                     .get("id")
@@ -1941,6 +1975,39 @@ mod timeline_scope_tests {
             request.body = Some(bad.into());
             assert!(!timeline_request(&request));
         }
+        for marked in [
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0.5,"width":1,"height":0.25}}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0.5,"width":1,"height":0.25},"picture":"/9j/4AAQ+w=="}"#,
+        ] {
+            request.body = Some(marked.into());
+            assert!(timeline_request(&request));
+        }
+        for bad in [
+            r#"{"region":{"x":0,"y":0,"width":1,"height":1}}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":null}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1}}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1.5,"height":1}}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1,"text":"other"}}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","picture":"/9j/"}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1},"picture":"../settings"}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1},"picture":5}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1},"path":"/tmp"}"#,
+        ] {
+            request.body = Some(bad.into());
+            assert!(!timeline_request(&request));
+        }
+        let marked = |size: usize| format!(r#"{{"id":"12345678-1234-4234-8234-123456789abc","region":{{"x":0,"y":0,"width":1,"height":1}},"picture":"{}"}}"#, "A".repeat(size));
+        request.body = Some(marked(1024 * 1024));
+        assert!(timeline_request(&request));
+        request.body = Some(marked(2 * 1024 * 1024));
+        assert!(!timeline_request(&request));
+        // The others keep their smaller limit.
+        request.path = "/api/home/cancel".into();
+        request.body = Some(r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1}}"#.into());
+        assert!(!timeline_request(&request));
+        request.path = "/api/home/ask".into();
+        request.body = Some(format!(r#"{{"message":"fixture","attachmentIds":[],"expectedRevision":1{}}}"#, " ".repeat(128 * 1024)));
+        assert!(!timeline_request(&request));
         request.path = "/api/home/reset".into();
         assert!(!timeline_request(&request));
         request.path = "/api/chat".into();

@@ -253,3 +253,14 @@ it('is switched in Settings, which say what is kept, and asks before it ends', a
   expect(await screen.findByText('Leave incognito and discard what is in it?')).toBeTruthy()
   expect((await solumd<{ incognito: Bootstrap['incognito'] }>('incognito')).incognito.session).toMatchObject({ reads: true })
 }, 20_000)
+
+it('shows on every page that private mode is on, and leads to its settings', async () => {
+  await open()
+  expect(screen.queryByTitle(/^Private mode is on/)).toBeNull()
+  await solumd('settings', 'PATCH', { privacy: { privateMode: true } })
+  await press('Refresh workspace')
+  const sign = await screen.findByTitle(/^Private mode is on/)
+  expect(sign.textContent).toBe('Private mode')
+  await click(sign)
+  expect(await screen.findByRole('heading', { name: 'Private mode' })).toBeTruthy()
+})
