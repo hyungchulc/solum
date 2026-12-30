@@ -48,6 +48,9 @@ const library = (rows: string) => writeEncryptedLibrary(join(root, "library.sqli
   ${rows}`);
 const screen = (id: string, picture: string, more: { url?: string; bookmarked?: number; at?: number } = {}) =>
   `INSERT INTO moments VALUES ('${id}', ${more.at ?? 1900000000}, 'Safari', 'com.apple.Safari', 'Page ${id}', 'Text ${id}', '${picture}', '', NULL, NULL, ${more.bookmarked ?? 0}, 'screen', 0, ${more.url ? `'${more.url}'` : "NULL"}, 1, NULL, NULL);`;
+/** A screen whose full-size picture Reprise moved into a movie of old screens: only its thumbnail stays in captures. */
+const archived = (id: string, movie: string, offset: number | null, thumbnail: string, more: { at?: number } = {}) =>
+  `INSERT INTO moments VALUES ('${id}', ${more.at ?? 1900000000}, 'Safari', 'com.apple.Safari', 'Page ${id}', 'Text ${id}', '', '${thumbnail}', '${movie}', ${offset ?? "NULL"}, 0, 'screen', 0, NULL, 1, NULL, NULL);`;
 
 it("opens a file of several pieces only when each is whole and in its place", async () => {
   const content = heic(150_000), sealed = sealFile(content, master), piece = (1 << 16) + 16;
@@ -354,4 +357,61 @@ it("brings the address, the bookmark and the end to what an earlier import broug
   await run({}, false);
   expect(find("Page a")).toMatchObject({ properties: { url: "https://mine.example/" } });
   expect([find("Page a").bookmarkedAt, find("Weekly").endAt]).toEqual([undefined, "2030-03-17T18:00:00.000Z"]);
+});
+
+it("brings the thumbnail of a screen whose picture is in a movie of old screens, and keeps the place of its frame", async () => {
+  const thumb = heic(3200), legacy = Buffer.concat([Buffer.from("\xff\xd8\xff", "latin1"), randomBytes(897)]);
+  put("captures/t1-thumb.heic", sealFile(thumb, master));
+  put("captures/t2-thumb.jpg", legacy);
+  library([
+    archived("t1", "archive/2026-12-01/m.mp4", 2, "captures/t1-thumb.heic"),
+    archived("t2", "archive/2026-12-01/m.mp4", 5, "captures/t2-thumb.jpg", { at: 1900000001 }),
+    // No thumbnail was kept beside these, or it is gone from the folder.
+    archived("t3", "archive/2026-12-01/m.mp4", 7, ""),
+    archived("t4", "archive/2026-12-01/n.mp4", null, "captures/gone-thumb.heic"),
+  ].join("\n"));
+  // The movies themselves are not read, so the folder has no archive.
+  const report = await run();
+  expect(report).toMatchObject({ imported: 4, pictures: 2, inMovies: 2, bytes: 4100, errors: [expect.stringContaining("missing")] });
+  const find = (title: string) => db.listRecords().find((record) => record.title === title)!;
+  expect(find("Page t1")).toMatchObject({ type: "capture", properties: { repriseMovie: { path: "archive/2026-12-01/m.mp4", offset: 2 } } });
+  const [first] = db.listAttachments(find("Page t1").id);
+  expect(first).toMatchObject({ name: "t1-thumb.heic", mimeType: "image/heic", kind: "image", sizeBytes: 3200 });
+  expect(readFileSync(join(db.workspaceDir, first!.relativePath)).equals(thumb)).toBe(true);
+  expect(find("Page t2")).toMatchObject({ properties: { repriseMovie: { path: "archive/2026-12-01/m.mp4", offset: 5 } } });
+  const [second] = db.listAttachments(find("Page t2").id);
+  expect(second).toMatchObject({ name: "t2-thumb.jpg", mimeType: "image/jpeg", kind: "image", sizeBytes: 900 });
+  expect(readFileSync(join(db.workspaceDir, second!.relativePath)).equals(legacy)).toBe(true);
+  expect(find("Page t3")).toMatchObject({ properties: { repriseMovie: { path: "archive/2026-12-01/m.mp4", offset: 7 } } });
+  expect(find("Page t4")).toMatchObject({ properties: { repriseMovie: { path: "archive/2026-12-01/n.mp4" } } });
+  expect(find("Page t4").properties.repriseMovie).not.toHaveProperty("offset");
+  expect(db.listAttachments(find("Page t3").id)).toEqual([]);
+  expect(db.listAttachments(find("Page t4").id)).toEqual([]);
+
+  // Neither twice: what came stays, and what is only in a movie stays reported as such.
+  const again = await run();
+  expect(again).toMatchObject({ imported: 0, inMovies: 2, errors: [expect.stringContaining("missing")] });
+  expect([again.pictures, again.bytes, uploads().length]).toEqual([undefined, undefined, 2]);
+});
+
+it("gives a record that an earlier import brought without a picture its thumbnail and the place of its frame", async () => {
+  const thumb = heic(2400);
+  put("captures/old-thumb.heic", sealFile(thumb, master));
+  library(archived("old", "archive/2026-11-30/a.mp4", 4, "captures/old-thumb.heic"));
+  // Only the text came, at the end of the import that is still in it.
+  expect(await run({}, false)).toMatchObject({ imported: 1, errors: [] });
+  const before = db.listRecords()[0]!;
+  // What a version before this one stored: no place of the frame, and no picture.
+  const { repriseMovie: _, ...properties } = before.properties;
+  db.updateRecord(before.id, { properties: { ...properties, mine: 1 } });
+  expect([db.getRecord(before.id)!.properties.repriseMovie, db.listAttachments(before.id)]).toEqual([undefined, []]);
+
+  const report = await run();
+  expect(report).toMatchObject({ imported: 0, pictures: 1, errors: [] });
+  expect(report.inMovies).toBeUndefined();
+  const record = db.getRecord(before.id)!;
+  expect(record.properties).toMatchObject({ mine: 1, repriseMovie: { path: "archive/2026-11-30/a.mp4", offset: 4 } });
+  const [file] = db.listAttachments(record.id);
+  expect(file).toMatchObject({ name: "old-thumb.heic", mimeType: "image/heic", kind: "image", sizeBytes: 2400 });
+  expect(readFileSync(join(db.workspaceDir, file!.relativePath)).equals(thumb)).toBe(true);
 });
