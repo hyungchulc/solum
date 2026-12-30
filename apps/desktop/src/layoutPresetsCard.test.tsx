@@ -2,8 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  LAYOUT_EXPORT_FORMAT, LAYOUT_EXPORT_VERSION, layoutPresetCatalog, type LayoutExportDocument, type LayoutKind,
-  type LayoutPresetId,
+  LAYOUT_EXPORT_FORMAT, LAYOUT_EXPORT_VERSION, LAYOUT_IMPORT_MAX_BYTES, layoutPresetCatalog, type LayoutExportDocument,
+  type LayoutKind, type LayoutPresetId,
 } from '../../../packages/core/src/settings/layoutPresets'
 import {
   LayoutPresetsCard, exportTextOf, layoutEntryOf, presetCatalogOf, type LayoutEntryView, type LayoutImportAnswer,
@@ -408,6 +408,111 @@ describe('LayoutPresetsCard', () => {
     expect(screen.queryByRole('status')).toBeNull()
     expect(pillText('Sidebar')).toBe(`Saved · ${formatMoment('en', '2026-12-29T22:00:00.000Z')}`)
     expect(screen.getByRole('region', { name: 'Layout presets' }).getAttribute('aria-busy')).toBe('false')
+  })
+
+  it('serializes refresh and writes: while a refresh is in flight every action is disabled and ignored, and its snapshot cannot overwrite a later change', async () => {
+    let reads = 0
+    const refreshSidebar = deferred<ReturnType<typeof sidebarEntry>>()
+    const refreshDashboard = deferred<ReturnType<typeof dashboardEntry>>()
+    const getLayout = vi.fn((kind: LayoutKind) => {
+      reads += 1
+      if (reads <= 2) return Promise.resolve(kind === 'sidebar' ? sidebarEntry() : dashboardEntry())
+      return kind === 'sidebar' ? refreshSidebar.promise : refreshDashboard.promise
+    })
+    const client = clientOf({ getLayout })
+    mount(client)
+    const apply = (await screen.findByRole('button', { name: 'Apply the Minimal preset to the Sidebar layout' })) as HTMLButtonElement
+    const oldState = `Saved · ${formatMoment('en', '2026-12-29T22:00:00.000Z')}`
+    expect(pillText('Sidebar')).toBe(oldState)
+
+    // A refresh starts: its layout reads are deferred, the previous catalog stays, and the card is busy.
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(screen.getByRole('region', { name: 'Layout presets' }).getAttribute('aria-busy')).toBe('true')
+    for (const name of ['Apply the Minimal preset to the Sidebar layout', 'Reset the Sidebar layout to the default', 'Export the Sidebar layout']) {
+      expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true)
+    }
+    expect((screen.getByLabelText('Import a Sidebar layout file') as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(true)
+    // A click that lands while the refresh is in flight does nothing: no write, no confirmation.
+    fireEvent.click(apply)
+    fireEvent.click(screen.getByRole('button', { name: 'Reset the Sidebar layout to the default' }))
+    expect(client.resetLayout).not.toHaveBeenCalled()
+    expect(screen.queryByRole('group')).toBeNull()
+    expect(reads).toBe(4)
+
+    // The refresh answers with the snapshot it read before any change; the card settles on it.
+    await act(async () => {
+      refreshSidebar.resolve(sidebarEntry())
+      refreshDashboard.resolve(dashboardEntry())
+    })
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Layout presets' }).getAttribute('aria-busy')).toBe('false'))
+    expect(pillText('Sidebar')).toBe(oldState)
+    expect(client.resetLayout).not.toHaveBeenCalled()
+
+    // The change now lands after the refresh, and no read is left in flight to replace it.
+    fireEvent.click(apply)
+    expect((await screen.findByRole('status')).textContent).toBe('The Sidebar layout was set to the Minimal preset.')
+    expect(pillText('Sidebar')).toBe(`Saved · ${formatMoment('en', '2026-12-30T05:00:00.000Z')}`)
+    expect(reads).toBe(4)
+  })
+
+  it('keeps the refresh-failed retry disabled while a change is in flight, and the retry reads again', async () => {
+    const answer = deferred<LayoutResetAnswer>()
+    const listPresets = vi.fn<LayoutPresetsClient['listPresets']>()
+      .mockResolvedValueOnce(catalog())
+      .mockRejectedValueOnce(new Error('ECONNRESET secret_token_value'))
+      .mockResolvedValueOnce(catalog())
+    const client = clientOf({ listPresets, resetLayout: vi.fn(() => answer.promise) })
+    mount(client)
+    const apply = await screen.findByRole('button', { name: 'Apply the Minimal preset to the Sidebar layout' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    const alert = await screen.findByRole('alert')
+    const retry = within(alert).getByRole('button', { name: 'Try again' }) as HTMLButtonElement
+    expect(retry.disabled).toBe(false)
+
+    // A write starts: the retry is disabled, and a click on it reads nothing until the write finishes.
+    fireEvent.click(apply)
+    expect(screen.getByRole('region', { name: 'Layout presets' }).getAttribute('aria-busy')).toBe('true')
+    expect(retry.disabled).toBe(true)
+    fireEvent.click(retry)
+    expect(listPresets).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      answer.resolve({ kind: 'sidebar', presetId: 'minimal', layout: { version: 1 }, usedDefault: false, repaired: false, ignored: 0, updatedAt: '2026-12-30T05:00:00.000Z' })
+    })
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Layout presets' }).getAttribute('aria-busy')).toBe('false'))
+    expect(pillText('Sidebar')).toBe(`Saved · ${formatMoment('en', '2026-12-30T05:00:00.000Z')}`)
+    expect(screen.getByRole('status').textContent).toBe('The Sidebar layout was set to the Minimal preset.')
+
+    // The retry is enabled again once the write is done, and reads.
+    expect(retry.disabled).toBe(false)
+    fireEvent.click(retry)
+    await waitFor(() => expect(listPresets).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
+  it('refuses a chosen file over the daemon 1 MiB import limit before reading it, and still reads a file at the limit', async () => {
+    const client = clientOf()
+    mount(client)
+    const input = (await screen.findByLabelText('Import a Sidebar layout file')) as HTMLInputElement
+    expect(LAYOUT_IMPORT_MAX_BYTES).toBe(1024 * 1024)
+
+    const read = vi.fn(async () => JSON.stringify(exportDoc('sidebar')))
+    fireEvent.change(input, { target: { files: [{ size: LAYOUT_IMPORT_MAX_BYTES + 1, text: read }] } })
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('The Sidebar layout could not be imported. A layout export file can be at most 1 MiB.')
+    expect(read).not.toHaveBeenCalled()
+    expect(client.importLayout).not.toHaveBeenCalled()
+    expect(input.value).toBe('')
+
+    // Exactly at the limit is read and sent to the daemon, which applies its own strict validation.
+    const atLimit = vi.fn(async () => JSON.stringify(exportDoc('sidebar')))
+    fireEvent.change(input, { target: { files: [{ size: LAYOUT_IMPORT_MAX_BYTES, text: atLimit }] } })
+    expect((await screen.findByRole('status')).textContent).toBe('The Sidebar layout was imported.')
+    expect(atLimit).toHaveBeenCalledTimes(1)
+    expect(client.importLayout).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('exports the selected kind as validated JSON on the card, or hands it to saveExport when the screen provides one', async () => {

@@ -1,7 +1,7 @@
 import { Download, RefreshCw, Upload } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import {
-  LAYOUT_EXPORT_FORMAT, LAYOUT_EXPORT_VERSION, LAYOUT_KINDS, LAYOUT_PRESET_IDS, type LayoutExportDocument,
+  LAYOUT_EXPORT_FORMAT, LAYOUT_EXPORT_VERSION, LAYOUT_IMPORT_MAX_BYTES, LAYOUT_KINDS, LAYOUT_PRESET_IDS, type LayoutExportDocument,
   type LayoutKind, type LayoutPresetCatalog, type LayoutPresetId,
 } from '../../../../packages/core/src/settings/layoutPresets'
 import { formatMoment, formatNumber, useI18n } from '../i18n'
@@ -36,7 +36,12 @@ import { StatusPill } from './ui'
  * - the current layout state: `Default` when nothing is stored (or it could not be read), otherwise `Saved` and when
  *   it was last saved, plus a note when the stored layout had to be repaired on read;
  * - export (through `saveExport` when the screen gives one, otherwise the export JSON is shown on the card to copy)
- *   and import of one `solum-layout` v1 file of the same kind.
+ *   and import of one `solum-layout` v1 file of the same kind. A chosen file larger than the daemon's 1 MiB
+ *   export limit (`LAYOUT_IMPORT_MAX_BYTES`) is refused before anything is read from it.
+ *
+ * Reads and writes are serialized: while a read (initial load or refresh) or a change is in flight every action
+ * button, the file input and Refresh are disabled and their handlers return, so a refresh snapshot can never land
+ * after — and overwrite — the layout a change just applied.
  *
  * Every answer is validated before anything of it is shown: preset ids, kinds, booleans and times are checked, an
  * unknown preset id or a mismatched kind is never rendered, and a change answer is accepted only when it names the
@@ -150,6 +155,7 @@ const COPY = {
     changeFailed: 'The {kind} layout could not be changed.',
     imported: 'The {kind} layout was imported.',
     importFailed: 'The {kind} layout could not be imported. Choose a Solum {kind} layout export file.',
+    importTooLarge: 'The {kind} layout could not be imported. A layout export file can be at most {limit}.',
     exported: 'The {kind} layout was exported.',
     exportFailed: 'The {kind} layout could not be exported.',
     saveFailed: 'The exported {kind} layout could not be saved.',
@@ -363,7 +369,7 @@ export function LayoutPresetsCard({ client, workspaceKey, heading = COPY.heading
   }, [])
 
   const applyPreset = (kind: LayoutKind, presetId: LayoutPresetId) => {
-    if (pending) return
+    if (pending || loading) return
     setConfirming(undefined)
     void change(
       signal => client.resetLayout(kind, presetId, signal), kind, presetId,
@@ -373,7 +379,7 @@ export function LayoutPresetsCard({ client, workspaceKey, heading = COPY.heading
   }
 
   const beginReset = (kind: LayoutKind) => {
-    if (pending) return
+    if (pending || loading) return
     setNotice(undefined)
     setExported(undefined)
     setConfirming(kind)
@@ -385,7 +391,7 @@ export function LayoutPresetsCard({ client, workspaceKey, heading = COPY.heading
   }
 
   const confirmReset = (kind: LayoutKind) => {
-    if (pending) return
+    if (pending || loading) return
     setConfirming(undefined)
     void change(
       signal => client.resetLayout(kind, 'default', signal), kind, 'default',
@@ -395,7 +401,7 @@ export function LayoutPresetsCard({ client, workspaceKey, heading = COPY.heading
   }
 
   const doExport = async (kind: LayoutKind) => {
-    if (pending) return
+    if (pending || loading) return
     const mine = generation.current
     const signal = abortRef.current?.signal
     const name = kindName(kind)
@@ -429,11 +435,20 @@ export function LayoutPresetsCard({ client, workspaceKey, heading = COPY.heading
   }
 
   const doImport = async (kind: LayoutKind, file: File | undefined) => {
-    if (pending || !file) return
+    if (pending || loading || !file) return
     const mine = generation.current
     const signal = abortRef.current?.signal
     const name = kindName(kind)
     const failure = fill(COPY.notices.importFailed, { kind: name })
+    setConfirming(undefined)
+    setExported(undefined)
+    // The size is bounded before a single byte is read, so a large accidental file cannot freeze the window; the
+    // daemon refuses anything over the same limit too.
+    if (file.size > LAYOUT_IMPORT_MAX_BYTES) {
+      const limit = `${formatNumber(locale, LAYOUT_IMPORT_MAX_BYTES / (1024 * 1024))} MiB`
+      setNotice({ tone: 'error', text: fill(COPY.notices.importTooLarge, { kind: name, limit }) })
+      return
+    }
     setPending(true)
     setNotice(undefined)
     setExported(undefined)
@@ -481,11 +496,14 @@ export function LayoutPresetsCard({ client, workspaceKey, heading = COPY.heading
     return at ? `${t('Saved')} · ${at}` : t('Saved')
   }
 
+  // Reads and writes never overlap: a refresh snapshot cannot replace the state of a change that just landed.
+  const busy = loading || pending
+
   return (
-    <section role="region" aria-label={heading} aria-busy={loading || pending} className="layout-presets-card space-y-3">
+    <section role="region" aria-label={heading} aria-busy={busy} className="layout-presets-card space-y-3">
       <header className="flex items-center justify-between gap-3">
         <h2 className="font-medium">{heading}</h2>
-        <button type="button" className="btn" disabled={loading || pending} onClick={() => void run(client, false)}>
+        <button type="button" className="btn" disabled={busy} onClick={() => void run(client, false)}>
           <RefreshCw aria-hidden="true" className={loading ? 'animate-spin' : undefined}/>{t('Refresh')}
         </button>
       </header>
@@ -500,7 +518,7 @@ export function LayoutPresetsCard({ client, workspaceKey, heading = COPY.heading
         {catalogFailed && (
           <div role="alert" className="card space-y-2">
             <p>{COPY.refreshFailed}</p>
-            <button type="button" className="btn" disabled={pending} onClick={() => void run(client, false)}>{t('Try again')}</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => void run(client, false)}>{t('Try again')}</button>
           </div>
         )}
         <div role="tablist" aria-label={COPY.tabsLabel} className="flex flex-wrap gap-2">
@@ -542,14 +560,14 @@ export function LayoutPresetsCard({ client, workspaceKey, heading = COPY.heading
                         <p className="muted">{COPY.presetNotes[kind][presetId]}</p>
                       </div>
                       {presetId === 'default' ? (
-                        <button type="button" className="btn" disabled={pending}
+                        <button type="button" className="btn" disabled={busy}
                           ref={element => { resetRefs.current[kind] = element }}
                           aria-label={fill(COPY.resetLabel, { kind: name })}
                           onClick={() => beginReset(kind)}>
                           {t('Reset')}
                         </button>
                       ) : (
-                        <button type="button" className="btn" disabled={pending}
+                        <button type="button" className="btn" disabled={busy}
                           aria-label={fill(COPY.applyLabel, { preset: COPY.presetNames[presetId], kind: name })}
                           onClick={() => applyPreset(kind, presetId)}>
                           {COPY.apply}
@@ -564,10 +582,10 @@ export function LayoutPresetsCard({ client, workspaceKey, heading = COPY.heading
                   onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); cancelReset(kind) } }}>
                   <p>{fill(COPY.resetConfirm, { kind: name })}</p>
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" className="btn" disabled={pending} ref={confirmRef} onClick={() => confirmReset(kind)}>
+                    <button type="button" className="btn" disabled={busy} ref={confirmRef} onClick={() => confirmReset(kind)}>
                       {COPY.confirmReset}
                     </button>
-                    <button type="button" className="btn" disabled={pending} onClick={() => cancelReset(kind)}>
+                    <button type="button" className="btn" disabled={busy} onClick={() => cancelReset(kind)}>
                       {t('Cancel')}
                     </button>
                   </div>
@@ -577,13 +595,13 @@ export function LayoutPresetsCard({ client, workspaceKey, heading = COPY.heading
                 <h3>{COPY.ioTitle}</h3>
                 <p className="muted">{COPY.ioNote}</p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" className="btn" disabled={pending}
+                  <button type="button" className="btn" disabled={busy}
                     aria-label={fill(COPY.exportLabel, { kind: name })} onClick={() => void doExport(kind)}>
                     <Download aria-hidden="true"/>{COPY.export}
                   </button>
-                  <label className={pending ? 'btn upload-disabled' : 'btn'}>
+                  <label className={busy ? 'btn upload-disabled' : 'btn'}>
                     <Upload aria-hidden="true"/>{COPY.import}
-                    <input className="sr-only" type="file" accept=".json,application/json" disabled={pending}
+                    <input className="sr-only" type="file" accept=".json,application/json" disabled={busy}
                       aria-label={fill(COPY.importLabel, { kind: name })}
                       onChange={event => {
                         const file = event.currentTarget.files?.[0]
