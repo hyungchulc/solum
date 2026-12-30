@@ -7,7 +7,7 @@ import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { workspaceKey, GENERATION_KEY } from "../db/workspaceKey.js";
 import { TaskAdmissions, type TaskAdmissionAuthority, type TaskAdmissionRequest, type TaskWorkerPlan } from "./taskAdmission.js";
-import { TaskDispatch, type WorkerAdapter, type WorkerResult } from "./taskDispatch.js";
+import { TaskDispatch, TaskWorkerNotSent, type WorkerAdapter, type WorkerResult } from "./taskDispatch.js";
 import type { Destination } from "../models/providers.js";
 
 const text="Synthetic direct task", digest=createHash("sha256").update(text).digest("hex"), ref={kind:"direct_request" as const,id:"fixture-submission",digest};
@@ -36,6 +36,14 @@ describe("bounded heterogeneous dispatch with fake workers",()=>{
   await vi.waitFor(()=>expect(states(run.id)).toEqual([["a","sending"],["b","succeeded"],["c","succeeded"]]));slow.resolve(result("A"));
   const final=await driving;expect(max).toBe(2);expect(final.workers.map(({state,result,usage,reserved})=>({state,result,usage,reserved}))).toEqual(["A","B","C"].map(result=>({state:"succeeded",result,usage:{tokens:10,costMicros:20},reserved:{tokens:100,costMicros:1000}})));
   expect((await dispatch.drive(run.id,()=>approved,adapter)).workers).toEqual(final.workers);expect(launched).toHaveLength(3);
+ });
+ it("holds what waits for a worker that did not succeed, however long the chain, once the rest is done",async()=>{
+  const approved={...approval(),maxWorkers:4,budget:{maxTokens:500,maxCostMicros:5000}},asked=request([child("d",a,["c"]),child("c",a,["a"]),child("a",a),child("b",b)]);
+  asked.plan.budget=approved.budget;
+  const run=admissions.admit(asked,approved),launched:string[]=[];
+  await dispatch.drive(run.id,()=>approved,{run:async(worker,{check})=>{launched.push(worker.id);if(worker.id==="a")throw new TaskWorkerNotSent();check(worker.destination);return result("B");}});
+  expect(launched.sort()).toEqual(["a","b"]);
+  expect(dispatch.snapshot(run.id).workers.map(({workerId,state,reason,uncertain})=>[workerId,state,reason,uncertain])).toEqual([["d","held","dependency_failed",false],["c","held","dependency_failed",false],["a","held","unsent",false],["b","succeeded",undefined,false]]);
  });
  it("claims at most capacity across SQLite connections; expired attempts are held, never replayed, while independent work progresses",()=>{
   const approved=approval(),run=admissions.admit(request([child("a",a),child("b",b),child("c",c)]),approved);let now=1000;

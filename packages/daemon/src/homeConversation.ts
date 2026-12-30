@@ -314,6 +314,13 @@ export function homeConversation(ctx:SolumContext):HomeConversationController{
 }
 export function existingHomeConversation(ctx:SolumContext):HomeConversationController|undefined{return controllers.get(ctx);}
 
+/** In the transaction that adds a turn which answers no message, such as the results of a Task. A message that is being answered now is
+ * known by the number of turns before it, so it must not take this one for its answer: it would be lost after a crash. */
+export function countTurnOfSolum(db:OneDb,id:string):void {
+ if(db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='home_conversation'").get())
+  db.sqlite.prepare("UPDATE home_conversation SET active_turn_count=active_turn_count+1 WHERE singleton=1 AND active_id IS NOT NULL AND conversation_id=?").run(id);
+}
+
 /** The conversation that Home shows, so that the list of older chats can leave it out. Undefined before Home was opened. */
 export function sharedHomeId(db:OneDb):string|undefined {
  if(!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='home_conversation'").get())return undefined;

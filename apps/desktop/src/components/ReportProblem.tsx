@@ -12,6 +12,7 @@ const parts: Record<ReportPart, { name: MessageKey; holds: MessageKey }> = {
   counts: { name: 'Counts', holds: 'How many records, chats and other things there are, and none of their names' },
   settings: { name: 'Settings', holds: 'Switches and choices. Of what you typed, only whether it is changed.' },
   jobs: { name: 'Failed jobs', holds: 'Which kinds of jobs failed and how often. Not their names or messages.' },
+  stops: { name: 'Stops and errors', holds: 'When Solum stopped unexpectedly, and the kinds and places of its own errors. Never their texts.' },
 }
 
 /**
