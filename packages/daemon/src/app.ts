@@ -16,7 +16,7 @@ import {
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
@@ -24,7 +24,7 @@ import {
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
-  assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, providerOfChoice,
+  assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf,
   type AppleContacts, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
@@ -55,7 +55,7 @@ import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
 import { goOnWithHistories, HistoryWork, listHistoryRuns, lookForHistories, previewHistories, startHistories, stopHistories, takeBackHistories } from "./agentHistory.js";
-import { checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
+import { addModelKey, checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
 import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider, useSuggestion } from "./modelUpdateRoutes.js";
@@ -78,6 +78,7 @@ import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles,
 import { readDrivePickerConfig, removeDrivePickerConfig, saveDrivePickerConfig } from "./pickerConfig.js";
 import { googleStatus } from "./googleStatus.js";
 import { GOOGLE_ACCOUNT_ROUTES } from "./googleAccountRoutes.js";
+import { AI_ACCOUNT_ROUTES } from "./aiAccounts.js";
 import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting, summarizeTaskRouting } from "./taskRouting.js";
 import { exportWorkspaceLayout, getDashboardLayout, getSidebarLayout, importWorkspaceLayout, listLayoutPresets, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetLayoutPreset, resetSidebarLayout } from "./layoutRoutes.js";
 import { dashboardSummary } from "./dashboardSummary.js";
@@ -764,7 +765,7 @@ function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
 }
 function modelChoices(db:OneDb,detected:ModelProviderInfo[]):ModelProviderInfo[] {
   // Not from the observation that is kept for a while: a key that was just removed offers nothing any more.
-  const models = [...detected, ...new ApiKeys(db).models()];
+  const models = [...withAccounts(detected), ...new ApiKeys(db).models()];
   const { providerPriority, taskOverrides, roles } = getSettings(db).models;
   const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
   const names = models.filter((model) => model.id!==LOCAL_MODEL && model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
@@ -791,7 +792,7 @@ async function homeModelChoices(call:RouteCall){
   // No paths, command, login/credential metadata, routing rules or account details. "learns" is there while a yes to that is missing,
   // because this window has no way to give one.
   return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(settings),
-    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier,learns})=>({id,name,kind,available,note:"",...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier}),...(learns&&!hasLearnConsent(settings.learnsConsent,id)&&!hasLearnOnce(ctx.db,id)&&{learns})}))};
+    models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier,learns,account})=>({id,name,kind,available,note:"",...(account&&{account}),...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier}),...(learns&&!hasLearnConsent(settings.learnsConsent,id)&&!hasLearnOnce(ctx.db,id)&&{learns})}))};
 }
 
 /** Counts, switches and fixed sentences only, for the panel in the settings and the file that is made of it. */
@@ -1437,7 +1438,9 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const directReply=!!canonicalToken&&!attached.length&&!files.length&&!findings&&!answered.length;
   // Only here can a program of the user get more than Manual, by what they chose for it in Security. The core decides that at the start.
   const turn=direct&&canonicalHome&&taskAuthorized&&!check?{picked:!isChoosing(chosen),outside:!!findings||!!answered.length}:undefined;
-  const answerApart=turn&&((id:string)=>mayAct(ctx.db,providerOfChoice(id),turn).acts);
+  // By account, because one that was added always runs in Manual.
+  const actsFor=(id:string)=>turn&&mayAct(ctx.db,ledgerOf(atAccount(id)),turn);
+  const answerApart=turn&&((id:string)=>!!actsFor(id)?.acts);
   const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
@@ -1471,7 +1474,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     modelId:actualModel,
   },{signal, ...(incognito && { incognito }), ...(turn&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested}}), ...((check||home)&&{check:(to)=>{
     requireCurrent();run?.guard(to);
-    if(home&&!isChoosing(actualModel)&&to.model!==actualModel)throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
+    if(home&&!isChoosing(actualModel)&&to.model!==atAccount(actualModel))throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
     check?.([message,...(history??[]).map(({text})=>text),...contextSnippets],to);
   }})}).catch(error=>{
     // A completed planner reply is prior dispatch evidence for the whole turn.
@@ -1483,7 +1486,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     answer.routing={...run.routing,why:[...run.routing.why??[],...thinking],reason:[run.routing.reason,...thinking.map(inEnglish)].join(" ")};
   }
   // The plan has answered itself. When the user has chosen more for the program, this says why it was not used.
-  const kept=turn&&run?.directReply&&answer.routing?mayAct(ctx.db,providerOfChoice(answer.modelUsed),turn).said:undefined;
+  const kept=turn&&run?.directReply&&answer.routing?actsFor(answer.modelUsed)?.said:undefined;
   if(kept)answer.routing={...answer.routing!,why:[...answer.routing!.why??[],kept],reason:`${answer.routing!.reason} ${inEnglish(kept)}`};
   const recordSources=run?.records.map(r=>({...r.source}))??[],memorySources=run?.memories.flatMap(x=>x.citations)??[];
   // The memory pages that went along, by path, for a rating of this answer. The canonical Home reads carry their own.
@@ -3259,6 +3262,7 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/local-models/downloads/:id", startsPrograms(forgetDownload)),
   route("POST", "/api/local-models/remove", startsPrograms(removeModel)),
   route("GET", "/api/model-keys", modelKeys),
+  route("POST", "/api/model-keys", startsPrograms(addModelKey)),
   route("PUT", "/api/model-keys/:vendor", startsPrograms(saveModelKey)),
   route("DELETE", "/api/model-keys/:vendor", startsPrograms(removeModelKey)),
   route("POST", "/api/model-keys/:vendor/check", startsPrograms(checkModelKey)),
@@ -3367,7 +3371,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/usage/subscription-quotas", startsPrograms(({ ctx, body, signal }) => {
     const automatic=optBoolean(body,"automatic")??false;
     if(automatic&&!getSettings(ctx.db).general.onboardingCompleted)throw new HttpError(409,"Finish setup before checking subscription quotas automatically.");
-    return refreshQuotaStatus(signal,{supportedOnly:automatic});
+    // What Claude Code has reported came with its answers. It is asked only whether it is still the same account, and only when there is something to forget.
+    return refreshQuotaStatus(signal,{supportedOnly:automatic,watch:new LimitLog(ctx.db).list().some(({model})=>model==="claude")?["claude"]:[]});
   })),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
   route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
@@ -3496,6 +3501,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/cli-permissions/:cli/revoke-bypass", revokeCliBypass),
   // Connector accounts (#521): the catalog and the state of the Google connection, the user's own OAuth client, and sign-in.
   ...GOOGLE_ACCOUNT_ROUTES.map(([method,path,handler])=>route(method,path,handler)),
+  // Another account has another list of models.
+  ...AI_ACCOUNT_ROUTES.map(([method,path,handler])=>route(method,path,startsPrograms(async call=>{try{return await handler(call);}finally{if(method!=="GET")modelInventory.delete(call.ctx);}}))),
   route("GET", "/api/connectors", listConnectors),
   route("PUT", "/api/connectors/google/client", saveGoogleClient),
   route("POST", "/api/connectors/google/connect", connectGoogleService),
