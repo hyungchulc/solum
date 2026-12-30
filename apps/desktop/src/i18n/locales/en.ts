@@ -4988,6 +4988,8 @@ export const en = {
   "Pair a device": "Pair a device",
   "Code for pairing": "Code for pairing",
   "Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.": "Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.",
+  "Scan the picture, or copy the text.": "Scan the picture, or copy the text.",
+  "QR code for pairing": "QR code for pairing",
   "{name} wants to be let in": "{name} wants to be let in",
   "Does the device show this number? If not, or if you do not know the device, say no.": "Does the device show this number? If not, or if you do not know the device, say no.",
   "It could then: {what}": "It could then: {what}",

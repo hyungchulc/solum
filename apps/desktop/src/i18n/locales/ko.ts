@@ -4990,6 +4990,8 @@ export const ko = {
   "Pair a device": "기기 연결",
   "Code for pairing": "연결 코드",
   "Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.": "이 코드를 기기에 입력하십시오. {time}까지 한 번만 쓸 수 있습니다. 코드를 가진 사람은 누구나 접속을 요청할 수 있지만, 여기에서 승인해야 접속됩니다.",
+  "Scan the picture, or copy the text.": "그림을 스캔하거나 글자를 복사하십시오.",
+  "QR code for pairing": "연결용 QR 코드",
   "{name} wants to be let in": "{name}에서 접속을 요청합니다",
   "Does the device show this number? If not, or if you do not know the device, say no.": "기기에 이 번호가 보입니까? 번호가 다르거나 모르는 기기라면 거절하십시오.",
   "It could then: {what}": "승인하면 할 수 있는 일: {what}",
