@@ -151,3 +151,13 @@ it('uploads what is dropped while other files are on their way, after them', asy
   await act(async () => answers[1]())
   await waitFor(() => expect(screen.getByRole('status').textContent).toBe(''))
 })
+
+
+it('sends explicit workspace-bound provider notice decisions with encoded id, not a provider setting change', async()=>{
+ const send=sends(()=>new Response('{"state":{"version":1,"decisions":{},"mutedProviders":[]}}'));showWorkspace('one');const one=apiOf('one');
+ const controller=new AbortController();await one.muteModelNotices('custom/provider',controller.signal);await one.resumeModelNotices('custom/provider',controller.signal);
+ expect(send.mock.calls).toEqual([
+  ['/api/models/providers/custom%2Fprovider/mute',expect.objectContaining({method:'POST',headers:{'X-Solum-Workspace':'one','X-Solum-Request':'1'},signal:controller.signal})],
+  ['/api/models/providers/custom%2Fprovider/mute',expect.objectContaining({method:'DELETE',headers:{'X-Solum-Workspace':'one','X-Solum-Request':'1'},signal:controller.signal})],
+ ]);showWorkspace('two');await expect(one.muteModelNotices('custom/provider')).rejects.toBeInstanceOf(WorkspaceGone);expect(send).toHaveBeenCalledTimes(2)
+});

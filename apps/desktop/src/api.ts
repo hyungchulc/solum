@@ -577,6 +577,10 @@ export const api = {
   snoozeModelSuggestion: (suggestion: ModelSuggestionDecision, until?:string) => request<{state:ModelUpdateState}>('models/suggestions/snooze','POST',{...modelDecision(suggestion),...(until!==undefined&&{until})},undefined,ASKED),
   /** Show again: clears the ignore, dismiss or snooze decision for this provider and model. */
   unignoreModelSuggestion: (model: {provider:string;modelId:string}) => request<{reopened:boolean;state:ModelUpdateState}>('models/suggestions/unignore','POST',{provider:model.provider,modelId:model.modelId},undefined,ASKED),
+  /** Suppresses only new-model notices for this provider. Does not disable the provider or change routing. */
+  muteModelNotices: (provider:string, signal?:AbortSignal) => request<{state:ModelUpdateState}>('models/providers/'+id(provider)+'/mute','POST',undefined,signal,ASKED),
+  /** Resumes noticing future model changes; the previously recorded models remain quiet. */
+  resumeModelNotices: (provider:string, signal?:AbortSignal) => request<{state:ModelUpdateState}>('models/providers/'+id(provider)+'/mute','DELETE',undefined,signal,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
   onboardingSignIn: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding/sign-in','GET',undefined,signal,ASKED),

@@ -6,12 +6,21 @@ import path from "node:path";
 import { getSettings, modelFingerprint, readModelUpdatesFile, writeModelUpdatesFile, type ModelChangedField, type ModelDefaultComparison, type ModelUpdateSuggestion } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { modelSuggestions, modelSuggestionSummary, muteModelProvider } from "./modelUpdateRoutes.js";
 
 interface Tag { name: string; digest: string; context: number }
 
 let workspaceDir: string, binDir: string, savedPath: string | undefined, savedHost: string | undefined;
 let ctx: SolumContext, server: http.Server;
 let ollama: http.Server, ollamaPort: number, ollamaHits = 0, tags: Tag[] = [];
+let tagGate: { arrived: () => void; wait: Promise<void> } | undefined;
+function holdNextTags() {
+  let arrived!: () => void, release!: () => void;
+  const reached = new Promise<void>(resolve => { arrived = resolve; });
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  tagGate = { arrived, wait };
+  return { reached, release };
+}
 const bodyOf = (suggestion: ModelUpdateSuggestion) => ({ provider: suggestion.provider, modelId: suggestion.modelId, fingerprint: suggestion.fingerprint });
 
 function sendJson(res: http.ServerResponse, value: unknown) {
@@ -21,10 +30,12 @@ function sendJson(res: http.ServerResponse, value: unknown) {
 
 /** A tiny Ollama that lists whatever tags the test puts in `tags`, with a context length per model. */
 function startOllama(): Promise<http.Server> {
-  const fake = http.createServer((req, res) => {
+  const fake = http.createServer(async (req, res) => {
     ollamaHits++;
     const { pathname } = new URL(req.url ?? "/", "http://127.0.0.1");
     if (pathname === "/api/tags") {
+      const gate = tagGate; tagGate = undefined;
+      if (gate) { gate.arrived(); await gate.wait; }
       return sendJson(res, { models: tags.map((tag) => ({ name: tag.name, model: tag.name, size: 1000, digest: tag.digest, details: { family: "llama", parameter_size: "8B", quantization_level: "Q4_K_M" }, modified_at: "2026-12-29T00:00:00.000Z" })) });
     }
     if (pathname === "/api/version") return sendJson(res, { version: "0.9.0" });
@@ -55,6 +66,7 @@ beforeEach(async () => {
   process.env.PATH = binDir;
   tags = [{ name: "qwen3:32b", digest: "sha256:qwen3-a", context: 8192 }];
   ollamaHits = 0;
+  tagGate = undefined;
   ollama = await startOllama();
   ollamaPort = (ollama.address() as { port: number }).port;
   process.env.OLLAMA_HOST = `127.0.0.1:${ollamaPort}`;
@@ -910,5 +922,51 @@ describe("pending suggestion durability across re-open and daemon restart (#527 
     await installOpenCode();
     const backAgain = (await suggestions()).suggestions.filter((s) => s.provider !== "ollama");
     expect(backAgain.map((s) => s.id).sort()).toEqual(open.map((s) => s.id).sort());
+  });
+});
+
+
+describe("in-flight model notice scope", () => {
+  const ownerCall = (signal: AbortSignal = new AbortController().signal) => ({ ctx, params: ["ollama"], body: {}, signal, asked: true, workspaceSeen: ctx.workspaceKey });
+  it("does not apply a queued provider decision after its caller aborts", async () => {
+    await suggestions();
+    const gate = holdNextTags(), controller = new AbortController();
+    const reading = modelSuggestions(ownerCall());
+    await gate.reached;
+    const writing = muteModelProvider(ownerCall(controller.signal));
+    const checked = expect(writing).rejects.toThrow();
+    controller.abort(); gate.release();
+    await reading; await checked;
+    expect(readModelUpdatesFile(storeFile()).state.mutedProviders).toEqual([]);
+  });
+  it("does not apply a queued provider decision after the workspace generation changes", async () => {
+    await suggestions();
+    const gate = holdNextTags(), original = ctx.workspaceKey;
+    const reading = modelSuggestions(ownerCall());
+    const checkReading = expect(reading).rejects.toThrow();
+    await gate.reached;
+    const writing = muteModelProvider(ownerCall());
+    const checkWriting = expect(writing).rejects.toThrow();
+    try { ctx.workspaceKey = "replaced-workspace"; gate.release(); await Promise.all([checkReading, checkWriting]); }
+    finally { ctx.workspaceKey = original; gate.release(); }
+    expect(readModelUpdatesFile(storeFile()).state.mutedProviders).toEqual([]);
+  });
+  it("does not persist a metadata result after notices are disabled while it waits", async () => {
+    await suggestions(); const before = await readFile(storeFile(), "utf8");
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const gate = holdNextTags();
+    const reading = modelSuggestions(ownerCall());
+    const checked = expect(reading).rejects.toThrow();
+    await gate.reached; ctx.db.setSetting("models.newModelNotices", false); gate.release();
+    await checked; expect(await readFile(storeFile(), "utf8")).toBe(before);
+  });
+  it("does not return a stale summary after its policy changes during the catalog read", async () => {
+    await suggestions(); const before = await readFile(storeFile(), "utf8");
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const gate = holdNextTags();
+    const reading = modelSuggestionSummary(ownerCall());
+    const checked = expect(reading).rejects.toThrow();
+    await gate.reached; ctx.db.setSetting("privacy.homeLocalOnly", true); gate.release();
+    await checked; expect(await readFile(storeFile(), "utf8")).toBe(before);
   });
 });
