@@ -258,7 +258,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorDefinition[] = [
   { id: "apple-location", name: "Location", os: "macos", status: "planned", auth: "Core Location, one-shot foreground only", share: "local_only", services: [], note: "#490. No background tracking and no stored history." },
   { id: "apple-mail", name: "Apple Mail", os: "macos", status: "planned", auth: "Not decided: Apple Events to Mail.app or an IMAP/OAuth mailbox", share: "broker", services: [], note: "#489. Not connected." },
   { id: "apple-messages", name: "Apple Messages", os: "macos", status: "planned", auth: "No supported API for Messages history", share: "local_only", services: [], note: "#489. BlueBubbles (iMessage) stays the only route, separate from this tile." },
-  { id: "apple-notes", name: "Apple Notes", os: "macos", status: "planned", auth: "Not decided: Apple Events to Notes.app or export and import", share: "broker", services: [], note: "#491. Not connected." },
+  { id: "apple-notes", name: "Apple Notes", os: "macos", status: "planned", auth: "Automation permission for Notes.app on this Mac", share: "broker", services: [], note: "#491. The user can read and copy chosen folders under Connections (appleNotes.ts). Nothing of it is a service that an agent can use." },
 ];
 
 export const connectorDefinition = (id: string): ConnectorDefinition | undefined => CONNECTOR_CATALOG.find((connector) => connector.id === id);

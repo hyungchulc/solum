@@ -464,6 +464,7 @@ beforeEach(() => {
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'calendars').mockResolvedValue({accounts:[]})
+  vi.spyOn(api, 'appleNotes').mockResolvedValue({status:{supported:false,state:'not-asked',chosen:[],running:false}})
   vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: { clis: [], items: [], found: [], choices: { sync: true, out: [] } } })

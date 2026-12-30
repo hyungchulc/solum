@@ -257,3 +257,11 @@ it("turns the lines of Notes into paragraphs, and drops the first one only when 
   expect(appleNoteText("<div><tt>x = 1</tt></div><div><a href=\"https://example.com/a\">link</a></div>", "")).toBe("`x = 1`\n[link](https://example.com/a)");
   expect(appleNoteText("", "")).toBe("");
 });
+
+it("writes only plain characters, whatever is in a note", async () => {
+  await connect();
+  const { spawnSync } = await import("node:child_process");
+  const { stdout } = spawnSync(fake.program, ["-l", "JavaScript", "-e", APPLE_NOTES_SCRIPT], { input: JSON.stringify({ what: "folders", most: 9 }) });
+  expect(stdout.toString("latin1")).toMatch(/^[\x20-\x7e]+\n$/);
+  expect(JSON.parse(stdout.toString()).answer.folders[0].name).toBe(WORK);
+});

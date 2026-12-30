@@ -11,12 +11,14 @@ function run() {
   const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
   const wanted = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)))
   try {
-    return JSON.stringify({ answer: { folders: folders, list: list, read: read }[wanted.what](Application('Notes'), wanted) })
+    return said({ answer: { folders: folders, list: list, read: read }[wanted.what](Application('Notes'), wanted) })
   } catch (error) {
-    return JSON.stringify({ code: Number(error.errorNumber) || 0 })
+    return said({ code: Number(error.errorNumber) || 0 })
   }
 }
 const GONE = -1728
+// Only plain characters go over the pipe, so it does not matter in which encoding osascript writes.
+const said = value => JSON.stringify(value).replace(/[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
 const iso = date => date instanceof Date && !isNaN(date) ? date.toISOString() : null
 // Notes has folders in folders. Whether an account lists those at its top as well, each is taken once.
 function folders(notes, wanted) {

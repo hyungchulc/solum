@@ -50,6 +50,7 @@ import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { CalendarAccountInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
+import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
 import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
@@ -128,7 +129,7 @@ export type * from '../../../packages/core/src/types'
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
 export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
 export type HiddenKind = OutboundKind
-export type { CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView }
@@ -740,6 +741,15 @@ export const api = {
   lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
   /** Answers at once, while it reads. */
   syncCalendar: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/sync','POST',{},undefined,ASKED),
+  /** What Solum knows of the connection to Apple Notes. Notes is asked only by the ones below, each after a press. */
+  appleNotes: () => request<{status:AppleNotesStatus}>('apple-notes'),
+  appleNotesFolders: (signal?:AbortSignal) => request<{folders:AppleNotesFolder[];status:AppleNotesStatus}>('apple-notes/folders','POST',{},signal,ASKED),
+  chooseAppleNotesFolders: (folders:string[]) => request<{status:AppleNotesStatus}>('apple-notes/folders','PUT',{folders},undefined,ASKED),
+  searchAppleNotes: (query:string,signal?:AbortSignal) => request<{hits:AppleNotesHits}>('apple-notes/search','POST',{query},signal,ASKED),
+  previewAppleNotes: (notes:string[],conflicts:ImportOptions['conflicts'],signal?:AbortSignal) => request<AppleNotesPreview>('apple-notes/preview','POST',{notes,conflicts},signal,ASKED),
+  copyAppleNotes: (notes:string[],conflicts:ImportOptions['conflicts'],receipt:string,signal?:AbortSignal) => request<{result:{created:number;updated:number;made:string[]}}>('apple-notes/copy','POST',{notes,conflicts,receipt},signal,ASKED),
+  stopAppleNotes: () => request<{status:AppleNotesStatus}>('apple-notes/stop','POST',{},undefined,ASKED),
+  disconnectAppleNotes: () => request<{status:AppleNotesStatus}>('apple-notes','DELETE',undefined,undefined,ASKED),
   mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
   refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),
