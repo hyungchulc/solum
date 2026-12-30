@@ -29,6 +29,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () { this.open = false }
   vi.spyOn(api, 'homeConversation').mockResolvedValue(homeSnapshot('key'))
   vi.spyOn(api, 'activity').mockResolvedValue({ running: 0, waiting: 0, items: [], groups: [], projects: [], recent: [] })
+  vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } } as never)
   vi.spyOn(api, 'bootstrap').mockImplementation(async () => data)
   vi.spyOn(api, 'sidebarLayout').mockImplementation(async () => ({ usedDefault: false, layout: stored }))
   // What solumd does: a strict reading of the whole layout.
