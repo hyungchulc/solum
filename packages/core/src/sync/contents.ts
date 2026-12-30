@@ -61,6 +61,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "forest_proposals",
   // CLI permission presets, Bypass consents, the Bypass audit log and the last verified CLI probe: a choice and a yes count only on the device where they were given (#525).
   "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes",
+  // The user's own keys for model companies, by name only: a key and the yes to its bill count only on the device where they were given (#516).
+  "model_api_keys",
   // The sidebar and landing dashboard layouts are this computer's view (#518, #519), like settings and dashboards.
   "workspace_layouts",
   // Connector states: a sign-in and a granted scope count only on the device where the user gave them (#521).

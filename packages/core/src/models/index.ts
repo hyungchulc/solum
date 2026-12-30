@@ -29,6 +29,8 @@ export * from "./cliPermissionStore.js";
 
 export * from "./noAi.js";
 export * from "./namedChoices.js";
+export * from "./apiVendors.js";
+export * from "./apiKeys.js";
 export * from "./chatMemory.js";
 export * from "./chatRecords.js";
 export * from "./homeContinuity.js";

@@ -247,6 +247,8 @@ export const RESTORED: {
     agent_asks: "narrower", forest_read_grants: "narrower", forest_read_prompts: "narrower", forest_proposals: "narrower",
     // Every CLI goes back to Manual, see `clearRestoredCliPermissions`. What was probed of it stays as a record.
     cli_permission_presets: "narrower", cli_bypass_consents: "narrower", cli_permission_probes: "back", cli_bypass_audit: "back",
+    // No key for a model company comes back, and no yes to its bill, see `clearRestoredApiKeys`.
+    model_api_keys: "narrower",
     // No start, token, reservation or attempt of the backup comes back, so that no Task runs again or waits for a run that is over.
     task_dispatch_workers: "narrower", task_api_starts: "narrower", task_api_tokens: "narrower", task_api_policy: "now",
     // How the sidebar and the dashboard are laid out. That is only how it looks.
