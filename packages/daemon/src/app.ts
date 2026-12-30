@@ -90,6 +90,7 @@ import {
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
+import { keepFilesTidy } from "./tidyFiles.js";
 import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
@@ -429,6 +430,7 @@ export async function createSolumContext(
         forest.start();notePermissions(ctx,"solum");bringToForest(ctx);
       };
       if(!options.deferUntilOnboarding)await ctx.activateStartupForest();
+      await keepFilesTidy(ctx);
       endOpenAsks(db);
       ctx.modelDownloads.recall();
       // A restore has no row for them, so nobody could take them away in the settings.

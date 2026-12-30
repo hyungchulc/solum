@@ -262,7 +262,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
 | POST | `/api/home/moment` | yes | write | — | #479 · #520 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer |
 | POST | `/api/home/cancel` | yes | write | — | #385 | Cancels the running Home answer |
-| POST | `/api/home/reset` | yes | write | — | #385 | Resets the Home conversation |
+| POST | `/api/home/reset` | yes | write | — | #385 | Without a token, counts every chat, imported ones and their files; with it, deletes exactly those |
 | POST | `/api/chat` | cond. | write | — | — | Legacy chat endpoint; if the body carries `sessionId` the request needs `X-Solum-Request: 1` (403 otherwise) |
 | POST | `/api/chat/calls/:id` | — | write | — | #385 | Legacy chat: answers a pending tool call (refuses legacy Home owners) |
 | DELETE | `/api/chat/calls/:id` | — | write | — | #385 | Legacy chat: drops a pending tool call |
