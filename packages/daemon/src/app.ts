@@ -12,7 +12,7 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
-  AddedEntries, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
+  AddedEntries, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
@@ -203,6 +203,11 @@ const VERSION = "0.1.0";
 const DEFAULT_PORT = 47821;
 const MAX_BODY_BYTES = 100 * 1024 * 1024;
 const ATTACHMENT_EXCERPT_BYTES = 2000;
+/**
+ * How the text of a moment of the timeline begins, see `homeMoment`. More of it goes to a model than of another file: what the user asks
+ * about can be at the end of the screen. A file of the user that begins the same gets no more than that either.
+ */
+const SCREEN_TEXT = "On the screen at ", SCREEN_EXCERPT_BYTES = 24_000;
 const UI_ACTOR = "desktop_ui";
 
 /** The systems that can use a folder the user connects. */
@@ -1332,7 +1337,8 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): P
 
 const isText = ({ mimeType }: AttachmentMeta) => /^text\/|json|xml|yaml/.test(mimeType);
 function withExcerpt(label: string, bytes: Buffer) {
-  const excerpt = bytes.subarray(0, ATTACHMENT_EXCERPT_BYTES).toString("utf8").trim();
+  const most = bytes.toString("utf8", 0, SCREEN_TEXT.length) === SCREEN_TEXT ? SCREEN_EXCERPT_BYTES : ATTACHMENT_EXCERPT_BYTES;
+  const excerpt = bytes.subarray(0, most).toString("utf8").trim();
   return excerpt ? `${label}\n${excerpt}` : label;
 }
 
@@ -1610,21 +1616,34 @@ async function homeDraft(call:RouteCall) {
   requireHomePolicy(call.ctx.db,call.home);
   return {draft:owner.store.saveDraft(optString(body,"value")??"",call.home.localOnly||(optBoolean(body,"onDevice")??false),optStrings(body,"attachmentIds")??[],homeRevision(body),selection)};
 }
+/** Much more than the JPEG that the app cuts out of a picture, which is at most 1280 pixels long. */
+const MAX_MARK_BYTES = 1_500_000;
 /**
- * The text of one moment of the timeline as a file for the shared draft, because the user asked about it. It is a copy, so the answer
- * keeps what it was about when the capture is deleted. Nothing goes to a model before the user sends the draft.
+ * One moment of the timeline as files for the shared draft, because the user asked about it: its text and, when they marked a part of
+ * its picture, that part. They are copies, so the answer keeps what it was about when the capture is deleted. Nothing goes to a model
+ * before the user sends the draft, and then only the text does, see `attachmentSnippets`. So the text says where the marked part is.
  */
 function homeMoment(call:RouteCall) {
-  assertNotIncognito(call.ctx.db);
+  const {ctx,body}=call;
+  assertNotIncognito(ctx.db);
   canonicalOwner(call);
-  const record=found(call.ctx.db.getRecord(reqString(call.body,"id")),"Capture"),{properties}=record;
+  const record=found(ctx.db.getRecord(reqString(body,"id")),"Capture"),{properties}=record;
   if(record.type!=="capture"||properties.kind==="transcript"||!record.body.trim())throw refuse(409,"This moment has no text to ask about.");
   const at=new Date(record.startAt||record.createdAt),two=(value:number)=>String(value).padStart(2,"0");
+  const region=body.region===undefined?undefined:readAnnotation({version:ANNOTATION_VERSION,anchor:{kind:"frame",recordId:record.id,at:at.getTime()},region:body.region,marks:[]}).region;
+  const picture=optString(body,"picture"),part=picture===undefined?undefined:decodeBase64(picture);
+  if(part&&!region)throw new InputError("picture needs the region that it shows.");
+  if(part&&(part.length>MAX_MARK_BYTES||mediaType("picture",part)!=="image/jpeg"))throw refuse(415,"The picture of the marked part cannot be used.");
   const time=`${at.getFullYear()}-${two(at.getMonth()+1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`,app=typeof properties.app==="string"?properties.app.trim():"";
-  return {attachment:call.ctx.db.addAttachment({
-    name:`${time.replace(":",".")}${app&&" "+app.slice(0,60)}.txt`,mimeType:"text/plain",
-    bytes:Buffer.from([`On the screen at ${time}${app&&` in ${app}`}`,`Window: ${record.title}`,"",record.body].join("\n")),
-  })};
+  const name=`${time.replace(":",".")}${app&&" "+app.slice(0,60)}`;
+  const attachment=ctx.db.addAttachment({
+    name:`${name}.txt`,mimeType:"text/plain",
+    bytes:Buffer.from([`${SCREEN_TEXT}${time}${app&&` in ${app}`}`,`Window: ${record.title}`,
+      ...(region?[`Marked by the user: a part of this screen, ${annotationPlaceInWords(region)}.`,
+        "Not included: the picture of that part. The text below is of the whole screen, and which of it is inside the marked part is not known."]:[]),
+      "",record.body].join("\n")),
+  });
+  return {attachment,...(part&&{picture:ctx.db.addAttachment({name:`${name}.jpg`,mimeType:"image/jpeg",bytes:part})})};
 }
 function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
   if(isIncognito(ctx.db))throw told(IncognitoError,"Solum is incognito, so this waits until you leave that. Nothing was saved.");
