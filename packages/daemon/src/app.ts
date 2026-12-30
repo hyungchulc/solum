@@ -12,7 +12,7 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
-  AddedEntries, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
+  AddedEntries, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
@@ -54,6 +54,7 @@ import { DeviceServer } from "./deviceServer.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
+import { goOnWithHistories, HistoryWork, listHistoryRuns, lookForHistories, previewHistories, startHistories, stopHistories, takeBackHistories } from "./agentHistory.js";
 import { checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
@@ -111,6 +112,8 @@ export interface SolumContext {
   repriseImport: RepriseImport;
   /** Models that Ollama is getting for Solum. */
   modelDownloads: ModelDownloads;
+  /** Memory pages from earlier conversations with agents. Close it before the database. */
+  historyWork: HistoryWork;
   /** Installs and signs in to an AI for this workspace. Each run belongs to the workspace generation that began it. */
   aiInstaller: AiInstaller;
   /** Wired at context creation: refuses referenced local models and serializes deletion against new model sends. */
@@ -203,6 +206,11 @@ export interface SolumContext {
 const DEFAULT_PORT = 47821;
 const MAX_BODY_BYTES = 100 * 1024 * 1024;
 const ATTACHMENT_EXCERPT_BYTES = 2000;
+/**
+ * How the text of a moment of the timeline begins, see `homeMoment`. More of it goes to a model than of another file: what the user asks
+ * about can be at the end of the screen. A file of the user that begins the same gets no more than that either.
+ */
+const SCREEN_TEXT = "On the screen at ", SCREEN_EXCERPT_BYTES = 24_000;
 const UI_ACTOR = "desktop_ui";
 
 /** The systems that can use a folder the user connects. */
@@ -406,7 +414,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -538,6 +546,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     notionImport: new NotionImport(),
     funnel,
     modelDownloads,
+    historyWork: new HistoryWork(db, unavailable("memoryHub") as MemoryHub, {}),
     aiInstaller: unavailable("aiInstaller") as AiInstaller,
     appPlugins,
     places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
@@ -1336,7 +1345,8 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): P
 
 const isText = ({ mimeType }: AttachmentMeta) => /^text\/|json|xml|yaml/.test(mimeType);
 function withExcerpt(label: string, bytes: Buffer) {
-  const excerpt = bytes.subarray(0, ATTACHMENT_EXCERPT_BYTES).toString("utf8").trim();
+  const most = bytes.toString("utf8", 0, SCREEN_TEXT.length) === SCREEN_TEXT ? SCREEN_EXCERPT_BYTES : ATTACHMENT_EXCERPT_BYTES;
+  const excerpt = bytes.subarray(0, most).toString("utf8").trim();
   return excerpt ? `${label}\n${excerpt}` : label;
 }
 
@@ -1614,21 +1624,34 @@ async function homeDraft(call:RouteCall) {
   requireHomePolicy(call.ctx.db,call.home);
   return {draft:owner.store.saveDraft(optString(body,"value")??"",call.home.localOnly||(optBoolean(body,"onDevice")??false),optStrings(body,"attachmentIds")??[],homeRevision(body),selection)};
 }
+/** Much more than the JPEG that the app cuts out of a picture, which is at most 1280 pixels long. */
+const MAX_MARK_BYTES = 1_500_000;
 /**
- * The text of one moment of the timeline as a file for the shared draft, because the user asked about it. It is a copy, so the answer
- * keeps what it was about when the capture is deleted. Nothing goes to a model before the user sends the draft.
+ * One moment of the timeline as files for the shared draft, because the user asked about it: its text and, when they marked a part of
+ * its picture, that part. They are copies, so the answer keeps what it was about when the capture is deleted. Nothing goes to a model
+ * before the user sends the draft, and then only the text does, see `attachmentSnippets`. So the text says where the marked part is.
  */
 function homeMoment(call:RouteCall) {
-  assertNotIncognito(call.ctx.db);
+  const {ctx,body}=call;
+  assertNotIncognito(ctx.db);
   canonicalOwner(call);
-  const record=found(call.ctx.db.getRecord(reqString(call.body,"id")),"Capture"),{properties}=record;
+  const record=found(ctx.db.getRecord(reqString(body,"id")),"Capture"),{properties}=record;
   if(record.type!=="capture"||properties.kind==="transcript"||!record.body.trim())throw refuse(409,"This moment has no text to ask about.");
   const at=new Date(record.startAt||record.createdAt),two=(value:number)=>String(value).padStart(2,"0");
+  const region=body.region===undefined?undefined:readAnnotation({version:ANNOTATION_VERSION,anchor:{kind:"frame",recordId:record.id,at:at.getTime()},region:body.region,marks:[]}).region;
+  const picture=optString(body,"picture"),part=picture===undefined?undefined:decodeBase64(picture);
+  if(part&&!region)throw new InputError("picture needs the region that it shows.");
+  if(part&&(part.length>MAX_MARK_BYTES||mediaType("picture",part)!=="image/jpeg"))throw refuse(415,"The picture of the marked part cannot be used.");
   const time=`${at.getFullYear()}-${two(at.getMonth()+1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`,app=typeof properties.app==="string"?properties.app.trim():"";
-  return {attachment:call.ctx.db.addAttachment({
-    name:`${time.replace(":",".")}${app&&" "+app.slice(0,60)}.txt`,mimeType:"text/plain",
-    bytes:Buffer.from([`On the screen at ${time}${app&&` in ${app}`}`,`Window: ${record.title}`,"",record.body].join("\n")),
-  })};
+  const name=`${time.replace(":",".")}${app&&" "+app.slice(0,60)}`;
+  const attachment=ctx.db.addAttachment({
+    name:`${name}.txt`,mimeType:"text/plain",
+    bytes:Buffer.from([`${SCREEN_TEXT}${time}${app&&` in ${app}`}`,`Window: ${record.title}`,
+      ...(region?[`Marked by the user: a part of this screen, ${annotationPlaceInWords(region)}.`,
+        "Not included: the picture of that part. The text below is of the whole screen, and which of it is inside the marked part is not known."]:[]),
+      "",record.body].join("\n")),
+  });
+  return {attachment,...(part&&{picture:ctx.db.addAttachment({name:`${name}.jpg`,mimeType:"image/jpeg",bytes:part})})};
 }
 function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
   if(isIncognito(ctx.db))throw told(IncognitoError,"Solum is incognito, so this waits until you leave that. Nothing was saved.");
@@ -3287,6 +3310,14 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/migrate", migrateMemory),
   route("POST", "/api/memory/migrate/preview", startsPrograms(previewMigration)),
   route("POST", "/api/memory/folder/look", startsPrograms(lookAtFolder)),
+  // Earlier conversations with agents on this computer become pages that wait for the user's yes (#622). It reads files of other programs.
+  route("GET", "/api/agent-history", startsPrograms(listHistoryRuns)),
+  route("POST", "/api/agent-history/look", startsPrograms(lookForHistories)),
+  route("POST", "/api/agent-history/preview", startsPrograms(previewHistories)),
+  route("POST", "/api/agent-history/start", startsPrograms(startHistories)),
+  route("POST", "/api/agent-history/:id/stop", startsPrograms(stopHistories)),
+  route("POST", "/api/agent-history/:id/go-on", startsPrograms(goOnWithHistories)),
+  route("DELETE", "/api/agent-history/:id", startsPrograms(takeBackHistories)),
   route("GET", "/api/forest", startsPrograms(({ ctx }) => forestStatus(ctx))),
   route("POST", "/api/forest/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.forest.preview(forestAnswers(body)) }))),
   route("POST", "/api/forest/setup", startsPrograms(setUpForest)),
