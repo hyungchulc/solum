@@ -31,6 +31,7 @@ export * from "./cliPermissionStore.js";
 export * from "./cliStart.js";
 
 export * from "./noAi.js";
+export * from "./homeChanges.js";
 export * from "./namedChoices.js";
 export * from "./accountIds.js";
 export * from "./accountPrograms.js";

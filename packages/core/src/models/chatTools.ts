@@ -73,6 +73,8 @@ export interface ToolStep {
   jobProposal?: {id:string;job:OwnJobSettings};
   /** The note that a message of the user asked for. It was saved together with this turn. */
   savedNote?: {recordId:string;title:string;receiptId:string};
+  /** A task or an event that a message of the user asked to add or to change. Its receipt is in the history of the record. */
+  change?: {recordId:string;title:string;receiptId:string;made:"create"|"edit";type:"task"|"event"|"project"};
   /** Where this message belongs. It is written again when the user moves it. */
   project?: KeptProject;
   /** It has words that the user excludes from meetings, so no model got its input and its text. */
