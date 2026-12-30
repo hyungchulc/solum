@@ -36,7 +36,7 @@ export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool"
 
 /** One thing that a request had in it. `names` are titles of pages and records, names of files, or addresses. */
 export interface SentPart {
-  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | "answer" | "hidden" | "crop";
+  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | "answer" | "hidden" | "crop" | /** Where the user was, without the numbers. */ "position";
   count?: number;
   names?: string[];
   /** Of "hidden": how many different values of each kind private mode has taken out. */
@@ -68,6 +68,8 @@ export interface SentEntry {
   searched?: string[];
   /** Only with "ok" is it certain that it got there, and only with "unsent" that it did not. */
   status: "running" | "ok" | "limit" | "error" | "stopped" | "unsent";
+  /** The same in short: whether `name` at `place` has got this. Only the two certain cases say so. */
+  outcome: "sent" | "not_sent" | "not_known";
   /** Missing while nobody has counted them. */
   tokens?: { input: number; output: number; source: "measured" | "estimated" };
   /** The versions of the user's rules that went along. */
@@ -143,6 +145,11 @@ export class SentLog {
     this.db.sqlite.prepare("UPDATE sent_requests SET status = ?, usage_id = ?, searched = iif(used_for = 'incognito', NULL, ?) WHERE id = ?").run(status, usageId ?? null, searched ? JSON.stringify(searched) : null, id);
   }
 
+  /** The request that could have been the answer has only picked a tool, so somebody else writes the answer. */
+  onlyChose(id: string): void {
+    this.db.sqlite.prepare("UPDATE sent_requests SET used_for = 'tool_choice' WHERE id = ? AND used_for = 'chat'").run(id);
+  }
+
   /** Forgets what the user does not want kept any more. */
   tidy(): void {
     const { keepSentText, sentRetentionDays: days } = getSettings(this.db).privacy;
@@ -173,9 +180,9 @@ export class SentLog {
     const rows = this.db.sqlite.prepare(`${SELECT.replace("s.text IS NOT NULL AS has_text", "s.text IS NOT NULL AS has_text, s.text")} ${where} ORDER BY s.rowid`).all(...values);
     const entries = rows.map((row) => ({ ...toEntry(row), ...(row.text !== null && { text: JSON.parse(row.text as string) as unknown }) }));
     if (format === "json") return JSON.stringify(entries.map(({ number: _, hasText: __, ...entry }) => entry), null, 2) + "\n";
-    const columns = ["at", "used_for", "name", "place", "task", "reason", "status", "characters", "input_tokens", "output_tokens", "tokens", "web", "searched", "contents", "text"];
+    const columns = ["at", "used_for", "name", "place", "task", "reason", "status", "outcome", "characters", "input_tokens", "output_tokens", "tokens", "web", "searched", "contents", "text"];
     return "\ufeff" + [columns, ...entries.map((entry) => [
-      entry.at, entry.usedFor, entry.name, "name" in entry.place ? `${entry.place.at}: ${entry.place.name}` : entry.place.at, entry.task, entry.reason, entry.status, entry.characters,
+      entry.at, entry.usedFor, entry.name, "name" in entry.place ? `${entry.place.at}: ${entry.place.name}` : entry.place.at, entry.task, entry.reason, entry.status, entry.outcome, entry.characters,
       entry.tokens?.input, entry.tokens?.output, entry.tokens?.source, entry.web ? "yes" : "no", entry.searched?.join("; "),
       entry.parts.map(({ kind, count, names, kinds }) => `${kind}${count === undefined ? "" : ` (${count})`}${names ? `: ${names.join("; ")}` : ""}${kinds ? `: ${Object.entries(kinds).map(([kind, count]) => `${kind} ${count}`).join("; ")}` : ""}`).join(" | "),
       "text" in entry ? JSON.stringify(entry.text) : undefined,
@@ -213,6 +220,7 @@ function toEntry(row: Record<string, unknown>): SentEntry {
     ...(row.task !== null && { task: row.task as string }), ...(row.reason !== null && { reason: row.reason as string }),
     parts: JSON.parse(row.parts as string) as SentPart[], characters: row.characters as number, web: row.web === 1,
     ...(row.searched !== null && { searched: JSON.parse(row.searched as string) as string[] }), status: row.status as SentEntry["status"],
+    outcome: row.status === "ok" ? "sent" : row.status === "unsent" ? "not_sent" : "not_known",
     ...(known && { tokens: { input: row.input_tokens as number, output: row.output_tokens as number, source: row.usage_source as "measured" | "estimated" } }),
     ...(typeof row.rules === "string" && { rules: JSON.parse(row.rules) as number[] }), hasText: row.has_text === 1,
   };

@@ -8,6 +8,7 @@ import { nativeTimelineWindow,timelineInsets } from '../nativeTimelineWindow'
 import { Timeline } from './Timeline'
 import {QuickAskOverlay} from './QuickAskOverlay'
 import {isNativeQuickAskWindow} from '../nativeQuickAsk'
+import { Part } from './Part'
 import { isImeEvent } from '../commandPalette'
 import { errorMessage } from './ui'
 
@@ -58,7 +59,7 @@ export function NativeTimelineWindow(){
   const inset=timelineInsets()
   const style={'--timeline-top':inset.top+'px','--timeline-right':inset.right+'px','--timeline-bottom':inset.bottom+'px','--timeline-left':inset.left+'px'} as CSSProperties
   return <main className={quickAsk?"native-quick-ask-window":"native-timeline-window"} style={quickAsk?undefined:style}>
-    {!closing&&context?<WorkspaceApi value={apiOf(context.workspaceKey)}>{quickAsk?<QuickAskOverlay key={context.workspaceKey} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} close={close}/>:<Timeline key={context.workspaceKey} shortcut={context.shortcut} close={close} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} onExpandHome={()=>nativeTimelineWindow.expandHome(context.workspaceKey)} nativeOverlay localShortcut={new URLSearchParams(location.search).get('global')!=='1'}/>}</WorkspaceApi>:
+    {!closing&&context?<WorkspaceApi value={apiOf(context.workspaceKey)}><Part key={context.workspaceKey} kind="window" close={close}>{quickAsk?<QuickAskOverlay key={context.workspaceKey} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} close={close}/>:<Timeline key={context.workspaceKey} shortcut={context.shortcut} close={close} workspaceKey={context.workspaceKey} identity={context.identity} policyLocalOnly={context.homeLocalOnly} modelDefault={context.defaultModel} onExpandHome={()=>nativeTimelineWindow.expandHome(context.workspaceKey)} nativeOverlay localShortcut={new URLSearchParams(location.search).get('global')!=='1'}/>}</Part></WorkspaceApi>:
       <div className="card space-y-3"><p role={error?'alert':'status'}>{error||t(quickAsk?'Loading Quick Ask…':'Loading the timeline…')}</p>{!closing&&<button className="btn" onClick={()=>retry(n=>n+1)}>{t('Retry')}</button>}<button className="btn" onClick={close}>{t('Close')}</button></div>}
   </main>
 }

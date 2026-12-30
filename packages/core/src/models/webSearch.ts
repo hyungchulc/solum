@@ -33,20 +33,20 @@ When nothing has to be looked up, do not search, and reply {"answer": "", "pages
  */
 export async function searchWeb(
   db: OneDb,
-  { text, about, modelId, onDevice,pinnedName }: { /** All that it gets, as the user is told. */ text: string; /** What is in that, for the log. */ about: SentPart[]; modelId: string; onDevice?: boolean;pinnedName?:string|null },
+  { text, about, modelId, onDevice,pinnedName, hide = (text) => text }: { /** All that it gets, as the user is told. */ text: string; /** What is in that, for the log. */ about: SentPart[]; modelId: string; onDevice?: boolean;pinnedName?:string|null; /** See RoutedCall. */ hide?: (text: string) => string },
   { live, ...options }: CallOptions = {},
 ): Promise<WebFindings> {
   if (onDevice) throw told(ModelError, "A search of the web leaves this computer. Switch it off, or allow other models.");
   if (isChoosing(modelId) || modelId === LOCAL_MODEL || !canSearchWeb(modelId)) throw cannotSearch();
   let searched: string[] = [];
   const { reply } = await runRouted(db, {
-    usedFor: "web_search", about, modelId, pinnedName, task: "quick_lookup", textLength: RULES.length + text.length, bare: true, incognito: options.incognito,
+    usedFor: "web_search", about, modelId, pinnedName, task: "quick_lookup", textLength: RULES.length + text.length, bare: true, incognito: options.incognito, hide,
     run: async (id, _, send) => {
       const { text: said, usage, searched: words = [] } = await send({ system: RULES, prompt: text, effort: "low", web: true }, {
         // It says that it searches. What it found is for the next request, and no answer.
         timeoutMs: 90_000, ...options, ...(live && { live: liveSteps(live) }),
       });
-      searched = words;
+      searched = words.map(hide);
       return { reply: said, modelUsed: id, ...(usage && { usage }) };
     },
   });
@@ -59,7 +59,7 @@ export async function searchWeb(
   const pages = (Array.isArray(found.pages) ? found.pages as { title?: unknown; url?: unknown }[] : []).flatMap((page) => {
     const url = typeof page?.url === "string" && URL.canParse(page.url) ? new URL(page.url) : undefined;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) return [];
-    return [{ title: (typeof page.title === "string" && page.title.replace(/\s+/g, " ").trim().slice(0, 200)) || url.host, url: url.href }];
+    return [{ title: (typeof page.title === "string" && page.title.replace(/\s+/g, " ").trim().slice(0, 200)) || url.host, url: hide(url.href) === url.href ? url.href : url.origin + "/" }];
   });
   return {
     searched,

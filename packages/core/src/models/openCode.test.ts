@@ -350,9 +350,10 @@ it("offers each model whose terms are known, says which may learn, and starts no
 it("finds the program that it does not ask, says why, and never starts it", async () => {
   for (const command of ["grok", "agy", "cursor-agent"]) install(command);
   const models = (await detectAvailableModels({ includeOllama: false })).filter(({ id }) => ["cursor-agent"].includes(id));
-  expect(models.map(({ name, available }) => [name, available])).toEqual([["Cursor", false]]);
+  expect(models.map(({ name, available }) => [name, available])).toEqual([["cursor-agent", false]]);
   for (const { id, note } of models) {
-    expect(note).toMatch(/^Installed, but Solum does not ask it yet: /);
+    // Whose program it is was not looked at, because that would start it.
+    expect(note).toBe("Installed, but Solum does not ask it yet, and has not looked whose program it is.");
     await expect(askModel(id, request)).rejects.toThrow("cannot run");
     expect(await checkSignIn(id)).toBeNull();
     expect(called(id)).toBeUndefined();
