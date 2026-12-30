@@ -83,8 +83,12 @@ export interface ToolStep {
   withheld?: true;
   /** The user took the permission back while it ran, so Solum stopped it. */
   takenBack?: true;
-  /** Where Solum itself looked for an answer, with how much it found. Null when it could not look there, which is not the same as nothing. */
-  looked?: { place: LookPlace; found: number | null }[];
+  /**
+   * Where Solum itself looked for an answer, with how much it found. Null when it could not look there, which is not the same as nothing.
+   * `why` says when that was no failure of the search: the memory is a plugin that the user has not allowed here, or one that no question
+   * which stays on this computer may reach, or it stopped answering while a page was read on.
+   */
+  looked?: { place: LookPlace; found: number | null; why?: "not_allowed" | "stays_here" | "read_on" }[];
   /** What was found and kept back because of the apps and words that the user excludes now. No model is told. */
   keptBack?: number;
 }

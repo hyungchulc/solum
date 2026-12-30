@@ -114,14 +114,20 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ...["advanced.dataRetentionDays", "advanced.shrinkCapturePicturesDays", "advanced.soundRetentionDays", "advanced.trashRetentionDays", "privacy.sentRetentionDays"]
     .flatMap((path) => [[path, 7, 0, 0], [path, 0, 7, 0], [path, 7, 90, 90], [path, 90, 7, 90]] as [string, unknown, unknown, unknown][]),
   ["advanced.backupsKept", 1, 9, 9], ["advanced.backupsKept", 9, 1, 1],
-  ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["general.voiceLanguage", "ja-JP", "", "ja-JP"], ["memory.embeddingModel", "nomic", "", "nomic"],
+  ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["general.voiceLanguage", "ja-JP", "", "ja-JP"], ["general.voiceAnswerVoice", "voice:Yuna", "", "voice:Yuna"], ["general.voiceAnswerSpeed", "fast", "slow", "fast"], ["memory.embeddingModel", "nomic", "", "nomic"],
   // Both are of Solum. A plugin has a test of its own below.
   ["memory.activeSystem", "llm-wiki", "memory-forest", "llm-wiki"], ["memory.activeSystem", "memory-forest", "llm-wiki", "memory-forest"],
   ["models.limitWarnings", false, true, false], ["models.limitWarningPct", 50, 90, 50],
   // What leaves this computer for Home, and what private mode takes out: on in either is less.
   ...["privacy.homeLocalOnly", "privacy.privateMode", "privacy.privateLocalOnly"].flatMap((path) => [[path, true, false, true], [path, false, true, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
-  // The sound of voice input goes away, and what was said goes out unread, only where the user has it so now.
-  ...["privacy.homeWebSearch", "models.autoTaskProposals", "general.voiceElsewhere", "general.voiceSendOnRelease"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
+  // The sound of voice input goes away, what was said goes out unread, and answers are read aloud, only where the user has it so now.
+  ...["privacy.homeWebSearch", "models.autoTaskProposals", "general.voiceElsewhere", "general.voiceSendOnRelease", "general.voiceAnswers"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
+  // Quick write hears, reads and writes in other apps, so no restore switches it on, also where it is on now.
+  ...[[true, true], [true, false], [false, true]].map(([backup, now]) => ["general.quickWrite", backup, now, false] as [string, unknown, unknown, unknown]),
+  ...["general.quickWriteCleanUp", "general.quickWriteContext", "general.quickWriteHistory"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
+  ["general.quickWritePreview", "long", "always", "always"], ["general.quickWritePreview", "always", "long", "always"], ["general.quickWritePreview", "long", "long", "long"], ["general.quickWriteAskShortcut", "Control+Alt+J", "Control+Alt+K", "Control+Alt+J"],
+  // One yes for one plugin, and none that only the backup has.
+  ["memory.homePlugin", "custom:mem0", "", ""], ["memory.homePlugin", "", "custom:mem0", ""], ["memory.homePlugin", "custom:mem0", "custom:mem0", "custom:mem0"], ["memory.homePlugin", "custom:a", "custom:b", ""],
   ["privacy.privateNames", ["Old", "Both"], ["Both", "New"], ["Both", "New", "Old"]], ["privacy.privateNames", [], ["New"], ["New"]],
 ];
 

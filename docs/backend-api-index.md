@@ -49,7 +49,7 @@ Two header rules matter for wiring:
   port. It is a browser-origin / CSRF-style marker, **not authentication of the workspace owner**: a local
   process can set it freely. Only the managed launch credential together with the exact `X-Solum-Workspace`
   distinguishes owner authority (see the next bullet and #607). A route in the table marked **yes** answers 403
-  without the header. It is either the `startsPrograms` wrapper (starts programs or loads code — 72 routes) or
+  without the header. It is either the `startsPrograms` wrapper (starts programs or loads code — 78 routes) or
   a check inside the handler (the list is in §4.3).
 - **Managed authority** (`X-Solum-Request: 1` **and** the managed launch credential **and** an explicit
   `X-Solum-Workspace` equal to the open workspace) — the real owner-authority boundary. Required by the six
@@ -134,6 +134,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
 | GET | `/api/notices` | — | read | — | — | Notices list |
 | POST | `/api/notices/seen` | — | write | — | — | Marks notices seen |
+| POST | `/api/notices/claim` | — | write | — | #735 | Asks whether this window is the one to show a message about what is due. Yes once for each |
 | GET | `/api/doctor` | yes | read | — | — | Setup doctor: runs checks (may start programs) and returns the report, and beside it the whole paths of the AI programs |
 | POST | `/api/problem-report` | yes | pure | — | — | Builds the problem report text from the selected parts |
 | GET | `/api/privacy-overview` | yes | read | — | #384 | Privacy at a glance: what is here, what can leave, how long kept |
@@ -172,7 +173,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/records` | — | read | — | — | Lists records (`ids`, `type`, `status`, `tag`, `q`, `bookmarked`) |
 | POST | `/api/records` | — | write | — | — | Creates a record |
-| PATCH | `/api/records/:id` | — | write | — | — | Updates a record |
+| PATCH | `/api/records/:id` | — | write | — | — | Updates a record. `scope` (`one`, `series`) says whom a change of a task that repeats is for |
+| POST | `/api/records/:id/skip` | — | write | — | — | Leaves this one time of a task that repeats out, and makes the next one |
 | DELETE | `/api/records/:id` | — | write | — | — | Moves a record to the trash |
 | POST | `/api/records/:id/summary` | — | write | — | — | Summarizes a meeting record (model call) |
 | POST | `/api/records/:id/todos` | — | write | — | — | Makes tasks of chosen to-dos in the summary of a meeting, each once |
@@ -203,6 +205,12 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/recording/end` | cond. | write | — | — | Ends a recording; `completed: true` (a normal stop, needs `lease`) is honoured only with `X-Solum-Request: 1`, otherwise audio is kept without enrolling a transcript/summary |
 | POST | `/api/speech` | yes (managed) | pure | — | #184 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else |
 | POST | `/api/speech/language` | yes (managed) | pure | — | #184 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito |
+| GET | `/api/quick-write` | yes | pure | — | #185 | What the window of Quick write needs of the settings at a press: `general`, `appearance`, the excluded apps, private mode, incognito, and whether this Mac recognizes speech |
+| POST | `/api/quick-write` | yes | write | ⚠ sent text | #185 | Has the model of the settings write a text from `request`, `selection`, `draft`, `window` and `app`: outbound, recorded in the sent log. No tools, and nothing is stored. Refused while Quick write is off and for an excluded app |
+| POST | `/api/quick-write/clean-up` | yes | write | ⚠ sent text | #185 | Has a model set the punctuation of dictated `words`: outbound, recorded in the sent log |
+| GET | `/api/quick-write/history` | yes | pure | — | #185 | The last 50 texts that were inserted or copied |
+| POST | `/api/quick-write/history` | yes | write | — | #185 | Adds one, unless the list or Quick write is off or Solum is incognito: `{ kept }` |
+| DELETE | `/api/quick-write/history` | yes | write | — | #185 | Empties the list |
 | POST | `/api/captions/translate` | — | pure | — | — | Translates live caption lines |
 | POST | `/api/captions/answer` | — | write | ⚠ sent text | — | Answers a question from meeting captions with the allowed tools: sends captions to a model (outbound, recorded in the sent log) |
 | POST | `/api/views` | — | write | — | — | Creates a saved view |
@@ -283,8 +291,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/conversations/:id` | — | write | — | #385 | Deletes a conversation (the first of two registrations — the guard — answers; the duplicate at line 2732 is dead) |
 | POST | `/api/models/learn-once` | — | write | — | — | "Use once" for a learn/train terms model — kept in memory for the next request only |
 | POST | `/api/channels/:id/chats` | — | read | — | — | Lists the confirmed chats of a channel (e.g. iMessage) |
-| POST | `/api/channels/:id` | — | write | — | — | Connects a channel |
-| PATCH | `/api/channels/:id` | — | write | — | — | Switches a channel's consent |
+| POST | `/api/channels/:id` | — | write | — | — | Connects a channel; `records: true` once the user was told that it reads records |
+| PATCH | `/api/channels/:id` | — | write | — | — | Switches a channel on or off (`enabled`), or whether answers there may come from records (`records`); one of them at a time |
 | DELETE | `/api/channels/:id` | — | write | — | — | Disconnects a channel |
 | POST | `/api/chats/preview` | — | read | — | — | Previews a ChatGPT/Claude export import |
 | POST | `/api/chats/import` | — | write | — | — | Imports chats from an export |
@@ -378,7 +386,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/calendars` | — | read | — | — | Lists calendar accounts (CalDAV / .ics), with their calendars and task lists |
 | POST | `/api/calendars` | yes | write | — | — | Adds a calendar account |
-| PATCH | `/api/calendars/:id` | yes | write | — | — | Changes one thing of a calendar account: `enabled`, `address`, `password`, or a `calendar` or a `taskList` with one of `chosen`, `writes`, `takesNew`, `missing` (`trash`/`keep`), or `event` or `task` and `there` (`delete`/`keep`) |
+| PATCH | `/api/calendars/:id` | yes | write | — | — | Changes one thing of a calendar account: `enabled`, `address`, `password`, or a `calendar` or a `taskList` with one of `chosen`, `tells` (whether Solum tells when what is in it is due), `writes`, `takesNew`, `missing` (`trash`/`keep`), or `event` or `task` and `there` (`delete`/`keep`) |
 | DELETE | `/api/calendars/:id` | yes | write | — | — | Removes a calendar account |
 | POST | `/api/calendars/:id/look` | yes | read | — | — | Looks at a calendar (fetches events) |
 | POST | `/api/calendars/:id/sync` | yes | write | — | — | Syncs a calendar account: its calendars and task lists, both ways where the user has allowed it |
@@ -693,7 +701,7 @@ revoke and decline).
 
 ### 4.3 The `X-Solum-Request: 1` set, for reference
 
-Beyond the 72 `startsPrograms` routes (`yes` in the tables), these handlers check the header themselves:
+Beyond the 78 `startsPrograms` routes (`yes` in the tables), these handlers check the header themselves:
 `POST /api/annotations/prepare`, `POST /api/annotations/sent`, `POST /api/cli-permissions/audit/prune`,
 `POST /api/cli-permissions/probes/prune`, `POST /api/forest-proposals/prune`, the seven changes under `/api/forest-grants`,
 `POST /api/layouts/:kind/reset`, `POST /api/layouts/:kind/import`,

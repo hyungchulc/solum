@@ -317,10 +317,29 @@ describe("Tasks", () => {
     expect(await list(now)).toContainEqual({ id: "task:run-good", kind: "task_ended", at: "2030-01-01T12:00:00.000Z", seen: false, recordId: good, title: "good", outcome: "done" });
     await notices.markSeen(["task:run-good"], now);
     expect((await list(now)).find(({ id }) => id === "task:run-good")!.seen).toBe(true);
+    // Why it is unclear is told when Solum itself has stopped in the middle, and only then.
+    expect((await list(now)).find(({ id }) => id === "task:run-cut")).not.toHaveProperty("cutOff");
+    db.sqlite.exec("UPDATE task_api_starts SET cut_off = 1 WHERE run_id IN ('run-cut', 'run-bad')");
+    expect((await list(now)).flatMap((notice) => "cutOff" in notice ? [notice.id] : [])).toEqual(["task:run-cut"]);
     // The user has looked at the unclear one and said so.
     db.sqlite.exec("UPDATE task_api_starts SET reconciled_at = '2030-01-01T13:00:00Z' WHERE run_id = 'run-cut'");
     db.deleteRecord(good);
     expect(await tasks()).toEqual([["bad", "failed"]]);
     expect(await tasks(new Date("2030-01-09T00:00:00Z"))).toEqual([]);
+  });
+});
+
+describe("What is due", () => {
+  it("is one notice for all that came together, with the time of the next, and goes when it is done", async () => {
+    const at = (minutes: number) => new Date(Date.now() + minutes * 60_000), task = (title: string, minutes: number) => db.createRecord({ type: "task", title, dueAt: at(minutes).toISOString(), provenance: "user_direct" });
+    const one = task("One", 5), two = task("Two", 5); task("Three", 60);
+    expect(await notices.list()).toMatchObject({ notices: [], nextAt: one.dueAt! < two.dueAt! ? one.dueAt : two.dueAt });
+    const [notice] = await list(at(6));
+    expect(notice).toMatchObject({ kind: "due", when: "now", seen: false, records: [{ id: one.id, title: "One", type: "task" }, { id: two.id }] });
+    await notices.markSeen([notice!.id], at(6));
+    db.updateRecord(one.id, { status: "done" }, "desktop_ui");
+    expect(await list(at(7))).toMatchObject([{ id: notice!.id, seen: true, records: [{ id: two.id }] }]);
+    db.updateRecord(two.id, { status: "done" }, "desktop_ui");
+    expect(await list(at(7))).toEqual([]);
   });
 });

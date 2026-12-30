@@ -999,11 +999,11 @@ mod tests {
             }
         }
         let _cleanup = Cleanup(dir.clone());
-        // Normal managed startup still uses the exact old stdin EOF receipt,
+        // Normal managed startup still uses the ordinary stdin challenge and receipt,
         // and ambient descriptor hints cannot activate the optional channel.
         let normal_script = r#"
           import {readManagedLaunch,announceManagedReady} from './src/managedLaunch.ts';
-          const managed=await readManagedLaunch();
+          const managed=await readManagedLaunch(()=>process.exit(0));
           if(!managed||managed.captureWriter||process.env.SOLUM_MANAGED_WRITER_FD!==undefined)process.exit(8);
           announceManagedReady(managed.digest,47821);setTimeout(()=>process.exit(0),5000);
         "#;
@@ -1037,7 +1037,7 @@ mod tests {
           import {spawnSync} from 'node:child_process'; import {fstatSync} from 'node:fs'; import {createRequire} from 'node:module';
           import {OneDb} from '@solum/core'; import {readManagedLaunch,announceManagedReady} from './src/managedLaunch.ts';
           const fd=Number(process.env.SOLUM_MANAGED_WRITER_FD);
-          const managed=await readManagedLaunch();
+          const managed=await readManagedLaunch(()=>process.exit(0));
           if(!managed?.captureWriter||process.env.SOLUM_MANAGED_WRITER_FD!==undefined)process.exit(9);
           const own=fstatSync(fd,{bigint:true});
           // Optional test-only unsigned/fake-pin module, never product loading.
@@ -1078,6 +1078,7 @@ mod tests {
             47821,
             Duration::from_secs(4),
             &cancel,
+            &mut |_| (),
         )
         .expect("actual Node inherited descriptor, readiness and descendant probe");
         let (stream, key, launch, live) = child.take_capture_writer_channel().unwrap().into_parts();
@@ -1199,6 +1200,7 @@ mod tests {
                 47821,
                 Duration::from_secs(4),
                 &cancel,
+                &mut |_| (),
             )
             .unwrap();
             let (stream, key, launch, live) =

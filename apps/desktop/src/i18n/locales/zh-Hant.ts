@@ -4238,6 +4238,8 @@ export const zhHant: LoadedTexts = {
   "Pair a device": "配對裝置",
   "Code for pairing": "配對代碼",
   "Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.": "請在裝置上輸入這個代碼。它只能使用一次，有效至 {time}。持有代碼的人都能要求連入，但仍需要你在這裡同意。",
+  "Scan the picture, or copy the text.": "掃描圖片，或複製文字。",
+  "QR code for pairing": "用於配對的 QR Code",
   "{name} wants to be let in": "{name} 要求連入",
   "Does the device show this number? If not, or if you do not know the device, say no.": "裝置上顯示的是這個數字嗎？如果不是，或你不認得這部裝置，請拒絕。",
   "It could then: {what}": "允許後它可以：{what}",

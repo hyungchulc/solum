@@ -113,10 +113,30 @@ describe('the first screen', () => {
     expect(launcher()).toBeTruthy()
   })
 
+  it('says over what today has that a calendar has stopped, and its notice leads to the card', async () => {
+    const account = { id: 'k', kind: 'ics', name: 'Work', host: 'h', enabled: true, running: false, stopped: '2026-12-29T00:15:00Z', taskLists: [], calendars: [{ id: 'w', name: 'Team', chosen: true, syncedAt: '2026-12-29T00:00:00Z', events: 1, unread: 0, unreadNames: [], withheld: 0, tells: false, asks: [] }] }
+    vi.spyOn(api, 'calendars').mockResolvedValue({ accounts: [account] } as never)
+    vi.spyOn(api, 'notices').mockResolvedValue({ unchecked: [], notices: [{ id: 'stopped:1', kind: 'connection_stopped', at: account.stopped, since: account.stopped, seen: false, source: 'calendar', account: 'k', of: 'calendar', cause: 'sign_in', name: 'Work' }] } as never)
+    await open()
+    // Also when nothing is planned: what is missing is as wrong as what is old.
+    expect(await card('Today').findByText(/^“Team” was last read .* What has changed there since is missing here\.$/)).toBeTruthy()
+    fireEvent.click(await card('Notices').findByRole('button', { name: /Work no longer lets Solum in/ }))
+    const shown = await screen.findByRole('article', { name: 'Work' })
+    await waitFor(() => expect(document.activeElement).toBe(shown))
+  })
+
   it('leads on to a task, and to where a notice is about', async () => {
     vi.spyOn(api, 'notices').mockResolvedValue({ unchecked: [], notices: [{ id: 'n1', kind: 'job_failed', at: '2026-12-30T00:00:00Z', seen: false, summary: '', job: { id: 'nightly', type: 'memory_reindex', name: 'Nightly index' } }] } as never)
     await open()
     fireEvent.click(await card('Notices').findByRole('button', { name: /Not seen yet/ }))
     await screen.findByRole('heading', { name: 'Scheduler', level: 1 })
+  })
+
+  it('opens the one task that a notice says is due', async () => {
+    vi.spyOn(api, 'notices').mockResolvedValue({ unchecked: [], notices: [{ id: 'due:now:1', kind: 'due', when: 'now', at: '2026-12-30T00:00:00Z', seen: true, records: [{ id: data.records[1]!.id, type: 'task', due: '2026-12-30', title: 'Buy bread' }] }] })
+    await open()
+    fireEvent.click(await card('Notices').findByRole('button', { name: 'A task is due' }))
+    expect(await screen.findByRole('dialog', { name: 'Edit record' })).toBeTruthy()
+    expect(screen.getByLabelText<HTMLInputElement>('Title').value).toBe('Buy bread')
   })
 })

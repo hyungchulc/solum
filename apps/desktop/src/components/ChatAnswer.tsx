@@ -2,7 +2,7 @@ import {useRef,useState,type ReactNode} from 'react'
 import {ChevronRight,RotateCcw} from 'lucide-react'
 import type {Bootstrap,ConversationTurn} from '../api'
 import type {LookPlace,ToolStep} from '../../../../packages/core/src/models/chatTools'
-import {useI18n,type MessageKey} from '../i18n'
+import {useI18n,type SupportedLocale,type MessageKey} from '../i18n'
 import {saidFirst,whyText} from '../i18n/said'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
@@ -35,6 +35,12 @@ const homeText=({reply,tools}:Pick<ConversationTurn,'reply'|'tools'>)=>{
   const change=tools?.find(step=>step.change)?.change
   return change?HOME_CHANGE_TEXTS[change.made==='create'?'created':'edited']:tools?.some(step=>step.tool==='change_record')||reply===HOME_CHANGE_TEXTS.notHere?Object.values(HOME_CHANGE_TEXTS).slice(2).find(text=>text===reply):undefined
 }
+/** What of an answer is shown, and read aloud. */
+export const answerText=(answer:Pick<ConversationTurn,'reply'|'modelUsed'|'tools'>,t:(key:MessageKey)=>string,locale:SupportedLocale):string=>{
+  const own=homeText(answer)
+  return own?t(own):answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='This is the job as Solum would save it. Nothing is saved before your yes.'?t('This is the job as Solum would save it. Nothing is saved before your yes.')
+  :answer.reply==='No job was proposed. Say in one message what should happen and when.'?t('No job was proposed. Say in one message what should happen and when.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
+}
 function AnswerHeader({identity,model,children}:{identity?:Identity;model?:string;children?:ReactNode}) {
   return <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong>{model&&<span aria-hidden="true">·</span>}</>}{model&&<span dir="auto">{model}</span>}{children}</div>
 }
@@ -47,11 +53,14 @@ export function PartialAnswer({text,identity,model,writing}:{text:string;identit
   </article>
 }
 const PLACES={records:'Notes, tasks and events',captures:'Captures of the screen',meetings:'Meetings',memory:'Memory'} as const satisfies Record<LookPlace,MessageKey>
+type Look=NonNullable<ToolStep['looked']>[number]
+/** Why the memory was left out, which is not that it failed, or that it was lost on the way. */
+const WHY={not_allowed:'Home did not search your memory, because it is a plugin that you have not allowed there. You can allow it in Settings → Memory.',stays_here:'Your memory was not searched, because it is a plugin and this question stays on this computer.',read_on:'The memory stopped responding while a page was read, so something may be missing here.'} as const satisfies Record<NonNullable<Look['why']>,MessageKey>
 /** Where Solum looked for this answer. A place that failed once and was searched after that has been searched. */
-function looksOf(steps:readonly ToolStep[]=[]):{nothing:LookPlace[];failed:LookPlace[];keptBack:number} {
-  const looks=steps.flatMap(step=>step.looked??[]),places=(Object.keys(PLACES) as LookPlace[]).filter(place=>looks.some(look=>look.place===place))
+function looksOf(steps:readonly ToolStep[]=[]):{nothing:LookPlace[];failed:LookPlace[];why:NonNullable<Look['why']>[];keptBack:number} {
+  const all=steps.flatMap(step=>step.looked??[]),looks=all.filter(look=>!look.why),places=(Object.keys(PLACES) as LookPlace[]).filter(place=>looks.some(look=>look.place===place))
   const found=(place:LookPlace)=>looks.filter(look=>look.place===place&&look.found!==null)
-  return {nothing:places.filter(place=>found(place).length&&found(place).every(look=>!look.found)),failed:places.filter(place=>!found(place).length),keptBack:Math.max(0,...steps.map(step=>step.keptBack??0))}
+  return {nothing:places.filter(place=>found(place).length&&found(place).every(look=>!look.found)),failed:places.filter(place=>!found(place).length),why:[...new Set(all.flatMap(look=>look.why&&look.why in WHY?[look.why]:[]))],keptBack:Math.max(0,...steps.map(step=>step.keptBack??0))}
 }
 
 type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'|'unfinished'>
@@ -63,8 +72,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   /** Only for an answer that is saved. */
   rating?:ReactNode}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null),[shown,setShown]=useState(false)
-  const own=homeText(answer),text=own?t(own):answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='This is the job as Solum would save it. Nothing is saved before your yes.'?t('This is the job as Solum would save it. Nothing is saved before your yes.')
-    :answer.reply==='No job was proposed. Say in one message what should happen and when.'?t('No job was proposed. Say in one message what should happen and when.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
+  const text=answerText(answer,t,locale)
   // An account can stand behind a model, and such a pair has no row of its own.
   const nameOf=(id:string)=>accountIn(id)?nameOfModel(models,id,t):modelName(id)
   const instead=insteadText(locale,answer.routing,answer.modelUsed,nameOf)
@@ -99,6 +107,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}
     {!!answer.web?.searched.length&&!answer.web.pages.length&&<p className="chat-answer-warning">{t('The search named no page, so check this answer yourself.')}</p>}
     {!!looked.failed.length&&<p className="chat-answer-warning" role="status">{t('Could not look here, so something may be there all the same: {places}',{places:looked.failed.map(place=>t(PLACES[place])).join(' · ')})}</p>}
+    {looked.why.map(why=><p key={why} className="chat-answer-warning" role="status">{t(WHY[why])}</p>)}
     {!count&&!!looked.nothing.length&&<p className="chat-answer-warning">{t('Looked here and found nothing that fits: {places}',{places:looked.nothing.map(place=>t(PLACES[place])).join(' · ')})}</p>}
     {toolWarnings.map((step,index)=><p key={index} className="chat-answer-warning">{step.server}: {step.tool} · {step.outcome==='failed'&&t('Failed. It may have changed something all the same.')}{step.takenBack&&' '+t('You took the permission back while it ran, so Solum stopped it.')}{step.withheld&&' '+t('This has words that you have excluded, so no model got it.')}</p>)}
     <div className="chat-answer-actions">

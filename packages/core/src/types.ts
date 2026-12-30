@@ -1,3 +1,4 @@
+import type { TaskRepeat } from "./calendar/repeat.js";
 import type { CaptionLanguage } from "./captions/captions.js";
 import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
@@ -116,6 +117,8 @@ export interface OneDbRecord {
   dueAt?: string;
   startAt?: string;
   endAt?: string;
+  /** Of a task that repeats: how, and which one of the series this is. */
+  repeat?: TaskRepeat;
   /** Set while the record is bookmarked. */
   bookmarkedAt?: string;
   /** Ids of the records it is part of, such as the project of a task. Left out when there are none. */
@@ -163,6 +166,11 @@ export interface MemorySearchHit {
   layer: MemoryLayer;
   line: number;
   excerpt: string;
+  /** From when the line is: the day or month in it or in a heading above, else the day on which the page was changed last. Missing where the memory cannot tell. */
+  date?: string;
+  dateOf?: "line" | "page";
+  /** Two more lines of the page at most, where they match about as well. */
+  also?: { line: number; excerpt: string; date?: string }[];
   score: number;
   /** What each part of the search says, from 0 to 1. Only parts that were used are here. */
   scores?: MemoryHitScores;
@@ -457,7 +465,11 @@ export interface ChannelAdapterInfo {
   configured: boolean;
   enabled: boolean;
   /** The one chat that Solum answers in. */
-  chat?: { name: string; people: string[]; names: string[] };
+  chat?: {
+    name: string; people: string[]; names: string[];
+    /** Whether answers there may come from tasks, events and notes, and not only from the memory. */
+    records: boolean;
+  };
   /** Why the last check or answer failed. */
   problem?: string;
   /** For the app, to show the problem in its language. */
@@ -596,12 +608,37 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
+    /** Tell when a task is due and before an event begins. */
+    dueReminders: boolean;
+    /** The hour at which a task or an event of a whole day is told. */
+    dueDayHour: number;
+    /** So many minutes before its time. 0 is at its time. */
+    dueTaskLeadMin: number;
+    dueEventLeadMin: number;
     /** What is spoken into the message field of a chat. Empty is the language of the captions, and without one that of the app. */
     voiceLanguage: "" | CaptionLanguage;
     /** Letting go of the microphone button of a chat also sends the message. */
     voiceSendOnRelease: boolean;
     /** Voice input may use a speech recognition that cannot promise to keep the sound on this computer. */
     voiceElsewhere: boolean;
+    /** Answers to spoken messages are read aloud. */
+    voiceAnswers: boolean;
+    /** The voice of this computer for that, by its address there. Empty, or one that is not here, leaves it to the language of the answer. */
+    voiceAnswerVoice: string;
+    voiceAnswerSpeed: "slow" | "normal" | "fast" | "faster";
+    /** Quick write (#185): three shortcuts of the Mac app that put words at the cursor of another app. Off until the user turns it on. */
+    quickWrite: boolean;
+    quickWriteDictateShortcut: string;
+    quickWriteAskShortcut: string;
+    quickWriteTypeShortcut: string;
+    /** A model sets the punctuation of what was dictated. */
+    quickWriteCleanUp: boolean;
+    /** Besides the request and what is selected, the model gets the text of the window in front and notes from the memory. */
+    quickWriteContext: boolean;
+    /** Whether a short text of a model is shown before it is inserted, too. */
+    quickWritePreview: "always" | "long";
+    /** A short list of what was inserted, on this computer. */
+    quickWriteHistory: boolean;
     /** False until the user finishes the first-run Setup. A new workspace opens Setup by itself until then. */
     onboardingCompleted: boolean;
   };
@@ -665,6 +702,8 @@ export interface SolumSettings {
     keywordWeight: number; vectorWeight: number; hierarchyWeight: number; rerank: boolean;
     /** An embedding model in Ollama on this computer. Empty means that pages are not compared by meaning. */
     embeddingModel: string;
+    /** The memory plugin that Home may search, or empty. It gets words of the question, and can be a program that sends them on, so a yes counts for this one alone. */
+    homePlugin: string;
   };
   connections: {
     mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;

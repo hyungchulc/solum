@@ -4,6 +4,7 @@ import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { backupFolder, StaleBackupError, verifyFolder } from "../backup/backup.js";
+import { onDatabase, type OnStart, type StartProgress } from "../backup/progress.js";
 import { applyRestore, prepareRestore, restoreStatus, withRestoreLease } from "../backup/restore.js";
 import { readBackupFolder } from "./backupFolderPointer.js";
 import { checkDatabaseIntegrity, type DatabaseIntegrityResult } from "./integrity.js";
@@ -303,7 +304,9 @@ function recoveryOf(journal: RecoveryJournal): DatabaseRecovery {
   };
 }
 
-async function decide(workspaceDir: string, journal: RecoveryJournal): Promise<void> {
+async function decide(workspaceDir: string, journal: RecoveryJournal, progress?: OnStart): Promise<void> {
+  // Several backups can be looked at, and each more than once, so there is no percentage of the whole.
+  const recovering = progress && (({ percent: _, ...news }: Partial<StartProgress>) => progress({ ...news, step: "recover" }));
   const damagedDb = join(workspaceDir, journal.damagedDir, "solum.db");
   const remembered = readSettingFromDatabase(damagedDb, "advanced.backupDir");
   // The pointer beside the workspace is Solum's own file and wins; the damaged database is only a second memory of it.
@@ -347,7 +350,7 @@ async function decide(workspaceDir: string, journal: RecoveryJournal): Promise<v
   for (const name of names) {
     let manifest;
     try {
-      manifest = await verifyFolder(join(root, name));
+      manifest = await verifyFolder(join(root, name), { tell: recovering });
     } catch {
       sawDamaged = true;
       continue;
@@ -365,7 +368,7 @@ async function decide(workspaceDir: string, journal: RecoveryJournal): Promise<v
     }
     try {
       // Bind the restore to the exact manifest digest that was just verified, so nothing can be swapped in between.
-      await prepareRestore({ workspaceDir }, configured, name, { workspace: workspaceDir, folder: configured, digest: manifest.digest });
+      await prepareRestore({ workspaceDir }, configured, name, { workspace: workspaceDir, folder: configured, digest: manifest.digest }, undefined, { progress: recovering });
     } catch (error) {
       if (error instanceof StaleBackupError) {
         // The backup, its folder or its manifest changed since the check above: not the verified copy any more.
@@ -375,7 +378,7 @@ async function decide(workspaceDir: string, journal: RecoveryJournal): Promise<v
       return finish("awaiting-choice", { reason: "restore-failed", candidate: name, folder: root });
     }
     try {
-      const applied = await applyRestore(workspaceDir);
+      const applied = await applyRestore(workspaceDir, recovering);
       if (applied?.done && !applied.problem) return finish("restored", { backup: { name, folder: root } });
     } catch {
       // The restore did not happen. The damaged files stay in damagedDir; the owner can choose what to do.
@@ -397,9 +400,10 @@ async function decide(workspaceDir: string, journal: RecoveryJournal): Promise<v
  */
 export async function checkAndRecoverDatabase(
   workspaceDir: string,
-  options: { dbPath?: string; now?: Date; busyTimeoutMs?: number } = {},
+  options: { dbPath?: string; now?: Date; busyTimeoutMs?: number; progress?: OnStart } = {},
 ): Promise<RecoverDatabaseResult> {
   const dbPath = options.dbPath ?? join(workspaceDir, "solum.db");
+  options.progress?.(onDatabase("database", dbPath));
   const probe = probeDatabase(dbPath, { busyTimeoutMs: options.busyTimeoutMs });
   const now = options.now ?? new Date();
   const failReport = (): DatabaseIntegrityReport => (probe.status === "fail" ? probe : {
@@ -464,7 +468,7 @@ export async function checkAndRecoverDatabase(
         journalToRun.step = "moved";
         writeJournal(workspaceDir, journalToRun);
       }
-      await decide(workspaceDir, journalToRun);
+      await decide(workspaceDir, journalToRun, options.progress);
       return { integrity, recovery: recoveryOf(journalToRun) };
     });
   } catch (error) {

@@ -11,9 +11,10 @@ import { TaskAnswers,type TaskAnswerState } from "./taskAnswers.js";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const MAX_CONCURRENT = 4;
 const MAX_PROVIDER_WORKERS = 2;
-// An acknowledged terminal unknown is still uncertain: only the global start
-// blocker is taken away. A live or unverified running owner is never cleared.
-const BLOCKS_START="(state='running' OR (state='uncertain' AND (reconciled_at IS NULL OR datetime(reconciled_at) IS NULL OR reconciliation_digest IS NULL OR length(reconciliation_digest)<>64 OR reconciliation_digest GLOB '*[^0-9a-f]*')))";
+// One Task runs at a time. One that is unclear holds up nobody else: what it reserved still counts against every budget.
+const BLOCKS_START="state='running'";
+// What waits for the user to look at it. An acknowledged terminal unknown is still uncertain and only leaves this list.
+const UNREVIEWED="(state='running' OR (state='uncertain' AND (reconciled_at IS NULL OR datetime(reconciled_at) IS NULL OR reconciliation_digest IS NULL OR length(reconciliation_digest)<>64 OR reconciliation_digest GLOB '*[^0-9a-f]*')))";
 const digestValid=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
 const whenValid=(value:unknown):value is string=>typeof value==="string"&&Number.isFinite(Date.parse(value));
 const nonnegative=(value:unknown):value is number=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=0;
@@ -24,6 +25,10 @@ export interface TaskReconciliationPreview {
   eligible:boolean; reason:TaskReconciliationReason; digest?:string; acknowledgedAt?:string;
   reservedCostMicros?:number; reservedTokens:{model:string;tokens:number}[];
   workers:{workerId:string;state:string;possiblySent:boolean;uncertain:boolean;sentAt?:number;receiptAt?:number}[];
+  /** When the last worker that may still be at work has run out of time, so that the Task can be reviewed. */
+  waitUntil?:number;
+  /** Solum stopped while it ran. */
+  cutOff?:true;
 }
 
 const strings = (raw: unknown): string[] => {
@@ -80,7 +85,7 @@ export class TaskLifecycle {
   private closing = false;
   constructor(private readonly db:OneDb, private readonly adapter = taskModelAdapter) {
     this.admissions = new TaskAdmissions(db);
-    this.dispatch = new TaskDispatch(db);
+    this.dispatch = new TaskDispatch(db,Date.now,{driven:runId=>db.sqlite.prepare("SELECT 1 FROM task_api_starts WHERE run_id=? AND state='running'").get(runId)!==undefined});
     installTaskLifecycleSchema(db);
     this.answers = new TaskAnswers(db,this.admissions,this.dispatch,{closing:()=>this.closing,running:runId=>this.active.has(runId),
       current:run=>{const {workspace,policyRevision,localOnly}=this.policy();return !localOnly&&run.workspace===workspace&&run.policyRevision===policyRevision;}});
@@ -89,6 +94,12 @@ export class TaskLifecycle {
   /** Says in the chat what a run that nobody drives any more has brought, also after an incognito session. It asks no model. */
   settleAnswers() {
     try{this.answers.settle();}catch(error){console.error(`The results of a Task: ${(error as Error).message}`);}
+  }
+  /** Only for the solumd that has just got the lock of this workspace, before its first Task: whoever else drove a Task is gone then. A
+   * program that they had started can have gone on, so its worker stays unclear until its time is over. Nothing is sent again, and what
+   * was reserved stays reserved. */
+  settleCutOff():number {
+    return this.db.transaction(()=>this.db.sqlite.prepare("UPDATE task_api_starts SET state='uncertain',finished_at=?,cut_off=1 WHERE state='running'").run(new Date().toISOString()).changes as number);
   }
   private requireOpen() {
     if(this.closing) throw new HttpError(409,"Task execution is closing.");
@@ -194,7 +205,8 @@ export class TaskLifecycle {
     const receiptDigest=reason==="ready"?hash({domain:"solum-task-uncertainty-v1",runId,workspace:start.workspace,state:start.state,reservedCost:start.reserved_cost,startedAt:start.started_at,finishedAt:start.finished_at,
       admission:admission&&{...admission,plan:admission.plan===null?null:hash(admission.plan)},
       workers:workers.map(row=>({...row,result:row.result===null?null:hash(row.result)})),tokens}):undefined;
-    return {runId,...(typeof admission?.record_id==="string"&&{recordId:admission.record_id}),...(typeof admission?.state==="string"&&{admissionState:admission.state}),
+    const leases=workers.flatMap(row=>(row.state==="claimed"||row.state==="sending")&&nonnegative(row.lease_until)?[row.lease_until]:[]);
+    return {runId,...(reason==="worker_still_claimed"&&leases.length&&{waitUntil:Math.max(...leases)}),...(start.state==="uncertain"&&start.cut_off===1&&{cutOff:true as const}),...(typeof admission?.record_id==="string"&&{recordId:admission.record_id}),...(typeof admission?.state==="string"&&{admissionState:admission.state}),
       ...(whenValid(start.started_at)&&{startedAt:start.started_at}),...(whenValid(start.finished_at)&&{finishedAt:start.finished_at}),eligible:reason==="ready",reason,
       ...(receiptDigest&&{digest:receiptDigest}),...(acknowledged&&{digest:start.reconciliation_digest as string,acknowledgedAt:start.reconciled_at as string}),
       ...(nonnegative(start.reserved_cost)&&{reservedCostMicros:start.reserved_cost}),reservedTokens:tokens.flatMap(row=>typeof row.model==="string"&&nonnegative(row.reserved_tokens)?[{model:row.model,tokens:row.reserved_tokens}]:[]),
@@ -206,15 +218,15 @@ export class TaskLifecycle {
   reconciliationBlockers() {
     return this.db.transaction(()=>{
       const workspace=workspaceKey(this.db);
-      const rows=this.db.sqlite.prepare(`SELECT run_id FROM task_api_starts WHERE workspace=? AND ${BLOCKS_START} ORDER BY started_at,run_id LIMIT 64`).all(workspace);
-      const other=Number(this.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM task_api_starts WHERE workspace<>? AND ${BLOCKS_START}`).get(workspace)!.n);
-      const total=Number(this.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM task_api_starts WHERE workspace=? AND ${BLOCKS_START}`).get(workspace)!.n);
+      const rows=this.db.sqlite.prepare(`SELECT run_id FROM task_api_starts WHERE workspace=? AND ${UNREVIEWED} ORDER BY started_at,run_id LIMIT 64`).all(workspace);
+      const other=Number(this.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM task_api_starts WHERE workspace<>? AND ${UNREVIEWED}`).get(workspace)!.n);
+      const total=Number(this.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM task_api_starts WHERE workspace=? AND ${UNREVIEWED}`).get(workspace)!.n);
       return {blockers:rows.flatMap(row=>{const preview=this.reconciliationEvidence(String(row.run_id));return preview?[preview]:[]}),otherWorkspace:other,truncated:total>rows.length};
     });
   }
   /** Explicit acknowledgement of a terminal unknown only. It does not establish
    * worker non-delivery, release any reservation, repeat work or clear a living
-   * owner. Exact reviewed evidence is compared under the same SQLite write lock. */
+   * owner. No other Task waits for it. Exact reviewed evidence is compared under the same SQLite write lock. */
   reconcile(runId:string,raw:unknown) {
     this.requireOpen();
     const body=object(raw,["receiptDigest","acknowledgesPossibleDelivery"]),receiptDigest=body.receiptDigest;
@@ -314,7 +326,7 @@ export class TaskLifecycle {
     allowed(plan);
     const authority=()=>this.authority(plan);
     const before=authority(), reserved=plan.budget.maxCostMicros;
-    // Serialize Task runs across processes. A running or unacknowledged unknown outcome blocks further starts, never retries.
+    // Serialize Task runs across processes. One that runs blocks further starts.
     // Count every Task reservation in the monthly period plus recorded usage (deliberately conservative double count).
     // Independently dispatched Home/other work and provider fees cannot be made hard limits by CLI contracts.
     this.db.transaction(()=>{
@@ -323,7 +335,7 @@ export class TaskLifecycle {
       const current=authority(), now=new Date(), budget=budgetStatus(this.db,now);
       if(current.localOnly||current.workspace!==inspected.run.workspace||current.policyRevision!==inspected.run.policyRevision||
         current.policyRevision!==before.policyRevision||this.db.sqlite.prepare(`SELECT 1 FROM task_api_starts WHERE ${BLOCKS_START}`).get())
-        throw new HttpError(409,"A Task is running, uncertain, or the policy changed.");
+        throw new HttpError(409,"A Task is running, or the policy changed.");
       const tokens=this.reservedTokens(plan,!!answerDigest),blocker=this.budgetBlocker(plan,tokens,now,budget);
       if(blocker==="budget_configuration_invalid")throw new HttpError(409,"Task budget settings or reservation cannot be verified. Check Settings and ask for a new Task proposal.");
       if(blocker==="monthly_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured monthly budget.");
@@ -349,10 +361,10 @@ export class TaskLifecycle {
         // A worker still queued when the run ends never went out (a session or a budget stopped it): the run is not
         // finished, it is uncertain, and nothing of it is replayed.
         const uncertain=snapshot.workers.some(row=>row.uncertain||row.state==="claimed"||row.state==="sending"||row.state==="queued");
-        this.db.sqlite.prepare("UPDATE task_api_starts SET state=?,finished_at=? WHERE run_id=? AND state='running'").run(uncertain?"uncertain":"finished",new Date().toISOString(),runId);
+        this.db.sqlite.prepare("UPDATE task_api_starts SET state=?,finished_at=?,cut_off=? WHERE run_id=? AND state='running'").run(uncertain?"uncertain":"finished",new Date().toISOString(),Number(uncertain&&this.closing),runId);
         return this.inspect(runId);
       }catch{
-        this.db.sqlite.prepare("UPDATE task_api_starts SET state='uncertain',finished_at=? WHERE run_id=?").run(new Date().toISOString(),runId);
+        this.db.sqlite.prepare("UPDATE task_api_starts SET state='uncertain',finished_at=?,cut_off=? WHERE run_id=?").run(new Date().toISOString(),Number(this.closing),runId);
         throw new HttpError(409,"Task execution outcome is uncertain. It will not retry.");
       }finally{signal.removeEventListener("abort",onAbort);}
     })();
@@ -360,11 +372,12 @@ export class TaskLifecycle {
     // From here on the answer in the chat has a life of its own, so whoever started the Task hears at once that the workers are done.
     try{return await work;}finally{this.active.delete(runId);this.answers.tell(runId);}
   }
-  /** Native tray only needs a boolean for truly owned, nonexpired dispatch attempts. No title, model, input or output. */
-  hasRunningWorkers(now=Date.now()):boolean {
+  /** Native tray only needs a boolean for truly owned dispatch attempts. No title, model, input or output. Whether the time of one is
+   * over is counted by its owner, in working time, and not by the clock on the wall. */
+  hasRunningWorkers():boolean {
     return [...this.active.keys()].some(id=>{
       try{const run=this.admissions.peek(id);return run?.state==="admitted"&&run.workspace===workspaceKey(this.db)&&this.dispatch.activity(id).some(worker=>worker.state==="sending"&&
-        worker.uncertain===false&&typeof worker.leaseUntil==="number"&&Number.isFinite(worker.leaseUntil)&&worker.leaseUntil>now);}
+        worker.uncertain===false);}
       catch{return false;}
     });
   }
@@ -412,8 +425,7 @@ export class TaskLifecycle {
       let doubts=0,represented=0;
       for(const worker of workers){
         const planned=planWorkers.get(worker.workerId);if(!planned)continue;
-        const expired=(worker.state==="sending"||worker.state==="claimed")&&(!worker.leaseUntil||worker.leaseUntil<=now);
-        const uncertain=worker.uncertain||expired||!owned&&(worker.state==="sending"||worker.state==="claimed");
+        const uncertain=worker.uncertain||!owned&&(worker.state==="sending"||worker.state==="claimed");
         const finishedAt=date(worker.finishedAt)??finished;
         const item=(status:LiveWork["status"],taskPhase:LiveWork["taskPhase"],at?:string):LiveWork=>({
           ...base,id:"task-worker-"+id+":"+worker.workerId,kind:"task_worker",workerId:worker.workerId,

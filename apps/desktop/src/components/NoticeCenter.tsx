@@ -3,8 +3,8 @@ import { createPortal } from 'react-dom'
 import { Bell, X } from 'lucide-react'
 import { type MemorySystemKind, type Notice, type NoticeList } from '../api'
 import { useApi } from '../workspace'
-import { formatCurrency, formatMoment, formatNumber, useI18n, type MessageKey } from '../i18n'
-import { errorMessage, memoryNames, stamp } from './ui'
+import { formatCurrency, formatMoment, formatNumber, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
+import { errorMessage, memoryNames, shortDate, stamp } from './ui'
 import { nativeNotices } from '../nativeNotices'
 import { openedModels } from '../openedModels'
 import { jobName } from '../i18n/jobLabels'
@@ -14,15 +14,27 @@ import { cliNames } from './DoctorPanel'
 import { useOnline } from './OfflineNotice'
 import { workName } from './AfterStop'
 import { openedAsk } from '../openedAsk'
+import { openedConnection } from '../openedConnection'
 
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
-export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Stop'|'Log'
-const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',budget:'Usage',limit:'Usage',new_models:'Models',stopped:'Stop'} as const satisfies Record<Notice['kind'],NoticePage>
+export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Stop'|'Log'
+const pages = {due:'One DB',task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',connection_stopped:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',stopped:'Stop'} as const satisfies Record<Notice['kind'],NoticePage>
 /** With nothing cut off, only the log has more to say about a stop. */
 const pageOf = (notice:Notice):NoticePage => notice.kind==='stopped'&&!notice.work.length ? 'Log' : pages[notice.kind]
-const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Stop:'Show what was cut off',Log:'View log'} as const satisfies Record<NoticePage,MessageKey>
+const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections',Stop:'Show what was cut off',Log:'View log'} as const satisfies Record<NoticePage,MessageKey>
+
+type Due = Extract<Notice,{kind:'due'}>
+/** What is due is told as it comes, and not when a window opens long after: then it is only behind the bell. */
+const JUST_NOW = 5*60_000
+/** For one, and for several that came together. An event of a whole day begins at no time. */
+const DUE = {
+  ahead:{task:'A task is due soon',event:'An event begins soon',many:'{count} tasks and events are coming up'},
+  now:{task:'A task is due',event:'An event begins now',day:'An event is today',many:'{count} tasks and events are due'},
+  late:{task:'A task came due while you were away',event:'An event has begun',day:'An event is today',many:'{count} tasks and events came due while you were away'},
+} as const satisfies Record<Due['when'],{task:MessageKey;event:MessageKey;day?:MessageKey;many:MessageKey}>
+const dueTime = (due:string,locale:SupportedLocale) => due.length===10?shortDate(due,locale):formatMoment(locale,due)
 
 /** Bring the Solum window forward after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
 async function showWindow() {
@@ -34,13 +46,22 @@ async function showWindow() {
   } catch { /* The window may already be in front; nothing depends on this. */ }
 }
 
+/** A minute, or less when something is due before that. */
+const untilNext = ({nextAt}:NoticeList) => nextAt?Math.max(1000,Math.min(EVERY,Date.parse(nextAt)-Date.now())):EVERY
+
 function useWords(memory:MemorySystemKind) {
   const {t,locale} = useI18n()
   return (notice:Notice):{title:string;detail:string} => {
     switch (notice.kind) {
+      case 'due': {
+        const {when,records} = notice, [one] = records, names = DUE[when]
+        // While Solum is incognito it says that something is due, and not what.
+        if (records.length!==1||!one) return {title:t(names.many,{count:formatNumber(locale,records.length)}),detail:records.map(({title})=>title).filter(Boolean).join(' · ')||t('Solum is incognito, so it does not say what they are.')}
+        return {title:t(one.type==='event'&&one.due.length===10&&'day' in names?names.day:names[one.type]),detail:[one.title,dueTime(one.due,locale)].filter(Boolean).join(' · ')}
+      }
       case 'meeting_summary': return {title:t('Meeting summary saved on this computer'),detail:notice.title}
       case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
-        detail:notice.title+(notice.outcome==='unclear'?' · '+t('Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
+        detail:notice.title+(notice.outcome==='unclear'?' · '+t(notice.cutOff?'Solum stopped while it ran. It may have done a part of its work. Open it to see what is known.':'Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
       case 'stopped': return {title:t('Solum stopped unexpectedly'),detail:notice.work.length?t('Cut off: {work}',{work:notice.work.map(work=>workName(work,t)).join(', ')}):t('Nothing was cut off.')}
       case 'job_failed': return {title:t('{job} failed',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)}),detail:notice.summary}
       case 'job_done': return {title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
@@ -58,6 +79,18 @@ function useWords(memory:MemorySystemKind) {
         +' '+t(notice.unclear?'Solum was stopped or could not go on while it did this, so it may have been done. Look before you allow it again.':'Nothing is changed before your yes.')}
       case 'forest_ask': return {title:t('An agent wants to read your memory'),detail:t(notice.viaInbox?'“{name}” comes in through the inbox, with the token that you gave it.':'It calls itself “{name}”, and Solum cannot check that.',{name:notice.agent})
         +' '+t('It reads nothing until you allow it, and then only the pages that you choose.')}
+      case 'connection_stopped': {
+        const since=formatMoment(locale,notice.since)
+        const missing={
+          messages:()=>t('Messages there get no answer.'),
+          calendar:()=>t('Nothing new has come in since {time}, so what you see of it can be out of date.',{time:formatMoment(locale,notice.lastRead??notice.since)}),
+          service:()=>notice.parts?t('Out of reach now: {services}.',{services:notice.parts.join(', ')}):'',
+          tools:()=>t('Its tools cannot be used until then.'),
+        }[notice.of]()
+        return {title:t(notice.cause==='sign_in'?'{name} no longer lets Solum in':'{name} is not working',{name:notice.name}),
+          detail:[t(notice.cause==='sign_in'?'Since {time}. Only you can fix this.':'Since {time}. Solum goes on trying.',{time:since}),missing].filter(Boolean).join(' ')}
+      }
+      case 'channel_paused': return {title:t('Solum has paused in {name}',{name:notice.name}),detail:t('Messages and answers went back and forth very often there, so it may be talking with another program. It said so in the chat. Whoever writes there again after a minute goes on.')}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
       case 'limit': {
@@ -69,6 +102,12 @@ function useWords(memory:MemorySystemKind) {
         detail:(notice.models.length===1?'':notice.models.map(({name})=>name).join(', ')+'. ')+t('Solum has changed nothing. You decide whether one is used.')}
     }
   }
+}
+
+/** Says to the view that a notice leads to which card it is about. */
+export function pointAt(notice:Notice) {
+  if (notice.kind==='forest_ask') openedAsk.set(notice.agentId)
+  if (notice.kind==='connection_stopped') openedConnection.set({source:notice.source,account:notice.account})
 }
 
 /** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again. */
@@ -111,7 +150,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     const before = known.current
     known.current = new Set([...before??[],...list.map(notice=>notice.id)])
     // While the user has these messages off, none is kept for later. The bell counts them all the same.
-    const newlyFound = before ? list.filter(notice=>notice.kind!=='meeting_summary'&&!notice.seen&&!before.has(notice.id)).map(notice=>notice.id) : []
+    const newlyFound = before ? list.filter(notice=>notice.kind!=='meeting_summary'&&notice.kind!=='due'&&!notice.seen&&!before.has(notice.id)).map(notice=>notice.id) : []
     unread.current = new Set(list.filter(notice=>!notice.seen).map(notice=>notice.id))
     // Keep an in-flight native delivery eligible across routine refreshes; only a removed/seen notice or unmount cancels it.
     void nativeNotices.observe(newlyFound.length>0,locale,()=>mounted.current&&newlyFound.some(id=>unread.current.has(id)),newlyFound)
@@ -120,10 +159,11 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     setPopup(shown=>[...added,...shown].filter(id=>list.some(notice=>notice.id===id&&!notice.seen)))
     // Automatic completion has its own durable announcement claim, separate from the read/unread bell.
     // This includes unnoticed success from a restart, but claims never send titles or transcripts to the OS.
-    const completed=list.filter((notice):notice is Extract<Notice,{kind:'meeting_summary'}>=>notice.kind==='meeting_summary'&&!notice.seen&&(!before||!before.has(notice.id)))
+    // What is due is claimed the same way, so what came due while Solum was off is told once when it starts.
+    const completed=list.filter((notice):notice is Extract<Notice,{kind:'meeting_summary'|'due'}>=>(notice.kind==='meeting_summary'||notice.kind==='due'&&Date.now()-Date.parse(notice.at)<JUST_NOW)&&!notice.seen&&(!before||!before.has(notice.id)))
     for(const notice of completed){
       if(!announce.current&&!nativeNotices.enabled()) continue
-      void api.claimMeetingNotice(notice.recordId).then(({claimed})=>{
+      void (notice.kind==='due'?api.claimNotice(notice.id):api.claimMeetingNotice(notice.recordId)).then(({claimed})=>{
         if(!claimed||!mounted.current||!unread.current.has(notice.id))return
         void nativeNotices.observe(true,locale,()=>mounted.current&&unread.current.has(notice.id),[notice.id])
         if(announce.current)setPopup(shown=>[notice.id,...shown.filter(id=>id!==notice.id)])
@@ -137,7 +177,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     try {
       const list = await api.notices()
       if (asked.current!==mine) return
-      take(list); setRead(true); failures.current=0; setWait(EVERY); schedule(EVERY)
+      take(list); setRead(true); failures.current=0; setWait(EVERY); schedule(untilNext(list))
     } catch {
       if (asked.current!==mine) return
       setRead(false); failures.current+=1
@@ -153,7 +193,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
       if (asked.current!==mine) return
       take(list); setRead(true); failures.current=0; setWait(EVERY)
       // A look that was on its way is superseded by this answer and returns without scheduling: this one keeps the polling going.
-      schedule(EVERY)
+      schedule(untilNext(list))
     } catch (e) {
       if (asked.current!==mine) return
       setError(errorMessage(e))
@@ -206,9 +246,15 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     window.addEventListener('resize',place)
     return ()=>{ watch?.disconnect(); window.removeEventListener('resize',place) }
   },[open])
-  function follow(notice:Notice) {
-    if (notice.kind==='forest_ask') openedAsk.set(notice.agentId)
-    setOpen(false); setPopup([]); if(notice.kind==='meeting_summary'||notice.kind==='task_ended')go(pages[notice.kind],notice.recordId)
+  function follow(notice:Notice,recordId?:string) {
+    pointAt(notice)
+    // Several that came together are in the list, each with a way to its record.
+    if (notice.kind==='due'&&!recordId) {
+      if (notice.records.length!==1) { setPopup([]);setOpen(true);return }
+      recordId=notice.records[0]!.id
+    }
+    setOpen(false); setPopup([]); if(recordId)go(pages[notice.kind],recordId)
+    else if(notice.kind==='meeting_summary'||notice.kind==='task_ended')go(pages[notice.kind],notice.recordId)
     // One run is what the notice is about. Several are in the list of the Scheduler.
     else if(notice.kind==='jobs_late'&&notice.jobs.length===1)go('Scheduler',notice.jobs[0].run,notice.jobs[0].id)
     else if('run' in notice)go('Scheduler',notice.run,notice.job.id)
@@ -232,19 +278,20 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
         : t('Solum could not look for notices. It tries again in {minutes} min.',{minutes:Math.max(1,Math.round(wait/60_000))})}</p>}
       {!!unchecked.length && <p className="muted">{t('Not looked at, because it is out of reach: {memories}.',{memories:unchecked.map(kind=>memoryNames[kind]).join(', ')})}</p>}
       {notices.length ? <ul>{notices.map(notice=>{
-        const {title,detail} = words(notice)
+        const {title,detail} = words(notice), several = notice.kind==='due'&&notice.records.length!==1&&notice.records
         return <li key={notice.id} data-seen={notice.seen}>
-          <strong>{title}</strong><p className="break-words line-clamp-3">{detail}</p>
+          <strong>{title}</strong>{several?<ul>{several.map(one=><li key={one.id}><button className="text-left hover:text-accent break-words" onClick={()=>follow(notice,one.id)}>{[one.title,dueTime(one.due,locale)].filter(Boolean).join(' · ')}</button></li>)}</ul>
+            :<p className="break-words line-clamp-3">{detail}</p>}
           <div className="flex items-center gap-2"><span className="muted me-auto">{stamp(notice.at,locale)}</span>
             {!notice.seen && <button className="btn" aria-label={t('Mark as seen: {title}',{title})} onClick={()=>void see([notice.id])}>{t('Mark as seen')}</button>}
-            <button className="btn" onClick={()=>follow(notice)}>{t(actions[pageOf(notice)])}</button></div>
+            {!several && <button className="btn" onClick={()=>follow(notice)}>{t(actions[pageOf(notice)])}</button>}</div>
         </li>
       })}</ul> : read && !unchecked.length && <p className="muted">{t('Nothing needs you.')}</p>}
     </section>, document.body)}
     {createPortal(<div role="status">{first && <div className="notice-popup">
       <div className="min-w-0 flex-1"><strong>{words(first).title}</strong><p className="break-words line-clamp-3">{words(first).detail}</p>
         {popup.length>1 && <p className="muted">{t('And {count} more',{count:popup.length-1})}</p>}</div>
-      <button className="btn" onClick={()=>follow(first)}>{t(actions[pageOf(first)])}</button>
+      <button className="btn" onClick={()=>follow(first)}>{t(first.kind==='due'&&first.records.length!==1?'Show them':actions[pageOf(first)])}</button>
       <button className="icon" aria-label={t('Close')} onClick={()=>setPopup([])}><X/></button>
     </div>}</div>, document.body)}
   </div>
