@@ -312,6 +312,8 @@ export interface MemoryAdapter {
    * An adapter with a search of its own may ignore `retrieval`, but never `only`: a page that it turns down is not read and changes
    * nothing about the others. One that cannot do that finds nothing then.
    */
+  /** False for one that cannot search within some of its pages only. Its answer to `only` is then always empty, which does not mean that nothing is there. */
+  readonly searchesPart?: false;
   search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions; only?: (path: string) => boolean }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
