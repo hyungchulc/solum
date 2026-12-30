@@ -2,8 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  ConnectionGrantsCard, connectionGrantRow, groupGrantsByAgent, isMaskedAccountLabel, maskedAccountLabel,
-  type ConnectionGrantStatus, type ConnectionGrantView, type ConnectionGrantsView,
+  ConnectionGrantsCard, connectionGrantRow, groupGrantsByAgent, isMaskedAccountLabel, maskedAccountLabel, verifyRevokedIn,
+  type ConnectionGrantRevokeResult, type ConnectionGrantStatus, type ConnectionGrantView, type ConnectionGrantsView,
 } from './components/ConnectionGrantsCard'
 import { initializeI18n } from './i18n'
 
@@ -12,6 +12,10 @@ const READ_WORD = 'Search your mail and read messages and threads.'
 const ID_1 = '11111111-1111-4111-8111-111111111111'
 const ID_2 = '22222222-2222-4222-8222-222222222222'
 const ID_3 = '33333333-3333-4333-8333-333333333333'
+
+const REVOKE_PICKLE = 'Revoke Pickle (pickle) access to Gmail'
+const CONFIRM_PICKLE = 'Confirm revoke of Pickle (pickle) access to Gmail'
+const CANCEL_PICKLE = 'Cancel revoking Pickle (pickle) access to Gmail'
 
 const grant = (overrides: Partial<ConnectionGrantView> = {}): ConnectionGrantView => ({
   id: ID_1,
@@ -48,6 +52,12 @@ const twoGrants = (): ConnectionGrantsView => view([
   }),
 ])
 
+const revokedView = (): ConnectionGrantsView => view([
+  grant({ status: 'revoked', revoked: true, active: false, revokedAt: '2026-12-30T03:00:00.000Z' }),
+])
+
+const revokeResult = (revoked: boolean, grants: ConnectionGrantView[]): ConnectionGrantRevokeResult => ({ revoked, grants })
+
 const region = (name = 'Agent connection permissions') => screen.getByRole('region', { name })
 const rowsOf = (card: HTMLElement) => Array.from(card.querySelectorAll('li[data-grant-row]')) as HTMLElement[]
 const groupTitles = (card: HTMLElement) => Array.from(card.querySelectorAll('[data-agent-group] h3')).map(node => node.textContent)
@@ -70,7 +80,7 @@ describe('ConnectionGrantsCard', () => {
     const never = new Promise<ConnectionGrantsView>(() => {})
     const client = {
       loadGrants: vi.fn((provided?: AbortSignal) => { signal = provided; return never }),
-      revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
     }
     const rendered = render(<ConnectionGrantsCard client={client} />)
     const card = region()
@@ -88,7 +98,7 @@ describe('ConnectionGrantsCard', () => {
   it('shows an empty state when no agent has a connection permission', async () => {
     const client = {
       loadGrants: vi.fn(async () => view([])),
-      revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
     }
     render(<ConnectionGrantsCard client={client} />)
     await screen.findByText('No connection permissions have been granted to agents yet.')
@@ -100,15 +110,17 @@ describe('ConnectionGrantsCard', () => {
     expect(within(card).queryByRole('alert')).toBeNull()
   })
 
-  it('lists grants grouped by agent with read-only capabilities, scope words and the masked account', async () => {
+  it('lists grants grouped by verified agent id with the self-declared name, read-only capabilities, scope words and the masked account', async () => {
     const client = {
       loadGrants: vi.fn(async () => twoGrants()),
-      revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
     }
     render(<ConnectionGrantsCard client={client} />)
     await screen.findByText('1 active of 2')
     const card = region()
     expect(groupTitles(card)).toEqual(['Pickle', 'Muse'])
+    expect(within(card).getByText('Agent ID: pickle')).toBeTruthy()
+    expect(within(card).getByText('Agent ID: muse')).toBeTruthy()
     const rows = rowsOf(card)
     expect(rows).toHaveLength(2)
     expect(rows[0].textContent).toContain('Gmail · Google')
@@ -142,7 +154,7 @@ describe('ConnectionGrantsCard', () => {
     ]
     const client = {
       loadGrants: vi.fn(async () => view(grants)),
-      revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
     }
     render(<ConnectionGrantsCard client={client} />)
     await screen.findByText('1 active of 5')
@@ -161,40 +173,40 @@ describe('ConnectionGrantsCard', () => {
     }
   })
 
-  it('requires an explicit two-step confirmation before revoking, and Cancel closes it without a write', async () => {
+  it('requires an explicit two-step confirmation that names the agent and its verified id before revoking, and Cancel closes it without a write', async () => {
     const client = {
       loadGrants: vi.fn(async () => view([grant()])),
-      revokeGrant: vi.fn(async () => ({ revoked: true, grants: view([grant({ status: 'revoked', revoked: true, active: false, revokedAt: '2026-12-30T03:00:00.000Z' })]).grants })),
+      revokeGrant: vi.fn(async () => revokeResult(true, revokedView().grants)),
     }
     render(<ConnectionGrantsCard client={client} />)
     await screen.findByText('1 active of 1')
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke Pickle access to Gmail' }))
+    fireEvent.click(screen.getByRole('button', { name: REVOKE_PICKLE }))
     expect(client.revokeGrant).not.toHaveBeenCalled()
-    expect(screen.getByText("Revoke Pickle's access to Gmail? The agent is refused from now on and this permission cannot be switched back on.")).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel revoking Pickle access to Gmail' }))
-    expect(screen.queryByRole('button', { name: 'Confirm revoke of Pickle access to Gmail' })).toBeNull()
+    expect(screen.getByText("Revoke Pickle (pickle)'s access to Gmail? The agent is refused from now on and this permission cannot be switched back on.")).toBeTruthy()
+    expect(screen.getByRole('button', { name: CONFIRM_PICKLE })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: CANCEL_PICKLE }))
+    expect(screen.queryByRole('button', { name: CONFIRM_PICKLE })).toBeNull()
     expect(client.revokeGrant).not.toHaveBeenCalled()
     // Nothing was revoked: the row is still active and keeps its Revoke button.
     expect(rowsOf(region())[0].getAttribute('data-grant-status')).toBe('active')
   })
 
-  it('revokes only on the confirm button, sends the grant id, applies the answer and re-reads', async () => {
+  it('revokes only on the confirm button, sends the grant id, verifies the target in the answer and re-reads', async () => {
     let signal: AbortSignal | undefined
-    const revokedView = view([grant({ status: 'revoked', revoked: true, active: false, revokedAt: '2026-12-30T03:00:00.000Z' })])
     const client = {
       loadGrants: vi.fn()
         .mockResolvedValueOnce(view([grant()]))
-        .mockResolvedValueOnce(revokedView),
+        .mockResolvedValueOnce(revokedView()),
       revokeGrant: vi.fn(async (id: string, provided?: AbortSignal) => {
         expect(id).toBe(ID_1)
         signal = provided
-        return { revoked: true, grants: revokedView.grants }
+        return revokeResult(true, revokedView().grants)
       }),
     }
     render(<ConnectionGrantsCard client={client} />)
     await screen.findByText('1 active of 1')
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke Pickle access to Gmail' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm revoke of Pickle access to Gmail' }))
+    fireEvent.click(screen.getByRole('button', { name: REVOKE_PICKLE }))
+    fireEvent.click(screen.getByRole('button', { name: CONFIRM_PICKLE }))
     await screen.findByText('0 active of 1')
     expect(client.revokeGrant).toHaveBeenCalledTimes(1)
     expect(signal).toBeInstanceOf(AbortSignal)
@@ -202,38 +214,38 @@ describe('ConnectionGrantsCard', () => {
     const card = region()
     expect(rowsOf(card)[0].getAttribute('data-grant-status')).toBe('revoked')
     expect(rowsOf(card)[0].querySelector('button')).toBeNull()
+    expect(within(card).queryByRole('alert')).toBeNull()
     expect(document.body.textContent).not.toContain(ID_1)
-    expect(document.body.textContent).not.toContain('Confirm revoke')
+    expect(document.body.textContent).not.toContain(CONFIRM_PICKLE)
   })
 
   it('disables every change button and Refresh while a revocation is pending, and ignores a repeated confirm', async () => {
-    const pendingRevoke = deferred<ConnectionGrantRevokeResultView>()
+    const pendingRevoke = deferred<ConnectionGrantRevokeResult>()
     let signal: AbortSignal | undefined
-    const revokedView = view([grant({ status: 'revoked', revoked: true, active: false, revokedAt: '2026-12-30T03:00:00.000Z' })])
     const client = {
       loadGrants: vi.fn()
         .mockResolvedValueOnce(twoGrants())
-        .mockResolvedValueOnce(revokedView),
+        .mockResolvedValueOnce(revokedView()),
       revokeGrant: vi.fn((_id: string, provided?: AbortSignal) => { signal = provided; return pendingRevoke.promise }),
     }
     render(<ConnectionGrantsCard client={client} />)
     await screen.findByText('1 active of 2')
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke Pickle access to Gmail' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm revoke of Pickle access to Gmail' }))
+    fireEvent.click(screen.getByRole('button', { name: REVOKE_PICKLE }))
+    fireEvent.click(screen.getByRole('button', { name: CONFIRM_PICKLE }))
     const card = region()
     expect(card.getAttribute('aria-busy')).toBe('true')
-    const confirm = screen.getByRole('button', { name: 'Confirm revoke of Pickle access to Gmail' }) as HTMLButtonElement
+    const confirm = screen.getByRole('button', { name: CONFIRM_PICKLE }) as HTMLButtonElement
     expect(confirm.disabled).toBe(true)
     expect(confirm.textContent).toContain('Revoking…')
-    expect((screen.getByRole('button', { name: 'Cancel revoking Pickle access to Gmail' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: CANCEL_PICKLE }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(true)
     // The other row's change button is disabled too while the write is pending.
-    const museRevoke = screen.getByRole('button', { name: 'Revoke Muse access to Google Drive' }) as HTMLButtonElement
+    const museRevoke = screen.getByRole('button', { name: 'Revoke Muse (muse) access to Google Drive' }) as HTMLButtonElement
     expect(museRevoke.disabled).toBe(true)
     fireEvent.click(confirm)
     fireEvent.click(museRevoke)
     expect(client.revokeGrant).toHaveBeenCalledTimes(1)
-    await act(async () => { pendingRevoke.resolve({ revoked: true, grants: revokedView.grants }) })
+    await act(async () => { pendingRevoke.resolve(revokeResult(true, revokedView().grants)) })
     await screen.findByText('0 active of 1')
     expect(signal?.aborted).toBe(false)
     expect(client.loadGrants).toHaveBeenCalledTimes(2)
@@ -245,22 +257,22 @@ describe('ConnectionGrantsCard', () => {
       loadGrants: vi.fn()
         .mockResolvedValueOnce(view([grant()]))
         .mockImplementationOnce(() => second.promise),
-      revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
     }
     render(<ConnectionGrantsCard client={client} />)
     await screen.findByText('1 active of 1')
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke Pickle access to Gmail' }))
-    expect(screen.getByRole('button', { name: 'Confirm revoke of Pickle access to Gmail' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: REVOKE_PICKLE }))
+    expect(screen.getByRole('button', { name: CONFIRM_PICKLE })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     const card = region()
     expect(card.getAttribute('aria-busy')).toBe('true')
     expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.queryByRole('button', { name: 'Confirm revoke of Pickle access to Gmail' })).toBeNull()
-    expect((screen.getByRole('button', { name: 'Revoke Pickle access to Gmail' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: CONFIRM_PICKLE })).toBeNull()
+    expect((screen.getByRole('button', { name: REVOKE_PICKLE }) as HTMLButtonElement).disabled).toBe(true)
     await act(async () => { second.resolve(view([grant()])) })
     await screen.findByText('1 active of 1')
     expect(client.revokeGrant).not.toHaveBeenCalled()
-    expect((screen.getByRole('button', { name: 'Revoke Pickle access to Gmail' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: REVOKE_PICKLE }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('shows only a generic message when the first read fails, and retries on Try again', async () => {
@@ -268,7 +280,7 @@ describe('ConnectionGrantsCard', () => {
       loadGrants: vi.fn()
         .mockRejectedValueOnce(new Error('token ya29.SECRET-TOKEN refused for owner@example.com'))
         .mockResolvedValueOnce(twoGrants()),
-      revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
     }
     render(<ConnectionGrantsCard client={client} />)
     const alert = await screen.findByRole('alert')
@@ -288,7 +300,7 @@ describe('ConnectionGrantsCard', () => {
       loadGrants: vi.fn()
         .mockResolvedValueOnce({ grants: 'nope' })
         .mockResolvedValueOnce(null),
-      revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
     }
     render(<ConnectionGrantsCard client={client} />)
     const alert = await screen.findByRole('alert')
@@ -300,13 +312,13 @@ describe('ConnectionGrantsCard', () => {
     expect(client.loadGrants).toHaveBeenCalledTimes(2)
   })
 
-  it('keeps the last loaded list when a refresh fails, and retries without losing it', async () => {
+  it('keeps the last loaded list as last verified when a refresh fails, and retries without losing it', async () => {
     const client = {
       loadGrants: vi.fn()
         .mockResolvedValueOnce(twoGrants())
         .mockRejectedValueOnce(new Error('network down apiKey AIzaSECRET'))
         .mockResolvedValueOnce(view([grant()])),
-      revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
     }
     render(<ConnectionGrantsCard client={client} />)
     await screen.findByText('1 active of 2')
@@ -314,71 +326,216 @@ describe('ConnectionGrantsCard', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain('Agent connection permissions could not be refreshed. The last loaded list is shown.')
     expect(document.body.textContent).not.toContain('AIzaSECRET')
-    expect(screen.getByText('1 active of 2')).toBeTruthy()
+    expect(screen.getByText('Last verified: 1 active of 2')).toBeTruthy()
     expect(screen.getByText('Gmail · Google')).toBeTruthy()
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
     await screen.findByText('1 active of 1')
     expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText('Last verified: 1 active of 1')).toBeNull()
     expect(client.loadGrants).toHaveBeenCalledTimes(3)
     expect(groupTitles(region())).toEqual(['Pickle'])
   })
 
-  it('shows a generic message when a revocation fails, closes the confirmation and changes nothing', async () => {
+  it('after a lost revoke response, says the outcome is unconfirmed, reloads once, and reports the reloaded target as revoked without replaying the write', async () => {
     const client = {
-      loadGrants: vi.fn(async () => twoGrants()),
+      loadGrants: vi.fn()
+        .mockResolvedValueOnce(view([grant()]))
+        .mockResolvedValueOnce(revokedView()),
+      revokeGrant: vi.fn().mockRejectedValueOnce(new Error('connection reset after the daemon revoked; no token here')),
+    }
+    render(<ConnectionGrantsCard client={client} />)
+    await screen.findByText('1 active of 1')
+    fireEvent.click(screen.getByRole('button', { name: REVOKE_PICKLE }))
+    fireEvent.click(screen.getByRole('button', { name: CONFIRM_PICKLE }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The revoke request failed and its outcome is unconfirmed.')
+    expect(alert.textContent).toContain('Reloading the list confirmed this permission is now revoked.')
+    expect(alert.textContent).not.toContain('connection reset')
+    expect(client.revokeGrant).toHaveBeenCalledTimes(1)
+    expect(client.loadGrants).toHaveBeenCalledTimes(2)
+    const card = region()
+    expect(rowsOf(card)[0].getAttribute('data-grant-status')).toBe('revoked')
+    expect(within(card).getByText('0 active of 1')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: CONFIRM_PICKLE })).toBeNull()
+  })
+
+  it('after a failed revoke request whose reload still lists the grant as not revoked, says so and keeps the active row', async () => {
+    const client = {
+      loadGrants: vi.fn()
+        .mockResolvedValueOnce(view([grant()]))
+        .mockResolvedValueOnce(view([grant()])),
       revokeGrant: vi.fn().mockRejectedValueOnce(new Error('revoke refused: refresh_token 1//SECRET for owner@example.com')),
     }
     render(<ConnectionGrantsCard client={client} />)
-    await screen.findByText('1 active of 2')
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke Pickle access to Gmail' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm revoke of Pickle access to Gmail' }))
+    await screen.findByText('1 active of 1')
+    fireEvent.click(screen.getByRole('button', { name: REVOKE_PICKLE }))
+    fireEvent.click(screen.getByRole('button', { name: CONFIRM_PICKLE }))
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('The connection permission could not be revoked. Nothing was changed here.')
+    expect(alert.textContent).toContain('The revoke request failed and its outcome is unconfirmed.')
+    expect(alert.textContent).toContain('The reloaded list still shows this permission as not revoked.')
+    expect(alert.textContent).not.toContain('Nothing was changed here.')
     expect(document.body.textContent).not.toContain('SECRET')
     expect(document.body.textContent).not.toContain('owner@example.com')
-    expect(screen.queryByRole('button', { name: 'Confirm revoke of Pickle access to Gmail' })).toBeNull()
+    expect(screen.queryByRole('button', { name: CONFIRM_PICKLE })).toBeNull()
     const card = region()
     expect(rowsOf(card)[0].getAttribute('data-grant-status')).toBe('active')
-    expect(client.loadGrants).toHaveBeenCalledTimes(1)
+    expect(within(card).getByText('1 active of 1')).toBeTruthy()
+    expect(client.revokeGrant).toHaveBeenCalledTimes(1)
+    expect(client.loadGrants).toHaveBeenCalledTimes(2)
     expect(card.getAttribute('aria-busy')).toBe('false')
+    expect(screen.getByRole('button', { name: REVOKE_PICKLE })).toBeTruthy()
   })
 
-  it('validates entries one by one: malformed entries are dropped and counted, unknown status and bad fields never guessed', async () => {
+  it('does not treat a contradictory or malformed revoke response as completed, and checks the target with a read', async () => {
+    const client = {
+      loadGrants: vi.fn()
+        .mockResolvedValueOnce(view([grant()]))
+        .mockResolvedValueOnce(view([grant()]))
+        .mockResolvedValueOnce(view([grant()]))
+        .mockResolvedValueOnce(revokedView()),
+      revokeGrant: vi.fn()
+        // revoked:false and the returned list still shows the target active.
+        .mockResolvedValueOnce(revokeResult(false, view([grant()]).grants))
+        // revoked:true but the target is still active in the returned list.
+        .mockResolvedValueOnce(revokeResult(true, view([grant()]).grants))
+        // A malformed answer without a grants list.
+        .mockResolvedValueOnce({ revoked: true }),
+    }
+    render(<ConnectionGrantsCard client={client} />)
+    await screen.findByText('1 active of 1')
+    // 1) revoked:false with an active target.
+    fireEvent.click(screen.getByRole('button', { name: REVOKE_PICKLE }))
+    fireEvent.click(screen.getByRole('button', { name: CONFIRM_PICKLE }))
+    let alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The revoke response did not confirm the change.')
+    expect(alert.textContent).toContain('The reloaded list still shows this permission as not revoked.')
+    expect(rowsOf(region())[0].getAttribute('data-grant-status')).toBe('active')
+    expect(client.revokeGrant).toHaveBeenCalledTimes(1)
+    expect(client.loadGrants).toHaveBeenCalledTimes(2)
+    // 2) revoked:true but the returned list contradicts it.
+    fireEvent.click(screen.getByRole('button', { name: REVOKE_PICKLE }))
+    fireEvent.click(screen.getByRole('button', { name: CONFIRM_PICKLE }))
+    alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The revoke response did not confirm the change.')
+    expect(alert.textContent).toContain('The reloaded list still shows this permission as not revoked.')
+    expect(rowsOf(region())[0].getAttribute('data-grant-status')).toBe('active')
+    expect(client.revokeGrant).toHaveBeenCalledTimes(2)
+    expect(client.loadGrants).toHaveBeenCalledTimes(3)
+    // 3) malformed answer, but the reload shows the target revoked: confirmed by the read.
+    fireEvent.click(screen.getByRole('button', { name: REVOKE_PICKLE }))
+    fireEvent.click(screen.getByRole('button', { name: CONFIRM_PICKLE }))
+    alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The revoke response did not confirm the change.')
+    expect(alert.textContent).toContain('Reloading the list confirmed this permission is now revoked.')
+    expect(rowsOf(region())[0].getAttribute('data-grant-status')).toBe('revoked')
+    expect(client.revokeGrant).toHaveBeenCalledTimes(3)
+    expect(client.loadGrants).toHaveBeenCalledTimes(4)
+  })
+
+  it('labels retained rows and counts as last verified when the reload after a failed revoke also fails', async () => {
+    const client = {
+      loadGrants: vi.fn()
+        .mockResolvedValueOnce(view([grant()]))
+        .mockRejectedValueOnce(new Error('daemon unreachable')),
+      revokeGrant: vi.fn().mockRejectedValueOnce(new Error('socket hang up')),
+    }
+    render(<ConnectionGrantsCard client={client} />)
+    await screen.findByText('1 active of 1')
+    fireEvent.click(screen.getByRole('button', { name: REVOKE_PICKLE }))
+    fireEvent.click(screen.getByRole('button', { name: CONFIRM_PICKLE }))
+    await screen.findByText('Last verified: 1 active of 1')
+    const alerts = screen.getAllByRole('alert')
+    const notice = alerts.find(node => node.textContent?.includes('The revoke request failed and its outcome is unconfirmed.'))
+    expect(notice?.textContent).toContain('The list could not be reloaded, so the rows and counts shown were last verified before this attempt.')
+    expect(alerts.some(node => node.textContent?.includes('could not be refreshed'))).toBe(true)
+    const card = region()
+    // The retained row is still shown, and nothing claims the revoke happened.
+    expect(rowsOf(card)).toHaveLength(1)
+    expect(rowsOf(card)[0].getAttribute('data-grant-status')).toBe('active')
+    expect(document.body.textContent).not.toContain('Nothing was changed here.')
+    expect(client.revokeGrant).toHaveBeenCalledTimes(1)
+    expect(client.loadGrants).toHaveBeenCalledTimes(2)
+  })
+
+  it('validates entries one by one: malformed entries are dropped and counted, duplicates are counted, unknown status and bad fields never guessed', async () => {
     const payload = {
       grants: [
         null,
         'not-an-object',
         { id: 'bad id with space', agentName: 'Evil', serviceName: 'Leaky Service' },
+        { id: '66666666-6666-4666-8666-666666666666', agentName: 'Ghost', serviceName: 'Ghostmail', status: 'active' },
         grant({ id: ID_1, agentName: 'Pickle', status: 'escalated' as ConnectionGrantStatus, capabilities: ['read', 'admin'] as never, scopesInWords: [READ_WORD, 42 as never], expiresAt: 'not-a-date' }),
+        grant({ id: ID_1, agentName: 'Pickle' }),
       ],
       accessToken: 'ya29.SECRET-TOKEN',
     }
     const client = {
       loadGrants: vi.fn(async () => payload),
-      revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
     }
     render(<ConnectionGrantsCard client={client} />)
-    await screen.findByText('3 unreadable permission entries were left out.')
+    await screen.findByText('0 active of 1 readable; list incomplete')
     const card = region()
+    expect(within(card).getByText('Unreadable permission entries left out: 4.')).toBeTruthy()
+    expect(within(card).getByText('Duplicate permission entries left out: 1.')).toBeTruthy()
     const rows = rowsOf(card)
     expect(rows).toHaveLength(1)
     expect(rows[0].getAttribute('data-grant-status')).toBe('unknown')
     expect(rows[0].textContent).toContain('Unknown')
     expect(rows[0].textContent).toContain('Read')
+    expect(rows[0].textContent).toContain('Some capabilities could not be read and were left out.')
     expect(rows[0].textContent).toContain(READ_WORD)
+    expect(rows[0].textContent).toContain('Some scope details could not be read and were left out.')
     // An invalid expiry is left out rather than shown or echoed.
     expect(rows[0].textContent).not.toMatch(/Expires /)
     const text = document.body.textContent ?? ''
     expect(text).not.toContain('bad id with space')
     expect(text).not.toContain('Leaky Service')
     expect(text).not.toContain('Evil')
+    expect(text).not.toContain('Ghostmail')
     expect(text).not.toContain('admin')
     expect(text).not.toContain('not-a-date')
     expect(text).not.toContain('ya29.SECRET-TOKEN')
-    // The grants count is not presented as an active total when no status can be trusted.
-    expect(within(card).getByText('0 active of 1')).toBeTruthy()
+    // The summary reads the numeric count (0 active of 1 readable), never a confident full total.
+    expect(within(card).getByText('0 active of 1 readable; list incomplete')).toBeTruthy()
     // An unknown-status grant that is not marked revoked can still be revoked.
-    expect(within(card).getByRole('button', { name: 'Revoke Pickle access to Gmail' })).toBeTruthy()
+    expect(within(card).getByRole('button', { name: REVOKE_PICKLE })).toBeTruthy()
+  })
+
+  it('distinguishes a permission whose capabilities and scopes were not reported, or reported empty, from a known permission', async () => {
+    const payload = {
+      grants: [
+        { id: ID_1, agentId: 'pickle', agentName: 'Pickle', connectorName: 'Google', serviceName: 'Gmail', status: 'active' },
+        { id: ID_2, agentId: 'muse', agentName: 'Muse', connectorName: 'Google', serviceName: 'Google Drive', status: 'active', capabilities: [], scopesInWords: [] },
+      ],
+    }
+    const client = {
+      loadGrants: vi.fn(async () => payload),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
+    }
+    render(<ConnectionGrantsCard client={client} />)
+    await screen.findByText('2 active of 2')
+    const rows = rowsOf(region())
+    expect(rows[0].textContent).toContain('Capabilities were not reported for this permission.')
+    expect(rows[0].textContent).toContain('Scope details were not reported for this permission.')
+    expect(rows[0].textContent).not.toContain('No capabilities are listed')
+    expect(rows[0].textContent).not.toContain('No scopes are listed')
+    expect(rows[1].textContent).toContain('No capabilities are listed for this permission.')
+    expect(rows[1].textContent).toContain('No scopes are listed for this permission.')
+    expect(rows[1].textContent).not.toContain('were not reported')
+  })
+
+  it('does not present a list whose entries were all unreadable as known empty permissions', async () => {
+    const client = {
+      loadGrants: vi.fn(async () => ({ grants: [null, { id: 'bad id' }, { id: ID_1, serviceName: 'X', status: 'active' }] })),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
+    }
+    render(<ConnectionGrantsCard client={client} />)
+    await screen.findByText('No readable permissions were in this answer; 3 entries were left out, so the list is not known to be empty.')
+    const card = region()
+    expect(screen.queryByText('No connection permissions have been granted to agents yet.')).toBeNull()
+    expect(rowsOf(card)).toHaveLength(0)
+    expect(within(card).getByText('0 active of 0 readable; list incomplete')).toBeTruthy()
   })
 
   it('never renders tokens, secrets, error text, raw scope strings, grant ids or unknown keys from a wider answer', async () => {
@@ -400,7 +557,7 @@ describe('ConnectionGrantsCard', () => {
     } as unknown as ConnectionGrantsView
     const client = {
       loadGrants: vi.fn(async () => payload),
-      revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
     }
     render(<ConnectionGrantsCard client={client} />)
     await screen.findByText('1 active of 1')
@@ -434,8 +591,8 @@ describe('ConnectionGrantsCard', () => {
     let signalA: AbortSignal | undefined
     const loadA = vi.fn((signal?: AbortSignal) => { signalA = signal; return first.promise })
     const loadB = vi.fn(async () => view([grant({ id: ID_2, agentId: 'muse', agentName: 'Muse', serviceName: 'Google Drive', connectorName: 'Google' })]))
-    const clientA = { loadGrants: loadA, revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })) }
-    const clientB = { loadGrants: loadB, revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })) }
+    const clientA = { loadGrants: loadA, revokeGrant: vi.fn(async () => revokeResult(true, [])) }
+    const clientB = { loadGrants: loadB, revokeGrant: vi.fn(async () => revokeResult(true, [])) }
     const rendered = render(<ConnectionGrantsCard workspaceKey="a" client={clientA} />)
     expect((await screen.findByRole('status')).textContent).toBe('Loading…')
     rendered.rerender(<ConnectionGrantsCard workspaceKey="b" client={clientB} />)
@@ -449,8 +606,8 @@ describe('ConnectionGrantsCard', () => {
   })
 
   it('clears the previous workspace grants when the new workspace read fails', async () => {
-    const clientA = { loadGrants: vi.fn(async () => twoGrants()), revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })) }
-    const clientB = { loadGrants: vi.fn().mockRejectedValue(new Error('workspace B failed')), revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })) }
+    const clientA = { loadGrants: vi.fn(async () => twoGrants()), revokeGrant: vi.fn(async () => revokeResult(true, [])) }
+    const clientB = { loadGrants: vi.fn().mockRejectedValue(new Error('workspace B failed')), revokeGrant: vi.fn(async () => revokeResult(true, [])) }
     const rendered = render(<ConnectionGrantsCard workspaceKey="a" client={clientA} />)
     await screen.findByText('1 active of 2')
     rendered.rerender(<ConnectionGrantsCard workspaceKey="b" client={clientB} />)
@@ -462,7 +619,7 @@ describe('ConnectionGrantsCard', () => {
   })
 
   it('aborts a pending revocation and ignores its answer when the workspace changes', async () => {
-    const pendingRevoke = deferred<{ revoked: boolean; grants: ConnectionGrantView[] }>()
+    const pendingRevoke = deferred<ConnectionGrantRevokeResult>()
     let revokeSignal: AbortSignal | undefined
     const clientA = {
       loadGrants: vi.fn(async () => view([grant()])),
@@ -470,28 +627,29 @@ describe('ConnectionGrantsCard', () => {
     }
     const clientB = {
       loadGrants: vi.fn(async () => view([grant({ id: ID_3, agentId: 'muse', agentName: 'Muse', serviceName: 'Google Drive' })])),
-      revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
     }
     const rendered = render(<ConnectionGrantsCard workspaceKey="a" client={clientA} />)
     await screen.findByText('1 active of 1')
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke Pickle access to Gmail' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm revoke of Pickle access to Gmail' }))
+    fireEvent.click(screen.getByRole('button', { name: REVOKE_PICKLE }))
+    fireEvent.click(screen.getByRole('button', { name: CONFIRM_PICKLE }))
     expect(revokeSignal?.aborted).toBe(false)
     rendered.rerender(<ConnectionGrantsCard workspaceKey="b" client={clientB} />)
     await screen.findByText('1 active of 1')
     expect(revokeSignal?.aborted).toBe(true)
     expect(groupTitles(region())).toEqual(['Muse'])
-    await act(async () => { pendingRevoke.resolve({ revoked: true, grants: view([grant({ status: 'revoked', revoked: true })]).grants }) })
+    await act(async () => { pendingRevoke.resolve(revokeResult(true, revokedView().grants)) })
     expect(groupTitles(region())).toEqual(['Muse'])
     expect(screen.queryByText('Gmail · Google')).toBeNull()
     expect(clientA.loadGrants).toHaveBeenCalledTimes(1)
+    expect(clientB.loadGrants).toHaveBeenCalledTimes(1)
   })
 
   it('does not re-read on a re-render with the same client and workspace, but a new client is a new source', async () => {
     let signalA: AbortSignal | undefined
     const loadA = vi.fn((signal?: AbortSignal) => { signalA = signal; return Promise.resolve(twoGrants()) })
-    const clientA = { loadGrants: loadA, revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })) }
-    const clientB = { loadGrants: vi.fn(async () => view([grant()])), revokeGrant: vi.fn(async () => ({ revoked: true, grants: [] })) }
+    const clientA = { loadGrants: loadA, revokeGrant: vi.fn(async () => revokeResult(true, [])) }
+    const clientB = { loadGrants: vi.fn(async () => view([grant()])), revokeGrant: vi.fn(async () => revokeResult(true, [])) }
     const rendered = render(<ConnectionGrantsCard workspaceKey="a" client={clientA} />)
     await screen.findByText('1 active of 2')
     rendered.rerender(<ConnectionGrantsCard workspaceKey="a" client={clientA} />)
@@ -507,7 +665,7 @@ describe('ConnectionGrantsCard', () => {
     expect(screen.queryByText('1 active of 2')).toBeNull()
   })
 
-  it('groups validated rows by agent and keeps the daemon order', () => {
+  it('groups validated rows by verified agent id in the daemon order, and checks the exact revoke target', () => {
     const rows = [
       connectionGrantRow(grant({ id: ID_1, agentId: 'pickle', agentName: 'Pickle', serviceName: 'Gmail' }), 0)!,
       connectionGrantRow(grant({ id: ID_2, agentId: 'muse', agentName: undefined, serviceName: 'Google Drive' }), 1)!,
@@ -519,7 +677,9 @@ describe('ConnectionGrantsCard', () => {
       { agentId: 'pickle', label: 'Pickle', services: ['Gmail', 'Google Calendar'] },
       { agentId: 'muse', label: undefined, services: ['Google Drive'] },
     ])
+    const listing = [rows[0], connectionGrantRow(grant({ id: ID_2, agentId: 'muse', status: 'revoked' as ConnectionGrantStatus, revoked: true }), 1)!]
+    expect(verifyRevokedIn(listing, ID_1)).toBe('still-active')
+    expect(verifyRevokedIn(listing, ID_2)).toBe('revoked')
+    expect(verifyRevokedIn(listing, ID_3)).toBe('not-listed')
   })
 })
-
-type ConnectionGrantRevokeResultView = { revoked: boolean; grants: ConnectionGrantView[] }

@@ -22,24 +22,34 @@ import { StatusPill, type StatusTone } from './ui'
  *
  * The daemon routes this card uses (`packages/daemon/src/connectionGrants.ts`):
  *
- * - `GET /api/connection-grants` answers `{ grants }`, newest first. Each grant carries the agent, the connector
- *   and service, the approved capabilities and scopes (`scopesInWords`), its status, its times, and optionally the
- *   provider account (`account`) — which may be the raw address, so it is **always masked here** before display.
+ * - `GET /api/connection-grants` answers `{ grants }`, newest first. Each grant carries the verified agent id and
+ *   the agent's self-declared name, the connector and service, the approved capabilities and scopes
+ *   (`scopesInWords`), its status, its times, and optionally the provider account (`account`) — which may be the
+ *   raw address, so it is **always masked here** before display.
  * - `POST /api/connection-grants/:id/revoke` (with the `X-Solum-Request: 1` header) answers `{ revoked, grants }`.
  *   A revoked grant cannot be switched on again; the agent's next call is refused.
  *
- * Everything is validated before it is shown: an entry without a well-formed grant id is dropped and counted (its
- * contents are never echoed), an unknown grant status becomes `Unknown`, capabilities and scope words are checked
- * one by one, and timestamps must be RFC 3339. A grant id, raw scope strings, tokens, secrets, provider error
- * text and any unknown key in the answer are never rendered; a failed read or revocation shows only a fixed
- * generic message.
+ * Everything is validated before it is shown: an entry without a well-formed grant id or a verified agent id is
+ * dropped and counted, a repeated grant id is de-duplicated and counted, an unknown grant status becomes `Unknown`,
+ * capabilities and scope words are checked one by one (a field that was not reported, a field reported empty and a
+ * field with unreadable entries are shown apart, never as a confident empty permission), and timestamps must be
+ * RFC 3339. A grant id, raw scope strings, tokens, secrets, provider error text and any unknown key in the answer
+ * are never rendered; a failed read shows only a fixed generic message, and a failed revocation says its outcome is
+ * unconfirmed.
  *
- * Revoking is an explicit two-step action: the first press changes the row to a confirmation with a confirm and a
- * cancel button, and only the confirm button calls `revokeGrant(id)`; after it succeeds the card applies the
- * answer's own list first (if present) and re-reads from `loadGrants`. An open confirmation is closed by any read
- * (refresh, retry or a source change). Reads and writes are serialized: every change button and Refresh are
- * disabled while a read or a revocation is in flight (`busy || pending`), and the handlers themselves refuse to
- * act while either is running, so a stale confirmation cannot revoke against a list that is being replaced.
+ * Revoking is an explicit two-step action: the first press changes the row to a confirmation that names both the
+ * agent's self-declared name and its verified agent id, with a confirm and a cancel button, and only the confirm
+ * button calls `revokeGrant(id)`. A revoke is treated as completed only when the response says `revoked: true` and
+ * its own list shows that exact grant revoked. Otherwise — a transport failure, `revoked: false`, the target still
+ * active or missing from the response, or a malformed answer — the outcome is shown as unconfirmed, the card
+ * re-reads the authoritative list once (read only; the write is never replayed automatically), and reports what the
+ * reloaded list says about that exact grant. When that reload fails, the retained rows and counts are labelled as
+ * last verified before the attempt.
+ *
+ * An open confirmation is closed by any read (refresh, retry or a source change). Reads and writes are serialized:
+ * every change button and Refresh are disabled while a read or a revocation is in flight (`busy || pending`), and
+ * the handlers themselves refuse to act while either is running, so a stale confirmation cannot revoke against a
+ * list that is being replaced.
  *
  * The read is the component's source: when `client` or `workspaceKey` changes, the old read and any revocation in
  * flight are aborted, what was shown is cleared at once, and the new source is read — a late answer from the
@@ -63,7 +73,9 @@ export type GrantDisplayStatus = ConnectionGrantStatus | 'unknown'
 /** One grant of `GET /api/connection-grants`, as `ConnectionGrantView` in the daemon. */
 export interface ConnectionGrantView {
   id: string
+  /** The verified agent identity the grant was made to (from the agent's token). */
   agentId: string
+  /** The agent's self-declared name. Shown only alongside the verified agent id. */
   agentName?: string
   connectorId: string
   connectorName: string
@@ -113,18 +125,27 @@ export interface ConnectionGrantsCardProps {
 const COPY = {
   loadFailed: 'Agent connection permissions could not be loaded.',
   refreshFailed: 'Agent connection permissions could not be refreshed. The last loaded list is shown.',
-  revokeFailed: 'The connection permission could not be revoked. Nothing was changed here.',
   note: 'An agent can use a connected service only while its permission is active. Revoking takes effect at once and cannot be switched back on.',
   empty: 'No connection permissions have been granted to agents yet.',
-  listUnavailable: 'Connection permissions could not be read from this answer.',
-  skipped: '{count} unreadable permission entries were left out.',
+  listIncomplete: 'No readable permissions were in this answer; {count} entries were left out, so the list is not known to be empty.',
+  skipped: 'Unreadable permission entries left out: {count}.',
+  duplicates: 'Duplicate permission entries left out: {count}.',
   activeSummary: '{active} active of {total}',
+  incompleteSummary: '{active} active of {total} readable; list incomplete',
+  lastVerifiedSummary: 'Last verified: {active} active of {total}',
   unknownAgent: 'Unknown agent',
+  agentIdentity: 'Agent ID: {id}',
+  agentWithId: '{name} ({id})',
   serviceLine: '{service} · {connector}',
   unnamedService: 'Unnamed service',
   account: 'Account: {account}',
   scopes: 'Scopes: {scopes}',
-  noScopes: 'No scope details were reported.',
+  noScopes: 'No scopes are listed for this permission.',
+  scopesUnknown: 'Scope details were not reported for this permission.',
+  scopesPartial: 'Some scope details could not be read and were left out.',
+  capabilitiesEmpty: 'No capabilities are listed for this permission.',
+  capabilitiesUnknown: 'Capabilities were not reported for this permission.',
+  capabilitiesPartial: 'Some capabilities could not be read and were left out.',
   expires: 'Expires {time}',
   revokedAt: 'Revoked {time}',
   capability: { read: 'Read', write: 'Write', send: 'Send' },
@@ -135,6 +156,14 @@ const COPY = {
   cancelLabel: 'Cancel revoking {agent} access to {service}',
   confirm: 'Confirm revoke',
   revoking: 'Revoking…',
+  notice: {
+    requestFailed: 'The revoke request failed and its outcome is unconfirmed.',
+    responseUnconfirmed: 'The revoke response did not confirm the change.',
+    revoked: 'Reloading the list confirmed this permission is now revoked.',
+    stillActive: 'The reloaded list still shows this permission as not revoked.',
+    notListed: 'The reloaded list no longer lists this permission, so its state is unconfirmed.',
+    checkFailed: 'The list could not be reloaded, so the rows and counts shown were last verified before this attempt.',
+  },
 } as const
 
 type Dict = Record<string, unknown>
@@ -203,14 +232,22 @@ export interface ConnectionGrantRow {
   key: string
   /** The daemon's grant id, kept for `revokeGrant` only and never rendered. */
   id: string
-  agentId?: string
+  /** The verified agent identity. */
+  agentId: string
+  /** The agent's self-declared name, shown only alongside `agentId`. */
   agentName?: string
   connectorName?: string
   serviceName?: string
   /** Always masked. */
   account?: string
-  capabilities: ConnectionGrantCapability[]
-  scopesInWords: string[]
+  /** Undefined when the field was not reported (missing or not a list); an array is what was reported. */
+  capabilities?: ConnectionGrantCapability[]
+  /** Some capability entries were not readable and were left out. */
+  capabilitiesIncomplete: boolean
+  /** Undefined when the field was not reported (missing or not a list); an array is what was reported. */
+  scopesInWords?: string[]
+  /** Some scope words were not readable (or over the cap) and were left out. */
+  scopesIncomplete: boolean
   status: GrantDisplayStatus
   revoked: boolean
   expiresAt?: string
@@ -218,34 +255,45 @@ export interface ConnectionGrantRow {
 }
 
 /**
- * Validates one grant entry on its own: an entry that is not an object or has no valid grant id is dropped
- * (undefined), and nothing from it is echoed.
+ * Validates one grant entry on its own: an entry that is not an object, or has no valid grant id or verified
+ * agent id, is dropped (undefined), and nothing from it is echoed.
  */
 export function connectionGrantRow(entry: unknown, index: number): ConnectionGrantRow | undefined {
   if (!isDict(entry) || typeof entry.id !== 'string') return undefined
   const id = entry.id.trim()
   if (!GRANT_ID.test(id)) return undefined
   const agentId = cleanText(entry.agentId, 180)
+  if (agentId === undefined) return undefined
   const agentName = cleanText(entry.agentName, 180)
   const connectorName = cleanText(entry.connectorName, 100) ?? cleanText(entry.connectorId, 100)
   const serviceName = cleanText(entry.serviceName, 100) ?? cleanText(entry.serviceId, 100)
   const account = maskedAccountLabel(entry.account)
-  const capabilities: ConnectionGrantCapability[] = []
+
+  let capabilities: ConnectionGrantCapability[] | undefined
+  let capabilitiesIncomplete = false
   if (Array.isArray(entry.capabilities)) {
+    capabilities = []
     for (const raw of entry.capabilities) {
-      if (typeof raw === 'string' && (CAPABILITIES as readonly string[]).includes(raw) && !capabilities.includes(raw as ConnectionGrantCapability)) {
-        capabilities.push(raw as ConnectionGrantCapability)
+      if (typeof raw === 'string' && (CAPABILITIES as readonly string[]).includes(raw)) {
+        if (!capabilities.includes(raw as ConnectionGrantCapability)) capabilities.push(raw as ConnectionGrantCapability)
+      } else {
+        capabilitiesIncomplete = true
       }
     }
   }
-  const scopesInWords: string[] = []
+
+  let scopesInWords: string[] | undefined
+  let scopesIncomplete = false
   if (Array.isArray(entry.scopesInWords)) {
+    scopesInWords = []
     for (const raw of entry.scopesInWords) {
+      if (scopesInWords.length >= MAX_SCOPE_WORDS) { scopesIncomplete = true; continue }
       const word = cleanText(raw, 240)
-      if (word && !scopesInWords.includes(word)) scopesInWords.push(word)
-      if (scopesInWords.length >= MAX_SCOPE_WORDS) break
+      if (!word) { scopesIncomplete = true; continue }
+      if (!scopesInWords.includes(word)) scopesInWords.push(word)
     }
   }
+
   const status: GrantDisplayStatus = typeof entry.status === 'string' && (GRANT_STATUSES as readonly string[]).includes(entry.status)
     ? entry.status as ConnectionGrantStatus
     : 'unknown'
@@ -255,13 +303,15 @@ export function connectionGrantRow(entry: unknown, index: number): ConnectionGra
   return {
     key: `grant-${index}`,
     id,
-    ...(agentId !== undefined && { agentId }),
+    agentId,
     ...(agentName !== undefined && { agentName }),
     ...(connectorName !== undefined && { connectorName }),
     ...(serviceName !== undefined && { serviceName }),
     ...(account !== undefined && { account }),
-    capabilities,
-    scopesInWords,
+    ...(capabilities !== undefined && { capabilities }),
+    capabilitiesIncomplete,
+    ...(scopesInWords !== undefined && { scopesInWords }),
+    scopesIncomplete,
     status,
     revoked,
     ...(expiresAt !== undefined && { expiresAt }),
@@ -272,47 +322,71 @@ export function connectionGrantRow(entry: unknown, index: number): ConnectionGra
 /** The validated list of one answer; `rows` is undefined when the answer has no readable `grants` array. */
 export interface ConnectionGrantsListing {
   rows?: ConnectionGrantRow[]
+  /** Entries that could not be read (or were over the row cap). */
   skipped: number
+  /** Entries whose grant id was already listed. */
+  duplicates: number
 }
 
 export function parseGrantsView(answer: Dict): ConnectionGrantsListing {
-  if (!Array.isArray(answer.grants)) return { skipped: 0 }
+  if (!Array.isArray(answer.grants)) return { skipped: 0, duplicates: 0 }
   const list = answer.grants
   const rows: ConnectionGrantRow[] = []
+  const seen = new Set<string>()
   let skipped = 0
+  let duplicates = 0
   for (let index = 0; index < list.length; index += 1) {
     if (index >= MAX_ROWS) { skipped += 1; continue }
     const row = connectionGrantRow(list[index], index)
-    if (row) rows.push(row)
-    else skipped += 1
+    if (!row) { skipped += 1; continue }
+    if (seen.has(row.id)) { duplicates += 1; continue }
+    seen.add(row.id)
+    rows.push(row)
   }
-  return { rows, skipped }
+  return { rows, skipped, duplicates }
+}
+
+/** How the list shows a specific grant: revoked, still listed as not revoked, or not listed at all. */
+export type RevokeTargetState = 'revoked' | 'still-active' | 'not-listed'
+
+/** Checks the exact target grant in a validated list: what a revoke must be verified against. */
+export function verifyRevokedIn(rows: readonly ConnectionGrantRow[], id: string): RevokeTargetState {
+  const found = rows.find(row => row.id === id)
+  if (!found) return 'not-listed'
+  return found.revoked ? 'revoked' : 'still-active'
 }
 
 /** One agent heading and the grants that belong to it, in first-seen order. */
 export interface ConnectionGrantGroup {
   key: string
+  /** The verified agent identity. */
   agentId: string
+  /** The agent's self-declared name, if any. */
   label?: string
   rows: ConnectionGrantRow[]
 }
 
-/** Groups validated rows by agent, keeping the daemon's order. */
+/** Groups validated rows by verified agent id, keeping the daemon's order. */
 export function groupGrantsByAgent(rows: readonly ConnectionGrantRow[]): ConnectionGrantGroup[] {
   const groups: ConnectionGrantGroup[] = []
   const byId = new Map<string, ConnectionGrantGroup>()
   for (const row of rows) {
-    const agentId = row.agentId ?? ''
-    let group = byId.get(agentId)
+    let group = byId.get(row.agentId)
     if (!group) {
-      group = { key: `agent-${groups.length}`, agentId, rows: [] }
-      byId.set(agentId, group)
+      group = { key: `agent-${groups.length}`, agentId: row.agentId, rows: [] }
+      byId.set(row.agentId, group)
       groups.push(group)
     }
     if (group.label === undefined && row.agentName !== undefined) group.label = row.agentName
     group.rows.push(row)
   }
   return groups
+}
+
+/** The outcome notice after a revoke that the response did not verify. */
+export interface RevokeNotice {
+  kind: 'request-failed' | 'response-unconfirmed'
+  reload: 'revoked' | 'still-active' | 'not-listed' | 'failed'
 }
 
 const STATUS_TONE: Record<GrantDisplayStatus, StatusTone> = {
@@ -325,10 +399,11 @@ const STATUS_TONE: Record<GrantDisplayStatus, StatusTone> = {
 }
 
 /**
- * Lists the connection permissions granted to agents, grouped by agent: each row shows the service and its
- * connector, its status, the masked provider account, the approved capabilities, the approved scopes in words,
- * and the expiry (and revocation) time. Each live row offers a two-step Revoke action; already revoked rows show
- * no Revoke button. Offers refresh while loaded and retry when the first read or a refresh fails.
+ * Lists the connection permissions granted to agents, grouped by verified agent id (with the self-declared agent
+ * name alongside): each row shows the service and its connector, its status, the masked provider account, the
+ * approved capabilities, the approved scopes in words, and the expiry (and revocation) time. Each live row offers a
+ * two-step Revoke action that names both the agent name and its verified id; already revoked rows show no Revoke
+ * button. Offers refresh while loaded and retry when the first read or a refresh fails.
  */
 export function ConnectionGrantsCard({ client, workspaceKey, heading = 'Agent connection permissions' }: ConnectionGrantsCardProps) {
   const { t, locale } = useI18n()
@@ -342,12 +417,17 @@ export function ConnectionGrantsCard({ client, workspaceKey, heading = 'Agent co
   const [data, setData] = useState<ConnectionGrantsListing | undefined>(undefined)
   const [busy, setBusy] = useState(true)
   const [failed, setFailed] = useState(false)
+  /** The shown list is retained from before a failed read and is labelled last verified. */
+  const [stale, setStale] = useState(false)
   const [confirming, setConfirming] = useState<string | undefined>(undefined)
   const [pending, setPending] = useState<string | undefined>(undefined)
-  const [revokeFailed, setRevokeFailed] = useState(false)
+  const [notice, setNotice] = useState<RevokeNotice | undefined>(undefined)
 
-  /** Reads the grant list of the source. `reset` is for a new source: what was shown is cleared first. */
-  const run = useCallback(async (source: ConnectionGrantsClient, reset: boolean) => {
+  /**
+   * Reads the grant list of the source. `reset` is for a new source: what was shown is cleared first. Returns the
+   * freshly loaded listing, or undefined when the read failed, was aborted or the source changed.
+   */
+  const run = useCallback(async (source: ConnectionGrantsClient, reset: boolean): Promise<ConnectionGrantsListing | undefined> => {
     const mine = ++generation.current
     abortRef.current?.abort()
     const controller = new AbortController()
@@ -357,33 +437,34 @@ export function ConnectionGrantsCard({ client, workspaceKey, heading = 'Agent co
       pendingRef.current = false
       setData(undefined)
       setPending(undefined)
+      setNotice(undefined)
+      setStale(false)
     }
     // Any read closes an open confirmation: the row it was opened on may belong to a list that is being replaced.
     setConfirming(undefined)
     busyRef.current = true
     setBusy(true)
     setFailed(false)
-    setRevokeFailed(false)
     try {
       const answer = await source.loadGrants(controller.signal)
-      if (!alive.current || mine !== generation.current || controller.signal.aborted) return
-      if (!isDict(answer)) {
-        if (reset) setData(undefined)
-        setFailed(true)
-        return
-      }
-      const parsed = parseGrantsView(answer)
+      if (!alive.current || mine !== generation.current || controller.signal.aborted) return undefined
+      const parsed = isDict(answer) ? parseGrantsView(answer) : { skipped: 0, duplicates: 0 }
       if (parsed.rows === undefined) {
         if (reset) setData(undefined)
+        else setStale(true)
         setFailed(true)
-        return
+        return undefined
       }
       setData(parsed)
+      setStale(false)
+      return parsed
     } catch {
       // A rejection can carry a path, SQL, a token or an address: the card says only that the read failed.
-      if (!alive.current || mine !== generation.current || controller.signal.aborted) return
+      if (!alive.current || mine !== generation.current || controller.signal.aborted) return undefined
       if (reset) setData(undefined)
+      else setStale(true)
       setFailed(true)
+      return undefined
     } finally {
       if (alive.current && mine === generation.current) {
         busyRef.current = false
@@ -405,7 +486,12 @@ export function ConnectionGrantsCard({ client, workspaceKey, heading = 'Agent co
     }
   }, [run, client, workspaceKey])
 
-  /** Revokes one grant after the row's confirmation, applies the answer's list, then re-reads from the source. */
+  /**
+   * Revokes one grant after the row's confirmation. A revoke counts as done only when the response says
+   * `revoked: true` and its own list shows that exact grant revoked; anything else (a transport failure,
+   * `revoked: false`, the target still listed as not revoked or not listed, or a malformed answer) is unconfirmed
+   * and is checked with one read-only reload. The write itself is never replayed automatically.
+   */
   const revoke = useCallback(async (row: ConnectionGrantRow) => {
     // A read in flight (refresh, retry or the reload after a revocation) or another revocation means the row the
     // confirmation was opened on may not be the list on screen: refuse until a new review and confirmation.
@@ -416,37 +502,60 @@ export function ConnectionGrantsCard({ client, workspaceKey, heading = 'Agent co
     revokeRef.current = controller
     pendingRef.current = true
     setPending(row.key)
-    setRevokeFailed(false)
-    let done = false
+    setNotice(undefined)
+    let transportFailed = false
+    let verifiedByResponse = false
     try {
       const answer = await client.revokeGrant(row.id, controller.signal)
       if (!alive.current || mine !== generation.current || controller.signal.aborted) return
-      done = true
       if (isDict(answer)) {
         const parsed = parseGrantsView(answer)
-        if (parsed.rows !== undefined) setData(parsed)
+        if (parsed.rows !== undefined) {
+          setData(parsed)
+          setStale(false)
+          if (answer.revoked === true && verifyRevokedIn(parsed.rows, row.id) === 'revoked') verifiedByResponse = true
+        }
       }
     } catch {
       if (!alive.current || mine !== generation.current || controller.signal.aborted) return
-      setConfirming(undefined)
-      setRevokeFailed(true)
-      return
+      transportFailed = true
     } finally {
       if (alive.current && mine === generation.current && revokeRef.current === controller) {
         pendingRef.current = false
         setPending(undefined)
       }
     }
-    if (!done || !alive.current || mine !== generation.current) return
+    if (!alive.current || mine !== generation.current || controller.signal.aborted) return
     setConfirming(undefined)
-    await run(client, false)
+    // `run` takes the next generation: if the source changes again during the reload, the checks below are skipped.
+    const reloadGen = generation.current + 1
+    const reloaded = await run(client, false)
+    if (!alive.current || generation.current !== reloadGen) return
+    if (verifiedByResponse) return
+    // The response did not verify the revoke: report the outcome as unconfirmed with what the reloaded list says.
+    const kind = transportFailed ? 'request-failed' : 'response-unconfirmed'
+    if (reloaded?.rows === undefined) {
+      setNotice({ kind, reload: 'failed' })
+      return
+    }
+    const state = verifyRevokedIn(reloaded.rows, row.id)
+    setNotice({ kind, reload: state === 'revoked' ? 'revoked' : state === 'still-active' ? 'still-active' : 'not-listed' })
   }, [client, run])
 
   const rows = data?.rows
   const skipped = data?.skipped ?? 0
+  const duplicates = data?.duplicates ?? 0
+  const incomplete = skipped > 0 || duplicates > 0
   const groups = rows ? groupGrantsByAgent(rows) : []
   const activeCount = rows?.filter(row => row.status === 'active').length ?? 0
   const locked = busy || pending !== undefined
+
+  const summaryText = () => {
+    const params = { active: formatNumber(locale, activeCount), total: formatNumber(locale, rows?.length ?? 0) }
+    if (stale) return fill(COPY.lastVerifiedSummary, params)
+    if (incomplete) return fill(COPY.incompleteSummary, params)
+    return fill(COPY.activeSummary, params)
+  }
 
   const statusText = (status: GrantDisplayStatus): string => {
     switch (status) {
@@ -465,13 +574,18 @@ export function ConnectionGrantsCard({ client, workspaceKey, heading = 'Agent co
     return row.serviceName ?? row.connectorName ?? COPY.unnamedService
   }
   const serviceOf = (row: ConnectionGrantRow): string => row.serviceName ?? row.connectorName ?? COPY.unnamedService
+  /** The agent as named before a revoke: self-declared name (when known and different) plus verified agent id. */
+  const agentOf = (group: ConnectionGrantGroup): string => {
+    if (group.label === undefined || group.label === group.agentId) return group.agentId
+    return fill(COPY.agentWithId, { name: group.label, id: group.agentId })
+  }
 
   return <section role="region" aria-label={heading} aria-busy={locked} className="connection-grants-card space-y-3">
     <header className="flex items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="font-medium">{heading}</h2>
-        {rows && <StatusPill tone={activeCount > 0 ? 'success' : 'neutral'}>
-          {fill(COPY.activeSummary, { active: formatNumber(locale, activeCount), total: formatNumber(locale, rows.length) })}
+        {rows && <StatusPill tone={stale || incomplete ? 'warning' : activeCount > 0 ? 'success' : 'neutral'}>
+          {summaryText()}
         </StatusPill>}
       </div>
       <button type="button" className="btn" disabled={locked} onClick={() => void run(client, false)}>
@@ -488,26 +602,42 @@ export function ConnectionGrantsCard({ client, workspaceKey, heading = 'Agent co
         <p>{COPY.refreshFailed}</p>
         <button type="button" className="btn" disabled={locked} onClick={() => void run(client, false)}>{t('Try again')}</button>
       </div>}
-      {revokeFailed && <div role="alert" className="card">
-        <p>{COPY.revokeFailed}</p>
+      {notice && <div role="alert" className="card space-y-2">
+        <p>{notice.kind === 'request-failed' ? COPY.notice.requestFailed : COPY.notice.responseUnconfirmed}</p>
+        <p>{notice.reload === 'failed'
+          ? COPY.notice.checkFailed
+          : notice.reload === 'revoked'
+            ? COPY.notice.revoked
+            : notice.reload === 'still-active'
+              ? COPY.notice.stillActive
+              : COPY.notice.notListed}</p>
       </div>}
       <div className="card space-y-4">
         <p className="muted">{COPY.note}</p>
         {skipped > 0 && <p className="muted">{fill(COPY.skipped, { count: formatNumber(locale, skipped) })}</p>}
+        {duplicates > 0 && <p className="muted">{fill(COPY.duplicates, { count: formatNumber(locale, duplicates) })}</p>}
         {rows === undefined
-          ? <p className="muted">{COPY.listUnavailable}</p>
+          ? <p className="muted">{COPY.loadFailed}</p>
           : rows.length === 0
-            ? <p className="muted">{COPY.empty}</p>
+            ? incomplete
+              ? <p className="muted">{fill(COPY.listIncomplete, { count: formatNumber(locale, skipped + duplicates) })}</p>
+              : <p className="muted">{COPY.empty}</p>
             : <div className="space-y-4">
               {groups.map(group => {
-                const agentLabel = group.label ?? group.agentId ?? COPY.unknownAgent
+                const agentLabel = group.label ?? group.agentId
                 return <div key={group.key} data-agent-group="true" className="space-y-2">
-                  <h3>{agentLabel}</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3>{agentLabel}</h3>
+                    {group.label !== undefined && group.label !== group.agentId && <span className="muted">
+                      {fill(COPY.agentIdentity, { id: group.agentId })}
+                    </span>}
+                  </div>
                   <ul className="space-y-2">
                     {group.rows.map(row => {
                       const isConfirming = confirming === row.key
                       const isPending = pending === row.key
                       const service = serviceOf(row)
+                      const agent = agentOf(group)
                       return <li key={row.key} data-grant-row="true" data-grant-status={row.status}
                         className="flex flex-wrap items-start justify-between gap-3">
                         <div className="space-y-1">
@@ -521,27 +651,39 @@ export function ConnectionGrantsCard({ client, workspaceKey, heading = 'Agent co
                             {row.revoked && row.revokedAt !== undefined && <span>{fill(COPY.revokedAt, { time: formatMoment(locale, row.revokedAt) })}</span>}
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
-                            {row.capabilities.map(capability => <StatusPill key={capability} tone="neutral">
-                              {COPY.capability[capability]}
-                            </StatusPill>)}
-                            {row.scopesInWords.length > 0
-                              ? <span className="muted">{fill(COPY.scopes, { scopes: row.scopesInWords.join(' ') })}</span>
-                              : <span className="muted">{COPY.noScopes}</span>}
+                            {row.capabilities === undefined
+                              ? <span className="muted">{COPY.capabilitiesUnknown}</span>
+                              : row.capabilities.length === 0
+                                ? <span className="muted">{COPY.capabilitiesEmpty}</span>
+                                : <>
+                                  {row.capabilities.map(capability => <StatusPill key={capability} tone="neutral">
+                                    {COPY.capability[capability]}
+                                  </StatusPill>)}
+                                  {row.capabilitiesIncomplete && <span className="muted">{COPY.capabilitiesPartial}</span>}
+                                </>}
+                            {row.capabilitiesIncomplete && row.capabilities !== undefined && row.capabilities.length === 0 &&
+                              <span className="muted">{COPY.capabilitiesPartial}</span>}
+                            {row.scopesInWords === undefined
+                              ? <span className="muted">{COPY.scopesUnknown}</span>
+                              : row.scopesInWords.length === 0
+                                ? <span className="muted">{COPY.noScopes}</span>
+                                : <span className="muted">{fill(COPY.scopes, { scopes: row.scopesInWords.join(' ') })}</span>}
+                            {row.scopesIncomplete && <span className="muted">{COPY.scopesPartial}</span>}
                           </div>
                         </div>
                         {row.revoked ? null : isConfirming ? <div className="flex flex-wrap items-center gap-2">
-                          <p>{fill(COPY.confirmRevoke, { agent: agentLabel, service })}</p>
+                          <p>{fill(COPY.confirmRevoke, { agent, service })}</p>
                           <button type="button" className="btn"
-                            aria-label={fill(COPY.confirmLabel, { agent: agentLabel, service })}
+                            aria-label={fill(COPY.confirmLabel, { agent, service })}
                             disabled={locked} onClick={() => void revoke(row)}>
                             <Trash2 aria-hidden="true"/>{isPending ? COPY.revoking : COPY.confirm}
                           </button>
                           <button type="button" className="btn"
-                            aria-label={fill(COPY.cancelLabel, { agent: agentLabel, service })}
+                            aria-label={fill(COPY.cancelLabel, { agent, service })}
                             disabled={pending !== undefined} onClick={() => setConfirming(undefined)}>{t('Cancel')}</button>
                         </div> : <button type="button" className="btn"
-                          aria-label={fill(COPY.revokeLabel, { agent: agentLabel, service })}
-                          disabled={locked} onClick={() => { setRevokeFailed(false); setConfirming(row.key) }}>
+                          aria-label={fill(COPY.revokeLabel, { agent, service })}
+                          disabled={locked} onClick={() => { setNotice(undefined); setConfirming(row.key) }}>
                           <Trash2 aria-hidden="true"/>{t('Revoke')}
                         </button>}
                       </li>
