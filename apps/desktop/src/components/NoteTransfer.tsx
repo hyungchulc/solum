@@ -192,7 +192,7 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
     {busy === 'preview' && <p role="status" className="muted">{t('Reading the notes…')}</p>}
 
     {asked && preview && <section className="space-y-3" aria-label={t('What would happen')}>
-      <p className="break-words"><span className="font-medium">{asked.name}</span> <span className="muted">{t(asked.source.notion ? 'Read from Notion' : formats[preview.format])}</span></p>
+      <p className="break-words"><span className="font-medium">{asked.name}</span> <span className="muted">{!asked.source.notion && t(formats[preview.format])}</span></p>
       <p className="flex flex-wrap gap-2">{(Object.keys(totals) as Note['action'][]).map(action => <span key={action} className="chip">{t(totals[action], count(preview.counts[action]))}</span>)}</p>
       {preview.readOnly && <p role="alert">{t('This memory is read-only in Solum.')}</p>}
       {!!preview.others && <p>{t(preview.destination === 'records' ? 'This export also has memory pages: {count}. Import them into the memory in use.' : 'This export also has records: {count}. Import them into One DB.', count(preview.others))}</p>}

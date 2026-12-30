@@ -33,8 +33,8 @@ export interface PlannedNote {
   /** The title of the record, or the path of the memory page. */
   target: string;
   /**
-   * Why it is not simply created, or that the source did not give all of it: the same source, title or page is there, or the record it was exported from. Or both sides have
-   * changed the same field since the last import, or the user has deleted the record.
+   * Why it is not simply created: the same source, title or page is there, or the record it was exported from. Or both sides have
+   * changed the same field since the last import, the user has deleted the record, or the source did not give all of the note.
    */
   because?: "source" | "title" | "page" | "record" | "edited" | "trash" | "unread";
   /** What is brought up to date, or for "edited", what both sides have changed. */
