@@ -339,10 +339,12 @@ The Memory view shows an author for each entry, and can show one author alone. T
 The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-does-not).
 
 - Only the user can add one, after the app has shown its permissions and its files. The yes is for the SHA-256 of exactly these files, and what runs is a copy that was made from the bytes that were checked. With any change it is off until the next yes.
-- It runs in a process of its own with the permission model of Node.js, without `node:sqlite`, with an empty environment, and only while the user wants something from it, or, with a permission of its own, at the times of its jobs. solumd checks each of its calls with what the user allows at that moment, and writes records that it makes, refusals and stops to the audit log. Searches are not in the audit log.
+- The yes is given once, within 30 minutes of what was shown, and for this workspace. A restart, safe mode, a restore, a copy of the workspace, or the plugin being switched off meanwhile ends it.
+- It runs in a process of its own with the permission model of Node.js, without `node:sqlite`, without the functions that send signals, with an empty environment, and only while the user wants something from it, or, with a permission of its own, at the times of its jobs. solumd checks each of its calls with what the user allows at that moment, and writes records that it makes, refusals and stops to the audit log. Searches are not in the audit log.
 - Each one that is on stands in the list of what is allowed (Security view), with its last use, and can be taken back there.
 - What it wants to show is checked data, which the app draws as text. Nothing of it is HTML or a script, and the window says which plugin it is from.
-- **It is not kept from the network, and so not from the REST API of solumd either** (known limit 1). A plugin that is made to do harm can go around its permissions. The app says so before the yes.
+- solumd tries out what the Node that is here holds back, and runs no plugin when files, programs, workers, native code, the inspector or signals are not among it.
+- **Node.js 22 and 24 do not keep it from the network, and so not from the REST API of solumd either** (known limit 1). A plugin that is made to do harm can go around its permissions. The app says so before the yes, and only while it is so. The whole list of what nothing holds back is in that one place in plugins.md.
 - Its commands, settings, storage and the yes are in One DB (`app_plugins`, `app_plugin_storage`) and in backups. After a restore every plugin is off, and needs a new look.
 
 ## Extensions: settings files of other programs
