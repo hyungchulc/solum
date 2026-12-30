@@ -1094,6 +1094,37 @@ pub fn managed_daemon_retry(app: tauri::AppHandle, window: WebviewWindow) -> Sta
     }
     host.status()
 }
+/// The error that solumd ended with, from the file that it leaves in the fixed
+/// workspace. It has only a kind, a place in the code, a version and a time.
+/// The window checks each of them again before it shows one.
+#[tauri::command]
+pub fn managed_daemon_last_error(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+) -> Option<serde_json::Value> {
+    if window.label() != "main" || !trusted_window(&window) {
+        return None;
+    }
+    last_error(&workspace(&app.path().home_dir().ok()?)?)
+}
+fn last_error(work: &Path) -> Option<serde_json::Value> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let folder = work.join("recovery");
+    if !fs::symlink_metadata(&folder).ok()?.is_dir() {
+        return None;
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(folder.join("last-error.json"))
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(4096).read_to_string(&mut text).ok()?;
+    serde_json::from_str(&text).ok()
+}
 /// Diagnostic only, no capture grant/launch/TCC prompt. The verified receipt's
 /// owned-child generation must still be the same before and after the static
 /// and dynamic code-signing checks. No renderer path, PID, token or team.
