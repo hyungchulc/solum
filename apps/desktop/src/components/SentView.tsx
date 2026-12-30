@@ -7,12 +7,13 @@ import { useApi } from '../workspace'
 import { saveFile } from '../desktopFiles'
 import { HiddenKinds } from './PrivateModeTry'
 import { RulesUsed } from './RulesUsed'
+import { countedName } from '../modelChoice'
 import { Disclosure, dateOf, errorMessage, StatusPill, useAction, type StatusTone } from './ui'
 
 const USES: Record<SentEntry['usedFor'], MessageKey> = {
   // The annotation crop reuses the screen-capture words until the annotation UI slice adds its own locale keys (the catalogs are a hot file).
   chat: 'Chat', channel: 'Answer in a messenger', web_search: 'Search of the web', tool_choice: 'Choice of a tool', tool: 'Call of a tool', record_plan: 'Plan of a search in your records',
-  record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting', quick_write: 'Quick write', scheduled_prompt: 'Your prompt in a scheduled run', forest_pass: 'A pass in the Memory Forest', answer_eval: 'A saved case of the answer eval', agent_task: 'Task for an agent', annotation: 'Capture of the screen', incognito: 'Incognito',
+  record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting', quick_write: 'Quick write', scheduled_prompt: 'Your prompt in a scheduled run', forest_pass: 'A pass in the Memory Forest', answer_eval: 'A saved case of the answer eval', agent_task: 'Task for an agent', annotation: 'Capture of the screen', agent_history: 'Pages from earlier conversations', incognito: 'Incognito',
 }
 const PARTS: Record<SentEntry['parts'][number]['kind'], MessageKey> = {
   message: 'Your message', earlier: 'Earlier messages', files: 'Files', memory: 'Memory pages', records: 'Records', said: 'What was said', transcript: 'Transcript of a meeting',
@@ -43,7 +44,7 @@ function Exact({ id, status }: { id: string; status: SentEntry['status'] }) {
 function Entry({ entry, models, locale }: { entry: SentEntry; models: Bootstrap['models']; locale: SupportedLocale }) {
   const { t } = useI18n(), { place, parts, tokens, searched } = entry, number = (value: number) => formatNumber(locale, value)
   return <li>
-    <div className="routing-feed-header"><span className="usage-provenance">{t(USES[entry.usedFor])}</span><strong className="break-all">{models.find(({ id }) => id === entry.name)?.name ?? entry.name}</strong>
+    <div className="routing-feed-header"><span className="usage-provenance">{t(USES[entry.usedFor])}</span><strong className="break-all">{countedName(models, entry.name, t)}</strong>
       <StatusPill tone={OUTCOMES[entry.status].tone}>{t(OUTCOMES[entry.status].label)}</StatusPill>
       <time dateTime={entry.at}>{dateOf(entry.at).toLocaleString(intlLocale(locale))}</time></div>
     <p><strong>{entry.status === 'unsent' ? t('Nothing was sent, because {name} could not be started or reached', { name: 'name' in place ? place.name : 'Ollama' })
@@ -89,7 +90,7 @@ export function SentView({ models, privacy, openSettings }: { models: Bootstrap[
       <select className="field" aria-label={t('What for')} value={usedFor} onChange={event => setUsedFor(event.target.value as typeof usedFor)}><option value="">{t('For everything')}</option>
         {(Object.keys(USES) as SentEntry['usedFor'][]).map(use => <option key={use} value={use}>{t(USES[use])}</option>)}</select>
       <select className="field" aria-label={t('Model or tool')} value={name} onChange={event => setName(event.target.value)}><option value="">{t('Every model and tool')}</option>
-        {[...new Set([...names, ...(name ? [name] : [])])].map(id => <option key={id} value={id}>{models.find(model => model.id === id)?.name ?? id}</option>)}</select>
+        {[...new Set([...names, ...(name ? [name] : [])])].map(id => <option key={id} value={id}>{countedName(models, id, t)}</option>)}</select>
       <select className="field" aria-label={t('Since when')} value={days} onChange={event => setDays(Number(event.target.value))}>{DAYS.map(count => <option key={count} value={count}>{count === 1 ? t('Last 24 hours') : count ? t('Last {days} days', { days: formatNumber(locale, count) }) : t('All that is kept')}</option>)}</select>
       <label className="flex items-center gap-2"><input type="checkbox" checked={left} onChange={event => setLeft(event.target.checked)}/>{t('Without what stayed on this computer')}</label>
     </div>

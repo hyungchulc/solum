@@ -584,14 +584,14 @@ export default function App() {
   const defaultModel = defaultModelOf(data.settings.models)
   // First-run is its own presentation in the trusted main renderer: no workspace
   // views, notices, history, recording controls or settings are mounted behind it.
-  if(firstRun) return <WorkspaceApi value={here}><OnboardingModal key={'first-run '+data.workspaceKey} data={data} refresh={refresh} defaultModel={defaultModel} firstRun close={()=>{}} complete={verified=>{
+  if(firstRun) return <WorkspaceApi value={here}><OnboardingModal key={'first-run '+data.workspaceKey} data={data} refresh={refresh} defaultModel={defaultModel} firstRun close={()=>{}} complete={(verified,histories)=>{
     if(workspace.current!==verified.workspaceKey||!verified.settings.general.onboardingCompleted)return
     firstRunNow.current=false
     setFirstRun(false)
     // Onboarding is a distinct accepted load; do not reuse a separately returned snapshot across it.
     recordsSnapshot.current=undefined
     setData(current=>current?.workspaceKey===verified.workspaceKey&&!current.settings.general.onboardingCompleted?verified:current)
-    setSettingsTab(undefined)
+    setSettingsTab(histories?'memory':undefined)
   }}/></WorkspaceApi>
   const modelId = picked || defaultModel
   const View = page==='Dashboard' || page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Rules' || page==='Usage' ? null : views[page]

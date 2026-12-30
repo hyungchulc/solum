@@ -24,6 +24,7 @@ import { ENCRYPTION_KEY, isKey } from "./encryption.js";
 import { narrower } from "./restoredSettings.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { SEARCH_INDEX_SQL } from "../db/searchIndex.js";
 import { exactRecoveryJournal, recoveryJournalFingerprint } from "../db/recoveryJournal.js";
 import { pinnedWorkspaceId } from "../db/workspaceIdentity.js";
 import { switchOffRestoredPlugins } from "../appPlugins/note.js";
@@ -75,6 +76,8 @@ interface RestoreState {
   foldersLeftOut?: string[];
   /** The ids of jobs that the backup had on and this workspace had off. They are off. */
   jobsOff?: string[];
+  /** The ids of jobs that are on and keep the times that they had in this workspace, which are not those of the backup. */
+  jobTimesKept?: string[];
   /** The same for the steps of a job, also when its settings let one reach further than those of this workspace did. By the user's name for them or Solum's. */
   stepsOff?: string[];
   /**
@@ -424,7 +427,7 @@ const textIn = (sqlite: DatabaseSync, key: string) => sqlite.prepare("SELECT val
 const setting = (sqlite: DatabaseSync, key: string): unknown => { try { return JSON.parse(textIn(sqlite, key) ?? "null"); } catch { return null; } };
 const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
 /** Without those of app plugins, which are gone after a restore until the user has looked at the plugin again. */
-const jobsOn = (sqlite: DatabaseSync, which = "1") => sqlite.prepare(`SELECT id FROM scheduler_jobs WHERE enabled = 1 AND type <> 'app_plugin' AND ${which}`).all().map((row) => row.id as string);
+const jobsOn = (sqlite: DatabaseSync, which = "1") => new Map(sqlite.prepare(`SELECT id, schedule FROM scheduler_jobs WHERE enabled = 1 AND type <> 'app_plugin' AND ${which}`).all().map((row) => [row.id as string, row.schedule as string]));
 
 /**
  * What reaches beyond a workspace, decides about its backups, was refused in it, or lets somebody else in. A value that cannot be read
@@ -477,17 +480,30 @@ function readable(sqlite: DatabaseSync, before: string): string {
 }
 
 /**
+ * A trigger is a statement in the database that runs by itself, so one that somebody else has put into a backup could switch on again
+ * what is switched off below. Those that the workspace of before has too, word for word, stay, and so do those of the search index,
+ * without which all of it is built again. Every other one of Solum is made anew by the part of Solum that needs it.
+ */
+function dropOtherTriggers(sqlite: DatabaseSync, old: string): void {
+  const triggers = (from: DatabaseSync) => from.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger'").all() as { name: string; sql: string }[];
+  const here = new Set(old ? withDatabase(old, triggers).map(({ sql }) => sql) : []);
+  for (const { name, sql } of triggers(sqlite)) if (!here.has(sql) && !SEARCH_INDEX_SQL.includes(`${sql};`)) sqlite.exec(`DROP TRIGGER "${name.replaceAll('"', '""')}"`);
+}
+
+/**
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
  * are off until the user turns them on, which starts at the newest message. The inbox for agents is closed, and no token is good.
  * No change of an agent waits any more.
  * No device of the user is paired.
  * App plugins are off until the user has looked at each of them again.
  * What reaches beyond the workspace is on only if this workspace already had it on: plugins, which are programs, and memory
- * folders, each from the same place, and jobs with their steps, which may reach no further than before. The jobs that the user made are all off. So a backup from
+ * folders, each from the same place, and jobs with their steps, which may reach no further than before and run at the times of now. The jobs
+ * that the user made are all off. So a backup from
  * elsewhere starts nothing and opens nothing by itself. The folder for backups stays the one of now, and so do how many stay in
  * it and their encryption. Only a workspace that never had an answer to that last one takes that of an encrypted backup, if it is
  * locked with the very key that the user has just opened. Otherwise it would go on without encryption, and nobody would have said so.
  * What the user has switched off or refused here themselves stays like that, and no tool goes on without a question.
+ * No statement that somebody else has put into the database runs.
  * Of a team, nobody can read more than both the backup and the workspace of before let them.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
@@ -499,8 +515,9 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     // sees the settings as they will be, and the same again after a stop changes nothing. A database of before that is damaged or absent
     // counts as one where nobody has chosen; what it could not say is taken out below, as `UNKNOWN_CONSENT`.
     const old = readable(sqlite, before);
+    dropOtherTriggers(sqlite, old);
     const now = old ? withDatabase(old, reaches) : {
-      plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES,
+      plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: new Map<string, string>(), pipelines: NO_PIPELINES,
       backups: [] as (string | undefined)[], encryption: undefined as unknown, off: UNKNOWN_CONSENT, names: [] as string[],
       refusals: [] as PermissionGrant[], rights: undefined as ReturnType<typeof rightsIn>, incognito: undefined as string | undefined,
     };
@@ -525,11 +542,14 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     };
     const plugins = split(PLUGIN_DIRS_KEY, now.plugins), folders = split(CONNECTED_DIRS_KEY, now.folders);
     // One that the user made can have another prompt, model or reach than it has here now, so each waits for them to switch it on.
-    const jobs = jobsOn(sqlite, "type = 'own'").concat(jobsOn(sqlite, "type <> 'own'").filter((id) => !now.jobs.includes(id)));
+    const on = [...jobsOn(sqlite, "type <> 'own'")], jobs = [...jobsOn(sqlite, "type = 'own'").keys(), ...on.flatMap(([id]) => (now.jobs.has(id) ? [] : [id]))];
+    // Nobody can say of two times which one is more, so a job that stays on runs when the user has set it to run here.
+    const times = on.flatMap(([id, schedule]) => (now.jobs.has(id) && now.jobs.get(id) !== schedule ? [[id, now.jobs.get(id)!] as const] : []));
     const pipelines = restoredPipelines(sqlite, now.pipelines);
     state.pluginsLeftOut = add(state.pluginsLeftOut, plugins.out.map(([id]) => id));
     state.foldersLeftOut = add(state.foldersLeftOut, folders.out.map(([, dir]) => dir));
     state.jobsOff = add(state.jobsOff, jobs);
+    state.jobTimesKept = add(state.jobTimesKept, times.map(([id]) => id));
     state.stepsOff = add(state.stepsOff, pipelines.off);
     // Written down first. After a stop below, the database no longer tells what was taken out of it.
     writeState(workspaceDir, state);
@@ -592,6 +612,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     // The audit of routing decisions says what this Solum decided here, so none of it comes back.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_routing_audit'").get()) sqlite.exec("DELETE FROM task_routing_audit");
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
+    for (const [id, schedule] of times) sqlite.prepare("UPDATE scheduler_jobs SET schedule = ? WHERE id = ?").run(schedule, id);
     pipelines.write();
     const set = (key: string, value: string) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
       .run(key, value, new Date().toISOString());
@@ -606,10 +627,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       if (value === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
       else set(key, value);
     }
-    const active = setting(sqlite, ACTIVE_MEMORY_KEY);
+    const active = String(setting(sqlite, ACTIVE_MEMORY_KEY)), known = dirs(sqlite, PLUGIN_DIRS_KEY);
     // What an app still shows is of the workspace from before.
     set(GENERATION_KEY, JSON.stringify(randomUUID()));
-    if (plugins.out.some(([id]) => active === `custom:${id}`)) set(ACTIVE_MEMORY_KEY, JSON.stringify("memory-forest"));
+    // Also one that is in use here and that the backup knows nothing of.
+    if (active.startsWith("custom:") && !Object.hasOwn(known, active.slice("custom:".length))) set(ACTIVE_MEMORY_KEY, JSON.stringify("memory-forest"));
     sqlite.exec("COMMIT");
   } finally {
     sqlite.close();

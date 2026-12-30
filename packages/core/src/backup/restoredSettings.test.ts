@@ -6,7 +6,7 @@ import { McpServers } from "../adapters/mcpServers.js";
 import { OneDb } from "../db/oneDb.js";
 import { AnswerEvalCases } from "../models/answerEvalCases.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings, OLD_SETTINGS, moveOldSettings, SETTINGS_SECTIONS, updateSettings } from "../settings/settings.js";
-import type { SettingsPatch } from "../types.js";
+import type { SettingsPatch, SolumSettings } from "../types.js";
 import { ChatQueue } from "../models/chatQueue.js";
 import { LimitLog } from "../models/limits.js";
 import { budgetStatus, UsageLog } from "../models/usage.js";
@@ -115,6 +115,8 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
     .flatMap((path) => [[path, 7, 0, 0], [path, 0, 7, 0], [path, 7, 90, 90], [path, 90, 7, 90]] as [string, unknown, unknown, unknown][]),
   ["advanced.backupsKept", 1, 9, 9], ["advanced.backupsKept", 9, 1, 1],
   ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["general.voiceLanguage", "ja-JP", "", "ja-JP"], ["memory.embeddingModel", "nomic", "", "nomic"],
+  // Both are of Solum. A plugin has a test of its own below.
+  ["memory.activeSystem", "llm-wiki", "memory-forest", "llm-wiki"], ["memory.activeSystem", "memory-forest", "llm-wiki", "memory-forest"],
   ["models.limitWarnings", false, true, false], ["models.limitWarningPct", 50, 90, 50],
   // What leaves this computer for Home, and what private mode takes out: on in either is less.
   ...["privacy.homeLocalOnly", "privacy.privateMode", "privacy.privateLocalOnly"].flatMap((path) => [[path, true, false, true], [path, false, true, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
@@ -143,6 +145,23 @@ describe("a restore", () => {
   it("has a case for every setting of which the narrower one stays", () => {
     // It has a test of its own below.
     expect(NARROWED_SETTINGS.filter((path) => !CASES.some(([name]) => name === path))).toEqual(["models.roles"]);
+  });
+
+  const memory = (activeSystem: SolumSettings["memory"]["activeSystem"], ...plugins: string[]) => {
+    db.setSetting(PLUGIN_DIRS_KEY, Object.fromEntries(plugins.map((id) => [id, `/plugins/${id}`])));
+    updateSettings(db, { memory: { activeSystem } });
+  };
+  it.each([
+    // Still connected, but the user went back to a memory of Solum, or to another plugin.
+    ["custom:mine", ["mine"], "llm-wiki", ["mine"], "llm-wiki"], ["custom:mine", ["mine", "other"], "custom:other", ["mine", "other"], "custom:other"],
+    ["custom:mine", ["mine"], "custom:mine", ["mine"], "custom:mine"], ["memory-forest", ["mine"], "custom:mine", ["mine"], "memory-forest"],
+    // The backup knows nothing of the plugin that is in use now, so nothing would answer for it.
+    ["custom:mine", ["mine"], "custom:new", ["mine", "new"], "memory-forest"],
+  ] as const)("of the memory %s with %j over %s with %j uses %s", async (backup, had, now, has, after) => {
+    memory(backup, ...had);
+    const { settingsKept = [] } = await restored(() => memory(now, ...has));
+    expect(getSettings(db).memory.activeSystem).toBe(after);
+    expect(settingsKept).toEqual(after === backup ? [] : ["memory.activeSystem"]);
   });
 
   it("counts a default as the choice when only the backup has saved one, and the other way round", async () => {

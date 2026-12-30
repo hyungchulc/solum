@@ -20,7 +20,7 @@ export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:Mes
   'models.taskOverrides':['Models','Per-task overrides'], 'models.monthlyBudgetUsd':['Models','Monthly budget (USD)'], 'models.autoFallbackOnRateLimit':['Models','Auto-fallback on rate limit'], 'models.tokenLimits':['Models','Soft limits for Auto'], 'models.whenOffline':['Models','When there is no connection'],
   'models.dailyTokenLimits':['Models','Soft limits for a day'], 'models.tokenCapDay':['Models','All models together, in tokens a day'], 'models.tokenCapMonth':['Models','All models together, in tokens a month'],
   'models.roles':['Models','Roles'], 'models.autoDifficulty':['Models','Go by how hard a message is'], 'models.tierModels':['Models','Names of the models of a program'], 'models.reserves':['Models','Reserves for Quota'], 'models.autoTaskProposals':['Models','Automatically propose Tasks'],
-  'memory.autoIndexCaptures':['Memory','Auto-index captures'],
+  'memory.autoIndexCaptures':['Memory','Auto-index captures'], 'memory.activeSystem':['Memory','Active memory'],
   'connections.mcpServerEnabled':['Connections','MCP server enabled'], 'connections.mcpHttpEnabled':['Connections','HTTP MCP transport enabled'], 'connections.repriseCaptureEnabled':['Advanced','Reprise capture enabled'],
   'connections.captureIntervalSec':['Advanced','Capture interval (sec)'], 'connections.tailscaleBridgeEnabled':['Connections','Tailscale SSH VM Bridge'],
   'scheduler.enabled':['Scheduler','Unified scheduler enabled'],
@@ -63,6 +63,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
   const gaps = ({leftOut,complete}:BackupSummary) => !leftOut ? !complete && <p>{t('Not complete. Only its passphrase shows what was missing when it was made.')}</p> : leftOut.length>0 && <details><summary>{t('Not complete. Left out, because the file was missing or is a link to somewhere else: {count}',{count:count(leftOut.length)})}</summary>
     <ul className="muted max-h-40 overflow-y-auto break-all">{leftOut.map(path=><li key={path}>{path}</li>)}</ul></details>
 
+  const nameOfJob = (id:string) => { const job = jobs.find(item=>item.id===id); return job?jobName(job.id,job.type,job.name,t):id }
   const outside = ({outside:dirs}:BackupSummary) => !!dirs?.length && <p>{t('These folders are elsewhere, so the backup does not have what is in them: {folders}.',{folders:dirs.map(item=>item.dir).join(', ')})}</p>
   const checked = ({name,encrypted,complete,leftOut}:BackupSummary) => !encrypted ? t(leftOut?.length?'{name} is unchanged since it was made, but not complete.':'{name} is complete and unchanged.',{name})
     : t('Every encrypted file of {name} is there and unchanged. Whether a passphrase opens it shows only when you restore it.',{name})+(complete?'':' '+t('It was not complete when it was made.'))
@@ -87,7 +88,8 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
       {!!restore.casesHere?.length && <p>{t('Saved cases of Answer Eval that Solum answers on this computer now, because this workspace did not have the same ones with the same model: {count}. Pick a model for them again in the Scheduler if you want.',{count:count(restore.casesHere.length)})}</p>}
       {!!restore.pluginsLeftOut?.length && <p>{t('These memory plugins were not started, because this workspace did not have them: {names}. Add them again in Memory if you trust them.',{names:restore.pluginsLeftOut.join(', ')})}</p>}
       {!!restore.foldersLeftOut?.length && <p>{t('These memory folders were not connected, because this workspace did not have them connected: {folders}. Connect them again in Memory if they are yours.',{folders:restore.foldersLeftOut.join(', ')})}</p>}
-      {!!restore.jobsOff?.length && <p>{t('These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.',{names:restore.jobsOff.map(id=>{ const job = jobs.find(item=>item.id===id); return job?jobName(job.id,job.type,job.name,t):id }).join(', ')})}</p>}
+      {!!restore.jobsOff?.length && <p>{t('These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.',{names:restore.jobsOff.map(nameOfJob).join(', ')})}</p>}
+      {!!restore.jobTimesKept?.length && <p>{t('These jobs run at the times that you have set here, not at those of the backup: {names}.',{names:restore.jobTimesKept.map(nameOfJob).join(', ')})}</p>}
       {!!restore.stepsOff?.length && <p>{t('These steps of jobs are off, because this workspace did not have the same ones on, or they could do more now than its settings allowed: {names}. Look at them in the Scheduler before you turn them on.',{names:restore.stepsOff.map(name=>said(name,STEP_TEXTS,locale)).join(', ')})}</p>}
       <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void act('cancel',async()=>{ await api.cancelRestore(restore.id); return '' })}>{t('Got it')}</button></div>
     </div>}

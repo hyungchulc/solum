@@ -17,6 +17,7 @@ import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSea
 export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
 import type { MeetingCompletionStatus, SpeechFailure } from "../../../packages/core/src/meetings/meetingCompletion"
 import { initializeI18n, translate } from './i18n'
+import type { Mark } from './timelineDraw'
 import { isNativeTimelineWindow } from './nativeTimelineWindow'
 import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMediaAddress, managedDaemonGeneration, requireManagedGeneration, type ManagedMethod } from './daemonConnection'
 import type {
@@ -93,11 +94,16 @@ import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { OnboardingConnections } from '../../../packages/core/src/onboarding/connections'
 import type { AiInstallState } from '../../../packages/core/src/onboarding/install'
+import type { AiAccountsOf, AiOneLogin } from '../../../packages/core/src/models/aiAccounts'
+import type { AccountStatus } from '../../../packages/core/src/models/accountStatus'
 /** What becomes of a recording by itself. `canAsk` is for one that Solum may still transcribe, while nothing else is transcribed. */
 export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; speech:{here:boolean;canAsk:boolean;progress?:{doneMs:number;totalMs:number}} }
 /** The words of each piece of what was said, and how many pieces are missing. Or why there are none. */
 export type SpokenWords = {lines:string[];gaps:number}|{reason:SpeechFailure|'cancelled'|'timedOut'}
 export type { OnboardingConnections }
+import type { AgentHistorySource } from '../../../packages/core/src/agentHistory/sources'
+import type { HistoryAsk, HistoryPagesPreview, HistoryRun, HistoryTakenBack } from '../../../packages/core/src/agentHistory/pages'
+export type { AgentHistorySource, HistoryPagesPreview, HistoryRun }
 import type { MemoryFolderLook } from '../../../packages/core/src/memory/memoryHub'
 import type { PluginLook } from '../../../packages/core/src/memory/plugin'
 import type { MemoryCopyPreview } from '../../../packages/core/src/types'
@@ -546,6 +552,13 @@ export const api = {
   importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
   dashboardLayout: (signal?:AbortSignal) => request<{layout:unknown}>('layouts/dashboard','GET',undefined,signal),
   /** Does what the preview with this receipt showed, or nothing. */
+  historyRuns: async() => (await request<{runs:HistoryRun[]}>('agent-history','GET',undefined,undefined,ASKED)).runs,
+  lookForHistories: async(path?:string) => (await request<{sources:AgentHistorySource[]}>('agent-history/look','POST',{...(path&&{path})},undefined,ASKED)).sources,
+  previewHistories: async(ask:HistoryAsk&{language:string}) => (await request<{preview:HistoryPagesPreview}>('agent-history/preview','POST',ask,undefined,ASKED)).preview,
+  startHistories: async(ask:HistoryAsk&{language:string;receipt:string;modelId:string;onDevice:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/start','POST',ask,undefined,ASKED)).runs,
+  stopHistories: async(receipt:string) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/stop','POST',{},undefined,ASKED)).runs,
+  goOnWithHistories: async(receipt:string,maker:{modelId:string;onDevice:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/go-on','POST',maker,undefined,ASKED)).runs,
+  takeBackHistories: (receipt:string) => request<{runs:HistoryRun[];result:HistoryTakenBack}>('agent-history/'+id(receipt),'DELETE',undefined,undefined,ASKED),
   importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
   /** What solumd reads from Notion itself. The token goes along once, and no answer has it. */
   notionReading: async() => (await request<{reading:NotionReadingState|null}>('notes/notion')).reading,
@@ -649,10 +662,11 @@ export const api = {
   removeModel: async({name,digest,sizeBytes}:LocalModel,preview:{endpoint:string;generation:string}) => (await request<{local:LocalModels}>('local-models/remove','POST',{model:name,digest,sizeBytes,...preview},undefined,ASKED)).local,
   /** The user's own keys for the APIs of model companies. A key goes out once with `saveModelKey`, and no answer ever has one. */
   modelKeys: async() => (await request<{keys:ApiKeyInfo[]}>('model-keys')).keys,
-  saveModelKey: async(vendor:ApiVendorId,key:string,agreed:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor),'PUT',{key,agreed},undefined,ASKED)).keys,
-  removeModelKey: async(vendor:ApiVendorId) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor),'DELETE',undefined,undefined,ASKED)).keys,
-  checkModelKey: async(vendor:ApiVendorId) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor)+'/check','POST',{},undefined,ASKED)).keys,
-  chooseKeyModels: async(vendor:ApiVendorId,models:string[]) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor)+'/models','PUT',{models},undefined,ASKED)).keys,
+  addModelKey: async(vendor:ApiVendorId,name:string,key:string,agreed:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys','POST',{vendor,name,key,agreed},undefined,ASKED)).keys,
+  saveModelKey: async(slot:string,key:string,agreed:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(slot),'PUT',{key,agreed},undefined,ASKED)).keys,
+  removeModelKey: async(slot:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(slot),'DELETE',undefined,undefined,ASKED)).keys,
+  checkModelKey: async(slot:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(slot)+'/check','POST',{},undefined,ASKED)).keys,
+  chooseKeyModels: async(slot:string,models:string[]) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(slot)+'/models','PUT',{models},undefined,ASKED)).keys,
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   /** New-model suggestions (#527). The summary is a non-consuming count for a badge: a poll never swallows a notice. */
   modelSuggestionsSummary: (signal?:AbortSignal) => request<ModelSuggestionSummaryAnswer>('models/suggestions/summary','GET',undefined,signal),
@@ -678,6 +692,13 @@ export const api = {
   resumeModelNotices: (provider:string, signal?:AbortSignal) => request<{state:ModelUpdateState}>('models/providers/'+id(provider)+'/mute','DELETE',undefined,signal,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
+  aiAccounts: (signal?:AbortSignal) => request<{programs:AiAccountsOf[];oneLogin:AiOneLogin[]}>('ai-accounts','GET',undefined,signal,ASKED),
+  addAiAccount: (program:string,name:string) => request<{added:string;programs:AiAccountsOf[]}>('ai-accounts','POST',{program,name},undefined,ASKED),
+  renameAiAccount: async (account:string,name:string) => (await request<{programs:AiAccountsOf[]}>('ai-accounts/'+id(account),'PATCH',{name},undefined,ASKED)).programs,
+  chooseAiAccount: async (account:string) => (await request<{programs:AiAccountsOf[]}>('ai-accounts/choice','POST',{account},undefined,ASKED)).programs,
+  aiAccountStatus: async (account:string,signal?:AbortSignal) => (await request<{status:AccountStatus}>('ai-accounts/'+id(account)+'/status','POST',{},signal,ASKED)).status,
+  signInAiAccount: (account:string) => request<{install:AiInstallState}>('ai-accounts/'+id(account)+'/sign-in','POST',{},undefined,ASKED),
+  removeAiAccount: (account:string) => request<{signedOut:boolean;programs:AiAccountsOf[]}>('ai-accounts/'+id(account),'DELETE',undefined,undefined,ASKED),
   installState: (signal?:AbortSignal) => request<{install:AiInstallState|null}>('onboarding/install','GET',undefined,signal,ASKED),
   installAi: (ai:string) => request<{install:AiInstallState}>('onboarding/install','POST',{id:ai},undefined,ASKED),
   /** Opens the maker's page in the browser, through the program itself. */
@@ -732,10 +753,10 @@ export const api = {
   cancelTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/cancel','POST',{},undefined,ASKED),
   decideHomeCall: (call:string,approved:boolean,always?:{warned:boolean}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},undefined,ASKED),
   dropHomeCall: (call:string) => request<{dropped:boolean}>('home/calls/'+id(call),'DELETE',undefined,undefined,ASKED),
-  /** The text of a moment of the timeline as a file for the shared draft. */
-  homeMoment: (captureId:string) => request<{attachment:AttachmentMeta}>('home/moment','POST',{id:captureId},undefined,ASKED),
+  /** The text of a moment of the timeline as a file for the shared draft. With a mark, the text says where it is and the part of the picture comes too. */
+  homeMoment: (captureId:string,mark?:Mark) => request<{attachment:AttachmentMeta;picture?:AttachmentMeta}>('home/moment','POST',{id:captureId,...mark},undefined,ASKED),
   cancelHome: (activeId:string) => request<{active?:HomeActive}>('home/cancel','POST',{id:activeId},undefined,ASKED),
-  previewHomeReset: () => request<{token:string;conversations:number;turns:number;queued:number}>('home/reset','POST',{},undefined,ASKED),
+  previewHomeReset: () => request<{token:string;conversations:number;imported:number;turns:number;queued:number;files:number}>('home/reset','POST',{},undefined,ASKED),
   confirmHomeReset: (confirmToken:string) => request<{cleared:boolean;state:HomeConversationState}>('home/reset','POST',{confirmToken},undefined,ASKED),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
