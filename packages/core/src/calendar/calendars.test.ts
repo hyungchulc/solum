@@ -287,6 +287,60 @@ it("subscribes to an address, which only the file with the secrets has, and leav
   expect([(await again(id)).problem?.error, titles()]).toEqual(["What is at this address is not a calendar that Solum can read.", ["Past"]]);
 });
 
+it("connects a calendar of many years, with 20,000 events and 30 MB, of which 200 count", async () => {
+  const words = `DESCRIPTION:${"Please read the plan before you come. ".repeat(40)}`, many = Array.from({ length: 20_000 }, (_, index) => {
+    const start = new Date(index % 100 === 50 ? NOW + index * 60_000 : Date.UTC(2010, 0, 1) + index * 6 * 3_600_000).toISOString().replace(/[-:]|\.\d+/g, "");
+    return ics(`u${index}`, `n${index}`, words, `DTSTART:${start}`);
+  });
+  fake.feed = calendar(...many, ics("row", "Every week", "", "DTSTART;TZID=Asia/Seoul:20150105T090000\r\nRRULE:FREQ=WEEKLY;COUNT=2000"), ics("row", "Moved", "RECURRENCE-ID;TZID=Asia/Seoul:20260302T090000", "DTSTART;TZID=Asia/Seoul:20260303T090000"));
+  expect(fake.feed.length).toBeGreaterThan(30 * 1024 * 1024);
+  const before = Date.now(), { id } = await calendars.add({ kind: "ics", address: `${fake.url}/feed.ics` }, signal);
+  await calendars.sync(id);
+  expect(Date.now() - before).toBeLessThan(20_000);
+  const { problem, calendars: [one] } = calendars.get(id)!;
+  expect([problem, one!.unread, records().filter(({ title }) => /^n\d+$/.test(title)).length, records().filter(({ title }) => title === "Moved").map(({ startAt }) => startAt)]).toEqual([undefined, 0, 200, ["2026-03-03T00:00:00.000Z"]]);
+  expect(records().filter(({ title, startAt }) => title === "Every week" && startAt! >= "2026-02-20" && startAt! < "2026-03-20").map(({ startAt }) => startAt!.slice(0, 10))).toEqual(["2026-02-23", "2026-03-09", "2026-03-16"]);
+});
+
+it("reads the others of a feed when some are damaged, and names those, but none that the exclusion rules keep out", async () => {
+  fake.feed = calendar(ics("a", "Fine"), ics("b", "Lesson"));
+  const { id } = await calendars.add({ kind: "ics", address: `${fake.url}/feed.ics` }, signal);
+  await calendars.sync(id);
+  expect(calendars.get(id)!.calendars[0]).toMatchObject({ unread: 0, unreadNames: [] });
+  fake.feed = calendar(ics("a", "Fine now"), ics("b", "Lesson", "a line without what it takes"), ics("c", "Your one-time code", "DTEND:x"), ics("d", "Odd zone", "", "DTSTART;TZID=My own zone:20260311T010000"), ...Array.from({ length: 6 }, (_, index) => ics(`x${index}`, `Broken ${index}`, "", "DTSTART:never")));
+  const { problem, calendars: [one] } = await again(id);
+  // What could not be read is not deleted.
+  expect([problem, titles(), trash(), one!.unread]).toEqual([undefined, ["Fine now", "Lesson"], [], 9]);
+  expect(one!.unreadNames).toEqual([{ title: "Lesson", date: "2026-03-10" }, { date: "2026-03-10" }, { title: "Broken 0" }, { title: "Broken 1" }, { title: "Broken 2" }]);
+  fake.feed = calendar(ics("a", "Fine now"));
+  expect([(await again(id)).calendars[0]!.unreadNames, titles()]).toEqual([[], ["Fine now"]]);
+});
+
+it("says what is wrong with a feed, each in words of its own, and keeps what was read before", async () => {
+  fake.feed = calendar(ics("a", "Stays"));
+  const { id } = await calendars.add({ kind: "ics", address: `${fake.url}/feed.ics` }, signal);
+  await calendars.sync(id);
+  const said = async () => { const { problem, lastOk } = await again(id, 400); return [problem?.errorText, lastOk !== undefined, titles()]; }, kept = [true, ["Stays"]];
+  fake.feed = calendar(...Array.from({ length: 5001 }, (_, index) => ics(`u${index}`, "Many")));
+  expect(await said()).toEqual([{ key: "This calendar has more than {count} events that repeat, are still to come, or were in the last three months. Solum cannot take in so many.", params: { count: 5000 } }, ...kept]);
+  fake.feed = calendar(ics("a", "Changed"), ics("b", "New")).slice(0, -30);
+  expect(await said()).toEqual([{ key: "The file of this calendar stops in the middle, so Solum has not used it." }, ...kept]);
+  fake.answer = (_key, _body, res) => !!res.writeHead(200, { "Content-Length": String(101 * 1024 * 1024) }).write("BEGIN:VCALENDAR\r\n");
+  expect(await said()).toEqual([{ key: "The file of this calendar is larger than {size} MB. Solum does not read more.", params: { size: 100 } }, ...kept]);
+  fake.answer = (_key, _body, res) => !!res.end("<html>\n<form>Sign in</form>");
+  expect(await said()).toEqual([{ key: "What is at this address is not a calendar that Solum can read." }, ...kept]);
+  fake.answer = () => false;
+  fake.feed = calendar(ics("a", "Stays"));
+  expect(await said()).toEqual([undefined, ...kept]);
+});
+
+it("goes on with a workspace of an earlier version, which has no names of events that could not be read", async () => {
+  db.sqlite.exec("ALTER TABLE calendar_files DROP COLUMN unread_names");
+  calendars = open();
+  fake.put("a.ics", calendar(ics("a", "Fine"), ics("d", "No date", "", "DTSTART:20260230T010000Z")));
+  expect(calendars.get(await connect())!.calendars[0]).toMatchObject({ unread: 1, unreadNames: [{ title: "No date" }] });
+});
+
 it("keeps the records of a calendar that is removed or puts them into the trash, and knows kept ones when it comes again", async () => {
   fake.put("a.ics", calendar(ics("a", "One")));
   await calendars.remove(await connect(), true);
