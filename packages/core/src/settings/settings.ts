@@ -73,7 +73,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
     tailscaleBridgeEnabled: false,
   },
-  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
+  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0, briefModel: "" },
   privacy: {
     homeLocalOnly: false, homeWebSearch: true,
     meetingAutoSummary: "solum-local",
@@ -267,6 +267,10 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
       } catch {
         throw told(TypeError, "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.", { setting: path });
       }
+    }
+    // Solum Local writes no sentences, and one that nobody can run would fail each morning.
+    if (path === "scheduler.briefModel" && value.trim() && !isChoosing(value.trim()) && (value.trim() === "solum-local" || !/^[\w.:/-]{1,200}$/.test(value.trim()))) {
+      throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: value.trim().slice(0, 100) });
     }
     // Only this window knows which voices there are.
     if (path === "general.voiceAnswerVoice" && (value.length > 300 || /\p{Cc}/u.test(value))) throw new TypeError(`${path} must be the address of a voice.`);
