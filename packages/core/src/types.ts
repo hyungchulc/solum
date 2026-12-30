@@ -162,6 +162,11 @@ export interface MemorySearchHit {
   layer: MemoryLayer;
   line: number;
   excerpt: string;
+  /** From when the line is: the day or month in it or in a heading above, else the day on which the page was changed last. Missing where the memory cannot tell. */
+  date?: string;
+  dateOf?: "line" | "page";
+  /** Two more lines of the page at most, where they match about as well. */
+  also?: { line: number; excerpt: string; date?: string }[];
   score: number;
   /** What each part of the search says, from 0 to 1. Only parts that were used are here. */
   scores?: MemoryHitScores;

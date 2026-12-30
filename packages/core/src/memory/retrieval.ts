@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type { MemoryHitScores, SolumSettings } from "../types.js";
-import { countPages, queryTerms, scorePages, terms, type SearchablePage } from "./ranking.js";
+import { countPages, queryTerms, scorePages, terms, type Place, type SearchablePage } from "./ranking.js";
 
 export interface RetrievalOptions {
   mode: SolumSettings["memory"]["retrievalMode"];
@@ -29,6 +29,8 @@ export interface Retrieved<P> {
   at: number;
   /** The passage that is similar in meaning, when that says more about the page than its words. */
   passage?: string;
+  /** Other lines that match the words about as well, the best first. */
+  also: Place[];
   scores: MemoryHitScores;
 }
 
@@ -62,7 +64,7 @@ export async function retrieve<P extends SearchablePage>(
 ): Promise<Retrieved<P>[]> {
   // Here and not where they are used, because this can wait in between.
   await countPages(pages.map(headingsOf));
-  const { ranked, cite } = scorePages(query, pages);
+  const { ranked, first, cite } = scorePages(query, pages);
   const keyword = relative(ranked.map(({ page, score }) => [page.path, score]));
   const similarities = (mode === "hybrid" || mode === "vector") ? await similar?.(query, pages) : undefined;
 
@@ -75,7 +77,7 @@ export async function retrieve<P extends SearchablePage>(
   const total = used.reduce((sum, [name]) => sum + weights[name], 0);
   const share = (name: "keyword" | "vector" | "hierarchy") => (total ? weights[name] / total : 1 / used.length);
 
-  let found = pages.flatMap((page): Omit<Retrieved<P>, "line" | "at" | "passage">[] => {
+  let found = pages.flatMap((page): Omit<Retrieved<P>, keyof Evidence>[] => {
     const { path } = page;
     const counted = used.some(([name, scores]) => share(name) > 0 &&
       (scores.get(path) ?? 0) >= (name === "vector" && mode === "hybrid" ? SIMILAR_MINIMUM : name === "hierarchy" ? LINK_MINIMUM : Number.MIN_VALUE));
@@ -87,25 +89,31 @@ export async function retrieve<P extends SearchablePage>(
     }];
   }).sort(best);
 
-  /** Cites what counted most for the page. */
-  const evidence = (page: P): Pick<Retrieved<P>, "line" | "at" | "passage"> => {
+  /** The passage, where its meaning counted more for the page than its words. */
+  const similarPassage = (page: P) => {
     const counted = (name: "keyword" | "vector") => share(name) * (parts[name]?.get(page.path) ?? 0);
-    const passage = similarities?.get(page.path);
-    if (passage && counted("vector") > counted("keyword")) {
-      return { line: passage.line, at: 0, passage: page.content.slice(passage.start, passage.end) };
+    return counted("vector") > counted("keyword") ? similarities?.get(page.path) : undefined;
+  };
+  /** Cites what counted most for the page. */
+  const evidence = (page: P): Evidence => {
+    const passage = similarPassage(page);
+    if (passage) {
+      const text = page.content.slice(passage.start, passage.end), last = passage.line + text.split("\n").length - 1, words = keyword.has(page.path) ? cite(page) : undefined;
+      return { line: passage.line, at: 0, passage: text, also: words ? [words, ...words.also].filter(({ line }) => line < passage.line || line > last).slice(0, 2).map(({ line, at }) => ({ line, at })) : [] };
     }
     return cite(page);
   };
   if (rerank) {
     const wanted = queryTerms(query);
     found = found.slice(0, Math.max(30, limit * 3)).map((hit) => {
-      const close = closeness(wanted, hit.page, evidence(hit.page).line);
+      const close = closeness(wanted, hit.page, similarPassage(hit.page)?.line ?? first(hit.page));
       return { ...hit, score: (1 - RERANK_SHARE) * hit.score + RERANK_SHARE * close, scores: { ...hit.scores, rerank: round(close) } };
     }).sort(best);
   }
   return found.slice(0, limit).map((hit) => ({ ...hit, ...evidence(hit.page), score: round(hit.score) }));
 }
 
+type Evidence = Pick<Retrieved<SearchablePage>, "line" | "at" | "passage" | "also">;
 type Scored = { page: SearchablePage; score: number };
 const best = (a: Scored, b: Scored) => b.score - a.score || (a.page.path < b.page.path ? -1 : 1);
 
