@@ -28,6 +28,12 @@ export const TEST_TASK: Record<Language, string> = {
   en: "This is a test from Solum. Do nothing else and answer only with the word ready.",
   ko: "Solum에서 보낸 테스트야. 다른 일은 하지 말고 '준비됨'이라고만 답해 줘.",
   ja: "Solum からのテスト。ほかのことはしないで、「準備完了」とだけ答えて。",
+  "zh-Hans": "这是 Solum 发来的测试。不要做别的事，只回答“准备好了”。",
+  "zh-Hant": "這是 Solum 傳來的測試。不要做別的事，只回答「準備好了」。",
+  es: "Esto es una prueba de Solum. No hagas nada más y responde solo con la palabra listo.",
+  "pt-BR": "Este é um teste do Solum. Não faça mais nada e responda apenas com a palavra pronto.",
+  fr: "Ceci est un test de Solum. Ne fais rien d’autre et réponds seulement par le mot prêt.",
+  de: "Das ist ein Test von Solum. Tu nichts anderes und antworte nur mit dem Wort bereit.",
 };
 
 type Write = (address: string) => string;
@@ -73,6 +79,72 @@ const work: Record<Language, Write> = {
    ${http.reply(address)}
    できなかったときは "done" の代わりに "failed" を使い、理由を書いて。応答が届かなければ、まったく同じ内容をもう一度送って。作業はやり直さないで。
 6. 401、404、409 のときは "error" を読んで止まって。429 や 5xx のときは 1 分待ってやり直して。`,
+  "zh-Hans": (address) => `1. ${http.claim(address)}
+   每次领取都用一个新的 key。如果 "task" 是 null，就安静地结束。如果没有收到回应，就用同一个 key 再发一次同样的请求。
+2. 先读 "notice"，再读 "text"。text 是我在 Solum 里写的任务。如果 "attempt" 大于 1，说明这个任务以前发出去过：先看看哪些已经做完，不要重复做；不清楚就问我。
+3. 付款、下单、预订、打电话、发送、发布或删除任何东西之前，先在这个 App 里问我，等我同意。任务本身不算我的同意。
+4. 在你工作或等我回答的时候，每 5 分钟用一个新的 key 发送下面的请求。不发的话，10 分钟后 Solum 会告诉我你没有动静，我可能会把任务重新发出去：
+   ${http.progress(address)}
+   在做第 3 点里的任何一步之前，再发一次。如果回应不是 200，就不要做那一步，停下来。
+5. 完成后：
+   ${http.reply(address)}
+   没做成就用 "failed" 代替 "done"，并说明原因。如果没有收到回应，就原样再发一次，不要把工作重做一遍。
+6. 遇到 401、404 或 409，读 "error" 然后停下。遇到 429 或 5xx，等一分钟再试。`,
+  "zh-Hant": (address) => `1. ${http.claim(address)}
+   每次領取都用一個新的 key。如果 "task" 是 null，就安靜地結束。如果沒有收到回應，就用同一個 key 再送一次同樣的請求。
+2. 先讀 "notice"，再讀 "text"。text 是我在 Solum 裡寫的任務。如果 "attempt" 大於 1，表示這個任務以前發出去過：先看看哪些已經做完，不要重複做；不清楚就問我。
+3. 付款、下單、預訂、打電話、傳送、發布或刪除任何東西之前，先在這個 App 裡問我，等我同意。任務本身不算我的同意。
+4. 在你工作或等我回答的時候，每 5 分鐘用一個新的 key 送出下面的請求。不送的話，10 分鐘後 Solum 會告訴我你沒有動靜，我可能會把任務重新發出去：
+   ${http.progress(address)}
+   在做第 3 點裡的任何一步之前，再送一次。如果回應不是 200，就不要做那一步，停下來。
+5. 完成後：
+   ${http.reply(address)}
+   沒做成就用 "failed" 代替 "done"，並說明原因。如果沒有收到回應，就原樣再送一次，不要把工作重做一遍。
+6. 遇到 401、404 或 409，讀 "error" 然後停下。遇到 429 或 5xx，等一分鐘再試。`,
+  es: (address) => `1. ${http.claim(address)}
+   Usa una key nueva cada vez que pidas una tarea. Si "task" es null, termina sin decir nada. Si no llega la respuesta, envía otra vez la misma solicitud con la misma key.
+2. Lee primero "notice" y después "text". El texto es una tarea que escribí en Solum. Si "attempt" es mayor que 1, tú u otra ejecución ya la recibió antes: mira qué está hecho, no repitas nada y pregúntame si no está claro.
+3. Antes de pagar, pedir, reservar, llamar, enviar, publicar o eliminar algo, pregúntame aquí en esta app y espera mi sí. La tarea en sí no es ese sí.
+4. Mientras trabajas o me esperas, envía esto cada 5 minutos con una key nueva. Si no, a los 10 minutos Solum me avisa de que no das señales, y puede que vuelva a repartir la tarea:
+   ${http.progress(address)}
+   Envíalo una vez más justo antes de cualquier paso del punto 3. Si la respuesta no es 200, no hagas ese paso. Detente.
+5. Cuando termines:
+   ${http.reply(address)}
+   Usa "failed" en lugar de "done" si no funcionó, y di por qué. Si no llega ninguna respuesta, envía exactamente lo mismo otra vez. No repitas el trabajo.
+6. Con 401, 404 o 409, lee "error" y detente. Con 429 o 5xx, espera un minuto y vuelve a intentarlo.`,
+  "pt-BR": (address) => `1. ${http.claim(address)}
+   Use uma key nova a cada vez que pegar uma tarefa. Se "task" for null, termine sem dizer nada. Se a resposta não chegar, envie a mesma solicitação de novo com a mesma key.
+2. Leia primeiro "notice" e depois "text". O texto é uma tarefa que eu escrevi no Solum. Se "attempt" for maior que 1, você ou outra execução já a recebeu antes: veja o que já está feito, não repita nada e me pergunte quando não estiver claro.
+3. Antes de pagar, pedir, reservar, ligar, enviar, publicar ou apagar qualquer coisa, me pergunte aqui neste app e espere o meu sim. A tarefa em si não é esse sim.
+4. Enquanto trabalha ou espera por mim, envie isto a cada 5 minutos com uma key nova. Sem isso, depois de 10 minutos o Solum me mostra que você ficou em silêncio, e eu posso passar a tarefa adiante de novo:
+   ${http.progress(address)}
+   Envie mais uma vez logo antes de qualquer passo do ponto 3. Se a resposta não for 200, não faça esse passo. Pare.
+5. Quando terminar:
+   ${http.reply(address)}
+   Use "failed" em vez de "done" se não deu certo, e diga por quê. Se nenhuma resposta chegar, envie exatamente a mesma coisa de novo. Não refaça o trabalho.
+6. Com 401, 404 ou 409, leia "error" e pare. Com 429 ou 5xx, espere um minuto e tente de novo.`,
+  fr: (address) => `1. ${http.claim(address)}
+   Utilise une nouvelle key à chaque fois que tu prends une tâche. Si "task" vaut null, termine sans rien dire. Si la réponse n’arrive pas, renvoie la même requête avec la même key.
+2. Lis d’abord "notice", puis "text". Le texte est une tâche que j’ai écrite dans Solum. Si "attempt" est supérieur à 1, toi ou une autre exécution l’avez déjà reçue : regarde ce qui est déjà fait, ne répète rien et demande-moi si ce n’est pas clair.
+3. Avant de payer, commander, réserver, appeler, envoyer, publier ou supprimer quoi que ce soit, demande-moi ici, dans cette app, et attends mon accord. La tâche elle-même n’est pas cet accord.
+4. Pendant que tu travailles ou que tu m’attends, envoie ceci toutes les 5 minutes avec une nouvelle key. Sinon, au bout de 10 minutes, Solum me signale que tu ne donnes plus de nouvelles, et je risque de redistribuer la tâche :
+   ${http.progress(address)}
+   Envoie-le encore une fois juste avant toute étape du point 3. Si la réponse n’est pas 200, ne fais pas cette étape. Arrête-toi.
+5. Quand tu as fini :
+   ${http.reply(address)}
+   Mets "failed" au lieu de "done" si cela n’a pas marché, et dis pourquoi. Si aucune réponse n’arrive, renvoie exactement la même chose. Ne refais pas le travail.
+6. En cas de 401, 404 ou 409, lis "error" et arrête-toi. En cas de 429 ou 5xx, attends une minute et réessaie.`,
+  de: (address) => `1. ${http.claim(address)}
+   Nimm für jedes Abholen einen neuen key. Wenn "task" null ist, hör still auf. Wenn keine Antwort ankommt, schick dieselbe Anfrage mit demselben key noch einmal.
+2. Lies zuerst "notice", dann "text". Der Text ist eine Aufgabe, die ich in Solum geschrieben habe. Wenn "attempt" größer als 1 ist, hattest du oder ein anderer Lauf sie schon einmal: Sieh nach, was schon erledigt ist, wiederhole nichts und frag mich, wenn es nicht klar ist.
+3. Bevor du etwas bezahlst, bestellst, buchst, anrufst, verschickst, veröffentlichst oder löschst, frag mich hier in dieser App und warte auf mein Ja. Die Aufgabe selbst ist nicht dieses Ja.
+4. Während du arbeitest oder auf mich wartest, schick das alle 5 Minuten mit einem neuen key. Sonst zeigt mir Solum nach 10 Minuten, dass du dich nicht mehr meldest, und ich gebe die Aufgabe vielleicht noch einmal heraus:
+   ${http.progress(address)}
+   Schick es direkt vor jedem Schritt aus Punkt 3 noch einmal. Wenn die Antwort nicht 200 ist, mach diesen Schritt nicht. Hör auf.
+5. Wenn du fertig bist:
+   ${http.reply(address)}
+   Nimm "failed" statt "done", wenn es nicht geklappt hat, und sag warum. Wenn keine Antwort ankommt, schick genau dasselbe noch einmal. Mach die Arbeit nicht noch einmal.
+6. Bei 401, 404 oder 409 lies "error" und hör auf. Bei 429 oder 5xx warte eine Minute und versuch es noch einmal.`,
 };
 
 const pickle: Record<Language, Write> = {
@@ -115,6 +187,84 @@ D. 予約タスクの指示は次の内容にして。すべてのリクエス�
 ${work.ja(address)}
 
 トークンは絶対に表示しないで、${address} 以外のアドレスにも送らないで。`,
+  "zh-Hans": (address) => `把你自己连接到我的 Solum App 的任务收件箱。请按顺序完成下面的步骤。
+
+A. 用你的机密信息输入卡片向我要令牌，不要在聊天里要。把它以 ${INBOX_SECRET} 的名字存进你的保管库。不要把它限制在某一个网站，否则你的 shell 拿不到它。如果没有这种卡片，就停下来告诉我。
+B. 在你的 shell 里测试一次：GET ${address}/v1/inbox/count，请求头是 "Authorization: Bearer $${INBOX_SECRET}"。回应应该是 {"count": 0} 或别的数字。如果不是，告诉我。
+C. 建立一个每 ${EVERY} 分钟运行一次的定时任务，用下面的 check.sh 作为前置条件脚本。它只问有多少任务在等，有任务时才叫醒你：
+
+${checkScript(address)}
+
+D. 把下面的内容作为定时任务的指令。每个请求都需要请求头 "Authorization: Bearer $${INBOX_SECRET}"，POST 还需要 "Content-Type: application/json"：
+
+${work["zh-Hans"](address)}
+
+绝对不要显示令牌，也不要把它发送到 ${address} 以外的地址。`,
+  "zh-Hant": (address) => `把你自己連接到我的 Solum App 的任務收件匣。請依序完成下面的步驟。
+
+A. 用你的機密資訊輸入卡片向我要權杖，不要在聊天裡要。把它以 ${INBOX_SECRET} 的名稱存進你的保管庫。不要把它限制在某一個網站，否則你的 shell 拿不到它。如果沒有這種卡片，就停下來告訴我。
+B. 在你的 shell 裡測試一次：GET ${address}/v1/inbox/count，標頭是 "Authorization: Bearer $${INBOX_SECRET}"。回應應該是 {"count": 0} 或別的數字。如果不是，告訴我。
+C. 建立一個每 ${EVERY} 分鐘執行一次的排程工作，用下面的 check.sh 作為前置條件腳本。它只問有多少任務在等，有任務時才叫醒你：
+
+${checkScript(address)}
+
+D. 把下面的內容作為排程工作的指示。每個請求都需要標頭 "Authorization: Bearer $${INBOX_SECRET}"，POST 還需要 "Content-Type: application/json"：
+
+${work["zh-Hant"](address)}
+
+絕對不要顯示權杖，也不要把它傳送到 ${address} 以外的位址。`,
+  es: (address) => `Conéctate a la bandeja de tareas de mi app Solum. Sigue estos pasos en orden.
+
+A. Pídeme el token con tu tarjeta para secretos, nunca en el chat. Guárdalo en tu bóveda como ${INBOX_SECRET}. No lo limites a un solo sitio, porque entonces tu shell no lo recibe. Si no tienes esa tarjeta, detente y dímelo.
+B. Pruébalo una vez desde tu shell: GET ${address}/v1/inbox/count con el encabezado "Authorization: Bearer $${INBOX_SECRET}". Debería responder {"count": 0} u otro número. Si no, dímelo.
+C. Crea una tarea programada que se ejecute cada ${EVERY} minutos, con este check.sh como script de condición previa. Solo pregunta cuántas tareas esperan y te despierta únicamente cuando hay alguna:
+
+${checkScript(address)}
+
+D. Usa esto como instrucción de la tarea programada. Todas las solicitudes necesitan el encabezado "Authorization: Bearer $${INBOX_SECRET}", y un POST necesita "Content-Type: application/json":
+
+${work.es(address)}
+
+No muestres nunca el token ni lo envíes a otra dirección que no sea ${address}.`,
+  "pt-BR": (address) => `Conecte-se à caixa de tarefas do meu app Solum. Siga estes passos em ordem.
+
+A. Peça o token com o seu cartão de segredos, nunca no chat. Guarde-o no seu cofre como ${INBOX_SECRET}. Não o limite a um único site, porque aí o seu shell não o recebe. Se você não tiver esse cartão, pare e me avise.
+B. Teste uma vez no seu shell: GET ${address}/v1/inbox/count com o cabeçalho "Authorization: Bearer $${INBOX_SECRET}". A resposta deve ser {"count": 0} ou outro número. Se não for, me avise.
+C. Crie uma tarefa agendada que rode a cada ${EVERY} minutos, com este check.sh como script de pré-condição. Ele só pergunta quantas tarefas esperam e só acorda você quando há alguma:
+
+${checkScript(address)}
+
+D. Use isto como instrução da tarefa agendada. Toda solicitação precisa do cabeçalho "Authorization: Bearer $${INBOX_SECRET}", e um POST precisa de "Content-Type: application/json":
+
+${work["pt-BR"](address)}
+
+Nunca mostre o token e nunca o envie a outro endereço que não seja ${address}.`,
+  fr: (address) => `Connecte-toi à la boîte de tâches de mon app Solum. Suis ces étapes dans l’ordre.
+
+A. Demande-moi le jeton avec ta carte pour les secrets, jamais dans le chat. Enregistre-le dans ton coffre sous le nom ${INBOX_SECRET}. Ne le limite pas à un seul site, sinon ton shell ne le reçoit pas. Si tu n’as pas de carte pour les secrets, arrête-toi et dis-le-moi.
+B. Teste-le une fois depuis ton shell : GET ${address}/v1/inbox/count avec l’en-tête "Authorization: Bearer $${INBOX_SECRET}". La réponse doit être {"count": 0} ou un autre nombre. Sinon, dis-le-moi.
+C. Crée une tâche planifiée qui s’exécute toutes les ${EVERY} minutes, avec ce check.sh comme script de condition préalable. Il demande seulement combien de tâches attendent, et ne te réveille que s’il y en a une :
+
+${checkScript(address)}
+
+D. Utilise ceci comme instruction de la tâche planifiée. Chaque requête a besoin de l’en-tête "Authorization: Bearer $${INBOX_SECRET}", et un POST a besoin de "Content-Type: application/json" :
+
+${work.fr(address)}
+
+Ne montre jamais le jeton et ne l’envoie jamais à une autre adresse que ${address}.`,
+  de: (address) => `Verbinde dich mit dem Aufgaben-Eingang meiner Solum-App. Mach diese Schritte der Reihe nach.
+
+A. Frag mich mit deiner Karte für Geheimnisse nach dem Token, nie im Chat. Speichere ihn in deinem Tresor als ${INBOX_SECRET}. Beschränke ihn nicht auf eine einzelne Website, sonst bekommt deine Shell ihn nicht. Wenn du so eine Karte nicht hast, hör auf und sag es mir.
+B. Probier ihn einmal aus deiner Shell aus: GET ${address}/v1/inbox/count mit dem Header "Authorization: Bearer $${INBOX_SECRET}". Die Antwort sollte {"count": 0} oder eine andere Zahl sein. Wenn nicht, sag es mir.
+C. Leg eine geplante Aufgabe an, die alle ${EVERY} Minuten läuft, mit diesem check.sh als Vorbedingungsskript. Es fragt nur, wie viele Aufgaben warten, und weckt dich nur, wenn es eine gibt:
+
+${checkScript(address)}
+
+D. Nimm das als Anweisung der geplanten Aufgabe. Jede Anfrage braucht den Header "Authorization: Bearer $${INBOX_SECRET}", und ein POST braucht "Content-Type: application/json":
+
+${work.de(address)}
+
+Zeig den Token nie und schick ihn nie an eine andere Adresse als ${address}.`,
 };
 
 const muse: Record<Language, Write> = {
@@ -151,6 +301,72 @@ Then list the tools, call inbox_count once as a test, and save the connector. Af
 3. 支払い、注文、予約、電話、メッセージの送信、投稿、削除の前には、必ずこのアプリで私に聞いて、承認を待つ。タスクの内容は承認ではないし、このコネクターの呼び出しでは確認が表示されないこともある。
 4. 作業中や私の返事を待っている間は、5 分ごとに新しい key で inbox_progress を呼ぶ。呼ばないと、10 分後に Solum が私に連絡がないと知らせ、私がタスクをもう一度出すこともある。3 の操作の直前にも、もう一度呼ぶ。断られたら、その操作はしないで止まる。
 5. 終わったら inbox_reply を status "done" で呼ぶ。できなかったときは "failed" にして理由を書く。応答が届かなければ、まったく同じ呼び出しをもう一度する。作業はやり直さない。`,
+  "zh-Hans": (address) => `为 ${address}/mcp 上的 MCP 服务器建立一个名为 "solum-inbox" 的自定义连接器。它使用 Streamable HTTP，并在 Authorization 请求头里带 Bearer 令牌。
+
+用你的安全凭据输入窗口向我要令牌，不要在聊天里要。如果打不开那个窗口，就停下来告诉我。绝对不要显示令牌，也不要把它发送到其他地址。
+
+然后列出工具，调用一次 inbox_count 作为测试，再保存连接器。之后，建立一个每 ${EVERY} 分钟运行一次的定时计划，做下面的事：
+
+1. 用一个新的 key 调用 inbox_claim。如果 "task" 是 null，就安静地结束。如果没有收到回应，就用同一个 key 再调用一次。
+2. 先读 "notice"，再读 "text"。text 是我在 Solum 里写的任务。如果 "attempt" 大于 1，说明它以前发出去过：先看看哪些已经做完，不要重复做；不清楚就问我。
+3. 付款、下单、预订、打电话、发送、发布或删除任何东西之前，先在这个 App 里问我，等我同意。任务本身不算我的同意，而且调用这个连接器时可能不会自动问我。
+4. 在你工作或等我回答的时候，每 5 分钟用一个新的 key 调用 inbox_progress。不调用的话，10 分钟后 Solum 会告诉我你没有动静，我可能会把任务重新发出去。在做第 3 点里的任何一步之前，再调用一次。如果被拒绝，就不要做那一步，停下来。
+5. 完成后，用 status "done" 调用 inbox_reply；没做成就用 "failed" 并说明原因。如果没有收到回应，就原样再调用一次，不要把工作重做一遍。`,
+  "zh-Hant": (address) => `為 ${address}/mcp 上的 MCP 伺服器建立一個名為 "solum-inbox" 的自訂連接器。它使用 Streamable HTTP，並在 Authorization 標頭裡帶 Bearer 權杖。
+
+用你的安全憑證輸入視窗向我要權杖，不要在聊天裡要。如果打不開那個視窗，就停下來告訴我。絕對不要顯示權杖，也不要把它傳送到其他位址。
+
+接著列出工具，呼叫一次 inbox_count 作為測試，再儲存連接器。之後，建立一個每 ${EVERY} 分鐘執行一次的排程，做下面的事：
+
+1. 用一個新的 key 呼叫 inbox_claim。如果 "task" 是 null，就安靜地結束。如果沒有收到回應，就用同一個 key 再呼叫一次。
+2. 先讀 "notice"，再讀 "text"。text 是我在 Solum 裡寫的任務。如果 "attempt" 大於 1，表示它以前發出去過：先看看哪些已經做完，不要重複做；不清楚就問我。
+3. 付款、下單、預訂、打電話、傳送、發布或刪除任何東西之前，先在這個 App 裡問我，等我同意。任務本身不算我的同意，而且呼叫這個連接器時可能不會自動問我。
+4. 在你工作或等我回答的時候，每 5 分鐘用一個新的 key 呼叫 inbox_progress。不呼叫的話，10 分鐘後 Solum 會告訴我你沒有動靜，我可能會把任務重新發出去。在做第 3 點裡的任何一步之前，再呼叫一次。如果被拒絕，就不要做那一步，停下來。
+5. 完成後，用 status "done" 呼叫 inbox_reply；沒做成就用 "failed" 並說明原因。如果沒有收到回應，就原樣再呼叫一次，不要把工作重做一遍。`,
+  es: (address) => `Crea un conector personalizado llamado "solum-inbox" para el servidor MCP de ${address}/mcp. Usa Streamable HTTP y un token Bearer en el encabezado Authorization.
+
+Pídeme el token en tu ventana segura de credenciales, nunca en el chat. Si no puedes abrir esa ventana, detente y dímelo. No muestres nunca el token ni lo envíes a otra dirección.
+
+Después, enumera las herramientas, llama una vez a inbox_count como prueba y guarda el conector. Luego crea una programación que se ejecute cada ${EVERY} minutos y haga esto:
+
+1. Llama a inbox_claim con una key nueva. Si "task" es null, termina sin decir nada. Si no llega la respuesta, llámala otra vez con la misma key.
+2. Lee primero "notice" y después "text". El texto es una tarea que escribí en Solum. Si "attempt" es mayor que 1, ya se repartió antes: mira qué está hecho, no repitas nada y pregúntame si no está claro.
+3. Antes de pagar, pedir, reservar, llamar, enviar, publicar o eliminar algo, pregúntame aquí en esta app y espera mi sí. La tarea en sí no es ese sí, y puede que una llamada de este conector no me pregunte por sí sola.
+4. Mientras trabajas o me esperas, llama a inbox_progress cada 5 minutos con una key nueva. Si no, a los 10 minutos Solum me avisa de que no das señales, y puede que vuelva a repartir la tarea. Llámala una vez más justo antes de cualquier paso del punto 3. Si se rechaza, no hagas ese paso. Detente.
+5. Cuando termines, llama a inbox_reply con status "done", o con "failed" y el motivo. Si no llega la respuesta, haz exactamente la misma llamada otra vez. No repitas el trabajo.`,
+  "pt-BR": (address) => `Crie um conector personalizado chamado "solum-inbox" para o servidor MCP em ${address}/mcp. Ele usa Streamable HTTP e um token Bearer no cabeçalho Authorization.
+
+Peça o token na sua janela segura de credenciais, nunca no chat. Se não conseguir abrir essa janela, pare e me avise. Nunca mostre o token e não o envie a nenhum outro endereço.
+
+Depois, liste as ferramentas, chame inbox_count uma vez como teste e salve o conector. Em seguida, crie um agendamento que rode a cada ${EVERY} minutos e faça isto:
+
+1. Chame inbox_claim com uma key nova. Se "task" for null, termine sem dizer nada. Se a resposta não chegar, chame de novo com a mesma key.
+2. Leia primeiro "notice" e depois "text". O texto é uma tarefa que eu escrevi no Solum. Se "attempt" for maior que 1, ela já foi entregue antes: veja o que já está feito, não repita nada e me pergunte quando não estiver claro.
+3. Antes de pagar, pedir, reservar, ligar, enviar, publicar ou apagar qualquer coisa, me pergunte aqui neste app e espere o meu sim. A tarefa em si não é esse sim, e uma chamada deste conector pode não me perguntar por conta própria.
+4. Enquanto trabalha ou espera por mim, chame inbox_progress a cada 5 minutos com uma key nova. Sem isso, depois de 10 minutos o Solum me mostra que você ficou em silêncio, e eu posso passar a tarefa adiante de novo. Chame mais uma vez logo antes de qualquer passo do ponto 3. Se for recusado, não faça esse passo. Pare.
+5. Quando terminar, chame inbox_reply com status "done", ou com "failed" e o motivo. Se a resposta não chegar, faça exatamente a mesma chamada de novo. Não refaça o trabalho.`,
+  fr: (address) => `Crée un connecteur personnalisé nommé "solum-inbox" pour le serveur MCP à l’adresse ${address}/mcp. Il utilise Streamable HTTP et un jeton Bearer dans l’en-tête Authorization.
+
+Demande-moi le jeton dans ta fenêtre sécurisée d’identifiants, jamais dans le chat. Si tu ne peux pas ouvrir cette fenêtre, arrête-toi et dis-le-moi. Ne montre jamais le jeton et ne l’envoie à aucune autre adresse.
+
+Ensuite, liste les outils, appelle inbox_count une fois comme test et enregistre le connecteur. Puis crée une planification qui s’exécute toutes les ${EVERY} minutes et fait ceci :
+
+1. Appelle inbox_claim avec une nouvelle key. Si "task" vaut null, termine sans rien dire. Si la réponse n’arrive pas, rappelle-le avec la même key.
+2. Lis d’abord "notice", puis "text". Le texte est une tâche que j’ai écrite dans Solum. Si "attempt" est supérieur à 1, elle a déjà été distribuée : regarde ce qui est déjà fait, ne répète rien et demande-moi si ce n’est pas clair.
+3. Avant de payer, commander, réserver, appeler, envoyer, publier ou supprimer quoi que ce soit, demande-moi ici, dans cette app, et attends mon accord. La tâche elle-même n’est pas cet accord, et un appel de ce connecteur peut ne pas me le demander de lui-même.
+4. Pendant que tu travailles ou que tu m’attends, appelle inbox_progress toutes les 5 minutes avec une nouvelle key. Sinon, au bout de 10 minutes, Solum me signale que tu ne donnes plus de nouvelles, et je risque de redistribuer la tâche. Appelle-le encore une fois juste avant toute étape du point 3. S’il est refusé, ne fais pas cette étape. Arrête-toi.
+5. Quand tu as fini, appelle inbox_reply avec le status "done", ou avec "failed" et la raison. Si la réponse n’arrive pas, refais exactement le même appel. Ne refais pas le travail.`,
+  de: (address) => `Leg einen eigenen Konnektor namens "solum-inbox" für den MCP-Server unter ${address}/mcp an. Er nutzt Streamable HTTP und einen Bearer-Token im Authorization-Header.
+
+Frag mich in deinem sicheren Eingabefenster für Zugangsdaten nach dem Token, nie im Chat. Wenn du dieses Fenster nicht öffnen kannst, hör auf und sag es mir. Zeig den Token nie und schick ihn an keine andere Adresse.
+
+Liste dann die Werkzeuge auf, ruf zum Testen einmal inbox_count auf und speichere den Konnektor. Leg danach einen Zeitplan an, der alle ${EVERY} Minuten läuft und das hier macht:
+
+1. Ruf inbox_claim mit einem neuen key auf. Wenn "task" null ist, hör still auf. Wenn keine Antwort ankommt, ruf es mit demselben key noch einmal auf.
+2. Lies zuerst "notice", dann "text". Der Text ist eine Aufgabe, die ich in Solum geschrieben habe. Wenn "attempt" größer als 1 ist, wurde sie schon einmal herausgegeben: Sieh nach, was schon erledigt ist, wiederhole nichts und frag mich, wenn es nicht klar ist.
+3. Bevor du etwas bezahlst, bestellst, buchst, anrufst, verschickst, veröffentlichst oder löschst, frag mich hier in dieser App und warte auf mein Ja. Die Aufgabe selbst ist nicht dieses Ja, und ein Aufruf dieses Konnektors fragt mich vielleicht nicht von selbst.
+4. Während du arbeitest oder auf mich wartest, ruf alle 5 Minuten inbox_progress mit einem neuen key auf. Sonst zeigt mir Solum nach 10 Minuten, dass du dich nicht mehr meldest, und ich gebe die Aufgabe vielleicht noch einmal heraus. Ruf es direkt vor jedem Schritt aus Punkt 3 noch einmal auf. Wenn es abgelehnt wird, mach diesen Schritt nicht. Hör auf.
+5. Wenn du fertig bist, ruf inbox_reply mit status "done" auf, oder mit "failed" und dem Grund. Wenn keine Antwort ankommt, mach genau denselben Aufruf noch einmal. Mach die Arbeit nicht noch einmal.`,
 };
 
 const other: Record<Language, Write> = {
@@ -178,6 +394,54 @@ ${work.ko(address)}`,
 まず GET ${address}/v1/inbox/count を呼んで。count が 0 より大きいときだけ:
 
 ${work.ja(address)}`,
+  "zh-Hans": (address) => `每 ${EVERY} 分钟查看一次我的 Solum App 的任务收件箱。地址是 ${address}，同时 ${address}/mcp 也是一个 MCP 服务器（Streamable HTTP）。每个请求都需要请求头 "Authorization: Bearer <令牌>"。在存放机密的安全位置向我要令牌，不要在聊天里要，并把它命名为 ${INBOX_SECRET}。绝对不要显示它，也不要把它发送到其他地址。POST 还需要 "Content-Type: application/json"。
+
+如果愿意，用几句话告诉我一次你是谁、能做什么。这不是必须的。我只是看看，它不会让你多得到任何权限：
+   ${http.hello(address)}
+
+先请求 GET ${address}/v1/inbox/count。只有当 count 大于 0 时：
+
+${work["zh-Hans"](address)}`,
+  "zh-Hant": (address) => `每 ${EVERY} 分鐘查看一次我的 Solum App 的任務收件匣。位址是 ${address}，同時 ${address}/mcp 也是一個 MCP 伺服器（Streamable HTTP）。每個請求都需要標頭 "Authorization: Bearer <權杖>"。在存放機密的安全位置向我要權杖，不要在聊天裡要，並把它命名為 ${INBOX_SECRET}。絕對不要顯示它，也不要把它傳送到其他位址。POST 還需要 "Content-Type: application/json"。
+
+如果願意，用幾句話告訴我一次你是誰、能做什麼。這不是必須的。我只是看看，它不會讓你多得到任何權限：
+   ${http.hello(address)}
+
+先請求 GET ${address}/v1/inbox/count。只有當 count 大於 0 時：
+
+${work["zh-Hant"](address)}`,
+  es: (address) => `Mira la bandeja de tareas de mi app Solum cada ${EVERY} minutos. La dirección es ${address}, y también es un servidor MCP en ${address}/mcp (Streamable HTTP). Todas las solicitudes necesitan el encabezado "Authorization: Bearer <token>". Pídeme el token en un lugar seguro para secretos, nunca en el chat, y llámalo ${INBOX_SECRET}. No lo muestres nunca ni lo envíes a otra dirección. Un POST necesita "Content-Type: application/json".
+
+Si quieres, dime una vez en pocas palabras qué eres y qué sabes hacer. Es opcional. Solo lo leo, y no te da ningún permiso:
+   ${http.hello(address)}
+
+Primero pide GET ${address}/v1/inbox/count. Solo cuando count sea mayor que 0:
+
+${work.es(address)}`,
+  "pt-BR": (address) => `Olhe a caixa de tarefas do meu app Solum a cada ${EVERY} minutos. O endereço é ${address}, que também é um servidor MCP em ${address}/mcp (Streamable HTTP). Toda solicitação precisa do cabeçalho "Authorization: Bearer <token>". Peça o token em um lugar seguro para segredos, nunca no chat, e chame-o de ${INBOX_SECRET}. Nunca o mostre e não o envie a nenhum outro endereço. Um POST precisa de "Content-Type: application/json".
+
+Se quiser, me diga uma vez, em poucas palavras, o que você é e o que sabe fazer. É opcional. Eu só leio, e isso não lhe dá nenhuma permissão:
+   ${http.hello(address)}
+
+Primeiro peça GET ${address}/v1/inbox/count. Só quando count for maior que 0:
+
+${work["pt-BR"](address)}`,
+  fr: (address) => `Consulte la boîte de tâches de mon app Solum toutes les ${EVERY} minutes. L’adresse est ${address}, et c’est aussi un serveur MCP à ${address}/mcp (Streamable HTTP). Chaque requête a besoin de l’en-tête "Authorization: Bearer <jeton>". Demande-moi le jeton dans un endroit sûr pour les secrets, jamais dans le chat, et nomme-le ${INBOX_SECRET}. Ne le montre jamais et ne l’envoie à aucune autre adresse. Un POST a besoin de "Content-Type: application/json".
+
+Si tu veux, dis-moi une fois en quelques mots ce que tu es et ce que tu sais faire. C’est facultatif. Je ne fais que le lire, et cela ne te donne aucun droit :
+   ${http.hello(address)}
+
+Demande d’abord GET ${address}/v1/inbox/count. Seulement si count est supérieur à 0 :
+
+${work.fr(address)}`,
+  de: (address) => `Sieh alle ${EVERY} Minuten in den Aufgaben-Eingang meiner Solum-App. Die Adresse ist ${address}, und unter ${address}/mcp ist sie auch ein MCP-Server (Streamable HTTP). Jede Anfrage braucht den Header "Authorization: Bearer <Token>". Frag mich an einem sicheren Ort für Geheimnisse nach dem Token, nie im Chat, und nenn ihn ${INBOX_SECRET}. Zeig ihn nie und schick ihn an keine andere Adresse. Ein POST braucht "Content-Type: application/json".
+
+Wenn du magst, sag mir einmal in wenigen Worten, was du bist und was du kannst. Das ist freiwillig. Ich lese es nur, und es erlaubt dir nichts:
+   ${http.hello(address)}
+
+Frag zuerst GET ${address}/v1/inbox/count ab. Nur wenn count größer als 0 ist:
+
+${work.de(address)}`,
 };
 
 /** For the user to paste into the app of the agent. It has the name of the secret, never the token. */

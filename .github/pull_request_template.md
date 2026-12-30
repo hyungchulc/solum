@@ -10,7 +10,7 @@
 
 - [ ] Tests added or updated for behaviour changes
 - [ ] A PR touching a hot file (AGENTS.md) says who agreed to the edit and which guard test covers it, and passes `node scripts/hot-files.mjs --body <file>`
-- [ ] UI text goes through i18n, with keys in every locale catalog
+- [ ] UI text goes through i18n, with keys in `en.ts`, `ko.ts` and `ja.ts`
 - [ ] README updated if this PR adds or changes a user-visible feature (features and status)
 - [ ] Verification commands and results pasted below; before/after screenshots for UI changes (synthetic data only)
 

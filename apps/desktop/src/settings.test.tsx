@@ -9,7 +9,7 @@ import { mockHome, homeSnapshot } from './homeTestFixture'
 import { ModelPicker } from './components/ModelPicker'
 import { SettingsModal, settingsTabFromUrl, settingsTabs } from './components/SettingsModal'
 import { createThemeController, initializeTheme } from './theme'
-import { initializeI18n } from './i18n'
+import { initializeI18n, LOCALES } from './i18n'
 
 let stored: SolumSettings
 let home: ReturnType<typeof mockHome>
@@ -321,6 +321,23 @@ describe('Settings window integration',()=>{
     select('언어','ja');await saved();expect(document.documentElement.lang).toBe('ja');expect(stored.general.language).toBe('ja');expect(screen.getByRole('tab',{name:'一般'})).toBeTruthy()
     select('言語','en');await saved();expect(screen.getByRole('tab',{name:'General'})).toBeTruthy()
     expect(localStorage.getItem('solum.language')).toBe('en')
+  })
+  it('offers each language by its own name, and draws the app in one of them once its texts are loaded',async()=>{
+    const german=LOCALES.de
+    LOCALES.de={...german,messages:undefined,load:async()=>({Home:'Start',General:'Allgemein',Language:'Sprache'})}
+    try{
+      render(<App/>);await screen.findByRole('heading',{name:'Home'})
+      fireEvent.keyDown(window,{key:',',metaKey:true})
+      const names=[...(screen.getByRole('combobox',{name:'Language'}) as HTMLSelectElement).options].map(option=>option.textContent)
+      expect(names).toEqual(['System language','English','한국어','日本語','简体中文','繁體中文','Español','Português (Brasil)','Français','Deutsch'])
+      select('Language','de');await saved()
+      expect(stored.general.language).toBe('de')
+      expect(await screen.findByRole('tab',{name:'Allgemein'})).toBeTruthy()
+      expect(within(screen.getByRole('navigation')).getByRole('button',{name:'Start'})).toBeTruthy()
+      expect(document.documentElement.lang).toBe('de')
+      expect(screen.getByRole('tab',{name:'Appearance'})).toBeTruthy()
+      select('Sprache','en');await saved();expect(screen.getByRole('tab',{name:'General'})).toBeTruthy()
+    }finally{LOCALES.de=german}
   })
   it('sets the routing, the default model, the order and the model for a task',async()=>{
     modal('models')
