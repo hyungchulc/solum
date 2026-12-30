@@ -294,10 +294,17 @@ export function connectionGrantRow(entry: unknown, index: number): ConnectionGra
     }
   }
 
-  const status: GrantDisplayStatus = typeof entry.status === 'string' && (GRANT_STATUSES as readonly string[]).includes(entry.status)
+  const reportedStatus: GrantDisplayStatus = typeof entry.status === 'string' && (GRANT_STATUSES as readonly string[]).includes(entry.status)
     ? entry.status as ConnectionGrantStatus
     : 'unknown'
-  const revoked = status === 'revoked' || entry.revoked === true
+  const statusSaysRevoked = reportedStatus === 'revoked'
+  const flagSaysRevoked = entry.revoked === true
+  // A status of revoked and a revoked flag that disagree (or any field that is not a boolean when present) cannot be
+  // trusted as either state: the status is shown as unknown, and either field saying revoked keeps the Revoke
+  // button away (fail-closed: never offer to revoke what may already be revoked, never claim a revoke happened).
+  const inconsistent = reportedStatus !== 'unknown' && typeof entry.revoked === 'boolean' && statusSaysRevoked !== flagSaysRevoked
+  const status: GrantDisplayStatus = inconsistent ? 'unknown' : reportedStatus
+  const revoked = statusSaysRevoked || flagSaysRevoked
   const expiresAt = cleanTime(entry.expiresAt)
   const revokedAt = cleanTime(entry.revokedAt)
   return {
@@ -332,15 +339,25 @@ export function parseGrantsView(answer: Dict): ConnectionGrantsListing {
   if (!Array.isArray(answer.grants)) return { skipped: 0, duplicates: 0 }
   const list = answer.grants
   const rows: ConnectionGrantRow[] = []
-  const seen = new Set<string>()
+  const keptIndex = new Map<string, number>()
   let skipped = 0
   let duplicates = 0
   for (let index = 0; index < list.length; index += 1) {
     if (index >= MAX_ROWS) { skipped += 1; continue }
     const row = connectionGrantRow(list[index], index)
     if (!row) { skipped += 1; continue }
-    if (seen.has(row.id)) { duplicates += 1; continue }
-    seen.add(row.id)
+    const existing = keptIndex.get(row.id)
+    if (existing !== undefined) {
+      duplicates += 1
+      // A repeated grant whose state contradicts the one already kept is not shown as either state: the kept row
+      // becomes unknown, and either duplicate saying revoked keeps the Revoke button away (fail-closed).
+      const kept = rows[existing]
+      if (kept.status !== row.status || kept.revoked !== row.revoked) {
+        rows[existing] = { ...kept, status: 'unknown', revoked: kept.revoked || row.revoked }
+      }
+      continue
+    }
+    keptIndex.set(row.id, rows.length)
     rows.push(row)
   }
   return { rows, skipped, duplicates }

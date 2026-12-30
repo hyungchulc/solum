@@ -665,6 +665,35 @@ describe('ConnectionGrantsCard', () => {
     expect(screen.queryByText('1 active of 2')).toBeNull()
   })
 
+  it('treats inconsistent status and revoked fields, and contradicting duplicate rows, as unknown and never offers Revoke on them', async () => {
+    const payload = {
+      grants: [
+        // status says revoked, the revoked flag says not.
+        grant({ id: ID_1, agentId: 'a1', agentName: 'A1', status: 'revoked', revoked: false }),
+        // status says active, the revoked flag says revoked.
+        grant({ id: ID_2, agentId: 'a2', agentName: 'A2', status: 'active', revoked: true }),
+        // The same grant twice, once active and once revoked: the kept row becomes unknown.
+        grant({ id: ID_3, agentId: 'a3', agentName: 'A3', status: 'active', revoked: false }),
+        grant({ id: ID_3, agentId: 'a3', agentName: 'A3', status: 'revoked', revoked: true, revokedAt: '2026-12-30T02:00:00.000Z' }),
+      ],
+    }
+    const client = {
+      loadGrants: vi.fn(async () => payload),
+      revokeGrant: vi.fn(async () => revokeResult(true, [])),
+    }
+    render(<ConnectionGrantsCard client={client} />)
+    await screen.findByText('0 active of 3 readable; list incomplete')
+    const card = region()
+    expect(within(card).getByText('Duplicate permission entries left out: 1.')).toBeTruthy()
+    const rows = rowsOf(card)
+    expect(rows).toHaveLength(3)
+    for (const row of rows) {
+      expect(row.getAttribute('data-grant-status')).toBe('unknown')
+      expect(row.textContent).toContain('Unknown')
+      expect(row.querySelector('button')).toBeNull()
+    }
+  })
+
   it('groups validated rows by verified agent id in the daemon order, and checks the exact revoke target', () => {
     const rows = [
       connectionGrantRow(grant({ id: ID_1, agentId: 'pickle', agentName: 'Pickle', serviceName: 'Gmail' }), 0)!,
