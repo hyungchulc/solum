@@ -22,8 +22,8 @@ const mailPreflightText:Record<MailReadPreflight,MessageKey>={
   'unavailable':'Mail read-event preflight unavailable.',
 }
 const deferred=[
-  {name:'Mail',note:'Mail requires a separate scoped mailbox or Apple Automation integration.'},
-  {name:'Messages',note:'Messages requires a separate verified integration. Solum does not read the Messages database.'},
+  {name:'Mail',note:'Mail is looked for under Apple Mail, below.'},
+  {name:'Messages',note:'macOS lets other apps send with Messages, but gives them no way to read it. Solum does not read its database, so nothing is connected here. iMessage works over BlueBubbles, under Messaging Channels above.'},
 ] as const satisfies readonly {name:MessageKey;note:MessageKey}[]
 const canVerify=(row:ApplePermissionRow)=>row.service!=='location'&&row.service!=='photos'&&!row.pending&&(row.permission==='allowed'||(row.service==='contacts'&&row.permission==='limited'))
 export function AppleConnections({client=appleConnectionClient}:{client?:AppleConnectionClient}) {
@@ -133,7 +133,7 @@ export function AppleConnections({client=appleConnectionClient}:{client?:AppleCo
             <StatusPill tone="neutral">{t(row?states[row.permission]:'Unknown')}</StatusPill>
           </div>
           <p>{t(descriptions[service])}</p>
-          <p className="muted">{t('Data connector not ready yet')}</p>
+          <p className="muted">{t(service==='contacts'?'People are looked up under Apple Contacts, below.':'Data connector not ready yet')}</p>
           {row&&(row.permission==='denied'||row.permission==='restricted')&&<p className="muted">{t('Review this permission in System Settings under Privacy & Security.')}</p>}
           {available&&row&&<div className="actions">
             {requestable&&<button className="btn" disabled={!!busy||row.pending} onClick={()=>void request(service)}>{t('Allow on Mac')}</button>}
@@ -145,7 +145,7 @@ export function AppleConnections({client=appleConnectionClient}:{client?:AppleCo
         </article>
       })}
       {deferred.map(item=><article key={item.name} className="card space-y-3">
-        <div className="flex flex-wrap items-center gap-2"><h3>{t(item.name)}</h3><StatusPill tone="neutral">{t('Not available yet')}</StatusPill></div>
+        <div className="flex flex-wrap items-center gap-2"><h3>{t(item.name)}</h3>{item.name==='Messages'&&<StatusPill tone="neutral">{t('Unavailable')}</StatusPill>}</div>
         <p>{t(item.note)}</p>
         {item.name==='Mail'&&available&&<>
           <p className="muted">{t('The check does not open Mail, read messages, send an event, or request permission.')}</p>

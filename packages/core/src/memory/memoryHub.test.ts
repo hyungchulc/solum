@@ -46,6 +46,7 @@ describe("MemoryForestAdapter", () => {
     const initial = await forest.status();
     expect(initial).toEqual({
       kind: "memory-forest", rootDir: root, fileCount: 2, pendingProposals: 0, currentRevision: "0",
+      about: { search: "solum", pages: "edit", links: true, copy: true, keeps: "until-changed", outside: "nothing" },
     });
 
     writeFileSync(file("01-xltm/index.md"), "# Mine\n");

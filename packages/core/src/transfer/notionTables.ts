@@ -98,6 +98,7 @@ export function draftOfPage(path: string, page: NotionPage, identity: string): D
   const draft: Draft = { ...start(path, identity, page.isTable ? "table" : "note", page.title || withoutNotionId(posix.basename(path).replace(/\.html?$/i, "")).name), body: page.body, differences: page.differences };
   describe(draft, page.properties);
   draft.kinds = Object.fromEntries(page.properties.flatMap(({ column }) => (column.type ? [[column.name, column.type]] : [])));
+  if (page.isUnread) draft.unread = true;
   if (page.icon) draft.properties = { ...draft.properties, ...(!("Icon" in draft.properties) && { Icon: page.icon }) };
   if (page.cover && !/^[a-z][a-z\d+.-]*:/i.test(page.cover)) draft.attached.push(page.cover);
   tellKinds(draft, page.properties.map(({ column }) => column));
