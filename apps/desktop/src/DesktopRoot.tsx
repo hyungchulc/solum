@@ -40,7 +40,7 @@ function ManagedRoot() {
   // Quick Ask and the timeline show answers with links, too. Quick capture has none, and the native owner refuses it.
   useEffect(()=>isNativeCaptureWindow()?undefined:openLinksOutside(setLinkFailure),[])
   // Only the verified native host's current state can open either window.
-  return status.state==='ready'?<><WorkspaceRoot/>{linkFailure&&<div className="refresh-notice fixed bottom-4 left-4 right-4 z-50" role="alert"><span>{linkFailure}</span><button type="button" className="btn" onClick={()=>setLinkFailure('')}>{t('Close')}</button></div>}</>:isNativeTimelineWindow()?<TimelinePending starting={status.state==='starting'}/>:<PackagedConnectionUnavailable starting={status.state==='starting'} reason={status.reason} retry={isNativeCaptureWindow()?undefined:()=>void retryManagedDaemon()}/>
+  return status.state==='ready'?<><WorkspaceRoot/>{linkFailure&&<div className="refresh-notice fixed bottom-4 left-4 right-4 z-50" role="alert"><span>{linkFailure}</span><button type="button" className="btn" onClick={()=>setLinkFailure('')}>{t('Close')}</button></div>}</>:isNativeTimelineWindow()?<TimelinePending starting={status.state==='starting'}/>:<PackagedConnectionUnavailable starting={status.state==='starting'} reason={status.reason} progress={status.progress} earlier={status.earlier} restore={status.restore} retry={isNativeCaptureWindow()?undefined:()=>void retryManagedDaemon()}/>
 }
 export function DesktopRoot() {
   const {t,locale}=useI18n()

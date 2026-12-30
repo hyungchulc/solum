@@ -49,6 +49,8 @@ export const formatDate = (locale: SupportedLocale, value: string | number | Dat
 /** Without the year, for something near. */
 export const formatMoment = (locale: SupportedLocale, value: string) => new Date(value).toLocaleString(intlLocale(locale), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 export const formatNumber = (locale: SupportedLocale, value: number) => new Intl.NumberFormat(intlLocale(locale)).format(value)
+/** Whole seconds up to a minute, and whole minutes after that. */
+export const formatElapsed = (locale: SupportedLocale, seconds: number) => new Intl.NumberFormat(intlLocale(locale), { style: 'unit', unit: seconds < 60 ? 'second' : 'minute', unitDisplay: 'long' }).format(seconds < 60 ? seconds : Math.floor(seconds / 60))
 export const formatCurrency = (locale: SupportedLocale, value: number, currency = 'USD') => new Intl.NumberFormat(intlLocale(locale), { style: 'currency', currency }).format(value)
 
 interface I18nEnvironment {
