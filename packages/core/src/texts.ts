@@ -831,6 +831,7 @@ export const ERROR_TEXTS = [
   "This recovery key does not open this library.",
   "This library of Reprise is damaged, or it is not one.",
   "No library of Reprise was found there.",
+  "Solum may not read this library. Allow it in the settings of your computer, and try again.",
   "There is not enough free space to read this library.",
   "Reprise is open, or it was not closed cleanly. Open Reprise, quit it, and try again.",
   "Reprise changed this library meanwhile. Quit Reprise and try again.",

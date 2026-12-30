@@ -644,9 +644,10 @@ describe("private turns and local receipts", () => {
     const steps = [
       { server: "Solum", tool: "save_note", input: { title: "buy milk" }, outcome: "answered" as const, text: "", savedNote: { recordId: "note-1", title: "buy milk", receiptId: "receipt-1" } },
       { server: "Solum", tool: "plan_task", input: { title: "work" }, outcome: "answered" as const, text: "Plan", taskProposal: { runId: "run-1", recordId: "task-1", title: "work", workers: 1, state: "admitted" as const, start: "not_started" as const } },
+      { server: "Solum", tool: "task_results", input: { title: "work" }, outcome: "answered" as const, text: "", taskAnswer: { runId: "run-1", recordId: "task-1", title: "work", workers: [] } },
       { server: "mcp", tool: "search", input: { q: "x" }, outcome: "answered" as const, text: "Found" },
     ];
-    const shared = steps.map(({ savedNote: _savedNote, taskProposal: _taskProposal, ...step }) => step);
+    const shared = steps.map(({ savedNote: _savedNote, taskProposal: _taskProposal, taskAnswer: _taskAnswer, ...step }) => step);
     const chat = a.chats.add(undefined, { message: "Make a note", reply: "Saved", modelUsed: "claude", onDevice: false, context: [], files: [], tools: steps })!.id;
     await settle(a, b);
     expect(b.chats.turns(chat)[0]!.tools).toEqual(shared);

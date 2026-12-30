@@ -16,6 +16,7 @@ import {AnswerSources} from './TurnHelp'
 import {NoteReceipts} from './NoteReceipt'
 import {ProjectReceipts} from './ProjectReceipt'
 import {TaskReceiptList} from './TaskReceipt'
+import {TaskAnswerReceipts} from './TaskAnswerReceipt'
 import {JobProposals} from './OwnJobs'
 import {ToolsUsed} from './ChatTools'
 import {RulesUsed} from './RulesUsed'
@@ -73,7 +74,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   answer.recordContext?.sources.forEach((_,index)=>add('[R'+(index+1)+']'))
   answer.memoryContext?.sources.forEach((_,index)=>add('[M'+(index+1)+']'))
   answer.web?.pages.filter(page=>page.cited).forEach(page=>add('['+page.number+']'))
-  const tools=answer.tools?.filter(step=>!step.savedNote&&!step.jobProposal&&!step.project)
+  const tools=answer.tools?.filter(step=>!step.savedNote&&!step.jobProposal&&!step.project&&!step.taskAnswer)
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
@@ -83,6 +84,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
     {/* Live approval and durable Task controls remain outside the disclosure. */}
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}
+    <TaskAnswerReceipts steps={answer.tools} onOpenRecord={onOpenRecord}/>
     <JobProposals steps={answer.tools} models={models} visible={visible} onReviewHome={onReviewHome}/>
     <ProjectReceipts steps={answer.tools} records={records} visible={visible} onOpenRecord={onOpenRecord}/>
     {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}
