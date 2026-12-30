@@ -80,6 +80,7 @@ async function ready(app: App) {
 }
 const alive = (pid: number) => { try { process.kill(pid, 0); return !/^State:\s+Z/m.test(existsSync(`/proc/${pid}/status`) ? readFileSync(`/proc/${pid}/status`, "utf8") : ""); } catch { return false; } };
 async function kill(app: App) {
+  if (app.process.exitCode !== null || app.process.signalCode !== null) return;
   const gone = once(app.process, "exit");
   app.process.kill("SIGKILL");
   await gone;
@@ -98,7 +99,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   for (const app of apps) {
-    if (app.process.exitCode === null && app.process.signalCode === null) await kill(app);
+    await kill(app);
     const pid = app.pid();
     if (pid && alive(pid)) process.kill(pid, "SIGKILL");
   }
@@ -176,7 +177,7 @@ it.runIf(process.platform !== "win32")("says how far a restore is, and goes on w
   const pid = first.pid();
   process.kill(pid, "SIGKILL");
   await until(() => !!ended(first), first);
-  const before = read(), told = first.says().filter(({ step }) => step === "restore");
+  const before = read(), told = first.says().filter(({ step, percent }) => step === "restore" && percent !== undefined);
   expect(before.length).toBeLessThan(41);
   expect(told.at(-1)).toMatchObject({ step: "restore", total: 41 });
   expect(told.at(-1)!.percent).toBeGreaterThan(told[0]!.percent!);

@@ -17,7 +17,7 @@ const checking={state:'starting',progress:{step:'restore',done:12000,total:86000
 const held=(canEnd:boolean)=>({state:'unavailable',reason:'already-running',progress:{step:'lock',seconds:9},earlier:{since:'2026-12-30T05:05:00.000Z',canEnd}})
 let status:unknown
 const language=(locale:SupportedLocale)=>initializeI18n().syncFromSettings({...DEFAULT_SOLUM_SETTINGS.general,language:locale})
-const calls=()=>invoke.mock.calls.filter(([command])=>command.startsWith('managed_daemon_')&&command!=='managed_daemon_status')
+const calls=()=>invoke.mock.calls.filter(([command])=>command.startsWith('managed_daemon_')&&!['managed_daemon_status','managed_daemon_last_error'].includes(command))
 
 beforeEach(()=>{
   window.history.replaceState({},'','/');localStorage.clear();resetManagedDaemon();language('en')
@@ -35,7 +35,7 @@ describe('the window of a start',()=>{
     expect(document.body.textContent).toContain('12,000 of 86,000 files')
     expect((screen.getByRole('progressbar') as HTMLProgressElement).value).toBe(14)
     expect(screen.queryByRole('button',{name:'Retry'})).toBeNull()
-    invoke.mockImplementation(async(command:string)=>{if(command!=='managed_daemon_status')status={state:'starting'};return status})
+    invoke.mockImplementation(async(command:string)=>{if(!['managed_daemon_status','managed_daemon_last_error'].includes(command))status={state:'starting'};return status})
     fireEvent.click(screen.getByRole('button',{name:'Cancel the restore'}))
     await waitFor(()=>expect(calls()).toEqual([['managed_daemon_cancel_restore',{id:restore.id}]]))
     await waitFor(()=>expect(screen.queryByText('Restoring your backup…')).toBeNull())
