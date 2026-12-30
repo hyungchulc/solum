@@ -106,7 +106,7 @@ Some things are changed on purpose:
 - **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
 - **Chats go to no Memory Forest** until you set that up again under Memory.
 - **Extensions** of both are in the list. A restore touches no settings file and no skill folder of a CLI, so for those that this workspace has, Solum keeps what it knows it has written there, and a skill has the content of now. One that only the backup has is in the list again, and Solum shows which CLIs do not have it or have it in another way. It writes nothing into a CLI until you ask for it. New servers are meant for a CLI only when they were here and in the backup.
-- **Jobs** are on only when they were on in this workspace too. They run at the times that are set here now, also when the backup has other ones. The Backups panel names those.
+- **Jobs** are on only when they were on in this workspace too. They run at the times that are set here now, also when the backup has other ones. The Backups panel names those. Jobs that you made yourself are all off.
 - **MCP servers** are off. When you turn one on, its tools allow no more than they did in this workspace: a tool that was off here stays off, and every other one asks first, also one that you had allowed to go without a question. The tools of a server that this workspace did not have are all off. A sign-in stays as it is here: signed in, or signed out. For a server that only the backup has, sign in again.
 - **Settings** never allow more than they did here, see [below](#settings-after-a-restore).
 - **Chats** that are in both keep the model that they have now, or Solum on this computer if the backup had that. One that stays on this computer now goes on doing so.
