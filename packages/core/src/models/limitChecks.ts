@@ -143,4 +143,7 @@ export class LimitChecks {
 }
 
 /** Whether Solum may ask by itself, with nobody there: not in incognito, and not when only models on this computer may be used. */
-export const mayLook = (db: OneDb) => getSettings(db).general.onboardingCompleted && !isIncognito(db) && !privateMode(db).localOnly;
+export function mayLook(db: OneDb): boolean {
+  const { general, privacy } = getSettings(db);
+  return general.onboardingCompleted && !isIncognito(db) && !privacy.homeLocalOnly && !privateMode(db).localOnly;
+}

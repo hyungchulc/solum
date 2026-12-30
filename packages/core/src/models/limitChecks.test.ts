@@ -235,7 +235,9 @@ describe("the look while nobody looks", () => {
     endIncognito(db);
     settings({ privacy: { privateMode: true, privateLocalOnly: true } });
     expect(await looks()).toBe(0);
-    settings({ privacy: { privateMode: false } });
+    settings({ privacy: { privateMode: false, homeLocalOnly: true } });
+    expect(await looks()).toBe(0);
+    settings({ privacy: { homeLocalOnly: false } });
     settings({ general: { onboardingCompleted: false } });
     expect(await looks()).toBe(0);
     settings({ general: { onboardingCompleted: true }, models: { providerPriority: ["codex"] } });
