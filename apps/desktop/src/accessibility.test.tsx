@@ -73,6 +73,8 @@ beforeEach(() => {
   })
   vi.spyOn(api, 'calendars').mockResolvedValue({ accounts: [] })
   vi.spyOn(api, 'appleLocation').mockResolvedValue({ status: { supported: true, on: true, exact: false } })
+  vi.spyOn(api, 'installState').mockResolvedValue({ install: null })
+  vi.spyOn(api, 'aiAccounts').mockResolvedValue({ oneLogin: [{ program: 'agy', product: 'Antigravity CLI', why: { key: '{product} keeps one login for the whole computer and describes no way to add a second one, so Solum uses that one.', params: { product: 'Antigravity CLI' } } }], programs: [{ program: 'claude', product: 'Claude Code', installed: true, asked: true, answers: 'claude@login', accounts: [{ id: 'claude@1a2b3c4d', program: 'claude', name: 'Work', createdAt: '' }] }] })
   vi.spyOn(api, 'appleContacts').mockResolvedValue({ status: { supported: true, state: 'allowed', at: '2026-12-30T10:00:00Z', on: true, running: false } })
   vi.spyOn(api, 'appleMail').mockResolvedValue({ status: { supported: true, state: 'allowed', at: '2026-12-30T10:00:00Z', on: true, chosen: [{ id: 'm', name: 'INBOX', account: 'iCloud', within: [] }], running: false } })
   vi.spyOn(api, 'appleNotes').mockResolvedValue({ status: { supported: true, state: 'allowed', at: '2026-12-30T10:00:00Z', chosen: [{ id: 'f', name: 'Work', account: 'iCloud', within: [] }], running: false } })
