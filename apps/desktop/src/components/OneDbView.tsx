@@ -27,6 +27,8 @@ const boards={
   type:{names:recordTypes,values:types},
 } satisfies Record<RecordViewSpec['group'],{names:Record<string,MessageKey>;values:string[]}>
 const HOLD=5
+/** Thousands of rows at once make the window slow. More come with a press. */
+const PAGE=200
 
 function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbRecord)=>void;drop:ReturnType<typeof useUploads>['dropProps']}) {
   const {t,locale}=useI18n()
@@ -105,6 +107,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
   const mode:Mode=dashboard?'Dashboard':view.mode
   const [uploadRecord,setUploadRecord]=useState('')
   const uploadTarget=data.records.some(record=>record.id===uploadRecord)?uploadRecord:''
+  const [shown,setShown]=useState(PAGE)
   const [editing,setEditing]=useState<OneDbRecord|'new'>()
   const [trash,setTrash]=useState(false)
   const [transfer,setTransfer]=useState(false)
@@ -118,7 +121,8 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
   const {busy,error,run}=useAction(refresh)
   const uploads=useUploads(undefined,refresh)
   const {sort}=view
-  const records=applyView(data.records,view)
+  const records=applyView(data.records,view),rows=records.slice(0,shown)
+  const more=()=>setShown(shown+PAGE)
   const filtering=!!view.text.trim()||!!view.type||view.bookmarked||!!hiddenFilters(view)
   /** Like a property, it has a column while it is asked for. */
   const bySource=!!view.source||sort?.field==='source'
@@ -234,7 +238,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
       <div className="upload-bar" {...(uploadTarget?uploads.dropProps(uploadTarget):{onDragOver:(e:DragEvent)=>e.preventDefault(),onDrop:(e:DragEvent)=>e.preventDefault()})}>
         <Paperclip/><span>{t(uploads.pending?'Uploading…':'Attach files or folders')}</span>
         <select className="field upload-target" aria-label={t('Upload destination record')} value={uploadTarget} onChange={e=>setUploadRecord(e.target.value)} disabled={!!uploads.pending}>
-          <option value="">{t('Choose a record…')}</option>{data.records.map(record=><option key={record.id} value={record.id}>{record.title}</option>)}
+          <option value="">{t('Choose a record…')}</option>{[...data.records.filter(({id})=>id===uploadTarget&&!rows.some(record=>record.id===id)),...rows].map(record=><option key={record.id} value={record.id}>{record.title}</option>)}
         </select>
         <label className={'btn '+(!uploadTarget||uploads.pending?'upload-disabled':'')}>{t('Choose files')}<input className="sr-only" type="file" multiple aria-label={t('Upload files to One DB')} disabled={!uploadTarget||!!uploads.pending}
           onChange={e=>{void uploads.add(Array.from(e.target.files??[]),uploadTarget);e.target.value=''}}/></label>
@@ -246,7 +250,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
         {(Object.keys(fields) as (keyof typeof fields)[]).filter(field=>field!=='source'||bySource).map(field=>heading(field,t(fields[field])))}
         {properties.map(name=>heading(`property:${name}`,name))}
         {!!parts.size&&<th>{t('Includes')}</th>}
-      </tr></thead><tbody>{records.map(r=><tr key={r.id} {...uploads.dropProps(r.id)}>
+      </tr></thead><tbody>{rows.map(r=><tr key={r.id} {...uploads.dropProps(r.id)}>
         <td><div className="flex items-center gap-1"><BookmarkButton record={r} busy={!!busy} run={run}/><button className="text-left font-medium hover:text-accent min-w-40 break-words" onClick={()=>setEditing(r)}>{r.title}</button></div></td>
         <td><span className="chip">{t(recordTypes[r.type])}</span><ChosenTarget record={r}/></td>
         <td><button className="chip" disabled={!!busy} title={t('Cycle status')} onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
@@ -259,6 +263,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
         {properties.map(name=><td key={name} className="break-words">{propertyText(r.properties[name])||'—'}</td>)}
         {!!parts.size&&<td className="muted whitespace-nowrap">{parts.has(r.id)?<RollupText value={rollup(parts.get(r.id)!)}/>:'—'}</td>}
       </tr>)}</tbody></table>{!records.length&&<EmptyState icon={<Table2/>} title={t(filtering?'No matching records':'A place for everything')} description={t(filtering?'Try a different search or filter.':'Add a task, note, or project to get started.')} action={<button className="btn primary" onClick={()=>setEditing('new')}>{t('New Record')}</button>}/>}</div>}
+      {mode==='Table'&&records.length>shown&&<button className="btn" onClick={more}>{t('Show more')}</button>}
       {mode==='Calendar'&&<Calendar records={records} edit={setEditing} drop={uploads.dropProps}/>}
       {mode==='Gallery'&&(records.length?<RecordGallery records={records} edit={setEditing} drop={uploads.dropProps}/>:<EmptyState icon={<Images/>} title={t(filtering?'No matching records':'A place for everything')} description={t(filtering?'Try a different search or filter.':'Add a task, note, or project to get started.')}/>)}
       {mode==='Board'&&<div className="grid grid-cols-2 xl:grid-cols-4 gap-4 items-start">{values.map((value,i)=>{
@@ -266,7 +271,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
         return <section key={value} aria-label={nameOf(value)} data-board-column={value} data-dragging={over===value} className="bg-subtle rounded-xl p-3 space-y-3">
           <h3 className="flex gap-2 items-center !text-sm">{view.group==='status'&&<span className="size-2 rounded-full" style={{background:colors[value as RecordStatus]}}/>}{nameOf(value)}<span className="muted">{items.length}</span></h3>
           {!items.length&&<p className="muted py-4 text-center">{t('No records')}</p>}
-          {items.map(r=><article className={'card !p-3 space-y-2 '+(movable?'cursor-grab touch-none select-none ':'')+(heldId===r.id?'cursor-grabbing opacity-70':'')} key={r.id} {...uploads.dropProps(r.id)}
+          {items.slice(0,shown).map(r=><article className={'card !p-3 space-y-2 '+(movable?'cursor-grab touch-none select-none ':'')+(heldId===r.id?'cursor-grabbing opacity-70':'')} key={r.id} {...uploads.dropProps(r.id)}
             onPointerDown={e=>holdCard(e,r)}
             onClickCapture={e=>{if(!skipOpen.current) return; skipOpen.current=false; if(e.detail===0) return; e.preventDefault(); e.stopPropagation()}}>
             <button className="font-medium text-left break-words w-full hover:text-accent" onClick={()=>setEditing(r)}>{r.title}</button>
@@ -276,6 +281,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
               {movable&&i<values.length-1&&<button disabled={!!busy} className="icon" aria-label={t('Move to {status}',{status:nameOf(values[i+1])})} onClick={()=>moveTo(r,values[i+1])}><ChevronRight/></button>}
             </div>
           </article>)}
+          {items.length>shown&&<button className="btn" aria-label={t('Show more')+': '+nameOf(value)} onClick={more}>{t('Show more')}</button>}
         </section>
       })}</div>}
       {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={data.records} onRecordSelect={setEditing}/></div>}

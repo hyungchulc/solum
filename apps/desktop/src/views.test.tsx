@@ -315,3 +315,25 @@ it('shows only what a calendar or a plugin has made, with its name, and has no c
   pick('Sort by','source'); expect(titles()).toEqual(['Title a','Title e','Title w'])
   expect(screen.getAllByRole('row').slice(1).map(row=>row.lastElementChild!.textContent)).toEqual(['You','Calendar · Work','App plugin · weather'])
 })
+
+it('draws a part of a large One DB at a time, and more with a press',()=>{
+  data.records=Array.from({length:250},(_,i)=>record('n'+i,i===249?{status:'done'}:{}))
+  // Counted without the roles, which take seconds for so many.
+  const drawn=()=>document.querySelectorAll('.one-db-table tbody tr, [data-board-column] article').length
+  const more=(at=0)=>[...document.querySelectorAll('button')].filter(({textContent})=>textContent==='Show more')[at]
+  const target=()=>screen.getByLabelText<HTMLSelectElement>('Upload destination record')
+  show()
+  expect([drawn(),target().options.length]).toEqual([200,201])
+  expect(screen.getByText(/^Records: 250/)).toBeTruthy()
+  fireEvent.click(more()!)
+  expect([drawn(),more()]).toEqual([250,undefined])
+  cleanup(); show()
+  // The search is over all of them, and a record that was chosen for files stays chosen under another filter.
+  pick('Search records','Title n249'); expect(drawn()).toBe(1)
+  pick('Upload destination record','n249'); pick('Search records','Title n12')
+  expect(target().value).toBe('n249')
+  pick('Search records',''); fireEvent.click(screen.getByText('Board'))
+  expect(drawn()).toBe(201)
+  expect(more()!.getAttribute('aria-label')).toBe('Show more: To Do')
+  fireEvent.click(more()!); expect(drawn()).toBe(250)
+},20_000)
