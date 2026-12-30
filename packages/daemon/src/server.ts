@@ -6,7 +6,8 @@ import { startCalendars, startChannels, startChatQueue, startScheduler } from "@
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
-import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
+import { allowManagedHttp, announceManagedReady, managedProgress, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
+import { callOffRestore } from "./callOffRestore.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
 import { closeGoogleConnections } from "./connectors.js";
@@ -41,6 +42,8 @@ let stopAiInstaller = async () => {};
 let stopping = false;
 let ready = false;
 let shuttingDown = false;
+/** The app has gone without asking for the end, so this run counts as cut off, however orderly it ends. */
+let cutOff = false;
 let startupDeadline: ReturnType<typeof setTimeout> | undefined;
 
 // Keep the lease closure (and its database) alive up to process termination.
@@ -82,7 +85,8 @@ function shutdown() {
       await ctx?.mcpServers.close();
       ctx?.db.close();
       clearTimeout(deadline);
-      exitDaemon(0);
+      // Another code than 0 leaves the marker of the run, and the next start tells what was cut off.
+      exitDaemon(cutOff ? 1 : 0);
     } catch {
       // An uncertain shutdown must not release the lease before exit.
       late();
@@ -90,11 +94,18 @@ function shutdown() {
   });
   server.closeIdleConnections();
 }
+function appGone() {
+  if (!stopping) cutOff = true;
+  shutdown();
+}
 process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 
 try {
-  managed = await readManagedLaunch();
+  managed = await readManagedLaunch(appGone);
+  const progress = managed && managedProgress(managed.digest);
+  const calledOff = managed && process.env.SOLUM_CANCEL_RESTORE;
+  delete process.env.SOLUM_CANCEL_RESTORE;
   const speechHint=managed?process.env.SOLUM_SPEECH_HELPER:undefined;
   delete process.env.SOLUM_SPEECH_HELPER;
   const speechHelper=installedSpeechHelper(speechHint);
@@ -110,8 +121,9 @@ try {
     });
   });
   const workspace = path.resolve(process.env.SOLUM_WORKSPACE_DIR || path.join(os.homedir(), ".solum"));
-  if (!stopping) release = await acquireDaemonWorkspace(workspace);
-  if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed });
+  if (!stopping) release = await acquireDaemonWorkspace(workspace, progress && { ms: 10_000, waiting: () => progress({ step: "lock" }), stopped: () => stopping });
+  if (!stopping && calledOff) await callOffRestore(workspace, calledOff);
+  if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed, progress });
   if (ctx) stopAiInstaller = bindAiInstallerShutdown(ctx);
   if (!stopping && ctx) {
     server.off("request", starting);

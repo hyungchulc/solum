@@ -1,8 +1,12 @@
 import { constants, closeSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { beginRun, endRun } from "@solum/core";
+
+/** For a start of the app: the solumd of an app that has just gone may still be ending (#725). */
+export interface LockPatience { ms: number; waiting: () => void; stopped: () => boolean }
 
 /**
  * The daemon (not each CLI reader) owns one workspace at a time. The persistent
@@ -10,7 +14,7 @@ import { beginRun, endRun } from "@solum/core";
  * the same inode. The kernel releases the exclusive transaction on death.
  * This is local process coordination, not authentication or access control.
  */
-export async function acquireDaemonWorkspace(workspace: string): Promise<() => void> {
+export async function acquireDaemonWorkspace(workspace: string, patience?: LockPatience): Promise<() => void> {
   await mkdir(workspace, { recursive: true, mode: 0o700 });
   const root = await realpath(workspace);
   const name = path.join(root, "daemon-ownership.sqlite");
@@ -28,13 +32,22 @@ export async function acquireDaemonWorkspace(workspace: string): Promise<() => v
     closeSync(fd);
   }
 
-  const db = new DatabaseSync(name);
-  try {
-    db.exec("PRAGMA busy_timeout = 500; BEGIN EXCLUSIVE;");
-  } catch (cause) {
-    db.close();
-    if (/busy|locked/i.test(String(cause))) throw new Error("Another daemon owns this workspace.", { cause });
-    throw cause;
+  const db = new DatabaseSync(name), until = performance.now() + (patience?.ms ?? 0);
+  for (;;) {
+    try {
+      db.exec("PRAGMA busy_timeout = 500; BEGIN EXCLUSIVE;");
+      break;
+    } catch (cause) {
+      const held = /busy|locked/i.test(String(cause));
+      if (held && patience && !patience.stopped() && performance.now() < until) {
+        patience.waiting();
+        await sleep(100);
+        continue;
+      }
+      db.close();
+      if (held) throw new Error("Another daemon owns this workspace.", { cause });
+      throw cause;
+    }
   }
   // A marker of this run in the workspace, so the next start can tell a clean stop from a kill or a crash (#190). A clean
   // exit (code 0) removes it as well, also when nobody calls the release: see `beginRun`.
