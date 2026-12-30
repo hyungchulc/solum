@@ -6,7 +6,7 @@ import { formatMoment, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { EmptyState, SegmentedControl, StatusPill, type StatusTone } from './ui'
 
 /**
- * Which agent may read which pages of the memory (#524), over `/api/forest-grants`: who asks, the user's yes or no, and
+ * Which agent may read which pages of the memory (issue 524), over `/api/forest-grants`: who asks, the user's yes or no, and
  * what is allowed now. Security shows it beside “What you have allowed”. The screen passes the calls as a stable client:
  * a new client or `workspaceKey` is a new source, so the old read is aborted, what it showed is cleared and the list is
  * read again. A late answer of the previous source is ignored.
