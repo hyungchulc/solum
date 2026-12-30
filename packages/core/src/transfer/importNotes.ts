@@ -33,10 +33,10 @@ export interface PlannedNote {
   /** The title of the record, or the path of the memory page. */
   target: string;
   /**
-   * Why it is not simply created: the same source, title or page is there, or the record it was exported from. Or both sides have
+   * Why it is not simply created, or that the source did not give all of it: the same source, title or page is there, or the record it was exported from. Or both sides have
    * changed the same field since the last import, or the user has deleted the record.
    */
-  because?: "source" | "title" | "page" | "record" | "edited" | "trash";
+  because?: "source" | "title" | "page" | "record" | "edited" | "trash" | "unread";
   /** What is brought up to date, or for "edited", what both sides have changed. */
   fields?: ImportedField[];
   tags: string[];
@@ -225,6 +225,8 @@ function planRecords(db: OneDb, bundle: Bundle, notes: ReadNote[], conflicts: Co
     let before = known.all(note.identity, note.source, note.hash) as unknown as Known[];
     if (!before.length && note.formerly) before = known.all(note.formerly, note.source, note.hash) as unknown as Known[];
     const same = before.find(({ hash }) => hash === note.hash), original = before.find(({ written }) => written && !isCopy(JSON.parse(written) as Written))?.id;
+    // With only a part of it, the rest would be lost here. Links still lead to the record that it became before.
+    if (note.unread) return { note, action: "conflict", target: note.title, because: "unread", ...(before.length && { existing: before[0]!.id }), ...(original && { original }) };
     if (same) before = [same];
     if (before.length) {
       if (!same || same.written) again.set(note, before);
@@ -329,7 +331,8 @@ async function planPages(memory: MemoryAdapter, bundle: Bundle, notes: ReadNote[
     names.set(name, (names.get(name) ?? 0) + 1);
   }
   const plans = notes.map((note): Plan => {
-    const path = first.get(note)!, text = pageText(bundle, note, path, names, (other) => first.get(other));
+    const path = first.get(note)!, text = pageText(bundle, note, path, names, (other) => (other.unread ? undefined : first.get(other)));
+    if (note.unread) return { note, action: "conflict", target: path, because: "unread" };
     // An earlier import may have made a copy beside a page that was there.
     for (let i = 1, page = path; taken.has(lower(page)); page = `${path.slice(0, -3)}-${++i}.md`) {
       if ([there, waiting].some((pages) => pages.get(lower(page)) === text)) return { note, action: "duplicate", target: page, because: "page" };
@@ -341,7 +344,7 @@ async function planPages(memory: MemoryAdapter, bundle: Bundle, notes: ReadNote[
     return { note, action: "copy", target: copy, because: "page" };
   });
   const targets = new Map(plans.map(({ note, target }) => [note, target]));
-  return plans.map((plan) => ({ ...plan, text: pageText(bundle, plan.note, plan.target, names, (other) => targets.get(other)) }));
+  return plans.map((plan) => ({ ...plan, text: pageText(bundle, plan.note, plan.target, names, (other) => (other.unread ? undefined : targets.get(other))) }));
 }
 
 /** Something is made for it. */

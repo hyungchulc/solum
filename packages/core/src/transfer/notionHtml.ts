@@ -42,6 +42,8 @@ export interface NotionPage {
   tables: NotionTable[];
   /** It is a database, and only shows its table. */
   isTable: boolean;
+  /** Notion did not give all of it to Solum. */
+  isUnread: boolean;
   differences: Difference[];
 }
 
@@ -179,6 +181,11 @@ class Reader {
     const { tag, children } = node;
     if (hasClass(node, "collection-content")) return this.table(node);
     if (hasClass(node, "table_of_contents")) return [];
+    // Only Solum writes this, for what the API of Notion has kept back.
+    if (hasClass(node, "not-given")) {
+      this.tell("unsupported", oneLine(textOf(node)));
+      return [];
+    }
     if (hasClass(node, "callout")) {
       this.tell("callout", oneLine(textOf(node)));
       const [icon, ...rest] = this.blocks(children), short = icon && rest.length && [...icon.text].length <= 8 ? icon.text : undefined;
@@ -308,9 +315,10 @@ export function readNotionPage(html: string, own: string): NotionPage | undefine
   });
   const shown = body?.children.filter((child) => isElement(child) || child.trim()) ?? [];
   const isTable = shown.length === 1 && hasClass(shown[0]!, "collection-content");
-  const text = joined([...reader.blocks(description?.children ?? []), ...reader.blocks(body?.children ?? [])]);
+  // What is said about a database stays with it. The table itself becomes records.
+  const above = reader.blocks(description?.children ?? []), below = reader.blocks(body?.children ?? []);
   return {
     id: idOf(article), title: oneLine(textOf(first("page-title") ?? "")), icon: oneLine(textOf(first("page-header-icon") ?? "")), cover: first("page-cover-image")?.attrs.get("src") ?? "",
-    properties, body: isTable ? "" : text, tables: reader.tables, isTable, differences: reader.differences(),
+    properties, body: joined(isTable ? above : [...above, ...below]), tables: reader.tables, isTable, isUnread: hasClass(article, "unread"), differences: reader.differences(),
   };
 }
