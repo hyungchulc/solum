@@ -71,6 +71,16 @@ describe("a transcript", () => {
     expect([transcriptOf("- [00:01] Ana: Hello"), transcriptOf("## Transcripts\n- a")]).toEqual([[], []]);
   });
 
+  it("keeps what somebody wrote under it, when a speaker gets another name or it is replaced", () => {
+    const lines = readTranscript("[00:01] A: Hello\n[00:05] B: Bye");
+    const body = `${withTranscript("Before", lines, "Transcript")}\nCall Kim about the budget.\n\n### Mine\n\nSecond thoughts\n\n## After\n\n- kept\n`;
+    const renamed = withTranscript(body, renameSpeaker(lines, "A", "Ana")!, "Transcript");
+    expect(renamed).toBe("Before\n\n## Transcript\n\n- [00:01] Ana: Hello\n- [00:05] B: Bye\n\nCall Kim about the budget.\n\n### Mine\n\nSecond thoughts\n\n## After\n\n- kept\n");
+    // And again, without anything that grows.
+    expect(withTranscript(renamed, transcriptOf(renamed), "Transcript")).toBe(renamed);
+    expect(withTranscript(renamed, lines.slice(0, 1), "대화 내용")).toContain("- [00:01] A: Hello\n\nCall Kim about the budget.\n");
+  });
+
   it("has other names for its speakers, but none that could not be read again", () => {
     const lines = readTranscript("A: one\nB: two\nA: three");
     expect(renameSpeaker(lines, "A", " Ana  Kim ")!.map(({ speaker }) => speaker)).toEqual(["Ana Kim", "B", "Ana Kim"]);
