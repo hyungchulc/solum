@@ -26,7 +26,7 @@ export type DatabaseIntegrityReport = DatabaseIntegrityResult & { reason?: Datab
 export type RecoveryOutcome = "restored" | "empty" | "awaiting-choice";
 export type RecoveryReason =
   | "identity-unverified" | "backup-identity-mismatch" | "encrypted" | "backup-damaged" | "restore-failed"
-  | "folder-unavailable" | "journal-invalid" | "recovery-incomplete";
+  | "folder-unavailable" | "no-backup" | "journal-invalid" | "recovery-incomplete";
 
 /** What happened to a damaged database at start, kept for the app and for the user. */
 export interface DatabaseRecovery {
@@ -62,7 +62,7 @@ const BACKUP_NAME = /^solum-backup-\d{8}-\d{6}(-\d{1,3})?$/;
 const OUTCOMES: readonly RecoveryOutcome[] = ["restored", "empty", "awaiting-choice"];
 const REASONS: readonly RecoveryReason[] = [
   "identity-unverified", "backup-identity-mismatch", "encrypted", "backup-damaged", "restore-failed",
-  "folder-unavailable", "journal-invalid", "recovery-incomplete",
+  "folder-unavailable", "no-backup", "journal-invalid", "recovery-incomplete",
 ];
 
 interface RecoveryJournal {
@@ -317,7 +317,9 @@ async function decide(workspaceDir: string, journal: RecoveryJournal): Promise<v
     journal.folder = extra.folder;
     writeJournal(workspaceDir, journal);
   };
-  if (!configured) return finish("empty");
+  // No backup to restore is still the owner's choice (#500): the damaged copy stays in damagedDir, no workspace database
+  // is opened and no new workspace id, scheduler or connection starts; the journal-bound empty-workspace choice ends it.
+  if (!configured) return finish("awaiting-choice", { reason: "no-backup" });
   let root: string;
   try {
     root = await backupFolder(workspaceDir, configured);
@@ -330,7 +332,7 @@ async function decide(workspaceDir: string, journal: RecoveryJournal): Promise<v
   } catch {
     return finish("awaiting-choice", { reason: "folder-unavailable", folder: root });
   }
-  if (names.length === 0) return finish("empty", { folder: root });
+  if (names.length === 0) return finish("awaiting-choice", { reason: "no-backup", folder: root });
 
   // Ownership has to be proven by the identity pinned beside the workspace; the damaged database cannot be trusted or read.
   // Both folders are compared in canonical form, so a workspace reached through a symlink alias (such as /var ->
