@@ -48,5 +48,23 @@ describe("single Home history continuity",()=>{
       expect(after.compact?.text).toContain("Earlier decision and later notes");
     }finally{db.close();await rm(dir,{recursive:true,force:true});}
   });
-
+  it("follows the window of the model, and keeps a synopsis through a larger one",async()=>{
+    const dir=await mkdtemp(join(tmpdir(),"solum-window-context-")),db=new OneDb({workspaceDir:dir});
+    try{
+      const chats=new Conversations(db);let id:string|undefined;
+      for(let i=0;i<60;i++)id=chats.add(id,{message:`Decision ${i} ${"가".repeat(200)}`,reply:`Confirmed ${i} ${"나".repeat(200)}`,modelUsed:"claude",onDevice:false,context:[],files:[]})!.id;
+      const length=(window?:number)=>prepareHomeContinuity(db,id!,false,window)!.recent.length/2;
+      expect([length(4096),length(32_768),length(1_000_000)]).toEqual([2,32,60]);
+      expect(length()).toBe(56);
+      const small=prepareHomeContinuity(db,id!,false,4096)!;
+      expect(small.compact!.most).toBeLessThan(500);expect(small.compact!.text).toContain("Decision 0 ");expect(small.pending).toBe(58);
+      small.save("Kept synopsis","ollama/small");
+      // The large one holds everything itself, and the next small one still has what was made for it.
+      const large=prepareHomeContinuity(db,id!,false,1_000_000)!;
+      expect([large.summary,large.compact,large.pending]).toEqual([undefined,undefined,0]);
+      const again=prepareHomeContinuity(db,id!,false,4096)!;
+      expect(again.summary?.text).toContain("Kept synopsis");
+      expect(again.compact!.sourceIds[0]).toBe(small.compact!.sourceIds.at(-1)!+1);
+    }finally{db.close();await rm(dir,{recursive:true,force:true});}
+  });
 });

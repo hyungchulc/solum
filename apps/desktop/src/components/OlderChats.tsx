@@ -63,7 +63,7 @@ function ReadChat({ id, data, back }: { id: string; data: Bootstrap; back: () =>
       <p className="muted">{conversation.importedFrom ? `${chatOrigins[conversation.importedFrom]} · ${dayOf(conversation.updatedAt, locale)}` : stamp(conversation.updatedAt, locale)} · {t('This chat can only be read. To go on with something from it, copy it to Home.')}</p>
       {turns.slice(0, count).map((turn, index) => <div key={turn.id ?? index} className="space-y-4">
         {(turn.message || !!turn.files.length) && <div className="message-user">{turn.message}{turn.files.map((file, at) => <div key={at} className="muted mt-1">{file.name}</div>)}</div>}
-        {(!turn.imported || turn.reply || !!turn.context.length) && <ChatAnswer answer={turn} modelName={nameOf} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses}/>}
+        {(!turn.imported || turn.reply || !!turn.context.length) && <ChatAnswer answer={turn} modelName={nameOf} models={data.models} records={data.records}/>}
       </div>)}
       {turns.length > count && <button type="button" className="btn" onClick={() => setCount(now => now + AT_ONCE)}>{t('Show more')}</button>}
       {turns.length <= count && queue.map(({ id, message, files, state, reason }) => <div key={'queued-' + id}>

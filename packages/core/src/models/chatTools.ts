@@ -79,7 +79,12 @@ export interface ToolStep {
   withheld?: true;
   /** The user took the permission back while it ran, so Solum stopped it. */
   takenBack?: true;
+  /** Where Solum itself looked for an answer, with how much it found. Null when it could not look there, which is not the same as nothing. */
+  looked?: { place: LookPlace; found: number | null }[];
+  /** What was found and kept back because of the apps and words that the user excludes now. No model is told. */
+  keptBack?: number;
 }
+export type LookPlace = "records" | "captures" | "meetings" | "memory";
 
 /** What was said in a meeting, as JSON, and what else may go out with it. See saidForTools. */
 export interface SaidForTools {

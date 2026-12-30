@@ -1,9 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type {
   ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestion, ModelSuggestionDecision,
-  ModelSuggestionStateView, ModelSuggestionsAnswer, ModelSuggestionSummaryAnswer,
+  ModelSuggestionStateView, ModelSuggestionsAnswer, ModelSuggestionSummaryAnswer, ModelSwitch, SolumSettings,
 } from '../api'
+import { modelSwitches } from '../../../../packages/core/src/models/modelSwitch'
 import { formatMoment, formatNumber, useI18n, type SupportedLocale } from '../i18n'
+import { ROLES } from '../modelChoice'
+import { openedModels } from '../openedModels'
 import { useApi } from '../workspace'
 import { errorMessage, StatusPill } from './ui'
 
@@ -15,8 +18,8 @@ import { errorMessage, StatusPill } from './ui'
  * `GET /api/models/suggestions`, which runs one check and records the snapshot of this workspace; each card shows
  * only the verified facts, what changed since the previously seen version (`changedFields`) and the comparison with
  * the current default model (`comparison`). Ignore, Snooze, Dismiss and Dismiss all store the user's decision
- * through the daemon; already-decided models can be shown again. Nothing here switches a default, a role or an Auto
- * route, and no token or provider secret is shown.
+ * through the daemon; already-decided models can be shown again. No token or provider secret is shown. Only "Use it"
+ * changes which model is asked: exactly the places that stand beside it, and the daemon refuses when they have changed.
  *
  * The daemon keeps undecided suggestions durably and returns only candidates verified by its current eligible
  * catalog. Treat each list as authoritative: unavailable/policy-excluded models must not survive in the UI.
@@ -51,6 +54,14 @@ export interface ModelSuggestionsText {
   listError: string
   actionError: string
   dismissAll: string
+  use: string
+  useLabel: string
+  useInstead: string
+  useDefault: string
+  useNowhere: string
+  useAlready: string
+  saidUse: string
+  placeDefault: string
   ignore: string
   snooze: string
   dismiss: string
@@ -134,6 +145,14 @@ export const MODEL_SUGGESTION_TEXT = {
   listError: 'Could not read the new models.',
   actionError: 'That action did not finish.',
   dismissAll: 'Dismiss all',
+  use: 'Use it',
+  useLabel: 'Use {model}: {change}',
+  useInstead: 'Use instead of {model}',
+  useDefault: 'Use as default model',
+  useNowhere: 'Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.',
+  useAlready: 'You use this model already.',
+  saidUse: '“{model}” is used now. {change}',
+  placeDefault: 'Default model',
   ignore: 'Ignore',
   snooze: 'Snooze 7 days',
   dismiss: 'Dismiss',
@@ -198,6 +217,8 @@ export interface ModelSuggestionsProps {
   defaultOpen?: boolean
   /** Called after a decision was stored, so the caller can refresh anything that shows models. */
   onChanged?: () => void
+  /** What "Use it" needs. Without it there is no such button. `pick` asks first when the terms of the model need a yes. */
+  use?: { settings: SolumSettings['models']; nameOf: (id: string) => string; pick: (id: string, apply: () => void) => void; used: (settings: SolumSettings) => void }
   /** Text overrides, so each locale catalog can translate the section without editing this file. */
   labels?: Partial<ModelSuggestionsText>
 }
@@ -293,16 +314,15 @@ function factLines(facts: ModelFacts, requiresConsent: boolean, discoveredAt: st
 
 /**
  * "New models": a non-consuming count badge, the waiting suggestions with their verified facts and comparison, and
- * the user's Ignore / Snooze / Dismiss / Dismiss all decisions. Mount it on its own; it does not touch the default
- * model or any setting.
+ * the user's Use it / Ignore / Snooze / Dismiss / Dismiss all decisions.
  */
-export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChanged, labels }: ModelSuggestionsProps) {
+export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChanged, use, labels }: ModelSuggestionsProps) {
   const api = useApi()
   const { locale, t } = useI18n()
   const localized = Object.fromEntries(Object.entries(MODEL_SUGGESTION_TEXT).map(([key, value]) => [key, t(value)])) as unknown as ModelSuggestionsText
   const text: ModelSuggestionsText = { ...localized, ...labels }
   const titleId = useId()
-  const live = useRef(true)
+  const live = useRef(true), section = useRef<HTMLElement>(null)
   const [open, setOpen] = useState(defaultOpen)
   const [summary, setSummary] = useState<ModelSuggestionSummaryAnswer>()
   const [summaryProblem, setSummaryProblem] = useState('')
@@ -401,6 +421,42 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
     void loadList()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
+
+  // The notice in the bell leads here.
+  useEffect(() => { if (openedModels.take()) { setOpen(true); section.current?.scrollIntoView?.({ block: 'start' }) } }, [])
+  // The comparison and the places of "Use it" are about the choice of now.
+  const chosenNow = JSON.stringify([use?.settings.routingMode, use?.settings.defaultProvider]), comparedWith = useRef(chosenNow)
+  useEffect(() => {
+    if (comparedWith.current === chosenNow) return
+    comparedWith.current = chosenNow
+    if (open) void loadList(); else void loadSummary()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosenNow])
+
+  const changeOf = (item: ModelSuggestion, { places, from, to }: ModelSwitch) => fill(text.changedField, {
+    field: places.map(place => place === 'default' ? text.placeDefault : t(ROLES.find(([role]) => role === place)![1])).join(', '),
+    from: from === 'solum-local' ? t('No model') : use!.nameOf(from), to: to === item.modelId ? nameOf(item) : use!.nameOf(to),
+  })
+  async function useIt(item: ModelSuggestion, change: ModelSwitch) {
+    if (busyRef.current || listLoading || listProblem || actionProblem || !use) return
+    const mine = ++actionRound.current; busyRef.current = true
+    const current = () => live.current && boundApi.current === api && mine === actionRound.current
+    setActionProblem(''); setSaid('')
+    setBusy('use:' + item.id)
+    try {
+      const { settings } = await api.useModelSuggestion(decisionOf(item), change)
+      if (!current()) return
+      const next = list && { ...list, suggestions: list.suggestions.filter(one => one.id !== item.id) }
+      if (next) { summaryRound.current++; setChecking(false); setList(next); setSummary(summaryFor(next)) }
+      setSaid(fill(text.saidUse, { model: nameOf(item), change: changeOf(item, change) }))
+      use.used(settings)
+      onChanged?.()
+    } catch (error) {
+      if (current()) setActionProblem(errorMessage(error))
+    } finally {
+      if (current()) { busyRef.current = false; setBusy('') }
+    }
+  }
 
   const toggle = () => {
     if (busyRef.current) return
@@ -511,7 +567,7 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
   const baseline = list ? list.baseline : summary?.baseline ?? false
   const summaryPending = checking && !summary && !summaryProblem
 
-  return <section className="settings-group model-suggestions" aria-labelledby={titleId}>
+  return <section ref={section} className="settings-group model-suggestions" aria-labelledby={titleId}>
     <h3 id={titleId}>{text.title}
       {count > 0 && <span className="model-suggestions-badge" role="status" aria-label={badgeLabel}><StatusPill tone="info">{fill(text.badge, { count })}</StatusPill></span>}
     </h3>
@@ -546,6 +602,9 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
             const changed = item.changedFields && item.changedFields.length > 0 ? changedLines(item.changedFields, text, locale) : []
             const comparison = item.comparison.comparison
             const compared = comparison ? comparisonLines(comparison, text, locale) : []
+            const switches = use ? modelSwitches(use.settings, { modelId: item.modelId, fast: item.facts.fast === true }) : []
+            const already = use && (use.settings.routingMode === 'manual' ? [use.settings.defaultProvider] : Object.values(use.settings.taskOverrides)).includes(item.modelId)
+            const other = switches[0]?.places[0] === 'default' && switches[0].from.split('/')[0] !== item.modelId.split('/')[0]
             return <li key={item.id} className="local-model" aria-label={name}>
               <div className="local-model-head">
                 <strong>{name}</strong>
@@ -565,8 +624,13 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
                 </div>
                 : <p className="muted">{unavailableReason(item.comparison, text)}</p>}
               {item.requiresConsent && <p>{text.consentNote}</p>}
+              {switches.map(change => <p key={change.from} className="break-words">{changeOf(item, change)}</p>)}
+              {use && !switches.length && <p className="muted">{already ? text.useAlready : text.useNowhere}</p>}
               <div className="local-model-actions">
-                <button type="button" className="btn primary" disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
+                {switches.map((change, index) => <button key={change.from} type="button" className={index ? 'btn' : 'btn primary'} disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
+                  aria-label={fill(text.useLabel, { model: item.modelId, change: changeOf(item, change) })} onClick={() => use!.pick(change.to, () => void useIt(item, change))}>
+                  {other ? text.useDefault : switches.length > 1 ? fill(text.useInstead, { model: use!.nameOf(change.from) }) : text.use}</button>)}
+                <button type="button" className={switches.length ? 'btn' : 'btn primary'} disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
                   aria-label={fill(text.ignoreLabel, { model: item.modelId })} onClick={() => void decide('ignore', item)}>{text.ignore}</button>
                 <button type="button" className="btn" disabled={!!busy || listLoading || !!listProblem || !!actionProblem}
                   aria-label={fill(text.snoozeLabel, { model: item.modelId })} onClick={() => void decide('snooze', item)}>{text.snooze}</button>
