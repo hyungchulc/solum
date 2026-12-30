@@ -13,6 +13,7 @@ import { BookmarkButton } from './BookmarkButton'
 import { NoteTransfer } from './NoteTransfer'
 import { TrashView } from './TrashView'
 import { useUploads } from './uploads'
+import { sourceText } from '../recordSources'
 import { DashboardPicker } from './Dashboard'
 import { ChosenTarget } from './TaskRoutingControl'
 
@@ -123,6 +124,8 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
   const records=applyView(data.records,view),rows=records.slice(0,shown)
   const more=()=>setShown(shown+PAGE)
   const filtering=!!view.text.trim()||!!view.type||view.bookmarked||!!hiddenFilters(view)
+  /** Like a property, it has a column while it is asked for. */
+  const bySource=!!view.source||sort?.field==='source'
   const parts=partsOf(data.records)
   const properties=[...new Set([...view.properties.map(({name})=>name),...(sort&&sortName(sort.field)?[sortName(sort.field)!]:[])])]
   useEffect(()=>{
@@ -244,7 +247,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
       {mode!=='Dashboard'&&data.captures.listed<data.captures.total&&(!view.type||view.type==='capture')&&<p className="muted">{t('Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.',{total:formatNumber(locale,data.captures.total)})}</p>}
       {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
       {mode==='Table'&&<div className="table-wrap one-db-table" role="region" aria-label={t('Table')} tabIndex={0}><table><thead><tr>
-        {(Object.keys(fields) as (keyof typeof fields)[]).map(field=>heading(field,t(fields[field])))}
+        {(Object.keys(fields) as (keyof typeof fields)[]).filter(field=>field!=='source'||bySource).map(field=>heading(field,t(fields[field])))}
         {properties.map(name=>heading(`property:${name}`,name))}
         {!!parts.size&&<th>{t('Includes')}</th>}
       </tr></thead><tbody>{rows.map(r=><tr key={r.id} {...uploads.dropProps(r.id)}>
@@ -256,6 +259,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
         <td className="muted">{r.tags.join(', ')||'—'}</td>
         <td><label className="inline-flex items-center gap-1 cursor-pointer hover:text-accent" title={t('Attach files')}><Paperclip size={15}/>{r.attachments.length}
           <input type="file" aria-label={t('Attach files to {title}',{title:r.title})} multiple className="sr-only" disabled={!!uploads.pending} onChange={e=>{void uploads.add(Array.from(e.target.files??[]),r.id);e.target.value=''}}/></label></td>
+        {bySource&&<td className="break-words">{sourceText(r,t)}</td>}
         {properties.map(name=><td key={name} className="break-words">{propertyText(r.properties[name])||'—'}</td>)}
         {!!parts.size&&<td className="muted whitespace-nowrap">{parts.has(r.id)?<RollupText value={rollup(parts.get(r.id)!)}/>:'—'}</td>}
       </tr>)}</tbody></table>{!records.length&&<EmptyState icon={<Table2/>} title={t(filtering?'No matching records':'A place for everything')} description={t(filtering?'Try a different search or filter.':'Add a task, note, or project to get started.')} action={<button className="btn primary" onClick={()=>setEditing('new')}>{t('New Record')}</button>}/>}</div>}

@@ -77,7 +77,7 @@ it("makes nothing before a yes, shows exactly what it is, and does it once, whoe
   expect(titled("Water the ferns")).toEqual([]);
   // Two windows at the same moment.
   expect((await Promise.all([answer(ask!, "once"), answer(ask!, "once")])).map(({ status }) => status).sort()).toEqual([200, 409]);
-  expect(titled("Water the ferns")).toMatchObject([{ body: "Twice", tags: ["home"], provenance: "agent_service" }]);
+  expect(titled("Water the ferns")).toMatchObject([{ body: "Twice", tags: ["home"], provenance: "agent_service", properties: { agent: "codex" } }]);
 
   const again = await tool("db_create_record", wanted);
   expect(again).toMatchObject({ isError: false, structuredContent: { status: "done", record: { id: titled("Water the ferns")[0]!.id } } }); expect(again.content[0]!.text).toContain("has done nothing again");
