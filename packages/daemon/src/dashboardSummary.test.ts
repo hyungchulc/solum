@@ -206,6 +206,14 @@ function teamTables(): string[] {
   return (ctx.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'team_%' ORDER BY name").all() as { name: string }[]).map((row) => row.name);
 }
 
+/** The team schema as it stands: every team table's SQL and the `team_log` columns. */
+function teamSchema(): unknown {
+  return {
+    tables: ctx.db.sqlite.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name LIKE 'team_%' ORDER BY name").all(),
+    logColumns: ctx.db.sqlite.prepare("SELECT name FROM pragma_table_info('team_log') ORDER BY cid").all(),
+  };
+}
+
 /** A task whose title and body are secrets, and one routing decision of it kept in the audit log. */
 async function seedTaskRouting() {
   ctx.db.createRecord({ id: "t-routing", type: "task", title: TASK_TITLE_SECRET, body: TASK_BODY_SECRET, provenance: "user_direct" });
@@ -371,6 +379,7 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     team.saveRetrievalPolicy(TEAM_POLICY_ID_B, teamPolicy);
     team.setMemberships(ceo, { roles: [TEAM_ROLE_SECRET], groups: [TEAM_GROUP_SECRET] });
     team.setMemberships(member, { roles: ["member"], groups: [] });
+    const schemaBefore = teamSchema();
 
     const answer = await summary();
     expect(answer.teamRbac).toEqual({ available: true, teamEnabled: true, hasActivePolicy: true, policyCount: 2, membershipCount: 2 });
@@ -383,7 +392,8 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     ]) {
       expect(text, secret).not.toContain(secret);
     }
-    // The summary changes nothing: no audit entry was written for it.
+    // The summary changes nothing: the team schema is left as it was and no audit entry was written for it.
+    expect(teamSchema()).toEqual(schemaBefore);
     const auditBefore = ctx.db.listAudit({ limit: 1000 }).length;
     await summary();
     expect(ctx.db.listAudit({ limit: 1000 })).toHaveLength(auditBefore);
@@ -392,6 +402,34 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     team.setRetrievalPolicyActive(TEAM_POLICY_ID_B, false);
     team.clearMemberships(member);
     expect((await summary()).teamRbac).toEqual({ available: true, teamEnabled: true, hasActivePolicy: false, policyCount: 2, membershipCount: 1 });
+  });
+
+  it("reads a legacy team workspace without installing the #159 tables or touching its schema", async () => {
+    // A team made before #159: team_people and the older team_log (no policy columns), no RBAC tables at all.
+    ctx.db.sqlite.exec(`
+      CREATE TABLE team_people (id TEXT PRIMARY KEY, name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
+      CREATE TABLE team_log (id TEXT PRIMARY KEY, at TEXT NOT NULL, person_id TEXT, channel TEXT NOT NULL, agent TEXT, held INTEGER NOT NULL DEFAULT 0, model TEXT, tools TEXT NOT NULL DEFAULT '[]');
+    `);
+    ctx.db.sqlite.prepare("INSERT INTO team_people VALUES (?, ?, 1, ?)").run("p-legacy", TEAM_PERSON_A, new Date().toISOString());
+    // One read first, so the other sections' own lazy tables are already made before the schema is compared.
+    await summary();
+    const schemaBefore = teamSchema();
+    const allSchemaBefore = ctx.db.sqlite.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all();
+    const auditBefore = ctx.db.listAudit({ limit: 1000 }).length;
+
+    const answer = await summary();
+    expect(answer.teamRbac).toEqual({ available: true, teamEnabled: true, hasActivePolicy: false, policyCount: 0, membershipCount: 0 });
+    expectOnlyKnownKeys(answer);
+    expect(JSON.stringify(answer)).not.toContain(TEAM_PERSON_A);
+
+    // The read installed nothing: no team_rbac_* table, no team_log policy column, the very same schema, no audit row.
+    expect(teamSchema()).toEqual(schemaBefore);
+    expect(ctx.db.sqlite.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all()).toEqual(allSchemaBefore);
+    expect(teamTables().some((name) => name.startsWith("team_rbac"))).toBe(false);
+    const logColumns = (ctx.db.sqlite.prepare("SELECT name FROM pragma_table_info('team_log')").all() as { name: string }[]).map((column) => column.name);
+    expect(logColumns).not.toContain("policy_id");
+    expect(logColumns).not.toContain("policy_revision");
+    expect(ctx.db.listAudit({ limit: 1000 })).toHaveLength(auditBefore);
   });
 
   it("keeps a team RBAC store that cannot be read now to { available: false }, and the other sections still answer", async () => {
