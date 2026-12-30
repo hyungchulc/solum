@@ -134,7 +134,10 @@ export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestion
       return { suggestions: [], baseline: false, checkedAt: now.toISOString(), enabled: false, stored: false, mutedProviders: store.state.mutedProviders };
     }
     const models = getSettings(ctx.db).models;
-    const stored = !quiet && !isIncognito(ctx.db) && !ctx.recoveryOnly && workspaceKey(ctx.db) === ctx.workspaceKey && workspaceSeen === ctx.workspaceKey;
+    // Asked again after the read, together with the policy itself: a session that began while the check waited in the
+    // queue or read the providers is a session, and a detection that was switched off meanwhile records nothing either.
+    const recordable = !quiet && !isIncognito(ctx.db) && modelUpdatePolicy(getSettings(ctx.db)).enabled !== false;
+    const stored = recordable && !ctx.recoveryOnly && workspaceKey(ctx.db) === ctx.workspaceKey && workspaceSeen === ctx.workspaceKey;
     // An expired snooze is announced again by this check; its left-over decision leaves in the same write (#527, Slice 5).
     const { state } = stored ? pruneExpiredSnoozes(store.state, now) : { state: store.state };
     const merged = mergePendingModelSuggestions(store.pending, diff.suggestions, state, now);

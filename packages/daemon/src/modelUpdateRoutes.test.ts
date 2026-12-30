@@ -956,4 +956,21 @@ describe("a new-model check while Solum is incognito", () => {
     await leave(mark);
     expect((await suggestions()).stored).toBe(true);
   });
+
+  it("records nothing for a check that waited in the queue when the session began meanwhile", async () => {
+    let open: () => void = () => {};
+    gate = new Promise<void>((resolve) => { open = resolve; });
+    // Two checks at once: the second waits for the first, and the session begins while both are still reading.
+    const first = suggestions(), second = suggestions();
+    const mark = await enter();
+    open();
+    const answers = await Promise.all([first, second]);
+    gate = undefined;
+    expect(answers.map((answer) => answer.stored)).toEqual([false, false]);
+    expect(existsSync(storeFile())).toBe(false);
+    // The next check of the live workspace records what it sees, once.
+    await leave(mark);
+    expect(await suggestions()).toMatchObject({ stored: true, baseline: true });
+    expect(readModelUpdatesFile(storeFile()).snapshot.providers.ollama).toBeDefined();
+  });
 });
