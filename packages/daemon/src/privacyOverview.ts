@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import {
-  apiChoice, ApiKeys, buildPrivacySummary, encryptionId, getSettings, McpServers, ollamaPlace, UsageLog, withoutAccount, WORKSPACE_DATABASE_FILES, workspaceFilesystem,
+  API_VENDOR_IDS, apiChoice, ApiKeys, buildPrivacySummary, encryptionId, getSettings, McpServers, ollamaPlace, UsageLog, withoutAccount, WORKSPACE_DATABASE_FILES, workspaceFilesystem,
   type ModelProviderInfo, type PrivacySummary, type PrivacySummaryInput, type WorkspaceFilesystem,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -44,8 +44,9 @@ export function privacyOverview(ctx: SolumContext, { version, models, memoryPage
   for (const { model, calls } of new UsageLog(db).totals(new Date(now.getTime() - 30 * DAY_MS), now)) used.set(withoutAccount(model), (used.get(withoutAccount(model)) ?? 0) + calls);
   const servers = new McpServers(db).list().filter(({ enabled }) => enabled), tools = servers.flatMap((server) => server.tools);
   const door = inboxServer.status();
-  const withKeys = new ApiKeys(db).list().map(({ vendor, ready, chosen }) => ({
-    id: vendor, available: ready && chosen.length > 0, usedLast30Days: [...used].reduce((sum, [model, calls]) => sum + (apiChoice(model)?.vendor === vendor ? calls : 0), 0),
+  const keys = new ApiKeys(db).list();
+  const withKeys = API_VENDOR_IDS.map((vendor) => ({
+    id: vendor, available: keys.some((key) => key.vendor === vendor && key.ready && key.chosen.length > 0), usedLast30Days: [...used].reduce((sum, [model, calls]) => sum + (apiChoice(model)?.vendor === vendor ? calls : 0), 0),
   }));
   return buildPrivacySummary({
     appVersion: version, generatedAt: now.toISOString(), settings,

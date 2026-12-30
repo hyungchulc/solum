@@ -625,10 +625,11 @@ export const api = {
   removeModel: async({name,digest,sizeBytes}:LocalModel,preview:{endpoint:string;generation:string}) => (await request<{local:LocalModels}>('local-models/remove','POST',{model:name,digest,sizeBytes,...preview},undefined,ASKED)).local,
   /** The user's own keys for the APIs of model companies. A key goes out once with `saveModelKey`, and no answer ever has one. */
   modelKeys: async() => (await request<{keys:ApiKeyInfo[]}>('model-keys')).keys,
-  saveModelKey: async(vendor:ApiVendorId,key:string,agreed:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor),'PUT',{key,agreed},undefined,ASKED)).keys,
-  removeModelKey: async(vendor:ApiVendorId) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor),'DELETE',undefined,undefined,ASKED)).keys,
-  checkModelKey: async(vendor:ApiVendorId) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor)+'/check','POST',{},undefined,ASKED)).keys,
-  chooseKeyModels: async(vendor:ApiVendorId,models:string[]) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor)+'/models','PUT',{models},undefined,ASKED)).keys,
+  addModelKey: async(vendor:ApiVendorId,name:string,key:string,agreed:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys','POST',{vendor,name,key,agreed},undefined,ASKED)).keys,
+  saveModelKey: async(slot:string,key:string,agreed:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(slot),'PUT',{key,agreed},undefined,ASKED)).keys,
+  removeModelKey: async(slot:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(slot),'DELETE',undefined,undefined,ASKED)).keys,
+  checkModelKey: async(slot:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(slot)+'/check','POST',{},undefined,ASKED)).keys,
+  chooseKeyModels: async(slot:string,models:string[]) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(slot)+'/models','PUT',{models},undefined,ASKED)).keys,
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   /** New-model suggestions (#527). The summary is a non-consuming count for a badge: a poll never swallows a notice. */
   modelSuggestionsSummary: (signal?:AbortSignal) => request<ModelSuggestionSummaryAnswer>('models/suggestions/summary','GET',undefined,signal),

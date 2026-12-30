@@ -52,7 +52,7 @@ import { DeviceServer } from "./deviceServer.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
-import { checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
+import { addModelKey, checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
 import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider } from "./modelUpdateRoutes.js";
@@ -3127,6 +3127,7 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/local-models/downloads/:id", startsPrograms(forgetDownload)),
   route("POST", "/api/local-models/remove", startsPrograms(removeModel)),
   route("GET", "/api/model-keys", modelKeys),
+  route("POST", "/api/model-keys", startsPrograms(addModelKey)),
   route("PUT", "/api/model-keys/:vendor", startsPrograms(saveModelKey)),
   route("DELETE", "/api/model-keys/:vendor", startsPrograms(removeModelKey)),
   route("POST", "/api/model-keys/:vendor/check", startsPrograms(checkModelKey)),
