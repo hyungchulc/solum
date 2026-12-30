@@ -1,5 +1,6 @@
 import { bootstrapRecords } from "./bootstrapRecords.js";
 import { NativeSpeechService } from "./nativeSpeechOwner.js";
+import { tidySpeechCopies } from "./speechCopies.js";
 import { NativeCaptureRuntime } from './nativeCaptureRuntime.js';
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
@@ -342,6 +343,7 @@ export async function createSolumContext(
     if (options.finishRestore) {
       await clearStaging(db);
       await clearSamples(workspaceDir);
+      await tidySpeechCopies(db);
       new SentLog(db).tidy();
       await clearBackupLeftovers(workspaceDir).catch((error: Error) => console.error(`What a backup or a restore has left in the workspace could not be removed yet: ${error.message}`));
       // On a slow or missing disk this can take long, and nothing waits for it.
