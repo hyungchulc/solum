@@ -4,7 +4,7 @@ import { isHere, reach, type Reached } from "../adapters/mcpReach.js";
 import type { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
 import { getSettings } from "../settings/settings.js";
-import { ConnectorStore } from "./connectorStore.js";
+import { ConnectorStore, type ConnectorAccount, type ConnectorServiceState } from "./connectorStore.js";
 import { ConnectionAudit } from "./brokerAudit.js";
 import { ConnectionGrants } from "./connectionGrants.js";
 import { PickedDriveFiles } from "./pickedDriveFiles.js";
@@ -232,6 +232,39 @@ export class GoogleConnection {
     this.now = options.now ?? Date.now;
     this.signInMs = options.signInMs ?? SIGN_IN_MS;
     this.store = options.store ?? new ConnectorStore(db, this.now);
+  }
+
+  /** Device-local evidence only: never return the subject, token or credential path to a view. */
+  accountEvidence(): { bound: boolean; scopes: readonly string[]; needsReview: boolean } {
+    try {
+      const kept = this.kept(), subject = this.boundSubject();
+      if (this.credentials.get(DISCONNECT_PENDING_FILE) !== undefined || !subject || !kept || kept.subject !== subject
+        || (!kept.refresh && kept.expiresAt !== undefined && kept.expiresAt <= this.now())) return { bound: false, scopes: [], needsReview: this.credentials.get(DISCONNECT_PENDING_FILE) !== undefined || !!kept || !!subject || this.credentials.get(TOKEN_FILE) !== undefined };
+      return { bound: true, scopes: kept.scopes, needsReview: false };
+    } catch { return { bound: false, scopes: [], needsReview: true }; }
+  }
+
+  /** Display a stored account only as connected when its local credential still has a verified binding. */
+  currentAccount(evidence = this.accountEvidence()): ConnectorAccount | undefined {
+    const account = this.store.account("google");
+    if (!account || evidence.bound || (!evidence.needsReview && !["authenticated", "connected", "error"].includes(account.state))) return account;
+    return { ...account, state: "needs_reauth" };
+  }
+
+  /** Scope evidence is the intersection of state and the actual bound token. Never grant permission by reading status. */
+  currentService(serviceId: string, evidence = this.accountEvidence()): ConnectorServiceState | undefined {
+    const service = this.store.service("google", serviceId);
+    if (!service) return undefined;
+    if (!evidence.bound) {
+      const state = ["authenticated", "connected", "error"].includes(service.state) ? "needs_reauth" : service.state;
+      return { ...service, state, scopes: [], enabled: { read: false, write: false, send: false } };
+    }
+    const scopes = service.scopes.filter(scope => evidence.scopes.includes(scope));
+    const missing = CONNECTOR_CAPABILITIES.some(capability => service.enabled[capability]
+      && !scopeStringsFor("google", serviceId, capability).every(scope => scopes.includes(scope))
+      && !(serviceId === "drive" && capability === "read" && scopes.includes("https://www.googleapis.com/auth/drive.readonly")));
+    const state = missing && ["authenticated", "connected", "error"].includes(service.state) ? "needs_reauth" : service.state;
+    return { ...service, state, scopes };
   }
 
   /** The OAuth client that the user saved, when there is one. */

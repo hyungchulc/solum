@@ -767,6 +767,8 @@ sign-in started through the routes is the connection `GmailReader` reads with. N
 
 ### Google Workspace status summary (slice 5a)
 
+The status and connector catalog project the evidence of a locally verified account and bound token. An unbound legacy credential or interrupted cleanup reports reauthorization needed rather than connected. Scope claims and advanced Drive access are limited to current bound-token evidence; the read does not contact Google or expose credentials.
+
 Slice 5a adds one read-only summary route the Connections screen can read in a single call
 (`packages/daemon/src/googleStatus.ts`; `app.ts` gains one import line and one route line):
 

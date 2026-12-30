@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -150,7 +150,15 @@ function seedForestProposals() {
 }
 
 /** Gmail connected and Calendar signed in (authenticated), with the account address the answer must never carry. */
+function seedGoogleBinding(scopes: readonly string[]) {
+  const directory = path.join(workspaceDir, "credentials-connectors");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(directory, "google-account-subject"), "synthetic-subject", { mode: 0o600 });
+  writeFileSync(path.join(directory, "google-tokens"), JSON.stringify({ subject: "synthetic-subject", access: "synthetic-access", scopes, expiresAt: Date.now()+3_600_000 }), { mode: 0o600 });
+}
+
 function seedConnections() {
+  seedGoogleBinding([GMAIL_READ_SCOPE, "https://www.googleapis.com/auth/calendar.events.readonly", "https://www.googleapis.com/auth/calendar.calendarlist.readonly"]);
   const store = new ConnectorStore(ctx.db);
   store.markConfigured("google");
   store.markServiceRequested("google", "gmail");
@@ -169,6 +177,7 @@ function seedConnections() {
  * Calendar signed in without its second read scope. The account address seeded on Gmail must never reach the answer.
  */
 function seedGoogleMixedStates() {
+  seedGoogleBinding([GMAIL_READ_SCOPE, DRIVE_FILE_SCOPE, DOCS_READ_SCOPE, SHEETS_READ_SCOPE, "https://www.googleapis.com/auth/calendar.events.readonly"]);
   const store = new ConnectorStore(ctx.db);
   store.markConfigured("google");
   store.markServiceRequested("google", "gmail");
@@ -525,8 +534,8 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     const answer = await summary();
     expect(answer.connections).toEqual({
       available: true,
-      // Gmail (connected), Drive and Calendar (authenticated).
-      connectedServices: 3,
+      // Gmail (connected), Drive (authenticated); Calendar lacks its second scope.
+      connectedServices: 2,
       activeGrants: 0,
       google: {
         available: true,
@@ -534,8 +543,8 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
         // Gmail, Drive and Sheets (an error keeps the grant and the read usable); Calendar misses one read scope, Docs needs reauth.
         readGrantedCount: 3,
         totalBuiltServices: 10,
-        // Docs (needs_reauth) and Sheets (error).
-        attentionCount: 2,
+        // Calendar and Docs (needs_reauth), Sheets (error).
+        attentionCount: 3,
         pickerConfigured: true,
         pickedCount: 2,
       },
@@ -553,7 +562,7 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     ctx.db.sqlite.exec("DROP TABLE drive_picked_files");
     const { status, data } = await call("GET", "/api/dashboard/summary");
     expect(status).toBe(200);
-    expect(data.connections).toEqual({ available: true, connectedServices: 3, activeGrants: 0, google: { available: false } });
+    expect(data.connections).toEqual({ available: true, connectedServices: 2, activeGrants: 0, google: { available: false } });
     expect(data.forestProposals).toMatchObject({ available: true, pending: 0 });
     expect(data.layouts).toMatchObject({ available: true });
     expect(JSON.stringify(data)).not.toMatch(/no such table|sqlite|SELECT|DROP/i);

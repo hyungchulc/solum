@@ -467,7 +467,9 @@ it("requires completed local cleanup even when explicit disconnect was interrupt
   finally {clear.mockRestore();}
   expect(tokensOf()).toBeNull();
   expect(picked.count()).toBe(1);
+  expect(google.currentAccount()?.state).toBe("needs_reauth");
   await google.saveClient(client); // re-saving the same client is not a completed disconnect
+  expect(google.currentAccount()?.state).toBe("needs_reauth");
   await expect(google.beginSignIn({serviceId:"gmail"})).rejects.toBeInstanceOf(GoogleSignInNeeded);
   await google.disconnect();
   expect(picked.count()).toBe(0);
