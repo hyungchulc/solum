@@ -246,8 +246,8 @@ export class TaskDispatch {
         const left=finished.then(({answer,unsent})=>{if(!violated&&(unsent||answer&&checked))this.complete(claim,answer,checked,false,unsent);}).catch(()=>{}).finally(()=>this.leaving.delete(left));
         if(timeUp)this.leaving.set(left,claim.runId);
       } else {
-        const unsent=first.unsent&&!violated,slept=time.slept();
-        if(unsent&&slept)await Promise.race([pause(Math.max(0,slept.to+(this.times.restMs??10_000)-this.now())),stopped]);
+        const unsent=first.unsent&&!violated,slept=time.slept(),rest=this.times.restMs??10_000;
+        if(unsent&&slept)await Promise.race([pause(Math.min(rest,Math.max(0,slept.to+rest-this.now()))),stopped]);
         this.complete(claim,violated?undefined:first.answer,checked&&!violated,rejected&&!violated,unsent,!!slept);
       }
     }finally{time.clear();controller.signal.removeEventListener("abort",stop);this.active.delete(claim.claimId);}
