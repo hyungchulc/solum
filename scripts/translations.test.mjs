@@ -27,9 +27,9 @@ test("writes the texts of a folder in the order of English, without those that E
   bring("pt-BR", "GLOSSARY.md", "not a catalog");
   assert.deepEqual(importTexts(from, root), [{ language: "pt-BR", texts: 4, of: 4, unknown: 1, refused: [] }]);
   assert.equal(readFileSync(catalog("pt-BR"), "utf8"), `// Machine translated. No native speaker has read these texts yet.
-import type { Catalog } from '../index'
+import type { LoadedTexts } from '../index'
 
-export const ptBR: Catalog = {
+export const ptBR: LoadedTexts = {
   "Save": "Salvar",
   "Remove {item}": "Remover {item}",
   "No view \\"{name}\\".": "Nenhuma visualização \\"{name}\\".",
