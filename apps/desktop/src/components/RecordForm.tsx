@@ -107,6 +107,7 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
   }
   function stay() {setLeaving(undefined);if(before.current instanceof HTMLElement) before.current.focus()}
   const revert=(id:number)=>leave(async()=>{setLeaving(undefined);if(await run('revert',()=>api.revertRecord(record!.id,id))) close()})
+  const undo=(receipt:string)=>leave(async()=>{setLeaving(undefined);if(await run('undo',()=>api.undoRecordChange(record!.id,receipt))) close()})
   async function saveRouting(target:TaskExecutionTargetSpec|null,expected:TaskExecutionTargetSpec|null){
     if(!record||record.type!=='task'||type!=='task'||changed||!seen.current)return undefined
     let result:RecordTaskRoutingDecision|undefined
@@ -189,7 +190,7 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
         <button className="btn primary" disabled={!!busy}>{t(conflict&&changed?'Save mine anyway':record?'Save changes':'Create record')}</button>
       </div>
     </form>
-    {history&&!deleting&&record&&<div className="mt-4"><RecordHistory recordId={record.id} busy={!!busy} revert={async({id})=>revert(id)}/></div>}
+    {history&&!deleting&&record&&<div className="mt-4"><RecordHistory recordId={record.id} busy={!!busy} revert={async({id})=>revert(id)} undo={undo}/></div>}
     {error&&<p role="alert">{error}</p>}
   </Modal>
 }
