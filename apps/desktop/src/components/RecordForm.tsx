@@ -15,6 +15,7 @@ import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/t
 import { NotesEditor } from './NotesEditor'
 import { Markdown } from './Markdown'
 import { setTask } from '../markdown/editing'
+import { dialogPart } from './Part'
 import { dateOf, dayKey, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
 
 export const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
@@ -52,11 +53,11 @@ function tagsIn(text:string,had:string[]) {
 }
 const pickFields=(from:Seen,names:RecordField[])=>Object.fromEntries(names.map(name=>[name,from[name]])) as UpdateRecordInput
 
-export function RecordForm(props:Props) {
+export const RecordForm = dialogPart(function RecordForm(props:Props) {
   /** Counts up when the user takes what is stored now in place of the draft. */
   const [start,setStart]=useState({record:props.record,count:0})
   return <Form key={start.count} {...props} record={start.record} restart={record=>setStart(({count})=>({record,count:count+1}))}/>
-}
+})
 
 function Form({record,records,flagDirectives,close,open,openHome,refresh,restart}:Props & {restart:(record:OneDbRecord)=>void}) {
   const api=useApi()
@@ -111,6 +112,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   }
   function stay() {setLeaving(undefined);if(before.current instanceof HTMLElement) before.current.focus()}
   const revert=(id:number)=>leave(async()=>{setLeaving(undefined);if(await run('revert',()=>api.revertRecord(record!.id,id))) close()})
+  const undo=(receipt:string)=>leave(async()=>{setLeaving(undefined);if(await run('undo',()=>api.undoRecordChange(record!.id,receipt))) close()})
   async function saveRouting(target:TaskExecutionTargetSpec|null,expected:TaskExecutionTargetSpec|null){
     if(!record||record.type!=='task'||type!=='task'||changed||!seen.current)return undefined
     let result:RecordTaskRoutingDecision|undefined
@@ -196,7 +198,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
         <button className="btn primary" disabled={!!busy}>{t(conflict&&changed?'Save mine anyway':record?'Save changes':'Create record')}</button>
       </div>
     </form>
-    {history&&!deleting&&record&&<div className="mt-4"><RecordHistory recordId={record.id} busy={!!busy} revert={async({id})=>revert(id)}/></div>}
+    {history&&!deleting&&record&&<div className="mt-4"><RecordHistory recordId={record.id} busy={!!busy} revert={async({id})=>revert(id)} undo={undo}/></div>}
     {error&&<p role="alert">{error}</p>}
   </Modal>
 }
