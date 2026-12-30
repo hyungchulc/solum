@@ -1,7 +1,7 @@
 import { updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homeConversation } from "./homeConversation.js";
-import { HomeDesk, until } from "./homeTurns.testServer.js";
+import { HomeDesk, until } from "./homeTurns.testProgram.js";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 let desk: HomeDesk;
