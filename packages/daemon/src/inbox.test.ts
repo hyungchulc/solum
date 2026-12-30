@@ -6,6 +6,7 @@ import path from "node:path";
 import { INBOX_LIMITS, TAILSCALE_APP, updateSettings, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { liveActivity } from "./activity.js";
 import { INBOX_SERVER_LIMITS } from "./inboxServer.js";
 
 let workspaceDir: string, ctx: SolumContext, server: http.Server, port: number;
@@ -103,32 +104,70 @@ describe("the inbox for agents outside", () => {
     expect(ctx.inbox.task(task.id)).toMatchObject({ state: "waiting", claims: 0 });
   });
 
-  it("opens nothing by itself when solumd starts again, and takes agents again only after a press with the exact port and address", async () => {
+  /** Another solumd on the same workspace, after the one of this test has stopped or been killed. */
+  async function nextStart(before: (next: SolumContext) => void | Promise<void> = () => {}, then: (next: SolumContext) => Promise<void> = async () => {}) {
+    const next = await createSolumContext({ workspaceDir, port: 0 });
+    try { await before(next); await next.inboxServer.start(); await then(next); } finally { await next.inboxServer.close(); next.db.close(); }
+  }
+  const count = async (token: string) => (await outside("GET", "/v1/inbox/count", { token }).catch(() => ({ status: 0 }))).status;
+
+  it("opens again what the user has opened when solumd starts again, and nothing after they have closed it", async () => {
     await open();
     const { token } = await connect();
-    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+    expect((await ok("GET", "")).door).not.toHaveProperty("approved");
     await ctx.inboxServer.close();
-    // A new solumd on the same workspace, also the one behind solumd for MCP over stdio, opens nothing.
-    const other = await createSolumContext({ workspaceDir, port: 0 });
-    try {
-      expect(other.inboxServer.status()).toMatchObject({ enabled: true, open: false });
-      await other.inboxServer.start();
-      expect(other.inbox.door().enabled).toBe(false);
-      expect(other.inboxServer.status()).toMatchObject({ enabled: false, open: false });
-      expect(await outside("GET", "/v1/inbox/count", { token }).catch(() => ({ status: 0 }))).toMatchObject({ status: 0 });
+    // Before solumd starts it, it is closed. The program behind an MCP client opens the same workspace and never does.
+    await nextStart((next) => expect(next.inboxServer.status()).toMatchObject({ enabled: true, open: false }), async (next) => {
+      expect(next.inboxServer.status()).toMatchObject({ enabled: true, open: true, port }); expect(await count(token)).toBe(200);
+      // Closed from the first moment on, also when solumd is killed before that is done.
+      const closing = next.inboxServer.change({ enabled: false });
+      expect(next.inbox.door().approved).toBeUndefined();
+      await closing;
+    });
+    await nextStart(undefined, async (next) => {
+      expect(next.inboxServer.status()).toMatchObject({ enabled: false, open: false }); expect(await count(token)).toBe(0);
       // Without the exact port and the address that were shown, nothing opens.
-      expect(() => other.inboxServer.change({ enabled: true, port })).toThrow(/only with the exact port and address/);
-      expect(() => other.inboxServer.change({ enabled: true, port: 80, url: "" })).toThrow(/Choose a port/);
-      await expect(other.inboxServer.change({ enabled: true, port, url: "" })).resolves.toBeUndefined();
-      expect(other.inboxServer.status()).toMatchObject({ open: true, enabled: true, port });
-      expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
-      // The port is taken when the user presses Open: they see why, and solumd goes on.
-      await other.inboxServer.change({ enabled: false });
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      const taken = net.createServer().listen(port, "127.0.0.1"); await new Promise((resolve) => taken.on("listening", resolve));
-      try { await expect(other.inboxServer.change({ enabled: true, port, url: "" })).rejects.toThrow(/Another program uses port/); }
-      finally { await new Promise((resolve) => taken.close(resolve)); }
-    } finally { await other.inboxServer.close(); other.db.close(); }
+      expect(() => next.inboxServer.change({ enabled: true, port })).toThrow(/only with the exact port and address/);
+      expect(() => next.inboxServer.change({ enabled: true, port: 80, url: "" })).toThrow(/Choose a port/);
+      await next.inboxServer.change({ enabled: true, port, url: "" }); expect(await count(token)).toBe(200);
+    });
+  });
+
+  it.each([
+    ["no press is written down", { approved: undefined }], ["it was opened in another workspace", { approved: { workspace: "other" } }],
+    ["the port is another one", { approved: { port: 1024 } }], ["the address is another one", { approved: { url: "https://other.example.com" } }],
+  ])("opens nothing at a start when %s", async (_why, { approved }) => {
+    await open();
+    const { token } = await connect();
+    await ctx.inboxServer.close();
+    await nextStart((next) => { const door = next.inbox.door(); next.inbox.setDoor({ approved: approved && { ...door.approved!, ...approved } }); }, async (next) => {
+      expect(next.inbox.door()).toMatchObject({ enabled: false }); expect(next.inbox.door().approved).toBeUndefined();
+      expect(next.inboxServer.status()).toMatchObject({ open: false }); expect(await count(token)).toBe(0);
+    });
+  });
+
+  it("says why it could not open again, and does so at the next start", async () => {
+    await open();
+    const { token } = await connect();
+    await ctx.inboxServer.close();
+    const taken = net.createServer().listen(port, "127.0.0.1"); await new Promise((resolve) => taken.on("listening", resolve));
+    try { await nextStart(undefined, async (next) => expect(next.inboxServer.status()).toMatchObject({ enabled: true, open: false, problem: { error: expect.stringMatching(/Another program uses port/) } })); }
+    finally { await new Promise((resolve) => taken.close(resolve)); }
+    await nextStart(undefined, async () => expect(await count(token)).toBe(200));
+  });
+
+  it("lets a close that comes in while it opens again win, and takes an end of solumd then for no close", async () => {
+    await open();
+    const { token } = await connect();
+    await ctx.inboxServer.close();
+    const next = await createSolumContext({ workspaceDir, port: 0 });
+    try { await Promise.all([next.inboxServer.start(), next.inboxServer.close()]); expect(next.inbox.door()).toMatchObject({ enabled: true, approved: { port } }); } finally { next.db.close(); }
+    await nextStart(undefined, async (other) => expect(other.inboxServer.status().open).toBe(true));
+    const last = await createSolumContext({ workspaceDir, port: 0 });
+    try {
+      await Promise.all([last.inboxServer.start(), last.inboxServer.change({ enabled: false })]);
+      expect(last.inboxServer.status()).toMatchObject({ enabled: false, open: false }); expect(last.inbox.door().approved).toBeUndefined(); expect(await count(token)).toBe(0);
+    } finally { await last.inboxServer.close(); last.db.close(); }
   });
 
   it("opens and checks only with the header of this exact workspace, and closes with a plain press", async () => {
@@ -415,6 +454,22 @@ describe("the inbox for agents outside", () => {
     expect((await rpc("server/discover", { _meta }, { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "server/discover" })).data.result).toMatchObject({ capabilities: { tools: {} }, resultType: "complete" });
     expect((await outside("POST", "/mcp", { token, body: [{ jsonrpc: "2.0", id: 1, method: "ping" }] })).status).toBe(400);
     expect((await ok("GET", "")).agents[0]).toMatchObject({ lastRoute: "mcp", tasks: [{ state: "done" }] });
+  });
+
+  it("leaves a task with an agent that has gone silent, tells the user, and gives it to the next run only on the user's word", async () => {
+    await open();
+    const { id, token } = await connect(), task = await give(id, "Call the shop", "k"), ask = async (key: string) => (await outside("POST", "/v1/inbox/claim", { token, body: { key } })).data.task;
+    const { claim } = await ask("first"), api = async (route: string) => (await fetch(`http://127.0.0.1:${ctx.port}/api/${route}`)).json() as any;
+    expect(await api("tray-status")).toMatchObject({ agents: true }); expect((await app("POST", `/tasks/${task.id}/again`)).status).toBe(200); expect(await ask("second")).toBeNull();
+    ctx.db.sqlite.prepare("UPDATE inbox_tasks SET lease_until = ?").run(Date.now() - 60_000);
+    expect([await ask("third"), (await outside("GET", "/v1/inbox/count", { token })).data]).toEqual([null, { count: 0 }]);
+    expect((await ok("GET", "")).agents[0].tasks[0]).toMatchObject({ state: "silent", claims: 1 }); expect(await api("tray-status")).toMatchObject({ agents: false });
+    expect(liveActivity(ctx)).toMatchObject({ running: 0, waiting: 0, attention: 1, items: [{ kind: "inbox", status: "uncertain" }] });
+    // It was slow: its next word counts, and it has the task again.
+    expect((await outside("POST", "/v1/inbox/progress", { token, body: { claim, text: "On hold" } })).status).toBe(200); expect(await ask("fourth")).toBeNull();
+    ctx.db.sqlite.prepare("UPDATE inbox_tasks SET lease_until = ?").run(Date.now() - 60_000);
+    expect(await ok("POST", `/tasks/${task.id}/again`)).toMatchObject({ again: true, agents: [{ tasks: [{ state: "waiting", claims: 1 }] }] });
+    expect(await ask("fifth")).toMatchObject({ id: task.id, attempt: 2 }); expect((await app("POST", "/tasks/none/again")).status).toBe(404);
   });
 
   it("is the user's alone to manage: no tool of the MCP server of the app has anything to do with it", async () => {
