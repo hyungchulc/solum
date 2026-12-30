@@ -3,6 +3,7 @@ import { getDefaultChannelAdapters } from "./adapters/channels.js";
 import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
+import { Outages, type Outage } from "./connectors/outages.js";
 import { addColumn, type OneDb } from "./db/oneDb.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
@@ -53,6 +54,8 @@ export type Notice = {
   | { kind: "channel_paused"; name: string }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
+  /** A connection that has stopped (#721): refused at once, and out of reach after a while. `of` is what stops with it. */
+  | { kind: "connection_stopped"; of: Outage["kind"] } & Omit<Outage, "id" | "kind">
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
   | { kind: "limit"; model: string } & LimitReading
   /** Tasks that are due and events that begin. What came together is one message. */
@@ -91,7 +94,7 @@ export class Notices {
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
     const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
     // A run that the stop has cut off is named there already.
-    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.newModels(now));
     const due = new DueReminders(this.db).look(now);
@@ -224,6 +227,11 @@ export class Notices {
   private passwords(now: Date): Fresh[] {
     const trouble = passwordGate(this.db.workspaceDir).trouble(now.getTime());
     return trouble ? [{ id: `passwords:${trouble.id}`, kind: "passwords_locked", at: trouble.at, ...(process.platform === "win32" && { windows: true }) }] : [];
+  }
+
+  /** One for each outage. Its id stays over a restart, and goes when the connection works again, is switched off or is removed. */
+  private outages(now: Date): Fresh[] {
+    return new Outages(this.db, () => now.getTime()).list().map(({ id, kind, ...outage }) => ({ id: `stopped:${id}`, kind: "connection_stopped", at: outage.since, of: kind, ...outage }));
   }
 
   /** Once for each pause, and only while the chat is switched on. */

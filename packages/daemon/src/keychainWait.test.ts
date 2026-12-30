@@ -158,6 +158,7 @@ it("asks no second time after a refusal, keeps the connections, and goes on by i
   // Nobody has to sign in again, and there is a next time.
   expect(before.calendar).toMatchObject({ enabled: true, nextAt: expect.any(String), problem: { locked: true, error: expect.stringContaining("the keychain is locked") } });
   expect(before.calendar.problem.signIn).toBeUndefined();
+  expect((await call("GET", "/api/notices")).notices.filter(({ kind }: { kind: string }) => kind === "connection_stopped")).toEqual([]);
   // Still locked. Only the press has asked, once.
   expect(await call("POST", "/api/passwords/try-again", {})).toMatchObject({ answered: false, notices: expect.arrayContaining([expect.objectContaining({ id: notice!.id })]) });
   expect(starts()).toHaveLength(2);

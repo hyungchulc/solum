@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { addColumn, type OneDb, type UpdateRecordInput } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
+import { causeOf, Outages } from "../connectors/outages.js";
 import { isIncognito } from "../incognito/session.js";
 import { DueReminders } from "../reminders/due.js";
 import { Credentials } from "../security/credentials.js";
@@ -109,6 +110,8 @@ export interface CalendarAccountInfo {
   /** `signIn`: only the user can go on, such as with another password. `locked`: the keychain did not give out the password. */
   problem?: { at: string; error: string; errorText?: SolumText; signIn?: boolean; locked?: boolean };
   running: boolean;
+  /** Since when it has stopped, once that is told. What was read of it before can be out of date. */
+  stopped?: string;
   /** Each is only read until the user allows more. */
   calendars: CalendarInfo[];
   /** Its lists of tasks, which can be written to as well. */
@@ -134,6 +137,7 @@ export class Calendars {
   private readonly trash: RecordTrash;
   private readonly taskLists: TaskLists;
   private readonly writing: EventWriting;
+  private readonly outages: Outages;
   private readonly due: DueReminders;
   private readonly running = new Map<string, { stop: AbortController; done: Promise<void> }>();
   private closed = false;
@@ -145,6 +149,7 @@ export class Calendars {
     addColumn(db, "calendar_files", "unread_names", "TEXT");
     this.credentials = new Credentials(db.workspaceDir, "credentials-calendar");
     this.trash = new RecordTrash(db);
+    this.outages = new Outages(db, () => this.now().getTime());
     const about = { now: () => this.now(), zone: () => this.zone(), actor: CALENDAR_ACTOR };
     this.due = new DueReminders(db);
     this.taskLists = new TaskLists(db, this.trash, rules, about);
@@ -162,9 +167,11 @@ export class Calendars {
       (SELECT COALESCE(SUM(unread), 0) FROM calendar_files f WHERE f.calendar_id = c.id) AS unread,
       (SELECT COALESCE(SUM(withheld), 0) FROM calendar_files f WHERE f.calendar_id = c.id) AS withheld
       FROM calendars c WHERE account_id = ? ORDER BY name COLLATE NOCASE, id`), names = sqlite.prepare("SELECT unread_names FROM calendar_files WHERE calendar_id = ? AND unread_names IS NOT NULL ORDER BY href LIMIT ?");
+    const stopped = new Map(this.outages.list().filter(({ source }) => source === "calendar").map(({ account, since }) => [account, since]));
     return (sqlite.prepare("SELECT * FROM calendar_accounts ORDER BY created_at, id").all() as Row[]).map((row) => ({
       id: row.id as string, kind: row.kind as CalendarKind, name: row.name as string, host: row.host as string, enabled: !!row.enabled, running: this.running.has(row.id as string),
       ...(row.username && { username: row.username as string }), ...(row.last_ok && { lastOk: row.last_ok as string }), ...(row.next_at && { nextAt: row.next_at as string }),
+      ...(stopped.has(row.id as string) && { stopped: stopped.get(row.id as string)! }),
       ...(row.problem && { problem: JSON.parse(row.problem as string) as CalendarAccountInfo["problem"] }),
       calendars: (calendars.all(row.id!) as Row[]).map((one) => ({
         id: one.id as string, name: one.name as string, chosen: !!one.chosen, ...(one.synced_at && { syncedAt: one.synced_at as string }),
@@ -258,7 +265,7 @@ export class Calendars {
     await this.credentials.add(file, JSON.stringify(met.secret));
     const saved = this.db.transaction(() => {
       const { changes } = this.db.sqlite.prepare("UPDATE calendar_accounts SET secret_file = ?, host = ?, tries = 0, problem = NULL, next_at = ? WHERE id = ? AND secret_file = ?").run(file, new URL(met.secret.url).host, this.later(0), id, row.secret_file!);
-      if (changes) this.keepCalendars(id, met.calendars);
+      if (changes) { this.keepCalendars(id, met.calendars); this.outages.end("calendar", id); }
       return !!changes;
     });
     await this.credentials.forget(saved ? row.secret_file as string : file);
@@ -412,9 +419,12 @@ export class Calendars {
       if (signal.aborted || error instanceof Ended) return;
       problem = error;
     }
-    if (!problem) return end(0, this.later(EVERY_MS), null);
+    if (!problem) { this.outages.works("calendar", id); return end(0, this.later(EVERY_MS), null); }
     const { signIn, locked, waitMs = 0 } = problem as CalendarError, tries = Number(row.tries) + Number(!locked), error = (problem as Error).message, errorText = textOf(problem);
-    end(tries, signIn ? null : this.later(Math.max(waitMs, Math.min(FIRST_WAIT_MS * 2 ** Math.min(Math.max(tries - 1, 0), 10), LONGEST_WAIT_MS))), { at: this.now().toISOString(), error, ...(errorText && { errorText }), ...(signIn && { signIn }), ...(locked && { locked }) });
+    const againMs = Math.max(waitMs, Math.min(FIRST_WAIT_MS * 2 ** Math.min(Math.max(tries - 1, 0), 10), LONGEST_WAIT_MS));
+    // Nobody has asked the calendar, and the notice of the keychain says it already.
+    if (!locked) this.outages.stopped("calendar", id, causeOf(problem), againMs);
+    end(tries, signIn ? null : this.later(againMs), { at: this.now().toISOString(), error, ...(errorText && { errorText }), ...(signIn && { signIn }), ...(locked && { locked }) });
   }
 
   /** False when so much is missing at once that nothing goes on before the user has said what to do. */

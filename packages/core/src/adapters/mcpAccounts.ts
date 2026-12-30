@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { addColumn, type OneDb } from "../db/oneDb.js";
+import { Outages } from "../connectors/outages.js";
 import type { Credentials } from "../security/credentials.js";
 import { getSettings } from "../settings/settings.js";
 import { textOf, told, type SolumText } from "../texts.js";
@@ -385,6 +386,7 @@ export class McpAccounts {
       if (!stored) return;
       const { file: _, next, more, ...rest } = stored;
       this.write(id, { ...rest, state: "needed" });
+      new Outages(this.db).stopped("mcp", id, "sign_in");
       for (const name of [file, next]) if (name) await this.credentials.forget(name);
     };
     if (!old.refresh) { await over(); throw told(McpError, AGAIN); }

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBackup } from "../backup/backup.js";
+import { Outages } from "../connectors/outages.js";
 import { OneDb } from "../db/oneDb.js";
 import type { Credentials } from "../security/credentials.js";
 import { PasswordsLocked } from "../security/passwordGate.js";
@@ -398,8 +399,11 @@ describe("the tokens", () => {
     await expect(servers.open(id)).rejects.toThrow("has ended");
     expect((await servers.refresh(id))!).toMatchObject({ check: { ok: false }, account: { state: "needed", issuer: service.origin }, tools: [{ name: "look" }] });
     expect([log, files()]).toEqual([["token refresh_token"], []]);
+    // The bell hears of it, and of the end.
+    expect(new Outages(db).list()).toMatchObject([{ source: "mcp", account: id, name: "Team", kind: "tools", cause: "sign_in" }]);
     service.rotates = false;
     await signIn(id);
+    expect(new Outages(db).list()).toEqual([]);
     // It gave no refresh token.
     const last = await servers.open(id);
     valid.clear();

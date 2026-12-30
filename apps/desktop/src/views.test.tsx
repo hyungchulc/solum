@@ -6,6 +6,7 @@ import { api, type Bootstrap, type OneDbRecord, type SavedView } from './api'
 import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { OneDbView } from './components/OneDbView'
+import { formatMoment } from './i18n'
 import { createThumbnails } from './thumbnails'
 
 const record=(id:string,more:Partial<OneDbRecord>={}):OneDbRecord=>({id,title:'Title '+id,type:'task',body:'',status:'todo',priority:'medium',tags:[],properties:{},provenance:'user_direct',attachments:[],createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...more})
@@ -314,6 +315,18 @@ it('shows only what a calendar or a plugin has made, with its name, and has no c
   fireEvent.click(button('Clear all filters')); expect(screen.queryByRole('columnheader',{name:'Made by'})).toBeNull()
   pick('Sort by','source'); expect(titles()).toEqual(['Title a','Title e','Title w'])
   expect(screen.getAllByRole('row').slice(1).map(row=>row.lastElementChild!.textContent)).toEqual(['You','Calendar · Work','App plugin · weather'])
+})
+
+it('says when a calendar that has stopped was read last, over its records and always over the calendar',async()=>{
+  const at='2030-01-01T09:00:00Z', calendar=(name:string,syncedAt=at,chosen=true)=>({id:name,name,chosen,syncedAt})
+  const calendars=vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{stopped:'2030-01-01T09:15:00Z',calendars:[calendar('Work'),calendar('Off',at,false),calendar('Fine','2030-01-02T09:00:00Z')],taskLists:[]},{calendars:[calendar('Other')],taskLists:[]}]} as unknown as Awaited<ReturnType<typeof api.calendars>>)
+  const lines=()=>screen.queryAllByText(/was last read/).map(line=>line.textContent)
+  data={...data,records:[record('a'),record('e',{type:'event',provenance:'web',properties:{calendar:'Work',calendarEvent:'x'}})]}
+  show(); await waitFor(()=>expect(lines()).toEqual([`“Work” was last read ${formatMoment('en',at)}. What has changed there since is missing here.`]))
+  pick('Filter record type','task'); expect(lines()).toEqual([])
+  fireEvent.click(screen.getByRole('radio',{name:'Calendar'})); expect(lines()).toHaveLength(1)
+  // It works again.
+  calendars.mockResolvedValue({accounts:[]}); cleanup(); show(); await waitFor(()=>expect(calendars).toHaveBeenCalledTimes(2)); expect(lines()).toEqual([])
 })
 
 it('draws a part of a large One DB at a time, and more with a press',()=>{

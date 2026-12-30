@@ -179,6 +179,19 @@ describe("Auto", () => {
     expect(budgetStatus(db, start).models).toMatchObject([{ model: "codex" }]);
   });
 
+  it("estimates more tokens for as many letters of Korean or Japanese, and the same as before for English", async () => {
+    allow("codex");
+    const used = async (message: string, answer: string) => {
+      codex({ type: "item.completed", item: { type: "agent_message", text: answer } }, { type: "turn.completed" });
+      await chat({ message, contextSnippets: [] });
+      const { usageSource, inputTokens, outputTokens } = new UsageLog(db).list(1)[0]!;
+      return [usageSource, inputTokens, outputTokens];
+    };
+    expect(await used("What is new?", "Not much.")).toEqual(["estimated", 3, 3]);
+    expect(await used("요즘 새 소식 있어?", "별일 없어.")).toEqual(["estimated", 8, 5]);
+    expect(await used("最近どう？", "特にない。")).toEqual(["estimated", 5, 5]);
+  });
+
   it("looks at the limits and the list again before each next model, because they can change while one is at work", async () => {
     allow("claude", "codex", "grok", "ollama");
     install("grok", "");
