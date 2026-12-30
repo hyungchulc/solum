@@ -974,7 +974,7 @@ describe("team search API (POST /api/team/search)", () => {
 
     // The question left its own team_log row: the number kept back, the stored policy, and only what was given out.
     const [row] = team.log({ limit: 1 });
-    expect(row).toMatchObject({ personId: intern, channel: "slack", held: 6, policyId: "company-tags", policyRevision: 1 });
+    expect(row).toMatchObject({ personId: intern, channel: "slack", held: 6, policyId: "company-tags", policyRevision: 1, agent: "team_search_preview" });
     expect([...row!.given].sort()).toEqual(ids(internRun.hits));
     const logged = JSON.stringify(row);
     for (const word of SECRET_WORDS) expect(logged).not.toContain(word);
@@ -1065,9 +1065,12 @@ describe("team search API (POST /api/team/search)", () => {
 
     const byDefault = await searchOk({ personId: intern, query: "plan" });
     expect(byDefault.hits).toHaveLength(10);
+    // What the log lists as given out is exactly what was answered, even when the limit cuts between the lanes.
+    expect([...team.log({ limit: 1 })[0]!.given].sort()).toEqual(ids(byDefault.hits));
     const three = await searchOk({ personId: intern, query: "plan", limit: 3 });
     expect(three.hits).toHaveLength(3);
     expect(ids(three.hits)).toEqual(ids(byDefault.hits.slice(0, 3)));
+    expect([...team.log({ limit: 1 })[0]!.given].sort()).toEqual(ids(three.hits));
     const fifty = await searchOk({ personId: intern, query: "plan", limit: 50 });
     expect(fifty.hits).toHaveLength(50);
     // A larger limit is clamped to the bound, never answered with more.
@@ -1079,6 +1082,39 @@ describe("team search API (POST /api/team/search)", () => {
 
     for (const limit of [-1, 1.5, "many", true]) {
       expect((await call("POST", SEARCH, { personId: intern, query: "plan", limit }, ASKED)).status, String(limit)).toBe(400);
+    }
+  });
+
+  it("returns no hits when the policy or the person's keys change while the memory search is awaited", async () => {
+    const { ceo, intern } = teamWithPeople();
+    await seedDocuments();
+    team.saveRetrievalPolicy("company-tags", tagPolicy);
+    team.setMemberships(ceo, { roles: ["ceo"], groups: ["executive"] });
+    team.setMemberships(intern, { roles: ["marketing_intern"], groups: ["marketing"] });
+    const original = ctx.memoryHub.search.bind(ctx.memoryHub);
+    let during: (() => void) | undefined;
+    ctx.memoryHub.search = async (...args) => {
+      const change = during;
+      during = undefined;
+      change?.();
+      return original(...args);
+    };
+    try {
+      // The intern's question opens under the tag policy; it is saved as CEO-only while the memory is searched.
+      during = () => team.saveRetrievalPolicy("company-tags", ceoOnly);
+      const revoked = await searchOk({ personId: intern, query: "plan" });
+      expect(revoked.hits).toEqual([]);
+      expect(revoked.policyId).toBe("company-tags");
+      for (const word of SECRET_WORDS) expect(JSON.stringify(revoked)).not.toContain(word);
+      // Taking the person's keys away while the memory is searched keeps that search's hits back too.
+      team.saveRetrievalPolicy("company-tags", tagPolicy);
+      during = () => team.clearMemberships(intern);
+      expect((await searchOk({ personId: intern, query: "plan" })).hits).toEqual([]);
+      // Given back, the next search reads again.
+      team.setMemberships(intern, { roles: ["marketing_intern"], groups: ["marketing"] });
+      expect((await searchOk({ personId: intern, query: "plan" })).hits).toHaveLength(4);
+    } finally {
+      ctx.memoryHub.search = original;
     }
   });
 

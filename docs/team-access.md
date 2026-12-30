@@ -89,6 +89,7 @@ A team also **stores** the policy and the role and group keys of each person, so
 - Without a policy a question reads exactly as before. A policy that cannot be read, or a principal with no role and no group, keeps
   everything back: nothing is retrieved, counted, read by its id or put into a request.
 - With a policy on, `count` reads the tags of every record the person may read instead of asking the database for one number.
+- A search reads the stored policy, the person's stored keys and an explicit gate again after its searches are awaited; if any of them changed meanwhile, nothing that search found goes out (fail-closed).
 
 A search over 2,000 pages with a folder policy took 73–91 ms against 108–130 ms without one, because the pages it keeps back are not
 read; the decision itself took about 9 µs per page. A policy that names tags reads the front matter of every readable page first,
@@ -123,14 +124,19 @@ The daemon serves the stored policy and keys to the app over `/api/team/rbac` (S
 - `POST /api/team/search` is the first route that reads through the real `team.ask(caller)` question (Slice 7): body
   `{ personId, query, limit? }` (`limit` default 10, clamped to 1–50) with the header `X-Solum-Request: 1` (403 without
   it) answers `{ hits, heldCount, policyId, policyRevision }`. The question is opened as one of the person's verified
-  channel identities (the first by channel and id), so `team.ask` itself loads the stored policy and the person's keys,
-  applies the lists and the policy gate before any ranking and leaves its own `team_log` row — the route copies no filter,
-  calls no model and writes no audit entry. `hits` are `team.ask`'s hits bounded to `limit` in all (memory pages first,
-  then records). `heldCount`, `policyId` and `policyRevision` are read from that question's log row, and no id, title,
-  path or text of what was kept back appears in the answer. A personal workspace (no team) is 409, an unknown `personId`
-  is 404 and a malformed body or limit is 400. A switched-off person, one with no linked identity and, under an active
-  policy, one with no role or group key reads as nobody and gets 0 hits (fail-closed); a stored policy that cannot be
-  read back keeps everything back as everywhere else. With no policy in effect `policyId` and `policyRevision` are null.
+  channel identities (the first by channel and id) and its log row carries `agent` `team_search_preview`, so `team.ask`
+  itself loads the stored policy and the person's keys, applies the lists and the policy gate before any ranking and
+  leaves its own `team_log` row — the route copies no filter, calls no model and writes no audit entry. `hits` (pages
+  first, then records) are bounded to `limit` in all before the question records what it gave out, so the response ids
+  and the log's given ids are the same; `heldCount`, `policyId` and `policyRevision` are read from that question's log
+  row, and no id, title, path or text of what was kept back appears in the answer. **This is the local workspace
+  owner's search-as preview**, under the daemon's local boundary and the app header only: `personId` comes from the
+  body, so it is not a member-facing authenticated API and must not be put on a shared transport until a server binds
+  the request's verified principal (channel → identity → person) itself; the log row names the simulated target as its
+  person and the preview with its agent. A personal workspace (no team) is 409, an unknown `personId` is 404 and a
+  malformed body or limit is 400. A switched-off person, one with no linked identity and, under an active policy, one
+  with no role or group key reads as nobody and gets 0 hits (fail-closed); a stored policy that cannot be read back
+  keeps everything back as everywhere else. With no policy in effect `policyId` and `policyRevision` are null.
 
 ## Memory from an answer
 

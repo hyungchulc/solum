@@ -38,14 +38,15 @@ import { InputError, optBoolean, optCount, optStrings, reqString, type Input } f
  *   the caller passes in each item. Needs the header. `policy` left out uses the active stored policy (`policySource`
  *   `"provided"`, `"stored"`, or `"none"` when no policy is in effect); `principal` or `personId` names who is asking
  *   (`personId` reads that person's stored role and group keys, as a question does).
- * - `POST /api/team/search` — a team search through the real `team.ask(caller)` search path (Slice 7): body
- *   `{ personId, query, limit? }` (`limit` default 10, clamped to 1–50) answers `{ hits, heldCount, policyId,
- *   policyRevision }`. Needs the header (403 without it); a personal workspace is 409 and an unknown `personId` is 404.
- *   The question is opened as one of the person's verified channel identities, so `team.ask` itself loads the stored
- *   policy and the person's keys, gates every candidate before any ranking and leaves its own `team_log` row — no
- *   model is called and no filter is copied here. `hits` and the held count never name, title, path or quote what was
- *   kept back; a switched-off or unlinked person gets nothing (fail-closed). No audit entry is written: the question's
- *   `team_log` row is the record.
+ * - `POST /api/team/search` — a local owner's **search-as preview** through the real `team.ask(caller)` search path
+ *   (Slice 7): body `{ personId, query, limit? }` (`limit` default 10, clamped to 1–50) answers `{ hits, heldCount,
+ *   policyId, policyRevision }`. Needs the header (403 without it); a personal workspace is 409 and an unknown
+ *   `personId` is 404. The question is opened as one of the person's verified channel identities and marked in its log
+ *   row with agent `team_search_preview`, so `team.ask` itself loads the stored policy and the person's keys, gates
+ *   every candidate before any ranking and leaves its own `team_log` row — no model is called and no filter is copied
+ *   here. `hits` (and the log's given ids) are bounded to `limit` in all; `heldCount` never names what was kept back.
+ *   It takes `personId` from the body and is not a member-facing authenticated API. No audit entry is written: the
+ *   question's `team_log` row is the record.
  *
  * Every write needs a team in this workspace: in a personal workspace the reads answer `teamEnabled: false` and the
  * writes are 409. The local request boundary (another site's `Origin` 403, another workspace's `X-Solum-Workspace`
@@ -348,6 +349,8 @@ export function evaluateTeamRbac({ ctx, body, asked }: TeamRbacCall): TeamRbacEv
 
 /** The default and the upper bound of `limit` on a team search. A larger value is clamped to the bound. */
 const SEARCH_LIMIT_DEFAULT = 10, SEARCH_LIMIT_MAX = 50;
+/** The agent noted on the question's log row: a local "search as this person" preview of the workspace's owner, not a message from the person's channel. */
+const SEARCH_AGENT = "team_search_preview";
 
 /** What `POST /api/team/search` answers: the hits of the question, and as a number and ids only what it kept back and the stored policy that applied. */
 export interface TeamSearchResult {
@@ -365,10 +368,14 @@ export interface TeamSearchResult {
  * `POST /api/team/search`: one question of a person through the real `team.ask(caller)` search path (#159, Slice 7).
  * The caller is one of the person's verified channel identities (the first by channel and id), so the stored active
  * policy and the stored role and group keys of that person gate every candidate inside `team.ask` before anything is
- * ranked or counted, with no model call and no second filter here. A switched-off or unlinked person reads as nobody
- * and gets nothing (fail-closed). The answer carries the hits and, from the question's own `team_log` row, the held
- * count and the stored policy id and revision — never an id, title, path or text of what was kept back. Needs the
- * header `X-Solum-Request: 1` (403 without it); a personal workspace is 409 and an unknown person is 404.
+ * ranked or counted, with no model call and no second filter here. This is the local owner's **search-as preview**
+ * behind the daemon's local boundary and the app header — `personId` comes from the body, so it is not a member-facing
+ * authenticated API and must not be put on a shared transport until a server binds the request's verified principal
+ * itself. The log row names the simulated target as its person and marks the preview with `agent` `team_search_preview`.
+ * A switched-off or unlinked person reads as nobody and gets nothing (fail-closed). The answer carries the hits and,
+ * from the question's own `team_log` row, the held count and the stored policy id and revision — never an id, title,
+ * path or text of what was kept back. Needs the header `X-Solum-Request: 1` (403 without it); a personal workspace is
+ * 409 and an unknown person is 404.
  */
 export async function searchTeam({ ctx, body, asked }: TeamRbacCall): Promise<TeamSearchResult> {
   requireAsked(asked, "A team search");
@@ -384,9 +391,12 @@ export async function searchTeam({ ctx, body, asked }: TeamRbacCall): Promise<Te
   const identity = team.db.sqlite.prepare(
     "SELECT channel, external_id FROM team_identities WHERE person_id = ? ORDER BY channel, external_id LIMIT 1",
   ).get(personId) as { channel: string; external_id: string } | undefined;
-  const asking = await team.ask(identity ? { channel: identity.channel, id: identity.external_id } : { channel: "", id: "" });
-  // The search of the real question, bounded to `limit` hits in all (memory pages first, then records, as team.ask orders them).
-  const hits = (await asking.search(query, { limit })).slice(0, limit);
+  const asking = await team.ask(identity
+    ? { channel: identity.channel, id: identity.external_id, agent: SEARCH_AGENT }
+    : { channel: "", id: "", agent: SEARCH_AGENT });
+  // The search of the real question, bounded to `limit` entries in all (memory pages first, then records as team.ask
+  // orders them), so the question's log lists exactly the entries that are answered.
+  const hits = await asking.search(query, { limit, total: limit });
   // The values team.ask itself left in the question's row: how many it kept back, and the stored policy that applied.
   const row = team.db.sqlite.prepare("SELECT held, policy_id, policy_revision FROM team_log WHERE id = ?").get(asking.logId) as
     { held: number; policy_id: string | null; policy_revision: number | null } | undefined;
