@@ -81,7 +81,7 @@ export class ApiKeys {
     if (/^sk-ant-o/.test(key)) throw told(TypeError, "This is the sign-in of a program and not an API key. Solum does not use those.");
     if (owner && owner !== vendor) throw told(TypeError, "This looks like a key for {other}, so {name} does not get it.", { other: API_VENDORS[owner].name, name });
     const file = `model-${randomUUID()}`, before = this.row(vendor)?.file;
-    this.credentials.removeUnused(this.rows().map((row) => row.file));
+    this.tidy();
     this.credentials.add(file, key);
     try {
       this.db.sqlite.prepare("INSERT OR REPLACE INTO model_api_keys (vendor, secret_file, agreed, saved_at) VALUES (?, ?, ?, ?)").run(vendor, file, agreed, this.now().toISOString());
@@ -101,6 +101,11 @@ export class ApiKeys {
     this.stop(vendor);
     this.credentials.delete(row.file);
     return true;
+  }
+
+  /** Takes away keys that no company has any more, such as after a restore. `removeUnused` leaves the newest ones alone. */
+  tidy(): void {
+    this.credentials.removeUnused(this.rows().map((row) => row.file));
   }
 
   private stop(vendor: ApiVendorId) {

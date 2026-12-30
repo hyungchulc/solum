@@ -403,6 +403,8 @@ export async function createSolumContext(
       if(!options.deferUntilOnboarding)await ctx.activateStartupForest();
       endOpenAsks(db);
       ctx.modelDownloads.recall();
+      // A restore has no row for them, so nobody could take them away in the settings.
+      try{new ApiKeys(db).tidy();}catch(error){console.error((error as Error).message);}
     }
     return ctx;
   } catch (error) {

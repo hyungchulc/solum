@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -317,5 +317,12 @@ describe("where the key is", () => {
     await ready("openai-api");
     clearRestoredApiKeys(db.sqlite);
     expect(keys.list().some(({ hasKey }) => hasKey)).toBe(false);
+    // The key itself goes at the next start, once it is too old to be one that is just being saved.
+    const folder = join(db.workspaceDir, API_KEYS_FOLDER), [file] = readdirSync(folder), old = new Date(Date.now() - 2 * 3_600_000);
+    keys.tidy();
+    expect(readdirSync(folder)).toEqual([file]);
+    utimesSync(join(folder, file!), old, old);
+    keys.tidy();
+    expect(readdirSync(folder)).toEqual([]);
   });
 });

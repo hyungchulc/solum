@@ -344,7 +344,8 @@ export async function runRouted(
   };
 
   const skipped: Routing["skipped"] = [];
-  const askWithKey: typeof askModel = (...asked) => new ApiKeys(db).ask(...asked);
+  /** Its program or Ollama, or the company itself for a model with a key of the user. */
+  const hand: typeof askModel = (id, request, options) => apiChoice(id) ? new ApiKeys(db).ask(id, request, options) : askModel(id, request, options);
   const ask = async (modelId: string, name: string | undefined, because: SolumText[], models: ModelProviderInfo[] = [], refusedNow?: () => Refusal | undefined, localOnly = onDevice === true) => {
     // Without a name it is the program's own choice, which can be any of its models.
     const accountingId=providerOfChoice(modelId);
@@ -366,7 +367,7 @@ export async function runRouted(
       // Only a place that askModel proves to be this computer gets the words as they are.
       const privateNow = privateMode(db), cover = privateNow.on && !localOnly ? privateNow.cover() : undefined;
       const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
-      const answer = await withModelUse(db, modelId, () => (apiChoice(modelId) ? askWithKey : askModel)(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
+      const answer = await withModelUse(db, modelId, () => hand(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
