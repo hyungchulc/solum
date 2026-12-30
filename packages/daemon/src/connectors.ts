@@ -125,7 +125,7 @@ function googleClientView(google: GoogleConnection): GoogleClientView {
 
 /** The catalog with the state of every connector and service. Never a token and never a client secret. */
 export function connectorsStatus({ ctx }: { ctx: SolumContext }): { connectors: ConnectorView[] } {
-  const google = googleConnectionOf(ctx.db), store = google.store;
+  const google = googleConnectionOf(ctx.db), evidence = google.accountEvidence();
   return {
     connectors: CONNECTOR_CATALOG.map((connector): ConnectorView => {
       if (connector.id !== "google") {
@@ -134,10 +134,10 @@ export function connectorsStatus({ ctx }: { ctx: SolumContext }): { connectors: 
           services: connector.services.map((service) => serviceView(service, discoveredService(connector.id, service.id))),
         };
       }
-      const account = store.account("google");
+      const account = google.currentAccount(evidence);
       return {
         ...catalogFields(connector),
-        services: connector.services.map((service) => serviceView(service, store.service("google", service.id)!)),
+        services: connector.services.map((service) => serviceView(service, google.currentService(service.id, evidence)!)),
         ...(account && { account }),
         client: googleClientView(google),
       };
@@ -223,7 +223,7 @@ export function setGoogleServiceCapability({ ctx, params, body }: ConnectorCall)
   const google = googleConnectionOf(ctx.db);
   if (enabled) {
     if (!isCapabilityAvailable("google", serviceId, capability)) throw new InputError(`${service.name} ${capability} is not available in this build.`);
-    const state = google.store.service("google", serviceId)!;
+    const state = google.currentService(serviceId)!;
     if (!ACTIVE_STATES.includes(state.state)) throw new HttpError(409, `Connect ${service.name} first.`);
   }
   authorize(ctx, `turn ${enabled ? "on" : "off"} the ${service.name} ${capability} capability of Google Workspace`);

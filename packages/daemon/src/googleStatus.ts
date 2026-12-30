@@ -89,9 +89,9 @@ function serviceStatusOf(service: ConnectorService, state: ConnectorServiceState
 
 /** The Google Workspace status summary. A plain read: no header, no audit, no write, no call to Google. */
 export function googleStatus({ ctx }: { ctx: SolumContext }): GoogleStatusView {
-  const store = googleConnectionOf(ctx.db).store;
-  const account = store.account("google");
-  const services = (connectorDefinition("google")?.services ?? []).map((service) => serviceStatusOf(service, store.service("google", service.id)!));
+  const google = googleConnectionOf(ctx.db), evidence = google.accountEvidence();
+  const account = google.currentAccount(evidence);
+  const services = (connectorDefinition("google")?.services ?? []).map((service) => serviceStatusOf(service, google.currentService(service.id, evidence)!));
   const picker = drivePickerConfigOf(ctx.db).view();
   const address = account?.state !== "revoked" ? account?.account?.trim() : undefined;
   return {

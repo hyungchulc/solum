@@ -27,7 +27,12 @@ export class FakeGoogle {
   /** A refresh answer also carries a new refresh token, as Google sometimes does. */
   rotateRefresh = false;
   revokeStatus = 200;
+  /** Simulate Google project-wide token revocation for the single subject in this fixture. */
+  revokeSharedGrant = false;
+  beforeUserinfo?: () => Promise<void>;
   email = "owner@example.com";
+  subject = "1000";
+  userinfoStatus = 200;
   expiresIn = 3600;
   private issued = 0;
   private handlers: { match: string | RegExp; answer: Handler }[] = [];
@@ -71,12 +76,16 @@ export class FakeGoogle {
     if (method === "POST" && url.pathname === "/token") return this.token(request);
     if (method === "POST" && url.pathname === "/revoke") {
       const token = form.get("token") ?? "";
-      if (this.revokeStatus === 200) this.revoked.push(token);
+      if (this.revokeStatus === 200) {
+        this.revoked.push(token);
+        if (this.revokeSharedGrant) { this.accessTokens.clear(); this.refreshTokens.clear(); }
+      }
       return { status: this.revokeStatus, body: this.revokeStatus === 200 ? {} : { error: "invalid_token" } };
     }
     if (method === "GET" && url.pathname === "/userinfo") {
+      await this.beforeUserinfo?.();
       const token = request.auth?.replace(/^Bearer\s+/i, "") ?? "";
-      return this.accessTokens.has(token) ? { status: 200, body: { email: this.email, sub: "1000" } } : { status: 401, body: { error: "invalid_token" } };
+      return this.accessTokens.has(token) && this.userinfoStatus === 200 ? { status: 200, body: { email: this.email, sub: this.subject } } : { status: 401, body: { error: "invalid_token" } };
     }
     for (const handler of this.handlers) {
       const matches = typeof handler.match === "string" ? url.pathname === handler.match : handler.match.test(url.pathname);
