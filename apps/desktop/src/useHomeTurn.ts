@@ -1,0 +1,234 @@
+import {useCallback,useEffect,useRef,useState} from 'react'
+import {useApi} from './workspace'
+import type {Api,Effort,HomeLive,HomeNext} from './api'
+import {alwaysOf,type Decision} from './components/ChatTools'
+import type {HomeSnapshot,SharedHomeDraft,useCanonicalHome} from './useCanonicalHome'
+import {useI18n,type MessageKey} from './i18n'
+import {errorMessage} from './components/ui'
+
+/** What Home, Timeline and Quick Ask do in the same way: send, also while an answer is made, show it while it is written, and
+ * handle the messages that wait. */
+type Canonical=ReturnType<typeof useCanonicalHome>
+type Active=HomeSnapshot['active']
+export const isRunning=(active:Active):active is NonNullable<Active>=>!!active&&active.phase!=='interrupted'
+const statusOf=(problem:unknown)=>(problem as {status?:number}|undefined)?.status
+
+/** Why Send cannot work. `quiet`: another line says it already, so this one comes only when the user tries it all the same. */
+export type Why={key:MessageKey;quiet?:boolean}
+/** Counts the tries to send what cannot be sent, so that each one is answered, also for a screen reader. */
+export function useTries(why:Why|undefined) {
+  const [tried,setTried]=useState(0)
+  useEffect(()=>setTried(0),[why?.key])
+  return {tried,tell:useCallback(()=>setTried(count=>count+1),[])}
+}
+
+type Ask=Parameters<Api['askHome']>[0]
+/** Hands the shared draft to solumd. It is asked for until the daemon has taken it, which is long before the answer is there, and
+ * while another answer is made, too. */
+export function useHomeSend(canonical:Canonical,{onDevice,modelId,effort,available,needsYes=false,uploading=false,more,before,after,failed}:{
+  onDevice:boolean;modelId?:string;effort?:Effort
+  /** Undefined while the models are not known yet. */
+  available:boolean|undefined;needsYes?:boolean;uploading?:boolean
+  /** What this window allows on top. */
+  more?:(accepted:SharedHomeDraft)=>Partial<Ask>
+  before?:()=>void;after?:(result:Awaited<ReturnType<Api['askHome']>>)=>unknown;failed?:()=>void
+}) {
+  const api=useApi(),{t}=useI18n(),{snapshot,draft,ready,conflict,editDraft,flush,look}=canonical
+  const [sending,setSending]=useState(false),[error,setError]=useState('')
+  const alive=useRef(false),going=useRef<{revision?:number}|undefined>(undefined),field=useRef<HTMLElement|undefined>(undefined),refused=useRef<string|undefined>(undefined)
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
+  const latest=useRef(snapshot);latest.current=snapshot
+  const why:Why|undefined=!ready||available===undefined?{key:'Loading…',quiet:true}
+    :conflict?{key:'Choose which version of the draft to keep first.',quiet:true}
+    :snapshot?.queue.length?{key:'A previous message is kept. New requests wait until it is resolved.'}
+    :uploading?{key:'A file is still being uploaded. You can send when it is there.'}
+    :!available?{key:'No model is available for this message. Choose another one.',quiet:true}
+    :needsYes?{key:'Agree to this model in Home first.',quiet:true}
+    :!draft.value.trim()&&draft.attachmentIds.length?{key:'Write something to go with the file.',quiet:true}:undefined
+  const {tried,tell}=useTries(why)
+  const finish=useCallback((mine:{revision?:number})=>{if(going.current===mine){going.current=undefined;if(alive.current)setSending(false)}},[])
+  useEffect(()=>{
+    // solumd has taken the draft. The answer can take minutes, and the next message does not wait for it.
+    const mine=going.current
+    if(mine?.revision!==undefined&&snapshot&&isRunning(snapshot.active)&&snapshot.draft.revision>mine.revision)finish(mine)
+    // It was refused because of a turn that is over by now.
+    if(refused.current&&snapshot?.active?.id!==refused.current){refused.current=undefined;setError('')}
+  },[snapshot,finish])
+  useEffect(()=>{
+    // The field was off for a moment, which takes the focus away.
+    if(sending||!field.current)return
+    if(document.activeElement===document.body)field.current.focus()
+    field.current=undefined
+  },[sending])
+  async function send(text=draft.value) {
+    const message=text.trim()
+    if(going.current)return
+    if(why){if(message||draft.attachmentIds.length)tell();return}
+    if(!message)return
+    const mine:{revision?:number}={},files=JSON.stringify(draft.attachmentIds)
+    going.current=mine;refused.current=undefined
+    if(document.activeElement instanceof HTMLTextAreaElement)field.current=document.activeElement
+    setSending(true);setError('')
+    let soon:ReturnType<typeof setTimeout>|undefined
+    try{
+      // Flush this draft through its exact revision before the sole canonical
+      // Ask route claims it. Never construct a conversation or send on a read.
+      editDraft({value:text,onDevice,modelId,effort})
+      const accepted=await flush()
+      if(!accepted)return
+      // Another window may have edited the draft meanwhile. Never send a model, a message or files that differ from what
+      // was visible when Send was pressed, and never lower its privacy.
+      if(accepted.value.trim()!==message||accepted.modelId!==modelId||accepted.effort!==effort||JSON.stringify(accepted.attachmentIds)!==files){setError(t('The shared draft changed. Review it before sending.'));return}
+      if(accepted.onDevice!==onDevice){setError(t('Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.'));return}
+      before?.()
+      mine.revision=accepted.revision
+      const asked=api.askHome({message,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision,...more?.(accepted)})
+      // The message shows as soon as it is taken, and not with the next look.
+      soon=setTimeout(()=>{if(alive.current)void look()},150)
+      const result=await asked
+      if(alive.current)await look()
+      if(alive.current)await after?.(result)
+    }catch(problem){
+      if(!alive.current)return
+      setError(errorMessage(problem))
+      failed?.()
+      const now=await look()
+      if(statusOf(problem)===409&&isRunning(now?.active))refused.current=now.active.id
+    }finally{clearTimeout(soon);finish(mine)}
+  }
+  return {send,sending,why,tried,error,setError}
+}
+
+/** solumd answers as often as there is a new word, and this is as often as the text is drawn. */
+const PAUSE=100,AGAIN=1500,LONGEST=30_000
+/** The text of the running answer and what goes on before it. A window that nobody sees does not ask, and a solumd that does not
+ * have the route is asked once a turn. Then it is what the usual look at the conversation brings. */
+export function useLiveAnswer({snapshot,look}:Canonical,visible=true):Pick<HomeLive,'doing'>&{partial?:string} {
+  const api=useApi(),active=snapshot?.active
+  const [live,setLive]=useState<HomeLive>(),[seen,setSeen]=useState(()=>document.visibilityState!=='hidden')
+  const last=useRef<{turn:string;at:number}|undefined>(undefined),done=useRef<string|undefined>(undefined)
+  useEffect(()=>{
+    const change=()=>setSeen(document.visibilityState!=='hidden')
+    document.addEventListener('visibilitychange',change)
+    return()=>document.removeEventListener('visibilitychange',change)
+  },[])
+  const turn=active&&(active.phase==='running'||active.phase==='cancelling')&&visible&&seen?active.id:undefined
+  useEffect(()=>{
+    if(!turn||done.current===turn)return
+    let request:AbortController|undefined,timer:ReturnType<typeof setTimeout>|undefined,on=true
+    const later=(run:()=>void,after:number)=>{timer=setTimeout(run,after)}
+    const ask=async()=>{
+      const mine=request=new AbortController(),end=setTimeout(()=>mine.abort(),LONGEST)
+      try{
+        const next=await api.homeLive(turn,last.current?.turn===turn?last.current.at:0,mine.signal)
+        if(!on)return
+        if(next.turn!==turn){void look();later(ask,AGAIN);return}
+        last.current=next;setLive(next)
+        if(next.ended){done.current=turn;void look()}
+        else later(ask,PAUSE)
+      }catch(problem){
+        if(!on)return
+        setLive(undefined)
+        if(statusOf(problem)===404)done.current=turn
+        else later(ask,AGAIN)
+      }finally{clearTimeout(end)}
+    }
+    void ask()
+    return()=>{on=false;request?.abort();clearTimeout(timer)}
+  },[api,turn,look])
+  // What an ended turn has left is only what solumd has kept of it.
+  const newest=isRunning(active)&&live?.turn===active.id?live:active
+  return {partial:newest?.partial||undefined,doing:newest?.doing}
+}
+
+/** What the user decides about a call of a tool. Only that call is locked: the rest of the answer comes with the reply, and until
+ * then the turn can be stopped and the next message can be written. */
+export function useDecision({snapshot,look}:Canonical,setError:(error:string)=>void,always?:()=>void) {
+  const api=useApi(),[deciding,setDeciding]=useState<string>(),going=useRef<string|undefined>(undefined)
+  const call=snapshot?.active?.phase==='waiting'?snapshot.active.waiting:undefined
+  return {deciding:!!call&&deciding===call.id,decide:async(decision:Decision)=>{
+    if(!call||going.current===call.id)return
+    going.current=call.id;setDeciding(call.id);setError('')
+    const soon=setTimeout(()=>void look(),150)
+    try{await api.decideHomeCall(call.id,decision!==false,...alwaysOf(call,decision));if(decision==='always')always?.()}
+    catch(problem){setError(errorMessage(problem))}
+    finally{clearTimeout(soon);await look();if(going.current===call.id){going.current=undefined;setDeciding(undefined)}}
+  }}
+}
+
+/** The last thing that the user has asked. It stays the same when a message that waited goes out by itself, so that the view does
+ * not jump away from someone who reads further up. */
+export const newestAsked=({active,next}:Pick<HomeSnapshot,'active'|'next'>)=>[...(active?[active,...(active.additions??[])]:[]),...(next??[])].at(-1)?.message
+
+/** Whether the running message is one that has waited. Then the answer before it has only just come, and stays in view. */
+export function useWentOutByItself(snapshot:HomeSnapshot|undefined) {
+  const waited=useRef<string[]>([]),active=snapshot?.active
+  if(snapshot?.next?.length)waited.current=snapshot.next.flatMap(item=>[item.id,item.message])
+  return !!active&&(waited.current.includes(active.id)||waited.current.includes(active.message))
+}
+
+/** Words that no longer go out, for as long as the field has others. */
+export type KeptWords={message:string;onDevice:boolean;files:string[]}
+type Editing={id:string;text:string;before:string;revision:number;onDevice:boolean}
+const GONE='This message has gone out already.'
+export function useNextMessages({snapshot,ready,conflict,editDraft,look}:Canonical) {
+  const api=useApi(),{t}=useI18n(),items=snapshot?.next
+  const [editing,setEditing]=useState<Editing>(),[kept,setKept]=useState<KeptWords[]>([]),[busy,setBusy]=useState(''),[error,setError]=useState('')
+  const acting=useRef(false)
+  const workspace=snapshot?.workspaceKey
+  useEffect(()=>()=>{setEditing(undefined);setKept([]);setError('')},[workspace])
+  const keep=(words:KeptWords)=>setKept(list=>[...list,words])
+  useEffect(()=>{
+    // It went out, or another window took it back, while its words were changed here. What was written stays.
+    if(!editing||busy||!snapshot||items?.some(item=>item.id===editing.id&&item.state!=='joining'))return
+    setEditing(undefined)
+    if(!editing.text.trim()||editing.text===editing.before)return
+    keep({message:editing.text,onDevice:editing.onDevice,files:[]});setError(t('This message no longer waits, so your change was not saved.'))
+  },[snapshot,items,editing,busy,t])
+  /** Behind what is in the field, so that nothing is lost. */
+  const put=(...words:KeptWords[])=>words.length>0&&editDraft(now=>({
+    value:[now.value.trimEnd(),...words.map(item=>item.message)].filter(Boolean).join('\n\n'),
+    attachmentIds:[...new Set([...now.attachmentIds,...words.flatMap(item=>item.files)])],onDevice:now.onDevice||words.some(item=>item.onDevice)}))
+  async function act(item:HomeNext,run:()=>Promise<unknown>):Promise<boolean> {
+    if(acting.current)return false
+    acting.current=true;setBusy(item.id);setError('')
+    try{await run();return true}
+    catch(problem){
+      const now=await look(),there=now?.next?.find(other=>other.id===item.id)
+      const changed=statusOf(problem)===409&&there&&there.state!=='joining'&&there.revision!==item.revision
+      if(changed)setEditing(mine=>mine?.id===item.id?{...mine,revision:there.revision}:mine)
+      setError(changed?t('This message was changed in another window. Save again to keep your version.'):statusOf(problem)===409&&!(there&&there.state!=='joining')?t(GONE):errorMessage(problem))
+      return false
+    }finally{await look();acting.current=false;setBusy('')}
+  }
+  return {
+    items:items??[],editing,kept,busy,error,
+    edit:(item:HomeNext)=>{setError('');setEditing({id:item.id,text:item.message,before:item.message,revision:item.revision,onDevice:item.onDevice})},
+    change:(text:string)=>setEditing(mine=>mine&&{...mine,text}),
+    stopEditing:()=>setEditing(undefined),
+    save:async(item:HomeNext)=>{
+      const mine=editing
+      if(!mine?.text.trim()||mine.id!==item.id)return false
+      if(mine.text===item.message){setEditing(undefined);return true}
+      if(!await act({...item,revision:mine.revision},()=>api.changeHomeNext(item.id,mine.text.trim(),mine.revision)))return false
+      setEditing(undefined);return true
+    },
+    takeBack:(item:HomeNext)=>act(item,async()=>{
+      const answer=await api.takeBackHomeNext(item.id) as {message?:unknown}|null
+      const words={message:typeof answer?.message==='string'?answer.message:item.message,onDevice:item.onDevice,files:item.files.map(file=>file.id)}
+      setEditing(mine=>mine?.id===item.id?undefined:mine)
+      let empty=false
+      if(ready&&!conflict)editDraft(now=>{empty=!now.value.trim()&&!now.attachmentIds.length;return empty?{value:words.message,attachmentIds:words.files,onDevice:now.onDevice||words.onDevice}:{}})
+      if(!empty)keep(words)
+    }),
+    sendAgain:(item:HomeNext)=>act(item,()=>api.sendHomeNext(item.id)),
+    use:(words:KeptWords)=>{put(words);setKept(list=>list.filter(item=>item!==words));setError('')},
+    drop:(words:KeptWords)=>{setKept(list=>list.filter(item=>item!==words));setError('')},
+    /** Before the window goes away, because only the draft outlives it. */
+    putAll:()=>{
+      put(...kept,...(editing&&editing.text.trim()&&editing.text!==editing.before?[{message:editing.text,onDevice:editing.onDevice,files:[]}]:[]))
+      setKept([]);setEditing(undefined)
+    },
+  }
+}
+export type NextMessagesOf=ReturnType<typeof useNextMessages>

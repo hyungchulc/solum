@@ -1,10 +1,13 @@
-import { assertExecutionAllowed, clearCrashLog, recoveryStatus, setSafeMode } from "@solum/core";
+import { assertExecutionAllowed, clearCrashLog, clearErrorLog, isIncognito, markStop, noteError, Notices, readErrorLog, recoveryStatus, setSafeMode, stopNotice } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { InputError, optBoolean, type Input } from "./validate.js";
+import { HttpError } from "./refuse.js";
+import { InputError, optBoolean, reqEnum, reqString, type Input } from "./validate.js";
+import { VERSION } from "./version.js";
 
 interface RecoveryCall {
   ctx: SolumContext;
   body: Input;
+  asked: boolean;
 }
 
 const UI_ACTOR = "desktop_ui";
@@ -17,7 +20,8 @@ const UI_ACTOR = "desktop_ui";
 function recoveryOf(ctx: SolumContext) {
   const recovery = recoveryStatus(ctx.workspaceDir);
   const restartRequired = recovery.safeMode.on && ctx.memoryHub.pluginsLoaded().length > 0;
-  return { recovery: { ...recovery, restartRequired } };
+  const stop = stopNotice(ctx.db);
+  return { recovery: { ...recovery, restartRequired, errors: readErrorLog(ctx.workspaceDir), ...(stop && { stop }) } };
 }
 
 export function readRecovery({ ctx }: RecoveryCall) {
@@ -37,8 +41,30 @@ export function changeSafeMode({ ctx, body }: RecoveryCall) {
   return recoveryOf(ctx);
 }
 
-/** Empties the local crash log. */
+/** The app says that it shows what the last stop has cut off, or that the user has closed that. Then the bell counts it as seen, too. */
+export async function seeStop({ ctx, body }: RecoveryCall) {
+  const id = reqString(body, "id"), as = reqEnum(body, "as", ["told", "closed"]);
+  markStop(ctx.workspaceDir, id, as);
+  if (as === "closed") await new Notices(ctx.db, ctx.memoryHub).markSeen([`stop:${id}`]);
+  return recoveryOf(ctx);
+}
+
+/** The name of a class of errors, and the name of a part of the app or a file of it with its line and column. A path is refused, because it can hold a name. */
+const APP_KIND = /^[A-Z][A-Za-z0-9]{0,59}$/, APP_PLACE = /^(?!.*\.\.)[A-Za-z_$][\w$.-]{0,79}(?::\d{1,7}){0,2}$/;
+
+/** Takes an error of the app's window into the log of errors (#727). The app sends only these two, and anything else is refused. The window can fail before it knows a workspace, so none is asked for. */
+export function noteAppError({ ctx, body, asked }: RecoveryCall) {
+  if (!asked) throw new HttpError(403, "This is a line in the log of errors, so the request needs the header X-Solum-Request: 1.");
+  const kind = reqString(body, "kind"), place = reqString(body, "place");
+  if (Object.keys(body).some((key) => key !== "kind" && key !== "place")) throw new InputError("Only kind and place are taken.");
+  if (!APP_KIND.test(kind)) throw new InputError("kind must be the name of a class of errors, such as TypeError.");
+  if (!APP_PLACE.test(place)) throw new InputError("place must be the name of a component, or a file with its line and column, without folders.");
+  return { noted: !isIncognito(ctx.db) && noteError(ctx.workspaceDir, { kind, place, version: VERSION, from: "app" }) };
+}
+
+/** Empties the local crash log and the log of errors. */
 export function clearRecoveryLog({ ctx }: RecoveryCall) {
   clearCrashLog(ctx.workspaceDir);
+  clearErrorLog(ctx.workspaceDir);
   return recoveryOf(ctx);
 }

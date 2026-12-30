@@ -55,6 +55,22 @@ describe('packaged native connection',()=>{
     next={state:'unavailable',reason:'exited'};expect(await screen.findByRole('heading',{name:'Packaged workspace connection unavailable'},{timeout:3000})).toBeTruthy()
     expect(screen.queryByText('Development workspace')).toBeNull();expect(fetch).not.toHaveBeenCalled()
   })
+  it('shows the kind and the place of the error that ended the service, and nothing that is not of that form',async()=>{
+    const fetch=packaged(),error={kind:'TypeError',place:'core/dist/db/oneDb.js:1:2',version:'0.1.0',at:'2026-01-02T03:04:05.000Z'}
+    let last:unknown={...error,message:'Ada Example'}
+    invoke.mockImplementation(async(command:string)=>command==='managed_daemon_last_error'?last:{state:'unavailable',reason:'child-exited'})
+    const view=render(<DesktopRoot/>)
+    expect((await screen.findByText(/^The last error, /)).textContent).toMatch(/: TypeError · core\/dist\/db\/oneDb\.js:1:2 · 0\.1\.0$/)
+    view.unmount()
+    for(last of [null,'Ada',{...error,kind:'of Ada'},{...error,place:'/Users/ada/a.js:1:2'},{...error,at:'today'},{...error,version:'Ada'}]){
+      const {unmount}=render(<DesktopRoot/>)
+      await screen.findByText('The local service exited during startup.')
+      const asked=invoke.mock.calls.length
+      await waitFor(()=>expect(invoke.mock.calls.length).toBeGreaterThan(asked),{timeout:3000})
+      expect(screen.queryByText(/The last error/)).toBeNull();unmount()
+    }
+    expect(fetch).not.toHaveBeenCalled()
+  })
   it('retries the owned packaged service once, never via fetch or just refreshing status',async()=>{
     const fetch=packaged(),launch=deferred()
     let status:unknown={state:'unavailable',reason:'launch-timeout'}
