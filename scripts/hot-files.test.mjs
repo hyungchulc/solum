@@ -39,6 +39,30 @@ test("AGENTS.md names every hot group with its files, owner and guard test, and 
   assert.match(agents, /scripts\/hot-files\.mjs/);
 });
 
+test("no hot group still names the closed #385 lane, and the owner points at the open-PR board", () => {
+  const agents = read("AGENTS.md");
+  const source = read("scripts/hot-files.mjs");
+  assert.doesNotMatch(agents, /#385's lane while #385 is open/);
+  assert.doesNotMatch(source, /#385's lane while #385 is open/);
+  assert.match(agents, /`#385` merged on 12-30 \(`8a4efe1b`\)/);
+
+  const milestone = HOT_FILES.filter((group) => group.id !== "core-exports").map((group) => group.owner);
+  assert.equal(new Set(milestone).size, 1, "the six groups #385 held share one owner rule");
+  assert.match(milestone[0], /^one owner per milestone named on the issue — /);
+  assert.match(milestone[0], /#385 merged \(8a4efe1b\)/);
+  assert.match(milestone[0], /node scripts\/hot-files\.mjs --open/);
+  assert.ok(agents.includes(milestone[0]), "AGENTS.md states the current owner rule for those six groups");
+
+  const listed = run("--files", "packages/core/src/db/oneDb.ts");
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.ok(listed.stdout.includes(`  owner: ${milestone[0]}`));
+  assert.doesNotMatch(listed.stdout, /#385's lane/);
+
+  const board = prBoard([summarizePr({ number: 101, title: "Add a column", files: [{ path: "apps/desktop/src/i18n/locales/en.ts" }], body: "" })]);
+  assert.ok(board.includes(`  owner: ${milestone[0]}`));
+  assert.doesNotMatch(board, /#385's lane/);
+});
+
 test("the PR template and the review flow point at the hot-file rules", () => {
   const template = read(".github/pull_request_template.md");
   assert.match(template, /^## Hot files$/m);
