@@ -146,6 +146,13 @@ describe('Canonical Home conversation',()=>{
     expect(await screen.findByText('Deleted since this answer.')).toBeTruthy();expect(screen.queryByRole('button',{name:'Open the record'})).toBeNull()
   })
 
+  it('shows the results of a Task as an answer of their own, without an empty message before them',async()=>{
+    mockHome('key',{conversation:chat('a'),turns:[turn('Compare both',{reply:'Proposed'}),turn('',{reply:'Both results together'})]})
+    const {container}=render(<HomeView {...props} selectModel={vi.fn()}/>)
+    await screen.findByText('Both results together')
+    expect([...container.querySelectorAll('.message-user')].map(message=>message.textContent)).toEqual(['Compare both'])
+  })
+
   it('opens the one existing history automatically, retains each turn and has no new-chat chooser',async()=>{
     const daemon=mockHome('key',{conversation:chat('a'),turns:[turn('Earlier',{reply:'Earlier answer',files:[{id:'f',name:'a.txt'}]})]})
     const list=vi.spyOn(api,'conversations'),old=vi.spyOn(api,'conversation'),remove=vi.spyOn(api,'deleteConversation')

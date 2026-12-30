@@ -12,14 +12,17 @@ import { windowName } from '../limits'
 import { lateReason, lateText } from '../runText'
 import { cliNames } from './DoctorPanel'
 import { useOnline } from './OfflineNotice'
+import { workName } from './AfterStop'
 import { openedAsk } from '../openedAsk'
 
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
-export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'
-const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',budget:'Usage',limit:'Usage',new_models:'Models'} as const satisfies Record<Notice['kind'],NoticePage>
-const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them'} as const satisfies Record<NoticePage,MessageKey>
+export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Stop'|'Log'
+const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',budget:'Usage',limit:'Usage',new_models:'Models',stopped:'Stop'} as const satisfies Record<Notice['kind'],NoticePage>
+/** With nothing cut off, only the log has more to say about a stop. */
+const pageOf = (notice:Notice):NoticePage => notice.kind==='stopped'&&!notice.work.length ? 'Log' : pages[notice.kind]
+const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Stop:'Show what was cut off',Log:'View log'} as const satisfies Record<NoticePage,MessageKey>
 
 /** Bring the Solum window forward after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
 async function showWindow() {
@@ -38,6 +41,7 @@ function useWords(memory:MemorySystemKind) {
       case 'meeting_summary': return {title:t('Meeting summary saved on this computer'),detail:notice.title}
       case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
         detail:notice.title+(notice.outcome==='unclear'?' · '+t(notice.cutOff?'Solum stopped while it ran. It may have done a part of its work. Open it to see what is known.':'Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
+      case 'stopped': return {title:t('Solum stopped unexpectedly'),detail:notice.work.length?t('Cut off: {work}',{work:notice.work.map(work=>workName(work,t)).join(', ')}):t('Nothing was cut off.')}
       case 'job_failed': return {title:t('{job} failed',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)}),detail:notice.summary}
       case 'job_done': return {title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
       case 'jobs_late': {
@@ -208,7 +212,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     // One run is what the notice is about. Several are in the list of the Scheduler.
     else if(notice.kind==='jobs_late'&&notice.jobs.length===1)go('Scheduler',notice.jobs[0].run,notice.jobs[0].id)
     else if('run' in notice)go('Scheduler',notice.run,notice.job.id)
-    else go(pages[notice.kind])
+    else go(pageOf(notice))
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])
     // Before the settings are drawn, which look for it then.
@@ -233,14 +237,14 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
           <strong>{title}</strong><p className="break-words line-clamp-3">{detail}</p>
           <div className="flex items-center gap-2"><span className="muted me-auto">{stamp(notice.at,locale)}</span>
             {!notice.seen && <button className="btn" aria-label={t('Mark as seen: {title}',{title})} onClick={()=>void see([notice.id])}>{t('Mark as seen')}</button>}
-            <button className="btn" onClick={()=>follow(notice)}>{t(actions[pages[notice.kind]])}</button></div>
+            <button className="btn" onClick={()=>follow(notice)}>{t(actions[pageOf(notice)])}</button></div>
         </li>
       })}</ul> : read && !unchecked.length && <p className="muted">{t('Nothing needs you.')}</p>}
     </section>, document.body)}
     {createPortal(<div role="status">{first && <div className="notice-popup">
       <div className="min-w-0 flex-1"><strong>{words(first).title}</strong><p className="break-words line-clamp-3">{words(first).detail}</p>
         {popup.length>1 && <p className="muted">{t('And {count} more',{count:popup.length-1})}</p>}</div>
-      <button className="btn" onClick={()=>follow(first)}>{t(actions[pages[first.kind]])}</button>
+      <button className="btn" onClick={()=>follow(first)}>{t(actions[pageOf(first)])}</button>
       <button className="icon" aria-label={t('Close')} onClick={()=>setPopup([])}><X/></button>
     </div>}</div>, document.body)}
   </div>

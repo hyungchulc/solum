@@ -4,6 +4,7 @@ import {formatMoment,useI18n,type MessageKey} from '../i18n'
 import {useApi} from '../workspace'
 import {errorMessage} from './ui'
 import {TaskReconciliation} from './TaskReconciliation'
+import {WHY} from './TaskAnswerReceipt'
 
 type Proposal=NonNullable<ToolStep['taskProposal']>
 type Inspection=Awaited<ReturnType<Api['taskRun']>>
@@ -28,7 +29,12 @@ function approvalKey(state:Inspection|undefined,proposal:Proposal):string|undefi
       !positive(worker.budget.maxTokens)||!positive(worker.budget.maxCostMicros))return
     seenWorkers.add(payload.workerId);seenDigests.add(payload.digest)
   }
-  return JSON.stringify({id:state.run.id,record:state.run.recordId,plan:plan.budget,payloads:payloads.map(payload=>({payload,budget:plan.workers.find(worker=>worker.id===payload.workerId)!.budget}))})
+  // The last step is approved with the workers or the whole plan is not.
+  const last=state.answer?.payload
+  if(!!plan.answer!==!!last)return
+  if(last&&(last.runId!==proposal.runId||seenDigests.has(last.digest)||!digestValid(last.digest)||typeof last.system!=='string'||typeof last.prompt!=='string'||
+    JSON.stringify(plan.main.destination)!==JSON.stringify(last.destination)||!positive(last.budget.maxTokens)||!positive(last.budget.maxCostMicros)))return
+  return JSON.stringify({id:state.run.id,last,record:state.run.recordId,plan:plan.budget,payloads:payloads.map(payload=>({payload,budget:plan.workers.find(worker=>worker.id===payload.workerId)!.budget}))})
 }
 
 export function TaskReceiptList({steps,visible=true,onOpenRecord,onReviewHome,onOpenModelSettings}:{steps?:readonly ToolStep[];visible?:boolean;onOpenRecord?:(id:string)=>Promise<unknown>|void;onReviewHome?:()=>Promise<void>|void;onOpenModelSettings?:()=>void}) {
@@ -43,6 +49,7 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
   const alive=useRef(false),readSeq=useRef(0),readLock=useRef<number|undefined>(undefined),startLock=useRef(false),cancelLock=useRef(false)
   const translateNow=useRef(t);translateNow.current=t
   const timeline=!!onReviewHome
+  const telling=state?.answer?.state==='due'||state?.answer?.state==='sending'
   const key=readOk?approvalKey(state,proposal):undefined
   const refresh=useCallback(async(force=false)=>{
     if(timeline||!visible||(!force&&readLock.current!==undefined))return
@@ -57,14 +64,14 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
   },[api,proposal.runId,proposal.recordId,visible,timeline])
   useEffect(()=>{alive.current=true;setReadOk(false);void refresh();return()=>{alive.current=false;readSeq.current++;readLock.current=undefined}},[refresh])
   useEffect(()=>{
-    if(!visible||timeline||(!review&&!starting&&state?.start!=='running'&&!detailed))return
+    if(!visible||timeline||(!review&&!starting&&state?.start!=='running'&&!telling&&!detailed))return
     const timer=setInterval(()=>void refresh(),2000)
     return()=>clearInterval(timer)
-  },[refresh,review,starting,state?.start,visible,timeline,detailed])
+  },[refresh,review,starting,state?.start,telling,visible,timeline,detailed])
   useEffect(()=>{if(review&&review!==key){setReview(undefined);setAccepted(false)}},[key,review])
   const start=async()=>{
     if(startLock.current||!state||!accepted||!review||review!==key)return
-    const digests=state.payloads.map(payload=>payload.digest)
+    const digests=[...state.payloads.map(payload=>payload.digest),...(state.answer?.payload?[state.answer.payload.digest]:[])]
     startLock.current=true;setStarting(true);setReadOk(false);readSeq.current++;readLock.current=undefined;setFailure('');setAccepted(false);setReview(undefined)
     try{await api.startTaskRun(proposal.runId,digests,true)}catch(error){if(alive.current)setFailure(errorMessage(error))}
     finally{startLock.current=false;if(alive.current){setStarting(false);await refresh(true)}}
@@ -92,6 +99,14 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
   const status:MessageKey=!state||!readOk?'Task status not verified':state.run.uncertain||state.start==='uncertain'?'Task outcome uncertain — no retry':state.run.state==='cancelled'?'Cancelled':state.run.state==='held'?'Task held':state.start==='running'?'Running':state.start==='finished'?partly?'Partly done':'Task execution finished':key?'Waiting for your approval':'Task cannot start now'
   const blockers={budget_configuration_invalid:'Task budget settings could not be verified.',monthly_budget_insufficient:'This Task exceeds the remaining monthly budget.',token_budget_insufficient:'This Task exceeds an available model token budget.',other_running_or_uncertain:'Another Task is running. This one can start when it is over.',policy_changed:'Task permissions or model settings changed. Ask again to create a fresh proposal.'} as const satisfies Record<NonNullable<Inspection['startBlocker']>,MessageKey>
   const blocker=readOk&&state?.startBlocker
+  const last=state?.answer?.payload,told=state?.answer
+  /** The last step, with the exact texts. Only what the workers return is not there yet. */
+  const lastStep=last&&<div className="task-receipt-payload"><strong>{t('Last step: put the results together')} · {destination(last.destination)}</strong>
+    <p>{t('When the workers are done, their results go to this model once, for one answer in this chat. The places in brackets are filled in then.')}</p>
+    <p>{t('Planned total: {tokens} tokens, {cost}',{tokens:last.budget.maxTokens,cost:money(last.budget.maxCostMicros)})}</p>
+    <p className="muted break-all">SHA-256: {last.digest}</p><p className="muted">{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{last.system}</pre>
+    <p className="muted">{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{last.prompt}</pre>
+  </div>
   const canCancel=readOk&&state&&state.start!=='finished'&&state.start!=='uncertain'&&state.run.state!=='cancelled'
   return <section className="task-receipt" aria-label={t('Task proposal')}>
     <header className="flex gap-2 items-center justify-between"><strong className="break-words">{proposal.title}</strong><span role="status" className="muted text-xs">{t(status)}</span></header>
@@ -118,7 +133,12 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
       </li>
     })}</ul>}
     {state?.start==='uncertain'&&<TaskReconciliation runId={proposal.runId} recordId={proposal.recordId} preview={state.reconciliation} readOk={readOk} visible={visible} refresh={refreshReconciliation}/>}
-    {(detailed||blocker)&&!!state?.payloads.length&&<details className="task-worker-detail"><summary>{t('Review exact task payloads')}</summary>{state.payloads.map(payload=><div key={payload.digest}><strong>{destination(payload.destination)}</strong><p className="muted break-all">SHA-256: {payload.digest}</p><p>{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{payload.system}</pre><p>{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{payload.prompt}</pre></div>)}</details>}
+    {(detailed||blocker)&&!!state?.payloads.length&&<details className="task-worker-detail"><summary>{t('Review exact task payloads')}</summary>{state.payloads.map(payload=><div key={payload.digest}><strong>{destination(payload.destination)}</strong><p className="muted break-all">SHA-256: {payload.digest}</p><p>{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{payload.system}</pre><p>{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{payload.prompt}</pre></div>)}{lastStep}</details>}
+    {!!told?.state&&state?.start!=='running'&&told.state!=='none'&&(telling||detailed)&&<div className="muted">
+      <p role="status">{told.state==='sending'?t('Putting the results together…'):told.state==='model'?t('The results were put together in Home.'):told.state==='plain'?t(told.why?WHY[told.why]:'The results were listed in Home.'):t('The results come to Home next.')}</p>
+      {told.tokens!==undefined&&<p>{t('Tokens: {count}',{count:told.tokens})}{told.costMicros!==undefined&&' · '+money(told.costMicros)}</p>}
+      {told.overBudget&&<p>{t('Reported usage exceeded the planned budget.')}</p>}
+    </div>}
     {review&&review===key&&state?.run.plan&&<div className="task-receipt-approval" role="group" aria-label={t('Review exact task payloads')}>
       <p>{t('The listed worker destinations receive exactly these system and prompt texts after approval. No worker starts from a proposal alone.')}</p>
       <p>{t('Planned total: {tokens} tokens, {cost}',{tokens:state.run.plan.budget.maxTokens,cost:money(state.run.plan.budget.maxCostMicros)})}</p>
@@ -128,6 +148,7 @@ export function TaskReceipt({proposal,visible=true,onOpenRecord,onReviewHome,det
           <p className="muted break-all">SHA-256: {payload.digest}</p><p className="muted">{t('System')}</p><pre className="whitespace-pre-wrap break-words max-h-40 overflow-auto">{payload.system}</pre>
           <p className="muted">{t('Prompt')}</p><pre className="whitespace-pre-wrap break-words max-h-64 overflow-auto">{payload.prompt}</pre>
         </div>})}
+      {lastStep}
       <p className="muted">{t('These are soft token and cost budgets, not hard provider limits. Calls may cost more. The workspace budget is checked before workers start.')}</p>
       <label className="flex gap-2 items-start"><input type="checkbox" checked={accepted} onChange={event=>setAccepted(event.target.checked)}/><span>{t('I reviewed every exact destination and payload and accept the soft budgets.')}</span></label>
       <div className="actions"><button type="button" className="btn" onClick={()=>{setReview(undefined);setAccepted(false)}}>{t('Back')}</button><button type="button" className="btn primary" disabled={!accepted||starting||cancelling||!readOk} onClick={()=>void start()}>{t('Approve and start task')}</button></div>

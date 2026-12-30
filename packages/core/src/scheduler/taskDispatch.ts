@@ -264,6 +264,22 @@ export class TaskDispatch {
     while(mine().length===before&&before&&admitted()&&performance.now()<until)await Promise.race([...mine(),pause(100)]);
     return mine().length<before;
   }
+  /** Once nothing runs any more, a worker that needs one that did not succeed can never start. That is known, so it is no unclear end. */
+  private giveUpBlocked(runId:string) {
+    if(isIncognito(this.db))return;
+    this.db.transaction(()=>{
+      const run=this.db.sqlite.prepare("SELECT state,plan FROM task_admissions WHERE id=?").get(runId);
+      if(run?.state!=="admitted"||typeof run.plan!=="string")return;
+      const {workers}=JSON.parse(run.plan) as TaskPlan;
+      const hold=this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason='dependency_failed',finished_at=? WHERE run_id=? AND worker_id=? AND state='queued'");
+      for(let changed=true;changed;){
+        changed=false;
+        const states=new Map(this.rows(runId).map(row=>[row.worker_id,row.state]));
+        for(const {id,dependsOn} of workers)if(states.get(id)==="queued"&&dependsOn.some(other=>["failed","held","cancelled"].includes(String(states.get(other)))))
+          changed=hold.run(this.now(),runId,id).changes>0||changed;
+      }
+    });
+  }
   /** Independent work refills capacity when any attempt finishes, not only after every peer completes. */
   async drive(runId:string,authority:CurrentTaskAuthority,adapter:WorkerAdapter):Promise<DispatchSnapshot> {
     const pending=new Set<Promise<void>>();let fatal:unknown;
@@ -279,6 +295,7 @@ export class TaskDispatch {
         await Promise.race(pending);
       }
       if(fatal)throw fatal;
+      this.giveUpBlocked(runId);
       return this.snapshot(runId);
     }catch(error){
       for(const active of this.active.values())if(active.runId===runId)active.controller.abort();

@@ -30,6 +30,30 @@ describe('durable Task receipt',()=>{
     fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(button('Approve and start task'))
     await waitFor(()=>expect(api.startTaskRun).toHaveBeenCalledExactlyOnceWith(proposal.runId,['a'.repeat(64)],true))
   })
+  it('shows the last step with the workers, and approves it with them or nothing at all',async()=>{
+    const api=apiFixture(),state=fixture() as any
+    const last={runId:proposal.runId,destination:worker.destination,digest:'c'.repeat(64),system:'Put it together',prompt:'[what this worker returns]',budget:{maxTokens:24000,maxCostMicros:75000},deadlineMs:300000}
+    state.run.plan.main={destination:worker.destination};state.run.plan.answer={deadlineMs:300000}
+    api.taskRun.mockResolvedValue(state);setup(api)
+    // A plan with that step whose texts cannot be shown is not one to approve.
+    await screen.findByText('Task cannot start now')
+    cleanup();state.answer={payload:last};setup(api)
+    fireEvent.click(await screen.findByRole('button',{name:'Review exact task payloads'}))
+    const shown=screen.getByRole('group',{name:'Review exact task payloads'})
+    for(const text of ['Put it together','[what this worker returns]','Planned total: 24000 tokens, USD 0.075000','SHA-256: '+'c'.repeat(64)])expect(shown.textContent).toContain(text)
+    expect(shown.textContent).toContain('their results go to this model once')
+    fireEvent.click(screen.getByRole('checkbox'));fireEvent.click(button('Approve and start task'))
+    await waitFor(()=>expect(api.startTaskRun).toHaveBeenCalledExactlyOnceWith(proposal.runId,['a'.repeat(64),'c'.repeat(64)],true))
+  })
+  it('says that the results are being put together until they are there',async()=>{
+    vi.useFakeTimers();const api=apiFixture(),state=fixture() as any
+    state.start='finished';state.payloads=[];state.answer={state:'sending'};api.taskRun.mockResolvedValue(state);setup(api)
+    await act(async()=>{await Promise.resolve()})
+    expect(screen.getByText('Putting the results together…')).toBeTruthy()
+    api.taskRun.mockResolvedValue({...state,answer:{state:'model',tokens:13}})
+    await act(async()=>{await vi.advanceTimersByTimeAsync(2100)})
+    expect(screen.queryByText('Putting the results together…')).toBeNull()
+  })
   it('shows an inert receipt in Timeline and only expands the same Home conversation',async()=>{
     const api=apiFixture(),review=vi.fn();setup(api,{onReviewHome:review})
     expect(screen.getByText(/Status not checked in Timeline/)).toBeTruthy();expect(api.taskRun).not.toHaveBeenCalled()
