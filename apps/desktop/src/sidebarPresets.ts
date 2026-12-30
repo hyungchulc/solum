@@ -1,19 +1,21 @@
 import { createContext, useContext, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { apiOf, type Api } from './api'
-import { createSidebarPreset, type LayoutPresetId } from '../../../packages/core/src/settings/layoutPresets'
-import { readSidebarLayout, serializeSidebarLayout, SIDEBAR_PROTECTED_PAGES, visibleSidebar, type SidebarLayout } from '../../../packages/core/src/settings/sidebarLayout'
+import { createSidebarPreset, exportLayout, type LayoutPresetId } from '../../../packages/core/src/settings/layoutPresets'
+import { readSidebarLayout, serializeSidebarLayout, SIDEBAR_PROTECTED_PAGES, visibleSidebar, type SidebarItem, type SidebarLayout } from '../../../packages/core/src/settings/sidebarLayout'
 
 /** The retired Search view stays retired, and Usage is always reached through the existing footer. */
+const stays = ({ target }: SidebarItem) => target.kind !== 'page' || !['search','usage'].includes(target.page)
+/** A folded section keeps its heading, so that it can be opened again. One with nothing to show has none. */
 export function sidebarSections(layout: SidebarLayout) {
-  return visibleSidebar(layout).map(section => ({ ...section, items: section.items.filter(item =>
-    item.target.kind !== 'page' || !['search','usage'].includes(item.target.page)) }))
-    .filter(section => section.items.length > 0)
+  return visibleSidebar(layout).map(section => ({ ...section, items: section.items.filter(stays) }))
+    .filter((section, index) => section.items.length > 0 || (section.collapsed && layout.sections[index]!.items.some(item => !item.hidden && stays(item))))
 }
 
 const fallback = createSidebarPreset('default')
 const presets = ['default','minimal','focus'] as const
 export function sidebarPresetOf(layout: SidebarLayout): LayoutPresetId | 'custom' {
-  const text = serializeSidebarLayout(layout)
+  // A folded section is still a part of the same layout.
+  const text = serializeSidebarLayout({ ...layout, sections: layout.sections.map(section => ({ ...section, collapsed: false })) })
   return presets.find(preset => serializeSidebarLayout(createSidebarPreset(preset)) === text) ?? 'custom'
 }
 /** Never accept an unknown shape as a successful workspace read or write. */
@@ -82,7 +84,12 @@ export function useSidebarPresets(scope?: string) {
     const saved=sidebarAnswer(answer)
     return saved&&serializeSidebarLayout(saved)===serializeSidebarLayout(layout)?saved:undefined
   }),[write])
-  return {layout:state.scope===scope&&state.client===client?state.layout:fallback,status:state.scope===scope&&state.client===client?state.status:'loading' as const,apply,save,reload:load}
+  /** A layout from a file, which takes the place of the whole one. */
+  const importLayout = useCallback((layout:SidebarLayout) => write((to,signal)=>to.importSidebarLayout(exportLayout('sidebar',layout),signal),answer=>{
+    const saved=sidebarAnswer(answer)
+    return saved&&serializeSidebarLayout(saved)===serializeSidebarLayout(layout)?saved:undefined
+  }),[write])
+  return {layout:state.scope===scope&&state.client===client?state.layout:fallback,status:state.scope===scope&&state.client===client?state.status:'loading' as const,apply,save,importLayout,reload:load}
 }
 export type SidebarPresetsState = ReturnType<typeof useSidebarPresets>
 export const SidebarPresetsContext = createContext<SidebarPresetsState|undefined>(undefined)

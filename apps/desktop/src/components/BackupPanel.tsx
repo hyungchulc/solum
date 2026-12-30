@@ -14,7 +14,7 @@ const JOB = 'backup'
 
 /** Where a setting is that allows less than in the restored backup, in the words that are there. A test holds it against the ones of the core. */
 export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:MessageKey]> = {
-  'general.launchAtLogin':['General','Launch at login'],
+  'general.voiceSendOnRelease':['General','Send as soon as I let go'], 'general.voiceElsewhere':['General','Allow speech recognition that may send the sound away'],
   'models.routingMode':['Models','Routing mode'], 'models.defaultProvider':['Models','Default provider'], 'models.providerPriority':['Models','Provider priority'],
   'models.taskOverrides':['Models','Per-task overrides'], 'models.monthlyBudgetUsd':['Models','Monthly budget (USD)'], 'models.autoFallbackOnRateLimit':['Models','Auto-fallback on rate limit'], 'models.tokenLimits':['Models','Soft limits for Auto'], 'models.whenOffline':['Models','When there is no connection'],
   'models.dailyTokenLimits':['Models','Soft limits for a day'], 'models.tokenCapDay':['Models','All models together, in tokens a day'], 'models.tokenCapMonth':['Models','All models together, in tokens a month'],
@@ -83,6 +83,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
         <ul className="muted">{restore.settingsKept.map(path=>{ const known = NARROWED_LABELS[path]; return <li key={path}>{known?`${t(known[0])}: ${t(known[1])}`:path}</li> })}</ul></div>}
       {!!restore.serversOff?.length && <p>{t('These MCP servers are off: {names}. A tool that this workspace did not allow is off too, and every other one asks first. Look at them in Connections before you turn them on.',{names:restore.serversOff.join(', ')})}</p>}
       {!!restore.chatsKept?.length && <p>{t('Chats that keep the model from before the restore, or stay on this computer as before: {count}',{count:count(restore.chatsKept.length)})}</p>}
+      {!!restore.casesHere?.length && <p>{t('Saved cases of Answer Eval that Solum answers on this computer now, because this workspace did not have the same ones with the same model: {count}. Pick a model for them again in the Scheduler if you want.',{count:count(restore.casesHere.length)})}</p>}
       {!!restore.pluginsLeftOut?.length && <p>{t('These memory plugins were not started, because this workspace did not have them: {names}. Add them again in Memory if you trust them.',{names:restore.pluginsLeftOut.join(', ')})}</p>}
       {!!restore.foldersLeftOut?.length && <p>{t('These memory folders were not connected, because this workspace did not have them connected: {folders}. Connect them again in Memory if they are yours.',{folders:restore.foldersLeftOut.join(', ')})}</p>}
       {!!restore.jobsOff?.length && <p>{t('These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.',{names:restore.jobsOff.map(id=>{ const job = jobs.find(item=>item.id===id); return job?jobName(job.id,job.type,job.name,t):id }).join(', ')})}</p>}

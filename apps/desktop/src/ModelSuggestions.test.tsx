@@ -6,7 +6,10 @@ import {
   type ModelSuggestionSummaryAnswer, type ModelUpdateState,
 } from './api'
 import { ModelSuggestions } from './components/ModelSuggestions'
+import { openedModels } from './openedModels'
 import { WorkspaceApi } from './workspace'
+import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
+import type { SettingsPatch } from '../../../packages/core/src/types'
 import { initializeI18n } from './i18n'
 
 const EMPTY_STATE: ModelUpdateState = { version: 1, decisions: {}, mutedProviders: [] }
@@ -502,3 +505,72 @@ describe('provider notice controls in the mounted model suggestions panel', () =
     expect(button('Mute new-model notices for ollama').disabled).toBe(true)
   })
 });
+
+describe('Use it', () => {
+  const codex = (modelId: string, fast: boolean | null = null) => makeSuggestion(modelId, { provider: 'codex', providerName: 'Codex', providerKind: 'cli', facts: { ...makeSuggestion(modelId).facts, name: modelId.slice(6).toUpperCase(), fast } })
+  const names: Record<string, string> = { 'codex/gpt-5': 'GPT-5 (Codex)', 'codex/gpt-5/fast': 'GPT-5 (Codex) · Fast' }
+  const settingsOf = (models: SettingsPatch['models']) => mergeSettings(DEFAULT_SOLUM_SETTINGS, { models })
+  const pick = vi.fn((_: string, apply: () => void) => apply()), used = vi.fn()
+  const show = (models: SettingsPatch['models']) => {
+    const view = (of: SettingsPatch['models']) => <ModelSuggestions pollMs={0} defaultOpen use={{ settings: settingsOf(of).models, nameOf: id => names[id] ?? id, pick, used }}/>
+    const { rerender } = render(view(models))
+    return (of: SettingsPatch['models']) => rerender(view(of))
+  }
+  beforeEach(() => { act(() => initializeI18n().setPreference('en')); pick.mockClear(); used.mockClear() })
+  afterEach(cleanup)
+
+  it('says what would change, changes exactly that by one press, and compares with the new default afterwards', async () => {
+    const card = codex('codex/gpt-6', true), after = settingsOf({ defaultProvider: 'codex/gpt-6/fast' })
+    listAnswer = answerOf([card])
+    const use = vi.spyOn(api, 'useModelSuggestion').mockResolvedValue({ settings: after })
+    const again = show({ defaultProvider: 'codex/gpt-5/fast' })
+    await screen.findByText('Default model: GPT-5 (Codex) · Fast → codex/gpt-6/fast')
+    listAnswer = answerOf([])
+    fireEvent.click(screen.getByRole('button', { name: /^Use codex\/gpt-6: / }))
+    await waitFor(() => expect(used).toHaveBeenCalledExactlyOnceWith(after))
+    expect(pick).toHaveBeenCalledExactlyOnceWith('codex/gpt-6/fast', expect.any(Function))
+    expect(use).toHaveBeenCalledExactlyOnceWith({ provider: 'codex', modelId: 'codex/gpt-6', fingerprint: card.fingerprint }, { from: 'codex/gpt-5/fast', to: 'codex/gpt-6/fast', places: ['default'] })
+    const calls = listMock.mock.calls.length
+    again({ defaultProvider: 'codex/gpt-6/fast' })
+    await waitFor(() => expect(listMock.mock.calls.length).toBe(calls + 1))
+    expect(screen.getByText(/^“GPT-6” is used now\./)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Use codex/ })).toBeNull()
+  })
+
+  it('has one press for each model that stands in a role, and none where nothing of the provider does', async () => {
+    listAnswer = answerOf([codex('codex/gpt-6')])
+    const again = show({ routingMode: 'auto', taskOverrides: { chat: 'codex/gpt-5', coding: 'codex/gpt-5', writing: 'codex/gpt-4' } })
+    expect((await screen.findByRole('button', { name: 'Use codex/gpt-6: Chat, Coding: GPT-5 (Codex) → GPT-6' })).textContent).toBe('Use instead of GPT-5 (Codex)')
+    expect(screen.getByRole('button', { name: 'Use codex/gpt-6: Writing: codex/gpt-4 → GPT-6' })).toBeTruthy()
+    again({ routingMode: 'auto', taskOverrides: { chat: 'claude' } })
+    expect(screen.getByText(/^Solum picks the model by itself now/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^Use codex/ })).toBeNull()
+    again({ routingMode: 'auto', taskOverrides: { chat: 'codex/gpt-6' } })
+    expect(screen.getByText('You use this model already.')).toBeTruthy()
+  })
+
+  it('names what it is when the default is of another provider, waits for the yes to its terms, and keeps the card when it is refused', async () => {
+    listAnswer = answerOf([codex('codex/gpt-6')])
+    const use = vi.spyOn(api, 'useModelSuggestion').mockRejectedValue(new Error('Your choice of models has changed since this was shown.'))
+    let yes = () => {}
+    pick.mockImplementationOnce((_, apply) => { yes = apply })
+    show({ defaultProvider: 'claude' })
+    const button = await screen.findByRole('button', { name: 'Use codex/gpt-6: Default model: claude → GPT-6' })
+    expect(button.textContent).toBe('Use as default model')
+    fireEvent.click(button)
+    expect(use).not.toHaveBeenCalled()
+    await act(async () => yes())
+    expect(await screen.findByText(/Your choice of models has changed/)).toBeTruthy()
+    expect(used).not.toHaveBeenCalled()
+    expect(screen.getByText('GPT-6')).toBeTruthy()
+  })
+
+  it('opens by itself when the notice has led there', async () => {
+    listAnswer = answerOf([codex('codex/gpt-6')])
+    openedModels.set()
+    render(<ModelSuggestions pollMs={0}/>)
+    expect(await screen.findByText('GPT-6')).toBeTruthy()
+    // Without the settings there is no such button.
+    expect(screen.queryByRole('button', { name: /^Use / })).toBeNull()
+  })
+})

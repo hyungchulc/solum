@@ -21,17 +21,25 @@ export function namedChoice(id:string):NamedChoice|undefined {
 export const providerOfChoice=(id:string)=>namedChoice(id)?.provider??id;
 
 /** Bounded noncredential catalog only: never read config.toml, auth.json or custom model/provider paths. */
-export async function codexCatalog(home=process.env.CODEX_HOME||join(homedir(),".codex")):Promise<NamedChoice[]> {
+async function codexCache(home=process.env.CODEX_HOME||join(homedir(),".codex")):Promise<unknown> {
   let file:Awaited<ReturnType<typeof open>>|undefined;
   try {
     file=await open(join(home,"models_cache.json"),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
     const identity=await file.stat();
-    if(!identity.isFile()||identity.size<=0||identity.size>MAX_BYTES)return [];
+    if(!identity.isFile()||identity.size<=0||identity.size>MAX_BYTES)return;
     const buffer=Buffer.alloc(identity.size+1);
     const {bytesRead}=await file.read(buffer,0,buffer.length,0);
-    if(bytesRead!==identity.size)return [];
-    return parseCodexCatalog(JSON.parse(buffer.subarray(0,bytesRead).toString("utf8")));
-  }catch{return [];}finally{await file?.close().catch(()=>{});}
+    if(bytesRead!==identity.size)return;
+    return JSON.parse(buffer.subarray(0,bytesRead).toString("utf8"));
+  }catch{return;}finally{await file?.close().catch(()=>{});}
+}
+export const codexCatalog=async(home?:string):Promise<NamedChoice[]>=>parseCodexCatalog(await codexCache(home));
+/** How many tokens Codex itself lets a model take, by the same file. Undefined when it names none, or more than one. */
+export async function codexWindow(model:string,home?:string):Promise<number|undefined>{
+  const {models}=(await codexCache(home)??{}) as {models?:unknown},rows=(Array.isArray(models)&&models.length<=500?models:[]).filter(row=>row?.slug===model);
+  const {context_window:most,effective_context_window_percent:share=100}=rows.length===1?rows[0]:{} as Record<string,unknown>;
+  if(!Number.isSafeInteger(most)||most<1000||most>100_000_000)return;
+  return typeof share==="number"&&share>0&&share<=100?Math.floor(most*share/100):most;
 }
 export function parseCodexCatalog(raw:unknown):NamedChoice[]{
   if(!raw||typeof raw!=="object"||!Array.isArray((raw as {models?:unknown}).models))return [];
