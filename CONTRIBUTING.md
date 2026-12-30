@@ -21,6 +21,7 @@ Useful commands:
 | `pnpm build` | Builds `@solum/core`, `@solum/daemon` and `@solum/desktop` |
 | `pnpm test` | Runs the Vitest suites (core, desktop, daemon) |
 | `pnpm --filter @solum/core exec vitest run src/path/to/file.test.ts` | Runs one test file |
+| `node scripts/measure-responsiveness.mjs` | Measures how fast a built `solumd` answers on made-up small and large workspaces |
 | `pnpm tauri:dev` / `pnpm tauri:build` | Native desktop shell (needs Rust/Tauri prerequisites) |
 
 The macOS-only Swift package under `native/macos-capture` is **not part of `main` yet** (#29/#32 are drafts). Once it is merged (#11), build and test it on a Mac:
