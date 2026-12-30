@@ -25,6 +25,7 @@ const file = (path: string, text = 'x') => Object.defineProperty(new File([text]
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
+  vi.spyOn(api, 'notionReading').mockResolvedValue(null)
   refresh.mockClear(); localStorage.clear(); act(() => initializeI18n().setPreference('en'))
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -154,4 +155,49 @@ it('saves the zip that solumd made', async () => {
   await act(async () => fireEvent.click(button('Save a zip file')))
   expect([click.mock.instances.length, (click.mock.instances[0] as unknown as HTMLAnchorElement).download]).toEqual([1, expect.stringMatching(/^solum-notes-\d{4}-\d\d-\d\d\.zip$/)])
   expect((make.mock.calls as unknown as [Blob][])[0]![0].size).toBe(3)
+})
+
+const reading = (more = {}) => ({ id: 'n1', running: true, read: 0, known: 1, files: 0, ...more })
+const readNotion = async () => {
+  fireEvent.change(screen.getByLabelText('Token of the connection'), { target: { value: ' ntn_secret ' } })
+  await act(async () => fireEvent.click(button('Read from Notion')))
+}
+
+it('reads from Notion with a token that it does not keep, and shows what would happen before anything is written', async () => {
+  vi.useFakeTimers()
+  try {
+    const start = vi.spyOn(api, 'readNotion').mockResolvedValue(reading()), look = vi.spyOn(api, 'previewNotes').mockResolvedValue(preview({ format: 'notion', notes: [
+      note('Plan', { differences: [{ what: 'view', names: [] }, { what: 'unsupported', names: ['ai_block'] }] }), note('Half', { action: 'conflict', because: 'unread' })] }))
+    const bring = vi.spyOn(api, 'importNotes').mockResolvedValue({ result: { created: 1, updated: 0, proposed: 0, failed: [] } })
+    show()
+    await act(async () => {})
+    const states = vi.spyOn(api, 'notionReading').mockResolvedValue(reading({ read: 1, known: 1200, files: 2 }))
+    await readNotion()
+    expect(start).toHaveBeenCalledExactlyOnceWith('/w', 'ntn_secret')
+    expect((screen.getByLabelText('Token of the connection') as HTMLInputElement).value).toBe('')
+    expect(screen.getByRole('status').textContent).toBe('Reading from Notion: 1 of 1,200 pages, 2 files')
+    expect(button('Read from Notion').disabled).toBe(true)
+    states.mockResolvedValue(reading({ running: false, ready: true, read: 2, known: 2 }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(look).toHaveBeenCalledExactlyOnceWith({ workspace: '/w', source: { notion: 'n1' }, options: { destination: 'records', conflicts: 'skip' }, name: 'Notion' })
+    expect(bring).not.toHaveBeenCalled()
+    expect(screen.getByText('Does not come over: 2').closest('details')!.textContent).toMatch(/Notion does not give the views.*to other apps\.Plan: ai_block$/)
+    expect(screen.getByRole('list', { name: 'What would happen' }).textContent).toContain('Notion did not give all of it this time, so Solum leaves it as it is.')
+    await act(async () => fireEvent.click(button('Import 1')))
+    expect(bring).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: { notion: 'n1' } }), 'r1')
+  } finally { vi.useRealTimers() }
+})
+
+it('goes on with a reading that runs already, stops it, and says why one has failed', async () => {
+  const states = vi.spyOn(api, 'notionReading').mockResolvedValue(reading()), stop = vi.spyOn(api, 'stopNotion').mockResolvedValue(reading({ running: false, stopped: true }))
+  show()
+  await act(async () => {})
+  states.mockResolvedValue(reading({ running: false, stopped: true }))
+  await act(async () => fireEvent.click(button('Stop')))
+  expect(stop).toHaveBeenCalledExactlyOnceWith('n1')
+  expect(screen.getByRole('status').textContent).toBe('The reading was stopped. Nothing was imported.')
+  states.mockResolvedValue(reading({ running: false, error: 'x', errorText: { key: 'Notion could not be reached. Nothing was imported. Try again later.' } }))
+  vi.spyOn(api, 'readNotion').mockResolvedValue(reading())
+  await readNotion()
+  expect(screen.getByRole('alert').textContent).toBe('Notion could not be reached. Nothing was imported. Try again later.')
 })

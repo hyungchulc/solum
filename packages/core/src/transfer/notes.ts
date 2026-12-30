@@ -274,7 +274,7 @@ const isNotionAddress = (target: string) => /^https:\/\/(?:[\w-]+\.)*notion\.(?:
 /** Reads all notes with the files they link to. Nothing is written. */
 export async function readNotes(source: ImportSource): Promise<Bundle> {
   const { files: all, leftOut, origin } = await filesOf(source), room = counter();
-  const files = all.filter(({ path }) => isOurs(path)).sort((a, b) => (a.path < b.path ? -1 : 1));
+  const files = all.filter(({ path }) => source.notion || isOurs(path)).sort((a, b) => (a.path < b.path ? -1 : 1));
   const isExport = files.some(({ path }) => path === EXPORT_MARK);
   const isNotion = !isExport && files.some(({ path }) => (isMarkdown(path) || isCsv(path) || isHtml(path)) && nameOf(path.replace(/_all(?=\.csv$)/i, "")).id);
   const htmlPages = new Set<string>();
@@ -428,7 +428,7 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
     const title = lower(note.title.normalize("NFC"));
     byTitle.set(title, byTitle.has(title) ? null : note);
   }
-  if (isNotion) for (const { path } of files) {
+  if (isNotion && !source.notion) for (const { path } of files) {
     // The page over all of an export, which only links to the others, and tables that are there twice.
     if (!isNote(path) && !isCsv(path) && !used.has(path) && !/^(?:.*\/)?index\.html$/i.test(path) && !leftOut.some((file) => file.path === path)) leftOut.push({ path, reason: "unused" });
   }

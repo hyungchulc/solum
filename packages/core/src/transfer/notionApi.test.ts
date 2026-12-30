@@ -220,6 +220,13 @@ describe("reading a workspace of Notion", () => {
     expect([titled("All").attachments.map(({ name }) => name), db.countRecords()]).toEqual([["notes.md"], 2]);
   });
 
+  it("takes any title and any name of a file", async () => {
+    const odd = [["node_modules", ".env"], ["../../etc", "a/b#1 (2).txt"], ["", `${"f".repeat(300)}.html`], ["<b>&amp;", `x ${OTHER}.csv`]] as const;
+    odd.forEach(([title, name], i) => notion.page(id(50 + i), title, top, [notion.block("file", { type: "file", file: notion.file("plain", "x").file, name })]));
+    const { seen } = await bring();
+    expect(seen.notes.map(({ title, files, missing }) => [title, files, missing])).toEqual(expect.arrayContaining([["node_modules", 1, []], ["../../etc", 1, []], ["Untitled", 1, []], ["<b>&amp;", 1, []]]));
+  });
+
   it("puts pages of one name with files of one name apart", async () => {
     const image = (name: string, content: string) => notion.block("image", notion.file(name, content));
     notion.page(HOME, "Log", top, [image("a.png", "1"), notion.sub("child_page", LATE, "Day")]);
