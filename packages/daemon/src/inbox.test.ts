@@ -171,7 +171,8 @@ describe("the inbox for agents outside", () => {
     expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(401);
     expect((await ok("PATCH", "", { url: "" })).door).toMatchObject({ url: "" });
     await ok("GET", "/funnel");
-    await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED/);
+    // Whoever keeps the port is a program of its own, and needs a moment to end. Until then a connection can still be cut off instead.
+    await vi.waitFor(() => expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED/), { timeout: 5000, interval: 50 });
     await new Promise((resolve) => taken.close(resolve));
   });
 
