@@ -76,6 +76,7 @@ pub fn safe_link(text:&str)->Option<String>{
     (value.as_str().len()<=MAX_URL).then(||value.to_string())
 }
 pub fn valid_name(name:&str)->bool{
+    if name=="solum-sidebar-layout.json"{return true}
     if matches!(name,"solum-sent.json"|"solum-sent.csv"){return true}
     let date=name.strip_prefix("solum-notes-").and_then(|s|s.strip_suffix(".zip"))
         .or_else(||name.strip_prefix("solum-problem-report-").and_then(|s|s.strip_suffix(".txt")));
@@ -145,6 +146,7 @@ mod tests{
         for url in ["javascript:alert(1)","file:///etc/passwd","https://me:pass@example.invalid/","https://example.invalid/%0d%0a","https://example.invalid/%250a","mailto:fixture@example.invalid?bcc=other@example.invalid","mailto:fixture@example.invalid%0d%0aBcc:other@example.invalid","mailto:one@example.invalid,two@example.invalid","mailto:one@example.invalid#other","https:\\example.invalid"]{assert!(safe_link(url).is_none(),"{url}");}
     }
     #[test] fn exact_export_names_and_canonical_bounded_content(){
+        assert!(valid_name("solum-sidebar-layout.json")&&!valid_name("solum-dashboard-layout.json"));
         assert_eq!(decode("solum-problem-report-2030-01-01.txt","YQ=="),Some(vec![b'a']));
         for name in ["../solum-sent.csv","fake.txt","solum-sent.exe","solum-notes-2030-01-01.zip/","solum-sent.csv\n"]{assert!(!valid_name(name));}
         for data in ["YQ","YQ===","YQ==\n","Y!Q="]{assert!(decode("solum-sent.csv",data).is_none());}

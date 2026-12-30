@@ -526,7 +526,7 @@ describe('desktop workflow preservation', () => {
     vi.spyOn(api,'sidebarLayout').mockImplementation(async()=>entry())
     const save=vi.spyOn(api,'resetSidebarPreset').mockImplementation(async preset=>{selected=preset;return {kind:'sidebar',presetId:preset,...entry()}})
     const {unmount}=render(h(App)); await screen.findByRole('heading',{name:'Home'})
-    const names=()=>within(screen.getByRole('navigation',{name:'Workspace navigation'})).getAllByRole('button').map(b=>b.textContent)
+    const names=()=>within(screen.getByRole('navigation',{name:'Workspace navigation'})).getAllByRole('button').filter(b=>!b.closest('h2')).map(b=>b.textContent)
     expect(names()).toContain('One DB');expect(names()).not.toContain('Search');expect(names()).not.toContain('Usage')
     fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
     fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
