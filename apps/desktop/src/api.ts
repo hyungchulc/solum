@@ -55,6 +55,7 @@ import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { DatabaseRecovery, DatabaseIntegrityReport } from '../../../packages/core/src/db/recovery'
 import type { ModelSwitch } from '../../../packages/core/src/models/modelSwitch'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
+import type { Brief, BriefItem } from '../../../packages/core/src/scheduler/brief'
 import type { ErrorPlace, RecoveryStatus } from '../../../packages/core/src/recovery/recovery'
 import type { ErrorEntry } from '../../../packages/core/src/recovery/errorLog'
 import type { StopNotice, StoppedWork } from '../../../packages/core/src/recovery/stopped'
@@ -211,6 +212,7 @@ export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> 
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
+export type { Brief, BriefItem }
 export type { OwnJob, OwnJobPreview, OwnJobSettings }
 export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, StoppedWork, UnclearAsk }
 export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent"> { receiptId: string; recordId: string; title: string }
@@ -655,6 +657,9 @@ export const api = {
 
   openDesktopLink:(address:string,language:string)=>desktopAction<boolean>('desktop_open_link',{address,language}),
   saveDesktopFile:(name:string,contentBase64:()=>Promise<string>,language:string)=>desktopAction<string|null>('desktop_save_file',async()=>({name,contentBase64:await contentBase64(),language})),
+  /** The brief of this morning as things are now. Null when there is none for today. */
+  brief: async () => (await request<{brief:Brief|null}>('brief')).brief,
+  dropFromBrief: (item:string) => post<{dropped:true}>('brief/drop',{item}),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   recovery: () => request<{recovery:RecoveryState}>('recovery'),

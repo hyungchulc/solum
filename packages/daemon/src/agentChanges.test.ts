@@ -196,7 +196,7 @@ it("keeps what a stop left unclear, tells the agent and the user, and does nothi
   const wanted = { jobId: "brief", agent: "codex" };
   await tool("scheduler_run", wanted); await tool("db_create_record", note("Waits", "codex"));
   const job = (await asks()).find(({ change }) => change.kind === "job")!;
-  let goOn = () => {}; const hub = vi.spyOn(ctx.memoryHub, "status").mockImplementation(() => new Promise((_, reject) => { goOn = () => reject(new Error("gone")); }));
+  let goOn = () => {}; const hub = vi.spyOn(ctx.memoryHub.getAdapter("memory-forest"), "listProposals").mockImplementation(() => new Promise((_, reject) => { goOn = () => reject(new Error("gone")); }));
   const answered = answer(job, "once").catch(() => undefined);
   await vi.waitFor(() => expect(hub).toHaveBeenCalled());
   expect(await status("scheduler_run", wanted)).toBe("doing");
@@ -225,7 +225,7 @@ it("uses up no yes for what did not begin: a record that cannot be written, a jo
   ctx.db.sqlite.exec("CREATE TRIGGER cut BEFORE UPDATE ON agent_asks WHEN NEW.state = 'done' BEGIN SELECT RAISE(ABORT, 'Cut'); END");
   expect((await answer(record!, "once")).status).toBeGreaterThanOrEqual(400); expect(titled("Whole")).toEqual([]);
   ctx.db.sqlite.exec("DROP TRIGGER cut");
-  let goOn = () => {}; const hub = vi.spyOn(ctx.memoryHub, "status").mockImplementation(() => new Promise((_, reject) => { goOn = () => reject(new Error("gone")); }));
+  let goOn = () => {}; const hub = vi.spyOn(ctx.memoryHub.getAdapter("memory-forest"), "listProposals").mockImplementation(() => new Promise((_, reject) => { goOn = () => reject(new Error("gone")); }));
   const running = ctx.scheduler.runJobNow("brief", ctx.memoryHub); await vi.waitFor(() => expect(hub).toHaveBeenCalled());
   expect((await answer(job!, "once")).data.error).toBe("Job is already running"); goOn(); await running; hub.mockRestore();
   ctx.scheduler.halt();
