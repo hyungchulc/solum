@@ -14,9 +14,11 @@ export class CalendarError extends McpError {
 
 export interface FoundCalendar {
   href: string; name: string;
+  /** What the server says of this account: it cannot change anything here. Missing when it says nothing. */
+  readonly?: boolean;
   /** It has no events, only tasks. */
   noEvents?: true;
-  /** It can hold tasks. `readonly` is what the server says of this account, and is missing when it says nothing. */
+  /** It can hold tasks. */
   tasks?: { readonly?: boolean };
 }
 export type Change =
@@ -30,7 +32,7 @@ export type Change =
 /** What is known of a file. A `stale` one is read again, whatever its ETag says. */
 export type KnownFiles = ReadonlyMap<string, { etag: string | null; stale: boolean }>;
 
-/** Where calendars come from. It only reads: there is nothing here that could change something at the other end. Tasks have a way of their own, see `CalDavTasks`. */
+/** Where calendars come from. It only reads: there is nothing here that could change something at the other end. What the user lets Solum write has ways of its own, see `CalDavTasks` and `EventWriting`. */
 export interface CalendarProvider {
   calendars(signal: AbortSignal): Promise<FoundCalendar[]>;
   changes(calendar: { href: string; token: string | null }, known: KnownFiles, signal: AbortSignal): AsyncGenerator<Change>;

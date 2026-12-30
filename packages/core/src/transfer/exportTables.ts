@@ -134,6 +134,8 @@ export const EXPORTED: Record<string, Kept> = {
   calendars: { file: "calendars", plain: "id account_id name synced_at", flags: "chosen", not: "href token" },
   // Which event became which record.
   calendar_events: { file: "calendar-events", plain: "calendar_id uid day record_id", flags: "gone", not: "href starts seen" },
+  // What the user has let Solum write there.
+  calendar_writes: { file: "calendar-writing", plain: "calendar_id new_since", flags: "writes readonly", not: "missing missing_go" },
   // The lists of tasks, what the user has allowed for each, and which task became which record.
   calendar_task_lists: { file: "calendar-task-lists", plain: "id account_id name new_since synced_at", flags: "chosen writes readonly", not: "href mark unread withheld missing missing_go" },
   calendar_tasks: { file: "calendar-tasks", plain: "list_id uid record_id", flags: "gone", not: "href etag seen record_at sent held wish" },
@@ -222,6 +224,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "extension_places",
   // What was last read of each file of a calendar: marks of its server, without a word of an event.
   "calendar_files",
+  // What is still to go to a calendar, and answers about deleted events: about this computer and its server.
+  "calendar_event_writes",
   // What each program last reported about its limits; it comes again with the next answer.
   "model_limits",
   // Derived LLM context caches are reconstructed from canonical turns, not exported.

@@ -6,8 +6,9 @@ import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { told } from "../texts.js";
 import type { ExclusionRules, OneDbRecord } from "../types.js";
 import type { CalDav } from "./caldav.js";
+import { deadline, nextMoment, notTaken, pathFor, tooMany } from "./icsText.js";
 import { digest, type CalendarError, type FoundCalendar } from "./provider.js";
-import { CalDavTasks, cleanNotes, cleanTitle, deadline, type TaskFile } from "./tasks.js";
+import { CalDavTasks, cleanNotes, cleanTitle, type TaskFile } from "./tasks.js";
 
 export const TASK_TABLES = `
 CREATE TABLE IF NOT EXISTS calendar_task_lists (
@@ -204,13 +205,9 @@ export class TaskLists {
     step(() => sqlite.prepare("UPDATE calendar_task_lists SET mark = ?, synced_at = ? WHERE id = ?").run(errands.length ? null : standing.mark ?? null, now(), id));
   }
 
-  /** A transaction that ends in a later millisecond than everything in it. The time of a record tells whether it has changed since, and so a change right after this one has another time. */
+  /** A transaction that ends in a later millisecond than everything in it. */
   private settled<T>(work: () => T): T {
-    return this.db.transaction(() => {
-      const done = work(), at = Date.now();
-      while (Date.now() === at) { /* At most a millisecond. */ }
-      return done;
-    });
+    return this.db.transaction(() => { const done = work(); nextMoment(); return done; });
   }
 
   /** Whether something here is to go to this list. */
@@ -246,7 +243,7 @@ export class TaskLists {
     const there = new Set(items.keys()), isThere = (link: Row) => there.has(link.uid as string) || tasks.unread.has(link.href as string);
     // A server that has lost everything, or shows another account, does not empty One DB.
     const live = [...links.values()].filter((link) => !link.gone && !link.sent && this.db.getRecord(link.record_id as string)), missing = live.filter((link) => !isThere(link));
-    const many = (missing.length > 2 && missing.length === live.length) || (missing.length > 9 && missing.length * 2 > live.length), go = missing.length <= Number(list.missing) ? list.missing_go : null;
+    const many = tooMany(missing.length, live.length), go = missing.length <= Number(list.missing) ? list.missing_go : null;
     sqlite.prepare("UPDATE calendar_task_lists SET missing = ?, missing_go = NULL, unread = ? WHERE id = ?").run(many && !go ? missing.length : 0, tasks.unread.size, id);
     if (many && !go) { sqlite.prepare("UPDATE calendar_task_lists SET mark = NULL WHERE id = ?").run(id); return undefined; }
 
@@ -393,7 +390,7 @@ export class TaskLists {
       // A new one goes to one list only, and only while this is the list for new ones. Noted before it goes out, so one whose answer is lost is known when it is seen there.
       const known = sqlite.prepare("SELECT list_id, uid FROM calendar_tasks WHERE record_id = ?").all(mine) as Row[];
       if (!errand.revision && (known.length ? !known.every((one) => one.list_id === list && one.uid === uid) : row.new_since === null)) return "skip";
-      if (!errand.revision) this.note(list, uid, { href: tasks.pathOf(place, uid), record: mine, seen: digests(errand.next), at: errand.at, held: 0, sent: true });
+      if (!errand.revision) this.note(list, uid, { href: pathFor(place, uid), record: mine, seen: digests(errand.next), at: errand.at, held: 0, sent: true });
       return "go";
     });
     if (ready !== "go") return ready === "skip";
@@ -412,8 +409,7 @@ export class TaskLists {
       if (errand.kind === "delete" && (status === 404 || status === 410)) { /* Somebody else has done it already. */ }
       // Changed there in between. The next pass reads what it is now.
       else if (status === 412) return true;
-      // This one is not taken. The others can be, and it is not sent again before something about it changes.
-      else if (status >= 400 && status < 500 && ![401, 408, 429].includes(status)) {
+      else if (notTaken(status)) {
         this.db.transaction(() => sqlite.prepare("UPDATE calendar_tasks SET held = 3, wish = NULL, record_at = COALESCE(?, record_at) WHERE list_id = ? AND uid = ?").run("at" in errand ? errand.at : null, list, uid));
         return true;
       } else throw error;
@@ -429,7 +425,7 @@ export class TaskLists {
         const other = this.bring(record, errand.next, { ...errand.next, ...Object.fromEntries(lost.map((key) => [key, errand.lost[key] ?? undefined])) }, file);
         at = this.db.updateRecord(mine, { title: record.title, body: record.body, status: record.status, priority: record.priority, dueAt: record.dueAt ?? null }, this.options.actor)?.updatedAt ?? other.updatedAt;
       }
-      this.note(list, uid, { href: file?.href ?? tasks.pathOf(place, uid), etag, record: mine, seen: digests(errand.next), at, held: 0 });
+      this.note(list, uid, { href: file?.href ?? pathFor(place, uid), etag, record: mine, seen: digests(errand.next), at, held: 0 });
     });
     return true;
   }

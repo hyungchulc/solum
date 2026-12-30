@@ -8,7 +8,7 @@ import { escapeXml, readXml, type Xml } from "./xml.js";
 const DAV = "DAV:|", CAL = "urn:ietf:params:xml:ns:caldav|";
 const NAMESPACES = 'xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:S="http://calendarserver.org/ns/"';
 /** How many events are asked for at once. */
-const AT_ONCE = 50;
+export const AT_ONCE = 50;
 const MOST_FILES = 20_000;
 
 interface Answer { href: string; status: number; props: Map<string, Xml> }
@@ -123,7 +123,7 @@ export class CalDav implements CalendarProvider {
         // Without the list of what can be in it, everything can (RFC 4791, 5.2.3).
         const holds = (kind: string) => !kinds?.children.length || kinds.children.some(({ attributes }) => attributes?.name?.toUpperCase() === kind), readonly = readonlyIn(props);
         if (!all(props.get(`${DAV}resourcetype`) ?? NOTHING, `${CAL}calendar`).length || !(holds("VEVENT") || holds("VTODO"))) continue;
-        found.set(href, { href, ...(!holds("VEVENT") && { noEvents: true as const }), ...(holds("VTODO") && { tasks: { ...(readonly !== undefined && { readonly }) } }), name: props.get(`${DAV}displayname`)?.text.trim().slice(0, 200) || (samePath(new URL(href).pathname).split("/").at(-1) ?? href) });
+        found.set(href, { href, ...(readonly !== undefined && { readonly }), ...(!holds("VEVENT") && { noEvents: true as const }), ...(holds("VTODO") && { tasks: { ...(readonly !== undefined && { readonly }) } }), name: props.get(`${DAV}displayname`)?.text.trim().slice(0, 200) || (samePath(new URL(href).pathname).split("/").at(-1) ?? href) });
       }
     }
     return [...found.values()];
@@ -148,23 +148,31 @@ export class CalDav implements CalendarProvider {
     const wanted = [...listed].filter(([href, etag]) => etag === null || known.get(href)?.stale !== false || known.get(href)?.etag !== etag).map(([href]) => href);
     for (const [href, { stale }] of known) if (stale && !listed.has(href) && !gone.has(href)) wanted.push(href);
     for (let index = 0; index < wanted.length; index += AT_ONCE) {
-      const asked = new Set(wanted.slice(index, index + AT_ONCE));
-      const { answers } = await this.send(place, "REPORT", `<C:calendar-multiget ${NAMESPACES}><D:prop><D:getetag/><C:calendar-data/></D:prop>${[...asked].map((href) => `<D:href>${escapeXml(href)}</D:href>`).join("")}</C:calendar-multiget>`, "1", signal);
-      for (const { href: raw, status, props } of answers) {
-        // It is told as it was asked for, so one event does not become two because of how its path is written.
-        const path = this.pathOf(raw, place), href = path && (asked.has(path) ? path : [...asked].find((one) => samePath(one) === samePath(path)));
-        if (!href) continue;
-        const text = props.get(`${CAL}calendar-data`)?.text;
-        if (status === 404 || status === 410) gone.add(href);
+      const asked = wanted.slice(index, index + AT_ONCE), got = await this.files(calendar.href, asked, signal);
+      for (const href of asked) {
+        const file = got.get(href);
+        if (file === null) gone.add(href);
         // The ETag of the list, and not the one that comes along here: when both differ, it has changed in between, and is asked for once more.
-        else if (text?.trim()) yield { href, etag: listed.get(href) ?? known.get(href)?.etag ?? props.get(`${DAV}getetag`)?.text.trim() ?? null, text };
-        else continue;
-        asked.delete(href);
+        else if (file) yield { href, etag: listed.get(href) ?? known.get(href)?.etag ?? file.etag ?? null, text: file.text };
+        else yield { href, missing: true };
       }
-      for (const href of asked) yield { href, missing: true };
     }
     for (const href of gone) yield { href, gone: true };
     yield { token: next };
+  }
+
+  /** These files as they are now, at most `AT_ONCE`. Null for one that is not there. One that the server says nothing of is left out. */
+  async files(calendar: string, asked: readonly string[], signal: AbortSignal): Promise<Map<string, { etag?: string; text: string } | null>> {
+    const place = new URL(calendar), found = new Map<string, { etag?: string; text: string } | null>();
+    const { answers } = await this.send(place, "REPORT", `<C:calendar-multiget ${NAMESPACES}><D:prop><D:getetag/><C:calendar-data/></D:prop>${asked.map((href) => `<D:href>${escapeXml(href)}</D:href>`).join("")}</C:calendar-multiget>`, "1", signal);
+    for (const { href: raw, status, props } of answers) {
+      // It is told as it was asked for, so one event does not become two because of how its path is written.
+      const path = this.pathOf(raw, place), href = path && (asked.includes(path) ? path : asked.find((one) => samePath(one) === samePath(path)));
+      if (!href || found.has(href)) continue;
+      const text = props.get(`${CAL}calendar-data`)?.text;
+      if (status === 404 || status === 410) found.set(href, null); else if (text?.trim()) found.set(href, { etag: props.get(`${DAV}getetag`)?.text.trim() || undefined, text });
+    }
+    return found;
   }
 
   /** A mark that is another one as soon as anything in the calendar has changed, where the server has such a thing, and whether it lets this account change something now. */
