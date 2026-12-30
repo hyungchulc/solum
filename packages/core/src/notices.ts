@@ -72,8 +72,9 @@ const SCORES: Partial<Record<SchedulerJob["type"], string>> = { retrieval_eval: 
 export class Notices {
   constructor(private readonly db: OneDb, private readonly hub: MemoryHub) {
     db.sqlite.exec(SCHEMA);
-    // The scheduler adds it as well, and may not have been here yet.
+    // The scheduler adds them as well, and may not have been here yet.
     addColumn(db, "scheduler_runs", "late", "TEXT");
+    addColumn(db, "scheduler_jobs", "time_zone", "TEXT NOT NULL DEFAULT ''");
   }
 
   async list(now = new Date()): Promise<NoticeList> {
