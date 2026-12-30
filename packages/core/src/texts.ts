@@ -1111,6 +1111,12 @@ export const ERROR_TEXTS = [
   "Apple Contacts answered with the error {code}.",
   "Apple Contacts could not be read. Try again.",
   "Connect Apple Contacts first.",
+
+  // Where the user is, for one message of the Home chat. See daemon/homeLocation.ts.
+  "Location was switched off meanwhile, so nothing was sent. Answer without it, or switch it on under Connections.",
+  "This is not the position that Solum can send. Look it up again.",
+  "This position was looked up too long ago. Look it up again.",
+  "Solum asks each time before a model gets where you are.",
   "Write at least {count} characters of the name.",
   // The Mail app on a Mac, and a draft for it. See connectors/appleMail.ts and appleMailDraft.ts.
   "Apple Mail can only be used on a Mac.",

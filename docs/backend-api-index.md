@@ -369,7 +369,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 ¹ In the packaged app also the credential of the start and the exact `X-Solum-Workspace` (403 without them, 409 for another
 workspace), checked in `forestGrants.ts`. The notice of an ask and the card in Security use these routes.
 
-### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, MCP servers, extensions & skills (30, and 8 of #491, 5 of #490 and 8 of #489 that came after the count above)
+### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, Location, MCP servers, extensions & skills (30, and 8 of #491, 7 of #490 and 8 of #489 that came after the count above)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -400,6 +400,8 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/apple-mail/open` | yes | starts | mail text | #489 | The text of one mail (`id`) that the last search has shown, and the names of its attachments. Stored and logged nowhere |
 | POST | `/api/apple-mail/draft` | yes | starts | addresses, text | #489 | Opens a draft in Mail with `to` (1–20, one address each), `subject` and `text`, and says whether Mail has exactly that. Sends nothing |
 | POST | `/api/apple-mail/stop` | yes | — | — | #489 | Ends what is being asked |
+| GET | `/api/apple-location` | — | read | — | #490 | Whether a model in Home may ask where this Mac is: `supported`, `on`, `exact`. Never a position, and never asks macOS |
+| PUT | `/api/apple-location` | yes | write | — | #490 | Switches that on or off (`on`, `exact`). Off, it also forgets `exact` |
 | GET | `/api/mcp/servers` | — | read | no secrets | — | Lists MCP servers (secrets as **names** only) and current grants |
 | POST | `/api/mcp/servers` | yes | write | — | — | Adds an MCP server (starts/asks it once) |
 | POST | `/api/mcp/servers/:id/refresh` | yes | write | — | — | Refreshes an MCP server's tools |
