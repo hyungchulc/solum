@@ -189,6 +189,18 @@ export class ConnectorStore {
     this.writeService(connectorId, serviceId, { state: "authenticated", scopes: cleanScopes(input.scopes), enabled, clearError: true });
   }
 
+  /** Previously saved scope evidence may narrow with a new token. Never add scopes to unrelated services. */
+  retainGrantedScopes(connectorId: string, granted: readonly string[]): void {
+    this.define(connectorId);
+    const allowed = new Set(granted);
+    this.db.transaction(() => {
+      for (const service of this.services(connectorId)) {
+        const scopes = service.scopes.filter(scope => allowed.has(scope));
+        if (scopes.length !== service.scopes.length) this.writeService(connectorId, service.serviceId, { scopes });
+      }
+    });
+  }
+
   /** A read or write at the provider succeeded. */
   markConnected(connectorId: string, serviceId: string): void {
     this.define(connectorId, serviceId);

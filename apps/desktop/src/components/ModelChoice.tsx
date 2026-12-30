@@ -6,6 +6,7 @@ import { PRESETS, presetChanges, presetOf, startAuto, type Preset } from '../../
 import { changeText, EFFORT_NAMES, effortsToSet, MODE_NAMES, modelName, PRESET_HINTS, PRESET_NAMES, ROLES, TIER_NAMES } from '../modelChoice'
 import { useI18n } from '../i18n'
 import { Disclosure, SegmentedControl } from './ui'
+import { useRowDrag } from './rowDrag'
 import { Group, Row, useFocusOn, ValueInput } from './settingsParts'
 
 type Models = SolumSettings['models']
@@ -58,13 +59,13 @@ function Toggle({ id, label, hint, on, change }: { id: string; label: string; hi
 /** By buttons or by dragging. The same model is never in it twice. */
 export function OrderList({ label, order, models, save, pick }: { label: string; order: string[]; models: Bootstrap['models']; save: (order: string[]) => void; pick?: Props['pick'] }) {
   const { t } = useI18n()
-  const [dragged, setDragged] = useState<string>()
   // By its name, because the order can change in another window meanwhile.
   const move = (id: string, to: number) => { const next = order.filter(other => other !== id); if (order.includes(id)) save([...next.slice(0, to), id, ...next.slice(to)]) }
   const others = models.filter(({ id }) => id!=="solum-local" && !isChoosing(id) && !order.includes(id))
   // A model whose provider may learn from what is sent to it says so wherever Auto can be set to ask it.
   const shown = (id: string) => { const model = models.find(other => other.id === id); return (id==="solum-local"?t("No model"):modelName(models, id)) + (model?.learns ? ' · ' + t('May learn from what you send') : '') + (id==="grok"&&!models.some(model=>model.id===id&&model.available) ? ' · '+t("Unavailable") : '') }
   const list = useRef<HTMLOListElement>(null), focusOn = useFocusOn()
+  const { held, over, hold } = useRowDrag(list, label, (id, at) => { if (id !== at.id && order.includes(at.id)) move(id, order.indexOf(at.id)) })
   // A button that was pressed can be gone or have nothing left to do. The focus goes to the one next to it then.
   const pressed = (id: string, index: number, button: number) => focusOn(() => {
     const rows = [...list.current?.children ?? []] as HTMLElement[], row = rows.find(({ dataset }) => dataset.id === id) ?? rows[Math.min(index, rows.length - 1)]
@@ -72,8 +73,8 @@ export function OrderList({ label, order, models, save, pick }: { label: string;
     return buttons[button]?.disabled === false ? buttons[button] : buttons.find(({ disabled }) => !disabled)
   })
   return <><ol ref={list} className="provider-priority" aria-label={label}>
-    {order.map((id, index) => <li key={id} data-id={id} draggable data-dragged={dragged === id || undefined} onDragStart={event => { event.dataTransfer?.setData('text/plain', id); setDragged(id) }} onDragEnd={() => setDragged(undefined)}
-      onDragOver={event => { if (dragged !== undefined) event.preventDefault() }} onDrop={event => { event.preventDefault(); if (dragged !== undefined && dragged !== id) move(dragged, index); setDragged(undefined) }}>
+    {order.map((id, index) => <li key={id} data-id={id} className="touch-none select-none" data-dragged={held === id || undefined}
+      data-dragging={over?.id === id && held !== id || undefined} onPointerDown={event => hold(event, id)}>
       <span>{index + 1}. {shown(id)}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index + direction < 0 || index + direction >= order.length}
         aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', { item: modelName(models, id) })} onClick={() => { pressed(id, index, direction === -1 ? 0 : 1); move(id, index + direction) }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}
       <button type="button" className="icon" aria-label={t('Remove {item} from {label}', { item: modelName(models, id), label })} onClick={() => { pressed(id, index, 2); save(order.filter(other => other !== id)) }}><X/></button></li>)}

@@ -91,7 +91,8 @@ async function connectGmail(): Promise<void> {
   store.markConnected("google", "gmail");
   const dir = path.join(workspaceDir, "credentials-connectors");
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  await writeFile(path.join(dir, "google-tokens"), JSON.stringify({ access: FAKE_ACCESS, scopes: [READ_SCOPE], expiresAt: Date.now() + HOUR }), { mode: 0o600 });
+  await writeFile(path.join(dir, "google-account-subject"), "synthetic-account-subject", { mode: 0o600 });
+  await writeFile(path.join(dir, "google-tokens"), JSON.stringify({ subject: "synthetic-account-subject", access: FAKE_ACCESS, scopes: [READ_SCOPE], expiresAt: Date.now() + HOUR }), { mode: 0o600 });
 }
 
 async function call(method: string, route: string, body?: unknown) {
