@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  ConnectionGrantsCard, connectionGrantRow, groupGrantsByAgent, isMaskedAccountLabel, maskedAccountLabel, verifyRevokedIn,
+  ConnectionGrantsCard, connectionGrantRow, groupGrantsByAgent, isMaskedAccountLabel, maskedAccountLabel, parseGrantsView, verifyRevokedIn,
   type ConnectionGrantRevokeResult, type ConnectionGrantStatus, type ConnectionGrantView, type ConnectionGrantsView,
 } from './components/ConnectionGrantsCard'
 import { initializeI18n } from './i18n'
@@ -432,6 +432,31 @@ describe('ConnectionGrantsCard', () => {
     expect(client.loadGrants).toHaveBeenCalledTimes(4)
   })
 
+  it('does not treat a failed revoke as confirmed when the reloaded target is contradictory, and reports it as unknown', async () => {
+    const client = {
+      loadGrants: vi.fn()
+        .mockResolvedValueOnce(view([grant()]))
+        // The reloaded row says revoked and not revoked at the same time: the fail-closed UI flag must not
+        // count as proof that the revoke happened.
+        .mockResolvedValueOnce(view([grant({ status: 'revoked', revoked: false, active: false })])),
+      revokeGrant: vi.fn().mockRejectedValueOnce(new Error('socket closed before the response arrived')),
+    }
+    render(<ConnectionGrantsCard client={client} />)
+    await screen.findByText('1 active of 1')
+    fireEvent.click(screen.getByRole('button', { name: REVOKE_PICKLE }))
+    fireEvent.click(screen.getByRole('button', { name: CONFIRM_PICKLE }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The revoke request failed and its outcome is unconfirmed.')
+    expect(alert.textContent).toContain('The reloaded list shows this permission with conflicting or unrecognized details, so its state is unconfirmed.')
+    expect(alert.textContent).not.toContain('confirmed this permission is now revoked')
+    expect(document.body.textContent).not.toContain('confirmed this permission is now revoked')
+    const card = region()
+    expect(rowsOf(card)[0].getAttribute('data-grant-status')).toBe('unknown')
+    expect(rowsOf(card)[0].querySelector('button')).toBeNull()
+    expect(client.revokeGrant).toHaveBeenCalledTimes(1)
+    expect(client.loadGrants).toHaveBeenCalledTimes(2)
+  })
+
   it('labels retained rows and counts as last verified when the reload after a failed revoke also fails', async () => {
     const client = {
       loadGrants: vi.fn()
@@ -710,5 +735,25 @@ describe('ConnectionGrantsCard', () => {
     expect(verifyRevokedIn(listing, ID_1)).toBe('still-active')
     expect(verifyRevokedIn(listing, ID_2)).toBe('revoked')
     expect(verifyRevokedIn(listing, ID_3)).toBe('not-listed')
+    // The fail-closed revoked flag on a contradictory row is not proof of a revoke.
+    const contradictory = [
+      connectionGrantRow(grant({ id: ID_1, status: 'revoked', revoked: false }), 0)!,
+      connectionGrantRow(grant({ id: ID_2, status: 'active', revoked: true }), 1)!,
+      connectionGrantRow(grant({ id: ID_3, status: 'escalated' as ConnectionGrantStatus, revoked: false }), 2)!,
+    ]
+    expect(contradictory.every(row => row.ambiguous === (row.id !== ID_3))).toBe(true)
+    expect(verifyRevokedIn(contradictory, ID_1)).toBe('unknown')
+    expect(verifyRevokedIn(contradictory, ID_2)).toBe('unknown')
+    expect(verifyRevokedIn(contradictory, ID_3)).toBe('unknown')
+    // A contradicting duplicate turns the kept row ambiguous too.
+    const duplicated = [
+      grant({ id: ID_1, agentId: 'pickle', status: 'active', revoked: false }),
+      grant({ id: ID_1, agentId: 'pickle', status: 'revoked', revoked: true }),
+    ]
+    const parsedDuplicates = parseGrantsView({ grants: duplicated })
+    expect(parsedDuplicates.rows).toHaveLength(1)
+    expect(parsedDuplicates.rows![0].ambiguous).toBe(true)
+    expect(parsedDuplicates.duplicates).toBe(1)
+    expect(verifyRevokedIn(parsedDuplicates.rows!, ID_1)).toBe('unknown')
   })
 })

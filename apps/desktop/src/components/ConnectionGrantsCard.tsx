@@ -162,6 +162,7 @@ const COPY = {
     revoked: 'Reloading the list confirmed this permission is now revoked.',
     stillActive: 'The reloaded list still shows this permission as not revoked.',
     notListed: 'The reloaded list no longer lists this permission, so its state is unconfirmed.',
+    unknown: 'The reloaded list shows this permission with conflicting or unrecognized details, so its state is unconfirmed.',
     checkFailed: 'The list could not be reloaded, so the rows and counts shown were last verified before this attempt.',
   },
 } as const
@@ -250,6 +251,8 @@ export interface ConnectionGrantRow {
   scopesIncomplete: boolean
   status: GrantDisplayStatus
   revoked: boolean
+  /** The status and revoked fields (or a contradicting duplicate row) disagree: never proof of either state. */
+  ambiguous: boolean
   expiresAt?: string
   revokedAt?: string
 }
@@ -305,6 +308,7 @@ export function connectionGrantRow(entry: unknown, index: number): ConnectionGra
   const inconsistent = reportedStatus !== 'unknown' && typeof entry.revoked === 'boolean' && statusSaysRevoked !== flagSaysRevoked
   const status: GrantDisplayStatus = inconsistent ? 'unknown' : reportedStatus
   const revoked = statusSaysRevoked || flagSaysRevoked
+  const ambiguous = inconsistent
   const expiresAt = cleanTime(entry.expiresAt)
   const revokedAt = cleanTime(entry.revokedAt)
   return {
@@ -321,6 +325,7 @@ export function connectionGrantRow(entry: unknown, index: number): ConnectionGra
     scopesIncomplete,
     status,
     revoked,
+    ambiguous,
     ...(expiresAt !== undefined && { expiresAt }),
     ...(revokedAt !== undefined && { revokedAt }),
   }
@@ -353,7 +358,7 @@ export function parseGrantsView(answer: Dict): ConnectionGrantsListing {
       // becomes unknown, and either duplicate saying revoked keeps the Revoke button away (fail-closed).
       const kept = rows[existing]
       if (kept.status !== row.status || kept.revoked !== row.revoked) {
-        rows[existing] = { ...kept, status: 'unknown', revoked: kept.revoked || row.revoked }
+        rows[existing] = { ...kept, status: 'unknown', revoked: kept.revoked || row.revoked, ambiguous: true }
       }
       continue
     }
@@ -363,14 +368,19 @@ export function parseGrantsView(answer: Dict): ConnectionGrantsListing {
   return { rows, skipped, duplicates }
 }
 
-/** How the list shows a specific grant: revoked, still listed as not revoked, or not listed at all. */
-export type RevokeTargetState = 'revoked' | 'still-active' | 'not-listed'
-
-/** Checks the exact target grant in a validated list: what a revoke must be verified against. */
+/** How the list shows a specific grant: revoked (proven), still listed as not revoked, not listed, or ambiguous. */
+export type RevokeTargetState = 'revoked' | 'still-active' | 'not-listed' | 'unknown'
+/**
+ * Checks the exact target grant in a validated list: what a revoke must be verified against. Only a consistent
+ * `status: 'revoked'` with the revoked flag proves the revoke; the fail-closed UI flag on an ambiguous row (where
+ * either conflicting field or a contradicting duplicate says revoked) is not proof and returns `unknown`.
+ */
 export function verifyRevokedIn(rows: readonly ConnectionGrantRow[], id: string): RevokeTargetState {
   const found = rows.find(row => row.id === id)
   if (!found) return 'not-listed'
-  return found.revoked ? 'revoked' : 'still-active'
+  if (found.status === 'revoked' && found.revoked && !found.ambiguous) return 'revoked'
+  if (found.revoked || found.status === 'revoked' || found.status === 'unknown' || found.ambiguous) return 'unknown'
+  return 'still-active'
 }
 
 /** One agent heading and the grants that belong to it, in first-seen order. */
@@ -403,7 +413,7 @@ export function groupGrantsByAgent(rows: readonly ConnectionGrantRow[]): Connect
 /** The outcome notice after a revoke that the response did not verify. */
 export interface RevokeNotice {
   kind: 'request-failed' | 'response-unconfirmed'
-  reload: 'revoked' | 'still-active' | 'not-listed' | 'failed'
+  reload: 'revoked' | 'still-active' | 'not-listed' | 'unknown' | 'failed'
 }
 
 const STATUS_TONE: Record<GrantDisplayStatus, StatusTone> = {
@@ -556,7 +566,7 @@ export function ConnectionGrantsCard({ client, workspaceKey, heading = 'Agent co
       return
     }
     const state = verifyRevokedIn(reloaded.rows, row.id)
-    setNotice({ kind, reload: state === 'revoked' ? 'revoked' : state === 'still-active' ? 'still-active' : 'not-listed' })
+    setNotice({ kind, reload: state })
   }, [client, run])
 
   const rows = data?.rows
@@ -627,7 +637,9 @@ export function ConnectionGrantsCard({ client, workspaceKey, heading = 'Agent co
             ? COPY.notice.revoked
             : notice.reload === 'still-active'
               ? COPY.notice.stillActive
-              : COPY.notice.notListed}</p>
+              : notice.reload === 'not-listed'
+                ? COPY.notice.notListed
+                : COPY.notice.unknown}</p>
       </div>}
       <div className="card space-y-4">
         <p className="muted">{COPY.note}</p>
