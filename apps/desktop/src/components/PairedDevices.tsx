@@ -8,7 +8,8 @@ import { QrPicture } from './QrPicture'
 import { CopyText, StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
 
 type Right = DevicesState['devices'][number]['may'][number]
-export const RIGHTS = { note:'Write quick notes', today:'See the tasks and events that are due today or overdue' } as const satisfies Record<Right,MessageKey>
+export const RIGHTS = { note:'Write quick notes', today:'See the tasks and events that are due today or overdue', done:'Check off tasks that are due today or overdue' } as const satisfies Record<Right,MessageKey>
+const ORDER = Object.keys(RIGHTS) as Right[]
 const LOOK_MS = 3_000
 /** Funnel, the public way of Tailscale, cannot use this port. */
 const OUTSIDE = 9443
@@ -31,6 +32,8 @@ export function PairedDevices() {
     const timer = setTimeout(()=>setCode(undefined),left)
     return ()=>clearTimeout(timer)
   },[code,good])
+  /** What is switched off in a question, by its id and the right. All is on until then. */
+  const [off,setOff] = useState<ReadonlySet<string>>(new Set())
   /** What the user has done last wins over a look that was on its way. */
   const turn = useRef(0)
   const shown = useCallback((next:DevicesState) => { turn.current++;setState(next);setLost('') },[])
@@ -48,7 +51,10 @@ export function PairedDevices() {
   },[api])
   const act = (work:()=>Promise<DevicesState>) => run('devices',async()=>shown(await work()))
   if (!state) return lost ? <p role="alert">{lost}</p> : null
-  const {door,waiting,devices} = state, given = address ?? door.address, may = (rights:Right[]) => rights.map(right=>t(RIGHTS[right])).join(' · ')
+  const {door,waiting,wishes,devices} = state, given = address ?? door.address, may = (rights:Right[]) => rights.map(right=>t(RIGHTS[right])).join(' · ')
+  const chosen = (question:string,rights:Right[]) => rights.filter(right=>!off.has(question+' '+right))
+  const question = (id:string,name:string,rights:Right[]) => <ul className="space-y-2">{rights.map(right=>{ const key = id+' '+right;return <li key={right} className="flex items-center gap-3">
+    <Toggle label={t('{name} may: {what}',{name,what:t(RIGHTS[right])})} checked={!off.has(key)} disabled={!!busy} onChange={on=>setOff(now=>{ const next = new Set(now);if (on) next.delete(key); else next.add(key);return next })}/><span>{t(RIGHTS[right])}</span></li> })}</ul>
   return <section className="space-y-3">
     <h2>{t('Your phone and other devices')}</h2>
     <article className="card space-y-3" aria-label={t('Your phone and other devices')}>
@@ -59,7 +65,7 @@ export function PairedDevices() {
       {(lost||error) && <p role="alert">{error||lost}</p>}
       {door.problem && <p role="alert">{errorText(door.problem.error,door.problem.text,locale)}</p>}
       {asking && !door.enabled && <form role="group" aria-label={t('Let devices in?')} className="warning rounded-lg p-3 space-y-2" onSubmit={e=>{ e.preventDefault();void act(()=>api.changeDevices({enabled:true,port:Number(port)})).then(done=>{ if (done) setAsking(false) }) }}>
-        <p>{t('Solum then takes requests on another port of this computer. A device can do nothing there until you have said yes to it, and then only what you have allowed: write quick notes, or see what is due. Nothing else of Solum is on that port.')}</p>
+        <p>{t('Solum then takes requests on another port of this computer. A device can do nothing there until you have said yes to it, and then only what you have allowed, such as to write a quick note or to check off a task. Nothing else of Solum is on that port.')}</p>
         <p>{t('Only programs on this computer reach the port until you lead an address there yourself.')}</p>
         <label className="block space-y-1"><span>{t('Port on this computer')}</span><input className="field" autoFocus inputMode="numeric" required pattern="[0-9]{4,5}" value={port} disabled={!!busy} onChange={e=>setPort(e.target.value)}/></label>
         <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button><button className="btn primary" disabled={!!busy||!/^\d{4,5}$/.test(port)}>{t('Let devices in')}</button></div>
@@ -82,11 +88,22 @@ export function PairedDevices() {
       <div aria-live="polite" className="space-y-3">{waiting.map(({id,name,check,may:wants})=><div key={id} role="group" aria-label={t('{name} wants to be let in',{name})} className="warning rounded-lg p-3 space-y-2">
         <h4 className="break-words">{t('{name} wants to be let in',{name})}</h4>
         <p>{t('Does the device show this number? If not, or if you do not know the device, say no.')} <strong className="text-lg tabular-nums">{check}</strong></p>
-        <p>{t('It could then: {what}',{what:may(wants)})}</p>
+        <p>{t('It could then do this. Switch off what it should not do.')}</p>
+        {question(id,name,wants)}
         <div className="actions"><button className="btn" disabled={!!busy} aria-label={t('No, not {name}',{name})} onClick={()=>void act(()=>api.refuseDevice(id))}>{t('No')}</button>
-          <button className="btn primary" disabled={!!busy} aria-label={t('Yes, let {name} in',{name})} onClick={()=>void act(()=>api.allowDevice(id))}>{t('Yes, let it in')}</button></div></div>)}</div>
-      {devices.length ? <ul className="divide-y" aria-label={t('Paired devices')}>{devices.map(({id,name,may:rights,pairedAt,lastSeenAt})=><li key={id} className="py-3 flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1 basis-64 space-y-1"><strong className="break-words">{name}</strong><p>{may(rights)}</p>
+          <button className="btn primary" disabled={!!busy||!chosen(id,wants).length} aria-label={t('Yes, let {name} in',{name})} onClick={()=>void act(()=>api.allowDevice(id,chosen(id,wants)))}>{t('Yes, let it in')}</button></div></div>)}
+        {wishes.map(({id,name,may:has,more})=><div key={id} role="group" aria-label={t('{name} wants to do more',{name})} className="warning rounded-lg p-3 space-y-2">
+          <h4 className="break-words">{t('{name} wants to do more',{name})}</h4>
+          <p>{has.length?t('It may already: {what}',{what:may(has)}):t('It may do nothing now.')}</p>
+          <p>{t('It could then do this. Switch off what it should not do.')}</p>
+          {question(id,name,more)}
+          <div className="actions"><button className="btn" disabled={!!busy} aria-label={t('No, nothing more for {name}',{name})} onClick={()=>void act(()=>api.refuseDeviceWish(id))}>{t('No')}</button>
+            <button className="btn primary" disabled={!!busy||!chosen(id,more).length} aria-label={t('Yes, allow it for {name}',{name})} onClick={()=>void act(()=>api.allowDeviceWish(id,chosen(id,more)))}>{t('Yes, allow it')}</button></div></div>)}</div>
+      {devices.length ? <ul className="divide-y" aria-label={t('Paired devices')}>{devices.map(({id,name,may:rights,mayNot,since,pairedAt,lastSeenAt})=><li key={id} className="py-3 flex flex-wrap items-start gap-3">
+        <div className="min-w-0 flex-1 basis-64 space-y-1"><strong className="break-words">{name}</strong>
+          <ul className="space-y-2">{ORDER.filter(right=>rights.includes(right)||mayNot.includes(right)).map(right=><li key={right} className="flex items-center gap-3">
+            <Toggle label={t('{name} may: {what}',{name,what:t(RIGHTS[right])})} checked={rights.includes(right)} disabled={!!busy} onChange={on=>void act(()=>api.setDeviceRight(id,right,on))}/>
+            <span>{t(RIGHTS[right])}{since[right] && <span className="muted"> · {t('Since {time}',{time:stamp(since[right],locale)})}</span>}</span></li>)}</ul>
           <p className="muted">{t('Paired: {time}',{time:stamp(pairedAt,locale)})} · {lastSeenAt?t('Last used: {time}',{time:stamp(lastSeenAt,locale)}):t('Not used yet')}</p></div>
         <button className="btn" disabled={!!busy} aria-label={t('End {name}',{name})} title={t('It is cut off at once. To come in again, it has to be paired anew.')} onClick={()=>void act(()=>api.endDevice(id))}>{t('End')}</button></li>)}</ul>
         : <p className="muted">{t('No device is paired.')}</p>}

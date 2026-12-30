@@ -14,7 +14,7 @@ import {
   AnswerEvalCases, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
-  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
+  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -2972,7 +2972,7 @@ async function checkInbox(call: RouteCall) {
 
 function deviceStatus({ devices, deviceServer }: SolumContext) {
   const until = devices.codeUntil();
-  return { door: deviceServer.status(), ...(until && { codeUntil: until }), waiting: devices.waiting(), devices: devices.list() };
+  return { door: deviceServer.status(), ...(until && { codeUntil: until }), waiting: devices.waiting(), wishes: devices.wishes(), devices: devices.list() };
 }
 
 async function changeDeviceDoor({ ctx, body }: RouteCall) {
@@ -2990,12 +2990,37 @@ function newDeviceCode({ ctx }: RouteCall) {
   return { code: text, ...deviceStatus(ctx) };
 }
 
-/** A yes to the one that was shown, with the name, the number and the rights that it had. None of them can change while it waits. */
-function allowDevice({ ctx, params }: RouteCall) {
-  const waits = ctx.devices.waiting().find(({ id }) => id === params[0]);
+/** Without a choice, all that was shown. */
+function chosenRights(body: Input): DeviceRight[] | undefined {
+  const may = optStrings(body, "may"), other = may?.find((right) => !(DEVICE_RIGHTS as readonly string[]).includes(right));
+  if (other !== undefined) throw new InputError(`may can have: ${DEVICE_RIGHTS.join(", ")}.`);
+  return may as DeviceRight[] | undefined;
+}
+
+/** A yes to the one that was shown, with the name, the number and the rights that it had, or some of these. None of them can change while it waits. */
+function allowDevice({ ctx, params, body }: RouteCall) {
+  const waits = ctx.devices.waiting().find(({ id }) => id === params[0]), may = chosenRights(body);
   if (!waits) throw refuse(409, "This device does not wait any more. Make a new code and try again.");
-  authorizeUserAction(ctx, "settings_change", `let the device ${waits.name} in for: ${waits.may.join(", ")}`);
-  ctx.devices.allow(waits.id);
+  authorizeUserAction(ctx, "settings_change", `let the device ${waits.name} in for: ${(may ?? waits.may).join(", ")}`);
+  ctx.devices.allow(waits.id, may);
+  return deviceStatus(ctx);
+}
+
+/** The same for a device that is let in and wants to do more. The id is the one of exactly this question. */
+function allowDeviceWish({ ctx, params, body }: RouteCall) {
+  const wish = ctx.devices.wishes().find(({ id }) => id === params[0]), may = chosenRights(body);
+  if (!wish) throw refuse(409, "This does not wait any more, so nothing was done.");
+  authorizeUserAction(ctx, "settings_change", `let the device ${wish.name} also do: ${(may ?? wish.more).join(", ")}`);
+  ctx.devices.allowMore(wish.id, may);
+  return deviceStatus(ctx);
+}
+
+/** One right of a device that is let in, on or off. What is off counts at once, also for a request that is on its way. */
+function changeDevice({ ctx, params, body }: RouteCall) {
+  const { id, name } = found(ctx.devices.get(params[0]!), "Device"), right = reqEnum(body, "right", DEVICE_RIGHTS), allowed = optBoolean(body, "allowed");
+  if (allowed === undefined) throw new InputError("allowed is required.");
+  authorizeUserAction(ctx, "settings_change", `${allowed ? "allow" : "take from"} the device ${name}: ${right}`);
+  ctx.devices.setRight(id, right, allowed);
   return deviceStatus(ctx);
 }
 
@@ -3128,6 +3153,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/devices/code", newDeviceCode),
   route("POST", "/api/devices/waiting/:id", allowDevice),
   route("DELETE", "/api/devices/waiting/:id", ({ ctx, params }) => { ctx.devices.refuse(params[0]!); return deviceStatus(ctx); }),
+  route("POST", "/api/devices/wishes/:id", allowDeviceWish),
+  route("DELETE", "/api/devices/wishes/:id", ({ ctx, params }) => { ctx.devices.refuseMore(params[0]!); return deviceStatus(ctx); }),
+  route("PATCH", "/api/devices/:id", changeDevice),
   route("DELETE", "/api/devices/:id", endDevice),
   route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
   route("PATCH", "/api/inbox", startsPrograms(changeInboxDoor)),
