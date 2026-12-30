@@ -454,11 +454,12 @@ export default function App() {
   }
   /** After choosing another view, focus its heading unless something else was given focus in the same turn. */
   const focusHeading = () => {
-    const from = document.activeElement
+    // A palette that closes gives the focus back to where it was opened from.
+    const from = [document.activeElement,paletteReturn.current]
     requestAnimationFrame(()=>{
       const active = document.activeElement
       // A control that was focused on purpose after the choice (another toolbar button, a field) keeps that focus.
-      const untouched = active === from || !active || active === document.body || active === document.documentElement
+      const untouched = from.includes(active) || !active || active === document.body || active === document.documentElement
       if (untouched && heading.current?.isConnected) heading.current.focus()
     })
   }

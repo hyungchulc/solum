@@ -115,12 +115,12 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   const open = useRef(true)
   const term = query.trim()
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current!
     if (!element.open) element.showModal()
     input.current?.focus()
     open.current = true
-    return () => { open.current = false }
+    return () => { open.current = false; element.close() }
   }, [])
 
   const memory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)

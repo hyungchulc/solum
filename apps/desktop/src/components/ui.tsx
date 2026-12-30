@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, Copy, Inbox, X } from 'lucide-react'
 import type { Bootstrap, OneDbRecord, RecordStatus, RecordType } from '../api'
 import { formatMoment, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
@@ -100,7 +100,8 @@ export function Mark({width=24}:{width?:number}) {
 export function Modal({title,children,close,busy=false}:{title:string; children:ReactNode; close:()=>void; busy?:boolean}) {
   const {t}=useI18n()
   const ref=useRef<HTMLDialogElement>(null)
-  useEffect(()=>{
+  // A layout effect, so that it closes while it is still in the page. A modal dialog that is only taken out gives the focus back to nothing.
+  useLayoutEffect(()=>{
     const dialog=ref.current!
     dialog.showModal()
     return ()=>dialog.close()
