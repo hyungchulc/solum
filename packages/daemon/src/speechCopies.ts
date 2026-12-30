@@ -140,7 +140,7 @@ export async function speechCopiesLeft(workspaceDir:string):Promise<number>{
   for(const name of (await readdir(workspaceDir)).filter(name=>NAMED.test(name))){
     let note:DatabaseSync|undefined;
     try{
-      note=new DatabaseSync(join(locks,NOTE+name.slice(FOLDER.length)),{readOnly:true});
+      note=new DatabaseSync(join(locks,NOTE+name.slice(FOLDER.length)),{readOnly: true});
       if(readNote(note,false)==="inUse")continue;
     }catch{/* no note, or none that can be read */}
     finally{note?.close();}

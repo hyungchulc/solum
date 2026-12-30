@@ -67,7 +67,7 @@ describe("secure delete and scrub", () => {
     // Files of their own that are only locks, with no data of the user. Add a file here only when that is true of it.
     const locks: Record<string, number> = {
       "core/src/backup/restore.ts": 1, "core/src/backup/cutOff.ts": 2, "core/src/benchmarks/benchmarkHistory.ts": 1, "core/src/scheduler/jobLock.ts": 1,
-      "core/src/security/keychain.ts": 1, "core/src/security/secretService.ts": 2, "daemon/src/daemonOwnership.ts": 1,
+      "core/src/security/keychain.ts": 1, "core/src/security/secretService.ts": 2, "daemon/src/daemonOwnership.ts": 1, "daemon/src/speechCopies.ts": 2,
     };
     const packages = join(import.meta.dirname, "../../.."), found: Record<string, number> = {};
     for (const root of ["core/src", "daemon/src"]) {
