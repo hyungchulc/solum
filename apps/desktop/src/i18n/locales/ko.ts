@@ -1209,6 +1209,7 @@ export const ko = {
   "The backup could not be verified.": "백업을 확인하지 못했습니다.",
   "The backup could not be restored safely.": "백업을 안전하게 복원하지 못했습니다.",
   "The backup folder could not be opened.": "백업 폴더를 열지 못했습니다.",
+  "No backup is available to restore: no backup folder is set, or it has no backups.": "복원할 백업이 없습니다. 백업 폴더가 설정되어 있지 않거나 백업이 하나도 없습니다.",
   "The recovery journal could not be verified.": "복구 기록을 확인하지 못했습니다.",
   "Recovery was interrupted and needs review.": "복구가 중단되어 확인이 필요합니다.",
   "The backup list could not be matched to this recovery. Refresh to check again.": "백업 목록이 현재 복구 작업과 일치하는지 확인하지 못했습니다. 새로고침하여 다시 확인하세요.",
