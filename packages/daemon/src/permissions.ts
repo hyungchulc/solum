@@ -100,7 +100,7 @@ function memory(ctx: SolumContext): Found[] {
 
 /** One whose files have changed is off until the user has looked at it again. */
 function appPlugins({ appPlugins }: SolumContext): Found[] {
-  return appPlugins.known().filter(({ enabled }) => enabled).map(({ id, name, dir }): Found => ({ id: appPluginPermission(id), kind: "app-plugin", name, level: "on", place: dir, tracked: true }));
+  return appPlugins.known().filter(({ enabled }) => enabled).map(({ id, name, dir, gaps }): Found => ({ id: appPluginPermission(id), kind: "app-plugin", name, level: "on", place: dir, ...(gaps.length && { gaps }), tracked: true }));
 }
 
 function rest({ db, scheduler: jobs, sync }: SolumContext): Found[] {

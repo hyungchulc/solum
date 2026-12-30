@@ -1,8 +1,9 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { reasonOf, told } from "../texts.js";
 import type { PluginCopy } from "./folder.js";
 import { RUNNER } from "./runner.js";
@@ -21,6 +22,10 @@ const COMPLAINT = 500;
 /** Longer, because Node prints a long trace after it has said that the memory was not enough. */
 const KEPT = 20_000;
 const RATE_MS = 10_000;
+/** Every folder of a plugin that runs begins with this. */
+const HOME = "solum-plugin-";
+/** Beside the folders of the plugin, so that it can neither read nor change it: which solumd has started which process. */
+export const OWNER_FILE = "owner.json";
 /** What runs now. A process of its own could outlive Solum. */
 const running = new Set<() => void>();
 process.on("exit", () => { for (const kill of running) kill(); });
@@ -29,7 +34,8 @@ const supported = (flag: string) => (process.allowedNodeEnvironmentFlags.has(fla
 
 /**
  * The permission model of Node lets the process read its own copy and write its temporary folder, and start no programs, workers or
- * native add-ons. SQLite is left out, because it opens files without asking that model. It does not hold back the network or signals.
+ * native add-ons. SQLite is left out, because it opens files without asking that model. Nothing here allows the network either, for a Node
+ * that has a rule for it. `enforcement.ts` finds out what the Node that is here really holds back.
  */
 export const pluginArguments = (code: string, data: string, entry: string, apiVersion: number) => [
   "--permission", `--allow-fs-read=${code}`, `--allow-fs-read=${data}`, `--allow-fs-write=${data}`,
@@ -46,6 +52,9 @@ interface Waiting { resolve(value: unknown): void; reject(error: Error): void }
 export class PluginProcess {
   /** Why it has ended. */
   ended?: Error;
+  private left = () => {};
+  /** Its process is gone, and its folder too. */
+  readonly gone = new Promise<void>((resolve) => { this.left = resolve; });
   private child?: ChildProcess;
   private home?: string;
   private next = 1;
@@ -71,7 +80,7 @@ export class PluginProcess {
 
   private start(): void {
     running.add(this.killNow);
-    this.home = mkdtempSync(join(realpathSync(tmpdir()), "solum-plugin-"));
+    this.home = mkdtempSync(join(realpathSync(tmpdir()), HOME));
     const code = join(this.home, "code"), data = join(this.home, "data");
     mkdirSync(data, { mode: 0o700 });
     for (const [path, content] of this.plugin.files) {
@@ -83,6 +92,7 @@ export class PluginProcess {
     this.child = spawn(process.execPath, pluginArguments(code, data, this.plugin.manifest.entry, this.plugin.manifest.apiVersion), {
       cwd: data, env: { ...windows, HOME: data, USERPROFILE: data, TMPDIR: data, TEMP: data, TMP: data }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
     });
+    if (this.child.pid) writeFileSync(join(this.home, OWNER_FILE), JSON.stringify({ solumd: process.pid, plugin: this.child.pid }), { mode: 0o600, flag: "wx" });
     const { stdin, stdout, stderr } = this.child;
     stdin!.on("error", () => {});
     stderr!.on("data", (chunk: Buffer) => { this.complaint = (this.complaint + chunk.toString("utf8")).slice(-KEPT); });
@@ -209,6 +219,40 @@ export class PluginProcess {
     } catch (error) {
       // The plugin can have changed the modes in there. That must not stop solumd.
       console.error(`The temporary folder of the plugin ${this.plugin.manifest.id} is still there: ${(error as Error).message}`);
+    }
+    this.left();
+  }
+}
+
+const run = promisify(execFile);
+/** Between the note about a process and the start that the system gives for it, which is in whole seconds. */
+const START_MS = 5000;
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } };
+
+/**
+ * Ends what a solumd has left that was killed: a plugin that keeps the processor busy does not see that nobody is there any more. Only
+ * a process that was started just when its note was written, and whose parent is not the solumd of the note, is one of these: a number
+ * is given out again. What a solumd that runs has started stays. On Windows nothing says when a process has begun, so none is ended there.
+ */
+export async function endLeftPlugins(): Promise<void> {
+  const uid = process.getuid?.(), place = realpathSync(tmpdir());
+  if (uid === undefined) return;
+  for (const name of readdirSync(place)) {
+    const home = join(place, name);
+    try {
+      // Another user can put something with this name into a folder that all share.
+      if (!name.startsWith(HOME) || lstatSync(home).uid !== uid || !lstatSync(home).isDirectory()) continue;
+      const owner = join(home, OWNER_FILE), { solumd, plugin } = JSON.parse(readFileSync(owner, "utf8")) as { solumd: number; plugin: number };
+      if (!Number.isSafeInteger(solumd) || !Number.isSafeInteger(plugin) || plugin <= 1) continue;
+      if (alive(plugin)) {
+        const { stdout } = await run("ps", ["-o", "ppid=,lstart=", "-p", String(plugin)], { env: { PATH: "/bin:/usr/bin", LC_ALL: "C", ...(process.env.TZ && { TZ: process.env.TZ }) } });
+        const [, parent, began] = /^\s*(\d+)\s+(.+?)\s*$/.exec(stdout) ?? [];
+        if (Number(parent) === solumd || !began) continue;
+        if (Math.abs(Date.parse(began) - lstatSync(owner).mtimeMs) <= START_MS) process.kill(plugin, "SIGKILL");
+      }
+      if (!alive(solumd)) rmSync(home, { recursive: true, force: true, maxRetries: 2 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error(`What a plugin has left at ${home} could not be cleared: ${(error as Error).message}`);
     }
   }
 }

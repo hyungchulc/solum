@@ -1,4 +1,5 @@
 import type { DeviceRight } from "../adapters/devices.js";
+import type { PluginGap } from "../appPlugins/sdk.js";
 import type { SolumText } from "../texts.js";
 import type { PermissionCapability, PermissionLevel, PermissionMode, PermissionSubjectKind } from "./permissions.js";
 
@@ -48,6 +49,8 @@ export interface Permission {
   models?: string[];
   auto?: boolean;
   encrypted?: boolean;
+  /** Of an app plugin: what nothing keeps it from, as the user was told before the yes. */
+  gaps?: PluginGap[];
   /** The memory that is in use. Without it, Solum goes back to its own. */
   inUse?: boolean;
   /** It did not answer the last time. Taking it back works all the same. */

@@ -380,9 +380,9 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/app-plugins` | — | read | — | — | Lists app plugins |
-| POST | `/api/app-plugins/preview` | — | read | — | — | Previews a plugin folder |
-| POST | `/api/app-plugins` | yes | write | — | — | Adds an app plugin |
-| PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables an app plugin, or changes a permission, such as `jobs.run` for its scheduled jobs |
+| POST | `/api/app-plugins/preview` | — | read | — | — | Previews a plugin folder, with what Node.js does not keep it from (`gaps`) and the `look` that a yes needs |
+| POST | `/api/app-plugins` | yes | write | — | — | Adds an app plugin: `dir`, `digest` and `look` of the preview, once. Needs the current `X-Solum-Workspace` |
+| PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables an app plugin, or changes a permission, such as `jobs.run` for its scheduled jobs. Allowing more needs the current `X-Solum-Workspace` |
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |

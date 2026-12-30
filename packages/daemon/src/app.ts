@@ -20,7 +20,7 @@ import {
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   FolderSync, tryPrivateMode, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
-  AppPluginError, AppPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
+  AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner,
@@ -364,7 +364,9 @@ export async function createSolumContext(
     };
     // Deliberately no capture authority/factory in unverified packaged or CLI contexts.
     const nativeCaptureRuntime=new NativeCaptureRuntime(db);
-    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest, nativeCaptureRuntime, setupReady);
+    if (options.finishRestore) void endLeftPlugins().catch((error: Error) => console.error(error.message));
+    const appPlugins = new AppPlugins(db, scheduler, setupReady);
+    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest, nativeCaptureRuntime, setupReady, () => appPlugins.stopAll());
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     // A test that forgets to give a home must not meet the one of a person.
@@ -382,7 +384,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      appPlugins: new AppPlugins(db, scheduler),
+      appPlugins,
       workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
@@ -523,10 +525,10 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   };
 }
 
-function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent, nativeCapture:NativeCaptureRuntime, setupReady:()=>boolean=()=>true): () => Promise<void> {
+function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent, nativeCapture:NativeCaptureRuntime, setupReady:()=>boolean=()=>true, setupOpen:()=>void=()=>{}): () => Promise<void> {
   const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
-    if(!setupReady())return;
+    if(!setupReady()){setupOpen();return;}
     nativeCapture.reconcile();
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
     for (const kind of FOLDER_KINDS) {
@@ -2711,16 +2713,25 @@ async function listAppPlugins({ ctx }: RouteCall) {
   return { plugins: await ctx.appPlugins.list(), safeMode: isSafeMode(ctx.workspaceDir) };
 }
 
-/** The yes of the user to a program and its permissions, for exactly the files that they have seen. */
-async function addAppPlugin({ ctx, body }: RouteCall) {
-  const dir = reqString(body, "dir"), digest = reqString(body, "digest");
-  authorizeUserAction(ctx, "settings_change", `add the app plugin in ${dir}`);
-  return { plugin: await ctx.appPlugins.add({ dir, digest }) };
+/** What lets a plugin do more is only for the app that shows this very workspace. Taking something back always works. */
+function requirePluginWorkspace({ ctx, workspaceSeen, managed, managedAuthenticated }: RouteCall) {
+  if (workspaceSeen === undefined || workspaceSeen !== ctx.workspaceKey || ctx.workspaceKey !== workspaceKey(ctx.db)) throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
+  if (managed && !managedAuthenticated) throw new HttpError(403, "Authenticated workspace request required.");
 }
 
-async function changeAppPlugin({ ctx, params, body }: RouteCall) {
+/** The yes of the user to a program and its permissions, for exactly the files that they have seen. */
+async function addAppPlugin(call: RouteCall) {
+  const { ctx, body } = call, dir = reqString(body, "dir"), digest = reqString(body, "digest"), look = reqString(body, "look");
+  requirePluginWorkspace(call);
+  authorizeUserAction(ctx, "settings_change", `add the app plugin in ${dir}`);
+  return { plugin: await ctx.appPlugins.add({ dir, digest, look }) };
+}
+
+async function changeAppPlugin(call: RouteCall) {
+  const { ctx, params, body } = call;
   const id = params[0]!, enabled = optBoolean(body, "enabled"), permission = optEnum(body, "permission", PLUGIN_PERMISSIONS), allowed = optBoolean(body, "allowed");
   found(ctx.appPlugins.get(id), "Plugin");
+  if (enabled || allowed) requirePluginWorkspace(call);
   if (enabled !== undefined) {
     authorizeUserAction(ctx, "settings_change", `switch the app plugin ${id} ${enabled ? "on" : "off"}`);
     return { plugin: found(await ctx.appPlugins.setEnabled(id, enabled), "Plugin") };
