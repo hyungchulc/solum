@@ -534,7 +534,7 @@ pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
             let _ = hide(window.app_handle());
         }
     } else if window.label() == "main" {
-        // With a tray icon, closing the window hides it so the icon stays reachable.
+        // With a tray icon, closing the window hides it so the icon stays reachable. Without one it quits.
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             if crate::tray::keeps_running(window.app_handle()) {
                 api.prevent_close();

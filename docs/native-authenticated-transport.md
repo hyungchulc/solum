@@ -9,3 +9,5 @@ Trusted packaged main/quick-capture webviews use fixed native commands; the nati
 This boundary prevents accidental adoption of unrelated loopback services and sending application data or credentials to a listener that has not proved possession of the launch key. It is not isolation against an attacker already able to inspect process memory, change the same-user workspace, or modify the executable/bundle. Signed/notarized distribution and actual staged app acceptance remain separate release gates.
 
 Before release, jointly test the exact integrated daemon/native/frontend sources in an isolated actual macOS bundle: first launch, local-only setup, persistence, representative API/upload/audio and cancellation, quick capture, unavailable states, child exit and quit/relaunch. Confirm the shipped CSP in the actual WKWebView, including the custom media scheme. Synthetic unit/loopback fixtures do not establish installed-app behavior or release signing.
+
+Linux uses the same host, proof and transport. What is different there is in [daemon packaging](daemon-packaging.md#linux).
