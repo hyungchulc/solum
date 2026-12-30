@@ -142,8 +142,6 @@ const isState = (value: unknown): value is GoogleConnectorState => typeof value 
 const isCapabilities = (value: unknown): value is GoogleConnectorCapability[] =>
   Array.isArray(value) && value.every(item => typeof item === 'string' && (CONNECTOR_CAPABILITIES as readonly string[]).includes(item))
 
-const fill = (text: string, params: Record<string, string | number>) =>
-  text.replace(/\{(\w+)\}/g, (token, name: string) => Object.hasOwn(params, name) ? String(params[name]) : token)
 
 /** The shapes core's `maskAccount` produces: `***`, `u***r`, or `o***@example.com`. */
 const MASKED_EMAIL = /^[^@\s]\*\*\*@[^@\s]+$/
@@ -214,9 +212,9 @@ export function googleServiceRow(entry: unknown, index: number): GoogleServiceRo
   return { ...base, chip: grantedRead ? 'granted' : 'not-granted', grantedRead }
 }
 
-function chipText(row: GoogleServiceRow): string {
+function chipText(row: GoogleServiceRow, t:ReturnType<typeof useI18n>['t']): string {
   const label = row.chip === 'attention' && row.grantedRead ? COPY.chip.attentionGranted : COPY.chip[row.chip]
-  return row.name ? `${row.name}: ${label}` : label
+  return row.name ? `${row.name}: ${t(label)}` : t(label)
 }
 
 type AccountView = { kind: 'label'; label: string } | { kind: 'none' } | { kind: 'unknown' }
@@ -244,8 +242,9 @@ function pickerViewOf(answer: Dict | undefined): PickerView | undefined {
  * advanced `drive.readonly` scope was granted, and the Drive Picker summary (configured, picked-file count).
  * Offers refresh while loaded and retry when the first read or a refresh fails.
  */
-export function GoogleStatusCard({ loadStatus, workspaceKey, heading = 'Google Workspace' }: GoogleStatusCardProps) {
+export function GoogleStatusCard({ loadStatus, workspaceKey, heading }: GoogleStatusCardProps) {
   const { t, locale } = useI18n()
+  const title = heading ?? t('Google Workspace')
   const alive = useRef(false)
   const generation = useRef(0)
   const abortRef = useRef<AbortController | undefined>(undefined)
@@ -300,10 +299,10 @@ export function GoogleStatusCard({ loadStatus, workspaceKey, heading = 'Google W
   const allowed = rows?.filter(row => row.chip === 'granted').length ?? 0
   const hasUnknownRows = rows?.some(row => row.chip === 'unknown' || row.chip === 'unrecognized') ?? false
 
-  return <section role="region" aria-label={heading} aria-busy={busy} className="google-status-card space-y-3">
+  return <section role="region" aria-label={title} aria-busy={busy} className="google-status-card space-y-3">
     <header className="flex items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-medium">{heading}</h2>
+        <h2 className="font-medium">{title}</h2>
         {status && <StatusPill tone={connected === true ? 'success' : 'neutral'}>
           {connected === true ? t('Connected') : connected === false ? t('Not connected') : t('Unknown')}
         </StatusPill>}
@@ -314,50 +313,50 @@ export function GoogleStatusCard({ loadStatus, workspaceKey, heading = 'Google W
     </header>
     {!status && busy && <p role="status" className="muted">{t('Loading…')}</p>}
     {!status && failed && !busy && <div role="alert" className="card space-y-2">
-      <p>{COPY.loadFailed}</p>
+      <p>{t(COPY.loadFailed)}</p>
       <button type="button" className="btn" onClick={() => void run(loadStatus, true)}>{t('Try again')}</button>
     </div>}
     {status && <>
       {failed && <div role="alert" className="card space-y-2">
-        <p>{COPY.refreshFailed}</p>
+        <p>{t(COPY.refreshFailed)}</p>
         <button type="button" className="btn" onClick={() => void run(loadStatus, false)}>{t('Try again')}</button>
       </div>}
       <div className="card space-y-4">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="muted">{COPY.account}</span>
+          <span className="muted">{t(COPY.account)}</span>
           {account.kind === 'label' ? <span>{account.label}</span> : <span className="muted">
             {account.kind === 'none'
-              ? connected === false ? COPY.noAccount : connected === true ? COPY.labelUnavailable : t('Unknown')
+              ? connected === false ? t(COPY.noAccount) : connected === true ? t(COPY.labelUnavailable) : t('Unknown')
               : t('Unknown')}
           </span>}
         </div>
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3>{COPY.servicesTitle}</h3>
-            {rows && <span className="muted">{hasUnknownRows ? t('Unknown') : fill(COPY.allowReadCount, { allowed, built })}</span>}
+            <h3>{t(COPY.servicesTitle)}</h3>
+            {rows && <span className="muted">{hasUnknownRows ? t('Unknown') : t(COPY.allowReadCount, { allowed, built })}</span>}
           </div>
-          <p className="muted">{COPY.readOnlyNote}</p>
-          {!rows ? <p className="muted">{COPY.servicesUnavailable}</p> : rows.length ? <ul className="flex flex-wrap gap-2">
+          <p className="muted">{t(COPY.readOnlyNote)}</p>
+          {!rows ? <p className="muted">{t(COPY.servicesUnavailable)}</p> : rows.length ? <ul className="flex flex-wrap gap-2">
             {rows.map(row => <li key={row.key} data-service={row.id} data-granted-read={row.grantedRead === true}>
-              <StatusPill tone={CHIP_TONE[row.chip]}>{chipText(row)}</StatusPill>
+              <StatusPill tone={CHIP_TONE[row.chip]}>{chipText(row,t)}</StatusPill>
             </li>)}
-          </ul> : <p className="muted">{COPY.noServices}</p>}
+          </ul> : <p className="muted">{t(COPY.noServices)}</p>}
         </div>
         {drive && <div className="flex flex-wrap items-center gap-2">
-          <span className="muted">{COPY.advancedDrive}</span>
+          <span className="muted">{t(COPY.advancedDrive)}</span>
           <StatusPill tone={drive.hasAdvancedDriveReadonly === true ? 'warning' : 'neutral'}>
-            {drive.hasAdvancedDriveReadonly === true ? COPY.driveGranted : drive.hasAdvancedDriveReadonly === false ? COPY.driveNotGranted : COPY.driveUnknown}
+            {drive.hasAdvancedDriveReadonly === true ? t(COPY.driveGranted) : drive.hasAdvancedDriveReadonly === false ? t(COPY.driveNotGranted) : t(COPY.driveUnknown)}
           </StatusPill>
         </div>}
         <div className="space-y-2 border-t pt-3">
-          <h3>{COPY.pickerTitle}</h3>
+          <h3>{t(COPY.pickerTitle)}</h3>
           <div className="flex flex-wrap items-center gap-3">
             <StatusPill tone={picker?.configured === true ? 'success' : 'neutral'}>
-              {picker?.configured === true ? COPY.configured : picker?.configured === false ? COPY.notConfigured : t('Unknown')}
+              {picker?.configured === true ? t(COPY.configured) : picker?.configured === false ? t(COPY.notConfigured) : t('Unknown')}
             </StatusPill>
-            <span>{fill(COPY.pickedFiles, { count: picker?.pickedCount !== undefined ? formatNumber(locale, picker.pickedCount) : t('Unknown') })}</span>
+            <span>{t(COPY.pickedFiles, { count: picker?.pickedCount !== undefined ? formatNumber(locale, picker.pickedCount) : t('Unknown') })}</span>
           </div>
-          <p className="muted">{COPY.pickerNote}</p>
+          <p className="muted">{t(COPY.pickerNote)}</p>
         </div>
       </div>
     </>}

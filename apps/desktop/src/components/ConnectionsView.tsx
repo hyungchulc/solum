@@ -13,6 +13,7 @@ import { CalendarAccounts } from './CalendarAccounts'
 import { PairedDevices } from './PairedDevices'
 import { AppPluginsSection } from './AppPlugins'
 import { ChannelCard } from './ChannelCard'
+import { GoogleConnections } from './GoogleConnections'
 import { ExtensionsSection } from './Extensions'
 import { McpAnswer, McpServersSection } from './McpServers'
 import { RegisteredMemoryCatalog } from './RegisteredMemoryCatalog'
@@ -108,6 +109,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         </div>
       </section>
       <CalendarAccounts/>
+      <GoogleConnections key={data.workspaceKey} workspaceKey={data.workspaceKey}/>
       <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
       <AppleConnections/>
       <ExtensionsSection chatChanged={()=>setChat(now=>now+1)}/>
