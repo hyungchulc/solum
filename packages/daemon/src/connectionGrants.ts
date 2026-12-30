@@ -6,6 +6,7 @@ import {
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { googleConnectionOf } from "./connectors.js";
+import { pickedDriveFilesOf } from "./drivePicker.js";
 import type { InboxConnectionTools } from "./inboxServer.js";
 import { HttpError } from "./refuse.js";
 import { InputError, optString, optStrings, reqString, type Input } from "./validate.js";
@@ -49,7 +50,12 @@ export function connectionBrokerOf(db: OneDb): ConnectionBroker {
         new GmailReadOnlyAdapter(new GmailReader(google)),
         new ContactsReadOnlyAdapter(new ContactsReader(google)),
         new CalendarReadOnlyAdapter(new CalendarReader(google)),
-        new DriveReadOnlyAdapter(new DriveReader(google)),
+        // Slice 4c: with `drive.file` only, reads are limited to the files in `drive_picked_files` (fail-closed);
+        // the advanced `drive.readonly` scope, when Google granted it, lifts the allowlist.
+        new DriveReadOnlyAdapter(new DriveReader(google), {
+          pickedFiles: pickedDriveFilesOf(db),
+          grantedScopes: () => google.store.service("google", "drive")?.scopes ?? [],
+        }),
         new DocsReadOnlyAdapter(new DocsReader(google)),
         new SheetsReadOnlyAdapter(new SheetsReader(google)),
         new SlidesReadOnlyAdapter(new SlidesReader(google)),

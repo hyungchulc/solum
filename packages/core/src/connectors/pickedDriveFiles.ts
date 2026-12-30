@@ -160,6 +160,22 @@ export class PickedDriveFiles {
   }
 
   /**
+   * Whether this file id is in the registry right now, read fresh from One DB. A value that is not a valid Google
+   * file id is simply not picked (false), never an error: the read path asks this per call and fails closed.
+   */
+  has(fileId: string): boolean {
+    if (typeof fileId !== "string") return false;
+    let id: string;
+    try { id = cleanPickedDriveFileId(fileId); } catch { return false; }
+    return this.db.sqlite.prepare("SELECT 1 FROM drive_picked_files WHERE file_id = ?").get(id) !== undefined;
+  }
+
+  /** Every picked file id right now, newest pick first. */
+  ids(): string[] {
+    return (this.db.sqlite.prepare("SELECT file_id FROM drive_picked_files ORDER BY picked_at DESC, rowid DESC").all() as Row[]).map((row) => row.file_id as string);
+  }
+
+  /**
    * Records a file the user picked in the Google Drive Picker. Picking the same file again is idempotent: one row per
    * file, the cleaned name and MIME type are refreshed when given (kept as they were when left out) and `pickedAt`
    * moves to now, with `created: false`. A new file beyond `maxFiles` is refused with `PickedDriveFilesError`
