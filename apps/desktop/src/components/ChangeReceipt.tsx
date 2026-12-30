@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Undo2 } from 'lucide-react'
 import type { ChangeState, RecordField, ToolStep } from '../api'
-import { useI18n } from '../i18n'
+import { intlLocale, useI18n } from '../i18n'
 import { useApi } from '../workspace'
 import { fields, useFieldText } from './RecordHistory'
-import { errorMessage } from './ui'
+import { dateOf, errorMessage } from './ui'
 
 const DATES = ['startAt', 'endAt', 'dueAt'] as const satisfies readonly RecordField[]
 type Change = { recordId: string; receiptId: string; title: string }
 
 /** A change that the assistant or an agent has made. "Undo" is offered only while the record is just as the change left it. What it says comes from the receipt in One DB. */
 export function ChangeReceipt({ change: { recordId, receiptId, title }, visible = true, onOpenRecord, onUndone }: { change: Change; visible?: boolean; onOpenRecord?: (id: string) => Promise<unknown> | void; onUndone?: () => unknown }) {
-  const { t } = useI18n(), api = useApi(), shown = useFieldText()
+  const { t, locale } = useI18n(), api = useApi(), text = useFieldText()
   const [now, setNow] = useState<ChangeState>(), [busy, setBusy] = useState(false), [failure, setFailure] = useState('')
   const alive = useRef(true)
   // When it cannot be asked, nothing is claimed and nothing is offered.
@@ -29,6 +29,9 @@ export function ChangeReceipt({ change: { recordId, receiptId, title }, visible 
       if ((error as { status?: number }).status === 409) await look()
     } finally { if (alive.current) setBusy(false) }
   }
+  // With the year and the time, because the model has worked them out from the words of the user.
+  const shown = (field: RecordField, value: unknown) => DATES.some(date => date === field) && typeof value === 'string'
+    ? dateOf(value).toLocaleString(intlLocale(locale), { dateStyle: 'medium', ...(value.length > 10 && { timeStyle: 'short' }) }) : text(field, value)
   const name = now?.title ?? title, state = now?.state
   const said = state === 'undone' ? t('Undone. “{title}” is as it was before.', { title: name }) : state === 'trash' ? t('The record “{title}” is in the trash.', { title: name })
     : state === 'missing' ? t('The record “{title}” is not in Solum any more.', { title: name }) : state === 'unverified' ? t('Another record is in the place of “{title}” now, or its history no longer has this change. So it cannot be undone.', { title: name }) : ''
@@ -38,7 +41,7 @@ export function ChangeReceipt({ change: { recordId, receiptId, title }, visible 
   return <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('Change of a record')}>
     {said ? <span role="status" className="muted">{said}</span> : <>
       {onOpenRecord && state ? <button type="button" className="btn min-w-0" onClick={() => void onOpenRecord(recordId)}><span className="truncate">{name}</span></button> : <strong className="min-w-0 break-words">{name}</strong>}
-      {what.map(text => <span key={text} className="muted min-w-0 break-words">{text}</span>)}
+      {what.map(words => <span key={words} className="muted min-w-0 break-words">{words}</span>)}
       {state === 'current' && <button type="button" className="btn" disabled={busy} aria-label={t('Undo: {what}', { what: name })} onClick={() => void undo()}><Undo2/>{t('Undo')}</button>}
       {state === 'changed' && <span className="muted min-w-0 break-words">{t('It was changed or used elsewhere after that, so it cannot be undone here.')} {now?.differs?.map(({ field, left, now: is }) => line(field, left, is)).join(' · ')}</span>}
     </>}

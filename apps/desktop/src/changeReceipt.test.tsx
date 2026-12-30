@@ -46,3 +46,8 @@ it('claims nothing about the record when solumd cannot be asked, and says in Kor
   act(() => initializeI18n().setPreference('ko')); show(answer(undefined, HOME_CHANGE_TEXTS.already)); expect(screen.getByText(/이미 그렇게 되어 있어서/)).toBeTruthy(); cleanup()
   act(() => initializeI18n().setPreference('ja')); show(answer(undefined, HOME_CHANGE_TEXTS.several)); expect(screen.getByText(/複数あります/)).toBeTruthy()
 })
+
+it('shows the year and the time that were understood', async () => {
+  vi.spyOn(api, 'recordChange').mockResolvedValue({ state: 'current', made: 'create', title: 'Report', after: { title: 'Report', startAt: new Date('2027-01-07T14:00').toISOString(), endAt: null } })
+  show(answer({ made: 'create', type: 'event' })); expect(await screen.findByText(/Event date: Jan 7, 2027, 2:00/)).toBeTruthy()
+})
