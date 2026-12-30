@@ -153,11 +153,11 @@ describe("what waits below the second mark", () => {
       updateSettings(db, { advanced: { backupDir: folder } });
       for (const { id } of await engine.listJobs()) await engine.toggleJob(id, false);
       await engine.registerJob({ id: "b", name: "Backup", type: "backup", schedule: "0 * * * *", owner: "solum_daemon", enabled: true, description: "" } as never);
-      const start = new Date(); start.setMinutes(30, 0, 0); if (start < new Date()) start.setHours(start.getHours() + 1);
-      const then = (minutes: number) => new Date(start.getTime() + minutes * 60_000);
-      await engine.runDue(hub, start);
-      free = GB; await space.look(start);
-      for (let minute = 0; minute < 45; minute++) { engine.look(then(minute), minute * 60_000); expect(await engine.runDue(hub, then(minute))).toEqual([]); }
+      // The next whole hour is the first time of the job, whenever this test runs.
+      const hour = new Date(); hour.setHours(hour.getHours() + 1, 0, 0, 0);
+      const then = (minutes: number) => new Date(hour.getTime() + minutes * 60_000);
+      free = GB; await space.look(then(-2));
+      for (let minute = -2; minute < 45; minute++) { engine.look(then(minute), (minute + 2) * 60_000); expect(await engine.runDue(hub, then(minute))).toEqual([]); }
       free = 12 * GB; await space.look(then(45));
       expect(await engine.runDue(hub, then(45))).toEqual([expect.objectContaining({ status: "ok", late: expect.objectContaining({ why: "no_room" }) })]);
       expect(readdirSync(folder)).toHaveLength(1);
