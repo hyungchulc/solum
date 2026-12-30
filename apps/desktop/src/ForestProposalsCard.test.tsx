@@ -1,0 +1,481 @@
+// @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  FOREST_PROPOSAL_LIST_LIMITS, ForestProposalsCard, safeEvidenceRef,
+  type ForestProposalItem, type ForestProposalPage, type ForestProposalQuery, type ForestProposalSummary,
+  type ForestProposalsClient,
+} from './components/ForestProposalsCard'
+import { formatMoment, initializeI18n } from './i18n'
+
+const summary = (over: Partial<ForestProposalSummary> = {}): ForestProposalSummary => ({
+  pending: 2, approved: 5, rejected: 1, lastDecidedAt: '2026-12-29T10:00:00.000Z', stale: 1, ...over,
+})
+
+const proposal = (over: Partial<ForestProposalItem> = {}): ForestProposalItem => ({
+  id: 'prop-1',
+  agentId: 'pickle-7f3a9c21',
+  agentName: 'Pickle',
+  path: 'projects/roadmap.md',
+  layer: 'ltm',
+  mode: 'append',
+  authorModel: 'claude-sonnet-4.5',
+  session: 'sess-42',
+  evidenceRefs: ['https://example.com/article?id=7', 'docs/notes.md'],
+  baseRevision: 'rev-120',
+  createdAt: '2026-12-30T03:00:00.000Z',
+  status: 'pending',
+  stale: false,
+  ...over,
+})
+
+type Mocks = {
+  loadSummary: ReturnType<typeof vi.fn<(signal?: AbortSignal) => Promise<ForestProposalSummary>>>
+  loadProposals: ReturnType<typeof vi.fn<(query?: ForestProposalQuery, signal?: AbortSignal) => Promise<ForestProposalPage>>>
+  approve: ReturnType<typeof vi.fn<(id: string) => Promise<unknown>>>
+  reject: ReturnType<typeof vi.fn<(id: string) => Promise<unknown>>>
+  client: ForestProposalsClient
+}
+
+function clientFor(list: ForestProposalItem[], sum: ForestProposalSummary = summary()): Mocks {
+  const loadSummary = vi.fn(async (_signal?: AbortSignal): Promise<ForestProposalSummary> => sum)
+  const loadProposals = vi.fn(async (_query?: ForestProposalQuery, _signal?: AbortSignal): Promise<ForestProposalPage> => ({ proposals: list }))
+  const approve = vi.fn(async (_id: string): Promise<unknown> => ({ proposal: {}, revisionId: 'rev-121' }))
+  const reject = vi.fn(async (_id: string): Promise<unknown> => ({ proposal: {} }))
+  return { loadSummary, loadProposals, approve, reject, client: { loadSummary, loadProposals, approve, reject } }
+}
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+const articleOf = async (path: string) => screen.findByRole('article', { name: path })
+
+beforeEach(() => {
+  localStorage.clear()
+  act(() => initializeI18n().setPreference('en'))
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+describe('ForestProposalsCard', () => {
+  it('is a labelled region that shows a loading status while the first read is in flight, asks only for waiting proposals, and aborts the read on unmount', async () => {
+    let summarySignal: AbortSignal | undefined
+    let listSignal: AbortSignal | undefined
+    const neverSummary = new Promise<ForestProposalSummary>(() => {})
+    const neverPage = new Promise<ForestProposalPage>(() => {})
+    const client: ForestProposalsClient = {
+      loadSummary: vi.fn((signal?: AbortSignal) => { summarySignal = signal; return neverSummary }),
+      loadProposals: vi.fn((_query?: ForestProposalQuery, signal?: AbortSignal) => { listSignal = signal; return neverPage }),
+      approve: vi.fn(async () => ({})), reject: vi.fn(async () => ({})),
+    }
+    const view = render(<ForestProposalsCard client={client} />)
+    const region = screen.getByRole('region', { name: 'Memory Forest proposals' })
+    expect(region.getAttribute('aria-busy')).toBe('true')
+    expect(screen.getByRole('heading', { name: 'Memory Forest proposals' })).toBeTruthy()
+    expect((await screen.findByRole('status')).textContent).toBe('Loading…')
+    expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(client.loadProposals).toHaveBeenCalledWith({ status: 'pending', limit: 50 }, expect.any(AbortSignal))
+    expect(summarySignal).toBeInstanceOf(AbortSignal)
+    expect(listSignal).toBeInstanceOf(AbortSignal)
+    expect(summarySignal?.aborted).toBe(false)
+    expect(listSignal?.aborted).toBe(false)
+    view.unmount()
+    expect(summarySignal?.aborted).toBe(true)
+    expect(listSignal?.aborted).toBe(true)
+  })
+
+  it('shows the pending and stale summary badges and one card per waiting proposal with its agent, target, basis and explicit buttons', async () => {
+    const second = proposal({
+      id: 'prop-2', agentId: 'muse-2b', agentName: undefined, path: 'daily/2026-12-30.md', layer: 'daily',
+      mode: 'replace', authorModel: 'gpt-5', session: undefined, evidenceRefs: [], stale: true, createdAt: '2026-12-30T02:00:00.000Z',
+    })
+    const mock = clientFor([proposal(), second])
+    render(<ForestProposalsCard client={mock.client} />)
+    const first = await articleOf('projects/roadmap.md')
+
+    const badges = document.querySelector('[data-summary="ready"]') as HTMLElement
+    expect(within(badges).getByText('Pending proposals 2')).toBeTruthy()
+    expect(within(badges).getByText('1 changed since proposed — can only be rejected')).toBeTruthy()
+    expect(within(badges).getByText('Approved 5')).toBeTruthy()
+    expect(within(badges).getByText('Rejected 1')).toBeTruthy()
+    expect(within(badges).getByText(`Last decided ${formatMoment('en', '2026-12-29T10:00:00.000Z')}`)).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Memory Forest proposals' }).getAttribute('aria-busy')).toBe('false')
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+
+    expect(first.getAttribute('data-stale')).toBe('false')
+    expect(within(first).getByText('Pickle (pickle-7f3a9c21)')).toBeTruthy()
+    expect(within(first).getByText('ltm')).toBeTruthy()
+    expect(within(first).getByText('Adds to the page')).toBeTruthy()
+    expect(within(first).getByText('claude-sonnet-4.5')).toBeTruthy()
+    expect(within(first).getByText('sess-42')).toBeTruthy()
+    expect(within(first).getByText(formatMoment('en', '2026-12-30T03:00:00.000Z'))).toBeTruthy()
+    expect(within(first).getByText('Evidence (2)')).toBeTruthy()
+    // A signed link keeps its origin and path only; its query is dropped.
+    expect(within(first).getByText('https://example.com/article')).toBeTruthy()
+    expect(within(first).getByText('docs/notes.md')).toBeTruthy()
+    expect(within(first).getByRole('button', { name: 'Approve…' })).toBeTruthy()
+    expect(within(first).getByRole('button', { name: 'Reject' })).toBeTruthy()
+
+    const stale = await articleOf('daily/2026-12-30.md')
+    expect(stale.getAttribute('data-stale')).toBe('true')
+    expect(within(stale).getByText('muse-2b')).toBeTruthy()
+    expect(within(stale).getByText('daily')).toBeTruthy()
+    expect(within(stale).getByText('Replaces the page')).toBeTruthy()
+    expect(within(stale).getByText('Page changed since proposal')).toBeTruthy()
+    expect(within(stale).getByText('The page changed since this proposal was made, so it can only be rejected.')).toBeTruthy()
+    expect(within(stale).getByText('No supporting sources were given.')).toBeTruthy()
+    // A stale proposal can only be rejected: approve is disabled, reject stays available.
+    expect((within(stale).getByRole('button', { name: 'Approve…' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(stale).getByRole('button', { name: 'Reject' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(within(stale).queryByText('sess-42')).toBeNull()
+
+    // The list asked the daemon for waiting rows only, with the core page bounds.
+    expect(mock.loadProposals.mock.calls[0]?.[0]).toEqual({ status: 'pending', limit: 50 })
+    const source = readFileSync(join(import.meta.dirname, '../../../packages/core/src/memory/forestProposals.ts'), 'utf8')
+    const listLimit = /list: \{ default: (\d+), max: (\d+) \}/.exec(source)
+    expect(FOREST_PROPOSAL_LIST_LIMITS).toEqual({ default: Number(listLimit?.[1]), max: Number(listLimit?.[2]) })
+  })
+
+  it('tells no stale proposals, an unchecked forest and an invalid summary apart, without hiding the list', async () => {
+    const view = render(<ForestProposalsCard client={clientFor([proposal()], summary({ stale: 0 })).client} />)
+    await articleOf('projects/roadmap.md')
+    expect(screen.getByText('No page changes since proposed')).toBeTruthy()
+    view.unmount()
+
+    const unchecked = summary()
+    delete unchecked.stale
+    const second = render(<ForestProposalsCard client={clientFor([proposal()], unchecked).client} />)
+    await articleOf('projects/roadmap.md')
+    expect(screen.getByText('Page changes could not be checked')).toBeTruthy()
+    second.unmount()
+
+    // A summary that does not validate is unavailable — never zero counts — while the waiting list still shows.
+    const broken = { pending: '3', approved: -1, rejected: 0 } as unknown as ForestProposalSummary
+    const mock = clientFor([proposal()], broken)
+    render(<ForestProposalsCard client={mock.client} />)
+    const article = await articleOf('projects/roadmap.md')
+    expect(article).toBeTruthy()
+    expect(screen.getByText('The proposal summary is unavailable.')).toBeTruthy()
+    expect(screen.queryByText(/Pending proposals/)).toBeNull()
+    expect(screen.queryByText(/Approved /)).toBeNull()
+  })
+
+  it('shows an empty state when no proposal waits', async () => {
+    render(<ForestProposalsCard client={clientFor([], summary({ pending: 0, stale: 0, lastDecidedAt: undefined })).client} />)
+    await screen.findByText('All caught up')
+    expect(screen.getByText('New memory proposals will appear here for your approval.')).toBeTruthy()
+    expect(screen.getByText('Pending proposals 0')).toBeTruthy()
+    expect(screen.queryByRole('article')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Load older proposals' })).toBeNull()
+  })
+
+  it('never shows the proposed body, extra row fields, credentials or private paths, and drops rows that do not validate', async () => {
+    const leaky = {
+      ...proposal({ id: 'prop-leak', path: 'projects/leak.md', evidenceRefs: [
+        'https://example.com/doc?access_token=ya29.query-secret#frag',
+        'ya29.bare-token-value',
+        '/Users/hyungchul/private/notes.md',
+        'github pull request notes',
+      ] }),
+      content: 'SECRET_BODY_TEXT card 4111 2222 3333 token=ya29.body-secret',
+      token: 'ya29.extra-token-field',
+      sql: 'SELECT * FROM hidden_table',
+      error: 'SQLITE_CORRUPT: /Users/hyungchul/secret.db',
+    } as unknown as ForestProposalItem
+    const broken = { id: 'prop-broken', agentId: 'a', path: '', layer: 'ltm', mode: 'append', authorModel: 'm', baseRevision: 'r', createdAt: '2026-12-30T03:00:00.000Z', status: 'pending', evidenceRefs: [] } as unknown as ForestProposalItem
+    const escaping = proposal({ id: 'prop-escape', path: '../outside/evil.md' })
+    const decided = proposal({ id: 'prop-done', path: 'projects/done.md', status: 'approved', stale: undefined, decidedAt: '2026-12-29T09:00:00.000Z', decidedBy: 'desktop_ui' })
+    render(<ForestProposalsCard client={clientFor([leaky, broken, escaping, decided]).client} />)
+    const article = await articleOf('projects/leak.md')
+    await articleOf('projects/done.md')
+
+    expect(within(article).getByText('Evidence (4)')).toBeTruthy()
+    expect(within(article).getByText('https://example.com/doc')).toBeTruthy()
+    expect(within(article).getByText('github pull request notes')).toBeTruthy()
+    expect(within(article).getByText('Some supporting sources are withheld because they may carry a credential.')).toBeTruthy()
+
+    const text = document.body.textContent ?? ''
+    for (const secret of [
+      'SECRET_BODY_TEXT', '4111 2222 3333', 'ya29.body-secret', 'ya29.extra-token-field', 'hidden_table',
+      'SQLITE_CORRUPT', '/Users/hyungchul', 'ya29.query-secret', 'ya29.bare-token-value', 'token=',
+    ]) expect(text).not.toContain(secret)
+
+    // The invalid row is not shown at all, and an already decided row offers no approve or reject.
+    expect(screen.queryByRole('article', { name: '' })).toBeNull()
+    expect(screen.queryByText('../outside/evil.md')).toBeNull()
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+    const done = await articleOf('projects/done.md')
+    expect(within(done).queryByRole('button')).toBeNull()
+    expect(safeEvidenceRef('memory:notes/ok.md')).toBe('memory:notes/ok.md')
+    expect(safeEvidenceRef('Bearer abc.def.ghi')).toBeUndefined()
+    expect(safeEvidenceRef('C:\\Users\\hyungchul\\secret.md')).toBeUndefined()
+  })
+
+  it('shows a generic failure — never the error text — when the first load rejects, and retries on Try again', async () => {
+    const mock = clientFor([proposal()])
+    mock.loadProposals.mockRejectedValueOnce(new Error('SQLITE_CORRUPT: /Users/hyungchul/private/db.sqlite token=ya29.secret'))
+    render(<ForestProposalsCard client={mock.client} />)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The Memory Forest proposals could not be loaded.')
+    const text = document.body.textContent ?? ''
+    for (const secret of ['SQLITE_CORRUPT', '/Users/hyungchul', 'db.sqlite', 'ya29.secret']) expect(text).not.toContain(secret)
+    expect(screen.queryByRole('article')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await articleOf('projects/roadmap.md')
+    expect(mock.loadProposals).toHaveBeenCalledTimes(2)
+    expect(mock.loadSummary).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('Pending proposals 2')).toBeTruthy()
+  })
+
+  it('refreshes on demand, disables the button while busy, and keeps the last list when a refresh fails', async () => {
+    const secondPage = deferred<ForestProposalPage>()
+    const updated = proposal({ id: 'prop-9', path: 'projects/new.md' })
+    const mock = clientFor([proposal()])
+    mock.loadProposals.mockResolvedValueOnce({ proposals: [proposal()] }).mockReturnValueOnce(secondPage.promise)
+      .mockRejectedValueOnce(new Error('ECONNRESET secret_token_value')).mockResolvedValueOnce({ proposals: [updated] })
+    mock.loadSummary.mockResolvedValueOnce(summary()).mockResolvedValueOnce(summary({ pending: 1, stale: 0 }))
+      .mockRejectedValueOnce(new Error('ECONNRESET secret_token_value')).mockResolvedValueOnce(summary({ pending: 1, stale: 0 }))
+    render(<ForestProposalsCard client={mock.client} />)
+    await articleOf('projects/roadmap.md')
+    expect(screen.getByText('Pending proposals 2')).toBeTruthy()
+
+    const refresh = screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement
+    fireEvent.click(refresh)
+    expect(refresh.disabled).toBe(true)
+    expect(screen.getByRole('region', { name: 'Memory Forest proposals' }).getAttribute('aria-busy')).toBe('true')
+    await waitFor(() => expect(mock.loadProposals).toHaveBeenCalledTimes(2))
+    expect(mock.loadProposals.mock.calls[1]?.[0]).toEqual({ status: 'pending', limit: 50 })
+    expect(mock.loadProposals.mock.calls[1]?.[1]).toBeInstanceOf(AbortSignal)
+
+    await act(async () => { secondPage.resolve({ proposals: [updated] }) })
+    await articleOf('projects/new.md')
+    expect(screen.getByText('Pending proposals 1')).toBeTruthy()
+    expect(screen.getByText('No page changes since proposed')).toBeTruthy()
+    expect(refresh.disabled).toBe(false)
+    expect(screen.getByRole('region', { name: 'Memory Forest proposals' }).getAttribute('aria-busy')).toBe('false')
+
+    fireEvent.click(refresh)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The Memory Forest proposals could not be refreshed.')
+    expect(document.body.textContent).not.toContain('ECONNRESET')
+    expect(document.body.textContent).not.toContain('secret_token_value')
+    // The list loaded before stays on screen while the failure is reported.
+    expect(screen.getByRole('article', { name: 'projects/new.md' })).toBeTruthy()
+    expect(screen.getByText('Pending proposals 1')).toBeTruthy()
+    expect(within(alert).getByRole('button', { name: 'Try again' })).toBeTruthy()
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(mock.loadProposals).toHaveBeenCalledTimes(4))
+    await articleOf('projects/new.md')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('asks for confirmation before approving, cancels without a call, and on confirm approves once then reloads the queue and summary', async () => {
+    const remaining = proposal({ id: 'prop-2', path: 'daily/2026-12-30.md' })
+    const mock = clientFor([proposal(), remaining])
+    mock.loadProposals.mockResolvedValueOnce({ proposals: [proposal(), remaining] }).mockResolvedValue({ proposals: [remaining] })
+    mock.loadSummary.mockResolvedValueOnce(summary({ pending: 2, stale: 1 })).mockResolvedValue(summary({ pending: 1, approved: 6, stale: 0 }))
+    render(<ForestProposalsCard client={mock.client} />)
+    const first = await articleOf('projects/roadmap.md')
+
+    // Step 1: the first click only opens the confirmation; nothing is sent yet.
+    fireEvent.click(within(first).getByRole('button', { name: 'Approve…' }))
+    const group = within(first).getByRole('group')
+    expect(within(group).getByText('Approve the change to projects/roadmap.md?')).toBeTruthy()
+    expect(within(group).getByRole('button', { name: 'Approve & Commit' })).toBeTruthy()
+    expect(within(group).getByRole('button', { name: 'Cancel' })).toBeTruthy()
+    expect(mock.approve).not.toHaveBeenCalled()
+    expect(within(first).queryByRole('button', { name: 'Approve…' })).toBeNull()
+
+    // Cancel closes it without an API call; the proposal stays.
+    fireEvent.click(within(group).getByRole('button', { name: 'Cancel' }))
+    expect(within(first).queryByRole('group')).toBeNull()
+    expect(within(first).getByRole('button', { name: 'Approve…' })).toBeTruthy()
+    expect(mock.approve).not.toHaveBeenCalled()
+
+    // Step 2: confirming calls approve once with the proposal id, removes it and re-reads summary and list.
+    fireEvent.click(within(first).getByRole('button', { name: 'Approve…' }))
+    fireEvent.click(within(within(first).getByRole('group')).getByRole('button', { name: 'Approve & Commit' }))
+    await waitFor(() => expect(mock.approve).toHaveBeenCalledTimes(1))
+    expect(mock.approve).toHaveBeenCalledWith('prop-1')
+    expect(mock.reject).not.toHaveBeenCalled()
+    await waitFor(() => expect(mock.loadProposals).toHaveBeenCalledTimes(2))
+    expect(mock.loadSummary).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'projects/roadmap.md' })).toBeNull())
+    expect(screen.getByRole('article', { name: 'daily/2026-12-30.md' })).toBeTruthy()
+    expect(await screen.findByText('Approved. The change was committed to Memory Forest.')).toBeTruthy()
+    expect(screen.getByText('Pending proposals 1')).toBeTruthy()
+    expect(screen.getByText('Approved 6')).toBeTruthy()
+  })
+
+  it('asks for confirmation before rejecting, rejects once on confirm, and reloads the queue', async () => {
+    const remaining = proposal({ id: 'prop-2', path: 'daily/2026-12-30.md' })
+    const mock = clientFor([proposal(), remaining])
+    mock.loadProposals.mockResolvedValueOnce({ proposals: [proposal(), remaining] }).mockResolvedValue({ proposals: [remaining] })
+    mock.loadSummary.mockResolvedValueOnce(summary({ pending: 2 })).mockResolvedValue(summary({ pending: 1, rejected: 2, stale: 0 }))
+    render(<ForestProposalsCard client={mock.client} />)
+    const first = await articleOf('projects/roadmap.md')
+
+    fireEvent.click(within(first).getByRole('button', { name: 'Reject' }))
+    expect(mock.reject).not.toHaveBeenCalled()
+    const group = within(first).getByRole('group')
+    expect(within(group).getByText('Reject the proposal for projects/roadmap.md?')).toBeTruthy()
+    fireEvent.click(within(group).getByRole('button', { name: 'Reject proposal' }))
+
+    await waitFor(() => expect(mock.reject).toHaveBeenCalledTimes(1))
+    expect(mock.reject).toHaveBeenCalledWith('prop-1')
+    expect(mock.approve).not.toHaveBeenCalled()
+    await waitFor(() => expect(mock.loadProposals).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'projects/roadmap.md' })).toBeNull())
+    expect(await screen.findByText('Rejected. Nothing was written to the page.')).toBeTruthy()
+    expect(screen.getByText('Rejected 2')).toBeTruthy()
+  })
+
+  it('lets a stale proposal be rejected', async () => {
+    const stale = proposal({ path: 'daily/2026-12-30.md', stale: true })
+    const mock = clientFor([stale])
+    mock.loadProposals.mockResolvedValueOnce({ proposals: [stale] }).mockResolvedValue({ proposals: [] })
+    mock.loadSummary.mockResolvedValueOnce(summary({ pending: 1, stale: 1 })).mockResolvedValue(summary({ pending: 0, rejected: 2, stale: 0 }))
+    render(<ForestProposalsCard client={mock.client} />)
+    const article = await articleOf('daily/2026-12-30.md')
+    expect((within(article).getByRole('button', { name: 'Approve…' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(article).getByRole('button', { name: 'Reject' }))
+    fireEvent.click(within(within(article).getByRole('group')).getByRole('button', { name: 'Reject proposal' }))
+    await waitFor(() => expect(mock.reject).toHaveBeenCalledWith('prop-1'))
+    await screen.findByText('All caught up')
+    expect(screen.getByText('Pending proposals 0')).toBeTruthy()
+  })
+
+  it('shows a generic failure with no error text when a decision is refused, re-reads the queue and keeps the proposal', async () => {
+    const mock = clientFor([proposal()])
+    mock.approve.mockRejectedValueOnce(new Error('SQLITE_BUSY: /Users/hyungchul/private/db.sqlite token=ya29.action-secret'))
+    render(<ForestProposalsCard client={mock.client} />)
+    const first = await articleOf('projects/roadmap.md')
+
+    fireEvent.click(within(first).getByRole('button', { name: 'Approve…' }))
+    fireEvent.click(within(within(first).getByRole('group')).getByRole('button', { name: 'Approve & Commit' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The proposal could not be approved.')
+    const text = document.body.textContent ?? ''
+    for (const secret of ['SQLITE_BUSY', '/Users/hyungchul', 'db.sqlite', 'ya29.action-secret']) expect(text).not.toContain(secret)
+    // The queue was read again (a 409 may mean it is already decided or stale) and the card is usable again.
+    expect(mock.loadProposals).toHaveBeenCalledTimes(2)
+    expect(mock.loadSummary).toHaveBeenCalledTimes(2)
+    const again = await articleOf('projects/roadmap.md')
+    expect(within(again).queryByRole('group')).toBeNull()
+    expect((within(again).getByRole('button', { name: 'Approve…' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByText('Approved. The change was committed to Memory Forest.')).toBeNull()
+  })
+
+  it('loads older proposals with the nextBefore cursor, appends without duplicates, and reports a failed older page generically', async () => {
+    const older = proposal({ id: 'prop-old', path: 'projects/older.md' })
+    const mock = clientFor([proposal()])
+    mock.loadProposals.mockResolvedValueOnce({ proposals: [proposal()], nextBefore: 42 })
+      .mockResolvedValueOnce({ proposals: [older, proposal()] })
+      .mockRejectedValueOnce(new Error('SQLITE_BUSY token=ya29.more-secret'))
+      .mockResolvedValueOnce({ proposals: [older] })
+    render(<ForestProposalsCard client={mock.client} />)
+    await articleOf('projects/roadmap.md')
+
+    const more = screen.getByRole('button', { name: 'Load older proposals' }) as HTMLButtonElement
+    fireEvent.click(more)
+    await waitFor(() => expect(mock.loadProposals).toHaveBeenCalledTimes(2))
+    expect(mock.loadProposals.mock.calls[1]?.[0]).toEqual({ status: 'pending', limit: 50, before: 42 })
+    expect(mock.loadProposals.mock.calls[1]?.[1]).toBeInstanceOf(AbortSignal)
+    await articleOf('projects/older.md')
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: 'Load older proposals' })).toBeNull()
+
+    cleanup()
+    const failing = clientFor([proposal()])
+    failing.loadProposals.mockResolvedValueOnce({ proposals: [proposal()], nextBefore: 42 })
+      .mockRejectedValueOnce(new Error('SQLITE_BUSY token=ya29.more-secret')).mockResolvedValueOnce({ proposals: [older] })
+    render(<ForestProposalsCard client={failing.client} />)
+    await articleOf('projects/roadmap.md')
+    fireEvent.click(screen.getByRole('button', { name: 'Load older proposals' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Older proposals could not be loaded.')
+    expect(document.body.textContent).not.toContain('ya29.more-secret')
+    expect(document.body.textContent).not.toContain('SQLITE_BUSY')
+    // The shown proposal stays and the cursor can be tried again.
+    expect(screen.getByRole('article', { name: 'projects/roadmap.md' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Load older proposals' }))
+    await articleOf('projects/older.md')
+    expect(screen.queryByText('Older proposals could not be loaded.')).toBeNull()
+  })
+
+  it('aborts and clears the previous source when the client or workspace key changes, and ignores its late answer', async () => {
+    const oldPage = deferred<ForestProposalPage>()
+    let oldSignal: AbortSignal | undefined
+    const oldClient: ForestProposalsClient = {
+      loadSummary: vi.fn(async () => summary()),
+      loadProposals: vi.fn((_query?: ForestProposalQuery, signal?: AbortSignal) => { oldSignal = signal; return oldPage.promise }),
+      approve: vi.fn(async () => ({})), reject: vi.fn(async () => ({})),
+    }
+    const view = render(<ForestProposalsCard client={oldClient} workspaceKey="workspace-a" />)
+    await screen.findByRole('status')
+
+    const freshPage = deferred<ForestProposalPage>()
+    const fresh = proposal({ id: 'prop-b', path: 'projects/workspace-b.md' })
+    const newClient: ForestProposalsClient = {
+      loadSummary: vi.fn(async () => summary({ pending: 1, stale: 0 })),
+      loadProposals: vi.fn(() => freshPage.promise),
+      approve: vi.fn(async () => ({})), reject: vi.fn(async () => ({})),
+    }
+    view.rerender(<ForestProposalsCard client={newClient} workspaceKey="workspace-b" />)
+    expect(oldSignal?.aborted).toBe(true)
+    await waitFor(() => expect(newClient.loadProposals).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('region', { name: 'Memory Forest proposals' }).getAttribute('aria-busy')).toBe('true')
+    expect(screen.getByRole('status').textContent).toBe('Loading…')
+    expect(screen.queryByRole('article')).toBeNull()
+
+    // The previous source answers late: what it showed is not shown over the new source.
+    await act(async () => { oldPage.resolve({ proposals: [proposal({ path: 'projects/old.md' })] }) })
+    expect(screen.queryByRole('article')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('Loading…')
+
+    await act(async () => { freshPage.resolve({ proposals: [fresh] }) })
+    await articleOf('projects/workspace-b.md')
+    expect(screen.queryByRole('article', { name: 'projects/old.md' })).toBeNull()
+    expect(screen.getByText('Pending proposals 1')).toBeTruthy()
+  })
+
+  it('leaves nothing from the previous workspace when the new one fails, and retries only the new client', async () => {
+    const oldMock = clientFor([proposal()])
+    const view = render(<ForestProposalsCard client={oldMock.client} workspaceKey="workspace-a" />)
+    await articleOf('projects/roadmap.md')
+
+    const failingSummary = vi.fn(async (): Promise<ForestProposalSummary> => { throw new Error('SQLITE_BUSY /Users/hyungchul/other.db secret') })
+    const failingList = vi.fn(async (): Promise<ForestProposalPage> => { throw new Error('SQLITE_BUSY /Users/hyungchul/other.db secret') })
+    const newClient: ForestProposalsClient = {
+      loadSummary: failingSummary, loadProposals: failingList, approve: vi.fn(async () => ({})), reject: vi.fn(async () => ({})),
+    }
+    view.rerender(<ForestProposalsCard client={newClient} workspaceKey="workspace-b" />)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The Memory Forest proposals could not be loaded.')
+    expect(screen.queryByRole('article')).toBeNull()
+    expect(document.body.textContent).not.toContain('projects/roadmap.md')
+    expect(document.body.textContent).not.toContain('SQLITE_BUSY')
+    expect(document.body.textContent).not.toContain('/Users/hyungchul')
+    expect(oldMock.loadProposals).toHaveBeenCalledTimes(1)
+    expect(failingList).toHaveBeenCalledTimes(1)
+
+    const recovered = proposal({ id: 'prop-b', path: 'projects/workspace-b.md' })
+    failingList.mockResolvedValueOnce({ proposals: [recovered] })
+    failingSummary.mockResolvedValueOnce(summary({ pending: 1 }))
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await articleOf('projects/workspace-b.md')
+    expect(oldMock.loadProposals).toHaveBeenCalledTimes(1)
+    expect(failingList).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('Pending proposals 1')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})

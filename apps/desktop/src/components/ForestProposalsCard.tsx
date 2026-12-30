@@ -1,0 +1,563 @@
+import { Check, RefreshCw, X } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { formatMoment, formatNumber, useI18n } from '../i18n'
+import { EmptyState, StatusPill } from './ui'
+
+/**
+ * The Memory Forest proposal queue's review card (issue 524) — a standalone UI for the `forest_proposals` queue that
+ * already lives on main (`packages/daemon/src/forestProposals.ts`):
+ *
+ *   GET  /api/forest-proposals/summary            -> ForestProposalSummary
+ *   GET  /api/forest-proposals?status=pending     -> ForestProposalPage
+ *   POST /api/forest-proposals/:id/approve         -> { proposal, revisionId }
+ *   POST /api/forest-proposals/:id/reject          -> { proposal }
+ *
+ * The component owns no network call and no `api.ts` method (that file is a hot file other lanes edit), so the screen
+ * that places it passes a typed client:
+ *
+ * ```tsx
+ * const client = useMemo<ForestProposalsClient>(() => ({
+ *   loadSummary: signal => api.forestProposalsSummary(signal),
+ *   loadProposals: (query, signal) => api.forestProposals(query, signal),
+ *   approve: id => api.approveForestProposal(id),
+ *   reject: id => api.rejectForestProposal(id),
+ * }), [api])
+ * <ForestProposalsCard client={client} workspaceKey={workspaceKey} />
+ * ```
+ *
+ * Pass a stable client (a module-level object, `useMemo` or a ref): a new function identity is a new source, so the
+ * old read is aborted, what it showed is cleared at once and the queue is read again (as is a new `workspaceKey`).
+ *
+ * Approval is a write made in the user's name (the daemon commits the page to Memory Forest as the user's own
+ * `user_direct` change), so neither approve nor reject is sent on one click: the first click opens an inline
+ * confirmation naming the page, and only the confirm button calls the client. A stale proposal (its page changed
+ * since it was made) is refused by the daemon with 409, so its approve button stays disabled and the card says it
+ * can only be rejected.
+ *
+ * What is shown is only what the reviewer needs to decide: the agent id (and its name when it gave one), the page
+ * path, the layer, the mode (adds to / replaces the page), the author model, the session when present, when it was
+ * proposed, and its supporting sources. The proposed body (`content` in the API answer, not even part of the row type
+ * above) and any other field not listed are never rendered; a rejected request's message (which may carry SQL, a
+ * path or a token) is never shown — only a generic message with a retry. A supporting source is shown only after
+ * its query and fragment are dropped and token-like text or private home paths are withheld, so a signed link or a
+ * credential in an evidence reference never reaches the DOM.
+ *
+ * Copy for the new labels lives in `COPY` below and is rendered through it. The locale catalogs (`i18n/locales/*`)
+ * are a hot file with no owner since the Mac milestone merged (AGENTS.md section 1), so this lane does not edit
+ * them; the labels move into the EN/KO/JA catalogs as one block when the locale lane owns them. Words the catalogs
+ * already know (Loading…, Refresh, Try again, Cancel, Reject, Approve & Commit, Pending proposals, All caught up,
+ * New memory proposals will appear here for your approval., Page changed since proposal, Adds to the page, Replaces
+ * the page, Evidence ({count})) keep using `t()`.
+ */
+
+export const FOREST_PROPOSAL_STATUSES = ['pending', 'approved', 'rejected'] as const
+export type ForestProposalStatus = (typeof FOREST_PROPOSAL_STATUSES)[number]
+/** What the user can decide on a waiting proposal. */
+export type ForestProposalAction = 'approve' | 'reject'
+export const FOREST_PROPOSAL_MODES = ['append', 'replace'] as const
+export type ForestProposalMode = (typeof FOREST_PROPOSAL_MODES)[number]
+export const FOREST_PROPOSAL_LAYERS = ['xltm', 'ltm', 'mtm', 'stm', 'daily', 'wiki'] as const
+export type ForestProposalLayer = (typeof FOREST_PROPOSAL_LAYERS)[number]
+
+/**
+ * `FOREST_PROPOSAL_LIMITS.list` of `packages/core/src/memory/forestProposals.ts` (not imported here because that
+ * module loads `node:` modules). The list asks for at most this many rows per page; the test keeps both limits
+ * equal to the core ones.
+ */
+export const FOREST_PROPOSAL_LIST_LIMITS = { default: 50, max: 200 } as const
+
+/** `GET /api/forest-proposals/summary`: counts, the latest decision time and how many waiting rows are stale. */
+export interface ForestProposalSummary {
+  pending: number
+  approved: number
+  rejected: number
+  /** The most recent decision time of a decided row; absent when nothing has been decided. */
+  lastDecidedAt?: string
+  /** Waiting proposals whose page changed since the proposal was made; absent when the forest cannot be read now. */
+  stale?: number
+}
+
+/**
+ * One row of `GET /api/forest-proposals` (without its internal `seq`). The API row also carries `content`, the
+ * proposed body; this card deliberately does not declare, validate or render it.
+ */
+export interface ForestProposalItem {
+  id: string
+  agentId: string
+  agentName?: string
+  path: string
+  layer: ForestProposalLayer
+  mode: ForestProposalMode
+  authorModel: string
+  session?: string
+  evidenceRefs: string[]
+  baseRevision: string
+  createdAt: string
+  status: ForestProposalStatus
+  decidedAt?: string
+  decidedBy?: string
+  /** Present on a waiting proposal: its page changed since it was made, so it can only be rejected. */
+  stale?: boolean
+}
+
+/** `GET /api/forest-proposals` query: `status`, `limit` (1..200) and the `nextBefore` cursor as `before`. */
+export interface ForestProposalQuery {
+  status?: ForestProposalStatus
+  limit?: number
+  before?: number
+}
+
+/** `GET /api/forest-proposals` answer. */
+export interface ForestProposalPage {
+  proposals: ForestProposalItem[]
+  /** The cursor of the next, older page; absent on the last page. */
+  nextBefore?: number
+}
+
+/** The daemon calls this card makes; the screen wires each to its own `api.ts` method. */
+export interface ForestProposalsClient {
+  loadSummary: (signal?: AbortSignal) => Promise<ForestProposalSummary>
+  loadProposals: (query?: ForestProposalQuery, signal?: AbortSignal) => Promise<ForestProposalPage>
+  approve: (id: string) => Promise<unknown>
+  reject: (id: string) => Promise<unknown>
+}
+
+export interface ForestProposalsCardProps {
+  /** The typed client. A new object identity is a new source: the old read is aborted, cleared and read again. */
+  client: ForestProposalsClient
+  /** The workspace (or other source) the queue is read for; a change clears the shown queue and reads again. */
+  workspaceKey?: string
+  /** Accessible name of the region and its visible heading. */
+  heading?: string
+  /** Rows asked per page (1..200, 50 by default — the same bounds as the daemon). */
+  pageSize?: number
+}
+
+/** Copy for the new labels, rendered through expressions so it can move into the locale catalogs as one block. */
+const COPY = {
+  heading: 'Memory Forest proposals',
+  approvedLabel: 'Approved',
+  rejectedLabel: 'Rejected',
+  lastDecidedLabel: 'Last decided',
+  staleSome: '{count} changed since proposed — can only be rejected',
+  staleNone: 'No page changes since proposed',
+  staleUnknown: 'Page changes could not be checked',
+  summaryUnavailable: 'The proposal summary is unavailable.',
+  summaryRefreshFailed: 'The proposal summary could not be refreshed; the last one is shown.',
+  loadFailed: 'The Memory Forest proposals could not be loaded.',
+  refreshFailed: 'The Memory Forest proposals could not be refreshed. The last loaded list is shown.',
+  loadMoreFailed: 'Older proposals could not be loaded.',
+  approveFailed: 'The proposal could not be approved. The queue was read again to show its current state.',
+  rejectFailed: 'The proposal could not be rejected. The queue was read again to show its current state.',
+  approvedNotice: 'Approved. The change was committed to Memory Forest.',
+  rejectedNotice: 'Rejected. Nothing was written to the page.',
+  approve: 'Approve…',
+  rejectConfirm: 'Reject proposal',
+  approveQuestion: 'Approve the change to {path}?',
+  approveExplain: 'It will be committed to Memory Forest as your own change. The agent’s grant is checked again and the page must not have changed since the proposal was made.',
+  rejectQuestion: 'Reject the proposal for {path}?',
+  rejectExplain: 'Nothing will be written to the page. The proposal is discarded.',
+  staleNote: 'The page changed since this proposal was made, so it can only be rejected.',
+  agentLabel: 'Agent',
+  modelLabel: 'Model',
+  sessionLabel: 'Session',
+  proposedLabel: 'Proposed',
+  noEvidence: 'No supporting sources were given.',
+  hiddenEvidence: 'Some supporting sources are withheld because they may carry a credential.',
+  loadMore: 'Load older proposals',
+} as const
+
+type Dict = Record<string, unknown>
+const isDict = (value: unknown): value is Dict => typeof value === 'object' && value !== null && !Array.isArray(value)
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
+const isTime = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '' && Number.isFinite(Date.parse(value))
+const CONTROL_CHARS = /[\x00-\x1f\x7f]/
+
+function parseSummary(value: unknown): ForestProposalSummary | undefined {
+  if (!isDict(value) || !isCount(value.pending) || !isCount(value.approved) || !isCount(value.rejected)) return undefined
+  if (value.lastDecidedAt !== undefined && !isTime(value.lastDecidedAt)) return undefined
+  if (value.stale !== undefined && !isCount(value.stale)) return undefined
+  return {
+    pending: value.pending, approved: value.approved, rejected: value.rejected,
+    ...(value.lastDecidedAt !== undefined && { lastDecidedAt: value.lastDecidedAt }),
+    ...(value.stale !== undefined && { stale: value.stale }),
+  }
+}
+
+function parseProposal(value: unknown): ForestProposalItem | undefined {
+  if (!isDict(value)) return undefined
+  const { id, agentId, path, layer, mode, authorModel, baseRevision, createdAt, status } = value
+  if (!isText(id) || !isText(agentId) || !isText(path) || !isText(authorModel) || typeof baseRevision !== 'string' || !isTime(createdAt)) return undefined
+  if (CONTROL_CHARS.test(id) || CONTROL_CHARS.test(agentId) || CONTROL_CHARS.test(path)) return undefined
+  // The daemon only stores a relative Memory Forest page path; anything absolute, escaping or Windows-style is not shown.
+  if (path.startsWith('/') || path.includes('\\') || path.includes('//') || path.split('/').includes('..')) return undefined
+  if (!(FOREST_PROPOSAL_LAYERS as readonly unknown[]).includes(layer)) return undefined
+  if (!(FOREST_PROPOSAL_MODES as readonly unknown[]).includes(mode)) return undefined
+  if (!(FOREST_PROPOSAL_STATUSES as readonly unknown[]).includes(status)) return undefined
+  const rawRefs = value.evidenceRefs
+  if (rawRefs !== undefined && rawRefs !== null && !Array.isArray(rawRefs)) return undefined
+  const evidenceRefs = Array.isArray(rawRefs) ? rawRefs.filter((ref): ref is string => typeof ref === 'string') : []
+  if (value.agentName !== undefined && (!isText(value.agentName) || CONTROL_CHARS.test(value.agentName))) return undefined
+  if (value.session !== undefined && (!isText(value.session) || CONTROL_CHARS.test(value.session))) return undefined
+  if (value.decidedAt !== undefined && !isTime(value.decidedAt)) return undefined
+  if (value.decidedBy !== undefined && !isText(value.decidedBy)) return undefined
+  if (value.stale !== undefined && typeof value.stale !== 'boolean') return undefined
+  return {
+    id, agentId, path, layer: layer as ForestProposalLayer, mode: mode as ForestProposalMode, authorModel,
+    evidenceRefs, baseRevision, createdAt, status: status as ForestProposalStatus,
+    ...(value.agentName !== undefined && { agentName: value.agentName }),
+    ...(value.session !== undefined && { session: value.session }),
+    ...(value.decidedAt !== undefined && { decidedAt: value.decidedAt }),
+    ...(value.decidedBy !== undefined && { decidedBy: value.decidedBy }),
+    ...(value.stale !== undefined && { stale: value.stale }),
+  }
+}
+
+/** A page is valid when it holds a list of proposals; a row that does not validate is dropped, never guessed at. */
+function parsePage(value: unknown): ForestProposalPage | undefined {
+  if (!isDict(value) || !Array.isArray(value.proposals)) return undefined
+  if (value.nextBefore !== undefined && !isCount(value.nextBefore)) return undefined
+  const proposals: ForestProposalItem[] = []
+  for (const row of value.proposals) {
+    const parsed = parseProposal(row)
+    if (parsed) proposals.push(parsed)
+  }
+  return { proposals, ...(value.nextBefore !== undefined && { nextBefore: value.nextBefore }) }
+}
+
+const CREDENTIAL_WORD = /(?:^|[^a-z])(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|auth|authorization|bearer|credential|session)(?:[^a-z]|$)/i
+const CREDENTIAL_SHAPE = /(?:ya29\.|sk-[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|xox[abpr]-|AKIA[0-9A-Z]{12,}|eyJ[A-Za-z0-9_-]{16,}|Bearer\s)/i
+const PRIVATE_HOME = /^(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)/
+
+/**
+ * What may be shown of one supporting source: no query or fragment (a signed link carries its credential there), no
+ * token-like text, no absolute home path, and bounded in length. Undefined means "do not show this reference".
+ */
+export function safeEvidenceRef(ref: string): string | undefined {
+  if (typeof ref !== 'string') return undefined
+  const trimmed = ref.normalize('NFC').trim()
+  if (!trimmed || trimmed.length > 200 || CONTROL_CHARS.test(trimmed)) return undefined
+  const clean = trimmed.replace(/[?#].*$/, '')
+  if (!clean) return undefined
+  if (CREDENTIAL_SHAPE.test(clean) || CREDENTIAL_WORD.test(clean)) return undefined
+  if (PRIVATE_HOME.test(clean)) return undefined
+  return clean.length > 120 ? `${clean.slice(0, 117)}…` : clean
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 text-sm">
+      <span className="muted">{label}</span>
+      <span className="text-right break-all">{value}</span>
+    </div>
+  )
+}
+
+interface ProposalCardProps {
+  proposal: ForestProposalItem
+  headingId: string
+  confirming?: ForestProposalAction
+  busy: boolean
+  onAsk: (decision: ForestProposalAction) => void
+  onCancel: () => void
+  onConfirm: (decision: ForestProposalAction) => void
+}
+
+function ProposalCard({ proposal, headingId, confirming, busy, onAsk, onCancel, onConfirm }: ProposalCardProps) {
+  const { t, locale } = useI18n()
+  const stale = proposal.stale === true
+  const waiting = proposal.status === 'pending'
+  const agent = proposal.agentName && proposal.agentName !== proposal.agentId ? `${proposal.agentName} (${proposal.agentId})` : proposal.agentId
+  const safeRefs = proposal.evidenceRefs.map(safeEvidenceRef).filter((ref): ref is string => ref !== undefined)
+  const change = proposal.mode === 'replace' ? t('Replaces the page') : t('Adds to the page')
+  const question = (template: string) => template.replace('{path}', proposal.path)
+
+  return (
+    <article className="card space-y-2" aria-labelledby={headingId} data-proposal-id={proposal.id} data-stale={stale ? 'true' : 'false'} data-status={proposal.status}>
+      <h3 id={headingId} className="break-all font-medium">{proposal.path}</h3>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="chip">{proposal.layer}</span>
+        <span className="chip">{change}</span>
+        {stale && <StatusPill tone="warning">{t('Page changed since proposal')}</StatusPill>}
+      </div>
+      <Row label={COPY.agentLabel} value={agent} />
+      <Row label={COPY.modelLabel} value={proposal.authorModel} />
+      {proposal.session && <Row label={COPY.sessionLabel} value={proposal.session} />}
+      <Row label={COPY.proposedLabel} value={formatMoment(locale, proposal.createdAt)} />
+      <div className="space-y-1 text-sm">
+        <p className="muted">{t('Evidence ({count})', { count: proposal.evidenceRefs.length })}</p>
+        {proposal.evidenceRefs.length === 0 && <p>{COPY.noEvidence}</p>}
+        {safeRefs.length > 0 && (
+          <ul className="space-y-1">
+            {safeRefs.map((ref, index) => <li key={`${index}-${ref}`} className="break-all">{ref}</li>)}
+          </ul>
+        )}
+        {proposal.evidenceRefs.length > safeRefs.length && <p className="muted">{COPY.hiddenEvidence}</p>}
+      </div>
+      {stale && waiting && <p className="text-warning">{COPY.staleNote}</p>}
+      {waiting && confirming === undefined && (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn primary" disabled={busy || stale} onClick={() => onAsk('approve')}>
+            <Check aria-hidden="true" />{COPY.approve}
+          </button>
+          <button type="button" className="btn" disabled={busy} onClick={() => onAsk('reject')}>
+            <X aria-hidden="true" />{t('Reject')}
+          </button>
+        </div>
+      )}
+      {waiting && confirming !== undefined && (
+        <div className="card space-y-2" role="group" aria-label={confirming === 'approve' ? COPY.approve : COPY.rejectConfirm}>
+          <p className="font-medium">{question(confirming === 'approve' ? COPY.approveQuestion : COPY.rejectQuestion)}</p>
+          <p className="muted">{confirming === 'approve' ? COPY.approveExplain : COPY.rejectExplain}</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={confirming === 'approve' ? 'btn primary' : 'btn'} disabled={busy} onClick={() => onConfirm(confirming)}>
+              {confirming === 'approve' ? t('Approve & Commit') : COPY.rejectConfirm}
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={onCancel}>{t('Cancel')}</button>
+          </div>
+        </div>
+      )}
+    </article>
+  )
+}
+
+type SummaryView =
+  | { state: 'loading' }
+  | { state: 'ready'; data: ForestProposalSummary; refreshFailed: boolean }
+  | { state: 'unavailable' }
+
+/**
+ * Shows the waiting Memory Forest proposals with their summary badge, an inline two-step confirmation for approve
+ * and reject, refresh, load-more, and a generic error with retry. See the top of this file for the wiring contract.
+ */
+export function ForestProposalsCard({ client, workspaceKey, heading = COPY.heading, pageSize }: ForestProposalsCardProps) {
+  const { t, locale } = useI18n()
+  const baseId = useId()
+  const alive = useRef(false)
+  const generation = useRef(0)
+  const abortRef = useRef<AbortController | undefined>(undefined)
+  const moreAbortRef = useRef<AbortController | undefined>(undefined)
+  const [summaryView, setSummaryView] = useState<SummaryView>({ state: 'loading' })
+  const [proposals, setProposals] = useState<ForestProposalItem[] | undefined>(undefined)
+  const [nextBefore, setNextBefore] = useState<number | undefined>(undefined)
+  const [busy, setBusy] = useState(true)
+  const [failure, setFailure] = useState<'none' | 'load' | 'refresh'>('none')
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [moreFailed, setMoreFailed] = useState(false)
+  const [confirming, setConfirming] = useState<{ id: string; decision: ForestProposalAction } | undefined>(undefined)
+  const [acting, setActing] = useState<string | undefined>(undefined)
+  const [notice, setNotice] = useState<ForestProposalAction | undefined>(undefined)
+  const [actionFailure, setActionFailure] = useState<ForestProposalAction | undefined>(undefined)
+
+  const limit = typeof pageSize === 'number' && Number.isFinite(pageSize)
+    ? Math.min(FOREST_PROPOSAL_LIST_LIMITS.max, Math.max(1, Math.floor(pageSize)))
+    : FOREST_PROPOSAL_LIST_LIMITS.default
+
+  /** Reads the summary and the waiting list. `reset` is for a new source: what the previous source showed is cleared. */
+  const run = useCallback(async (source: ForestProposalsClient, reset: boolean) => {
+    const mine = ++generation.current
+    abortRef.current?.abort()
+    moreAbortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    if (reset) {
+      setSummaryView({ state: 'loading' })
+      setProposals(undefined)
+      setNextBefore(undefined)
+      setConfirming(undefined)
+      setNotice(undefined)
+      setActionFailure(undefined)
+      setMoreFailed(false)
+      setLoadingMore(false)
+    }
+    setBusy(true)
+    setFailure('none')
+    const query: ForestProposalQuery = { status: 'pending', limit }
+    const [summaryResult, pageResult] = await Promise.allSettled([
+      Promise.resolve().then(() => source.loadSummary(controller.signal)),
+      Promise.resolve().then(() => source.loadProposals(query, controller.signal)),
+    ])
+    if (!alive.current || mine !== generation.current) return
+
+    if (summaryResult.status === 'fulfilled') {
+      const parsed = parseSummary(summaryResult.value)
+      if (parsed) setSummaryView({ state: 'ready', data: parsed, refreshFailed: false })
+      else setSummaryView(previous => (reset || previous.state !== 'ready') ? { state: 'unavailable' } : { ...previous, refreshFailed: true })
+    } else {
+      setSummaryView(previous => (reset || previous.state !== 'ready') ? { state: 'unavailable' } : { ...previous, refreshFailed: true })
+    }
+
+    if (pageResult.status === 'fulfilled') {
+      const page = parsePage(pageResult.value)
+      if (page) {
+        setProposals(page.proposals)
+        setNextBefore(page.nextBefore)
+      } else {
+        if (reset) { setProposals(undefined); setNextBefore(undefined) }
+        setFailure(reset ? 'load' : 'refresh')
+      }
+    } else {
+      if (reset) { setProposals(undefined); setNextBefore(undefined) }
+      setFailure(reset ? 'load' : 'refresh')
+    }
+    setBusy(false)
+  }, [limit])
+
+  // A new client or workspace key is a new source: abort the old read, clear what it showed, read again. A late
+  // answer of the old read fails the generation check and is ignored; a failure of the new read leaves nothing old.
+  useEffect(() => {
+    alive.current = true
+    void run(client, true)
+    return () => {
+      alive.current = false
+      generation.current += 1
+      abortRef.current?.abort()
+      moreAbortRef.current?.abort()
+    }
+  }, [run, client, workspaceKey])
+
+  const loadMore = useCallback(async () => {
+    if (nextBefore === undefined || loadingMore || busy) return
+    const mine = generation.current
+    moreAbortRef.current?.abort()
+    const controller = new AbortController()
+    moreAbortRef.current = controller
+    setLoadingMore(true)
+    setMoreFailed(false)
+    try {
+      const page = parsePage(await client.loadProposals({ status: 'pending', limit, before: nextBefore }, controller.signal))
+      if (!alive.current || mine !== generation.current) return
+      if (!page) { setMoreFailed(true); return }
+      setProposals(previous => {
+        const seen = new Set((previous ?? []).map(item => item.id))
+        return [...(previous ?? []), ...page.proposals.filter(item => !seen.has(item.id))]
+      })
+      setNextBefore(page.nextBefore)
+    } catch {
+      // The rejection's text (SQL, path, token) is never shown: only that the older page could not be loaded.
+      if (!alive.current || mine !== generation.current || controller.signal.aborted) return
+      setMoreFailed(true)
+    } finally {
+      if (alive.current && mine === generation.current) setLoadingMore(false)
+    }
+  }, [busy, client, limit, loadingMore, nextBefore])
+
+  const decide = useCallback(async (proposal: ForestProposalItem, decision: ForestProposalAction) => {
+    if (acting || busy) return
+    const mine = generation.current
+    setActing(proposal.id)
+    setActionFailure(undefined)
+    setNotice(undefined)
+    setConfirming(undefined)
+    try {
+      if (decision === 'approve') await client.approve(proposal.id)
+      else await client.reject(proposal.id)
+      if (!alive.current || mine !== generation.current) return
+      setProposals(previous => (previous ? previous.filter(item => item.id !== proposal.id) : previous))
+      setNotice(decision)
+      setActing(undefined)
+      await run(client, false)
+    } catch {
+      // A rejected request's message may carry SQL, a path or a token; the card says only that it did not go through.
+      if (!alive.current || mine !== generation.current) return
+      setActionFailure(decision)
+      setActing(undefined)
+      // A 409 may mean the proposal was already decided elsewhere or its page is stale: read the queue again.
+      await run(client, false)
+    }
+  }, [acting, busy, client, run])
+
+  const working = busy && proposals === undefined && failure === 'none'
+
+  return (
+    <section role="region" aria-label={heading} aria-busy={busy} className="forest-proposals-card card space-y-3">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-medium">{heading}</h2>
+        <button type="button" className="btn" disabled={busy || !!acting} onClick={() => void run(client, false)}>
+          <RefreshCw aria-hidden="true" className={busy ? 'animate-spin' : undefined} />{t('Refresh')}
+        </button>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-2" data-summary={summaryView.state}>
+        {summaryView.state === 'ready' && (
+          <>
+            <StatusPill tone={summaryView.data.pending > 0 ? 'warning' : 'neutral'}>
+              {t('Pending proposals')} {formatNumber(locale, summaryView.data.pending)}
+            </StatusPill>
+            {summaryView.data.stale === undefined
+              ? <StatusPill tone="neutral">{COPY.staleUnknown}</StatusPill>
+              : summaryView.data.stale > 0
+                ? <StatusPill tone="warning">{COPY.staleSome.replace('{count}', formatNumber(locale, summaryView.data.stale))}</StatusPill>
+                : <StatusPill tone="neutral">{COPY.staleNone}</StatusPill>}
+            <span className="chip">{COPY.approvedLabel} {formatNumber(locale, summaryView.data.approved)}</span>
+            <span className="chip">{COPY.rejectedLabel} {formatNumber(locale, summaryView.data.rejected)}</span>
+            {summaryView.data.lastDecidedAt && (
+              <span className="chip">{COPY.lastDecidedLabel} {formatMoment(locale, summaryView.data.lastDecidedAt)}</span>
+            )}
+          </>
+        )}
+        {summaryView.state === 'unavailable' && <p className="muted">{COPY.summaryUnavailable}</p>}
+        {summaryView.state === 'loading' && <p className="muted">{t('Loading…')}</p>}
+        {summaryView.state === 'ready' && summaryView.refreshFailed && <p className="muted">{COPY.summaryRefreshFailed}</p>}
+      </div>
+
+      {working && <p role="status" className="muted">{t('Loading…')}</p>}
+
+      {failure === 'load' && proposals === undefined && (
+        <div role="alert" className="card space-y-2">
+          <p>{COPY.loadFailed}</p>
+          <button type="button" className="btn" onClick={() => void run(client, true)}>{t('Try again')}</button>
+        </div>
+      )}
+      {failure === 'refresh' && (
+        <div role="alert" className="card space-y-2">
+          <p>{COPY.refreshFailed}</p>
+          <button type="button" className="btn" onClick={() => void run(client, false)}>{t('Try again')}</button>
+        </div>
+      )}
+      {actionFailure !== undefined && (
+        <div role="alert" className="card">
+          <p>{actionFailure === 'approve' ? COPY.approveFailed : COPY.rejectFailed}</p>
+        </div>
+      )}
+      {notice !== undefined && (
+        <p role="status" className="muted">{notice === 'approve' ? COPY.approvedNotice : COPY.rejectedNotice}</p>
+      )}
+      {moreFailed && (
+        <p role="alert">{COPY.loadMoreFailed}</p>
+      )}
+
+      {proposals !== undefined && proposals.length === 0 && (
+        <EmptyState
+          icon={<Check aria-hidden="true" />}
+          title={t('All caught up')}
+          description={t('New memory proposals will appear here for your approval.')}
+        />
+      )}
+
+      {proposals !== undefined && proposals.length > 0 && (
+        <div className="space-y-3">
+          {proposals.map(proposal => (
+            <ProposalCard
+              key={proposal.id}
+              proposal={proposal}
+              headingId={`${baseId}-${proposal.id}`}
+              confirming={confirming?.id === proposal.id ? confirming.decision : undefined}
+              busy={busy || !!acting}
+              onAsk={decision => { setConfirming({ id: proposal.id, decision }); setNotice(undefined); setActionFailure(undefined) }}
+              onCancel={() => setConfirming(undefined)}
+              onConfirm={decision => void decide(proposal, decision)}
+            />
+          ))}
+        </div>
+      )}
+
+      {proposals !== undefined && nextBefore !== undefined && (
+        <button type="button" className="btn" disabled={busy || loadingMore || !!acting} onClick={() => void loadMore()}>
+          {COPY.loadMore}
+        </button>
+      )}
+    </section>
+  )
+}
