@@ -152,7 +152,9 @@ describe("Slack", () => {
     go();
     await running;
     await check();
-    expect(asked).toEqual(["First", "Second"]);
+    // It was written before the answer was sent, so there is one to both.
+    expect(asked).toEqual(["First", "First\nSecond"]);
+    expect(slack.sent).toHaveLength(1);
   });
 
   it("answers a thread in the thread", async () => {
@@ -242,7 +244,7 @@ describe("Slack", () => {
     expect([asked, cursor(), problem()]).toEqual([[], before, "Slack answered in a way that Solum does not understand."]);
     slack.answers = {};
     await check();
-    expect(asked).toEqual(["On top", ...[0, 1, 2, 3, 4].map((i) => `Reply ${i}`)]);
+    expect(asked).toEqual(["On top", [0, 1, 2, 3, 4].map((i) => `Reply ${i}`).join("\n")]);
     expect(problem()).toBeUndefined();
   });
 
@@ -258,7 +260,7 @@ describe("Slack", () => {
     expect(problem()).toContain("invalid_cursor");
     slack.answers = {};
     await check();
-    expect(asked).toHaveLength(6);
+    expect(asked.join("\n").split("\n")).toHaveLength(6);
     expect(problem()).toBeUndefined();
   });
 
@@ -277,8 +279,8 @@ describe("Slack", () => {
     slack.answers["conversations.replies"] = () => ({ body: { ok: false, error: "thread_not_found" } });
     ahead += 61_000;
     await check();
-    expect(asked).toEqual(["On top", "In time", "In the thread after it", "Between"]);
-    expect(slack.sent).toHaveLength(4);
+    expect(asked.join("\n").split("\n").sort()).toEqual(["Between", "In the thread after it", "In time", "On top"]);
+    expect(slack.sent).toHaveLength(asked.length);
     expect(problem()).toBeUndefined();
   });
 

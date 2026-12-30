@@ -138,7 +138,7 @@ it("answers no message in a connected chat, not even one that is being answered,
   during = () => {};
   endIncognito(db);
   await check();
-  expect(sent).toEqual(["To one", "To two"]);
+  expect(sent).toEqual(["To one\ntwo"]);
 });
 
 it("keeps neither a search nor a vector, and still finds by what is there", async () => {

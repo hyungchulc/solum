@@ -96,6 +96,160 @@ const enable = (enabled: boolean) => call("PATCH", "/api/channels/imessage", { e
 const passwords = () => readdir(path.join(workspaceDir, "credentials"));
 const check = (signal = new AbortController().signal) => ctx.channels.run(signal);
 
+/**
+ * Stands for Claude Code. It looks up what `search` has for a word in the question, and then answers with every title that it got. Every
+ * request is written down.
+ */
+async function fakeModel(search: Record<string, object>, answers: Record<string, string> = {}) {
+  const bin = path.join(workspaceDir, "fake-bin"), log = path.join(workspaceDir, "fake-prompts");
+  await mkdir(bin);
+  await writeFile(path.join(bin, "claude"), `#!${process.execPath}
+const fs = require("node:fs"), prompt = fs.readFileSync(0, "utf8"), log = ${JSON.stringify(log)};
+fs.appendFileSync(log, JSON.stringify(prompt + "\\n" + process.argv.join(" ")) + "\\n");
+const question = /"question":"((?:[^"\\\\]|\\\\.)*)"/.exec(prompt)?.[1] ?? prompt.split("The message to answer:").at(-1), search = ${JSON.stringify(search)}, answers = ${JSON.stringify(answers)};
+const word = Object.keys(search).find((one) => question.includes(one)), said = Object.keys(answers).find((one) => question.includes(one));
+const looked = prompt.includes('"observations":');
+const titles = [...prompt.matchAll(/\\[[RM]\\d\\] (.*?) \\((?:task|event|note|capture|project|memory)/g)].map((one) => one[1]);
+const result = word && !looked && prompt.includes('"question":') ? JSON.stringify(search[word]) : prompt.includes('"question":') ? JSON.stringify({ answer: said ? answers[said] : titles.length ? titles.join(", ") + " [R1]" : "Nothing found." }) : said ? answers[said] : "Plain answer";
+console.log(JSON.stringify({ type: "result", result }));`, { mode: 0o755 });
+  vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+  updateSettings(ctx.db, { models: { defaultProvider: "claude" } });
+  return async () => (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string);
+}
+/** The same question in the shared conversation of the app. */
+async function home(message: string) {
+  const asApp = async (method: string, route: string, body?: unknown) => {
+    const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return await response.json();
+  };
+  const { draft } = await asApp("PATCH", "/api/home/draft", { value: message, modelId: "claude", onDevice: false, attachmentIds: [], expectedRevision: (await asApp("GET", "/api/home/conversation")).draft.revision });
+  return (await asApp("POST", "/api/home/ask", { message, modelId: "claude", onDevice: false, attachmentIds: [], expectedRevision: draft.revision })).reply as string;
+}
+
+describe("what a messenger can read", () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+  const today = new Date().toISOString().slice(0, 10);
+
+  it("uses the same records as Home for the same questions, in iMessage and Telegram", async () => {
+    for (const [type, title, more] of [["task", "Water the ferns", {}], ["task", "Pay the plumber", { dueAt: today }], ["event", "Workshop with Mina", { startAt: `${today}T10:00:00Z`, endAt: `${today}T11:00:00Z` }], ["event", "Dashboard review", { startAt: `${today}T15:00:00Z`, endAt: `${today}T16:00:00Z` }],
+      ["note", "Where the spare key is", { body: "Under the third pot" }], ["project", "Greenhouse", {}]] as const) ctx.db.createRecord({ type, title, provenance: "user_direct", ...more });
+    const records = (query: string, more = {}) => ({ tool: "search_records", query, ...more });
+    const questions: [string, object][] = [
+      ["ferns", records("ferns")], ["plumber", records("plumber")], ["workshop", records("workshop", { type: "event" })], ["spare key", records("spare key", { type: "note" })], ["greenhouse", records("greenhouse")],
+      ["today", records("", { type: "event", since: today, until: today })], ["due", records("", { type: "task", since: today, until: today })], ["Mina", records("Mina")], ["the third pot", records("third pot")],
+      ["meeting about the dashboard", records("dashboard", { type: "event" })],
+    ];
+    await fakeModel(Object.fromEntries(questions));
+    const telegram: { update_id: number; message: object }[] = [], told: string[] = [], real = fetch;
+    vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
+      const method = /^https:\/\/api\.telegram\.org\/bot[^/]+\/(\w+)$/.exec(String(input))?.[1];
+      if (!method) return real(input as string, init);
+      const body = JSON.parse(String(init!.body)), result = method === "getUpdates" ? telegram.filter(({ update_id }) => update_id >= (body.offset > 0 ? body.offset : 0)) : method === "getChat" ? { id: 7, type: "private" } : {};
+      if (method === "sendMessage") told.push(body.text);
+      return Response.json({ ok: true, result });
+    });
+    const say = (text: string) => { const id = telegram.length + 1; telegram.push({ update_id: id, message: { message_id: id, date: Math.floor(Date.now() / 1000), text, chat: { id: 7, type: "private", first_name: "Owner" }, from: { id: 7, is_bot: false } } }); };
+    say("solum-0123456789abcdef");
+    expect((await call("POST", "/api/channels/telegram", { password: "4242:made-up_token-for-the-tests", code: "solum-0123456789abcdef", chat: "7", people: ["7"], records: true })).status).toBe(200);
+    await connect({ records: true });
+    for (const [words] of questions) {
+      const question = `What about ${words}?`, inHome = (await home(question)).replace(" [R1]", "");
+      expect(inHome, question).not.toBe("Nothing found.");
+      mac.write(question); say(question);
+      // One after the other, so that none of them comes too soon after the one before.
+      ctx.db.sqlite.exec("UPDATE channel_messages SET received_at = '2020-01-01T00:00:00.000Z'");
+      await check();
+      expect([mac.sent.at(-1)!.message, told.at(-1)], question).toEqual([inHome, inHome]);
+    }
+    // It is in the list of what left, by name.
+    const { entries } = (await call("GET", "/api/sent")).data;
+    expect(JSON.stringify(entries)).toContain("Water the ferns");
+  }, 60_000);
+
+  it("reads no records for a chat that was connected before it could, until the user says so on the card", async () => {
+    ctx.db.createRecord({ type: "task", title: "Water the ferns", provenance: "user_direct" });
+    const prompts = await fakeModel({ ferns: { tool: "search_records", query: "ferns" } });
+    await connect();
+    expect((await channel()).chat.records).toBe(false);
+    mac.write("What about the ferns?");
+    await check();
+    expect(mac.sent.at(-1)!.message).toBe("Plain answer");
+    expect((await prompts()).join()).toContain("You do not see the tasks, events and notes");
+    expect((await prompts()).join()).not.toContain("Water the ferns");
+    expect(await call("PATCH", "/api/channels/imessage", { records: true })).toMatchObject({ status: 200, data: { channel: { enabled: true, chat: { records: true } } } });
+    expect((await call("PATCH", "/api/channels/imessage", { records: true, enabled: false })).status).toBe(400);
+    mac.write("What about the ferns?");
+    await check();
+    expect(mac.sent.at(-1)!.message).toBe("Water the ferns");
+    // Home stays on this computer, so nothing of One DB goes into a messenger.
+    updateSettings(ctx.db, { privacy: { homeLocalOnly: true } });
+    mac.write("What about the ferns now?");
+    await check();
+    expect(mac.sent.at(-1)!.message).toBe("Plain answer");
+  });
+
+  it("leaves out what a rule excludes, also as a number", async () => {
+    ctx.db.createRecord({ type: "note", title: "Heron facts", body: "They stand on one leg", provenance: "user_direct" });
+    ctx.db.createRecord({ type: "note", title: "Heron club login", body: "The verification code is 4417", provenance: "user_direct" });
+    ctx.db.createRecord({ type: "capture", title: "Heron account", body: "heron balance", properties: { appName: "1Password" }, provenance: "user_direct" });
+    const prompts = await fakeModel({ heron: { tool: "search_records", query: "heron" } });
+    await connect({ records: true });
+    mac.write("What about the heron?");
+    await check();
+    expect(mac.sent.at(-1)!.message).toBe("Heron facts");
+    const said = (await prompts()).join("\n");
+    expect(said).toContain("1 source(s) returned.");
+    expect(said).not.toMatch(/club login|4417|Heron account/);
+  });
+
+  it("answers a message about a dashboard like any other, and makes none when the model wants to", async () => {
+    const before = (await call("GET", "/api/dashboards")).data.dashboards.length;
+    await fakeModel({ "Make me one": { tool: "create_dashboard" } }, { move: "It is on Friday now.", 옮겨: "금요일로 옮겼어요.", 動い: "金曜日になりました。", "Make me one": "Dashboards are made on Home in the app." });
+    for (const records of [true, false]) {
+      await connect({ records });
+      for (const [text, answer] of [["Did the meeting about the dashboard move?", "It is on Friday now."], ["대시보드 회의 옮겨졌어?", "금요일로 옮겼어요."], ["ダッシュボードの会議は動いた?", "金曜日になりました。"], ["Make me one of my tasks", "Dashboards are made on Home in the app."]]) {
+        mac.write(text!);
+        await check();
+        expect(mac.sent.at(-1)!.message).toBe(answer);
+      }
+    }
+    expect((await call("GET", "/api/dashboards")).data.dashboards).toHaveLength(before);
+  });
+
+  it("tells the model the present, when the message was written, and what was said before", async () => {
+    const prompts = await fakeModel({}, { workshop: "**Mina** runs it.", reach: "By mail." });
+    await connect({ records: true });
+    ctx.db.sqlite.exec(`UPDATE channel_connections SET since = ${Date.now() - 20 * 3_600_000}`);
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    mac.write("Who runs the workshop tonight?", { dateCreated: Date.now() - 11 * 3_600_000 });
+    await check();
+    mac.write("How do I reach them?");
+    await check();
+    expect(mac.sent.map(({ message }) => message)).toEqual(["Mina runs it.", "By mail."]);
+    const [late, next] = await prompts();
+    expect(late).toContain("11 hours ago");
+    expect(late).toContain(zone);
+    expect(late).toContain(String(new Date().getFullYear()));
+    expect(next).toContain("Mina runs it.");
+    expect(next).not.toContain("hours ago");
+    // What a model of this computer has said is another matter: see the next chat with one elsewhere.
+    expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM conversation_turns WHERE message LIKE '%workshop%'").get()!.n).toBe(0);
+  });
+
+  it("keeps what a model on this computer has said from one elsewhere", async () => {
+    await connect();
+    vi.spyOn(ctx.memoryHub, "search").mockResolvedValueOnce([{ path: "01-xltm/heron.md", title: "Heron", layer: "xltm", excerpt: "The heron lives in the attic", score: 1 } as never]);
+    mac.write("Where is the bird?");
+    await check();
+    expect(mac.sent.at(-1)!.message).toContain("attic");
+    const prompts = await fakeModel({});
+    mac.write("And who feeds it?");
+    await check();
+    expect(mac.sent.at(-1)!.message).toBe("Plain answer");
+    expect((await prompts()).join()).not.toContain("attic");
+  });
+});
+
 describe("iMessage", () => {
   it("lists chats and connects the one that the user picked, without giving the password back", async () => {
     expect(await channel()).toMatchObject({ available: true, configured: false, enabled: false });
@@ -164,8 +318,7 @@ describe("iMessage", () => {
     await connect({ names: ["Solum", " 솔룸 "] });
     expect((await channel()).chat.names).toEqual(["Solum", "솔룸"]);
     const asked = vi.spyOn(ctx.memoryHub, "search");
-    for (const text of ["What is next?", "Solumn is a word", "솔룸이 뭐야?", "Aria, ask Solum", "Solum", "SOLUM: what is next?", "솔룸아, 오늘 뭐 있어?", "솔룸 내일은?"]) mac.write(text);
-    await check();
+    for (const text of ["What is next?", "Solumn is a word", "솔룸이 뭐야?", "Aria, ask Solum", "Solum", "SOLUM: what is next?", "솔룸아, 오늘 뭐 있어?", "솔룸 내일은?"]) { mac.write(text); await check(); }
     expect(asked.mock.calls.map(([text]) => text)).toEqual(["what is next?", "오늘 뭐 있어?", "내일은?"]);
     expect(mac.sent).toHaveLength(3);
   });
@@ -225,20 +378,23 @@ describe("iMessage", () => {
     mac.sent.push = (...items) => { for (const { message } of items) mac.write(`${message} ✓`, { dateCreated: Date.now() + 90_000 }); return push(...items); };
     mac.write("What is in my workspace?");
     for (let i = 0; i < 20; i++) await check();
-    expect(mac.sent).toHaveLength(12);
+    // Known by its words, so it ends sooner than after twelve. The last one says so.
+    const said = mac.sent.length;
+    expect(said).toBeLessThan(10);
+    expect(mac.sent.at(-1)!.message).toMatch(/^I have paused here/);
     expect((await channel()).problem).toContain("so it has paused");
     const restarted = await createSolumContext({ workspaceDir, port: 0 });
     await restarted.channels.run(new AbortController().signal);
     expect(restarted.channels.status("imessage").problem).toContain("so it has paused");
     restarted.db.close();
-    expect(mac.sent).toHaveLength(12);
+    expect(mac.sent).toHaveLength(said);
     mac.sent.push = push;
     await enable(false);
     await new Promise((resolve) => setTimeout(resolve, 5));
     await enable(true);
     mac.write("Are you there?");
     await check();
-    expect(mac.sent).toHaveLength(13);
+    expect(mac.sent).toHaveLength(said + 1);
     expect((await channel()).problem).toBeUndefined();
   });
 
@@ -262,15 +418,13 @@ describe("iMessage", () => {
     const search = vi.spyOn(ctx.memoryHub, "search").mockResolvedValue([]);
     mac.write("왜가리 어디 있어?");
     await check();
-    const count = (type?: "task" | "project" | "event") => ctx.db.listRecords(type && { type }).length;
-    expect(mac.sent.at(-1)!.message).toBe(`이 질문에 맞는 메모를 찾지 못했어요. One DB에는 기록이 ${count()}개 있고, 그중 작업은 ${count("task")}개, 프로젝트는 ${count("project")}개, 일정은 ${count("event")}개예요. 프로젝트 이름이나 태그로 물어보세요.`);
+    // How many records there are is nothing for a messenger.
+    expect(mac.sent.at(-1)!.message).toBe("이 질문에 맞는 메모를 찾지 못했어요. 프로젝트 이름이나 태그로 물어보세요.");
     mac.write("Nothing here?");
     await check();
-    expect(mac.sent.at(-1)!.message).toBe(`I couldn’t find supporting notes for that question. One DB has ${count()} records, including ${count("task")} tasks, ${count("project")} projects and ${count("event")} events. Try a project name or a tag.`);
+    expect(mac.sent.at(-1)!.message).toBe("I found no note that fits this question. Try the name of a project or a tag.");
     search.mockResolvedValue([{ path: "01-xltm/heron.md", title: "Heron", layer: "xltm", excerpt: "From your workspace", score: 1 } as never]);
-    mac.write("サギはどこ?");
-    mac.write("Where is the heron?");
-    await check();
+    for (const text of ["サギはどこ?", "Where is the heron?"]) { mac.write(text); await check(); }
     expect(mac.sent.slice(-2).map(({ message }) => message.split("\n")[0])).toEqual(["ワークスペースで見つかった内容です。", "From your workspace"]);
     for (const { message } of mac.sent.slice(-2)) expect(message.split("\n").at(-1)).toContain("From your workspace");
   });
@@ -278,11 +432,10 @@ describe("iMessage", () => {
   it("changes nothing in the workspace, whatever a message asks", async () => {
     await connect();
     const before = (await call("GET", "/api/dashboards")).data.dashboards.length;
-    mac.write("Make a dashboard of my tasks");
-    mac.write("대시보드 만들어 줘");
-    mac.write("仕事のダッシュボードを作って");
-    await check();
-    expect(mac.sent.map(({ message }) => message)).toEqual(["I can only make dashboards in the Solum app.", "대시보드는 Solum 앱에서만 만들 수 있어요.", "ダッシュボードは Solum アプリでだけ作れます。"]);
+    for (const text of ["Make a dashboard of my tasks", "대시보드 만들어 줘", "An overview, please"]) { mac.write(text); await check(); }
+    // Without a model nobody knows what they ask for, so it looks for notes as with any other message.
+    expect(mac.sent).toHaveLength(3);
+    for (const { message } of mac.sent) expect(message).not.toContain("Created");
     expect((await call("GET", "/api/dashboards")).data.dashboards).toHaveLength(before);
   });
 

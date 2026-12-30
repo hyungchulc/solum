@@ -405,7 +405,11 @@ export interface ChannelAdapterInfo {
   configured: boolean;
   enabled: boolean;
   /** The one chat that Solum answers in. */
-  chat?: { name: string; people: string[]; names: string[] };
+  chat?: {
+    name: string; people: string[]; names: string[];
+    /** Whether answers there may come from tasks, events and notes, and not only from the memory. */
+    records: boolean;
+  };
   /** Why the last check or answer failed. */
   problem?: string;
   /** For the app, to show the problem in its language. */

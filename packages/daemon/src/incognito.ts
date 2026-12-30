@@ -34,6 +34,7 @@ export async function enterIncognito({ ctx, body }: { ctx: SolumContext; body: I
     existingHomeConversation(ctx)?.attempt?.controller.abort();
     for (const id of [...ctx.toolRuns.keys()]) { expireCall(ctx, id); ended.calls++; }
     ctx.chatQueue.rest();
+    ctx.channels.forget();
     ended.jobs = ctx.scheduler.rest();
     const running = ctx.repriseImport.current();
     if (running?.running) { await ctx.repriseImport.stop(running.id); ended.import = true; }
