@@ -905,6 +905,7 @@ export const ko = {
   "The trash is empty.": "휴지통이 비어 있습니다.",
   "Deleted {date}": "{date}에 삭제",
   "Files: {count}": "파일 {count}개",
+  "These jobs run at the times that you have set here, not at those of the backup: {names}.": "다음 작업은 백업의 시간이 아니라 여기에서 정한 시간에 실행됩니다: {names}.",
   "Restore {title}": "{title} 복원",
   "Delete {title} for good": "{title} 영구 삭제",
   "Delete for good": "영구 삭제",

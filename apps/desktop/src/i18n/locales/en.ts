@@ -903,6 +903,7 @@ export const en = {
   "The trash is empty.": "The trash is empty.",
   "Deleted {date}": "Deleted {date}",
   "Files: {count}": "Files: {count}",
+  "These jobs run at the times that you have set here, not at those of the backup: {names}.": "These jobs run at the times that you have set here, not at those of the backup: {names}.",
   "Restore {title}": "Restore {title}",
   "Delete {title} for good": "Delete {title} for good",
   "Delete for good": "Delete for good",

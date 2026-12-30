@@ -871,6 +871,7 @@ export const ja = {
   "The trash is empty.": "ゴミ箱は空です。",
   "Deleted {date}": "{date} に削除",
   "Files: {count}": "ファイル:{count} 個",
+  "These jobs run at the times that you have set here, not at those of the backup: {names}.": "次のジョブは、バックアップの時刻ではなく、ここで設定した時刻に実行されます: {names}",
   "Restore {title}": "{title} を復元",
   "Delete {title} for good": "{title} を完全に削除",
   "Delete for good": "完全に削除",
