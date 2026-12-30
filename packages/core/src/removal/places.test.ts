@@ -541,6 +541,8 @@ describe("what this list goes by", () => {
       // The remaining crates buffer/parse messages, drive one direct HTTP/1 loopback stream, bound its lifetime, or parse a URL.
       // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
       "bytes", "base64", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
+      // On Linux the window's own toolkit draws the question before a link opens or a file is saved, and asks the desktop to open the link. It was already in the lock file through tauri, and is in-process UI only.
+      "gtk",
     ]);
     // Tray icon/image decoding are in-process UI only. The bundled icon bytes are compile-time assets,
     // not writable removal locations. Keep the exact added Tauri features visible in this audit.

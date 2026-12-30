@@ -782,11 +782,42 @@ fn start_for_handle(app: &tauri::AppHandle) {
     });
 }
 
-pub(crate) fn trusted_window(window: &WebviewWindow) -> bool {
-    if !matches!(
-        window.label(),
+/// The windows of the app that may ask through the shared connection. Quick write is only on a Mac.
+#[cfg(target_os = "macos")]
+fn allowed_window(label: &str) -> bool {
+    matches!(
+        label,
         "main" | "quick-capture" | crate::native_timeline::LABEL | crate::quick_write::LABEL
-    ) || tauri::is_dev()
+    )
+}
+#[cfg(not(target_os = "macos"))]
+fn allowed_window(label: &str) -> bool {
+    matches!(label, "main" | "quick-capture" | crate::native_timeline::LABEL)
+}
+
+/// A window that is never let to ask for a recording or one of its files: the Timeline, Quick Ask and Quick write.
+#[cfg(target_os = "macos")]
+fn without_media(label: &str) -> bool {
+    matches!(label, crate::native_timeline::LABEL | crate::quick_write::LABEL)
+}
+#[cfg(not(target_os = "macos"))]
+fn without_media(label: &str) -> bool {
+    label == crate::native_timeline::LABEL
+}
+
+/// Quick write has limits of its own on what it may ask. There is no such window except on a Mac.
+#[cfg(target_os = "macos")]
+fn quick_write_refuses(window: &WebviewWindow, request: &NativeRequest) -> bool {
+    window.label() == crate::quick_write::LABEL
+        && !crate::quick_write::allows(&request.method, &request.path)
+}
+#[cfg(not(target_os = "macos"))]
+fn quick_write_refuses(_window: &WebviewWindow, _request: &NativeRequest) -> bool {
+    false
+}
+
+pub(crate) fn trusted_window(window: &WebviewWindow) -> bool {
+    if !allowed_window(window.label()) || tauri::is_dev()
     {
         return false;
     }
@@ -1302,8 +1333,7 @@ pub async fn managed_daemon_request(
                 crate::native_timeline::preparing(&window),
                 crate::native_timeline::closing(&window),
             ) || !timeline_request(&request)))
-        || (window.label() == crate::quick_write::LABEL
-            && !crate::quick_write::allows(&request.method, &request.path))
+        || quick_write_refuses(&window, &request)
     {
         return Err("Invalid native caller or request.".into());
     }
@@ -1357,7 +1387,7 @@ pub async fn managed_daemon_media_ready(
     workspace: String,
 ) -> Result<MediaReady, String> {
     if !trusted_window(&window)
-        || matches!(window.label(), crate::native_timeline::LABEL | crate::quick_write::LABEL)
+        || without_media(window.label())
     {
         return Err("Invalid native caller.".into());
     }
@@ -1422,7 +1452,7 @@ pub fn media_protocol(
     let label = ctx.webview_label().to_owned();
     if !app
         .get_webview_window(&label)
-        .is_some_and(|w| trusted_window(&w) && !matches!(w.label(), crate::native_timeline::LABEL | crate::quick_write::LABEL))
+        .is_some_and(|w| trusted_window(&w) && !without_media(w.label()))
         || request.method() != tauri::http::Method::GET
         || !request.body().is_empty()
     {
