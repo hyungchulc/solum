@@ -15,5 +15,6 @@ function knownLabel(id: string, type: string, value: string, field: 'name'|'desc
   const key = id === type && Object.hasOwn(builtInJobs,id) ? builtInJobs[id][field] : undefined
   return key === value ? t(key) : value
 }
+const PLUGIN_JOB = 'From an app plugin. Connections says whether it may run by itself.'
 export const jobName = (id: string, type: string, name: string, t: Translator) => knownLabel(id,type,name,'name',t)
-export const jobDescription = (id: string, type: string, description: string, t: Translator) => knownLabel(id,type,description,'description',t)
+export const jobDescription = (id: string, type: string, description: string, t: Translator) => type === 'app_plugin' && description === PLUGIN_JOB ? t(PLUGIN_JOB) : knownLabel(id,type,description,'description',t)

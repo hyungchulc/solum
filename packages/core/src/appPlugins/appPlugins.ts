@@ -2,10 +2,12 @@ import type { OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { PermissionStore } from "../security/permissions.js";
+import type { SchedulerEngine } from "../scheduler/scheduler.js";
 import { evaluateExecutionGate } from "../security/provenanceGate.js";
 import { textOf, told } from "../texts.js";
-import type { ProtectedActionType } from "../types.js";
+import type { ProtectedActionType, SchedulerJob } from "../types.js";
 import { readPlugin, type CheckedManifest, type PluginCopy } from "./folder.js";
+import { jobSchedule, pluginJobId } from "./jobs.js";
 import { StaleAppPluginError, toNote, type AppPluginNote } from "./note.js";
 import { AppPluginError, PluginProcess, PluginRefused } from "./process.js";
 import { PLUGIN_LIMITS, type PluginJson, type PluginOutcome, type PluginPermission, type PluginRecordHit, type PluginRecordType, type PluginView } from "./sdk.js";
@@ -39,6 +41,8 @@ export type AppPluginInfo = Pick<CheckedManifest, "id" | "name" | "version" | "d
   /** Its files are not those that the user has said yes to, so it needs another look before it can be on. */
   unread: boolean;
   permissions: { name: PluginPermission; allowed: boolean }[];
+  /** Its jobs as the scheduler has them. `on` is the switch of each one there, whatever the plugin itself may do. */
+  jobs: (Pick<SchedulerJob, "schedule" | "lastRunAt" | "lastStatus" | "lastSummary"> & { id: string; title: string; on: boolean })[];
   note?: AppPluginNote;
 };
 
@@ -50,25 +54,31 @@ export type AppPluginPreview = CheckedManifest & {
 };
 
 const UI_ACTOR = "desktop_ui";
+/** The description of each of their jobs. The app has it in its languages. */
+const PLUGIN_JOB = "From an app plugin. Connections says whether it may run by itself.";
+/** Of what a job says about its run, this much goes into the history. */
+const SAID = 500;
 /** What one is called in the list of what the user has allowed. */
 export const appPluginPermission = (id: string) => `app-plugin:${id}`;
 const FOUND: readonly PluginRecordType[] = ["task", "note", "event", "project", "artifact"];
 const DAY = /^\d{4}-\d\d-\d\d$/, MOMENT = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d{1,3})?)?Z$/;
 
-/** The app plugins of a workspace. Only the user can add one or switch it on, and each runs only while the user wants something from it. */
+/** The app plugins of a workspace. Only the user can add one or switch it on, and each runs only while the user wants something from it, or while one of its jobs is due that the user lets it do. */
 export class AppPlugins {
   private readonly running = new Map<string, { digest: string; process: PluginProcess }>();
   /** How often the user has decided about each one. A later word wins over one that is still being carried out. */
   private readonly words = new Map<string, number>();
   private closed = false;
 
-  constructor(private readonly db: OneDb) {
+  /** Without a scheduler, no job of a plugin ever runs. */
+  constructor(private readonly db: OneDb, private readonly scheduler?: SchedulerEngine) {
     db.sqlite.exec(TABLES);
+    scheduler?.runPluginJobs((plugin, job, signal) => this.runJob(plugin, job, signal));
   }
 
   /** As it was when somebody last looked. */
   known(): AppPluginInfo[] {
-    return this.db.sqlite.prepare("SELECT * FROM app_plugins").all().map(toRow).map(toInfo).sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1));
+    return this.db.sqlite.prepare("SELECT * FROM app_plugins").all().map((row) => this.info(toRow(row))).sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1));
   }
 
   /** Looks into the folders first. A plugin whose files have changed is off from then on. */
@@ -79,7 +89,7 @@ export class AppPlugins {
 
   get(id: string): AppPluginInfo | null {
     const row = this.row(id);
-    return row ? toInfo(row) : null;
+    return row ? this.info(row) : null;
   }
 
   /** Reads the folder and runs nothing. */
@@ -101,6 +111,10 @@ export class AppPlugins {
         `INSERT INTO app_plugins (id, dir, digest, manifest, granted, enabled) VALUES (?, ?, ?, ?, ?, 1)
          ON CONFLICT (id) DO UPDATE SET digest = excluded.digest, manifest = excluded.manifest, granted = excluded.granted, enabled = 1, note = NULL`,
       ).run(id, dir, digest, JSON.stringify(copy.manifest), JSON.stringify(granted));
+      // At the times that the yes has shown. A job that the user has switched off in the scheduler stays off.
+      this.scheduler?.followPlugin(id, mayRunJobs(this.row(id)), copy.manifest.contributes.jobs.map((job) => ({
+        id: pluginJobId(id, job.id), name: `${copy.manifest.name}: ${job.title}`, schedule: jobSchedule(job), description: PLUGIN_JOB,
+      })));
     });
     this.word(id);
     this.stop(id);
@@ -111,31 +125,36 @@ export class AppPlugins {
   async setEnabled(id: string, on: boolean): Promise<AppPluginInfo | null> {
     const word = this.word(id);
     if (!on) {
-      this.db.sqlite.prepare("UPDATE app_plugins SET enabled = 0 WHERE id = ?").run(id);
+      this.change(id, () => this.db.sqlite.prepare("UPDATE app_plugins SET enabled = 0 WHERE id = ?").run(id));
       this.stop(id);
       return this.get(id);
     }
     if (!this.row(id)) return null;
     const { digest } = await this.look(id);
-    if (this.words.get(id) === word) this.db.sqlite.prepare("UPDATE app_plugins SET enabled = 1 WHERE id = ? AND digest = ?").run(id, digest);
+    if (this.words.get(id) === word) this.change(id, () => this.db.sqlite.prepare("UPDATE app_plugins SET enabled = 1 WHERE id = ? AND digest = ?").run(id, digest));
     return this.get(id);
   }
 
-  /** Counts from the next thing that the plugin asks for, also while it is at work. */
+  /** Counts from the next thing that the plugin asks for, also while it is at work. Without the one for its jobs, a job that runs is stopped. */
   setPermission(id: string, name: PluginPermission, allowed: boolean): AppPluginInfo | null {
-    return this.db.transaction(() => {
+    const info = this.db.transaction(() => {
       const row = this.row(id);
       if (!row) return null;
       if (!row.manifest.permissions.includes(name)) throw new TypeError("The plugin does not ask for this permission.");
       const granted = row.manifest.permissions.filter((one) => (one === name ? allowed : row.granted.includes(one)));
-      this.db.sqlite.prepare("UPDATE app_plugins SET granted = ? WHERE id = ?").run(JSON.stringify(granted), id);
+      this.change(id, () => this.db.sqlite.prepare("UPDATE app_plugins SET granted = ? WHERE id = ?").run(JSON.stringify(granted), id));
       return this.get(id);
     });
+    if (info && name === "jobs.run" && !allowed) this.scheduler?.stopPluginJobs(id);
+    return info;
   }
 
   /** With what it has stored. The records that it has made stay. */
   remove(id: string): boolean {
-    const { changes } = this.db.sqlite.prepare("DELETE FROM app_plugins WHERE id = ?").run(id);
+    const { changes } = this.db.transaction(() => {
+      this.scheduler?.followPlugin(id, false, []);
+      return this.db.sqlite.prepare("DELETE FROM app_plugins WHERE id = ?").run(id);
+    });
     this.word(id);
     this.stop(id);
     return changes > 0;
@@ -157,8 +176,34 @@ export class AppPlugins {
     return this.use(id, "panel.action", { id: panel, action: given }, checkView);
   }
 
+  /**
+   * For the scheduler, which holds the lock of the job and has the last word about when. It fails with what the user should read, or
+   * when `signal` ends it. Reading the folder is a part of it, because a disk that does not answer must not hold up the other jobs.
+   */
+  private async runJob(id: string, job: string, signal: AbortSignal): Promise<string> {
+    const manifest = this.row(id)?.manifest;
+    if (!manifest?.contributes.jobs.some((one) => one.id === job)) throw told(AppPluginError, "This plugin is off.");
+    const late = new AbortController(), over = AbortSignal.any([signal, late.signal]), ms = PLUGIN_LIMITS.answerMs * 2;
+    const timer = setTimeout(() => late.abort(told(AppPluginError, "{name} did not answer within {seconds} seconds, so it was stopped.", { name: manifest.name, seconds: ms / 1000 })), ms);
+    try {
+      over.throwIfAborted();
+      const outcome = await Promise.race([
+        this.use(id, "job.run", { id: job }, (raw) => checkOutcome(raw, []), { id: job, over }),
+        new Promise<never>((_, reject) => over.addEventListener("abort", () => reject(over.reason), { once: true })),
+      ]);
+      return outcome && "message" in outcome ? outcome.message.slice(0, SAID) : "";
+    } catch (error) {
+      // Nobody has seen it, so the card says it. One whose files have changed says so already, and one that was stopped has done nothing wrong.
+      if (!signal.aborted) this.db.sqlite.prepare("UPDATE app_plugins SET note = ? WHERE id = ? AND digest IS NOT NULL").run(JSON.stringify(toNote(error as Error)), id);
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Kills every one that runs, such as in safe mode. */
   stopAll(): void {
+    this.scheduler?.stopPluginJobs();
     for (const id of [...this.running.keys()]) this.stop(id);
   }
 
@@ -178,12 +223,33 @@ export class AppPlugins {
     return next;
   }
 
-  private stop(id: string): void {
+  /** The scheduler hears of it in the same step, so that no job is due for a plugin that may not run it. */
+  private change<T>(id: string, write: () => T): T {
+    return this.db.transaction(() => {
+      const done = write();
+      this.scheduler?.followPlugin(id, mayRunJobs(this.row(id)));
+      return done;
+    });
+  }
+
+  private info({ id, dir, digest, manifest: { name, version, description, permissions, contributes }, granted, enabled, note }: Row): AppPluginInfo {
+    const jobs = contributes.jobs.length ? this.scheduler?.pluginJobs(id) ?? [] : [];
+    return {
+      id, name, version, description, contributes, dir, enabled, unread: digest === null, permissions: permissions.map((one) => ({ name: one, allowed: granted.includes(one) })),
+      jobs: contributes.jobs.flatMap(({ id: job, title }) => jobs.filter((one) => one.id === pluginJobId(id, job)).map(({ schedule, enabled: on, lastRunAt, lastStatus, lastSummary }) => ({
+        id: job, title, schedule, on, ...(lastRunAt && { lastRunAt, lastStatus, lastSummary }),
+      }))),
+      ...(note && { note }),
+    };
+  }
+
+  private stop(id: string, except?: string): void {
+    this.scheduler?.stopPluginJobs(id, "plugin", except);
     this.running.get(id)?.process.stop();
   }
 
-  /** The files as they are now, if they are the ones that the user has said yes to. Otherwise the plugin is off until the next yes. */
-  private async look(id: string): Promise<PluginCopy> {
+  /** The files as they are now, if they are the ones that the user has said yes to. Otherwise the plugin is off until the next yes. The job that looks says why itself, so it is not stopped. */
+  private async look(id: string, job?: string): Promise<PluginCopy> {
     const row = this.row(id);
     if (!row?.digest) throw told(StaleAppPluginError, "Look at this plugin again before you switch it on.");
     let copy: PluginCopy | undefined, why: Error | undefined;
@@ -195,37 +261,46 @@ export class AppPlugins {
     if (copy && copy.digest === row.digest) return copy;
     why ??= told(StaleAppPluginError, "The files of this plugin have changed, so it is off. Look at it again before you switch it on.");
     // Not when the user has said yes to other files meanwhile.
-    const { changes } = this.db.sqlite.prepare("UPDATE app_plugins SET enabled = 0, digest = NULL, note = ? WHERE id = ? AND digest = ?").run(JSON.stringify(toNote(why)), id, row.digest);
-    if (changes) this.stop(id);
+    const { changes } = this.change(id, () => this.db.sqlite.prepare("UPDATE app_plugins SET enabled = 0, digest = NULL, note = ? WHERE id = ? AND digest = ?").run(JSON.stringify(toNote(why)), id, row.digest));
+    if (changes) this.stop(id, job);
     throw why;
   }
 
-  private async use<T>(id: string, method: string, params: object, check: (raw: unknown) => T): Promise<T> {
+  /** With `job`, it is not the user who wants it now, but one of its jobs. That needs a permission of its own, and ends with `over`. */
+  private async use<T>(id: string, method: string, params: object, check: (raw: unknown) => T, job?: { id: string; over: AbortSignal }): Promise<T> {
     if (isSafeMode(this.db.workspaceDir)) throw told(AppPluginError, "Plugins do not run in safe mode.");
     const off = () => told(AppPluginError, "This plugin is off.");
-    if (!this.row(id)?.enabled) throw off();
-    const copy = await this.look(id), row = this.row(id);
+    const may = (row: Row | undefined) => !!row?.enabled && (!job || mayRunJobs(row) && !job.over.aborted);
+    if (!may(this.row(id))) throw off();
+    const copy = await this.look(id, job?.id), row = this.row(id);
     // It could have been switched off or replaced while the files were read. From here to the call nothing waits.
-    if (!row?.enabled || row.digest !== copy.digest || this.closed) throw off();
-    const process = this.start(id, copy), raw = await process.call(method, params);
+    if (!row || !may(row) || row.digest !== copy.digest || this.closed) throw off();
+    const process = this.start(id, copy, !!job), end = () => process.stop();
+    job?.over.addEventListener("abort", end);
     let answer: T;
     try {
+      const raw = await process.call(method, params);
       answer = check(raw);
     } catch (error) {
       if (!(error instanceof PluginShapeError)) throw error;
       throw told(AppPluginError, "{name} gave Solum something that it cannot show: {reason}", { name: row.manifest.name, reason: error.message });
+    } finally {
+      job?.over.removeEventListener("abort", end);
     }
     if (process.ended) throw process.ended;
     this.db.sqlite.prepare("UPDATE app_plugins SET note = NULL WHERE id = ? AND digest = ?").run(id, copy.digest);
     return answer;
   }
 
-  private start(id: string, copy: PluginCopy): PluginProcess {
+  private start(id: string, copy: PluginCopy, byItself: boolean): PluginProcess {
     const now = this.running.get(id);
     if (now && !now.process.ended && now.digest === copy.digest) return now.process;
     now?.process.stop();
-    this.db.recordAudit({ ...evaluateExecutionGate({ action: "shell_exec", target: `start the app plugin ${id}`, provenance: "user_direct", actor: UI_ACTOR }), actor: UI_ACTOR });
-    new PermissionStore(this.db).noteFeature("used", { id: appPluginPermission(id), name: copy.manifest.name }, "user");
+    const action = "shell_exec", target = `start the app plugin ${id}`, actor = byItself ? "solum_daemon" : UI_ACTOR;
+    // For a job, the yes of the user to these files is what allows it.
+    const because = byItself ? { provenance: "approved_plan", approvalId: `app-plugin ${id} ${copy.digest}`, approvedAction: action, approvedTarget: target } as const : { provenance: "user_direct" } as const;
+    this.db.recordAudit({ ...evaluateExecutionGate({ action, target, actor, ...because }), actor });
+    new PermissionStore(this.db).noteFeature("used", { id: appPluginPermission(id), name: copy.manifest.name }, byItself ? "solum" : "user");
     const { digest } = copy, denied = new Set<PluginPermission>();
     const entry = { digest, process: undefined as unknown as PluginProcess };
     entry.process = new PluginProcess(copy, (method, params) => this.answer(id, digest, entry.process, denied, method, params), (fault) => {
@@ -345,11 +420,12 @@ async function read(dir: string): Promise<PluginCopy> {
 
 interface Row { id: string; dir: string; digest: string | null; manifest: CheckedManifest; granted: PluginPermission[]; enabled: boolean; note?: AppPluginNote }
 
-const toRow = (row: Record<string, unknown>): Row => ({
-  id: row.id as string, dir: row.dir as string, digest: row.digest as string | null, manifest: JSON.parse(row.manifest as string) as CheckedManifest,
-  granted: JSON.parse(row.granted as string) as PluginPermission[], enabled: row.enabled === 1 && row.digest !== null, ...(row.note !== null && { note: JSON.parse(row.note as string) as AppPluginNote }),
-});
+/** One that was added before there were jobs has none. */
+const withJobs = ({ contributes, ...manifest }: CheckedManifest): CheckedManifest => ({ ...manifest, contributes: { ...contributes, jobs: contributes.jobs ?? [] } });
 
-const toInfo = ({ id, dir, digest, manifest: { name, version, description, permissions, contributes }, granted, enabled, note }: Row): AppPluginInfo => ({
-  id, name, version, description, contributes, dir, enabled, unread: digest === null, permissions: permissions.map((one) => ({ name: one, allowed: granted.includes(one) })), ...(note && { note }),
+const mayRunJobs = (row: Row | undefined) => !!row?.enabled && row.granted.includes("jobs.run");
+
+const toRow = (row: Record<string, unknown>): Row => ({
+  id: row.id as string, dir: row.dir as string, digest: row.digest as string | null, manifest: withJobs(JSON.parse(row.manifest as string) as CheckedManifest),
+  granted: JSON.parse(row.granted as string) as PluginPermission[], enabled: row.enabled === 1 && row.digest !== null, ...(row.note !== null && { note: JSON.parse(row.note as string) as AppPluginNote }),
 });

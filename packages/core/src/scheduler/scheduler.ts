@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { pluginJobId } from "../appPlugins/jobs.js";
 import { StoppedBackupError } from "../backup/errors.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
 import { ForestPasses } from "../memory/forestPasses.js";
@@ -21,6 +22,8 @@ type Result = Pick<SchedulerRunRecord, "metrics" | "summary">;
 type RunText = typeof RUN_TEXTS[number];
 
 const READ_ONLY: RunText = "Skipped. The connected memory is maintained outside Solum.";
+const OFF_NOW: RunText = "The plugin was stopped in the middle of this run.";
+const NOTHING: RunText = "The plugin says nothing about this run.";
 const ALREADY: RunText = "Skipped. The job that does the same was running at that moment.";
 const RUNS = "SELECT *, (SELECT COUNT(*) FROM scheduler_run_steps s WHERE s.run_id = scheduler_runs.id) AS steps FROM scheduler_runs";
 
@@ -199,6 +202,10 @@ export interface SchedulePreview {
   nextRuns: string[];
 }
 
+/** Runs one job of an app plugin, and gives what it says about it. `signal` ends it at once. */
+export type PluginJobRunner = (plugin: string, job: string, signal: AbortSignal) => Promise<string>;
+const isOfPlugin = ({ type }: Pick<SchedulerJob, "type">) => type === "app_plugin";
+
 /** A step or a job ended because it was told to, and not by a failure. */
 const isStop = (error: unknown) => error instanceof StoppedBackupError || error instanceof ModelError && error.kind === "stopped";
 const stoppedBy = (user: boolean): RunText => user ? "You stopped this run." : "Solum was stopped in the middle of this run.";
@@ -213,6 +220,7 @@ export class SchedulerEngine {
   private readonly startedAt = new Map<string, string>();
   private readonly simpleRunIds = new Map<string,string>();
   private halted = false;
+  private pluginRunner?: PluginJobRunner;
 
   constructor(private readonly db: OneDb) {
     // A workspace from before a job had a zone of its own. Empty follows the shared scheduler setting, as every job did.
@@ -369,6 +377,31 @@ export class SchedulerEngine {
     this.db.sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
   }
 
+  /** The plugins know what runs their jobs. Until they are there, none runs. */
+  runPluginJobs(runner: PluginJobRunner): void { this.pluginRunner = runner; }
+
+  pluginJobs(plugin: string): SchedulerJob[] {
+    return this.db.sqlite.prepare("SELECT * FROM scheduler_jobs WHERE type = 'app_plugin'").all().map(toJob).filter(({ id }) => id.startsWith(pluginJobId(plugin, "")));
+  }
+
+  /**
+   * The jobs of an app plugin are jobs like any other, so they are claimed, caught up and written down in the same way. While the plugin
+   * may not run them, nobody owns them, and the switch of the user for each stays as it is. With `jobs`, exactly these are there from
+   * now on. Unlike `edit`, it does not wait for a run, which writes nothing of this back. The caller holds a transaction with what it
+   * goes by, and ends what runs with `stopPluginJobs`.
+   */
+  followPlugin(plugin: string, mayRun: boolean, jobs?: Pick<SchedulerJob, "id" | "name" | "schedule" | "description">[]): void {
+    const owner = mayRun ? "solum_daemon" : "disabled", known = this.pluginJobs(plugin);
+    for (const job of jobs ?? known) this.save({ type: "app_plugin", enabled: true, ...known.find(({ id }) => id === job.id), ...job, owner });
+    if (jobs) for (const { id } of known) if (!jobs.some((job) => job.id === id)) this.db.sqlite.prepare("DELETE FROM scheduler_jobs WHERE id = ?").run(id);
+  }
+
+  /** At once, of one plugin or of all: when it may not run them any more, or when the user pauses the scheduler. */
+  stopPluginJobs(plugin?: string, by: "plugin" | "user" = "plugin", except?: string): void {
+    const from = plugin === undefined ? "app-plugin:" : pluginJobId(plugin, "");
+    for (const [id, stop] of this.running) if (id.startsWith(from) && id !== from + except) stop.abort(by);
+  }
+
   /** Whether backups are made without anybody asking: by the job for them, or by a step of the nightly run. */
   backupsByThemselves(): { on: boolean; lastRunAt?: string } {
     const job = this.find(backupJob.id), last = this.pipelines.lastOf("backup");
@@ -403,10 +436,11 @@ export class SchedulerEngine {
     return this.edit(id, (job) => ({ ...job, owner, enabled: owner !== "disabled" }));
   }
 
+  /** Not of the jobs of plugins, whose times are not from the user. They wait for each other like all. */
   async detectOverlaps() {
     const groups = new Map<string, string[]>();
     for (const job of await this.listJobs()) {
-      if (!job.enabled || job.owner === "disabled" || job.schedule === ON_MEMORY_CHANGE) continue;
+      if (!job.enabled || job.owner === "disabled" || job.schedule === ON_MEMORY_CHANGE || isOfPlugin(job)) continue;
       const group = groups.get(job.schedule) ?? [];
       group.push(job.id);
       groups.set(job.schedule, group);
@@ -571,33 +605,41 @@ export class SchedulerEngine {
       if (!job) throw new Error("Unknown scheduler job: " + jobId);
       if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
       this.assertAwake();
+      if (isOfPlugin(job) && isSafeMode(this.db.workspaceDir)) throw told(Error, "Plugins do not run in safe mode.");
       if (hasSteps(job)) return { job, begun: this.pipelines.begin(jobId, startedAt), runId: "" };
       // A backup takes long, so it is also written down when it begins. One that is cut off is known at the next start then.
       const takesLong = job.type === "backup", runId = takesLong ? this.pipelines.begin(jobId, startedAt, false).runId : randomUUID();
       return { job, begun: undefined, runId };
     });
     if (begun) return this.runSteps(job, hub, startedAt, begun);
-    // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, so it is in it.
-    if (job.type === "backup") this.running.set(job.id, stop);
+    // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, and a plugin can hang, so they are in it.
+    const plugin = isOfPlugin(job);
+    if (job.type === "backup" || plugin) this.running.set(job.id, stop);
     this.simpleRunIds.set(job.id, runId);
     this.startedAt.set(job.id, startedAt);
     if (this.halted) stop.abort("halt");
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
     try {
-      const { state, summary = "", metrics = {} } = job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, signal: stop.signal });
+      const { state, summary = "", metrics = {} }: StepEnd = plugin ? await this.runPlugin(job, stop.signal) : job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, signal: stop.signal });
       result = { summary, metrics };
       if (state === "error") status = "error";
     } catch (error) {
-      const byUser = stop.signal.reason === "user" || stop.signal.reason === "incognito";
-      status = byUser && isStop(error) ? "stopped" : "error";
-      result = { summary: isStop(error) ? (stop.signal.reason === "incognito" ? "Solum went incognito in the middle of this run." : stoppedBy(byUser)) : error instanceof Error ? error.message : String(error), metrics: {} };
+      const reason: unknown = stop.signal.reason, byUser = reason === "user" || reason === "incognito" || reason === "plugin", stopped = isStop(error) || plugin && stop.signal.aborted;
+      status = byUser && stopped ? "stopped" : "error";
+      result = { summary: stopped ? (reason === "incognito" ? "Solum went incognito in the middle of this run." : reason === "plugin" ? OFF_NOW : stoppedBy(byUser)) : error instanceof Error ? error.message : String(error), metrics: {} };
     } finally {
       this.running.delete(job.id);
       this.startedAt.delete(job.id);
       this.simpleRunIds.delete(job.id);
     }
     return this.finish(job, { id: runId, startedAt, status, ...result });
+  }
+
+  private async runPlugin({ id }: SchedulerJob, signal: AbortSignal): Promise<StepEnd> {
+    const [, plugin, name] = id.split(":");
+    if (!this.pluginRunner || !plugin || !name) throw new Error("No local handler for " + id);
+    return { state: "ok", summary: await this.pluginRunner(plugin, name, signal) || NOTHING };
   }
 
   /** Jobs that are running in this process or still open after a stop. */

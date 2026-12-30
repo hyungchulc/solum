@@ -416,7 +416,8 @@ const textIn = (sqlite: DatabaseSync, key: string) => sqlite.prepare("SELECT val
 /** Nothing for one that cannot be read. */
 const setting = (sqlite: DatabaseSync, key: string): unknown => { try { return JSON.parse(textIn(sqlite, key) ?? "null"); } catch { return null; } };
 const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
-const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
+/** Without those of app plugins, which are gone after a restore until the user has looked at the plugin again. */
+const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1 AND type <> 'app_plugin'").all().map((row) => row.id as string);
 
 /**
  * What reaches beyond a workspace, decides about its backups, was refused in it, or lets somebody else in. A value that cannot be read
