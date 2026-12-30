@@ -284,6 +284,20 @@ function internationalPhoneSpans(text: string): Span[] {
   return spans;
 }
 
+/**
+ * How a name can be written: as it is, with accented letters and Hangul taken apart (NFD), as the Mac has it in names of files, and in the
+ * ASCII of JSON that many tool servers answer with. In all of them "_", "-", "." or a line break can stand for the space.
+ */
+function patternOf(name: string): string {
+  const whole = name.normalize("NFC"), quoted = (form: string) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "[\\s_.-]+");
+  // JSON in JSON has more than one backslash. Each run of them is looked at once.
+  const ascii = quoted(whole).replace(/[^\0-\x7f]/g, (unit) => `(?<!\\\\)\\\\+u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return `(?:${[...new Set([quoted(whole), quoted(name.normalize("NFD")), ascii])].join("|")})`;
+}
+
+/** A name out of the escapes of JSON, as a person reads it. Letters that are taken apart stay so, because it can be the name of a file. */
+export const readableName = (value: string): string => value.replace(/\\+(?:u([0-9a-f]{4})|[nrt])/gi, (_, code?: string) => (code ? String.fromCharCode(parseInt(code, 16)) : " "));
+
 function nameSpans(text: string, names: readonly string[] | undefined): Span[] {
   if (!names?.length) return [];
   const seen = new Set<string>();
@@ -299,12 +313,12 @@ function nameSpans(text: string, names: readonly string[] | undefined): Span[] {
     .sort((a, b) => b.length - a.length);
   const spans: Span[] = [];
   for (const name of list) {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "[ \\t]+");
+    const written = patternOf(name);
     const hangul = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/.test(name);
     // A Korean name is often followed by a particle (김민수님, 김민수에게); a Latin name needs a word boundary.
     const pattern = hangul
-      ? new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![0-9A-Za-z])`, "gu")
-      : new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "giu");
+      ? new RegExp(`(?<![\\p{L}\\p{N}])${written}(?![0-9A-Za-z])`, "giu")
+      : new RegExp(`(?<![\\p{L}\\p{N}])${written}(?![\\p{L}\\p{N}])`, "giu");
     for (const match of text.matchAll(pattern)) {
       spans.push({ start: match.index, end: match.index + match[0].length, kind: "person" });
     }
@@ -312,7 +326,15 @@ function nameSpans(text: string, names: readonly string[] | undefined): Span[] {
   return spans;
 }
 
-function spansOf(text: string, options: OutboundRedactionOptions | undefined): Span[] {
+/**
+ * Most of a request is JSON, where a line break is a backslash and an n, and more than one backslash in JSON within JSON. Read as a letter,
+ * that n hides the start of a name, a key or a number, and becomes a part of an address. So for the search white space of the same length
+ * takes its place.
+ */
+const withoutEscapes = (text: string) => text.replace(/(?<!\\)\\+(?:[nrtbf]|u00[01][0-9a-f])/g, (escape) => (escape.endsWith("n") ? "\n" : " ").padStart(escape.length));
+
+function spansOf(given: string, options: OutboundRedactionOptions | undefined): Span[] {
+  const text = withoutEscapes(given);
   const found: Span[] = [];
   for (const span of secretSpans(text)) found.push({ ...span, kind: "secret" });
   for (const match of text.matchAll(EMAIL)) found.push({ start: match.index, end: match.index + match[0].length, kind: "email" });
@@ -378,6 +400,8 @@ function spansOf(text: string, options: OutboundRedactionOptions | undefined): S
     }
   }
   found.push(...nameSpans(text, options?.names));
+  // In a path of Windows, such as C:\Users\nick, or in a password, the n is a letter all the same.
+  if (text !== given) found.push(...nameSpans(given, options?.names), ...secretSpans(given).map((span): Span => ({ ...span, kind: "secret" })));
   // Text that happens to look like a placeholder which stands for something else by now gets one of its own, so it comes back as it was.
   if (options?.known?.length) {
     const taken = new Map(options.known.map(({ placeholder, kind }) => [placeholder, kind]));

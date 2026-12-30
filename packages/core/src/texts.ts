@@ -83,7 +83,6 @@ export const RUN_TEXTS = [
   "Solum was stopped or could not go on in the middle of this run.",
   "This run was still going on when the backup was made that you restored.",
   "Finished steps: {done} of {all}.",
-  "It ran later than planned, because Solum was not running or had other work at that time.",
   "The answer is a new note in One DB.",
   "The memory could not be read, so the answer is without it.",
   "Kept back because of words that you exclude, or because it looks like a secret: {count}.",
@@ -331,6 +330,7 @@ export const ERROR_TEXTS = [
   // models/routing.ts
   "It is no longer in your list.",
   "This moment has no text to ask about.",
+  "The picture of the marked part cannot be used.",
   "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",
   "It is not available.",

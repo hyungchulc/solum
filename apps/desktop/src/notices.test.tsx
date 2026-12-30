@@ -9,7 +9,7 @@ import { openedConnection } from './openedConnection'
 import { openedModels } from './openedModels'
 
 const at='2026-12-28T10:00:00Z', job={id:'nightly',type:'nightly_maintenance' as const,name:'Nightly'}
-const failed=(id:string,seen=false):Notice=>({id,at,seen,kind:'job_failed',job,summary:'Out of reach'})
+const failed=(id:string,seen=false):Notice=>({id,at,seen,kind:'job_failed',run:'run-'+id,job,summary:'Out of reach'})
 const proposal:Notice={id:'p',at,seen:false,kind:'proposal',system:'llm-wiki',title:'02-ltm/a.md',author:'claude'}
 const go=vi.fn()
 const button=(name:string|RegExp)=>screen.getByRole('button',{name})
@@ -19,7 +19,7 @@ afterEach(()=>{cleanup();vi.useRealTimers();vi.restoreAllMocks()})
 
 it('counts what is new behind the bell, and opens the view that it is about',async()=>{
   vi.spyOn(api,'notices').mockResolvedValue({notices:[
-    failed('a'),proposal,{id:'e',at,seen:true,kind:'eval_low',job:{...job,name:'Search'},score:41.5,mark:60},{id:'b',at,seen:false,kind:'budget',usedUp:true,spentUsd:10,limitUsd:10}],unchecked:[]})
+    failed('a'),proposal,{id:'e',at,seen:true,kind:'eval_low',run:'run-e',job:{...job,name:'Search'},score:41.5,mark:60},{id:'b',at,seen:false,kind:'budget',usedUp:true,spentUsd:10,limitUsd:10}],unchecked:[]})
   const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[failed('a',true)],unchecked:[]})
   render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
   // What was there before the app opened does not pop up.
@@ -67,8 +67,8 @@ it('says which connection has stopped, since when and what is missing, and leads
     stopped('g',{source:'google',of:'service',name:'Google Workspace',cause:'sign_in',parts:['Gmail','Google Calendar']}),stopped('m',{source:'mcp',of:'tools',name:'Team',cause:'sign_in'})]
   get.mockResolvedValue({notices:list,unchecked:[]})
   rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
-  // The system hears that there is something new, and nothing else.
-  expect(native.mock.calls.at(-1)).toEqual([true,'en',expect.any(Function)])
+  // The system hears that there is something new, and nothing else. The ids stay in this window, see nativeNotices.test.ts.
+  expect(native.mock.calls.at(-1)).toEqual([true,'en',expect.any(Function),['work','bot','g','m']])
   fireEvent.click(button('Notices, 4 new'))
   const [from,read]=[since,'2026-12-27T09:00:00Z'].map(time=>formatMoment('en',time))
   expect(screen.getAllByRole('listitem').map(item=>[item.querySelector('strong')!.textContent,item.querySelector('p')!.textContent])).toEqual([
@@ -153,18 +153,18 @@ it('does not show an empty list before the first answer, or without one',async()
 })
 
 
-it('offers native delivery only a new-notice boolean and locale, independent of in-app popups',async()=>{
+it('tells the native delivery only whether something is new, the language and which notices it is about, independent of in-app popups',async()=>{
   const native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('existing')],unchecked:[]})
   const {rerender,unmount}=render(<NoticeCenter fresh={1} popups={false} memory="memory-forest" go={go}/>);await settle()
-  expect(native).toHaveBeenLastCalledWith(false,'en',expect.any(Function))
+  expect(native).toHaveBeenLastCalledWith(false,'en',expect.any(Function),expect.any(Array))
   get.mockResolvedValue({notices:[proposal,failed('existing')],unchecked:[]})
   rerender(<NoticeCenter fresh={2} popups={false} memory="memory-forest" go={go}/>);await settle()
-  expect(native).toHaveBeenLastCalledWith(true,'en',expect.any(Function))
+  expect(native).toHaveBeenLastCalledWith(true,'en',expect.any(Function),expect.any(Array))
   const current=native.mock.calls.at(-1)![2]!
   expect(current()).toBe(true)
   rerender(<NoticeCenter fresh={3} popups={false} memory="memory-forest" go={go}/>);await settle()
-  expect(native).toHaveBeenLastCalledWith(false,'en',expect.any(Function));expect(current()).toBe(true)
+  expect(native).toHaveBeenLastCalledWith(false,'en',expect.any(Function),expect.any(Array));expect(current()).toBe(true)
   // A second refresh completed while permission was pending. The original unread notice is still eligible.
   get.mockResolvedValue({notices:[{...proposal,seen:true}],unchecked:[]})
   rerender(<NoticeCenter fresh={4} popups={false} memory="memory-forest" go={go}/>);await settle()
@@ -317,8 +317,8 @@ it('announces a completed local meeting only after winning its durable claim, ev
 })
 
 it('opens the notices list when the system notification is clicked',async()=>{
-  // The system notification is generic, so a click opens the list where the notice leads to its view.
-  let tap: (()=>void)|undefined
+  // Nobody knows what the clicked notification was for, so the list opens, where the notice leads to its view.
+  let tap: ((about:readonly string[])=>void)|undefined
   const off=vi.fn()
   const subscribe=vi.spyOn(nativeNotices,'onTap').mockImplementation(handler=>{ tap=handler; return off })
   vi.spyOn(api,'notices').mockResolvedValue({notices:[proposal],unchecked:[]})
@@ -326,13 +326,56 @@ it('opens the notices list when the system notification is clicked',async()=>{
   const {unmount}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
   expect(subscribe).toHaveBeenCalledOnce()
   expect(screen.queryByRole('region',{name:'Notices'})).toBeNull()
-  await act(async()=>{ tap?.(); await Promise.resolve() })
+  await act(async()=>{ tap?.([]); await Promise.resolve() })
   const panel=within(screen.getByRole('region',{name:'Notices'}))
   expect(panel.getByText('A memory page waits for your approval')).toBeTruthy()
   // Nothing is marked seen by opening the list.
   expect(see).not.toHaveBeenCalled()
   unmount()
   expect(off).toHaveBeenCalledOnce()
+})
+
+it('opens what a clicked system notification was about, and the list when that was more than one thing or is over',async()=>{
+  let tap: ((about:readonly string[])=>void)|undefined
+  vi.spyOn(nativeNotices,'onTap').mockImplementation(handler=>{ tap=handler; return ()=>{} })
+  const observe=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
+  const task:Notice={id:'task:x',at,seen:false,kind:'task_ended',recordId:'record-x',title:'Compare',outcome:'done'}
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]})
+  const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[failed('a')],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  get.mockResolvedValue({notices:[task,failed('a')],unchecked:[]}); rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
+  // It is told which notices the notification is for. The system is not.
+  expect(observe.mock.lastCall![3]).toEqual(['task:x','a'])
+  const click=(...about:string[])=>act(async()=>{ tap!(about); await Promise.resolve() }), list=()=>screen.queryByRole('region',{name:'Notices'})
+  await click('task:x','a')
+  expect(list()).toBeTruthy();expect(go).not.toHaveBeenCalled();expect(see).not.toHaveBeenCalled()
+  await click('task:x')
+  expect(go).toHaveBeenCalledExactlyOnceWith('One DB','record-x');expect(see).toHaveBeenCalledExactlyOnceWith(['task:x'])
+  expect(list()).toBeNull()
+  await click('a')
+  expect(go).toHaveBeenLastCalledWith('Scheduler','run-a','nightly')
+  // It is decided or gone by now, or of another workspace.
+  go.mockClear();await click('task:x')
+  expect(go).not.toHaveBeenCalled();expect(list()).toBeTruthy()
+})
+
+it('says why jobs did not run on time, as far as Solum knows, and leads to the run',async()=>{
+  const due='2026-12-28T02:00:00Z',since='2026-12-27T23:00:00Z',until='2026-12-28T08:00:00Z',time=(value:string)=>formatMoment('en',value)
+  const late=(id:string,more:object,...jobs:object[]):Notice=>({id,at,seen:false,kind:'jobs_late',jobs:jobs.map((item,index)=>({...job,run:'r'+index,due,...item})),...more} as Notice)
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[late('one',{why:'started',until},{missed:2}),late('two',{why:'asleep',since,until},{},{id:'x',name:'Search'}),late('three',{},{missed:20}),late('four',{why:'safe_mode'},{})],unchecked:[]})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 4 new'))
+  const words=screen.getAllByRole('listitem').map(item=>[item.querySelector('strong')!.textContent,item.querySelector('p')!.textContent])
+  expect(words).toEqual([
+    ['Nightly did not run on time',`Planned for ${time(due)}. Solum was not started until ${time(until)}. Earlier times without a run: 2. Only the last one is caught up.`],
+    ['2 jobs did not run on time',`The computer was asleep, or Solum could not go on, from ${time(since)} to ${time(until)}. Nightly, Search`],
+    ['Nightly did not run on time',`Planned for ${time(due)}. Solum does not know why. Earlier times without a run: 20 or more. Only the last one is caught up.`],
+    ['Nightly did not run on time',`Planned for ${time(due)}. Solum was in safe mode then.`],
+  ])
+  fireEvent.click(screen.getAllByRole('button',{name:'Open Scheduler'})[1]!); await settle()
+  expect(go).toHaveBeenLastCalledWith('Scheduler')
+  fireEvent.click(button(/^Notices/));await settle()
 })
 
 it('tells of new models by name, together when one check has found several, and leads to them',async()=>{

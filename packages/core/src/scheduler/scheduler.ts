@@ -8,8 +8,8 @@ import { ForestPasses } from "../memory/forestPasses.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { ModelError } from "../models/providers.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
-import type { SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
-import { followTimeZone, isOnce, nextSlot, parseCron, previousSlot, zoneOffset } from "./cron.js";
+import type { RunLate, SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
+import { followTimeZone, isOnce, MOST_MISSED, nextSlot, parseCron, previousSlot, zoneOffset } from "./cron.js";
 import { lockJob } from "./jobLock.js";
 import { hasSteps, isDone, Pipelines, runMetrics, type PipelineView, type RunDetail, type StepEnd } from "./pipeline.js";
 import { MAX_OWN_JOBS, newOwnId, nextTimes, OwnJobs, readOwnJob, stepOf, yesTo, type OwnJob, type OwnJobPreview } from "./ownJobs.js";
@@ -125,6 +125,7 @@ function toRun(row: Row): SchedulerRunRecord {
     summary: row.summary as string,
     metrics: JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"],
     ...(!!row.steps && { steps: row.steps as number }),
+    ...(typeof row.late === "string" && { late: JSON.parse(row.late) as RunLate }),
   };
 }
 
@@ -136,6 +137,19 @@ const CHANGE_GAP_MS = 15 * 60_000;
  * instead of running again. A time beyond that is from a clock that was wrong, and would keep a job from running until then.
  */
 const MOST_AHEAD_MS = 86_400_000;
+
+/** A run that begins this long after its time is late. Less is only the time between two looks, or a short job before it. */
+const LATE_MS = 5 * 60_000;
+/**
+ * The scheduler looks at the clock every 20 seconds, also during a long run. When it has not for this long, the program did not go on at
+ * all, as while the computer sleeps.
+ */
+const GAP_MS = 2 * 60_000;
+/** A stretch of time after `from` and up to `to`, in which the scheduler could not begin a job. */
+interface Hold { from: number; to: number; why: "asleep" | "busy" | "safe_mode" | "incognito" }
+const HOLDS_KEPT = 50;
+/** What a run by the schedule was claimed for: its time, unless it waited for a change, and what there is to say when it begins too late. */
+interface Due { slot?: Date; late?: RunLate }
 
 /** Throws for a schedule that is neither. */
 function checkSchedule(schedule: string) {
@@ -212,9 +226,6 @@ const isOfPlugin = ({ type }: Pick<SchedulerJob, "type">) => type === "app_plugi
 const isStop = (error: unknown) => error instanceof StoppedBackupError || error instanceof ModelError && error.kind === "stopped";
 const stoppedBy = (user: boolean): RunText => user ? "You stopped this run." : "Solum was stopped in the middle of this run.";
 
-/** A run that begins this long after its time is told as a late one. */
-const LATE_MS = 10 * 60_000;
-
 const isScheduled = (job: SchedulerJob) => job.enabled && job.owner === "solum_daemon";
 
 export class SchedulerEngine {
@@ -226,11 +237,18 @@ export class SchedulerEngine {
   private readonly startedAt = new Map<string, string>();
   private readonly simpleRunIds = new Map<string,string>();
   private halted = false;
+  /** When this program began to look for due jobs, and its last look, by the clock and by a watch that nobody can set. */
+  private began?: number;
+  private lastLook?: { at: number; watch: number };
+  /** What this program has seen of itself, oldest first. In memory only: a run that comes late takes its reason along. */
+  private readonly holds: Hold[] = [];
   private pluginRunner?: PluginJobRunner;
 
   constructor(private readonly db: OneDb) {
     // A workspace from before a job had a zone of its own. Empty follows the shared scheduler setting, as every job did.
     addColumn(db, "scheduler_jobs", "time_zone", "TEXT NOT NULL DEFAULT ''");
+    // Runs from before that have none, also those that were late.
+    addColumn(db, "scheduler_runs", "late", "TEXT");
     db.sqlite.exec(SCHEMA);
     refreshTimeZoneTriggers(db);
     this.pipelines = new Pipelines(db);
@@ -309,12 +327,12 @@ export class SchedulerEngine {
   private saveRun(run: SchedulerRunRecord) {
     this.db.sqlite
       .prepare(
-        `INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics, late)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.id, run.jobId, run.jobName, run.jobType, run.owner, run.startedAt, run.finishedAt, run.status, run.summary,
-        JSON.stringify(run.metrics),
+        JSON.stringify(run.metrics), run.late ? JSON.stringify(run.late) : null,
       );
   }
 
@@ -514,6 +532,46 @@ export class SchedulerEngine {
     return { schedule, ...zone, zoneName: zone.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone, active, nextRuns };
   }
 
+  /** Called with each look at the clock, also while a job runs. From it a late run knows what Solum was doing at its time. */
+  look(now = new Date(), watch = performance.now()): void {
+    const at = now.getTime(), last = this.lastLook;
+    this.began ??= at;
+    this.lastLook = { at, watch };
+    // The clock was set back, so the time in between was there twice.
+    if (!last || at <= last.at) return;
+    const hold = (why: Hold["why"]) => {
+      const before = this.holds.at(-1);
+      if (before?.why === why && before.to === last.at && why !== "asleep") before.to = at;
+      else this.holds.push({ from: last.at, to: at, why });
+      if (this.holds.length > HOLDS_KEPT) this.holds.shift();
+    };
+    // Only when the watch has gone on as well. Otherwise somebody may have set the clock.
+    // On a Mac the watch goes on during sleep. On Linux it stands still then, so the reason stays unknown there.
+    if (at - last.at >= GAP_MS) { if (watch - last.watch >= GAP_MS) hold("asleep"); }
+    else if (isIncognito(this.db)) hold("incognito");
+    else if (isSafeMode(this.db.workspaceDir)) hold("safe_mode");
+    else if (this.startedAt.size) hold("busy");
+  }
+
+  /** What Solum knows of itself at a time that had no run. */
+  private whyNot(at: number): Pick<RunLate, "why" | "since" | "until"> {
+    if (this.began === undefined) return {};
+    if (at < this.began) return { why: "started", until: new Date(this.began).toISOString() };
+    const hold = this.holds.findLast(({ from, to }) => from < at && at <= to);
+    return hold ? { why: hold.why, ...(hold.why === "asleep" && { since: new Date(hold.from).toISOString(), until: new Date(hold.to).toISOString() }) } : {};
+  }
+
+  /** What there is to say about a run for `slot` that begins now, when all times up to `handled` are done with. */
+  private lateness(schedule: string, timeZone: string, handled: Date, slot: Date, begins: number): RunLate | undefined {
+    let missed = 0, first: Date | undefined;
+    for (let at = nextSlot(schedule, handled, timeZone); at && at < slot && missed < MOST_MISSED; at = nextSlot(schedule, at, timeZone)) { missed++; first ??= at; }
+    const late = begins - slot.getTime() >= LATE_MS;
+    if (!late && !(first && begins - first.getTime() >= LATE_MS)) return undefined;
+    // One that is in time after others that were not is about the last of those.
+    const at = late ? slot : previousSlot(schedule, new Date(slot.getTime() - 1), timeZone) ?? slot;
+    return { due: slot.toISOString(), ...(missed && { missed }), ...this.whyNot(at.getTime()) };
+  }
+
   private zoneOf(job: Pick<SchedulerJob, "timeZone">): JobTimeZone { return jobTimeZone(job, getSettings(this.db).scheduler.timeZone); }
 
   ownJobs(): OwnJob[] { return this.own.list(); }
@@ -586,18 +644,20 @@ export class SchedulerEngine {
    * It is taken before the job runs: a crash in the middle loses that run rather than repeating it. The settings are read in
    * the same step, because the user may have paused the scheduler while an earlier job was running.
    */
-  private claim(job: SchedulerJob, now: Date) {
+  private claim(job: SchedulerJob, now: Date, begins: number): Due | undefined {
     return this.db.transaction(() => {
       const { enabled, timeZone: shared } = getSettings(this.db).scheduler;
       const { id, schedule } = job;
       // Like a job that was just added, it waits for its next time. What ran while the clock was wrong does not run again.
       if (this.handledUntil(id, now) === now) this.db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ? WHERE job_id = ?").run(now.toISOString(), id);
       // Safe mode may have been turned on since the caller looked; then the slot stays unclaimed for later.
-      const slot = enabled && !this.resting() && previousSlot(schedule, now, jobTimeZone(job, shared).timeZone);
+      const zone = jobTimeZone(job, shared).timeZone, handled = this.handledUntil(id, now);
+      const slot = enabled && !this.resting() && previousSlot(schedule, now, zone);
       if (!slot || !this.take(id, slot.toISOString())) return undefined;
       // Its only time is used up. A clock or a zone that is set back does not bring it again.
       if (isOnce(schedule)) this.switchOff(id);
-      return slot;
+      const late = this.lateness(schedule, zone, handled, slot, begins);
+      return { slot, ...(late && { late }) };
     });
   }
 
@@ -630,7 +690,7 @@ export class SchedulerEngine {
 
   /** Runs the jobs whose time has come, or whose memory has changed. After a break, only the latest missed time of each job runs. */
   async runDue(hub: MemoryHub, now = new Date()): Promise<SchedulerRunRecord[]> {
-    const runs: SchedulerRunRecord[] = [];
+    const runs: SchedulerRunRecord[] = [], looked = performance.now();
     // Safe mode: no job runs on its own. One the user runs now (`runJobNow`) still runs, and the slots that passed meanwhile
     // are caught up once, like after a pause, when safe mode is turned off.
     if (this.resting()) return runs;
@@ -647,12 +707,13 @@ export class SchedulerEngine {
         if (!job || !isScheduled(job)) continue;
         // Checked again right before claiming, so the slot of a job skipped for safe mode is still caught up later.
         if (this.resting()) continue;
-        let due: boolean, slot: Date | undefined;
+        let due: Due | undefined;
         if (job.schedule === ON_MEMORY_CHANGE) {
           const revision = await memoryRevision(hub);
-          due = revision !== null && this.claimChange(job.id, revision, now);
-        } else due = !!(slot = this.claim(job, now));
-        if (due) runs.push(await this.run(job.id, hub, undefined, slot));
+          due = revision !== null && this.claimChange(job.id, revision, now) ? {} : undefined;
+          // The jobs before it in this pass can have taken long.
+        } else due = this.claim(job, now, now.getTime() + performance.now() - looked);
+        if (due) runs.push(await this.run(job.id, hub, undefined, due));
       } finally {
         unlock();
       }
@@ -673,7 +734,7 @@ export class SchedulerEngine {
   }
 
   /** The caller holds the job's lock. */
-  private async run(jobId: string, hub: MemoryHub, check?: () => void, /** The time that it was claimed for. */ slot?: Date): Promise<SchedulerRunRecord> {
+  private async run(jobId: string, hub: MemoryHub, check?: () => void, /** Not for one that the user has started. */ { slot, late }: Due = {}): Promise<SchedulerRunRecord> {
     this.settleHeld(jobId);
     const startedAt = new Date().toISOString(), stop = new AbortController();
     // The steps can change without the lock, also by another program. So they are read together with the job.
@@ -695,10 +756,10 @@ export class SchedulerEngine {
       return { job, begun: undefined, runId };
     });
     if (own) {
-      const now = new Date(startedAt), when = { now, timeZone: this.zoneOf(job).timeZone, late: !!slot && now.getTime() - slot.getTime() > LATE_MS };
-      return this.runSteps(job, hub, startedAt, begun, (call) => runOwnJob(call, own, when));
+      const when = { now: new Date(startedAt), timeZone: this.zoneOf(job).timeZone };
+      return this.runSteps(job, hub, startedAt, begun, late, (call) => runOwnJob(call, own, when));
     }
-    if (begun) return this.runSteps(job, hub, startedAt, begun);
+    if (begun) return this.runSteps(job, hub, startedAt, begun, late);
     // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, and a plugin can hang, so they are in it.
     const plugin = isOfPlugin(job);
     if (job.type === "backup" || plugin) this.running.set(job.id, stop);
@@ -720,7 +781,7 @@ export class SchedulerEngine {
       this.startedAt.delete(job.id);
       this.simpleRunIds.delete(job.id);
     }
-    return this.finish(job, { id: runId, startedAt, status, ...result });
+    return this.finish(job, { id: runId, startedAt, status, ...result, ...(late && { late }) });
   }
 
   private async runPlugin({ id }: SchedulerJob, signal: AbortSignal): Promise<StepEnd> {
@@ -755,7 +816,7 @@ export class SchedulerEngine {
     return this.db.sqlite.prepare(`${RUNS} WHERE finished_at>=? AND finished_at<=? ORDER BY finished_at DESC,rowid DESC LIMIT 12`).all(from,until).map(toRun);
   }
 
-  private finish(job: SchedulerJob, result: Pick<SchedulerRunRecord, "id" | "startedAt" | "status" | "summary" | "metrics" | "steps">): SchedulerRunRecord {
+  private finish(job: SchedulerJob, result: Pick<SchedulerRunRecord, "id" | "startedAt" | "status" | "summary" | "metrics" | "steps" | "late">): SchedulerRunRecord {
     const run: SchedulerRunRecord = { jobId: job.id, jobName: job.name, jobType: job.type, owner: job.owner, finishedAt: new Date().toISOString(), ...result };
     this.db.transaction(() => {
       this.pipelines.close(job.id);
@@ -803,7 +864,7 @@ export class SchedulerEngine {
     }
   }
 
-  private async runSteps(job: SchedulerJob, hub: MemoryHub, startedAt: string, { runId, steps }: ReturnType<Pipelines["begin"]>, own?: StepCall["own"]): Promise<SchedulerRunRecord> {
+  private async runSteps(job: SchedulerJob, hub: MemoryHub, startedAt: string, { runId, steps }: ReturnType<Pipelines["begin"]>, late?: RunLate, own?: StepCall["own"]): Promise<SchedulerRunRecord> {
     const stop = new AbortController(), call = { db: this.db, hub, work: {}, ...(own && { own }) };
     this.running.set(job.id, stop);
     this.startedAt.set(job.id, startedAt);
@@ -837,7 +898,7 @@ export class SchedulerEngine {
     const said = ends.filter(({ state, summary }) => state === "ok" || summary === READ_ONLY || summary === ALREADY).map(({ summary }) => summary);
     const byUser = stop.signal.reason === "user" || stop.signal.reason === "incognito";
     return this.finish(job, {
-      id: runId, startedAt, ...(steps.length && { steps: steps.length }), metrics: runMetrics(ends),
+      id: runId, startedAt, ...(late && { late }), ...(steps.length && { steps: steps.length }), metrics: runMetrics(ends),
       status: errors.length || cut && !byUser ? "error" : cut ? "stopped" : "ok",
       summary: [...new Set([
         ...errors, ...(cut ? [stop.signal.reason === "incognito" ? "Solum went incognito in the middle of this run." : stoppedBy(byUser), `Finished steps: ${ends.filter(isDone).length} of ${ends.length}.`] : []), ...said,
@@ -925,6 +986,7 @@ export function startScheduler(
   const check = () => {
     // Also during a long run, because the days and months of budgets go by the same zone.
     followTimeZone();
+    try { engine.look(); } catch (error) { onError(error); }
     current ??= (async () => {
       const hub = await getHub();
       if (hub) await engine.runDue(hub);
