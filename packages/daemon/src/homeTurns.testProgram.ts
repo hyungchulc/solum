@@ -95,6 +95,7 @@ const line = (value) => fs.writeSync(1, JSON.stringify(value) + "\\n"), wait = (
     for (const { pid } of this.runs()) try { process.kill(pid, "SIGKILL"); } catch { /* It is over. */ }
   }
   async close() {
+    this.ctx?.closing?.abort();
     this.go();
     if (this.child && this.child.exitCode === null && this.child.signalCode === null) await this.kill();
     if (this.server) { this.server.closeAllConnections(); await new Promise((resolve) => this.server!.close(resolve)); }
