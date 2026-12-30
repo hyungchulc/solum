@@ -4854,5 +4854,10 @@ export const en = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.",
   "Copies of meeting sound": "Copies of meeting sound",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.",
+  "billing period": "billing period",
+  "The check failed": "The check failed",
+  "Solum asks it for nothing but its usage.": "Solum asks it for nothing but its usage.",
+  "That is a forecast: it can start over sooner.": "That is a forecast: it can start over sooner.",
+  "It refused although its usage shows room, so Auto asks it again only after {resetsAt}.": "It refused although its usage shows room, so Auto asks it again only after {resetsAt}.",
 } as const
 export type MessageKey = keyof typeof en

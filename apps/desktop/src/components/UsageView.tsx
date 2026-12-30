@@ -8,7 +8,7 @@ import { inLocale, whyText } from '../i18n/said'
 import { MODE_NAMES } from '../modelChoice'
 import { ago, hitText, windowName } from '../limits'
 import { compactQuotaState, quotaReadings } from './CompactUsage'
-import { quotaGroups,quotaPercent,quotaGroupName } from '../quotaPresentation'
+import { quotaGroups,quotaPercent,quotaGroupName,quotaName,withoutQuota } from '../quotaPresentation'
 import { dateOf, dayKey, MetricWidget, SegmentedControl, StatusPill, errorMessage, type StatusTone, type ViewProps } from './ui'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './charts/EvilCharts'
 
@@ -54,7 +54,7 @@ function LimitWindow({ limit, name, now }: { limit: ModelLimit; name: string; no
     <div className="usage-panel-heading"><span className="limit-name">{label}</span><strong title={amount?.text}>{state}</strong></div>
     {share !== undefined && <progress max={100} value={share} aria-label={`${name}, ${label}`} aria-valuetext={amount?.text??state}/>}
     <p>{quota.kind === 'reset' ? t('How much is used now comes with the next answer.')
-      : limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt)) ? t('Resets {time}.', { time: formatMoment(locale, limit.resetsAt) }) : t('When it resets was not reported.')} {Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.', { ago: ago(locale, limit.at, now) })}</p>
+      : limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt)) ? t('Resets {time}.', { time: formatMoment(locale, limit.resetsAt) }) : t('When it resets was not reported.')}{quota.kind === 'reached' && limit.resetsAt && ` ${t('That is a forecast: it can start over sooner.')}`} {Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.', { ago: ago(locale, limit.at, now) })}</p>
     {limit.room && share !== undefined && <p><strong>{share>0&&share<1||share>99&&share<100?t('Resets soon with quota remaining.'):t('Resets soon with {percent}% left.', { percent: formatNumber(locale, Math.round(share)) })}</strong></p>}
   </div>
 }
@@ -65,7 +65,9 @@ function ProviderLimits({ limits, models, priority, showBadges, quota, live, bus
   const [,tick]=useState(0)
   const now=Date.now()
   // The free models of a program report a limit only once it is reached.
-  const ids = [...new Set([...models.filter(model => model.id === model.command && model.kind === 'cli' && model.available).map(model => model.id), ...limits.map(limit => limit.model)])]
+  const ids = [...new Set([...models.filter(model => model.id === model.command && model.kind === 'cli' && model.available).map(model => model.id), ...limits.map(limit => limit.model),
+    // Solum does not ask these for answers. They stand here because their subscriptions are asked for their usage.
+    ...(live??[]).filter(status => models.some(({ id }) => id === status.model)).map(status => status.model)])]
   useEffect(()=>{if(!ids.length) return;const timer=setInterval(()=>tick(value=>value+1),30_000);return ()=>clearInterval(timer)},[ids.length])
   if (!ids.length) return null
   const rank=(id:string)=>{const i=priority.indexOf(id);return i<0?priority.length:i}
@@ -80,12 +82,13 @@ function ProviderLimits({ limits, models, priority, showBadges, quota, live, bus
     </div>
     {error&&<p role="alert">{error}</p>}
     <ul className="provider-quota-grid subscription-quota-grid" aria-labelledby="provider-limits">{cards.map(({id,status,own,groups}) => {
-      const name = models.find(model => model.id === id)?.name ?? id
+      const name = quotaName(models.find(model => model.id === id)?.name ?? id, status), asks = models.some(model => model.id === id && model.available)
       const measured=own.some(limit=>['remaining','reached'].includes(compactQuotaState(limit,now).kind))
       return <li className="usage-panel provider-quota-card subscription-quota-card" key={id}>
         <div className="usage-panel-heading"><strong>{name}</strong><SourceBadge source="Measured" show={showBadges && measured}/></div>
         {groups.map(group=><div className="subscription-quota-group" key={group.name??''}>{group.name&&<h4 className="subscription-quota-group-name" title={quotaGroupName(locale,group.name)}>{quotaGroupName(locale,group.name)}</h4>}{group.windows.map(limit=><LimitWindow key={limit.window??''} limit={limit} name={group.name?`${name}, ${quotaGroupName(locale,group.name)}`:name} now={now}/>)}</div>)}
-        {!own.length && <p>{t(status?.signedIn===false?'Not signed in':'No quota reported')}</p>}
+        {(!own.length || status?.failed) && <p>{t(withoutQuota(status))}</p>}
+        {!asks && status && <p>{t('Solum asks it for nothing but its usage.')}</p>}
         {places.map(({ model, reserve, why }, place) => model === id && <p className="subscription-quota-routing" key="quota"><strong>{t('Number {place} for Quota now.', { place: place + 1 })}</strong> {inLocale(why, locale)} {t('Reserve: {reserve}%.', { reserve })}</p>)}
       </li>
     })}</ul>

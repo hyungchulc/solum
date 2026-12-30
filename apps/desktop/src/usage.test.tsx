@@ -9,7 +9,7 @@ import { mockHome } from './homeTestFixture'
 import { dailyPoints, UsageView } from './components/UsageView'
 import { CompactUsage, compactQuotaState } from './components/CompactUsage'
 import { quotaGroups,quotaPercent,quotaGroupName } from './quotaPresentation'
-import type { QuotaRow } from '../../../packages/core/src/models/quotaStatus'
+import type { QuotaRow, QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import { HomeView } from './components/HomeView'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './components/charts/EvilCharts'
 import { formatMoment, initializeI18n, translate } from './i18n'
@@ -269,6 +269,34 @@ describe('limits that programs report',()=>{
     expect(quotas.getByText('Not signed in')).toBeTruthy();expect(quotas.getByText('No quota reported')).toBeTruthy()
     expect(screen.getByRole('button',{name:'Refresh subscription quotas'})).toBeTruthy()
     expect(screen.getByText('Loading usage…')).toBeTruthy()
+  })
+
+  it('says used up, signed out, check failed and no number in four ways and in each language, and names the billing period',async()=>{
+    const data=fixture(),now=at(0),resetsAt=at(50*HOUR)
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',command:'agy',available:true,note:''},{id:'grok',name:'Grok',kind:'cli',command:'grok',available:false,installed:true,note:''},{id:'cursor-agent',name:'Cursor',kind:'cli',command:'cursor-agent',available:false,note:''})
+    vi.mocked(api.usage).mockResolvedValue(report())
+    const row=(model:string,usedPct:number):QuotaRow=>({...limit({model,window:'billing_period',usedPct,resetsAt,at:now})})
+    const status=(model:string,values:Partial<QuotaStatus>={}):QuotaStatus=>({model,at:now,signedIn:true,supported:true,readings:[],...values})
+    const live=[status('claude',{signedIn:true,supported:false,failed:true}),status('codex',{signedIn:false}),status('agy'),status('grok',{readings:[row('grok',100)]}),status('cursor-agent',{readings:[row('cursor-agent',63)]})]
+    for(const [language,texts] of Object.entries({
+      en:{claude:'The check failed',codex:'Not signed in',agy:'No quota reported',grok:'Limit reached',period:'billing period limit',nothing:'Solum asks it for nothing but its usage.'},
+      ko:{claude:'확인하지 못했습니다',codex:translate('ko','Not signed in'),agy:translate('ko','No quota reported'),grok:translate('ko','Limit reached'),period:'결제 기간',nothing:'Solum은 여기에 사용량만 묻고 답변은 맡기지 않습니다.'},
+      ja:{claude:'確認できませんでした',codex:translate('ja','Not signed in'),agy:translate('ja','No quota reported'),grok:translate('ja','Limit reached'),period:'請求期間',nothing:'Solumはここに使用量だけを尋ね、回答は求めません。'},
+    })) {
+      act(()=>initializeI18n().setPreference(language as 'en'))
+      const {container}=render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={live}/>)
+      const card=(name:string)=>[...container.querySelectorAll('.subscription-quota-card')].find(one=>one.querySelector('strong')?.textContent===name)!.textContent!
+      const said=[texts.claude,texts.codex,texts.agy,texts.grok]
+      expect(new Set(said).size).toBe(4)
+      for(const [index,name] of ['Claude','Codex','Gemini','Grok'].entries()) for(const text of said) expect(card(name).includes(text),`${language} ${name} ${text}`).toBe(text===said[index])
+      expect(card('Cursor')).toContain(texts.period);expect(card('Cursor')).toContain(formatMoment(language as 'en',resetsAt));expect(card('Cursor')).toContain('37%')
+      expect(card('Cursor')).toContain(texts.nothing);expect(card('Grok')).toContain(texts.nothing);expect(card('Claude')).not.toContain(texts.nothing)
+      expect(container.textContent).not.toMatch(/(?<!\d)0% /)
+      cleanup()
+    }
+    act(()=>initializeI18n().setPreference('en'))
+    const {container}=render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[status('cursor-agent',{grokBuild:true,readings:[row('cursor-agent',10)]})]}/>)
+    expect(container.textContent).toContain('Grok Build (cursor-agent)');expect(container.textContent).not.toContain('Cursor')
   })
 
   it('shows no bar for what nobody reported or what has started over since',async()=>{

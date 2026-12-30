@@ -5,7 +5,7 @@ import { LIMIT_NAMES, LIMIT_READING_FRESH_MS, LIMIT_WINDOW_MS } from '../../../.
 import type { Bootstrap, ModelLimit } from '../api'
 import { formatMoment, formatNumber, useI18n } from '../i18n'
 import { ago } from '../limits'
-import { quotaGroups,quotaPercent,quotaGroupName } from '../quotaPresentation'
+import { quotaGroups,quotaPercent,quotaGroupName,withoutQuota } from '../quotaPresentation'
 
 /** A missing, reset or stale reading is not a current quota. Never infer utilization from a limit error. */
 export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'remaining'; percent: number } | { kind: 'reset' | 'stale' | 'reached' | 'unknown' } {
@@ -18,6 +18,7 @@ export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'rema
   if (limit.reached) return { kind: 'reached' }
   const used = limit.usedPct
   if (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100) return { kind: 'unknown' }
+  if (used === 100) return { kind: 'reached' }
   return { kind: 'remaining', percent: 100 - used }
 }
 
@@ -61,9 +62,9 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
   const now = Date.now()
   return <button type="button" className="compact-usage" aria-current={current ? 'page' : undefined} onClick={open}>
     <span className="compact-usage-heading"><BarChart3 aria-hidden="true"/>{t('Usage')}</span>
-    {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity }) => <span className="compact-quota-provider" key={model.id}>
+    {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity, status }) => <span className="compact-quota-provider" key={model.id}>
       <span className="compact-quota-name">{model.name}</span>
-      {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t('No quota reported')}</span></span>}
+      {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t(withoutQuota(status))}</span></span>}
       {quotaGroups(windows).map(group=><span className="compact-quota-group" key={group.name??''}>{group.name&&<span className="compact-quota-group-name" title={quotaGroupName(locale,group.name)}>{quotaGroupName(locale,group.name)}</span>}{group.windows.map(limit => {
         const state = compactQuotaState(limit, now)
         const name = limit.window ? t(LIMIT_NAMES[limit.window]) : t('Limit')

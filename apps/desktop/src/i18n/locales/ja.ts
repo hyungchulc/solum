@@ -4856,4 +4856,9 @@ export const ja = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "表示後にこの選択かインストールされているプログラムが変わったため、何も変更しませんでした。プログラムをもう一度確認してください。",
   "Copies of meeting sound": "会議の音声のコピー",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "中断された文字起こしが、録音のコピーをワークスペースに残しています。Solum は削除できなかったか、自分が作ったものだと確認できませんでした。名前は「Solum の削除の準備」に表示されます。自分で削除する場合は、先に Solum を終了してください。元の録音には影響しません。",
+  "billing period": "請求期間",
+  "The check failed": "確認できませんでした",
+  "Solum asks it for nothing but its usage.": "Solumはここに使用量だけを尋ね、回答は求めません。",
+  "That is a forecast: it can start over sooner.": "これは予測で、もっと早くリセットされることもあります。",
+  "It refused although its usage shows room, so Auto asks it again only after {resetsAt}.": "使用量に余裕があると示しながら断ったため、自動選択は{resetsAt}を過ぎてからもう一度尋ねます。",
 } satisfies Record<MessageKey, string>

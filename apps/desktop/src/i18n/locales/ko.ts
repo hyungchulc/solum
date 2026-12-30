@@ -4856,4 +4856,9 @@ export const ko = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "확인하신 뒤에 이 선택이나 설치된 프로그램이 바뀌어서 아무것도 바꾸지 않았습니다. 프로그램을 다시 확인하십시오.",
   "Copies of meeting sound": "회의 소리의 복사본",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "중단된 받아쓰기가 녹음의 복사본을 작업 공간에 남겼습니다. Solum이 지우지 못했거나 Solum이 만든 것인지 확인하지 못했습니다. 이름은 “Solum 제거 준비”에 나옵니다. 직접 지우려면 먼저 Solum을 종료하십시오. 원래 녹음에는 영향이 없습니다.",
+  "billing period": "결제 기간",
+  "The check failed": "확인하지 못했습니다",
+  "Solum asks it for nothing but its usage.": "Solum은 여기에 사용량만 묻고 답변은 맡기지 않습니다.",
+  "That is a forecast: it can start over sooner.": "예상 시각이며 더 일찍 초기화될 수도 있습니다.",
+  "It refused although its usage shows room, so Auto asks it again only after {resetsAt}.": "사용량이 남았다고 하면서도 요청을 거절했습니다. 그래서 자동 선택은 {resetsAt} 이후에만 다시 요청합니다.",
 } satisfies Record<MessageKey, string>

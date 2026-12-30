@@ -7,7 +7,8 @@ export const QUOTA_FOREGROUND_COOLDOWN_MS = 5 * 60_000
 type State = {scope:string;results:QuotaStatus[];busy:boolean;error:string}
 const unknown = (ids:string[]):QuotaStatus[] => ids.map(model=>({model,at:new Date().toISOString(),signedIn:null,readings:[],supported:true}))
 
-/** A workspace-scoped owner shared by the sidebar and Usage. No disk cache: the
+/** `supported` only says for which programs a row waits here. solumd asks every one that is installed.
+ * A workspace-scoped owner shared by the sidebar and Usage. No disk cache: the
  * CLI can change accounts outside Solum and does not expose a bound identity. */
 export function useSubscriptionQuotas(workspace:string|undefined, completed:boolean, supported:string[]){
   const ids=[...supported].sort().join(',')
@@ -16,7 +17,7 @@ export function useSubscriptionQuotas(workspace:string|undefined, completed:bool
   const owner=useRef<{scope:string;lastAttempt:number;pending?:AbortController;results:QuotaStatus[]}|undefined>(undefined)
   const check=useCallback(async(automatic:boolean)=>{
     const current=owner.current
-    if(!workspace||!scope||current?.scope!==scope||current.pending||automatic&&!ids)return
+    if(!workspace||!scope||current?.scope!==scope||current.pending)return
     if(automatic&&Date.now()-current.lastAttempt<QUOTA_FOREGROUND_COOLDOWN_MS)return
     const controller=new AbortController()
     current.pending=controller;current.lastAttempt=Date.now()
