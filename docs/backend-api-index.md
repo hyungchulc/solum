@@ -347,7 +347,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/forest-proposals/:id/approve` | — | write | — | **#524** · #564 | The user's yes: the body carries `reviewedDigest` (SHA-256 hex of the exact reviewed change — `forestProposalReviewDigest`; missing/malformed is 400); the Memory Forest is read at the commit boundary — queued row vs pending adapter proposal mismatch (409 `queue mismatch`), digest mismatch (409 `review mismatch`), stale (409) / already decided (409) / no longer pending (409); claim `pending → approved`, the agent's grant is re-checked as the last authorization boundary (active, `propose`, page in scope → 403, claim put back); the adapter verifies the same digest again inside its commit lock (`MarkdownAdapter.commitWrite(..., review)`) before gate/page write and commits to the Memory Forest (409 + claim put back + no success audit on mismatch); returns `{ proposal, revisionId }`. The `memory_commit_upper` audit entry is written only on success. If the commit fails the claim is put back |
 | POST | `/api/forest-proposals/:id/reject` | — | write | — | **#524** · #564 | The user's no: `pending → rejected` atomically, the Memory Forest forgets the proposal; 404 unknown, 409 already decided |
 
-### 3.9 Calendars, Apple Notes, MCP servers, extensions & skills (30, and 8 of #491 that came after the count above)
+### 3.9 Calendars, Apple Notes, Apple Contacts, MCP servers, extensions & skills (30, and 8 of #491 and 5 of #490 that came after the count above)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -365,6 +365,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/apple-notes/preview` | yes | starts | note text | #491 | What copying `notes` (1–50 ids, `conflicts` `skip` or `copy`) would do; writes nothing |
 | POST | `/api/apple-notes/copy` | yes | write | — | #491 | Does what the preview with `receipt` showed, or 409. `made` has the ids of the new records |
 | POST | `/api/apple-notes/stop` | yes | — | — | #491 | Ends what is being read |
+| GET | `/api/apple-contacts` | — | read | — | #490 | What Solum knows of the connection: `state`, when, `on`. Never asks Contacts |
+| DELETE | `/api/apple-contacts` | yes | write | — | #490 | Ends a lookup and switches the connection off |
+| POST | `/api/apple-contacts/connect` | yes | starts | — | #490 | Asks Contacts only how many people it has (`all`); the first time, macOS asks the user. 502 with a text when it refuses or does not answer |
+| POST | `/api/apple-contacts/search` | yes | starts | names, addresses, numbers | #490 | At most 20 people with `query` (2 characters or more) in the name or the organization. Stored and logged nowhere |
+| POST | `/api/apple-contacts/stop` | yes | — | — | #490 | Ends a lookup |
 | GET | `/api/mcp/servers` | — | read | no secrets | — | Lists MCP servers (secrets as **names** only) and current grants |
 | POST | `/api/mcp/servers` | yes | write | — | — | Adds an MCP server (starts/asks it once) |
 | POST | `/api/mcp/servers/:id/refresh` | yes | write | — | — | Refreshes an MCP server's tools |
