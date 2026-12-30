@@ -1,10 +1,12 @@
 import { mkdtempSync,rmSync } from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,expect,it,vi } from "vitest";
 import { OneDb, MemoryHub, ForestAgent, ForestPasses, PLUGIN_DIRS_KEY, updateSettings } from "@solum/core";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
-import { createSolumContext } from "./app.js";
+import { createSolumContext, createSolumServer } from "./app.js";
 
 afterEach(()=>{vi.restoreAllMocks();vi.useRealTimers();});
 it("admits background work once only after explicit setup, and cancels an unadmitted startup",async()=>{
@@ -72,4 +74,34 @@ it("preserves a legacy enabled workspace without following integrations during m
   await ctx.inboxServer.close();ctx.db.close();ctx=undefined;
   const reopened=new OneDb({workspaceDir});try{expect(managedSetupReady(reopened)).toBe(true);expect(reopened.getRecord(record.id)?.body).toBe("preserve");}finally{reopened.close();}
  }finally{await ctx?.inboxServer.close();ctx?.db.close();rmSync(root,{recursive:true,force:true});}
+});
+
+it("opens and checks the inbox only after Setup is done, and closing it always works", async () => {
+  const root = mkdtempSync(join(tmpdir(), "solum-managed-inbox-gate-"));
+  let ctx: Awaited<ReturnType<typeof createSolumContext>> | undefined, server: http.Server | undefined;
+  try {
+    ctx = await createSolumContext({ workspaceDir: join(root, ".solum"), port: 0, finishRestore: true, deferUntilOnboarding: true, cliPlace: { home: root, env: {} } });
+    server = createSolumServer(ctx); await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
+    const port = await new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
+    const call = async (method: string, route: string, body?: unknown) => {
+      const response = await fetch(`http://127.0.0.1:${ctx!.port}/api/inbox${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx!.workspaceKey }, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: response.status, data: await response.json() as any };
+    };
+    // Before Setup is done, nothing opens and the address is not tried.
+    expect((await call("PATCH", "", { enabled: true, port, url: "" })).status).toBe(409);
+    expect((await call("POST", "/check", {})).status).toBe(409);
+    expect((await call("POST", "/funnel", { address: "https://my-mac.tail1234.ts.net" })).status).toBe(409);
+    expect(ctx.inboxServer.status()).toMatchObject({ enabled: false, open: false });
+    // After Setup, the app of this exact workspace opens it.
+    updateSettings(ctx.db, { general: { onboardingCompleted: true } });
+    expect((await call("PATCH", "", { enabled: true, port, url: "" })).status).toBe(200);
+    expect(ctx.inboxServer.status()).toMatchObject({ enabled: true, open: true, port });
+    // Closing it always works, also when Setup is no longer done.
+    updateSettings(ctx.db, { general: { onboardingCompleted: false } });
+    expect((await call("PATCH", "", { enabled: false })).status).toBe(200);
+    expect(ctx.inboxServer.status()).toMatchObject({ enabled: false, open: false });
+  } finally {
+    server?.closeAllConnections(); await new Promise<void>((resolve) => server ? server.close(() => resolve()) : resolve());
+    await ctx?.inboxServer.close(); ctx?.db.close(); rmSync(root, { recursive: true, force: true });
+  }
 });

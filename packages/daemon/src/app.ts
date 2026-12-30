@@ -13,7 +13,7 @@ import {
   AnswerEvalCases, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
-  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
+  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -137,6 +137,8 @@ export interface SolumContext {
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
+  /** The public address that Solum opens for the inbox. */
+  funnel: InboxFunnel;
   /** The chats that are kept nowhere else. */
   incognito: IncognitoChats;
   /** The user's own phones and other devices. */
@@ -369,13 +371,18 @@ export async function createSolumContext(
     const extensions = new Extensions(db, cliPlace, () => ctx.mcpServers);
     const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
     const inbox = new AgentInbox(db), skills = new Skills(db, cliPlace, skillSources, () => extensions.choices()), devices = new Devices(db);
+    // Nothing opens by itself: a start, a restore or a change waits for the user's press at the exact port and address shown. The yes is only in memory.
+    const inboxServer = new InboxServer(inbox, () => ctx.port, () => setupReady() && getSettings(db).connections.mcpServerEnabled, {
+      leave: (port, isPublic) => ctx.funnel.leave(port, isPublic), workspace: () => workspaceKey(db), ready: setupReady,
+      resting: () => isIncognito(db),
+      connectionTools: connectionToolsOf(db), forestTools: () => inboxForestToolsOf(ctx),
+    });
+    const funnel = new InboxFunnel(inbox, () => inboxServer.listening());
     const ctx: SolumContext = {
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins: new AppPlugins(db),
-
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => setupReady()&&getSettings(db).connections.mcpServerEnabled, () => isIncognito(db), connectionToolsOf(db), () => inboxForestToolsOf(ctx)), incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
-
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -460,6 +467,12 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
       throw new Error("Solum is waiting for your recovery choice; dataExport is not available.");
     },
   }) as unknown as DataExport;
+  const funnel = new Proxy({}, {
+    get(_target, property) {
+      if (property === "stop") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; funnel is not available.");
+    },
+  }) as unknown as InboxFunnel;
   const modelDownloads = new Proxy({}, {
     get(_target, property) {
       if (property === "close") return () => Promise.resolve();
@@ -495,6 +508,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     mcpServers, calendars,
     mcpListeners: new McpListeners({ db, memoryHub: unavailable("memoryHub") as MemoryHub, followSettings: async () => {} }),
     dataExport,
+    funnel,
     modelDownloads,
     aiInstaller: unavailable("aiInstaller") as AiInstaller,
     appPlugins,
@@ -586,6 +600,9 @@ interface RouteCall {
   asked: boolean;
   /** Authenticated managed request, with explicit current workspace header. */
   taskAuthorized?: boolean;
+  /** The daemon runs as the packaged managed app, and this request came through its verified transport. */
+  managed?: boolean;
+  managedAuthenticated?: boolean;
   workspaceSeen?:string;
   canonicalToken?:string;
   /** What the user had said about waiting when the request came in, before anything was waited for. */
@@ -2539,8 +2556,8 @@ async function releaseSkill({ ctx, params }: RouteCall) {
   return { state: await ctx.skills.state() };
 }
 
-function inboxStatus({ inbox, inboxServer }: SolumContext) {
-  return { door: inboxServer.status(), agents: inbox.agents().map((agent) => ({ ...agent, ...inbox.tasks(agent.id) })) };
+function inboxStatus({ inbox, inboxServer, funnel }: SolumContext) {
+  return { door: inboxServer.status(), tailscale: funnel.status(), agents: inbox.agents().map((agent) => ({ ...agent, ...inbox.tasks(agent.id) })) };
 }
 
 /** Only the user can let an agent in, give it a task or open the inbox. Agents have no tool for any of it. The token is in no log. */
@@ -2571,16 +2588,68 @@ function cancelInboxTask({ ctx, params }: RouteCall) {
   return { cancelled: !!ctx.inbox.cancel(params[0]!), ...inboxStatus(ctx) };
 }
 
-async function changeInboxDoor({ ctx, body }: RouteCall) {
+/**
+ * Opening the inbox, moving it or trying its public address is only for the app of this exact workspace, after Setup. Closing it,
+ * switching its address off and revoking a token always work.
+ */
+function requireInboxActivation({ ctx, asked, workspaceSeen, managed, managedAuthenticated }: RouteCall) {
+  if (!asked) throw new HttpError(403, "This starts programs on this computer, so the request needs the header X-Solum-Request: 1.");
+  if (workspaceSeen === undefined || workspaceSeen !== ctx.workspaceKey || ctx.workspaceKey !== workspaceKey(ctx.db)) throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
+  if (managed && !managedAuthenticated) throw new HttpError(403, "Authenticated workspace request required.");
+  if (!ctx.inboxServer.ready()) throw new HttpError(409, "Finish Setup first. Then you can open the inbox.");
+}
+
+/** A public address of Solum closes or moves along, and that starts Tailscale. */
+async function changeInboxDoor(call: RouteCall) {
+  const { ctx, body } = call;
   const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), given = optString(body, "url"), door = ctx.inbox.door();
   const url = given === undefined ? undefined : publicAddress(given);
+  // Opening it, or changing what is open, needs the app of this exact workspace and Setup done. Closing it always works.
+  const opening = enabled === true || (enabled !== false && door.enabled && (port !== undefined || url !== undefined));
+  if (opening) requireInboxActivation(call);
   if (url !== undefined) authorizeUserAction(ctx, "settings_change", `use ${url || "no address"} for the inbox for agents`);
-  if (enabled !== undefined || port !== undefined) {
-    const next = { enabled: enabled ?? door.enabled, port: port ?? door.port, url };
-    authorizeUserAction(ctx, "settings_change", `${next.enabled ? "open" : "close"} the inbox for agents on port ${next.port}`);
-    await ctx.inboxServer.change(next);
-  } else if (url !== undefined) ctx.inbox.setDoor({ url });
+  if (enabled !== undefined) authorizeUserAction(ctx, "settings_change", `${enabled ? "open" : "close"} the inbox for agents`);
+  if (port !== undefined) authorizeUserAction(ctx, "settings_change", `use port ${port} for the inbox for agents`);
+  const change = { ...(enabled !== undefined && { enabled }), ...(port !== undefined && { port }) };
+  if (Object.keys(change).length) {
+    await ctx.inboxServer.change({ ...change, ...(url !== undefined && { url }) });
+    // The user takes another way: the address that Solum opened is switched off. Nothing opens again by itself.
+    if (url !== undefined && url !== ctx.inbox.door().funnel?.address) await ctx.funnel.close();
+  } else if (url !== undefined) {
+    await ctx.inboxServer.change({ url, port: door.port });
+    // The user takes another way.
+    if (url !== ctx.inbox.door().funnel?.address) await ctx.funnel.close();
+  }
   return inboxStatus(ctx);
+}
+
+/** The body has the address that the user was shown and said yes to. */
+async function openFunnel(call: RouteCall) {
+  const { ctx, body } = call;
+  const address = publicAddress(reqString(body, "address"));
+  requireInboxActivation(call);
+  authorizeUserAction(ctx, "settings_change", `open the public address ${address} to the inbox for agents with Tailscale Funnel`);
+  if (!ctx.inboxServer.status().open) throw told(Error, "The inbox is not open, so it gets no public address.");
+  await ctx.funnel.open(address);
+  // The user said yes to this exact address. It counts while the inbox is open at it, and nothing else does.
+  const door = ctx.inbox.door();
+  if (door.url === address && door.funnel?.address === address) ctx.inboxServer.rebind();
+  return inboxStatus(ctx);
+}
+
+async function closeFunnel({ ctx }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", `switch off the public address ${ctx.inbox.door().funnel?.address ?? ""} of the inbox for agents`);
+  await ctx.funnel.close();
+  // The inbox stays open at the address that is shown now (none), the same yes in memory.
+  ctx.inboxServer.rebind();
+  return inboxStatus(ctx);
+}
+
+/** Tries the public address as an agent would. Only when the user asks for it. */
+async function checkInbox(call: RouteCall) {
+  requireInboxActivation(call);
+  await call.ctx.inboxServer.check();
+  return inboxStatus(call.ctx);
 }
 
 function deviceStatus({ devices, deviceServer }: SolumContext) {
@@ -2711,7 +2780,12 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/devices/waiting/:id", ({ ctx, params }) => { ctx.devices.refuse(params[0]!); return deviceStatus(ctx); }),
   route("DELETE", "/api/devices/:id", endDevice),
   route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
-  route("PATCH", "/api/inbox", changeInboxDoor),
+  route("PATCH", "/api/inbox", startsPrograms(changeInboxDoor)),
+  route("GET", "/api/inbox/funnel", startsPrograms(async ({ ctx }) => { if (await ctx.inboxServer.free()) await ctx.funnel.look(); return inboxStatus(ctx); })),
+  route("POST", "/api/inbox/funnel", startsPrograms(openFunnel)),
+  route("DELETE", "/api/inbox/funnel", startsPrograms(closeFunnel)),
+  // This one asks servers on the internet, so another website must not start it either.
+  route("POST", "/api/inbox/check", startsPrograms(checkInbox)),
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
   route("POST", "/api/inbox/agents", addInboxAgent),
   route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id) => ({ id, token: found(inbox.renew(id), "Agent").token }))),
@@ -3289,7 +3363,7 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
   else if (!out.signal.aborted) send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response, req.headers), response);
 }
 
-async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext, managedAuthenticated=false) {
+async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext, managedAuthenticated=false, managed=false) {
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
   if (!isTrustedLocalHttpRequest(req)) {
@@ -3374,7 +3448,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     // What begins in an incognito session ends with it, so that no later part of it is written down like any other request.
     const signal = !ctx.recoveryOnly && isIncognito(ctx.db) ? AbortSignal.any([gone.signal, ctx.incognito.signal]) : gone.signal;
     try {
-      return await match.handler({ ctx, params, query, body, signal, asked: req.headers["x-solum-request"] === "1", workspaceSeen: typeof seen === "string" ? seen : undefined, waiting, home, taskAuthorized });
+      return await match.handler({ ctx, params, query, body, signal, asked: req.headers["x-solum-request"] === "1", workspaceSeen: typeof seen === "string" ? seen : undefined, waiting, home, taskAuthorized, managed, managedAuthenticated });
     } finally {
       // A look at a server can end what was allowed before, and that is not the user's doing.
       if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
@@ -3388,7 +3462,7 @@ export function createSolumServer(ctx: SolumContext, server = http.createServer(
   if(managed&&!ctx.recoveryOnly)ctx.taskLifecycle??=new TaskLifecycle(ctx.db);
   server.on("request", (req, res) => {
     if (!allowManagedHttp(req, res, managed)) return;
-    handle(req, res, ctx, !!managed).catch((error: unknown) => {
+    handle(req, res, ctx, !!managed, !!managed).catch((error: unknown) => {
       if (res.headersSent || req.destroyed && !req.complete) {
         res.destroy();
         return;

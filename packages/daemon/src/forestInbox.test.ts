@@ -53,7 +53,7 @@ afterEach(async () => {
 /** The app on the app port. */
 async function call(method: string, route: string, body?: unknown) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}/api${route}`, {
-    method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+    method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }, body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
   return { status: response.status, data: text ? JSON.parse(text) : undefined };
@@ -88,7 +88,7 @@ const tool = (token: string, name: string, args: Record<string, unknown> = {}, m
 const clientInfo = (name: string) => ({ [CLIENT_INFO_KEY]: { name, version: "1" } });
 
 async function openInbox() {
-  await ok("PATCH", "/inbox", { enabled: true, port: inboxPort });
+  await ok("PATCH", "/inbox", { enabled: true, port: inboxPort, url: "" });
 }
 const connect = async (name = "Pickle", kind = "pickle") => await ok("POST", "/inbox/agents", { kind, name }) as { id: string; token: string };
 

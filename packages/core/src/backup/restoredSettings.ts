@@ -175,8 +175,8 @@ export const RESTORED: {
     "backup.encryption": "narrower",
     // Only what this workspace had too, and the agent of a forest never.
     "memory.connectedDirs": "narrower", "memory.plugins": "narrower", "memory.forestAgent": "narrower",
-    // Closed, see `closeRestoredInbox`.
-    "agentInbox.door": "narrower",
+    // Closed, see `closeRestoredInbox`. The ports that a small program of this computer keeps are the ones it has now: they let nobody in, also after a restore.
+    "agentInbox.door": "narrower", "agentInbox.keptPorts": "now",
     // The CLIs that new servers are meant for.
     "extensions.choices": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.

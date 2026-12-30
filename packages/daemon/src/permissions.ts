@@ -203,7 +203,7 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   agents: ({ db }) => updateSettings(db, { connections: { mcpServerEnabled: false } }),
   "agents-http": ({ db }) => updateSettings(db, { connections: { mcpHttpEnabled: false } }),
   "agents-write": ({ db }) => updateSettings(db, { privacy: { gateStrictness: "strict" } }),
-  inbox: ({ inbox, inboxServer }) => inboxServer.change({ enabled: false, port: inbox.door().port }),
+  inbox: ({ inboxServer }) => inboxServer.change({ enabled: false }),
   "inbox-agent": (ctx, { id, name }) => {
     const agentId = id.slice("inbox-agent:".length);
     ctx.inbox.revoke(agentId);
