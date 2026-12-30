@@ -2,3 +2,4 @@
 export * from "./ics.js";
 export * from "./calendars.js";
 export type { TaskListChange, TaskListInfo } from "./taskLists.js";
+export type { EventWritingChange, EventWritingInfo } from "./eventWriting.js";

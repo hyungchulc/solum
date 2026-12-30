@@ -60,7 +60,7 @@ What makes records without a press for each one:
 |---|---|---|---|
 | Calendars and task lists | Provenance `web`, `calendar`, `calendarEvent` or `calendarTask`, and `link` | The same event or task stays one record | Each account, calendar and list, in Connections |
 | Paired devices | `device` with its name; the id begins with `device-` | The same note under the same key is saved once | The door, and the right of each device, in Connections |
-| App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them. A plugin can search before it adds, and adds only when one of its commands or panels runs | The plugin and its permission to add records, in Connections |
+| App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them unless the plugin gives a key. A plugin adds only when one of its commands, panels or jobs runs | The plugin and its permission to add records, in Connections |
 | Agents over MCP | Provenance `agent_service`, and since this change `agent` with the name it gave itself | Each one waits for a yes. The same call within a day does nothing again | The gate, or the MCP server, in Settings |
 | Tasks proposed in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Automatically propose Tasks |
 | Capture of the screen | Provenance `ocr`, `source`, `appName`, `capturedAt` | One picture is taken in once | Settings → Advanced. This version captures nothing yet |

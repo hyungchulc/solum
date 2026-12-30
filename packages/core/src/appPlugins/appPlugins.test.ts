@@ -89,8 +89,8 @@ describe("the folder of a plugin", () => {
   });
 
   it.each([
-    [{ apiVersion: 3, whatever: 1 }, "This plugin needs a newer Solum. It is made for version {version} of the plugin SDK, and this Solum knows the versions up to {own}."],
-    [{ apiVersion: "1" }, '"apiVersion" must be a whole number from 1 to 2.'],
+    [{ apiVersion: 4, whatever: 1 }, "This plugin needs a newer Solum. It is made for version {version} of the plugin SDK, and this Solum knows the versions up to {own}."],
+    [{ apiVersion: "1" }, '"apiVersion" must be a whole number from 1 to 3.'],
     [{ jobs: [] }, 'it has "jobs"'],
     [{ contributes: { views: [] } }, '"contributes" has "views"'],
     [{ id: "../x" }, '"id" must be'],
@@ -276,7 +276,10 @@ describe("the yes of the user", () => {
     await yes();
     cpSync(dir, join(root, "copy"), { recursive: true });
     expect(textOf(await problem(plugins.preview(join(root, "copy"))))?.params).toEqual({ id: "test" });
-    const copy = { dir: join(root, "copy"), digest: (await readPlugin(dir)).digest };
+    // Also when the first one was added after the look at the other.
+    plugins.remove("test");
+    const copy = await plugins.preview(join(root, "copy"));
+    db.sqlite.prepare("INSERT INTO app_plugins (id, dir, digest, manifest, granted, enabled) VALUES ('test', ?, ?, ?, '[]', 1)").run(dir, copy.digest, JSON.stringify(manifest()));
     expect(textOf(await problem(plugins.add(copy)))?.params).toEqual({ id: "test" });
   });
 
