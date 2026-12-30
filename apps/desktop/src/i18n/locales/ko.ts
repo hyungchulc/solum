@@ -2680,6 +2680,7 @@ export const ko = {
   "Look at this folder": "이 폴더 살펴보기",
   "Comes out": "나오는 것",
   "If it fails": "실패하면",
+  "Saved cases of Answer Eval that Solum answers on this computer now, because this workspace did not have the same ones with the same model: {count}. Pick a model for them again in the Scheduler if you want.": "이 작업 공간에 같은 모델을 쓰는 같은 케이스가 없어서 이제 Solum이 이 컴퓨터에서 답하는 답변 평가의 저장 케이스: {count}개. 원하면 스케줄러에서 모델을 다시 고르십시오.",
   "The run ends there": "실행을 끝냅니다",
   "The run goes on": "계속 실행합니다",
   "No model": "모델 없음",

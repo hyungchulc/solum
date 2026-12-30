@@ -2680,6 +2680,7 @@ export const ja = {
   "Look at this folder": "このフォルダを確認",
   "Comes out": "出るもの",
   "If it fails": "失敗したら",
+  "Saved cases of Answer Eval that Solum answers on this computer now, because this workspace did not have the same ones with the same model: {count}. Pick a model for them again in the Scheduler if you want.": "このワークスペースに同じモデルを使う同じケースがなかったため、Solum がこのコンピュータで回答するようになった回答の評価の保存ケース: {count} 件。必要ならスケジューラでモデルを選び直してください。",
   "The run ends there": "実行を終える",
   "The run goes on": "実行を続ける",
   "No model": "モデルなし",
