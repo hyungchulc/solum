@@ -15,7 +15,7 @@ import {
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   FolderSync, tryPrivateMode, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
@@ -2272,6 +2272,21 @@ async function onboardingSignIn({ ctx, signal }: RouteCall) {
   return onboardingLook(ctx, signal, true);
 }
 
+// One for all workspaces, because the programs belong to the computer.
+const installer = new AiInstaller();
+/** What is started is in the audit log, under the name that the button had. Only the app itself can ask, for the workspace that it shows. */
+const withInstaller = (what: "install" | "signIn"): Handler => ({ ctx, body, taskAuthorized }) => {
+  const id = reqString(body, "id");
+  if (!isInstallable(id)) throw new InputError("Solum has no installer for this.");
+  if (!taskAuthorized) throw refuse(403, "Solum cannot install this here. Use the page of its maker.");
+  if (installer.busy) throw refuse(409, "Another AI is being installed. Wait until that is done, or stop it.");
+  const after = what === "signIn" ? optString(body, "after") : undefined;
+  if (after !== undefined && !installer.awaits(id, after)) throw refuse(409, "This installation is over. Press the button to sign in.");
+  const { product }: Installer = INSTALLERS[id];
+  authorizeUserAction(ctx, "shell_exec", what === "install" ? `Install ${product}` : `Sign in to ${product}`);
+  return { install: what === "install" ? installer.start(id) : installer.signIn(id, after) };
+};
+
 async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignIn: boolean) {
   return {
     connections: await detectOnboardingConnections({
@@ -2801,6 +2816,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("GET", "/api/onboarding", onboardingConnections),
   route("GET", "/api/onboarding/sign-in", startsPrograms(onboardingSignIn)),
+  route("GET", "/api/onboarding/install", () => ({ install: installer.state() })),
+  route("POST", "/api/onboarding/install", startsPrograms(withInstaller("install"))),
+  route("POST", "/api/onboarding/install/sign-in", startsPrograms(withInstaller("signIn"))),
+  route("POST", "/api/onboarding/install/stop", startsPrograms(() => ({ install: installer.stop() }))),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   // A connected Agent Memory Forest answers these through its own command.

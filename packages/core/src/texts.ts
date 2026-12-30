@@ -250,6 +250,21 @@ export const NOTE_TEXTS = [
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
 export const ERROR_TEXTS = [
+  "Another AI is being installed. Wait until that is done, or stop it.",
+  "Solum cannot install this here. Use the page of its maker.",
+  "The installation stopped: {reason}",
+  "{product} took too long, so Solum stopped it. Try again.",
+  "There is not enough space on the disk for {product}.",
+  "The installer of {product} stopped: {reason}",
+  "The installer of {product} ended, but the program is not there. Try again.",
+  "{product} is installed, but nobody is signed in yet. Try again, and finish it in the browser.",
+  "{maker} could not be reached. Check the connection and try again.",
+  "{maker} did not send its program ({reason}). Try again later, or use its page.",
+  "{product} does not have the signature of {maker}, so Solum does not start it.",
+  "{product} is installed, but does not start: {reason}",
+  "{product} is not on this computer any more.",
+  "{product} is on this computer already. Sign in to it.",
+  "This installation is over. Press the button to sign in.",
   "The selected model or Fast mode is no longer available. No request was sent.",
   "This model does not support the selected thinking level. No request was sent.",
   "The selected model is no longer in the provider catalog. No request was sent.",

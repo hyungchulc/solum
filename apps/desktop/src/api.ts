@@ -74,6 +74,7 @@ import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { OnboardingConnections } from '../../../packages/core/src/onboarding/connections'
+import type { AiInstallState } from '../../../packages/core/src/onboarding/install'
 /** What becomes of a recording by itself. `canAsk` is for one that Solum may still transcribe, while nothing else is transcribed. */
 export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; speech:{here:boolean;canAsk:boolean;progress?:{doneMs:number;totalMs:number}} }
 export type { OnboardingConnections }
@@ -550,6 +551,11 @@ export const api = {
   unignoreModelSuggestion: (model: {provider:string;modelId:string}) => request<{reopened:boolean;state:ModelUpdateState}>('models/suggestions/unignore','POST',{provider:model.provider,modelId:model.modelId},undefined,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
+  installState: (signal?:AbortSignal) => request<{install:AiInstallState|null}>('onboarding/install','GET',undefined,signal),
+  installAi: (ai:string) => request<{install:AiInstallState}>('onboarding/install','POST',{id:ai},undefined,ASKED),
+  /** Opens the maker's page in the browser, through the program itself. */
+  signInAi: (ai:string,after?:string) => request<{install:AiInstallState}>('onboarding/install/sign-in','POST',{id:ai,...(after&&{after})},undefined,ASKED),
+  stopInstall: () => request<{install:AiInstallState|null}>('onboarding/install/stop','POST',{},undefined,ASKED),
   onboardingSignIn: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding/sign-in','GET',undefined,signal,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),

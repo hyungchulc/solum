@@ -1,0 +1,96 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { LoaderCircle } from 'lucide-react'
+import type { AiInstallState } from '../../../../packages/core/src/onboarding/install'
+import { inEnglish } from '../../../../packages/core/src/texts'
+import type { OnboardingConnections } from '../api'
+import { useI18n, type MessageKey } from '../i18n'
+import { errorText } from '../i18n/said'
+import { useApi } from '../workspace'
+import { Disclosure, errorMessage } from './ui'
+
+type Installable = OnboardingConnections['clis'][number] & { install: NonNullable<OnboardingConnections['clis'][number]['install']> }
+const isBusy = (state?: AiInstallState | null) => !!state && !['installed', 'done', 'failed', 'stopped'].includes(state.step)
+/** Whose account it needs, for the ones that Solum can install. */
+const accounts: Record<AiInstallState['id'], MessageKey> = {
+  claude: 'You sign in with your Claude account. The free plan does not include Claude Code.',
+  codex: 'You sign in with your ChatGPT account.',
+}
+
+/** Fetches an AI from its maker after a press on a button that names it, and goes on to its sign-in. `ready` gets the one that is signed in then. */
+export function ConnectAi({ clis, checked, shown, ready, onBusy }: {
+  clis: OnboardingConnections['clis']; checked: boolean
+  /** False on another step, where only what is going on is shown. */
+  shown: boolean
+  ready: (id: string) => void; onBusy: (busy: boolean) => void
+}) {
+  const { t, locale } = useI18n(), api = useApi()
+  const [state, setState] = useState<AiInstallState | null>(null), [failure, setFailure] = useState('')
+  const alive = useRef(true), told = useRef(ready); told.current = ready
+  const busy = isBusy(state), products = new Map(clis.flatMap(cli => cli.install ? [[cli.id, cli.install] as const] : []))
+  const take = useCallback((next: AiInstallState | null, mine = true) => {
+    if (!alive.current) return
+    setState(next)
+    if (mine && next?.step === 'done') told.current(next.id)
+  }, [])
+  useEffect(() => {
+    alive.current = true
+    // One can be under way already, such as when the window was opened again.
+    api.installState().then(({ install }) => { if (isBusy(install)) take(install) }).catch(() => undefined)
+    return () => { alive.current = false }
+  }, [api, take])
+  useEffect(() => onBusy(busy), [busy, onBusy])
+  useEffect(() => {
+    if (!busy) return
+    const timer = setInterval(() => void api.installState().then(({ install }) => take(install)).catch(() => undefined), 1000)
+    return () => clearInterval(timer)
+  }, [api, busy, take])
+  const act = async (ask: () => Promise<{ install: AiInstallState | null }>) => {
+    setFailure('')
+    try { take((await ask()).install) } catch (error) { if (alive.current) setFailure(errorMessage(error)) }
+  }
+  /** Installed by a press in this window. The browser opens only while the window is still there for it. */
+  const next = useRef<{ run?: string }>(undefined)
+  const signIn = (id: string, after?: string) => void act(() => api.signInAi(id, after))
+  const start = (id: string) => {
+    const mine: { run?: string } = next.current = {}
+    void act(async () => { const { install } = await api.installAi(id); mine.run = install.run; return { install } })
+  }
+  // At once, and not with the answer: another one can say meanwhile that it is installed.
+  const stop = () => { next.current = undefined; void act(api.stopInstall) }
+  useEffect(() => {
+    if (state?.step === 'failed' || state?.step === 'stopped') next.current = undefined
+    const mine = next.current
+    if (state?.step !== 'installed' || !mine || mine.run !== state.run) return
+    // Not from behind: when somebody is in another app meanwhile, the browser waits until they look at this window again.
+    const go = () => { if (document.visibilityState !== 'visible' || next.current !== mine) return; next.current = undefined; signIn(state.id, state.run) }
+    go(); document.addEventListener('visibilitychange', go)
+    return () => document.removeEventListener('visibilitychange', go)
+  }, [state])
+  // What was begun for another workspace is not gone on with in this one.
+  useEffect(() => () => { next.current = undefined }, [api])
+  const install = state && products.get(state.id), names = install ? { product: install.product, maker: install.maker } : undefined
+  const missing = clis.filter((cli): cli is Installable => !!cli.install && (!cli.installed || checked && cli.signedIn === false))
+  const steps: Record<AiInstallState['step'], MessageKey> = {
+    download: 'Getting {product} from {maker}…', install: 'Installing {product}… This can take a few minutes.', check: 'Checking {product}…',
+    sign_in: 'Finish the sign-in in your browser. Solum goes on by itself.', installed: '{product} is installed.', done: '{product} is ready.', failed: '{product} is not ready yet.', stopped: 'Stopped. What was installed by then stays.',
+  }
+  const rows = missing.map(({ id, installed, install: { product, maker, from, page, elsewhere } }) => <div key={id} className="flex flex-wrap items-center gap-3 py-2">
+    <div className="min-w-0 flex-1"><strong>{product}</strong>
+      <p className="muted">{elsewhere && t('It is on this computer from elsewhere, so Solum has not checked who made it.')}{!installed && (from ? t('From {maker}, at {from}. It goes into your own folder.', { maker, from }) : t('{maker} shows how to install it. After that, it is found here.', { maker }))} {t(accounts[id as AiInstallState['id']])}</p></div>
+    {installed ? <button type="button" className="btn" disabled={busy} onClick={() => signIn(id)}>{t('Sign in to {product}', { product })}</button>
+      : from ? <button type="button" className="btn" disabled={busy} onClick={() => start(id)}>{t('Install {product}', { product })}</button>
+      : <a className="btn" href={page} target="_blank" rel="noreferrer">{t('Get {product}', { product })}</a>}
+  </div>)
+  return <>
+    {shown && !!rows.length && (clis.some(cli => cli.signedIn === true) ? <Disclosure title={t('Add another AI')}>{rows}</Disclosure>
+      : checked && <section aria-label={t('Connect an AI')}>{rows}</section>)}
+    {state && names && (shown || busy) && <div className="flex flex-wrap items-center gap-2" role={state.step === 'failed' ? 'alert' : 'status'}>
+      {busy && <LoaderCircle className="animate-spin"/>}
+      <span>{state.problem ? errorText(inEnglish(state.problem), state.problem, locale) : t(steps[state.step], names)}</span>
+      {busy && <button type="button" className="btn" onClick={stop}>{t('Stop')}</button>}
+      {(state.step === 'failed' || state.step === 'stopped') && <button type="button" className="btn" onClick={() => state.installed ? signIn(state.id) : start(state.id)}>{t('Try again')}</button>}
+      {state.step === 'failed' && !state.installed && <a className="btn" href={install!.page} target="_blank" rel="noreferrer">{t('Get {product}', names)}</a>}
+    </div>}
+    {failure && <p role="alert">{failure}</p>}
+  </>
+}

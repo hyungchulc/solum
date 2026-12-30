@@ -452,6 +452,7 @@ const conversation = { id: 'c1', title: 'Chat', pinned: false, onDevice: false, 
 const refresh = vi.fn(async () => {})
 const openMemoryManagement = () => { const details=screen.getByText('Memory folders, plugins and migration').closest('details')!;details.open=true;fireEvent(details,new Event('toggle'));return details }
 beforeEach(() => {
+  vi.spyOn(api, 'installState').mockResolvedValue({ install: null })
   // Setup asks this by itself.
   vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:true}})
   mockHome(fixture().workspaceKey)
@@ -1022,7 +1023,7 @@ describe('desktop workflow preservation', () => {
 
   it('says so when no AI is signed in, and can look again', async () => {
     const {signIn}=first(unset('claude'),[{id:'claude',name:'Claude',signedIn:false}])
-    const text='No AI on this computer is signed in yet. Sign in to one, then press “Check again”.'
+    const text='No AI on this computer is signed in yet. Connect one here, or sign in to one and press “Check again”.'
     expect(await screen.findByText(text)).toBeTruthy()
     expect(tile(/^Solum Local/).checked).toBe(true)
     signIn.mockResolvedValue(detected([{id:'claude',name:'Claude',signedIn:true}],true))
