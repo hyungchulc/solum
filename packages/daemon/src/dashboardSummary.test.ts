@@ -293,12 +293,12 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     seedConnections();
     await ok("POST", "/api/connection-grants", {
       agentId: "pickle", agentName: AGENT_NAME_SECRET, connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000,
-    });
+    }, asked());
     // A grant switched off does not count as active; one revoked does not either.
-    const off = await ok("POST", "/api/connection-grants", { agentId: "muse", connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000 });
-    await ok("POST", `/api/connection-grants/${off.grant.id}/disable`);
-    const revoked = await ok("POST", "/api/connection-grants", { agentId: "other", connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000 });
-    await ok("POST", `/api/connection-grants/${revoked.grant.id}/revoke`);
+    const off = await ok("POST", "/api/connection-grants", { agentId: "muse", connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000 }, asked());
+    await ok("POST", `/api/connection-grants/${off.grant.id}/disable`, undefined, asked());
+    const revoked = await ok("POST", "/api/connection-grants", { agentId: "other", connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000 }, asked());
+    await ok("POST", `/api/connection-grants/${revoked.grant.id}/revoke`, undefined, asked());
     // CLI presets: claude on Auto, codex on Bypass with the warning dialog's consent, the rest on Manual.
     new CliPermissionStore(ctx.db).setPreset("claude", "auto");
     new CliPermissionStore(ctx.db).acceptBypass({
@@ -359,7 +359,7 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     await recordModelBaseline();
     tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
     await ok("PATCH", "/api/settings", { models: { newModelNotices: false } });
-    const granted = await ok("POST", "/api/connection-grants", { agentId: "pickle", connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000 });
+    const granted = await ok("POST", "/api/connection-grants", { agentId: "pickle", connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000 }, asked());
     await ok("PUT", "/api/layouts/dashboard", createDefaultDashboardLayout());
 
     const before = await summary();
@@ -473,7 +473,7 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
   it("keeps a section whose store cannot be read now to { available: false }, and the others still answer", async () => {
     seedForestProposals();
     seedConnections();
-    await ok("POST", "/api/connection-grants", { agentId: "pickle", connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000 });
+    await ok("POST", "/api/connection-grants", { agentId: "pickle", connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000 }, asked());
     await ok("PUT", "/api/layouts/sidebar", createDefaultSidebarLayout());
     await seedTaskRouting();
 
@@ -506,7 +506,7 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
 
   it("isolates each of the other sections too when its own store disappears", async () => {
     seedConnections();
-    await ok("POST", "/api/connection-grants", { agentId: "pickle", connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000 });
+    await ok("POST", "/api/connection-grants", { agentId: "pickle", connectorId: "google", serviceId: "gmail", capabilities: ["read"], ttlMs: 3_600_000 }, asked());
     new CliPermissionStore(ctx.db).setPreset("claude", "auto");
     await seedTaskRouting();
     expect((await summary()).connections).toMatchObject({ available: true, activeGrants: 1 });
