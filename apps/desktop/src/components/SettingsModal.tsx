@@ -23,6 +23,7 @@ import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './Learn
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { SidebarPresetSettings } from './SidebarPresetSettings'
+import { SidebarEditor } from './SidebarEditor'
 import { useSidebarPresetsContext } from '../sidebarPresets'
 import { AssistantIdentitySettings } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
@@ -357,7 +358,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Layout')} hint={t('Saved for the next workspace launch.')}>
           {field('appearance','sidebarDefaultOpen','Open sidebar by default')}{field('appearance','inspectorDefaultOpen','Open inspector by default')}
         </Group>
-        {sidebarPresets&&<Group title={t('Sidebar')}><SidebarPresetSettings sidebar={sidebarPresets}/></Group>}
+        {sidebarPresets&&<Group title={t('Sidebar')}><div className="p-3 space-y-4"><SidebarPresetSettings sidebar={sidebarPresets}/><SidebarEditor sidebar={sidebarPresets} data={data}/></div></Group>}
         <Group title={t('Preferences')}>
           <Row label={t('Reduce motion')} hint={t('System follows the Reduce Motion setting of this computer. On always leaves animations out, and Off keeps them.')}>
             <SegmentedControl label={t('Reduce motion')} value={settings.appearance.reducedMotion} options={options([['system','System'],['on','On'],['off','Off']])} onChange={value => change('appearance','reducedMotion', value as SolumSettings['appearance']['reducedMotion'])}/>

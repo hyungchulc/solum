@@ -374,7 +374,7 @@ export async function createSolumContext(
     const extensions = new Extensions(db, cliPlace, () => ctx.mcpServers);
     const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
     const inbox = new AgentInbox(db), skills = new Skills(db, cliPlace, skillSources, () => extensions.choices()), devices = new Devices(db);
-    // Nothing opens by itself: a start, a restore or a change waits for the user's press at the exact port and address shown. The yes is only in memory.
+    // It opens with the user's press at the exact port and address shown. A start opens only that again, and a restore or another workspace nothing.
     const inboxServer = new InboxServer(inbox, () => ctx.port, () => setupReady() && getSettings(db).connections.mcpServerEnabled, {
       leave: (port, isPublic) => ctx.funnel.leave(port, isPublic), workspace: () => workspaceKey(db), ready: setupReady,
       resting: () => isIncognito(db),
@@ -2642,7 +2642,7 @@ async function changeInboxDoor(call: RouteCall) {
   const change = { ...(enabled !== undefined && { enabled }), ...(port !== undefined && { port }) };
   if (Object.keys(change).length) {
     await ctx.inboxServer.change({ ...change, ...(url !== undefined && { url }) });
-    // The user takes another way: the address that Solum opened is switched off. Nothing opens again by itself.
+    // The user takes another way: the address that Solum opened is switched off.
     if (url !== undefined && url !== ctx.inbox.door().funnel?.address) await ctx.funnel.close();
   } else if (url !== undefined) {
     await ctx.inboxServer.change({ url, port: door.port });
