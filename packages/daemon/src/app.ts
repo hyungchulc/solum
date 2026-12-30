@@ -18,7 +18,7 @@ import {
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
@@ -60,7 +60,8 @@ import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { appleContactsStatus, connectAppleContacts, disconnectAppleContacts, searchAppleContacts, stopAppleContacts } from "./appleContacts.js";
 import { appleMailboxes, appleMailStatus, chooseAppleMailboxes, disconnectAppleMail, draftInAppleMail, openAppleMail, searchAppleMail, stopAppleMail } from "./appleMail.js";
 import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyAppleNotes, disconnectAppleNotes, previewAppleNotes, searchAppleNotes, stopAppleNotes } from "./appleNotes.js";
-import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
+import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion, requireWorkspace, takeNotes } from "./noteTransfer.js";
+import { NotionImport } from "./notionImport.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
@@ -112,6 +113,7 @@ export interface SolumContext {
   /** Wired at context creation: refuses referenced local models and serializes deletion against new model sends. */
   modelDeletionGuard?: ModelDeletionGuard;
   dataExport: DataExport;
+  notionImport: NotionImport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
   taskLifecycle?: TaskLifecycle;
   /** Where this Solum has something, on this computer. */
@@ -399,7 +401,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(), modelDownloads: new ModelDownloads(db), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -528,6 +530,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     mcpServers, calendars,
     mcpListeners: new McpListeners({ db, memoryHub: unavailable("memoryHub") as MemoryHub, followSettings: async () => {} }),
     dataExport,
+    notionImport: new NotionImport(),
     funnel,
     modelDownloads,
     aiInstaller: unavailable("aiInstaller") as AiInstaller,
@@ -2037,14 +2040,28 @@ function listPlugins({ ctx }: RouteCall) {
   return { plugins: Object.entries(storedPlugins(ctx.db)).map(([id, dirPath]) => ({ kind: `custom:${id}`, dirPath })) };
 }
 
+/** What a plugin says of itself, and whether one with its name is there. None of it runs. */
+async function lookAtMemoryPlugin({ ctx, body }: RouteCall) {
+  const dirPath = reqString(body, "dirPath");
+  await requireDirectory(dirPath);
+  const plugin = await lookAtPlugin(dirPath), stored = storedPlugins(ctx.db);
+  return { plugin: { ...plugin, ...(Object.hasOwn(stored, plugin.id) && { replaces: stored[plugin.id] }) } };
+}
+
+async function lookAtFolder({ body }: RouteCall) {
+  const dirPath = reqString(body, "dirPath");
+  await requireDirectory(dirPath);
+  return { folder: await lookAtMemoryFolder(dirPath) };
+}
+
 /** Adding a plugin runs its code with the user's own rights, so only the user can do it and it is audited. */
 async function addPlugin({ ctx, body }: RouteCall) {
   const dirPath = reqString(body, "dirPath");
   await requireDirectory(dirPath);
-  const { id } = await readManifest(dirPath);
+  const { id, digest } = await lookAtPlugin(dirPath), seen = optString(body, "digest");
   const reload = optString(body, "reload");
   // The user agreed to the code in the folder that they saw, for the plugin that they saw.
-  if (reload !== undefined && (reload !== `custom:${id}` || storedPlugins(ctx.db)[id] !== dirPath)) {
+  if ((seen !== undefined && seen !== digest) || reload !== undefined && (reload !== `custom:${id}` || storedPlugins(ctx.db)[id] !== dirPath)) {
     throw refuse(409, "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.");
   }
   authorizeUserAction(ctx, "settings_change", `memory plugin ${id} in ${dirPath}`);
@@ -2195,7 +2212,11 @@ function migrateMemory({ ctx, body }: RouteCall) {
   const from = reqEnum(body, "from", ctx.memoryHub.kinds);
   const to = reqEnum(body, "to", ctx.memoryHub.kinds);
   if (from === to) throw new InputError("Choose a different destination memory system.");
-  return ctx.memoryHub.migrate(from, to, UI_ACTOR);
+  return ctx.memoryHub.migrate(from, to, UI_ACTOR, optString(body, "digest"));
+}
+
+async function previewMigration({ ctx, body }: RouteCall) {
+  return { preview: await ctx.memoryHub.previewMigration(reqEnum(body, "from", ctx.memoryHub.kinds), reqEnum(body, "to", ctx.memoryHub.kinds)) };
 }
 
 /** With `instance`, the answer is from that connection only, not from another one after a switch. */
@@ -3218,10 +3239,13 @@ const ROUTES: Route[] = [
   route("GET", "/api/memory/recent", startsPrograms(recentMemory)),
   route("GET", "/api/memory/plugins", listPlugins),
   route("POST", "/api/memory/plugins", startsPrograms(addPlugin)),
+  route("POST", "/api/memory/plugins/look", startsPrograms(lookAtMemoryPlugin)),
   route("DELETE", "/api/memory/plugins/:id", removePlugin),
   route("POST", "/api/memory/switch", switchMemory),
   route("POST", "/api/memory/connect", connectMemory),
   route("POST", "/api/memory/migrate", migrateMemory),
+  route("POST", "/api/memory/migrate/preview", startsPrograms(previewMigration)),
+  route("POST", "/api/memory/folder/look", startsPrograms(lookAtFolder)),
   route("GET", "/api/forest", startsPrograms(({ ctx }) => forestStatus(ctx))),
   route("POST", "/api/forest/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.forest.preview(forestAnswers(body)) }))),
   route("POST", "/api/forest/setup", startsPrograms(setUpForest)),
@@ -3289,6 +3313,10 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/sent", ({ ctx }) => ({ removed: new SentLog(ctx.db).clear() })),
   route("POST", "/api/notes/preview", ({ ctx, body }) => previewNotes(ctx, body)),
   route("POST", "/api/notes/import", ({ ctx, body }) => bringNotes(ctx, body)),
+  // The token comes only in here, and no answer has it.
+  route("GET", "/api/notes/notion", ({ ctx }) => ({ reading: ctx.notionImport.current() })),
+  route("POST", "/api/notes/notion", ({ ctx, body }) => readFromNotion(ctx, body)),
+  route("DELETE", "/api/notes/notion/:id", async ({ ctx, params }) => ({ reading: await ctx.notionImport.stop(params[0]!) })),
   route("POST", "/api/notes/export", ({ ctx, body }) => takeNotes(ctx, body)),
   route("GET", "/api/export/plan", ({ ctx }) => exportPlan(ctx)),
   route("GET", "/api/export", ({ ctx }) => ({ export: ctx.dataExport.current() })),
