@@ -56,7 +56,7 @@ import { ModelDownloads } from "./modelDownloads.js";
 import { checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
-import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider } from "./modelUpdateRoutes.js";
+import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider, useSuggestion } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { appleContactsStatus, connectAppleContacts, disconnectAppleContacts, searchAppleContacts, stopAppleContacts } from "./appleContacts.js";
 import { appleMailboxes, appleMailStatus, chooseAppleMailboxes, disconnectAppleMail, draftInAppleMail, openAppleMail, searchAppleMail, stopAppleMail } from "./appleMail.js";
@@ -1609,6 +1609,22 @@ async function homeDraft(call:RouteCall) {
   requireHomePolicy(call.ctx.db,call.home);
   return {draft:owner.store.saveDraft(optString(body,"value")??"",call.home.localOnly||(optBoolean(body,"onDevice")??false),optStrings(body,"attachmentIds")??[],homeRevision(body),selection)};
 }
+/**
+ * The text of one moment of the timeline as a file for the shared draft, because the user asked about it. It is a copy, so the answer
+ * keeps what it was about when the capture is deleted. Nothing goes to a model before the user sends the draft.
+ */
+function homeMoment(call:RouteCall) {
+  assertNotIncognito(call.ctx.db);
+  canonicalOwner(call);
+  const record=found(call.ctx.db.getRecord(reqString(call.body,"id")),"Capture"),{properties}=record;
+  if(record.type!=="capture"||properties.kind==="transcript"||!record.body.trim())throw refuse(409,"This moment has no text to ask about.");
+  const at=new Date(record.startAt||record.createdAt),two=(value:number)=>String(value).padStart(2,"0");
+  const time=`${at.getFullYear()}-${two(at.getMonth()+1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}`,app=typeof properties.app==="string"?properties.app.trim():"";
+  return {attachment:call.ctx.db.addAttachment({
+    name:`${time.replace(":",".")}${app&&" "+app.slice(0,60)}.txt`,mimeType:"text/plain",
+    bytes:Buffer.from([`On the screen at ${time}${app&&` in ${app}`}`,`Window: ${record.title}`,"",record.body].join("\n")),
+  })};
+}
 function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
   if(isIncognito(ctx.db))throw told(IncognitoError,"Solum is incognito, so this waits until you leave that. Nothing was saved.");
   const owner=homeConversation(ctx);
@@ -3148,6 +3164,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/home/conversation", startsPrograms(call=>canonicalOwner(call).state())),
   route("PATCH", "/api/home/draft", startsPrograms(homeDraft)),
   route("POST", "/api/home/ask", startsPrograms(homeAsk)),
+  route("POST", "/api/home/moment", homeMoment),
   route("POST", "/api/home/calls/:id", startsPrograms(homeDecide)),
   route("DELETE", "/api/home/calls/:id", startsPrograms(homeDrop)),
   route("POST", "/api/home/cancel", startsPrograms(homeCancel)),
@@ -3225,6 +3242,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/models/suggestions", modelSuggestions),
   route("GET", "/api/models/suggestions/summary", modelSuggestionSummary),
   route("GET", "/api/models/suggestions/state", modelSuggestionState),
+  route("POST", "/api/models/suggestions/use", useSuggestion),
   route("POST", "/api/models/suggestions/ignore", ignoreSuggestion),
   route("POST", "/api/models/suggestions/dismiss", dismissSuggestion),
   route("POST", "/api/models/suggestions/dismiss-all", dismissAllSuggestions),
