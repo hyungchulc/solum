@@ -193,7 +193,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
         <div className="chat-thread-inner">
           {conversation?.importedFrom&&<p className="muted">{t('Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.',{app:chatOrigins[conversation.importedFrom]})}</p>}
           {messages.map((m,i)=>{
-            return m.model?<ChatAnswer key={i} identity={identity} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} visible={visible} onOpenRecord={openTaskRecord} openSource={openSource} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined}/>:<div key={i} className="message-user">
+            return m.model?<ChatAnswer key={i} identity={identity} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} onOpenRecord={openTaskRecord} openSource={openSource} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined}/>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
           {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
@@ -262,9 +262,9 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</>,inspector)}
+    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</>,inspector)}
     {visible&&!hasInspector&&<HomeDashboardFallback workspaceKey={data.workspaceKey}>
-      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/>
       <DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>
     </HomeDashboardFallback>}
   </div>
@@ -347,7 +347,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
       {!empty && <div {...scroll} role="log" className="chat-thread">
         <div className="chat-thread-inner">
           {messages.map((m,i)=>{
-            return m.model?<ChatAnswer key={i} identity={identity} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>:<div key={i} className="message-user">
+            return m.model?<ChatAnswer key={i} identity={identity} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
           {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t('Thinking…')}</div>}
@@ -391,9 +391,9 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {prompts.filter(({label})=>label!=='Build a live dashboard').map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/></>,inspector)}
+    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/></>,inspector)}
     {visible&&!hasInspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
-      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/>
     </Disclosure></div>}
   </div>
 }
