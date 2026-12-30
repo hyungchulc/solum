@@ -28,6 +28,8 @@ export class FakeGoogle {
   rotateRefresh = false;
   revokeStatus = 200;
   email = "owner@example.com";
+  subject = "1000";
+  userinfoStatus = 200;
   expiresIn = 3600;
   private issued = 0;
   private handlers: { match: string | RegExp; answer: Handler }[] = [];
@@ -76,7 +78,7 @@ export class FakeGoogle {
     }
     if (method === "GET" && url.pathname === "/userinfo") {
       const token = request.auth?.replace(/^Bearer\s+/i, "") ?? "";
-      return this.accessTokens.has(token) ? { status: 200, body: { email: this.email, sub: "1000" } } : { status: 401, body: { error: "invalid_token" } };
+      return this.accessTokens.has(token) && this.userinfoStatus === 200 ? { status: 200, body: { email: this.email, sub: this.subject } } : { status: 401, body: { error: "invalid_token" } };
     }
     for (const handler of this.handlers) {
       const matches = typeof handler.match === "string" ? url.pathname === handler.match : handler.match.test(url.pathname);
