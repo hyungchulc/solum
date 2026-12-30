@@ -341,7 +341,8 @@ export class ForestAgent {
           // The number alone comes back for another message after a restore. The forest keeps the chat with it.
           const turn = `${id}@${at}`;
           return [{ at, session: chat, role: "owner", text: message, id: `${turn}:u` }, { at, session: chat, role: "agent", text: reply, id: `${turn}:a` }];
-        }).map((line) => JSON.stringify(line) + "\n").join(""), { mode: 0o600, flag: "wx" });
+        // The results of a Task answer no message.
+        }).filter(({ text }) => text).map((line) => JSON.stringify(line) + "\n").join(""), { mode: 0o600, flag: "wx" });
         chmodSync(file, 0o600);
         const { files } = (await this.run(["intake", "--from=jsonl", `--as=${agent}`, `--transcript=${file}`, "--once", `--root=${real}`, "--json"])) as IntakeAnswer;
         if (files.length !== 1 || !files[0]!.read_to_end) throw told(ForestError, "The forest has not taken every message yet. Solum tries it again with the next one.");

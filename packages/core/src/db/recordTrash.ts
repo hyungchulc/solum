@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { AttachmentMeta, OneDbRecord } from "../types.js";
 import type { OneDb } from "./oneDb.js";
+import type { ChangeSource, ChangeState } from "./changeReceipts.js";
 import { bringLinksBack, keepLinks } from "./recordLinks.js";
 import { HAPPENED_MS } from "./recordSearch.js";
 import { followRepeat } from "./repeats.js";
@@ -13,14 +14,14 @@ const DAY_MS = 86_400_000;
 const CHANGES_KEPT = 200;
 
 /** Which column holds which field. */
-const COLUMNS = {
+export const RECORD_COLUMNS = {
   type: "type", title: "title", body: "body", status: "status", priority: "priority", dueAt: "due_at", startAt: "start_at",
   endAt: "end_at", repeat: "repeats", tags: "tags", properties: "properties",
 } as const;
-export type RecordField = keyof typeof COLUMNS;
-const FIELDS = Object.keys(COLUMNS) as RecordField[];
+export type RecordField = keyof typeof RECORD_COLUMNS;
+const FIELDS = Object.keys(RECORD_COLUMNS) as RecordField[];
 
-export type RecordAction = "edit" | "revert" | "bookmark" | "unbookmark" | "trash" | "restore";
+export type RecordAction = "create" | "edit" | "revert" | "bookmark" | "unbookmark" | "trash" | "restore";
 
 /**
  * `trash` holds everything of a deleted record in one row, so no list, search, dashboard or cleanup has to leave it out.
@@ -34,7 +35,9 @@ CREATE TABLE IF NOT EXISTS record_changes (
   actor TEXT NOT NULL,
   action TEXT NOT NULL,
   -- The changed columns, as they were before.
-  before TEXT NOT NULL
+  before TEXT NOT NULL,
+  -- Of a change by an assistant or an agent, see changeReceipts.ts.
+  receipt TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_record_changes_record ON record_changes(record_id, id);
 CREATE TABLE IF NOT EXISTS trash (
@@ -67,6 +70,8 @@ export interface RecordChange {
   action: RecordAction;
   /** The fields it changed, as they were before. Null stands for no date. */
   before: Partial<Record<RecordField, unknown>>;
+  /** Of a change by an assistant or an agent. It can be taken back as one, see `ChangeReceipts`. */
+  receipt?: { id: string; from: ChangeSource; /** As it is now, where somebody has looked. */ state?: ChangeState["state"] };
 }
 
 export interface TrashItem {
@@ -105,7 +110,8 @@ function limitOf(days: number, now: Date): number {
   return now.getTime() - days * DAY_MS;
 }
 
-function note(sqlite: DatabaseSync, recordId: string, actor: string, action: RecordAction, before: Row = {}): void {
+/** The caller holds the transaction. */
+export function noteChange(sqlite: DatabaseSync, recordId: string, actor: string, action: RecordAction, before: Row = {}): void {
   sqlite.prepare("INSERT INTO record_changes (record_id, at, actor, action, before) VALUES (?, ?, ?, ?, ?)")
     .run(recordId, new Date().toISOString(), actor, action, JSON.stringify(before));
   sqlite.prepare(
@@ -118,18 +124,30 @@ function insert(sqlite: DatabaseSync, table: string, row: Row): void {
   sqlite.prepare(`INSERT INTO ${table} (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})`).run(...Object.values(row));
 }
 
+/** The fields that these columns hold. */
+export function fieldsOf(row: Row): Partial<Record<RecordField, unknown>> {
+  return Object.fromEntries(FIELDS.filter((field) => RECORD_COLUMNS[field] in row).map((field) => {
+    const value = row[RECORD_COLUMNS[field]]!;
+    return [field, value !== null && (field === "tags" || field === "properties" || field === "repeat") ? JSON.parse(value as string) : value];
+  }));
+}
+
+/** What others can have put on a record. */
+export const HANGS_ON = ["SELECT 1 FROM attachments WHERE record_id=?1", "SELECT 1 FROM bookmarks WHERE record_id=?1",
+  "SELECT 1 FROM record_links WHERE part_id=?1 OR whole_id=?1", "SELECT 1 FROM imported_notes WHERE record_id=?1"];
+
 /** The caller holds the transaction. Notes nothing when the values are the ones that the record already has. */
 export function noteEdit(sqlite: DatabaseSync, recordId: string, actor: string, next: readonly (readonly [string, SQLInputValue])[], action: "edit" | "revert" = "edit"): boolean {
   const row = sqlite.prepare("SELECT * FROM records WHERE id = ?").get(recordId) as Row | undefined;
   if (!row) return false;
   const before = Object.fromEntries(next.filter(([name, value]) => name !== "updated_at" && row[name] !== value).map(([name]) => [name, row[name]!]));
   if (Object.keys(before).length === 0) return false;
-  note(sqlite, recordId, actor, action, before);
+  noteChange(sqlite, recordId, actor, action, before);
   return true;
 }
 
 export function noteBookmark(sqlite: DatabaseSync, recordId: string, actor: string, on: boolean): void {
-  note(sqlite, recordId, actor, on ? "bookmark" : "unbookmark");
+  noteChange(sqlite, recordId, actor, on ? "bookmark" : "unbookmark");
 }
 
 /** Captures in the trash that the capture cleanup would remove: by when they were taken, not when they were deleted. Put together
@@ -155,7 +173,7 @@ export class RecordTrash {
     const record = sqlite.prepare("SELECT * FROM records WHERE id = ?").get(recordId);
     if (!record) return false;
     if (sqlite.prepare("SELECT 1 FROM recordings WHERE record_id = ?").get(recordId)) throw told(Error, "Stale choice: this meeting is being recorded. End the recording first.");
-    note(sqlite, recordId, actor, "trash");
+    noteChange(sqlite, recordId, actor, "trash");
     const attachments = sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? ORDER BY rowid").all(recordId);
     const changes = sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id").all(recordId);
     const bookmark = sqlite.prepare("SELECT created_at FROM bookmarks WHERE record_id = ?").get(recordId);
@@ -198,8 +216,7 @@ export class RecordTrash {
     if(origin.record_id===recordId){
       const record=this.db.getRecord(recordId),row=sqlite.prepare("SELECT * FROM records WHERE id=?").get(recordId);
       if(!record||!row)return {state:"missing"};
-      const more=["SELECT 1 FROM record_changes WHERE record_id=?1","SELECT 1 FROM attachments WHERE record_id=?1","SELECT 1 FROM bookmarks WHERE record_id=?1",
-        "SELECT 1 FROM record_links WHERE part_id=?1 OR whole_id=?1","SELECT 1 FROM imported_notes WHERE record_id=?1"].some(sql=>sqlite.prepare(`${sql} LIMIT 1`).get(recordId));
+      const more=["SELECT 1 FROM record_changes WHERE record_id=?1",...HANGS_ON].some(sql=>sqlite.prepare(`${sql} LIMIT 1`).get(recordId));
       const same=createHash("sha256").update(JSON.stringify(row)).digest("hex")===origin.digest;
       return {state:more||!same?"changed":"new",title:record.title};
     }
@@ -259,7 +276,7 @@ export class RecordTrash {
       if (row.bookmarked_at !== null) insert(sqlite, "bookmarks", { record_id: recordId, created_at: row.bookmarked_at! });
       if (row.imported !== null) insert(sqlite, "imported_notes", JSON.parse(row.imported as string) as Row);
       bringLinksBack(sqlite, id, recordId);
-      note(sqlite, recordId, actor, "restore");
+      noteChange(sqlite, recordId, actor, "restore");
       sqlite.prepare("UPDATE chat_note_origins SET record_id=?,trash_id=NULL WHERE trash_id=?").run(recordId,id);
       sqlite.prepare("DELETE FROM trash WHERE id = ?").run(id);
       return this.db.getRecord(recordId);
@@ -335,16 +352,14 @@ export class RecordTrash {
   /** Newest first. */
   history(recordId: string): RecordChange[] {
     return this.db.sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id DESC").all(recordId).map((row) => {
-      const before = JSON.parse(row.before as string) as Row;
+      const receipt = row.receipt === null ? undefined : JSON.parse(row.receipt as string) as NonNullable<RecordChange["receipt"]>;
       return {
         id: row.id as number,
         at: row.at as string,
         actor: row.actor as string,
         action: row.action as RecordAction,
-        before: Object.fromEntries(FIELDS.filter((field) => COLUMNS[field] in before).map((field) => {
-          const value = before[COLUMNS[field]]!;
-          return [field, value !== null && (field === "tags" || field === "properties" || field === "repeat") ? JSON.parse(value as string) : value];
-        })),
+        before: fieldsOf(JSON.parse(row.before as string) as Row),
+        ...(receipt && { receipt: { id: receipt.id, from: receipt.from } }),
       };
     });
   }

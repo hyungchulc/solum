@@ -65,6 +65,7 @@ describe('locale resolution', () => {
     expect(formatDate('ja',new Date(2026,11,28))).toBe('2026年12月28日')
     expect(formatCurrency('ja',1200,'JPY')).toBe('￥1,200')
     expect(formatDate('en',new Date(2026,11,28))).toBe('Dec 28, 2026')
+    expect(formatDate('en','not a date')).toBe('')
     expect(formatDate('de',new Date(2026,11,28))).toBe('28. Dez. 2026')
     expect(formatDate('zh-Hans',new Date(2026,11,28))).toBe('2026年12月28日')
     expect(formatNumber('de',1234.5)).toBe('1.234,5')

@@ -10,6 +10,7 @@ import { Disclosure, errorMessage, type ViewProps } from './ui'
 import { AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useUploads } from './uploads'
+import { Part } from './Part'
 import { HomeModelControls,availabilityOfChoice,providerOfChoice } from './HomeModelControls'
 import { useLearnChoice } from './LearnConsent'
 import { VoiceInput } from './VoiceInput'
@@ -84,7 +85,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const onDevice=!!data.settings?.privacy?.homeLocalOnly || canonical.draft.onDevice
   const setDraft=(value:string)=>canonical.editDraft(current=>({value,onDevice:current.onDevice||onDevice}))
   const messages:Message[]=(canonical.snapshot?.turns??[]).flatMap(turn=>[
-    ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
+    ...(!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
     ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,memoryContext:turn.memoryContext,recordContext:turn.recordContext,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools,turn}]),
   ])
   // Twice, because the first one can be a look that began before the change.
@@ -176,7 +177,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {conversation?.importedFrom&&<p className="muted">{t('Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.',{app:chatOrigins[conversation.importedFrom]})}</p>}
           {messages.map((m,i)=>{
             return m.model?<ChatAnswer key={i} identity={identity} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} openSource={openSource} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined}
-              rating={conversation&&m.turn?.id&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<div key={i} className="message-user">            {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
+              rating={conversation&&m.turn?.id&&m.turn.message&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<div key={i} className="message-user">{m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
           {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
             <div className="message-user">{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}</div>
@@ -248,11 +249,11 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={!!why||preparing} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</>,inspector)}
-    {visible&&!hasInspector&&<HomeDashboardFallback workspaceKey={data.workspaceKey}>
+    {hasInspector&&inspector&&createPortal(<Part kind="inspector" visible={visible}><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</Part>,inspector)}
+    {visible&&!hasInspector&&<HomeDashboardFallback workspaceKey={data.workspaceKey}><Part kind="inspector">
       <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/>
       <DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>
-    </HomeDashboardFallback>}
+    </Part></HomeDashboardFallback>}
   </div>
 }
 
@@ -384,9 +385,9 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {prompts.filter(({label})=>label!=='Build a live dashboard').map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/></>,inspector)}
-    {visible&&!hasInspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
+    {hasInspector&&inspector&&createPortal(<Part kind="inspector" visible={visible}><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/></Part>,inspector)}
+    {visible&&!hasInspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}><Part kind="inspector">
       <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/>
-    </Disclosure></div>}
+    </Part></Disclosure></div>}
   </div>
 }

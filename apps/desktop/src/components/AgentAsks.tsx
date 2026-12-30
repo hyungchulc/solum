@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Plug } from 'lucide-react'
-import type { AgentAsk, UnclearAsk } from '../api'
+import type { AgentAsk, AgentAskList, UnclearAsk } from '../api'
 import { formatMoment, useI18n, type MessageKey } from '../i18n'
 import { jobDescription, jobName } from '../i18n/jobLabels'
 import { useApi } from '../workspace'
 import { comingUp } from '../../../../packages/core/src/calendar/repeat'
+import { ChangeReceipt } from './ChangeReceipt'
 import { DirectiveWarning } from './DirectiveWarning'
 import { repeatText, zoneHere } from './Repeats'
 import { errorMessage, priorities, recordTypes, shortDate, statuses, useAction, type ViewProps } from './ui'
@@ -42,7 +43,7 @@ function What({ ask: { change }, flag }: { ask: AgentAsk; flag: boolean }) {
 /** What agents over MCP want to change and may not yet, and jobs of theirs that were cut off. Nothing shows while there is none. */
 export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>) {
   const api = useApi(), { t, locale } = useI18n(), { run, busy, error } = useAction()
-  const [{ asks, unclear }, setFound] = useState<{ asks: AgentAsk[]; unclear: UnclearAsk[] }>({ asks: [], unclear: [] }), [problem, setProblem] = useState(''), [done, setDone] = useState(''), newest = useRef(0), status = useRef<HTMLParagraphElement>(null)
+  const [{ asks, unclear, made = [] }, setFound] = useState<AgentAskList>({ asks: [], unclear: [] }), [problem, setProblem] = useState(''), [done, setDone] = useState(''), newest = useRef(0), status = useRef<HTMLParagraphElement>(null)
   const look = useCallback(() => {
     const mine = ++newest.current
     return api.agentAsks().then(found => { if (mine === newest.current) { setFound(found); setProblem('') } }, failure => { if (mine === newest.current) setProblem(errorMessage(failure)) })
@@ -69,9 +70,9 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
     requestAnimationFrame(() => status.current?.focus())
   })
   // The app says itself when solumd is out of reach. Here it matters only for what is shown and may be over.
-  if (!asks.length && !unclear.length && !done && !error) return null
+  if (!asks.length && !unclear.length && !made.length && !done && !error) return null
   return <section className="card space-y-4" aria-labelledby="agent-asks">
-    <h2 id="agent-asks" className="flex items-center gap-2"><Plug className="text-accent"/>{t(asks.length || !unclear.length ? 'Agents want to change something' : 'A job for an agent was cut off')}</h2>
+    <h2 id="agent-asks" className="flex items-center gap-2"><Plug className="text-accent"/>{t(asks.length ? 'Agents want to change something' : unclear.length ? 'A job for an agent was cut off' : made.length ? 'What agents have added' : 'Agents want to change something')}</h2>
     <p ref={status} role="status" tabIndex={-1} className={done ? '' : 'sr-only'}>{done}</p>
     {(error || problem) && <p role="alert">{error || problem}</p>}
     {!!unclear.length && <ul className="divide-y">{unclear.map(ask => <li key={ask.id} className="py-3 space-y-3">
@@ -95,5 +96,12 @@ export function AgentAsks({ data, refresh }: Pick<ViewProps, 'data' | 'refresh'>
         </div>
       </li>
     })}</ul>
+    {!!made.length && <div className="space-y-2">
+      <h3>{t('Added in the last day, after your yes')}</h3>
+      <ul className="divide-y">{made.map(one => <li key={one.receiptId} className="py-2 space-y-1">
+        <ChangeReceipt change={one} onUndone={refresh}/>
+        <p className="muted text-xs break-words">{agentWords(t, one.way, one.agent)} · {formatMoment(locale, one.at)}</p>
+      </li>)}</ul>
+    </div>}
   </section>
 }

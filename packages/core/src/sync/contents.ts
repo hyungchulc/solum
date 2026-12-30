@@ -266,9 +266,10 @@ export class SyncContents {
 
   private writeChat(id: string, doc: SyncDoc | null): void {
     const { sqlite } = this.db;
-    // What a sync may not take away from here: a private turn, and the turn that a saved-note receipt is bound to (its Undo).
+    // What a sync may not take away from here: a private turn, and a turn that shows a receipt with its Undo.
     const kept = new Set((sqlite.prepare(`SELECT turn.id FROM conversation_turns turn WHERE turn.conversation_id = ? AND (turn.on_device = 1
-      OR EXISTS (SELECT 1 FROM chat_note_origins origin WHERE origin.turn_id = turn.id))`).all(id) as { id: number }[]).map((turn) => turn.id));
+      OR EXISTS (SELECT 1 FROM chat_note_origins origin WHERE origin.turn_id = turn.id)
+      OR EXISTS (SELECT 1 FROM json_each(turn.tools) WHERE json_extract(value, '$.change') IS NOT NULL))`).all(id) as { id: number }[]).map((turn) => turn.id));
     if (!doc) {
       // Deleted on another device: the shared turns go, and the chat goes when nothing that stays here is left in it.
       if (!kept.size) { this.chats.remove(id); return; }
@@ -317,7 +318,7 @@ function pathUp(from: string, to: string, above: (id: string) => LinkRow[]): Lin
 const namesOf = (files: string) => JSON.stringify((JSON.parse(files) as (string | { name: string })[]).map((file) => typeof file === "string" ? file : file.name));
 
 /**
- * The tool steps of a turn as they go to another device. A saved note and a Task plan carry receipts of this computer — the record id,
+ * The tool steps of a turn as they go to another device. A saved note, a change of a record, a Task plan and its results carry receipts of this computer — the record id,
  * the receipt id, the run id — that mean nothing anywhere else, and that no other device may act on. A proposed job waits for a yes on this computer. They stay here. What comes in
  * goes through this as well, so a file from another device cannot put a receipt here either.
  */
@@ -327,7 +328,7 @@ function sharedTools(tools: SQLInputValue | undefined): string | null {
   if (!Array.isArray(steps)) return null;
   return JSON.stringify(steps.map((step) => {
     if (!step || typeof step !== "object") return step;
-    const { savedNote: _savedNote, taskProposal: _taskProposal, jobProposal: _jobProposal, ...rest } = step as Record<string, unknown>;
+    const { savedNote: _savedNote, change: _change, taskProposal: _taskProposal, taskAnswer: _taskAnswer, jobProposal: _jobProposal, ...rest } = step as Record<string, unknown>;
     return rest;
   }));
 }

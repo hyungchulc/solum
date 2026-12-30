@@ -59,6 +59,11 @@ it('lists the meetings, and shows the transcript of the newest or the chosen one
   expect(button('Play from 00:01').disabled).toBe(true)
 })
 
+it('lists a meeting whose start cannot be read without a date', async () => {
+  await show([meeting('1', { startAt: 'next Tuesday or so' }), meeting('2')])
+  expect(within(screen.getByRole('list', { name: 'Meetings' })).getAllByRole('button').map(item => item.textContent)).toEqual(['Meeting 1', 'Meeting 2Dec 2, 2026'])
+})
+
 it('loads the recording only to play it, from where one wants, and follows it in the transcript', async () => {
   await show([meeting('1', { body, attachments: [sound] })])
   expect(api.audio).not.toHaveBeenCalled(); button('Play the recording (3 MB)')

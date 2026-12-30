@@ -702,6 +702,7 @@ export class OneDb {
     // What the import wrote, to tell later what the user has changed. And for a deleted record, where it came from.
     addColumn(this, "imported_notes", "written", "TEXT");
     addColumn(this, "trash", "imported", "TEXT");
+    addColumn(this, "record_changes", "receipt", "TEXT");
     this.addRepeats();
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
