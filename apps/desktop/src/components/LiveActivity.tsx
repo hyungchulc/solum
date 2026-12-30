@@ -6,6 +6,7 @@ import {TaskReconciliationBlockerList,TaskReconciliationDetail,type TaskDetailCh
 import { emptyLiveActivity, type LiveActivity as LiveActivityData, type LiveStatus, type LiveWork } from '../../../../packages/core/src/activity/liveActivity'
 import { formatMoment, useI18n, type MessageKey } from '../i18n'
 import {LiveActivityDetail} from './LiveActivityDetail'
+import {modelName as nameOfModel} from '../modelChoice'
 import {EarlierActivity} from './EarlierActivity'
 import { Part } from './Part'
 import { EmptyState, StatusDot, type StatusTone } from './ui'
@@ -42,7 +43,7 @@ export function LiveActivity({activity,models,onOpenModelSettings,onOpenRecord}:
   const changed=useCallback(()=>setRefreshToken(n=>n+1),[])
   useEffect(()=>{setSelection(undefined);setRefreshToken(0);returnFocus.current=null},[api])
   useLayoutEffect(()=>{if(!selection)return;const element=dialog.current;if(!element)return;element.showModal();dialogHeading.current?.focus();return()=>{if(element.open)element.close()}},[selection])
-  const modelName=(id:string)=>id==='auto'?t('Auto'):models.find(model=>model.id===id)?.name??id
+  const modelName=(id:string)=>id==='auto'?t('Auto'):nameOfModel(models,id,t)
   // Also guard against foreground entries from an older daemon during an upgrade.
   // An incognito chat is shown only as "Incognito" with its model; other foreground chats belong to Home.
   const background=(item:LiveWork)=>item.incognito===true||!['chat','tool','queue'].includes(item.kind)

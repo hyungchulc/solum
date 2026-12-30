@@ -1,5 +1,5 @@
 import {
-  detectAvailableModels,namedModelRows,providerOfChoice,taskWorkerProvider,getSettings,isIncognito,isSafeMode,taskPlannerOffer,taskPlannerProposal,workspaceKey,
+  accountIn,accountPlace,atAccount,detectAvailableModels,namedModelRows,withoutAccount,providerOfChoice,taskWorkerProvider,getSettings,isIncognito,isSafeMode,taskPlannerOffer,taskPlannerProposal,workspaceKey,
   type OneDb,type Destination,type TaskPlannerScope,type CurrentPlannerScope,
 } from "@solum/core";
 import { projectChoices } from "./homeProjects.js";
@@ -9,10 +9,7 @@ import { projectChoices } from "./homeProjects.js";
 const MAIN={maxTokens:1000,maxCostMicros:5000};
 const WORKER={maxTokens:8000,maxCostMicros:25_000};
 const TOTAL={maxTokens:33000,maxCostMicros:105_000};
-const SUPPORTED:Readonly<Record<string,Destination>>={
-  claude:{model:"claude",place:{at:"provider",name:"Claude"}},
-  codex:{model:"codex",place:{at:"provider",name:"Codex"}},
-};
+const SUPPORTED:Readonly<Record<string,string>>={claude:"Claude",codex:"Codex"};
 
 export interface HomeTaskProposal {
   raw: unknown;
@@ -45,9 +42,11 @@ export async function homeTaskOffer(db:OneDb,identity:{workspace:string;conversa
   const recipients=[...new Set(before.providerPriority)].flatMap(id=>{
     const provider=providerOfChoice(id),base=SUPPORTED[provider];
     if(!base||!installed.some(model=>model.id===provider&&model.available))return [];
-    const candidates=(id===provider?[id,...exact.filter(row=>row.provider===provider&&!row.serviceTier).map(row=>row.id)]:exact.some(row=>row.id===id&&!row.serviceTier)?[id]:[]).slice(0,8);
+    const own=accountIn(id),plain=withoutAccount(id);
+    // The account that would answer now is what the user sees and agrees to. The list of models of Codex is the one of the chosen account.
+    const candidates=(own&&provider==="codex"&&id!==atAccount(provider)?[plain]:plain===provider?[plain,...exact.filter(row=>row.provider===provider&&!row.serviceTier).map(row=>row.id)]:exact.some(row=>row.id===plain&&!row.serviceTier)?[plain]:[]).slice(0,8).map(choice=>atAccount(own?`${own.program}@${own.account}${choice.slice(own.program.length)}`:choice));
     return candidates.flatMap(choice=>{
-      const destination={model:choice,place:structuredClone(base.place)};
+      const destination:Destination={model:choice,place:{at:"provider",name:accountPlace(choice,base)}};
       return taskWorkerProvider(destination)?[{id:choice,destination,budget:{...WORKER},maxWorkers:2}]:[];
     });
   }).filter((row,i,all)=>all.findIndex(item=>item.id===row.id)===i).slice(0,16);

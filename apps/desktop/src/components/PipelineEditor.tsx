@@ -7,7 +7,8 @@ import { useApi } from '../workspace'
 import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { errorText, inLocale, saidLines } from '../i18n/said'
 import { jobName } from '../i18n/jobLabels'
-import { MODE_NAMES } from '../modelChoice'
+import { lateText, summaryText } from '../runText'
+import { MODE_NAMES, modelName as nameOfModel, pickable } from '../modelChoice'
 import { describeSchedule } from '../schedule'
 import { OnDeviceSwitch } from './ModelPicker'
 import { useRowDrag, type RowPlace } from './rowDrag'
@@ -68,7 +69,9 @@ export const RunView = dialogPart(function RunView({ jobId, runId, catalog, mode
     let timer: ReturnType<typeof setTimeout> | undefined, gone = false
     const load = async () => {
       try {
-        const [{ detail: found }, all] = await Promise.all([api.jobRun(jobId, runId), catalog ?? api.pipeline(jobId).then(reply => reply.catalog)])
+        const { detail: found } = await api.jobRun(jobId, runId)
+        // Only a job with steps has a list of what they can be.
+        const all = catalog ?? (found.steps.length ? (await api.pipeline(jobId)).catalog : [])
         if (gone) return
         setDetail(found); setKinds(all); setError('')
         if (!found.run) timer = setTimeout(() => void load(), POLL)
@@ -84,6 +87,8 @@ export const RunView = dialogPart(function RunView({ jobId, runId, catalog, mode
       <p className="flex flex-wrap items-center gap-2">
         <StatusPill tone={!run ? 'info' : run.status === 'ok' ? 'success' : run.status === 'error' ? 'destructive' : 'neutral'}>{t(!run ? 'Running…' : run.status === 'ok' ? 'Succeeded' : run.status === 'error' ? 'Failed' : 'Stopped')}</StatusPill>
         <span className="muted">{t('Began: {date}', { date: stamp(detail.startedAt, locale) })}{run && ' · ' + duration(run.startedAt, run.finishedAt, locale)}</span></p>
+      {run?.late && <p className="muted">{t('Not on time.')} {lateText(run.late, t, locale)}</p>}
+      {run && !detail.steps.length && <p className="whitespace-pre-line break-words">{summaryText(run, locale)}</p>}
       <ol className="divide-y">{detail.steps.map((step, index) => {
         const info = kinds?.find(({ kind }) => kind === step.kind)
         return <li key={index} className="py-3 space-y-2">
@@ -100,7 +105,7 @@ export const RunView = dialogPart(function RunView({ jobId, runId, catalog, mode
   </Modal>
 })
 
-const modelName = (id: string, models: Bootstrap['models'], t: (key: MessageKey) => string) => isChoosing(id) ? t(MODE_NAMES[id]) : models.find(model => model.id === id)?.name ?? id
+const modelName = (id: string, models: Bootstrap['models'], t: ReturnType<typeof useI18n>['t']) => isChoosing(id) ? t(MODE_NAMES[id]) : nameOfModel(models, id, t)
 
 /** What the form is about: a new prompt, a copy of one, or one that is there. */
 interface Writing { of?: PipelineStep; first: PromptSettings }
@@ -126,7 +131,7 @@ const PromptForm = dialogPart(function PromptForm({ writing: { of, first }, now,
       <label>{t('Model')}<select className="field" required value={draft.modelId} onChange={event => change({ modelId: event.target.value })}>
         <option value="" disabled>{t('Choose a model')}</option>
         {draft.modelId && !model && <option value={draft.modelId}>{draft.modelId + ' · ' + t('Unavailable')}</option>}
-        {models.filter(({ id }) => id !== LOCAL).map(({ id, available }) => <option key={id} value={id} disabled={!available && id !== draft.modelId}>{modelName(id, models, t)}{available ? '' : ' · ' + t('Unavailable')}</option>)}
+        {pickable(models).filter(({ id }) => id !== LOCAL).map(({ id, available }) => <option key={id} value={id} disabled={!available && id !== draft.modelId}>{modelName(id, models, t)}{available ? '' : ' · ' + t('Unavailable')}</option>)}
       </select></label>
       <OnDeviceSwitch checked={draft.onDevice} disabled={busy} onChange={onDevice => change({ onDevice })}/>
       {elsewhere ? <p role="alert">{t('This message may only go to a model on this computer. Choose one of those.')}</p> : draft.modelId && <p className="muted">{here ? t('Each time it runs, a model on this computer gets this prompt and nothing else of yours.')

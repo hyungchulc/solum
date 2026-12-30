@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { useI18n } from '../i18n'
+import { isImeEvent } from '../commandPalette'
 import { Boundary, ShortReport, type Failure } from './Boundary'
 import { CopyText, Modal } from './ui'
 
@@ -31,7 +32,7 @@ function Failed({ kind, visible = true, close, fault, words, tries, again }: Omi
   const small = kind === 'window'
   useEffect(() => {
     if (!small || !close) return
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.isComposing) { event.preventDefault(); close() } }
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !isImeEvent(event)) { event.preventDefault(); close() } }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [small, close])

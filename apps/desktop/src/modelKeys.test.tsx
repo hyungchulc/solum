@@ -8,10 +8,10 @@ import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
 const KEY = 'sk-proj-Openai0Test1Key2Value3'
-const none:ApiKeyInfo[] = API_VENDOR_IDS.map(vendor=>({vendor,hasKey:false,ready:false,models:[],chosen:[]}))
+const none:ApiKeyInfo[] = API_VENDOR_IDS.map(vendor=>({vendor,slot:vendor,hasKey:false,ready:false,models:[],chosen:[]}))
 const openai = (change:Partial<ApiKeyInfo>) => none.map(info=>info.vendor==='openai-api'?{...info,hasKey:true,ready:true,savedAt:'2026-12-30T10:00:00Z',...change}:info)
 const checked = {checkedAt:'2026-12-30T10:01:00Z',models:[{id:'gpt-6.3-astra'},{id:'gpt-4o'}]}
-const api = {modelKeys:vi.fn(),saveModelKey:vi.fn(),checkModelKey:vi.fn(),removeModelKey:vi.fn(),chooseKeyModels:vi.fn()}, changed = vi.fn()
+const api = {modelKeys:vi.fn(),addModelKey:vi.fn(),saveModelKey:vi.fn(),checkModelKey:vi.fn(),removeModelKey:vi.fn(),chooseKeyModels:vi.fn()}, changed = vi.fn()
 const show = () => render(<WorkspaceApi value={api as unknown as Api}><ModelKeys changed={changed}/></WorkspaceApi>)
 const click = (name:string) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 const saved = (name='Save the key') => screen.getByRole<HTMLButtonElement>('button',{name})
@@ -79,4 +79,24 @@ it('says where Google may use what is sent, and asks again when the words about 
   expect(screen.queryByRole('button',{name:'Check the key for OpenAI API'})).toBeNull()
   await click('Add a key for Gemini API')
   screen.getByText(/Google may use what you send to improve its products/)
+})
+
+it('adds another key of the same company under a name, and each has its own models',async()=>{
+  api.modelKeys.mockResolvedValue(openai({...checked,chosen:['gpt-4o']}))
+  show()
+  await screen.findByRole('article',{name:'OpenAI API'})
+  await click('Add another key for OpenAI API')
+  fireEvent.change(screen.getByLabelText('Your key for OpenAI API',{selector:'input'}),{target:{value:KEY}})
+  fireEvent.click(screen.getByRole('checkbox',{name:/bills me/}))
+  expect(saved().disabled).toBe(true)
+  fireEvent.change(screen.getByRole('textbox',{name:'Name of the key'}),{target:{value:' Work '}})
+  const [first,...others] = openai({...checked,chosen:['gpt-4o']}), slot = 'openai-api@1a2b3c4d'
+  api.addModelKey.mockResolvedValue([first!,{...first!,slot,name:'Work',chosen:[]},...others])
+  await click('Save the key')
+  expect(api.addModelKey).toHaveBeenCalledWith('openai-api','Work',KEY,API_BILLING_TERMS)
+  const work = within(screen.getByRole('article',{name:'OpenAI API (Work)'}))
+  expect(work.queryByRole('button',{name:/Add another/})).toBeNull()
+  api.chooseKeyModels.mockResolvedValue(await api.addModelKey())
+  await act(async()=>{ fireEvent.click(work.getByRole('checkbox',{name:'gpt-4o'})) })
+  expect(api.chooseKeyModels).toHaveBeenCalledWith(slot,['gpt-4o'])
 })
