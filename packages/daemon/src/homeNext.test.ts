@@ -1,4 +1,4 @@
-import { updateSettings } from "@solum/core";
+import { Conversations, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { homeConversation } from "./homeConversation.js";
 import { HomeDesk, until } from "./homeTurns.testProgram.js";
@@ -274,6 +274,23 @@ describe("a message that is sent during an answer", () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(desk.asked()).toEqual(["List my open tasks", "What is a heron?"]);
   });
+});
+
+it("keeps the files of a message that waits, and gives them back with it", async () => {
+  await desk.open();
+  const { db } = desk.ctx!, file = db.addAttachment({ name: "herons.txt", mimeType: "text/plain", bytes: Buffer.from("Grey herons.") });
+  desk.play([SLOW]);
+  const { reply } = await slow(), id = await next("What is in it?", { attachmentIds: [file.id] });
+  // Another chat had the same file, and goes.
+  const chats = new Conversations(db), other = chats.add(undefined, { message: "Old", reply: "Old", modelUsed: "claude", onDevice: false, context: [], files: [{ id: file.id, name: file.name }] })!;
+  chats.delete(other.id);
+  expect(db.listAttachments().map((item) => item.id)).toContain(file.id);
+  desk.go();
+  await reply;
+  await idle();
+  expect((await desk.state()).turns.at(-1)).toMatchObject({ message: "What is in it?", files: [{ id: file.id, name: "herons.txt" }] });
+  expect(desk.runs().at(-1)!.input).toContain("Grey herons.");
+  expect((await desk.send("DELETE", `/api/home/next/${id}`)).status).toBe(409);
 });
 
 it("clears what waits with the conversation, and says how many there are", async () => {

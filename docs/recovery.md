@@ -8,6 +8,7 @@ What Solum keeps when it stops unexpectedly, how a crash is noticed at the next 
 - **Restores** keep a small state file and go on from where they stopped at the next start (`docs/backups.md`).
 - **Chat drafts** are kept by the app on this computer, one for each workspace, until the message is sent.
 - **An answer that was being written** on Home is written down about every three seconds, a very long one less often, so a crash costs the last few seconds of it. After the start it stands below its message once, as not complete. Nothing is asked again by itself. The same message again takes its place, and anything else puts it into the conversation, marked as not complete (`conversation_turns.unfinished`). While Solum is incognito nothing of an answer is written down, see `docs/decisions.md`.
+- **Messages that wait on Home**, because they were sent during an answer, are rows of One DB. After a crash they are all there, held, and go out when you say so. One that had gone out is not sent again.
 - **Records, chats and settings** live in One DB (SQLite with WAL), so a crash keeps what was committed.
 
 ## Safe mode
