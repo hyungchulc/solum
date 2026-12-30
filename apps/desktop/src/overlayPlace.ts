@@ -16,12 +16,12 @@ function write(key:string,value?:object) {
 }
 const recent=(at:number,now=Date.now())=>at<=now&&now-at<OVERLAY_PLACE_MS
 
-/** The question that was sent from this window, by how long the conversation was then. */
-export const noteOverlayAsk=(workspace:string,conversation:string|null,turns:number)=>write(askKey,{workspace,conversation,turns,at:Date.now()})
-/** Whether the last turn answers the question that this window has sent, and is new enough to be what the user comes back for. */
+/** The question that was sent from this window, by how long the conversation was then. `ahead` counts what is answered before it. */
+export const noteOverlayAsk=(workspace:string,conversation:string|null,turns:number,ahead=0)=>write(askKey,{workspace,conversation,turns,ahead,at:Date.now()})
+/** Whether the last turn answers the question that this window has sent, or one before it, and is new enough to be what the user comes back for. */
 export function answersOverlayAsk(workspace:string,conversation:string|null,turns:number,answeredAt:string|undefined):boolean {
   const ask=read(askKey,workspace)
-  if(!ask||turns!==Number(ask.turns)+1||ask.conversation!==null&&ask.conversation!==conversation)return false
+  if(!ask||turns<=Number(ask.turns)||turns>Number(ask.turns)+1+(Number(ask.ahead)||0)||ask.conversation!==null&&ask.conversation!==conversation)return false
   const answered=Date.parse(answeredAt??'')
   return recent(ask.at as number)||recent(answered)
 }

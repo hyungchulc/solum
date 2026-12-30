@@ -96,7 +96,8 @@ export function TalkButton(props: Props) {
 
   const say = (words: string) => {
     const { draft, send, disabled, chat } = now.current
-    if (!send || disabled || composing.current || draft !== began.current) { talk.end('unsent', words); return }
+    // A typed message can wait for the end of another answer. Here one follows the other, so that each answer is the one to what was said.
+    if (!send || disabled || chat.running || composing.current || draft !== began.current) { talk.end('unsent', words); return }
     const mine: SpokenMessage = awaited.current = { words, key: newestOf(chat), talks: true }
     // With what was written before, as when the button is let go of.
     void Promise.resolve(send(insertSpoken(draft, draft.length, words).value)).catch(() => {}).then(() => { mine.sent = true; look() })
@@ -111,7 +112,7 @@ export function TalkButton(props: Props) {
 
   const how = t('Talk with Solum without touching anything. It sends what you said after a pause, and then listens again. Escape ends it.')
   return <>
-    <button ref={button} type="button" className="btn !px-2" aria-label={t('Voice conversation')} title={how} aria-pressed={on} disabled={!on && (disabled || taken || !send)} onClick={on ? stop : start}><AudioLines/></button>
+    <button ref={button} type="button" className="btn !px-2" aria-label={t('Voice conversation')} title={how} aria-pressed={on} disabled={!on && (disabled || taken || chat.running || !send)} onClick={on ? stop : start}><AudioLines/></button>
     {/* In a row of its own below the buttons, so that none of them moves. */}
     <div className={on || aloud || note ? 'order-last w-full min-w-0 muted' : 'sr-only'}>
       <span role="status">{[step === 'starting' ? t('Starting…') : step === 'listening' ? t('Listening') : step === 'thinking' ? t('Solum is thinking. The microphone is off.') : step === 'speaking' || aloud ? t('Reading the answer aloud') : '',

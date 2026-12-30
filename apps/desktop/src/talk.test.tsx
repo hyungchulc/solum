@@ -185,6 +185,18 @@ it('ends with an answer that proposes a job at set times', async () => {
   expect([on(), said().includes('Something waits for your yes.'), microphone.used()]).toEqual([false, true, false])
 })
 
+it('does not mix with another answer: it waits for its end to begin, and keeps what is said during one', async () => {
+  await home(); const other = { id: 'other', message: 'typed', phase: 'running', startedAt: 'x', onDevice: false, modelId: 'claude' }
+  daemon.set({ active: other } as never); await pass(5000)
+  // A typed message could be sent now, and would wait.
+  fireEvent.change(field(), { target: { value: 'more' } }); await pass(0)
+  expect([button().disabled, screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled]).toEqual([true, false])
+  fireEvent.change(field(), { target: { value: '' } }); daemon.set({ active: undefined }); await pass(5000); expect(button().disabled).toBe(false)
+  await begin(); await sound(800, 0.1); daemon.set({ active: other } as never); await pass(5000)
+  await sound(1300, 0.001); await pass(0)
+  expect([on(), messages(), field().value, microphone.used()]).toEqual([false, [], 'what is on today', false])
+})
+
 it('ends when there is no answer, and leaves the message where it is', async () => {
   await home(aloud); await begin(); const one = later(); await sentence(); await one.fail()
   expect([on(), said().includes('There was no answer to your message.'), screen.getByRole('alert').textContent, field().value, synth.said.length, open()]).toEqual([false, true, 'The provider is not reached.', 'what is on today', 0, 0])
