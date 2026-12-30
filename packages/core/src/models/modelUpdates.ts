@@ -6,7 +6,8 @@ import type { Effort, SolumSettings } from "../types.js";
 
 /**
  * Newly released models, noticed without ever switching anything (#527, Slice 1; comparison and change reason in
- * Slice 4; the decision list, expired-snooze pruning and reopening one model in Slice 5).
+ * Slice 4; the decision list, expired-snooze pruning and reopening one model in Slice 5; durable pending suggestions
+ * in Slice FQ).
  *
  * This module is pure: it compares free metadata lists that the caller already fetched (API model list, installed CLI
  * models, local Ollama tags) with the snapshot seen last time. It makes no network call, no paid or prompted model
@@ -746,10 +747,93 @@ export function modelUpdateStatus({
 export interface ModelUpdatesStore {
   snapshot: ModelCatalogSnapshot;
   state: ModelUpdateState;
+  /**
+   * Announced suggestions the user has not decided yet (#527, Slice FQ). One entry per provider + model id: a newer
+   * version/capability replaces the older pending entry. Kept apart from the snapshot, which only remembers what was
+   * seen, so re-opening Settings or restarting the daemon cannot swallow an undecided notice.
+   */
+  pending: ModelUpdateSuggestion[];
 }
 
 export function emptyModelUpdatesStore(): ModelUpdatesStore {
-  return { snapshot: emptyModelCatalogSnapshot(), state: emptyModelUpdateState() };
+  return { snapshot: emptyModelCatalogSnapshot(), state: emptyModelUpdateState(), pending: [] };
+}
+
+function cloneChangedField(field: ModelChangedField): ModelChangedField {
+  return field.field === "efforts"
+    ? { field: "efforts", from: [...field.from], to: [...field.to] }
+    : { ...field };
+}
+
+function cloneSuggestion(suggestion: ModelUpdateSuggestion): ModelUpdateSuggestion {
+  return {
+    ...suggestion,
+    facts: cloneFacts(suggestion.facts),
+    options: { ...suggestion.options },
+    actions: [...suggestion.actions],
+    ...(suggestion.changedFields ? { changedFields: suggestion.changedFields.map(cloneChangedField) } : {}),
+  };
+}
+
+/** A pending suggestion is decided, muted, or actively snoozed when the state says so for the same fingerprint. */
+function pendingSuppressed(suggestion: ModelUpdateSuggestion, state: ModelUpdateState | null, nowMs: number): boolean {
+  if (!state) return false;
+  if (state.mutedProviders.includes(suggestion.provider)) return true;
+  const decision = state.decisions?.[suggestion.provider]?.[suggestion.modelId];
+  if (!decision || decision.fingerprint !== suggestion.fingerprint) return false;
+  if (decision.status === "ignored" || decision.status === "dismissed") return true;
+  if (decision.status !== "snoozed") return false;
+  const until = decision.snoozedUntil ? Date.parse(decision.snoozedUntil) : NaN;
+  return Number.isFinite(until) && until > nowMs;
+}
+
+/**
+ * Reconciles stored pending suggestions with the suggestions a fresh check found (#527, Slice FQ). One entry is kept
+ * per provider + model id: a newer announcement replaces the older pending entry in place, so a changed version never
+ * duplicates the card. Pending entries already covered by an ignore/dismiss decision, a running snooze or a muted
+ * provider are dropped. Pure: inputs are not mutated, and the order is the stored order with new models appended.
+ */
+export function mergePendingModelSuggestions(
+  pending: readonly ModelUpdateSuggestion[] | null | undefined,
+  fresh: readonly ModelUpdateSuggestion[] = [],
+  state: ModelUpdateState | null = null,
+  now: Date = new Date(),
+): ModelUpdateSuggestion[] {
+  const nowMs = now.getTime(), out: ModelUpdateSuggestion[] = [], positions = new Map<string, number>();
+  const put = (suggestion: ModelUpdateSuggestion) => {
+    if (pendingSuppressed(suggestion, state, nowMs)) return;
+    const key = `${suggestion.provider}\u0000${suggestion.modelId}`;
+    const at = positions.get(key);
+    if (at === undefined) {
+      positions.set(key, out.length);
+      out.push(cloneSuggestion(suggestion));
+    } else {
+      out[at] = cloneSuggestion(suggestion);
+    }
+  };
+  for (const suggestion of pending ?? []) put(suggestion);
+  for (const suggestion of fresh) put(suggestion);
+  return out;
+}
+
+/** Removes the pending entries whose provider, model id and fingerprint the user just decided. */
+export function removePendingModelSuggestions(
+  pending: readonly ModelUpdateSuggestion[],
+  decisions: readonly Pick<ModelDecisionInput, "provider" | "modelId" | "fingerprint">[],
+): ModelUpdateSuggestion[] {
+  const targets = new Set(decisions.map((decision) =>
+    `${decision.provider.trim()}\u0000${decision.modelId.trim()}\u0000${decision.fingerprint.trim()}`));
+  return pending
+    .filter((suggestion) => !targets.has(`${suggestion.provider}\u0000${suggestion.modelId}\u0000${suggestion.fingerprint}`))
+    .map(cloneSuggestion);
+}
+
+/** Removes the pending entries of one provider, used when the user says "Don't ask about this provider". */
+export function removePendingProviderSuggestions(
+  pending: readonly ModelUpdateSuggestion[], provider: string,
+): ModelUpdateSuggestion[] {
+  const id = provider.trim();
+  return pending.filter((suggestion) => suggestion.provider !== id).map(cloneSuggestion);
 }
 
 function parseSnapshot(value: unknown): ModelCatalogSnapshot {
@@ -772,6 +856,83 @@ function parseSnapshot(value: unknown): ModelCatalogSnapshot {
     providers[providerId] = { kind: raw.kind as ModelCatalogKind, lastCheckedAt, models };
   }
   return { version: MODEL_UPDATES_SCHEMA, providers };
+}
+
+function parseChangedFields(value: unknown): ModelChangedField[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const fields: ModelChangedField[] = [];
+  const textOrNull = (raw: unknown): raw is string | null => raw === null || typeof raw === "string";
+  const contextOrNull = (raw: unknown): raw is number | null => raw === null || validContextLength(raw) !== null;
+  const fastOrNull = (raw: unknown): raw is boolean | null => raw === null || typeof raw === "boolean";
+  const efforts = (raw: unknown): Effort[] | null =>
+    Array.isArray(raw) && raw.every((effort) => EFFORTS.includes(effort as Effort)) ? validEfforts(raw) : null;
+  for (const valueItem of value) {
+    const raw = object(valueItem);
+    if (!raw) return undefined;
+    if (raw.field === "version" && textOrNull(raw.from) && textOrNull(raw.to)) {
+      fields.push({ field: "version", from: raw.from, to: raw.to });
+    } else if (raw.field === "contextLength" && contextOrNull(raw.from) && contextOrNull(raw.to)) {
+      fields.push({ field: "contextLength", from: raw.from, to: raw.to });
+    } else if (raw.field === "efforts") {
+      const from = efforts(raw.from), to = efforts(raw.to);
+      if (!from || !to) return undefined;
+      fields.push({ field: "efforts", from, to });
+    } else if (raw.field === "fast" && fastOrNull(raw.from) && fastOrNull(raw.to)) {
+      fields.push({ field: "fast", from: raw.from, to: raw.to });
+    } else if (raw.field === "learns" && typeof raw.from === "boolean" && typeof raw.to === "boolean") {
+      fields.push({ field: "learns", from: raw.from, to: raw.to });
+    } else {
+      return undefined;
+    }
+  }
+  return fields;
+}
+
+function parsePendingSuggestion(value: unknown): ModelUpdateSuggestion | undefined {
+  const raw = object(value);
+  if (!raw) return undefined;
+  const provider = nonEmptyText(raw.provider), modelId = nonEmptyText(raw.modelId);
+  const fingerprint = nonEmptyText(raw.fingerprint), discoveredAt = validDate(raw.discoveredAt);
+  const providerKind = KINDS.find((kind) => kind === raw.providerKind);
+  const facts = parseFacts(raw.facts);
+  if (!provider || !modelId || !fingerprint || !discoveredAt || !providerKind || !facts) return undefined;
+  const previousFingerprint = nonEmptyText(raw.previousFingerprint) ?? undefined;
+  const changedFields = parseChangedFields(raw.changedFields);
+  const requiresConsent = facts.learns;
+  return {
+    id: `model-update:${provider}:${modelId}:${fingerprint}`,
+    provider,
+    providerName: nonEmptyText(raw.providerName),
+    providerKind,
+    modelId,
+    fingerprint,
+    discoveredAt,
+    facts,
+    options: { reasoning: facts.efforts.length > 0, fast: facts.fast === true },
+    autoSwitched: false,
+    requiresConsent,
+    consent: requiresConsent ? "learns-training" : null,
+    actions: MODEL_UPDATE_ACTIONS,
+    ...(previousFingerprint ? { previousFingerprint } : {}),
+    ...(changedFields !== undefined ? { changedFields } : {}),
+  };
+}
+
+function parsePending(value: unknown): ModelUpdateSuggestion[] {
+  if (!Array.isArray(value)) return [];
+  const pending: ModelUpdateSuggestion[] = [], positions = new Map<string, number>();
+  for (const item of value) {
+    const suggestion = parsePendingSuggestion(item);
+    if (!suggestion) continue;
+    const key = `${suggestion.provider}\u0000${suggestion.modelId}`, at = positions.get(key);
+    if (at === undefined) {
+      positions.set(key, pending.length);
+      pending.push(suggestion);
+    } else {
+      pending[at] = suggestion;
+    }
+  }
+  return pending;
 }
 
 function parseState(value: unknown): ModelUpdateState {
@@ -806,7 +967,7 @@ export function readModelUpdatesFile(path: string): ModelUpdatesStore {
     if (!info.isFile() || info.isSymbolicLink()) return emptyModelUpdatesStore();
     const parsed = object(JSON.parse(readFileSync(path, "utf8")));
     if (!parsed) return emptyModelUpdatesStore();
-    return { snapshot: parseSnapshot(parsed.snapshot), state: parseState(parsed.state) };
+    return { snapshot: parseSnapshot(parsed.snapshot), state: parseState(parsed.state), pending: parsePending(parsed.pending) };
   } catch {
     return emptyModelUpdatesStore();
   }

@@ -5,10 +5,11 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SNOOZE_MS, MODEL_UPDATES_FILE, canDetectProvider, canSwitchModel, changedModelFields, clearModelDecision,
   compareModels, compareWithDefaultModel, diffModelCatalogs, dismissModel, dismissModels, eligibleCatalogs,
-  emptyModelUpdatesStore, forgetSeenModel, ignoreModel, listModelSuggestionState, modelFingerprint, modelUpdateStatus,
-  muteProvider, pruneExpiredSnoozes, readModelUpdatesFile, reopenModelSuggestion, snoozeModel,
-  summarizeModelSuggestions, unmuteProvider, writeModelUpdatesFile, type CatalogModel,
-  type ModelCatalogSnapshot, type ModelUpdateState, type ProviderCatalog,
+  emptyModelUpdatesStore, forgetSeenModel, ignoreModel, listModelSuggestionState, mergePendingModelSuggestions,
+  modelFingerprint, modelUpdateStatus, muteProvider, pruneExpiredSnoozes, readModelUpdatesFile, reopenModelSuggestion,
+  removePendingModelSuggestions, removePendingProviderSuggestions, snoozeModel, summarizeModelSuggestions,
+  unmuteProvider, writeModelUpdatesFile, type CatalogModel, type ModelCatalogSnapshot, type ModelUpdateState,
+  type ModelUpdateSuggestion, type ProviderCatalog,
 } from "./modelUpdates.js";
 
 const at = (iso = "2026-12-30T00:00:00.000Z") => new Date(iso);
@@ -603,17 +604,77 @@ describe("verified model facts and fingerprints", () => {
   });
 });
 
+describe("pending suggestion durability (#527 Slice FQ)", () => {
+  it("keeps announced suggestions, appends new models, replaces a newer version in place and skips decided or muted ones", () => {
+    const snapshot = baseline([apiCatalog()]);
+    const firstDiff = diffModelCatalogs({ catalogs: [apiCatalog([model("gpt-5.2"), model("gpt-5.3")])], snapshot, now: at() });
+    const pending = mergePendingModelSuggestions([], firstDiff.suggestions, emptyState(), at());
+    expect(pending).toEqual(firstDiff.suggestions);
+    const before = JSON.stringify(pending);
+    expect(mergePendingModelSuggestions(pending, [], emptyState(), at())).toEqual(pending);
+    expect(JSON.stringify(pending)).toBe(before);
+
+    const fresh = diffModelCatalogs({
+      catalogs: [apiCatalog([model("gpt-5.2"), model("gpt-5.3"), model("gpt-5.4")])],
+      snapshot: firstDiff.snapshot, now: at("2026-12-30T01:00:00.000Z"),
+    });
+    expect(fresh.suggestions.map((suggestion) => suggestion.modelId)).toEqual(["gpt-5.4"]);
+    const both = mergePendingModelSuggestions(pending, fresh.suggestions, emptyState(), at());
+    expect(both.map((suggestion) => suggestion.modelId)).toEqual(["gpt-5.3", "gpt-5.4"]);
+
+    const changed = diffModelCatalogs({
+      catalogs: [apiCatalog([model("gpt-5.2"), model("gpt-5.3", { contextLength: 400_000 }), model("gpt-5.4")])],
+      snapshot: fresh.snapshot, now: at("2026-12-30T02:00:00.000Z"),
+    });
+    expect(changed.suggestions.map((suggestion) => suggestion.modelId)).toEqual(["gpt-5.3"]);
+    const replaced = mergePendingModelSuggestions(both, changed.suggestions, emptyState(), at());
+    expect(replaced.map((suggestion) => suggestion.modelId)).toEqual(["gpt-5.3", "gpt-5.4"]);
+    expect(replaced[0]!.fingerprint).toBe(changed.suggestions[0]!.fingerprint);
+    expect(replaced[0]!.changedFields).toEqual([{ field: "contextLength", from: 200_000, to: 400_000 }]);
+    expect(replaced).toHaveLength(2);
+
+    const fp = replaced[0]!.fingerprint;
+    const ignored = ignoreModel(emptyState(), { provider: "openai", modelId: "gpt-5.3", fingerprint: fp, now: at() });
+    expect(mergePendingModelSuggestions(replaced, [], ignored, at()).map((suggestion) => suggestion.modelId)).toEqual(["gpt-5.4"]);
+    const snoozed = snoozeModel(emptyState(), {
+      provider: "openai", modelId: "gpt-5.3", fingerprint: fp, now: at(), until: "2099-01-01T00:00:00.000Z",
+    });
+    expect(mergePendingModelSuggestions(replaced, [], snoozed, at()).map((suggestion) => suggestion.modelId)).toEqual(["gpt-5.4"]);
+    expect(mergePendingModelSuggestions(replaced, [], muteProvider(emptyState(), "openai"), at())).toEqual([]);
+  });
+
+  it("removes a pending entry only for the decided fingerprint, and clears a whole provider when muted", () => {
+    const snapshot = baseline([apiCatalog()]);
+    const found = diffModelCatalogs({
+      catalogs: [apiCatalog([model("gpt-5.2"), model("gpt-5.3"), model("gpt-5.4")])], snapshot, now: at(),
+    }).suggestions;
+    const [older, newer] = found as [ModelUpdateSuggestion, ModelUpdateSuggestion];
+    expect(removePendingModelSuggestions(found, [
+      { provider: "openai", modelId: "gpt-5.3", fingerprint: "older-fingerprint" },
+    ])).toEqual(found);
+    expect(removePendingModelSuggestions(found, [
+      { provider: " openai ", modelId: " gpt-5.3 ", fingerprint: older.fingerprint },
+    ]).map((suggestion) => suggestion.modelId)).toEqual(["gpt-5.4"]);
+    expect(removePendingProviderSuggestions(found, " openai ")).toEqual([]);
+    expect(newer.modelId).toBe("gpt-5.4");
+  });
+});
+
 describe("model updates JSON store", () => {
-  it("round-trips the snapshot and state, and leaves no temporary file behind", () => {
+  it("round-trips the snapshot, state and pending suggestions, and leaves no temporary file behind", () => {
     const dir = mkdtempSync(join(tmpdir(), "solum-model-updates-"));
     try {
       const path = join(dir, MODEL_UPDATES_FILE);
       const snapshot = baseline([apiCatalog()]);
       const state = ignoreModel(muteProvider(emptyState(), "claude"), {
-        provider: "openai", modelId: "gpt-5.3", fingerprint: "fp-1", now: at(),
+        provider: "ollama", modelId: "qwen4:72b", fingerprint: "fp-1", now: at(),
       });
-      writeModelUpdatesFile(path, { snapshot, state });
-      expect(readModelUpdatesFile(path)).toEqual({ snapshot, state });
+      const found = diffModelCatalogs({ catalogs: [apiCatalog([model("gpt-5.2"), model("gpt-5.3")])], snapshot, now: at() }).suggestions;
+      writeModelUpdatesFile(path, { snapshot, state, pending: found });
+      const read = readModelUpdatesFile(path);
+      expect(read.snapshot).toEqual(snapshot);
+      expect(read.state).toEqual(state);
+      expect(read.pending).toEqual(found);
       expect(readdirSync(dir)).toEqual([MODEL_UPDATES_FILE]);
       expect(statSync(path).mode & 0o777).toBe(0o600);
     } finally {
@@ -632,7 +693,7 @@ describe("model updates JSON store", () => {
       writeFileSync(future, JSON.stringify({ version: 99, snapshot: { version: 99, providers: {} }, state: { version: 99 } }));
       expect(readModelUpdatesFile(future)).toEqual(emptyModelUpdatesStore());
       const target = join(dir, "target.json");
-      writeModelUpdatesFile(target, { snapshot: baseline([apiCatalog()]), state: emptyState() });
+      writeModelUpdatesFile(target, { snapshot: baseline([apiCatalog()]), state: emptyState(), pending: [] });
       const link = join(dir, "link.json");
       symlinkSync(target, link);
       expect(readModelUpdatesFile(link)).toEqual(emptyModelUpdatesStore());
@@ -686,7 +747,7 @@ describe("model updates JSON store", () => {
     try {
       const path = join(dir, MODEL_UPDATES_FILE);
       const snapshot = baseline([apiCatalog([model("gpt-5.3", { version: "1" })])]);
-      writeModelUpdatesFile(path, { snapshot, state: emptyState() });
+      writeModelUpdatesFile(path, { snapshot, state: emptyState(), pending: [] });
       expect(readModelUpdatesFile(path).snapshot.providers.openai!.models["gpt-5.3"]!.facts)
         .toEqual(snapshot.providers.openai!.models["gpt-5.3"]!.facts);
       writeFileSync(path, JSON.stringify({
@@ -709,6 +770,33 @@ describe("model updates JSON store", () => {
       const record = readModelUpdatesFile(path).snapshot.providers.openai!.models.bad!;
       expect(record.fingerprint).toBe("fp");
       expect(record.facts).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a legacy store without pending and drops malformed pending entries", () => {
+    const dir = mkdtempSync(join(tmpdir(), "solum-model-updates-"));
+    try {
+      const path = join(dir, MODEL_UPDATES_FILE);
+      writeFileSync(path, JSON.stringify({ snapshot: baseline([apiCatalog()]), state: emptyState() }));
+      expect(readModelUpdatesFile(path).pending).toEqual([]);
+
+      const snapshot = baseline([apiCatalog()]);
+      const [valid] = diffModelCatalogs({
+        catalogs: [apiCatalog([model("gpt-5.2"), model("gpt-5.3")])], snapshot, now: at(),
+      }).suggestions;
+      writeFileSync(path, JSON.stringify({
+        snapshot,
+        state: emptyState(),
+        pending: [
+          valid,
+          { provider: "openai", modelId: "broken" },
+          { ...valid, facts: { ...valid!.facts, contextLength: "huge" } },
+          { ...valid, modelId: "gpt-5.3", fingerprint: "different", discoveredAt: "not-a-date" },
+        ],
+      }));
+      expect(readModelUpdatesFile(path).pending).toEqual([valid]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
