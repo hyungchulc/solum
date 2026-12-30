@@ -19,9 +19,11 @@ import { errorMessage, StatusPill } from './ui'
  * route, and no token or provider secret is shown.
  *
  * The daemon records an announced version once, so a later check no longer returns cards the user has not decided:
- * this component keeps them while it stays mounted and a re-check adds only newly announced models. Decided models
- * are kept in the daemon store (`/state`) and can be shown again; an undecided card has no daemon record yet, so it
- * is lost when the component unmounts (a later daemon slice would need to store reviewed-but-undecided suggestions).
+ * this component keeps them while it stays mounted, keeping one current version per provider + model (a newer
+ * announced version replaces an older undecided card of the same model), and a re-check adds only newly announced
+ * models. Decided models are kept in the daemon store (`/state`) and can be shown again; an undecided card has no
+ * daemon record yet, so it is lost when the component unmounts (a later daemon slice would need to store
+ * reviewed-but-undecided suggestions). A change of the bound workspace api resets all state for that workspace.
  *
  * The text lives here as English defaults and can be overridden through `labels`, so the locale catalogs can be
  * translated by their own owner without touching this component.
@@ -292,11 +294,25 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
   const [said, setSaid] = useState('')
   const summaryRound = useRef(0), listRound = useRef(0), stateRound = useRef(0)
   const opensWithDefault = useRef(defaultOpen)
+  const boundApi = useRef(api)
 
   useEffect(() => {
     live.current = true
     return () => { live.current = false }
   }, [])
+
+  // Another workspace brings another bound api: nothing of the previous workspace's cards, summary or decisions may
+  // stay on screen, and answers already in flight for it are dropped by the round counters.
+  useEffect(() => {
+    if (boundApi.current === api) return
+    boundApi.current = api
+    summaryRound.current++; listRound.current++; stateRound.current++
+    setSummary(undefined); setSummaryProblem(''); setChecking(false)
+    setList(undefined); setListProblem(''); setListLoading(false); setDecided(undefined)
+    setActionProblem(''); setSaid(''); setBusy('')
+    if (open) { opensWithDefault.current = false; void loadList() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api])
 
   // The badge reads only the non-consuming summary: polling it never swallows a notice.
   async function loadSummary() {
@@ -341,8 +357,11 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
       if (!live.current || round !== listRound.current) return
       setList(previous => {
         if (!previous) return next
-        const known = new Set(previous.suggestions.map(one => one.id))
-        return { ...next, suggestions: [...previous.suggestions, ...next.suggestions.filter(one => !known.has(one.id))] }
+        // One current actionable version per provider + model: a newly announced version replaces an older undecided
+        // card of the same model (rather than stacking fingerprints that dismiss-all cannot tell apart).
+        const byModel = new Map(previous.suggestions.map(one => [one.provider + '\u0000' + one.modelId, one]))
+        for (const one of next.suggestions) byModel.set(one.provider + '\u0000' + one.modelId, one)
+        return { ...next, suggestions: [...byModel.values()] }
       })
       if (next.stored) {
         setSummary(previous => previous ? {

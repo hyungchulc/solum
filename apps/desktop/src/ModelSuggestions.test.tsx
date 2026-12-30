@@ -2,10 +2,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import {
-  api, type ModelDefaultComparison, type ModelSuggestion, type ModelSuggestionStateView, type ModelSuggestionsAnswer,
+  api, type Api, type ModelDefaultComparison, type ModelSuggestion, type ModelSuggestionStateView, type ModelSuggestionsAnswer,
   type ModelSuggestionSummaryAnswer, type ModelUpdateState,
 } from './api'
 import { ModelSuggestions } from './components/ModelSuggestions'
+import { WorkspaceApi } from './workspace'
 import { initializeI18n } from './i18n'
 
 const EMPTY_STATE: ModelUpdateState = { version: 1, decisions: {}, mutedProviders: [] }
@@ -374,6 +375,63 @@ describe('new model suggestions (#527 desktop UI)', () => {
     await press('Ignore ollama/qwen4:72b')
     await waitFor(() => expect(screen.queryByText('ollama/qwen4:72b')).toBeNull())
     expect(screen.getByText('ollama/qwen5:32b')).toBeTruthy()
+    expect(screen.getByLabelText('New model suggestions: 1')).toBeTruthy()
+  })
+
+  it('replaces an undecided card with the newer version of the same model instead of stacking fingerprints', async () => {
+    summary = summaryOf(1)
+    const older = makeSuggestion('ollama/qwen4:72b', {
+      fingerprint: '1111111111111111',
+      facts: { name: null, version: 'v3', contextLength: 8192, efforts: [], fast: null, learns: false, pricingNote: null, releasedAt: null },
+    })
+    const newer = makeSuggestion('ollama/qwen4:72b', {
+      fingerprint: '9999999999999999',
+      facts: { name: null, version: 'v4', contextLength: 32768, efforts: [], fast: null, learns: false, pricingNote: null, releasedAt: null },
+      previousFingerprint: '1111111111111111',
+      changedFields: [{ field: 'contextLength', from: 8192, to: 32768 }],
+    })
+    listMock.mockImplementationOnce(async () => answerOf([older])).mockImplementationOnce(async () => answerOf([newer]))
+    await show()
+    await waitFor(() => expect(screen.getByText('1 new')).toBeTruthy())
+    await openList('Review new models (1)')
+    expect(screen.getByText(/Version: v3/)).toBeTruthy()
+
+    await press('Check again')
+    await waitFor(() => expect(screen.getByText('Context length: 8,192 → 32,768')).toBeTruthy())
+    // One current card for that model: the superseded version is gone and the count stays 1.
+    expect(screen.getAllByText('ollama/qwen4:72b').length).toBe(1)
+    expect(screen.queryByText(/Version: v3/)).toBeNull()
+    expect(screen.getByText(/Version: v4/)).toBeTruthy()
+    expect(screen.getByLabelText('New model suggestions: 1')).toBeTruthy()
+
+    // Dismiss all names only the current version that the card actually shows.
+    await press('Dismiss all')
+    expect(api.dismissAllModelSuggestions).toHaveBeenCalledWith([
+      { provider: 'ollama', modelId: 'ollama/qwen4:72b', fingerprint: '9999999999999999' },
+    ])
+  })
+
+  it('drops every card, summary and decision from the previous workspace when the bound api changes', async () => {
+    summary = summaryOf(1)
+    listAnswer = answerOf([makeSuggestion('ollama/qwen4:72b')])
+    const otherList = vi.fn(async () => answerOf([
+      makeSuggestion('openai/gpt-6', { provider: 'openai', providerName: 'OpenAI', providerKind: 'api', fingerprint: 'bbbbbbbbbbbbbbbb' }),
+    ]))
+    const otherState = vi.fn(async () => stateOf())
+    const otherApi: Api = {
+      ...api,
+      modelSuggestionsSummary: vi.fn(async () => summaryOf(0)),
+      modelSuggestions: otherList,
+      modelSuggestionState: otherState,
+    }
+    const view = render(<WorkspaceApi value={api}><ModelSuggestions pollMs={0} defaultOpen /></WorkspaceApi>)
+    await waitFor(() => expect(screen.getByText('ollama/qwen4:72b')).toBeTruthy())
+    expect(screen.getByLabelText('New model suggestions: 1')).toBeTruthy()
+
+    view.rerender(<WorkspaceApi value={otherApi}><ModelSuggestions pollMs={0} defaultOpen /></WorkspaceApi>)
+    await waitFor(() => expect(screen.getByText('openai/gpt-6')).toBeTruthy())
+    expect(screen.queryByText('ollama/qwen4:72b')).toBeNull()
+    expect(otherList).toHaveBeenCalledTimes(1)
     expect(screen.getByLabelText('New model suggestions: 1')).toBeTruthy()
   })
 
