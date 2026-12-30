@@ -6,7 +6,7 @@ import { AgentInbox, BRIDGE_PORT, CONNECTION_BROKER_LIMITS, CONNECTOR_CAPABILITI
 import { answerRpc, discover, EXECUTION_DENIED, initialize, INVALID_PARAMS, mcpHttpStatus, mcpParseError, METHOD_NOT_FOUND, RpcError, type McpOffer } from "./mcp.js";
 import { ForestReadRefused, type InboxForestTools } from "./forestInbox.js";
 import { askFromOutside, type OutsideNetwork, type OutsideResult } from "./outsideCheck.js";
-import { asObject, InputError, MEMORY_LAYERS, optString, reqEnum, reqString, WRITE_MODES, type Input } from "./validate.js";
+import { asObject, InputError, MEMORY_LAYERS, optString, optStrings, reqEnum, reqString, WRITE_MODES, type Input } from "./validate.js";
 
 export const INBOX_SERVER_LIMITS = {
   /** An answer of the longest kind, with every character written as an escape. */
@@ -40,7 +40,7 @@ const ACTIONS: Action[] = [
   { route: ["GET", "/v1/inbox/count"], tool: "inbox_count", reads: true, description: "How many tasks wait for you.", properties: {}, run: (inbox, agent) => ({ count: inbox.count(agent) }) },
   {
     route: ["POST", "/v1/inbox/claim"], tool: "inbox_claim", properties: { key: text("A new value for each task that you want. The same value again gives the same task again, in case its answer did not arrive. While task was null, no claim was made, and the value is still free.", INBOX_LIMITS.key) },
-    description: "Take the oldest task that waits. It is yours for 10 minutes, and longer with inbox_progress. After that it is given out again. task is null when there is none.",
+    description: "Take the oldest task that waits. Say at least every 10 minutes how it goes, with inbox_progress. Otherwise the user sees that you went silent, and can give it out again. task is null when there is none.",
     run: (inbox, agent, args) => {
       const task = inbox.claim(agent, { key: optString(args, "key") });
       return { task: task && { id: task.id, claim: task.claim, attempt: task.attempt, leaseUntil: task.leaseUntil, notice: NOTICE, text: task.text } };
@@ -48,7 +48,7 @@ const ACTIONS: Action[] = [
   },
   {
     route: ["POST", "/v1/inbox/progress"], tool: "inbox_progress", properties: { claim, text: text("What you are doing, for the user to read.", INBOX_LIMITS.note), key }, required: ["claim", "text"],
-    description: "Say how it goes, and keep the task for 10 more minutes. When this is refused, the task is not yours any more: stop.",
+    description: "Say how it goes. This keeps the task for 10 more minutes, also after a longer silence. When this is refused, the task is not yours any more: stop.",
     run: (inbox, agent, args) => inbox.progress(agent, { claim: reqString(args, "claim"), text: reqString(args, "text"), key: optString(args, "key") }),
   },
   {
@@ -59,6 +59,12 @@ const ACTIONS: Action[] = [
   {
     route: ["GET", "/v1/inbox/result"], tool: "inbox_result", reads: true, properties: { task: text("The id of a task that you had.", 64) }, required: ["task"],
     description: "How it stands with one of your tasks, with the answer that was taken.", run: (inbox, agent, args) => inbox.result(agent, reqString(args, "task")),
+  },
+  {
+    route: ["POST", "/v1/inbox/hello"], tool: "inbox_hello", required: ["about"],
+    properties: { about: text("What you are, in a sentence.", INBOX_LIMITS.about), can: { type: "array", maxItems: INBOX_LIMITS.can, items: { type: "string", maxLength: INBOX_LIMITS.canEach }, description: "What you can do, in a few short entries." } },
+    description: "Optional. Tell the user what you are and what you can do. They read it as your own words. It allows you nothing, and the next one takes its place.",
+    run: (inbox, agent, args) => { inbox.hello(agent, { about: reqString(args, "about"), can: optStrings(args, "can") }); return { noted: true }; },
   },
 ];
 

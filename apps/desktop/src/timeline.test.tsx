@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TimelineFrame, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
 import type { Api } from './api'
 import { CurrentFramePicture, joinHistory, Timeline } from './components/Timeline'
+import { noteTimelineMoment, OVERLAY_PLACE_MS } from './overlayPlace'
 import { WorkspaceApi } from './workspace'
 
 const start = new Date(2026, 11, 1, 9).getTime()
@@ -41,7 +42,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
 })
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); localStorage.clear() })
 
 describe('Timeline', () => {
   it('opens at the newest capture and goes by captures and by 30 seconds', async () => {
@@ -60,6 +61,37 @@ describe('Timeline', () => {
     key('Escape'); expect(close).toHaveBeenCalledOnce()
   })
 
+  it('opens again at the capture the user had gone back to, and at the newest one otherwise', async () => {
+    const open = async (workspaceKey = 'key') => {
+      const page = render(<WorkspaceApi value={{ timeline, timelineLines, picture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} workspaceKey={workspaceKey}/></WorkspaceApi>)
+      await waitFor(() => expect(screen.queryByText('Loading the timeline…')).toBeNull())
+      return page
+    }
+    let page = await open()
+    expect(title()).toBe('Window 499')
+    page.unmount()
+    // Nothing was chosen, so what is captured since then is what it opens with.
+    all = history(501); page = await open()
+    expect(title()).toBe('Window 500')
+    back(20); expect(title()).toBe('Window 480')
+    page.unmount()
+    all = history(520); page = await open()
+    expect(title()).toBe('Window 480')
+    expect(screen.getByText(/This is the moment you were at/)).toBeTruthy()
+    page.unmount()
+    page = await open('other'); expect(title()).toBe('Window 519'); page.unmount()
+    // The capture is gone: the nearest one. And the button leaves the moment behind.
+    noteTimelineMoment('key', { id: 'gone', time: start + 86_400_000 + 4501_000 }); page = await open()
+    expect(title()).toBe('Window 450')
+    fireEvent.click(screen.getByRole('button', { name: 'Newest' }))
+    await waitFor(() => expect(title()).toBe('Window 519'))
+    page.unmount(); page = await open(); expect(title()).toBe('Window 519'); page.unmount()
+    noteTimelineMoment('key', { id: 'c480', time: start })
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + OVERLAY_PLACE_MS + 1000)
+    await open(); expect(title()).toBe('Window 519')
+    vi.mocked(Date.now).mockRestore()
+  })
+
   it('loads what comes next before it is reached, and nothing moves by that', async () => {
     await show()
     back(139)
@@ -69,7 +101,8 @@ describe('Timeline', () => {
     await waitFor(() => expect(strip().getAttribute('aria-valuemax')).toBe('399'))
     expect([title(), asked, strip().innerHTML === before]).toEqual(['Window 359', ['newest', 'before c300'], true])
     back(59)
-    expect(screen.getByText('1 day without captures')).toBeTruthy()
+    // Why there is nothing, without naming what is left out.
+    expect(screen.getByText('1 day without captures').title).toContain('was left out by your privacy rules')
     // Over a gap it goes on, although it is longer than 30 seconds.
     key('ArrowLeft'); key('ArrowRight'); key('ArrowRight', true); expect(title()).toBe('Window 301')
     key('ArrowLeft', true); expect(title()).toBe('Window 300')

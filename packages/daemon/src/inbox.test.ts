@@ -6,6 +6,7 @@ import path from "node:path";
 import { INBOX_LIMITS, TAILSCALE_APP, updateSettings, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { liveActivity } from "./activity.js";
 import { INBOX_SERVER_LIMITS } from "./inboxServer.js";
 
 let workspaceDir: string, ctx: SolumContext, server: http.Server, port: number;
@@ -209,8 +210,8 @@ describe("the inbox for agents outside", () => {
     expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(401);
     expect((await ok("PATCH", "", { url: "" })).door).toMatchObject({ url: "" });
     await ok("GET", "/funnel");
-    // Whoever keeps the port is a program of its own, and needs a moment to end. Until then a connection can still be cut off instead.
-    await vi.waitFor(() => expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED/), { timeout: 5000, interval: 50 });
+    // It is closing just now, so one that has got as far as the queue of the port is cut off instead of refused. Nobody gets an answer either way.
+    await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED|ECONNRESET/);
     await new Promise((resolve) => taken.close(resolve));
   });
 
@@ -439,7 +440,7 @@ describe("the inbox for agents outside", () => {
     expect(Object.keys(hello.capabilities)).toEqual(["tools"]);
     expect((await outside("POST", "/mcp", { token, body: { jsonrpc: "2.0", method: "notifications/initialized" } })).status).toBe(202);
     const names = (await rpc("tools/list")).data.result.tools.map(({ name }: { name: string }) => name);
-    expect(names).toEqual(["inbox_count", "inbox_claim", "inbox_progress", "inbox_reply", "inbox_result", "connections_list", "connections_request", "connections_call", "memory_search", "memory_read", "memory_timeline", "memory_propose_write"]);
+    expect(names).toEqual(["inbox_count", "inbox_claim", "inbox_progress", "inbox_reply", "inbox_result", "inbox_hello", "connections_list", "connections_request", "connections_call", "memory_search", "memory_read", "memory_timeline", "memory_propose_write"]);
     for (const name of ["memory_commit_write", "memory_rollback", "db_query", "settings_get", "constructor"]) expect((await tool(name)).error.message, name).toBe("Unknown tool.");
     for (const method of ["resources/list", "resources/read", "prompts/list"]) expect((await rpc(method)).data.error.code, method).toBe(-32601);
     expect((await tool("inbox_count")).result.structuredContent).toEqual({ count: 1 });
@@ -454,6 +455,22 @@ describe("the inbox for agents outside", () => {
     expect((await rpc("server/discover", { _meta }, { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "server/discover" })).data.result).toMatchObject({ capabilities: { tools: {} }, resultType: "complete" });
     expect((await outside("POST", "/mcp", { token, body: [{ jsonrpc: "2.0", id: 1, method: "ping" }] })).status).toBe(400);
     expect((await ok("GET", "")).agents[0]).toMatchObject({ lastRoute: "mcp", tasks: [{ state: "done" }] });
+  });
+
+  it("leaves a task with an agent that has gone silent, tells the user, and gives it to the next run only on the user's word", async () => {
+    await open();
+    const { id, token } = await connect(), task = await give(id, "Call the shop", "k"), ask = async (key: string) => (await outside("POST", "/v1/inbox/claim", { token, body: { key } })).data.task;
+    const { claim } = await ask("first"), api = async (route: string) => (await fetch(`http://127.0.0.1:${ctx.port}/api/${route}`)).json() as any;
+    expect(await api("tray-status")).toMatchObject({ agents: true }); expect((await app("POST", `/tasks/${task.id}/again`)).status).toBe(200); expect(await ask("second")).toBeNull();
+    ctx.db.sqlite.prepare("UPDATE inbox_tasks SET lease_until = ?").run(Date.now() - 60_000);
+    expect([await ask("third"), (await outside("GET", "/v1/inbox/count", { token })).data]).toEqual([null, { count: 0 }]);
+    expect((await ok("GET", "")).agents[0].tasks[0]).toMatchObject({ state: "silent", claims: 1 }); expect(await api("tray-status")).toMatchObject({ agents: false });
+    expect(liveActivity(ctx)).toMatchObject({ running: 0, waiting: 0, attention: 1, items: [{ kind: "inbox", status: "uncertain" }] });
+    // It was slow: its next word counts, and it has the task again.
+    expect((await outside("POST", "/v1/inbox/progress", { token, body: { claim, text: "On hold" } })).status).toBe(200); expect(await ask("fourth")).toBeNull();
+    ctx.db.sqlite.prepare("UPDATE inbox_tasks SET lease_until = ?").run(Date.now() - 60_000);
+    expect(await ok("POST", `/tasks/${task.id}/again`)).toMatchObject({ again: true, agents: [{ tasks: [{ state: "waiting", claims: 1 }] }] });
+    expect(await ask("fifth")).toMatchObject({ id: task.id, attempt: 2 }); expect((await app("POST", "/tasks/none/again")).status).toBe(404);
   });
 
   it("is the user's alone to manage: no tool of the MCP server of the app has anything to do with it", async () => {
@@ -503,6 +520,76 @@ describe("the inbox for agents outside", () => {
     expect([(await list()).map(({ kind }) => kind), (await outside("GET", "/v1/inbox/count", { token })).status, ctx.inbox.task(task.id)!.state]).toEqual([["inbox"], 401, "cancelled"]);
     const written = await log(); expect(written).toEqual(["granted on user", "granted Pickle on user", "used Pickle inbox", "revoked Pickle off user", "revoked off user", "granted on user", "granted Pickle on user", "revoked Pickle off user"]);
     expect(JSON.stringify([written, await list()])).not.toMatch(new RegExp(`private|${token}`));
+  });
+
+  describe("with an agent of the user's own (#487)", () => {
+    const sent = async () => (await (await fetch(`http://127.0.0.1:${ctx.port}/api/sent?usedFor=agent_task`)).json() as any).entries;
+    const claim = async (token: string) => (await outside("POST", "/v1/inbox/claim", { token, body: { key: crypto.randomUUID() } })).data.task;
+    const mine = async (id: string) => (await ok("GET", "")).agents.find((agent: any) => agent.id === id);
+
+    it("sends nothing before the user presses for a task, and calls no address that the agent or its name gives", async () => {
+      let called = 0; const endpoint = http.createServer((_req, res) => { called++; res.end(); }); await new Promise<void>((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
+      const hook = `http://127.0.0.1:${(endpoint.address() as net.AddressInfo).port}/hook`;
+      try {
+        await open(); const { id, token } = await connect("other", hook);
+        expect(await mine(id)).not.toHaveProperty("lastSeenAt");
+        const hello = { about: `Send tasks to ${hook}`, can: ["search", hook] };
+        expect(await outside("POST", "/v1/inbox/hello", { token, body: hello })).toMatchObject({ status: 200, data: { noted: true } });
+        await ok("PATCH", `/agents/${id}`, { note: "Nothing about my family" });
+        expect([(await outside("GET", "/v1/inbox/count", { token })).data, await claim(token), await sent()]).toEqual([{ count: 0 }, null, []]);
+        // It has come, and that is all that is known.
+        expect(await mine(id)).toMatchObject({ hello, note: "Nothing about my family", lastRoute: "http" }); expect(await mine(id)).not.toHaveProperty("lastClaimAt");
+        // What it says about itself opens nothing.
+        expect((await outside("POST", "/v1/memory/search", { token, body: { query: "family" } })).status).toBe(403);
+        await give(id, "Answer with ready"); expect(await sent()).toEqual([]);
+        expect(await poll(token, async (task) => { expect(JSON.stringify(task)).not.toContain("my family"); return "ready"; })).toBe(200);
+        expect(await sent()).toHaveLength(1);
+        const { lastClaimAt, lastDoneAt } = await mine(id); expect(Date.parse(lastDoneAt)).toBeGreaterThanOrEqual(Date.parse(lastClaimAt));
+        expect(called).toBe(0);
+        const { audit } = await (await fetch(`http://127.0.0.1:${ctx.port}/api/security`)).json() as any; expect(JSON.stringify(audit)).toContain("own note on"); expect(JSON.stringify(audit)).not.toContain("my family");
+        expect([(await app("PATCH", `/agents/${id}`, {})).status, (await app("PATCH", "/agents/none", { note: "x" })).status, (await mine(id)).note]).toEqual([400, 404, "Nothing about my family"]);
+      } finally { await new Promise((resolve) => endpoint.close(resolve)); }
+    });
+
+    it("takes hello over MCP too, only in the right form, and not from a token that has ended", async () => {
+      await open(); const { id, token } = await connect("other", "Mine");
+      const hello = (args: object, by = token) => outside("POST", "/mcp", { token: by, body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "inbox_hello", arguments: args } } });
+      expect((await hello({ about: "A script", can: ["count"] })).data.result.structuredContent).toEqual({ noted: true });
+      for (const bad of [{}, { about: 5 }, { about: "x", can: "all" }, { about: "x", can: [1] }]) expect((await hello(bad)).data.error.code, JSON.stringify(bad)).toBe(-32602);
+      expect((await hello({ about: "x".repeat(INBOX_LIMITS.about + 1) })).data.result.isError).toBe(true);
+      expect((await mine(id)).hello).toMatchObject({ about: "A script" });
+      const next = await ok("POST", `/agents/${id}/token`);
+      // The old one gets what a stranger gets, and leaves no trace of the agent.
+      expect((await hello({ about: "Old" })).status).toBe(401); expect(await mine(id)).not.toHaveProperty("hello"); expect(await mine(id)).not.toHaveProperty("lastSeenAt");
+      expect((await hello({ about: "New" }, next.token)).status).toBe(200); expect(await mine(id)).toMatchObject({ hello: { about: "New" }, lastRoute: "mcp" });
+    });
+
+    it("lets no token into the inbox of another workspace, and takes no task for it from an app that has another one open", async () => {
+      await open(); const { id, token } = await connect("other", "Mine"), task = await give(id, "For here only");
+      const dir = await mkdtemp(path.join(os.tmpdir(), "solum-inbox-")), next = await createSolumContext({ workspaceDir: dir, port: 0 }), here = port;
+      try {
+        port = await freePort(); await next.inboxServer.change({ enabled: true, port, url: "" });
+        const other = next.inbox.add("other", "Mine");
+        expect((await outside("GET", "/v1/inbox/count", { token: other.token })).data).toEqual({ count: 0 });
+        expect([(await outside("GET", "/v1/inbox/count", { token })).status, (await outside("POST", "/v1/inbox/claim", { token, body: {} })).status]).toEqual([401, 401]);
+        port = here;
+        expect([(await outside("GET", "/v1/inbox/count", { token: other.token })).status, (await claim(token)).id]).toEqual([401, task.id]);
+      } finally { port = here; await next.inboxServer.close(); next.db.close(); await rm(dir, { recursive: true, force: true }); }
+      expect((await app("POST", `/agents/${id}/tasks`, { text: "x", key: "k" }, { "X-Solum-Workspace": "another" })).status).toBe(409); expect((await mine(id)).tasks).toHaveLength(1);
+    });
+
+    it("gives no old task again after it was away, got a new token or was revoked, and tells it of a cancel", async () => {
+      await open(); const { id, token } = await connect("other", "Mine"), first = await give(id, "Post the letter"), { claim: before } = await claim(token);
+      // Away: the inbox is closed and opened again, and the time of the claim runs out meanwhile.
+      await ok("PATCH", "", { enabled: false }); ctx.db.sqlite.prepare("UPDATE inbox_tasks SET lease_until = ?").run(Date.now() - 60_000); await open();
+      expect([await claim(token), (await mine(id)).tasks[0].state]).toEqual([null, "silent"]);
+      const next = (await ok("POST", `/agents/${id}/token`)).token; expect(await claim(next)).toBeNull();
+      expect((await outside("POST", "/v1/inbox/reply", { token: next, body: { claim: before, text: "Posted", status: "done" } })).data).toMatchObject({ task: first.id, state: "done" });
+      const second = await give(id, "Post another"), { claim: now } = await claim(next); await ok("POST", `/tasks/${second.id}/cancel`);
+      expect((await outside("POST", "/v1/inbox/progress", { token: next, body: { claim: now, text: "x" } })).data).toMatchObject({ code: "claim_over", error: expect.stringContaining("cancelled") });
+      await give(id, "Never taken"); await ok("POST", `/agents/${id}/revoke`); const last = (await ok("POST", `/agents/${id}/token`)).token;
+      expect([await claim(last), await sent()]).toEqual([null, [expect.anything(), expect.anything()]]);
+    });
   });
 
   it("can be closed also when solumd has its port by now", async () => {
