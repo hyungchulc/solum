@@ -4364,6 +4364,8 @@ export const ko = {
   "The global shortcut is unavailable. You can still open Quick Ask from Settings.": "전역 단축키를 사용할 수 없습니다. 설정에서 빠른 질문을 열 수 있습니다.",
   "<1% left": "1% 미만 남음",
   ">99% left": "99% 초과 남음",
+  "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.": "이름 “{name}”이(가) 파일에 쓰기에는 너무 깁니다. 변경된 내용은 없습니다. 이름에는 로마자 약 250자 또는 한글 약 80자까지 쓸 수 있습니다.",
+  "This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: {path}": "이 페이지는 디스크에서 읽기 전용이므로 변경하지 않았습니다. 변경하려면 먼저 파일의 쓰기를 허용하십시오: {path}",
   "Resets soon with quota remaining.": "남은 사용량과 함께 곧 초기화됩니다.",
   "{percent}% left": "{percent}% 남음",
   "Report is stale": "오래된 보고",

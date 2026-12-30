@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -418,6 +418,61 @@ describe("MemoryForestAdapter", () => {
     await expect(forest.commitWrite(id, "user", "user_direct")).rejects.toThrow("not saved as UTF-8 text");
     expect(readFileSync(file("02-ltm/rules.md")).equals(pages["old.md"])).toBe(true);
     expect((await forest.status()).pendingProposals).toBe(1);
+  });
+
+  it("saves a page under every name that the disk takes, and says so when a name is too long", async () => {
+    const most = "가".repeat(84), path = `04-stm/${most}.md`;
+    expect(Buffer.byteLength(`${most}.md`)).toBe(255);
+    await propose(forest, path, "stm", "# 긴 이름\n");
+    await propose(forest, path, "stm", "- added\n");
+    expect(readFileSync(file(path), "utf8")).toBe("# 긴 이름\n- added\n");
+    const state = readFileSync(file(".solum-meta/state.json"), "utf8");
+    for (const longer of [`04-stm/${most}가.md`, `04-stm/${most}가가/page.md`]) {
+      await expect(propose(forest, longer, "stm", "x")).rejects.toThrow(`The name “${"가".repeat(30)}…” is too long for a file.`);
+      await expect(forest.read(longer)).rejects.toThrow("too long for a file");
+    }
+    expect(readFileSync(file(".solum-meta/state.json"), "utf8")).toBe(state);
+    expect(readdirSync(file("04-stm"))).toEqual([`${most}.md`]);
+  });
+
+  it.skipIf(process.platform === "win32")("leaves a page that is read-only on the disk as it is, and the rights of every other page", async () => {
+    const path = "04-stm/locked.md";
+    const { revisionId } = await propose(forest, path, "stm", "mine\n");
+    const waiting = await propose(forest, "02-ltm/rules.md", "ltm", "- first\n", { provenance: "user_direct" });
+    await forest.commitWrite(waiting.id, "user", "user_direct");
+    const later = await propose(forest, "02-ltm/rules.md", "ltm", "- second\n");
+    for (const one of [path, "02-ltm/rules.md"]) chmodSync(file(one), 0o444);
+    for (const mode of ["append", "replace"] as const) await expect(propose(forest, path, "stm", "x", { mode })).rejects.toThrow(`This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: ${path}`);
+    await expect(forest.commitWrite(later.id, "user", "user_direct")).rejects.toThrow("read-only on the disk");
+    await expect(forest.rollback(revisionId!, "user", "user_direct")).rejects.toThrow("read-only on the disk");
+    expect([path, "02-ltm/rules.md"].map((one) => [readFileSync(file(one), "utf8"), statSync(file(one)).mode & 0o777])).toEqual([["mine\n", 0o444], ["- first\n", 0o444]]);
+    // It was not taken for done: once the file may be changed, the same yes goes through.
+    chmodSync(file("02-ltm/rules.md"), 0o664);
+    await forest.commitWrite(later.id, "user", "user_direct");
+    expect([readFileSync(file("02-ltm/rules.md"), "utf8"), statSync(file("02-ltm/rules.md")).mode & 0o777]).toEqual(["- first\n- second\n", 0o664]);
+  });
+
+  // Only root can give a file to any group here.
+  it.runIf(process.getuid?.() === 0)("keeps the group of a page", async () => {
+    await propose(forest, "04-stm/shared.md", "stm", "a\n");
+    chownSync(file("04-stm/shared.md"), 0, 4711); chmodSync(file("04-stm/shared.md"), 0o660);
+    await propose(forest, "04-stm/shared.md", "stm", "b\n");
+    const { gid, mode } = statSync(file("04-stm/shared.md"));
+    expect([gid, mode & 0o777]).toEqual([4711, 0o660]);
+  });
+
+  it("finds a page whose name the disk writes in the other way, and makes no second one", async () => {
+    // As the Finder writes them. On a Mac both are the same file, on Linux they are not.
+    const onDisk = "04-stm/" + "회의 메모.md".normalize("NFD"), asked = "04-stm/회의 메모.md";
+    expect(asked).not.toBe(onDisk);
+    writeFileSync(file(onDisk), "# 회의\n");
+    expect(await forest.read(asked)).toMatchObject({ path: onDisk, content: "# 회의\n" });
+    const added = await propose(forest, asked, "stm", "- 다음 주\n");
+    expect(added.path).toBe(onDisk);
+    expect(readdirSync(file("04-stm"))).toEqual([onDisk.slice(7)]);
+    expect(readFileSync(file(onDisk), "utf8")).toBe("# 회의\n- 다음 주\n");
+    // Who wrote a line is known by the path of the page.
+    expect((await forest.search("다음"))[0]!.authors).toEqual(["test-model"]);
   });
 
   it("changes a page of Windows Notepad, which marks UTF-8 at its beginning", async () => {

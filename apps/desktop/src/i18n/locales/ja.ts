@@ -4364,6 +4364,8 @@ export const ja = {
   "The global shortcut is unavailable. You can still open Quick Ask from Settings.": "グローバルショートカットは利用できません。設定からクイック質問を開けます。",
   "<1% left": "残り1%未満",
   ">99% left": "残り99%超",
+  "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.": "名前「{name}」はファイル名として長すぎます。何も変更していません。名前に使えるのは、アルファベットで約 250 文字、日本語で約 80 文字までです。",
+  "This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: {path}": "このページはディスク上で読み取り専用のため、何も変更していません。変更するには、先にファイルへの書き込みを許可してください: {path}",
   "Resets soon with quota remaining.": "残量がある状態でまもなくリセットされます。",
   "{percent}% left": "残り {percent}%",
   "Report is stale": "古い報告",

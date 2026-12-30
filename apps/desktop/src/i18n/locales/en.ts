@@ -4362,6 +4362,8 @@ export const en = {
   "The global shortcut is unavailable. You can still open Quick Ask from Settings.": "The global shortcut is unavailable. You can still open Quick Ask from Settings.",
   "<1% left": "<1% left",
   ">99% left": ">99% left",
+  "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.": "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.",
+  "This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: {path}": "This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: {path}",
   "Resets soon with quota remaining.": "Resets soon with quota remaining.",
   "{percent}% left": "{percent}% left",
   "Report is stale": "Report is stale",
