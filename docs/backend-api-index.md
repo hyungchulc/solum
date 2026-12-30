@@ -340,6 +340,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/memory/pages` | yes | read | — | — | Memory page outline (`?instance=…`) |
 | GET | `/api/memory/page` | yes | read | — | — | Reads one memory page (`instance`, `path`) |
 | POST | `/api/memory/page` | — | write | — | — | Saves a memory page |
+| GET | `/api/memory/versions` | yes | read | — | #744 | What happened to a page, newest first (`instance`, `path`, `limit`) |
+| GET | `/api/memory/versions/one` | yes | read | — | #744 | One change: the text before it, what was different, and the page now (`revision`) |
+| POST | `/api/memory/versions/put-back` | — | write | — | #744 | Gives a page the text from before a change. 409 with the page as it is now when that has changed and `seen` does not fit |
+| GET | `/api/memory/versions/forget` | yes | read | — | #744 | What removing earlier versions for good would take, of one page or all, with a `digest` |
+| POST | `/api/memory/versions/forget` | — | write | — | #744 | Removes exactly that for good, 409 otherwise |
+| GET | `/api/memory/pages/deleted` | yes | read | — | #744 | Deleted pages of the memory in use |
+| POST | `/api/memory/pages/delete` | — | write | — | #744 | Moves a page to the trash of its memory, when it is still the one that was `seen` |
 | GET | `/api/forest` | yes | read | — | — | Memory Forest status |
 | POST | `/api/forest/preview` | yes | read | — | — | Previews setting up a Memory Forest |
 | POST | `/api/forest/setup` | yes | write | — | — | Sets up the Memory Forest |

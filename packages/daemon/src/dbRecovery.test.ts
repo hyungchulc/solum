@@ -255,7 +255,7 @@ describe("startup database integrity and recovery (#240)", () => {
       connections: { mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: true, tailscaleBridgeEnabled: true },
       models: { routingMode: "auto", defaultProvider: "claude", providerPriority: ["claude"], autoTaskProposals: true, autoFallbackOnRateLimit: true, whenOffline: "wait", taskOverrides: { chat: "claude" } },
       privacy: { gateStrictness: "standard", homeLocalOnly: false, homeWebSearch: true, skipSecureFields: false, scrubCaptures: false, keepSentText: true },
-      scheduler: { enabled: true }, advanced: { dataRetentionDays: 30, soundRetentionDays: 7, trashRetentionDays: 7 },
+      scheduler: { enabled: true }, advanced: { dataRetentionDays: 30, soundRetentionDays: 7, trashRetentionDays: 7, versionRetentionDays: 7 },
     });
     initial.setSetting("privacy.telemetryAsked", true);
     initial.setSetting("privacy.telemetryShare", true);
@@ -277,7 +277,7 @@ describe("startup database integrity and recovery (#240)", () => {
     expect(settings.models.roles.chat.order).toEqual(["solum-local"]);
     expect(settings.privacy).toMatchObject({ gateStrictness: "strict", homeLocalOnly: true, homeWebSearch: false, skipSecureFields: true, scrubCaptures: true, keepSentText: false, telemetryAsked: false, telemetryShare: false });
     expect(settings.scheduler.enabled).toBe(false);
-    expect(settings.advanced).toMatchObject({ dataRetentionDays: 0, soundRetentionDays: 0, trashRetentionDays: 0 });
+    expect(settings.advanced).toMatchObject({ dataRetentionDays: 0, soundRetentionDays: 0, trashRetentionDays: 0, versionRetentionDays: 0 });
     expect(ctx.repriseCapture.status().enabled).toBe(false);
     expect(JSON.parse(await readFile(path.join(workspaceDir, "restore", "state.json"), "utf8"))).toMatchObject({ consentReset: true });
     const [damaged] = await damagedDirs();
