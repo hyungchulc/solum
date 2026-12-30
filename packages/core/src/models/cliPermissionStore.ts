@@ -368,12 +368,7 @@ export class CliPermissionStore {
 
   /** Every CLI with its stored preset, in the order of `CLI_PERMISSION_CLIS`. */
   listPresets(): CliPermissionPresetEntry[] {
-    const rows = this.db.sqlite.prepare("SELECT cli, preset, updated_at FROM cli_permission_presets").all() as Row[];
-    const stored = new Map(rows.map((row) => [row.cli as string, row]));
-    return CLI_PERMISSION_CLIS.map((cli) => {
-      const row = stored.get(cli);
-      return { cli, preset: row ? normalizeCliPermissionPreset(row.preset) : DEFAULT_CLI_PERMISSION_PRESET, updatedAt: row ? row.updated_at as string : null };
-    });
+    return listCliPresets(this.db);
   }
 
   /**
@@ -714,6 +709,16 @@ export class CliPermissionStore {
     this.db.sqlite.prepare("UPDATE cli_bypass_consents SET invalidated_at = ?, invalidated_reason = ? WHERE cli = ? AND invalidated_at IS NULL")
       .run(isoOf(at), reason, cli);
   }
+}
+
+/** The stored choices, for whoever only looks: it makes no table and waits for no other writer. Without a table all are Manual. */
+export function listCliPresets(db: Pick<OneDb, "sqlite">): CliPermissionPresetEntry[] {
+  const rows = hasTable(db.sqlite, "cli_permission_presets") ? db.sqlite.prepare("SELECT cli, preset, updated_at FROM cli_permission_presets").all() as Row[] : [];
+  const stored = new Map(rows.map((row) => [row.cli as string, row]));
+  return CLI_PERMISSION_CLIS.map((cli) => {
+    const row = stored.get(cli);
+    return { cli, preset: row ? normalizeCliPermissionPreset(row.preset) : DEFAULT_CLI_PERMISSION_PRESET, updatedAt: row ? row.updated_at as string : null };
+  });
 }
 
 const hasTable = (sqlite: DatabaseSync, name: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name);

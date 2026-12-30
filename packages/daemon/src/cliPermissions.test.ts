@@ -700,6 +700,9 @@ describe("who can let a program do more, and for what (#525)", () => {
   });
 
   it("is on the list of what is allowed, and taking it back there counts as well", async () => {
+    const tables = () => ctx.db.sqlite.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name LIKE 'cli\\_%' ESCAPE '\\'").get()!.n;
+    expect((await ok("GET", "/api/permissions")).permissions.some(({ kind }: { kind: string }) => kind === "cli")).toBe(false);
+    expect(tables()).toBe(0);
     await ok("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" });
     await ok("POST", "/api/cli-permissions/codex/accept-bypass", acceptBody("codex", "0.163.0"));
     const { permissions } = await ok("GET", "/api/permissions"), programs = permissions.filter(({ kind }: { kind: string }) => kind === "cli");

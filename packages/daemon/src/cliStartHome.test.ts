@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CliPermissionStore, updateSettings } from "@solum/core";
+import { updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
@@ -104,7 +104,7 @@ it("runs with Bypass only where the user has chosen the program, and writes each
 });
 
 it("gives nothing of it to another program on this computer, or to the older chat route", async () => {
-  new CliPermissionStore(ctx.db).setPreset("claude", "auto");
+  await call("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" });
   await ask("Tidy my folder", "claude", open);
   await call("POST", "/api/chat", { message: "Tidy my folder", modelId: "claude" });
   expect(modes()).toEqual([`plan: ${LOCKED}`, `answer: ${LOCKED}`]);

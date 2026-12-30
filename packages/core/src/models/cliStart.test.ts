@@ -6,6 +6,7 @@ import { OneDb } from "../db/oneDb.js";
 import { PermissionStore } from "../security/permissions.js";
 import { updateSettings } from "../settings/settings.js";
 import { bypassCapabilityFingerprint, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_MAP, type CliPermissionCli } from "./cliPermissions.js";
+import { probeCliCapabilities } from "./cliPermissionProbe.js";
 import { CliPermissionStore } from "./cliPermissionStore.js";
 import { cliPresetOffers, type CliTurn } from "./cliStart.js";
 import { NO_TOOLS_RULE } from "./harness.js";
@@ -58,7 +59,11 @@ const runs = () => existsSync(runsFile()) ? readFileSync(runsFile(), "utf8").tri
 const TURN: CliTurn = { picked: true, outside: false };
 const ask = (modelId: string, turn: CliTurn | null = TURN, more: Partial<ChatRequest> = {}, signal?: AbortSignal) =>
   answerChat(db, { message: "List my folder.", modelId, contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 }, ...more }, { ...(turn && { turn }), ...(signal && { signal }) });
-const bypass = (cli: CliPermissionCli, version = "2.1.200") => {
+/** Each choice of the app comes after a look at the program. */
+const look = async (cli: CliPermissionCli) => { store.applyProbe(await probeCliCapabilities(cli)); };
+const auto = async (cli: CliPermissionCli) => { await look(cli); store.setPreset(cli, "auto"); };
+const bypass = async (cli: CliPermissionCli, version = "2.1.200") => {
+  await look(cli);
   const mapping = CLI_PERMISSION_MAP[cli].bypass as { args: readonly string[] };
   expect(store.acceptBypass({ cli, cliVersion: version, capabilityFingerprint: bypassCapabilityFingerprint(cli, version, mapping.args), termsVersion: CLI_BYPASS_TERMS_VERSION, affirmative: true })).not.toBeNull();
 };
@@ -83,9 +88,9 @@ describe("how a program is started by the choice of the user (#525)", () => {
 
   it("puts the flags of the choice in place of those that lock it down, and leaves the rest", async () => {
     install("claude"); install("codex"); install("agy");
-    store.setPreset("claude", "auto"); store.setPreset("codex", "auto");
+    await auto("claude"); await auto("codex");
     await ask("claude"); await ask("codex");
-    bypass("claude"); bypass("codex"); bypass("agy");
+    await bypass("claude"); await bypass("codex"); await bypass("agy");
     await ask("claude"); await ask("codex"); await ask("agy");
     const claude = ["-p", "--output-format", "stream-json", "--verbose", "--system-prompt-file", "instructions.txt", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence"];
     const codex = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "-c", 'web_search="disabled"',
@@ -101,14 +106,12 @@ describe("how a program is started by the choice of the user (#525)", () => {
     expect(runs().every(({ ours }) => !ours.length)).toBe(true);
     expect(runs()[0]!.system).toContain("The user lets you use your own tools");
     expect(runs().some(({ system, input }) => (system + input).includes(NO_TOOLS_RULE))).toBe(false);
-    // Each file is looked at once, not at each start.
-    expect(readFileSync(looksFile(), "utf8").trim().split("\n")).toHaveLength(6);
   });
 
   it("says in the answer and in both logs that it could act, and what was really sent", async () => {
     install("claude");
     updateSettings(db, { privacy: { keepSentText: true } });
-    bypass("claude");
+    await bypass("claude");
     const { routing } = await ask("claude");
     expect(routing!.why!.map(({ key }) => key)).toEqual(["Chosen by you.", "It could use its own tools without any question: Bypass permissions."]);
     const [sent] = new SentLog(db).list({}).entries;
@@ -122,14 +125,14 @@ describe("how a program is started by the choice of the user (#525)", () => {
     await expect(ask("claude")).rejects.toThrow("broken");
     expect(store.listAudit().entries[0]).toMatchObject({ outcome: "failed", exitCode: 3 });
     install("claude");
-    store.setPreset("claude", "auto");
+    await auto("claude");
     expect(await reason("claude")).toContain("Auto (approve for me)");
     expect(store.listAudit().entries).toHaveLength(2);
   });
 
   it("gives nothing to whatever is not a message of the user in the chat", async () => {
     install("claude");
-    bypass("claude");
+    await bypass("claude");
     await ask("claude", null);
     await ask("claude", TURN, { usedFor: "channel" });
     await ask("claude", TURN, { usedFor: "answer_eval" });
@@ -140,20 +143,20 @@ describe("how a program is started by the choice of the user (#525)", () => {
 
   it("keeps private mode, text from outside and a program that Auto has picked above the choice", async () => {
     install("claude");
-    bypass("claude");
+    await bypass("claude");
     expect(await reason("claude", { picked: false, outside: false })).toContain("only when you choose the program yourself");
     expect(await reason("claude", { picked: true, outside: true })).toContain("uses the web or a tool");
     updateSettings(db, { privacy: { privateMode: true } });
     expect(await reason("claude")).toContain("private mode is on");
     expect(runs().map(({ args }) => args)).toEqual([LOCKED.claude, LOCKED.claude, LOCKED.claude]);
     updateSettings(db, { privacy: { privateMode: false } });
-    store.setPreset("claude", "auto");
+    await auto("claude");
     expect(await reason("claude", { picked: false, outside: false })).toContain("Auto (approve for me)");
   });
 
   it("goes back to Manual when the program is another one than it was chosen for, and stays there", async () => {
     install("claude");
-    bypass("claude");
+    await bypass("claude");
     await ask("claude");
     install("claude", { version: "2.1.201" });
     expect(await reason("claude")).toContain("does not fit the installed program now");
@@ -165,19 +168,26 @@ describe("how a program is started by the choice of the user (#525)", () => {
     expect(runs().at(-1)!.args).toEqual(LOCKED.claude);
   });
 
+  it("does not take a choice that was made without a look at the program", async () => {
+    install("claude");
+    store.setPreset("claude", "auto");
+    expect(await reason("claude")).toContain("does not fit the installed program now");
+    expect(runs().map(({ args }) => args)).toEqual([LOCKED.claude]);
+  });
+
   it("does not guess: a help without the option, or a program that does not say its version, runs in Manual", async () => {
     install("codex", { help: "Options:\n  -s, --sandbox <MODE>\n          Sandbox [possible values: read-only]\n" });
-    store.setPreset("codex", "auto");
+    await auto("codex");
     expect(await reason("codex")).toContain("does not fit the installed program now");
     install("claude", { version: "newest" });
-    store.setPreset("claude", "auto");
+    await auto("claude");
     expect(await reason("claude")).toContain("does not fit the installed program now");
     expect(runs().map(({ args }) => args)).toEqual([LOCKED.codex, LOCKED.claude]);
   });
 
   it("ends what is running as soon as it is taken back", async () => {
     install("claude", { then: `fs.writeFileSync(${JSON.stringify(join(dir, "up"))}, ""); setInterval(() => {}, 1000);` });
-    bypass("claude");
+    await bypass("claude");
     const asked = ask("claude").catch((error: Error) => error);
     await vi.waitFor(() => expect(existsSync(join(dir, "up"))).toBe(true), { timeout: 15_000 });
     expect(store.revokeBypass("claude")).toBe(true);

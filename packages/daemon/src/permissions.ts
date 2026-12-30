@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import {
-  appPluginPermission, assertExecutionAllowed, channelPermission, CLI_NAMES, cliPermission, CliPermissionStore, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
+  appPluginPermission, assertExecutionAllowed, channelPermission, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
   type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -105,7 +105,7 @@ function appPlugins({ appPlugins }: SolumContext): Found[] {
 
 /** What each program may do when a message in the chat starts it. In Manual it may do nothing, so that is not on the list. */
 function programs({ db }: SolumContext): Found[] {
-  return new CliPermissionStore(db).listPresets().filter(({ preset }) => preset !== "manual").map(({ cli, preset, updatedAt }): Found => ({
+  return listCliPresets(db).filter(({ preset }) => preset !== "manual").map(({ cli, preset, updatedAt }): Found => ({
     id: cliPermission(cli), kind: "cli", name: CLI_NAMES[cli], level: preset === "bypass" ? "free" : "on", ...(updatedAt && { since: updatedAt }), tracked: true,
   }));
 }
