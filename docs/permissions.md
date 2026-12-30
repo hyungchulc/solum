@@ -370,7 +370,8 @@ and the wiring into `providers.ts` / `askModel` come in following slices.
   again. A pre-Slice-7 database (one row per CLI, `cli` as key) is migrated in place on the first store open inside a
   `BEGIN IMMEDIATE` transaction (schema creation and migration are one atomic step) without losing that snapshot; an
   orphan `cli_permission_probes_snapshot` left by an interrupted older migration is merged back rather than ignored
-  (orphan rows first, then the main table's rows in insertion order, deduplicated — so the main history's insertion
+  (orphan rows not already in the main table first, then all main rows in insertion order — orphan copies equal to a
+  main row are dropped, while a main history that repeats a tuple keeps every repeat — so the main history's insertion
   order, not the wall clock, decides the latest snapshot), and a failure inside the migration rolls back to the legacy
   table. `GET /api/cli-permissions/probes` reads the tables directly (`listProbeHistory`) without opening the store,
   so the first read of a legacy workspace creates or migrates no schema; next to an orphan it shows the same merged

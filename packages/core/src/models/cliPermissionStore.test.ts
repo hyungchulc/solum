@@ -828,7 +828,7 @@ describe("probe history listing and pruning (#525, Slice 7)", () => {
     insertLegacy("cli_permission_probes_snapshot", "codex", "0.163.0", "2026-12-29T00:00:00.000Z");
     insertLegacy("cli_permission_probes_snapshot", "claude", "2.1.197", "2026-12-29T01:00:00.000Z");
     const afterCopy = new CliPermissionStore(db, clock);
-    expect(afterCopy.listProbes().map(({ cli, cliVersion }) => `${cli}@${cliVersion}`)).toEqual(["claude@2.1.197", "codex@0.163.0"]);
+    expect(afterCopy.listProbes().map(({ cli, cliVersion }) => `${cli}@${cliVersion}`)).toEqual(["codex@0.163.0", "claude@2.1.197"]);
     expect(afterCopy.getProbeSnapshot("codex")).toMatchObject({ cliVersion: "0.163.0" });
     expect(tables()).toEqual(["cli_permission_probes"]);
     afterCopy.setPreset("codex", "auto");
@@ -863,6 +863,23 @@ describe("probe history listing and pruning (#525, Slice 7)", () => {
     expect(clockBack.listProbes().map(({ cliVersion }) => cliVersion)).toEqual(["2.1.199", "2.1.197"]);
     clockBack.setPreset("claude", "auto");
     expect(clockBack.applyProbe({ cli: "claude", status: "ok", capabilities: verified("claude", "auto", "2.1.200") }))
+      .toMatchObject({ invalidated: true, currentMode: "manual", reason: "version_changed" });
+
+    // A main history that legitimately repeats an earlier tuple (A → B → A at the same times) keeps every main row and
+    // only drops the orphan copy that equals one of them, so the last A — not B — stays the baseline.
+    reset();
+    db.sqlite.exec("CREATE TABLE cli_permission_probes (id INTEGER PRIMARY KEY, cli TEXT NOT NULL, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    const insertMain = db.sqlite.prepare("INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at) VALUES (?, ?, ?, ?)");
+    insertMain.run("claude", "2.1.197", "fp-2.1.197", "2026-12-29T00:00:00.000Z");
+    insertMain.run("claude", "2.1.198", "fp-2.1.198", "2026-12-29T01:00:00.000Z");
+    insertMain.run("claude", "2.1.197", "fp-2.1.197", "2026-12-29T00:00:00.000Z");
+    db.sqlite.exec(legacyTable("cli_permission_probes_snapshot"));
+    insertLegacy("cli_permission_probes_snapshot", "claude", "2.1.197", "2026-12-29T00:00:00.000Z");
+    const repeats = new CliPermissionStore(db, clock);
+    expect(repeats.listProbes().map(({ cliVersion }) => cliVersion)).toEqual(["2.1.197", "2.1.198", "2.1.197"]);
+    expect(repeats.getProbeSnapshot("claude")).toMatchObject({ cliVersion: "2.1.197", probedAt: "2026-12-29T00:00:00.000Z" });
+    repeats.setPreset("claude", "auto");
+    expect(repeats.applyProbe({ cli: "claude", status: "ok", capabilities: verified("claude", "auto", "2.1.198") }))
       .toMatchObject({ invalidated: true, currentMode: "manual", reason: "version_changed" });
 
     // The read-only listing shows the merged order even when the main table is empty next to the orphan, and writes nothing.

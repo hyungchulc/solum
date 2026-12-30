@@ -701,29 +701,34 @@ export class CliPermissionStore {
 const hasTable = (sqlite: DatabaseSync, name: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name);
 
 /**
- * Every probe row in insertion order, without writing: an orphan snapshot's rows first (its rowid order — they predate
- * the main table), then the main table's rows (its id order, or rowid for a legacy table), deduplicated. This is the
- * exact order the migration inserts, so the main history's own insertion order decides which row is latest even when
- * the wall clock moved backwards between the orphan and the main table.
+ * Every probe row in insertion order, without writing: an orphan snapshot's rows that are not already present in the
+ * main table first (orphan rowid order — they predate the main table), then every main table row in its own id order
+ * (rowid for a legacy table), repeats included. An orphan row equal to a main row is dropped as the duplicate copy it
+ * is; a main history that legitimately repeats a tuple (A → B → A) keeps all its rows. This is the exact order the
+ * migration inserts, so the main history's own insertion order decides which row is latest even when the wall clock
+ * moved backwards between the orphan and the main table.
  */
 function probeHistoryRows(sqlite: DatabaseSync): Row[] {
   const mainColumns = hasTable(sqlite, "cli_permission_probes")
     ? sqlite.prepare("PRAGMA table_info(cli_permission_probes)").all() as Row[] : [];
   const orphan = hasTable(sqlite, "cli_permission_probes_snapshot");
-  const rows: Row[] = [];
-  if (orphan) {
-    rows.push(...sqlite.prepare("SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes_snapshot ORDER BY rowid").all() as Row[]);
-  }
+  const keyOf = (row: Row) => JSON.stringify([row.cli, row.cli_version, row.capability_fingerprint, row.probed_at]);
+  const mainRows: Row[] = [];
   if (mainColumns.length > 0) {
     const order = mainColumns.some((column) => column.name === "id") ? "id" : "rowid";
-    rows.push(...sqlite.prepare(`SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes ORDER BY ${order}`).all() as Row[]);
+    mainRows.push(...sqlite.prepare(`SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes ORDER BY ${order}`).all() as Row[]);
   }
-  const seen = new Set<string>(), out: Row[] = [];
-  for (const row of rows) {
-    const key = JSON.stringify([row.cli, row.cli_version, row.capability_fingerprint, row.probed_at]);
-    if (seen.has(key)) continue;
-    seen.add(key); out.push(row);
+  const mainKeys = new Set(mainRows.map(keyOf));
+  const out: Row[] = [];
+  if (orphan) {
+    const seenOrphan = new Set<string>();
+    for (const row of sqlite.prepare("SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes_snapshot ORDER BY rowid").all() as Row[]) {
+      const key = keyOf(row);
+      if (mainKeys.has(key) || seenOrphan.has(key)) continue;
+      seenOrphan.add(key); out.push(row);
+    }
   }
+  out.push(...mainRows);
   return out;
 }
 
