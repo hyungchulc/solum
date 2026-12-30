@@ -11,14 +11,14 @@ Settings, Advanced, Sync between your devices. It is off until you turn it on. S
 | Records: title, text, type, status, dates, tags, other details, and where they are from | Attached files and recordings. A record comes without them, and does not say so on the other device |
 | Links between records, bookmarks, and what is in the trash | The history of a record. Each device keeps its own, also of what came in |
 | Chats: name, pin, messages, answers, their sources and the tools that were used | The model that you picked for a chat, the choice for a forest, and messages that wait to be sent. Files in a message come as names |
-| | Messages that you kept on this computer (a private turn), the receipts of a note saved here or of a Task planned here, and a chat that has only private messages |
+| | Messages that you kept on this computer (a private turn), the receipts of a note saved here of a Task planned here or of a job proposed here, and a chat that has only private messages |
 | | Captures of the screen, and samples that you have not changed |
 | | Settings, rules, dashboards, saved views, profiles, memory, jobs, imports |
 | | Passwords, connections, everything that you have allowed, and all logs |
 
 `packages/core/src/sync/contents.ts` has a decision about every table, and about every column of those that are synced. A test fails for a new one that nobody has decided about.
 
-A message that you kept on this computer never leaves it. Only the shared messages of a chat are sent, and the receipts of a note that was saved in a chat (`savedNote`) and of a Task that was planned in one (`taskProposal`) stay out of the tool steps that are sent. Sync never takes such a message away either: a newer version or a deletion from another device changes only what was shared, so a private message stays here, and so does the turn a saved-note Undo is bound to. A chat with no shared message stays here as well. When a chat was named after a private first message, that name does not go: the other device names it after the first shared message, until you name the chat yourself.
+A message that you kept on this computer never leaves it. Only the shared messages of a chat are sent, and the receipts of a note that was saved in a chat (`savedNote`) of a Task that was planned in one (`taskProposal`) and a job that was proposed in one (`jobProposal`) stay out of the tool steps that are sent. Sync never takes such a message away either: a newer version or a deletion from another device changes only what was shared, so a private message stays here, and so does the turn a saved-note Undo is bound to. A chat with no shared message stays here as well. When a chat was named after a private first message, that name does not go: the other device names it after the first shared message, until you name the chat yourself.
 
 ## Turning it on
 
