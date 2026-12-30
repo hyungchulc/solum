@@ -198,7 +198,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   requestClose.current=()=>navigate(close)
   const dialog = useRef<HTMLDialogElement>(null)
   const current = settingsTabs.find(item => item.id === tab)!
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current!, previous = document.activeElement as HTMLElement | null
     element.showModal()
     const request=()=>requestClose.current();element.addEventListener('solum:settings-close-request',request)

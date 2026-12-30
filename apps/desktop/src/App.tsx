@@ -460,11 +460,12 @@ export default function App() {
   }
   /** After choosing another view, focus its heading unless something else was given focus in the same turn. */
   const focusHeading = () => {
-    const from = document.activeElement
+    // A palette that closes gives the focus back to where it was opened from.
+    const from = [document.activeElement,paletteReturn.current]
     requestAnimationFrame(()=>{
       const active = document.activeElement
       // A control that was focused on purpose after the choice (another toolbar button, a field) keeps that focus.
-      const untouched = active === from || !active || active === document.body || active === document.documentElement
+      const untouched = from.includes(active) || !active || active === document.body || active === document.documentElement
       if (untouched && heading.current?.isConnected) heading.current.focus()
     })
   }
@@ -542,7 +543,7 @@ export default function App() {
     return()=>{live=false;stops.forEach(stop=>stop())}
   },[data?.workspaceKey])
   if(waiting)return <RecoveryScreen waiting={waiting} refresh={refresh} refreshing={refreshing} problem={error}/>
-  if (!data) return <main className="loading-screen">
+  if (!data) return <main className="loading-screen" data-tauri-drag-region>
     <Mark width={40}/>
     {error ? <>
       <h1>{t('Couldn’t load your workspace')}</h1>
