@@ -111,6 +111,7 @@ export const NOT_WATCHED: Readonly<Record<string, string>> = {
   "apple-notes": "Read only on a press, on this Mac and without a sign-in. The card says at once when macOS or the app refuses, and nothing is read ahead that could grow old unseen.",
   "apple-contacts": "Looked up only on a press, on this Mac and without a sign-in. Nothing of it is kept.",
   "apple-mail": "Searched only on a press, on this Mac and without a sign-in. Nothing of it is kept.",
+  notion: "Read once for an import that the user has begun and watches. The token is only in memory, and nothing is read again later.",
   "model-keys": "A key for a model company is used only for a message or a job. The answer, or the notice of the job, says why it did not work.",
   sync: "The sync folder is on this computer, and no timer of this build uses it.",
 };

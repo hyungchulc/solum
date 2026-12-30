@@ -123,6 +123,8 @@ it('is where a notice about this account leads, and not where one of another or 
   const led = async (source:string,id:string,later=0) => {
     cleanup(); openedConnection.set({source,account:id}); vi.setSystemTime(Date.now()+later)
     show(); await screen.findByRole('article',{name:'iCloud'})
+    // Its card goes to itself once it is drawn.
+    await act(async()=>{})
     return document.activeElement?.getAttribute('aria-label')??null
   }
   vi.useFakeTimers({shouldAdvanceTime:true})

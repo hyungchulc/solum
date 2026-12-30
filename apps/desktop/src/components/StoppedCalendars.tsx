@@ -6,7 +6,7 @@ import { stamp } from './ui'
 
 const EVERY = 60_000
 
-/** A line for each calendar and task list that has stopped, over what One DB shows of it (#721). `always` is for the calendar, where an event that is missing is as wrong as an old one. */
+/** A line for each calendar and task list that has stopped, over what One DB shows of it. `always` is for the calendar, where an event that is missing is as wrong as an old one. */
 export function StoppedCalendars({ records, always, fresh }: { records: readonly OneDbRecord[]; always: boolean; /** Changes when the workspace was read again. */ fresh: unknown }) {
   const api = useApi(), { t, locale } = useI18n()
   const [accounts, setAccounts] = useState<CalendarAccountInfo[]>([])
