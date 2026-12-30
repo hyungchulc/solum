@@ -1,7 +1,7 @@
 import { createDecipheriv, hkdfSync } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath, statfs, type FileHandle } from "node:fs/promises";
-import { dirname, extname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { mediaType } from "../mediaType.js";
 import { told } from "../texts.js";
 
@@ -33,22 +33,6 @@ async function readFully(file: FileHandle, target: Buffer, position: number): Pr
     const { bytesRead } = await file.read(target, done, target.length - done, position + done);
     if (!bytesRead) throw damaged();
     done += bytesRead;
-  }
-}
-
-const SQLITE_HEADER = "SQLite format 3\0";
-const DB_EXTENSIONS = new Set([".db", ".sqlite", ".sqlite3"]);
-
-export async function detectFormat(path: string): Promise<"sqlite" | "jsonl" | "unreadable"> {
-  const file = await open(path, "r");
-  try {
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(4096), 0, 4096, 0);
-    const head = buffer.subarray(0, bytesRead);
-    if (head.toString("latin1", 0, 16) === SQLITE_HEADER) return "sqlite";
-    if (DB_EXTENSIONS.has(extname(path).toLowerCase()) || head.includes(0)) return "unreadable";
-    return "jsonl";
-  } finally {
-    await file.close();
   }
 }
 

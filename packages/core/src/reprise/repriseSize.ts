@@ -5,8 +5,8 @@ import { setImmediate } from "node:timers/promises";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
 import type { RepriseSize } from "../types.js";
-import { COPY_ROOM, detectFormat, placeOf, ROOM } from "./repriseFiles.js";
-import { CAPTURE_TABLES } from "./repriseMigration.js";
+import { COPY_ROOM, placeOf, ROOM } from "./repriseFiles.js";
+import { CAPTURE_TABLES, detectFormat } from "./repriseMigration.js";
 import { repriseLibraryAt } from "./repriseVault.js";
 
 type Found = { kind: "pictures" | "recordings" | "movies"; path: string };
