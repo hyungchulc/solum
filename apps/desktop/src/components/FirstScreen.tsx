@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { CalendarDays } from 'lucide-react'
-import { DASHBOARD_CARD_DEFAULT_SPANS, createDefaultDashboardLayout, readDashboardLayout, type DashboardCard, type DashboardCardKind, type DashboardLayout } from '../../../../packages/core/src/settings/dashboardLayout'
+import { DASHBOARD_CARD_DEFAULT_SPANS, type DashboardCard, type DashboardCardKind } from '../../../../packages/core/src/settings/dashboardLayout'
 import type { QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
 import type { Bootstrap, Notice, OneDbRecord } from '../api'
+import { useFirstScreenLayout } from '../firstScreenLayout'
 import { intlLocale, useI18n, type MessageKey } from '../i18n'
 import { jobName } from '../i18n/jobLabels'
 import { timeLeft } from '../schedule'
 import { useApi } from '../workspace'
 import { CompactUsage } from './CompactUsage'
 import { DashboardPicker } from './Dashboard'
+import { FirstScreenEditor } from './FirstScreenEditor'
 import { LiveActivity, type LiveActivityData } from './LiveActivity'
 import { useWords, noticePage, type NoticePage } from './NoticeCenter'
 import { dateOf, shortDate, StatusDot } from './ui'
@@ -114,22 +117,20 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
   /** The button for the chat. */
   chat: ReactNode
 }) {
-  const { t } = useI18n(), api = useApi(), now = useNow(true)
-  const [layout, setLayout] = useState<DashboardLayout>(createDefaultDashboardLayout)
-  useEffect(() => {
-    let live = true
-    // Without an answer the default stays, which has everything.
-    api.dashboardLayout().then(answer => { if (live) setLayout(readDashboardLayout(answer.layout)) }).catch(() => undefined)
-    return () => { live = false }
-  }, [api])
+  const { t } = useI18n(), arrangement = useFirstScreenLayout(), { layout } = arrangement
+  const shown = layout?.cards.filter(card => !card.hidden) ?? [], empty = !!layout && !shown.length
+  const now = useNow(shown.some(({ kind }) => kind === 'today-calendar'))
+  const [arranging, setArranging] = useState(false), arrange = useRef<HTMLButtonElement>(null)
+  const nameOf = (card: DashboardCard) => card.label ?? t(names[card.kind])
   const latest = useRef(refresh); latest.current = refresh
   // What a task or a job has made is there when it ends, and not only with the next look.
   const running = activity.running + activity.waiting, before = useRef(running)
   useEffect(() => { if (running < before.current) void latest.current(); before.current = running }, [running])
   useEffect(() => {
+    if (empty) return
     const timer = setInterval(() => { if (document.visibilityState !== 'hidden') void latest.current() }, LOOK_MS)
     return () => clearInterval(timer)
-  }, [])
+  }, [empty])
   const notes = useMemo(() => data.records.filter(record => record.type === 'note' && record.status !== 'archived').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, NOTES), [data.records])
   const answering = data.models.filter(model => model.available && model.id !== 'solum-local' && model.kind !== 'builtin')
   const body = useCallback((card: DashboardCard): ReactNode => {
@@ -143,12 +144,17 @@ export function FirstScreen({ data, activity, quotas, refresh, open, go, openMod
       default: return null
     }
   }, [activity, answering, data, go, notes, open, openModelSettings, quotas, t])
+  // Its button is at the end, and what it opens is at the top, where it stays while the cards below it change.
+  const done = () => { flushSync(() => setArranging(false)); arrange.current?.focus({ preventScroll: true }) }
   return <div className="first-screen">
-    <div className="first-grid">{layout.cards.filter(card => !card.hidden).map(card => <section key={card.id} className="card first-card" data-kind={card.kind} data-running={card.kind === 'live-activity' && activity.running > 0 || undefined}
+    {arranging && <FirstScreenEditor arrangement={arrangement} nameOf={nameOf} done={done}/>}
+    {empty && <p className="muted">{t('Every part is hidden. Under “Arrange the first screen”, the eye shows one again.')}</p>}
+    <div className="first-grid">{shown.map(card => <section key={card.id} className="card first-card" data-kind={card.kind} data-running={card.kind === 'live-activity' && activity.running > 0 || undefined}
       style={{ gridColumn: `span ${card.span ?? DASHBOARD_CARD_DEFAULT_SPANS[card.kind]}` }} aria-label={card.label ?? t(names[card.kind])}>
       <h3>{card.kind === 'today-calendar' && <CalendarDays aria-hidden="true"/>}<span dir="auto">{card.label ?? t(names[card.kind])}</span></h3>
       {card.kind === 'today-calendar' ? <Today data={data} now={now} open={open} go={go}/> : body(card)}
     </section>)}</div>
+    {layout && !arranging && <div className="flex justify-end mt-4"><button ref={arrange} type="button" className="btn" onClick={() => setArranging(true)}>{t('Arrange the first screen')}</button></div>}
     {chat}
   </div>
 }
