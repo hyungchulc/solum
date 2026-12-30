@@ -4,6 +4,8 @@ import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
+import { isOnce } from "./scheduler/cron.js";
+import { OwnJobs } from "./scheduler/ownJobs.js";
 import { AgentAsks } from "./security/agentAsks.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, RunLate, SchedulerJob, SchedulerRunRecord } from "./types.js";
@@ -26,6 +28,8 @@ export type Notice = {
   /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
   | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear" }
   | { kind: "job_failed"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
+  /** A job of the user has an answer, and they wanted to hear of it. */
+  | { kind: "job_done"; job: Pick<SchedulerJob, "id" | "type" | "name">; noteId?: string }
   /** Runs by the schedule that came late, or that stand for earlier times without a run. One notice for all that were held up by the same thing. */
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
   | { kind: "eval_low"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
@@ -106,32 +110,34 @@ export class Notices {
   /**
    * By the last run of each job that is on. While the scheduler is paused, only the user starts jobs, and sees how they end.
    * `held` are the last runs of jobs that are off or paused. They are no notice now, and not over either.
+   * An answer that the user wanted to hear of is there whatever has become of the job since. So is a single run that failed: it is off by then.
    */
   private jobs(now: Date): { notices: Fresh[]; held: Set<string> } {
     const { scheduler } = getSettings(this.db);
     const rows = this.db.sqlite.prepare(
-      `SELECT j.id, j.name, j.type, j.enabled, j.owner, r.id AS run, r.finished_at, r.status, r.summary, r.metrics, r.late FROM scheduler_jobs j
+      `SELECT j.id, j.name, j.type, j.enabled, j.owner, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics, r.late FROM scheduler_jobs j
        JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)`,
     ).all();
-    const held = new Set<string>(), since = new Date(now.getTime() - TASK_FOR_MS).toISOString();
+    const held = new Set<string>(), wanted = new OwnJobs(this.db).withNotice();
+    const since = new Date(now.getTime() - TELL_FOR_MS).toISOString(), lateSince = new Date(now.getTime() - TASK_FOR_MS).toISOString();
     const lates = new Map<string, Extract<Fresh, { kind: "jobs_late" }>>();
     const notices = rows.flatMap((row): Fresh[] => {
       const late = typeof row.late === "string" ? JSON.parse(row.late) as RunLate : undefined;
       const lateId = late?.until ? `late:${late.why}:${late.until}` : `late:${row.run}`;
-      if (!scheduler.enabled || row.enabled !== 1 || row.owner === "disabled") {
+      const job = { id: row.id as string, name: row.name as string, type: row.type as SchedulerJob["type"] };
+      const at = row.finished_at as string, run = row.run as string, metrics = JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"];
+      if (wanted.has(job.id) && row.status === "ok") return at < since ? [] : [{ id: `run:${row.run}`, kind: "job_done", at, job, ...(metrics.noteId && { noteId: metrics.noteId as string }) }];
+      if (!scheduler.enabled || row.enabled !== 1 && !isOnce(row.schedule as string) || row.owner === "disabled") {
         held.add(`run:${row.run}`).add(`cases:${row.run}`).add(lateId);
         return [];
       }
-      const job = { id: row.id as string, name: row.name as string, type: row.type as SchedulerJob["type"] };
-      const at = row.finished_at as string, run = row.run as string;
       // While another job ran, Solum was at work all the time. The history of the run says that, and it is no news.
-      if (late && late.why !== "busy" && at >= since) {
+      if (late && late.why !== "busy" && at >= lateSince) {
         const { due, missed, ...reason } = late, group = lates.get(lateId) ?? { id: lateId, kind: "jobs_late" as const, at, jobs: [], ...reason };
         group.jobs.push({ ...job, run, due, ...(missed && { missed }) });
         lates.set(lateId, { ...group, at: at > group.at ? at : group.at });
       }
       if (row.status === "error") return [{ id: `run:${row.run}`, kind: "job_failed", at, run, job, summary: row.summary as string }];
-      const metrics = JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"];
       const score = metrics[SCORES[job.type] ?? ""];
       const found: Fresh[] = [];
       // Without a page to test, the score is 0 and says nothing.

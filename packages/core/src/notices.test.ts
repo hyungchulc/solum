@@ -228,6 +228,8 @@ describe("runs that came late", () => {
     late("brief", { due, why: "started", until }, "error");
     expect((await list(now)).map(({ kind }) => kind).sort()).toEqual(["job_failed", "jobs_late"]);
   });
+});
+
 it("tells once for each agent that asks for the memory, until it is answered, and again when it asks anew", async () => {
   let at = new Date("2030-01-01T10:00:00Z");
   const grants = new ForestReadGrants(db, () => at), all = { scope: { kind: "all" } } as const;

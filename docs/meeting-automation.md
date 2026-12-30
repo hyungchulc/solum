@@ -12,13 +12,14 @@ There is no new UI setting or OS permission request in this slice.
 | Start/end | #125 manual start/pause/end from Home/Meetings and the in-app shortcut. WebView microphone + AudioWorklet, an owned recording lease and bounded PCM upload to One DB WAV. | Verified joined/end source, device-local opt-in, macOS microphone/system-audio acquisition/permission ownership, actual global notification and recording state. |
 | Transcript | #125 preserves manually supplied text, timestamps and speaker labels; #289 native Swift file speech foundation. #301 open one-shot explicit file process bridge. | Pass only the finalized owned audio file to the authorized on-device recognizer; write transcript to the same unchanged completed record; durable pending/failed state and retry/cancel. |
 | Summary | #126 manual review-and-save with existing structured decisions/todos/points; `summarizeMeeting` uses the chosen model or `pickedNotes` with no model. | Opt-in automatic local summary after a successful complete transcript; durable source-bound idempotent publication, notification after commit, explicit external-provider consent and a separately approved Memory Hub write/proposal. |
-| Mid-meeting assistance | #128/#129 in-app captions (also during a recording of Solum, see below) and latest-turn answer/auto-answer after silence with user-selected privacy/model and existing approval flow. Browser speech fails closed if local recognition cannot be proven. | Native local live recognizer and optional system audio, cross-app overlay/shortcut, exclusion/source checks immediately before acquisition and every provider dispatch. |
+| Mid-meeting assistance | #128/#129 in-app captions (also during a recording of Solum, see below) and latest-turn answer/auto-answer after silence with user-selected privacy/model and existing approval flow. Browser speech fails closed if local recognition cannot be proven. An opt-in [window above other apps](native-captions.md) shows the captions and the answer, with device-local global shortcuts. | Native local live recognizer and optional system audio, cross-app overlay/shortcut, exclusion/source checks immediately before acquisition and every provider dispatch. |
 
 ## One microphone in the app (#492)
 
 `apps/desktop/src/microphone.ts` owns the microphone of a window. What uses it asks for a hold with its purpose (`recording`,
-`captions`) after a press of the user. The meeting assistant gets what the captions hear and opens nothing. Dictation and a voice
-mode do not exist yet; when they do, each is one more purpose there and not another `getUserMedia`.
+`captions`, `voice`) after a press of the user. The meeting assistant gets what the captions hear and opens nothing. Speaking a
+message ([below](#speaking-a-message-184)) is `voice`. A voice mode does not exist yet; when it does, it is one more purpose there and
+not another `getUserMedia`.
 
 | What happens | Before | Now |
 |---|---|---|
@@ -38,6 +39,32 @@ itself.
 What this does not do, and the native side has to: one capture for a recording and the on-device recognition on macOS, system
 audio, lock, sleep and route changes from the system itself, the gain that other programs see, and a check on a packaged Mac app that
 the indicator of the system goes off.
+
+## Speaking a message (#184)
+
+The microphone button of Home (`components/VoiceInput.tsx`) puts what is said into the message field while it is held. `voice.ts` says
+when that begins and ends, `voiceText.ts` how the words are joined with what is there, and `voiceSpeech` in `speech.ts` is a second
+recognizer beside the one of the captions, with the same engine and the same owner of the microphone. In the Mac app `macSpeech.ts` comes
+before that: it hears the message and gives it to the helper that also transcribes recordings.
+
+| Question | Answer |
+|---|---|
+| Where is the speech recognized? | On the Mac by its helper, if there is one and macOS allows it and has the language (`whereNow`, asked before every start and by the line in Settings). Else in the engine of the window, as for the captions. Only one that has the switch `processLocally`, says that the language is there and takes the switch counts as local. It is asked before every start. The recognition of WebKit, which the Mac app has, is not known to have that switch, so there Solum is expected not to promise it, whatever macOS does. |
+| How does the helper of the Mac get it? | The microphone fills the memory of the window while the button is held. After that `POST /api/speech` gives it to `solumd` as one WAV of at most two minutes. The owner of the helper (`nativeSpeechOwner.ts`) writes it into a private folder of the workspace (`.solum-speech-…` as for a recording, `0700`, the file `0400`), has it recognized in pieces of at most a minute as a recording, and removes it on every end: words, failure, `Esc`, timeout (125 seconds), incognito, another workspace, and the end of `solumd`. After a crash the next start removes it, by the note that it has in `locks`. It is in no record, table, backup, export or log. |
+| What does the user see? | “Listening” without words, then “Turning it into text…”. When a part could not be recognized, the rest is there, the note says so, and it is not sent. The same holds when something was written meanwhile. |
+| And when the helper cannot? | The note says why in a sentence. For the permission of macOS it has the button of the meetings that lets macOS ask, or the way to System Settings, and nothing else, because the engine of WebKit needs the same permission. For a language, a recording that is transcribed just now, incognito, or a helper that does not work, the engine of the window can listen, under the next line. When that was allowed already, the note says while it listens that the sound may leave and why. Sound that was recorded for the helper never goes to another engine. |
+| Who may use the route? | Only the packaged app for the workspace that it shows, as for a retry of a transcription. One message at a time, none while a recording is transcribed, and none in incognito. A recording that ends meanwhile waits for the message. One that is being recorded goes on, on the same microphone. |
+| And where nothing can be promised? | Nothing is heard until the user allows it, once, beside the button or in Settings (`general.voiceElsewhere`, off at first, and a restore never switches it on). Never in private mode or for a chat that stays on this computer: a name cannot be taken out of a sound. |
+| What ends it? | Letting go, or the next press after a short one. Also `Esc`, two minutes, a hidden window, another view, a window that loses the focus while the button is held, captions that begin, a recognition or a microphone that fails, and `solumd`, which is asked every three seconds. The microphone is closed at once. The engine of the window has two seconds for its last words, and the helper of the Mac the time that it needs. |
+| What becomes of the words? | They are put at the cursor, after a syllable that is being composed. After `Esc`, and when incognito or another workspace begins, they are dropped. Only the user's own letting go can send, and only with `general.voiceSendOnRelease`. |
+| A recording at the same time? | Both go on, as with the captions: one stream with the helper of the Mac or where the engine takes a track, else a second microphone and a line that says so. |
+| The captions at the same time? | An engine has one recognition at a time. A press while the captions listen is refused, and captions that begin end the message. |
+
+No sound is kept. Not there: a conversation without hands, spoken answers, a global shortcut, Quick Ask and the
+timeline, and a cloud recognition of Solum's own. The recognizer of `native/macos-speech` takes finished files only, so
+words while somebody speaks need a live one there. Tests have a made-up engine, microphone and helper; the packaged Mac app, its
+questions for the microphone and the speech recognition, how long the helper takes, and real Korean, Japanese and English speech are
+untested.
 
 Reprise's [MeetingDetector at ac7fc33](https://github.com/hyungchulc/reprise/blob/ac7fc332b4d579930fe757f8b393285ab9345fb6/Sources/Reprise/MeetingDetector.swift)
 uses exposed window/bundle/URL metadata, filters pre-join/lobby/idle titles, and

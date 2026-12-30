@@ -17,7 +17,7 @@ const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
 export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'
-const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
+const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
 const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security'} as const satisfies Record<NoticePage,MessageKey>
 
 /** Bring the Solum window forward after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
@@ -43,6 +43,7 @@ function useWords(memory:MemorySystemKind) {
         return others.length?{title:t('{count} jobs did not run on time',{count:formatNumber(locale,notice.jobs.length)}),detail:lateReason(notice,t,locale)+' '+notice.jobs.map(name).join(', ')}
           :{title:t('{job} did not run on time',{job:name(first)}),detail:lateText({...notice,...first},t,locale)}
       }
+      case 'job_done': return {title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
       case 'eval_low': return {title:t('{job} scored {score}%',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t),score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
       case 'case_failed': return {title:t('Saved cases that failed: {failed} of {count}',{failed:formatNumber(locale,notice.failed),count:formatNumber(locale,notice.cases)}),detail:t('{job} has asked the questions again that you saved from rated answers.',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)})}
       case 'memory_list': return {title:t('Solum began a new list of proposals for {memory}',{memory:memoryNames[notice.system]}),detail:t('The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}',{file:notice.file})}
