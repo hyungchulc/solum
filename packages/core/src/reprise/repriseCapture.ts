@@ -35,6 +35,8 @@ export interface RepriseCaptureOptions {
   skipSecureFields?: () => boolean;
   /** Read on every check too, and before any other one. */
   incognito?: () => boolean;
+  /** The disk is almost full. Read on every check too. */
+  noSpace?: () => boolean;
   config?: Partial<RepriseCaptureConfig>;
   platform?: string;
 }
@@ -58,12 +60,14 @@ export class RepriseCaptureController {
   private readonly getRules: () => ExclusionRules;
   private readonly skipSecureFields: () => boolean;
   private readonly incognito: () => boolean;
+  private readonly noSpace: () => boolean;
   private readonly platform: string;
 
   constructor(options: RepriseCaptureOptions) {
     this.getRules = options.getRules;
     this.skipSecureFields = options.skipSecureFields ?? (() => true);
     this.incognito = options.incognito ?? (() => false);
+    this.noSpace = options.noSpace ?? (() => false);
     this.platform = options.platform ?? process.platform;
     this.config = { ...DEFAULT_CONFIG };
     this.updateConfig(options.config ?? {});
@@ -90,6 +94,7 @@ export class RepriseCaptureController {
   shouldCapture(candidate: CapturePreflight): IngestFilterResult {
     if (this.incognito()) return { allowed: false, matchedRule: "capture:incognito" };
     if (!this.config.enabled) return { allowed: false, matchedRule: "capture:disabled" };
+    if (this.noSpace()) return { allowed: false, matchedRule: "capture:disk" };
     const secureField = checkSecureField(candidate.secureFieldActive, this.skipSecureFields());
     return secureField.allowed ? evaluateIngestFilter({ ...candidate, kind: "capture" }, this.getRules()) : secureField;
   }

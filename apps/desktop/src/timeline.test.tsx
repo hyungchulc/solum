@@ -13,7 +13,7 @@ const history = (count: number): TimelineFrame[] => Array.from({ length: count }
   id: 'c' + i, at: start + i * 10_000 + (i > 300 ? 86_400_000 : 0), app: i % 2 ? 'Safari' : 'Code', title: 'Window ' + i, text: 'Screen ' + i, bookmarked: i === 1,
 }))
 
-let all: TimelineFrame[], fail = false
+let all: TimelineFrame[], fail = false, pauses: TimelineWindow['pauses']
 const asked: string[] = []
 const timeline = vi.fn(async (place: Parameters<Api['timeline']>[0]) => {
   asked.push(place.before ? 'before ' + place.before.id : place.after ? 'after ' + place.after.id : place.around === undefined ? 'newest' : 'around')
@@ -22,7 +22,7 @@ const timeline = vi.fn(async (place: Parameters<Api['timeline']>[0]) => {
   const near = all.findIndex(frame => frame.at >= (place.around ?? 0)), middle = near < 0 ? all.length : near
   const [from, to] = place.before ? [at(place.before.id) - 200, at(place.before.id)] : place.after ? [at(place.after.id) + 1, at(place.after.id) + 201]
     : place.around === undefined ? [all.length - 200, all.length] : [middle - 100, middle + 100]
-  return { frames: all.slice(Math.max(0, from), to), older: from > 0, newer: to < all.length }
+  return { frames: all.slice(Math.max(0, from), to), older: from > 0, newer: to < all.length, ...(pauses && { pauses }) }
 })
 const timelineLines = vi.fn(async (_place: Parameters<Api['timelineLines']>[0]): Promise<TimelineLines> => ({ lines: [] }))
 const picture = vi.fn(async () => ({ dataUrl: 'data:image/png;base64,eA==' }))
@@ -38,13 +38,28 @@ const show = async () => {
 }
 
 beforeEach(() => {
-  all = history(500); fail = false; asked.length = 0
+  all = history(500); fail = false; pauses = undefined; asked.length = 0
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
 })
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); localStorage.clear() })
 
 describe('Timeline', () => {
+  it('names the disk where it was almost full, also for a short while, and says that it still is', async () => {
+    all = history(20)
+    const between = all[17]!.at
+    pauses = [{ from: between + 2000, until: between + 8000 }]
+    await show()
+    const gap = strip().querySelector('.timeline-gap')!
+    expect(gap.textContent).toBe('Disk almost full')
+    expect(gap.getAttribute('title')).toMatch(/^The disk was almost full from Dec 1.* until Dec 1.*, so Solum captured nothing then\.$/)
+    cleanup()
+    pauses = [{ from: all[19]!.at + 1000 }]
+    await show()
+    expect(strip().querySelector('.timeline-gap')).toBeNull()
+    expect(screen.getByText(/^The disk has been almost full since Dec 1.*, so Solum captures nothing until there is room\.$/)).toBeTruthy()
+    key('ArrowLeft'); expect(screen.queryByText(/almost full since/)).toBeNull()
+  })
   it('opens at the newest capture and goes by captures and by 30 seconds', async () => {
     await show()
     expect([title(), asked]).toEqual(['Window 499', ['newest']])

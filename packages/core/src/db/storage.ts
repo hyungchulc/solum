@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { auditSound, type SoundAudit } from "../meetings/soundStorage.js";
+import { MEMORY_FOLDERS } from "../backup/backup.js";
+import { getSettings } from "../settings/settings.js";
+import { roomOn, type DiskRoom, type ReadRoom } from "./diskSpace.js";
 import type { OneDb } from "./oneDb.js";
 import { HAPPENED, HAPPENED_MS } from "./recordSearch.js";
 import { told } from "../texts.js";
@@ -66,6 +69,36 @@ export async function sizeOf(path: string): Promise<number> {
   let bytes = 0;
   for (const name of await readdir(path).catch(() => [])) bytes += await sizeOf(join(path, name));
   return bytes;
+}
+
+export const SPACE_KINDS = ["database", "pictures", "sound", "files", "memory", "earlier", "backups", "other"] as const;
+export interface SpaceUse {
+  /** What Solum has on the disk of the workspace, largest first. */
+  uses: { kind: typeof SPACE_KINDS[number]; bytes: number }[];
+  /** Null when the disk gives no number. */
+  room: DiskRoom | null;
+}
+
+/** Reads the size of every file, so it is worked out only when somebody looks. Backups on another disk are left out: they take nothing here. */
+export async function spaceUse(db: OneDb, read: ReadRoom = roomOn): Promise<SpaceUse> {
+  const { workspaceDir, sqlite } = db, bytes = new Map<typeof SPACE_KINDS[number], number>();
+  const add = (kind: typeof SPACE_KINDS[number], more: number) => bytes.set(kind, (bytes.get(kind) ?? 0) + more);
+  for (const name of await readdir(workspaceDir)) {
+    const kind = /^solum\.db/.test(name) ? "database" : name === "uploads" ? "files" : name === "recordings" ? "sound" : MEMORY_FOLDERS.includes(name) ? "memory" : /^(?:before-restore-.*|restore)$/.test(name) ? "earlier" : "other";
+    add(kind, await sizeOf(join(workspaceDir, name)));
+  }
+  const pictures = sqlite.prepare("SELECT COALESCE(SUM(a.size_bytes), 0) AS n FROM attachments a JOIN records r ON r.id = a.record_id WHERE r.type = 'capture' AND (a.kind = 'image' OR a.mime_type LIKE 'image/%')").get()!.n as number;
+  const sound = auditSound(db).bytes;
+  add("pictures", pictures);
+  add("sound", sound);
+  // A file that is listed and gone does not take anything.
+  bytes.set("files", Math.max(0, (bytes.get("files") ?? 0) - pictures - sound));
+  const folder = getSettings(db).advanced.backupDir;
+  if (folder && await read(folder)) {
+    const [here, there] = await Promise.all([workspaceDir, folder].map((dir) => stat(dir).catch(() => null)));
+    if (here && there && here.dev === there.dev) for (const name of await readdir(folder).catch(() => [])) if (/^\.?solum-backup-/.test(name)) add("backups", await sizeOf(join(folder, name)));
+  }
+  return { uses: [...bytes].filter(([, size]) => size > 0).map(([kind, size]) => ({ kind, bytes: size })).sort((a, b) => b.bytes - a.bytes), room: await read(workspaceDir) };
 }
 
 export interface CleanupResult extends CleanupPlan {

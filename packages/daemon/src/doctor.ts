@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, isOther, lookAtPrograms, mergeSettings, PROGRAM_NAMES, PROGRAMS_KEY, type ProgramView, readManifest, usePrograms, workspaceFilesystem, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
+import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, isOther, lookAtPrograms, lowMark, mergeSettings, PAUSE_BELOW, roomOn, PROGRAM_NAMES, PROGRAMS_KEY, type ProgramView, readManifest, usePrograms, workspaceFilesystem, type ReadRoom, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
 
 import type { DoctorCheck, DoctorMessage, DoctorReport } from "@solum/core";
 export type { DoctorCheck, DoctorReport } from "@solum/core";
@@ -12,7 +12,8 @@ import { speechCopiesLeft } from "./speechCopies.js";
 export interface DoctorOptions {
   workspaceDir?: string; port?: number; full?: boolean;
   /** Supplied only by the daemon route, never by an HTTP body or CLI flag. */
-  running?: { backendReady(kind: MemorySystemKind): boolean; activeKind(): MemorySystemKind };
+  running?: { backendReady(kind: MemorySystemKind): boolean; activeKind(): MemorySystemKind; /** Solum has stopped what can wait. */ paused?(): boolean };
+  readRoom?: ReadRoom;
   /** Injected by tests and by the running daemon, whose workspace was already classified at start. */
   filesystem?: (path: string) => WorkspaceFilesystem;
   signal?: AbortSignal;
@@ -217,6 +218,10 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
       filesystem = { kind: "unknown", reason: "filesystem type could not be read" };
     }
     checks.push(filesystemCheck(filesystem));
+    const room = await (options.readRoom ?? roomOn)(workspace);
+    checks.push(!room ? row("disk.space", "warn", "How much is free on the disk of the workspace is not known.")
+      : room.free < PAUSE_BELOW || options.running?.paused?.() ? row("disk.space", "fail", "The disk of the workspace is almost full. Captures, new recordings, scheduled backups and indexes wait until there is room.")
+      : room.free < lowMark(room.total) ? row("disk.space", "warn", "The disk of the workspace is getting full. Make room soon.") : row("disk.space", "pass", "The disk of the workspace has enough free space."));
     // Only a leftover is worth a line. The names stay out of this report, which can be shared.
     if (await speechCopiesLeft(workspace).catch(() => 0)) checks.push(row("speech.copies", "warn", "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected."));
   }
