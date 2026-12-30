@@ -856,16 +856,26 @@ describe('desktop workflow preservation', () => {
     await fill()
     fireEvent.change(screen.getByLabelText('Answer only messages that start with (optional)'), { target: { value: 'Solum, 솔룸,' } })
     expect(connect).not.toHaveBeenCalled()
+    // What it reads and what it keeps, before the yes.
+    expect(group.isConnected ? group.textContent : screen.getByRole('group', { name: 'Connect this chat?' }).textContent).toMatch(/tasks, events, notes, meetings and captured screens.*It only reads.*last 12 answers.*saves none of this text/s)
     await click('Yes, connect')
     expect(connect).toHaveBeenCalledExactlyOnceWith('imessage', login, chat, ['Solum', '솔룸'])
 
-    const connected = { ...imessage, configured: true, enabled: true, chat: { name: 'Me', people: chat.people, names: ['Solum'] }, problem: 'It cannot be reached.' }
+    const connected = { ...imessage, configured: true, enabled: true, chat: { name: 'Me', people: chat.people, names: ['Solum'], records: false }, problem: 'It cannot be reached.' }
     const update = vi.spyOn(api, 'switchChannel').mockResolvedValue({ channel: imessage })
     const disconnect = vi.spyOn(api, 'disconnectChannel').mockResolvedValue({ disconnected: 'imessage' })
     rerender(h(ConnectionsView, { data: { ...data, channels: [connected] }, refresh }))
     expect(screen.getByRole('alert').textContent).toBe('It cannot be reached.')
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Answer in iMessage' })) })
     expect(update).toHaveBeenCalledWith('imessage', false)
+    // Connected before a chat could read records: nothing is read until the switch says so.
+    expect(screen.getByText(/^It does not read your tasks, events, notes/)).toBeTruthy()
+    const read = vi.spyOn(api, 'letChannelRead').mockResolvedValue({ channel: imessage })
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Look in your records too' })) })
+    expect(read).toHaveBeenCalledExactlyOnceWith('imessage', true)
+    const settings = { ...data.settings, privacy: { ...data.settings.privacy, homeLocalOnly: true } }
+    rerender(h(ConnectionsView, { data: { ...data, settings, channels: [{ ...connected, chat: { ...connected.chat, records: true } }] }, refresh }))
+    expect(screen.getByText(/^It also reads your tasks.*Not at the moment/s)).toBeTruthy()
     await click('Disconnect iMessage'); expect(disconnect).not.toHaveBeenCalled(); await click('Disconnect')
     expect(disconnect).toHaveBeenCalledExactlyOnceWith('imessage')
   })

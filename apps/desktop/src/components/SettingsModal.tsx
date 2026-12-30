@@ -365,6 +365,14 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
         </Group>
+        <Group title={t('Tasks and events that are due')}>
+          {field('general', 'dueReminders', 'Tell me when something is due', undefined, 'Your own tasks and events. For a connected calendar or list you choose this under Connections.')}
+          {settings.general.dueReminders&&<>
+            {field('general', 'dueDayHour', 'Hour for a whole day', undefined, 'A task or event without a time is told at this hour of its day, from 0 to 23.')}
+            {field('general', 'dueTaskLeadMin', 'Minutes before a task is due', undefined, '0 tells it at its time.')}
+            {field('general', 'dueEventLeadMin', 'Minutes before an event begins', undefined, '0 tells it at its time.')}
+          </>}
+        </Group>
         <Group title={t('Voice input')} hint={hears ? t('This is for the microphone button and the voice conversation below the message in Home. What you say becomes text there. Solum keeps no sound of it.') : undefined}>
           {hears && field('general', 'voiceLanguage', 'Spoken language', [{ value: '', label: t('Same as the captions') }, ...CAPTION_LANGUAGES.map(code => ({ value: code, label: languageNames.of(code) ?? code }))])}
           {hears && field('general', 'voiceSendOnRelease', 'Send as soon as I let go', undefined, 'The whole message is sent, with what was written before. Off, it waits for you to read it.')}
