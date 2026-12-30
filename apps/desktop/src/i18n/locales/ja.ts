@@ -4416,7 +4416,8 @@ export const ja = {
   "Another program has port {port} now, and a public address may still lead there. Switch that address off at once where you opened it, because Solum cannot do that. Then give your agents new tokens.": "今は別のプログラムがポート {port} を使っていて、公開アドレスがまだそこにつながっているかもしれません。Solum からはオフにできないので、開いた場所で今すぐオフにしてください。そのあと、エージェントごとに新しいトークンを作ってください。",
   "Solum could not start the small program that keeps port {port} when Solum ends. So the inbox is closed there. Switch it on again to try once more.": "Solum を閉じてもポート {port} を守る小さなプログラムを始められませんでした。そのため受信箱は閉じています。もう一度オンにして試してください。",
   "Solum could not start the small program that keeps port {port} when Solum ends. An address may only lead to a port that is kept, so nothing was changed. Try it again.": "Solum を閉じてもポート {port} を守る小さなプログラムを始められませんでした。アドレスは守られるポートにだけつなげるため、何も変えていません。もう一度試してください。",
-  "It is there only while the inbox is open. Solum does not open it again by itself after a restart: press Open it again when you want it.": "受信箱が開いている間だけ開いています。Solum は再起動しても自動では開き直しません。必要なときに［もう一度開く］を押してください。",
+  "It is there only while Solum runs and the inbox is open. When Solum starts again, it opens this address again by itself, until you switch it off or close the inbox.": "Solum が動いていて受信箱が開いている間だけ開いています。Solum を再起動すると、このアドレスも自動で開き直します。アドレスをオフにするか受信箱を閉じると、開き直しません。",
+  "It opens again by itself when Solum starts, until you close it.": "閉じるまでは、Solum を再起動しても自動で開き直します。",
   "Solum does not try the address by itself. Press the button to try it.": "Solum はアドレスを自動では試しません。試すにはボタンを押してください。",
   "The inbox opens only with the exact port and address that you were shown. Look at them again and say yes.": "受信箱は、表示されたポートとアドレスをそのまま指定したときだけ開きます。もう一度確認してから同意してください。",
 
