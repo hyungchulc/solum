@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "timeline",
+  "description": "The timeline and Quick Ask window hears when it is about to close, so that it can save its draft first. Nothing else.",
+  "windows": ["native-timeline"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, ArrowLeft, Check, Cloud, Cpu, Sparkles, Terminal, X } from 'lucide-react'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
@@ -67,8 +67,8 @@ function ProviderMark({id}:{id:string}){
 function SetupFrame({firstRun,close,busy,children}:{firstRun:boolean;close:()=>void;busy:boolean;children:ReactNode}){
   const {t}=useI18n()
   const dialog=useRef<HTMLDialogElement>(null)
-  useEffect(()=>{const element=dialog.current;if(!element)return;element.showModal();return()=>element.close()},[firstRun])
-  return firstRun?<main className="setup-shell"><section className="setup-frame setup-first-run" role="dialog" aria-label={t('Setup Wizard')}>{children}</section></main>
+  useLayoutEffect(()=>{const element=dialog.current;if(!element)return;element.showModal();return()=>element.close()},[firstRun])
+  return firstRun?<main className="setup-shell" data-tauri-drag-region><section className="setup-frame setup-first-run" role="dialog" aria-label={t('Setup Wizard')}>{children}</section></main>
     :<dialog ref={dialog} className="setup-dialog" aria-label={t('Setup Wizard')} onCancel={event=>{event.preventDefault();if(!busy)close()}}><div className="setup-frame">{children}</div></dialog>
 }
 
@@ -207,7 +207,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   </label>
   return <SetupFrame firstRun={firstRun} close={close} busy={!!busy}>
     {asking&&<LearnConsentDialog model={asking} error={askError||undefined} onChoose={how=>void answerModel(how)}/>}
-    <header className="setup-header">
+    <header className="setup-header" data-tauri-drag-region="deep">
       <div className="setup-brand"><AssistantAvatar icon={identity.assistantIcon} size={30}/><div><h1>{t('Setup Wizard')}</h1><p className="muted">{t('A workspace that feels like yours.')}</p></div></div>
       {!firstRun&&<button className="icon" disabled={!!busy} aria-label={t('Close')} onClick={close}><X/></button>}
       <div className="setup-progress" aria-hidden="true">{steps.map((name,i)=><span key={name} data-done={i<=step}/>)}</div>

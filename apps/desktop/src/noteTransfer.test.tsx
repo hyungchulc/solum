@@ -29,6 +29,14 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
+it('leads to the import of chats, which is a window of its own', () => {
+  render(<NoteTransfer workspace="/w" captures={0} records={[]} shown={[]} refresh={async () => {}} close={() => {}}/>)
+  fireEvent.click(screen.getByRole('button', { name: 'Import chats' }))
+  expect(screen.getByRole('dialog', { name: 'Import chats' })).toBeTruthy()
+  cleanup(); render(<NoteTransfer workspace="/w" incognito captures={0} records={[]} shown={[]} refresh={async () => {}} close={() => {}}/>)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Import chats' }).disabled).toBe(true)
+})
+
 it('shows what would happen, then does exactly that', async () => {
   const look = vi.spyOn(api, 'previewNotes').mockResolvedValue(preview()), bring = vi.spyOn(api, 'importNotes').mockResolvedValue({ result: { created: 1, updated: 0, proposed: 0, failed: [] } })
   show()

@@ -10,6 +10,8 @@ import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { AgentAsks } from './AgentAsks'
 import { AgentInbox } from './AgentInbox'
 import { AppleConnections } from './AppleConnections'
+import { AppleContacts } from './AppleContacts'
+import { AppleMail } from './AppleMail'
 import { AppleNotes } from './AppleNotes'
 import { CalendarAccounts } from './CalendarAccounts'
 import { PairedDevices } from './PairedDevices'
@@ -114,6 +116,8 @@ export function ConnectionsView({data,refresh}:ViewProps) {
       <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
       <AppleConnections/>
       <AppleNotes key={'notes'+data.workspaceKey} refresh={refresh}/>
+      <AppleContacts key={'contacts'+data.workspaceKey}/>
+      <AppleMail key={'mail'+data.workspaceKey} flag={data.settings.privacy.flagSuspiciousDirectives}/>
       <ExtensionsSection chatChanged={()=>setChat(now=>now+1)}/>
       <McpServersSection key={chat}/>
       <section className="space-y-3">
