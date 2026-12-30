@@ -36,6 +36,38 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 
 What was decided while building it: a workspace that had Auto before keeps it as it was (`autoDifficulty` is off) until its user chooses Auto or a preset again. "Take turns" is a switch of its own. With "Auto-fallback" off, Quota still begins with who has something left, but never goes on to another program after a limit. Solum has one login for each program, so "which login" means which program. A message that stays on this computer — by the switch, or because Auto or Quota picked a model of this computer under the preset "here" — is held back unless the models of Ollama say right before the call that it runs here: what cannot be said to be here now is not sent anywhere.
 
+## What One DB Opens With, and What Adds to It (2026-12-30, issue 517)
+
+| Decision | Impact on Solum |
+|---|---|
+| **One DB opens with the view that was used last** | Table, Board, Gallery, Calendar or Dashboard, and the columns of the board, for each workspace on this computer (`oneDbScreen.ts`). Filters and search words are not kept. **Settings → General → One DB opens with** fixes one view instead (`general.oneDbOpensWith`, `last` at first). A saved view keeps its own, and opening one does not count as use. |
+| **The table comes first where nothing was used yet, not the board** | See the reasons below. One press on **Board** makes it the first view from then on. |
+| **"Made by" is worked out, not stored** | `madeBy` in `recordViews.ts` reads the provenance first, which nobody can change later, and then what each source writes into its records. It is a filter, an order and, while asked for, a column. |
+| **No second switch for a source** | **Settings → Connections → What adds records by itself** says how each source stands and leads to its own switch. |
+
+Why the board is not the default for everybody:
+
+- Only tasks have a status that means something. Notes, captures and events begin in *Inbox* or *To Do* and stay there, so these two columns become a long list with less in it than the table has: no tags, no star, and no date for an event, because a card shows only the due date.
+- Archived records are on no column unless the filter asks for them, while the count above still includes them. As the first view, that looks like lost records.
+- In an empty workspace the table says what to do and has the button for it. The board says "No records" four times.
+- In a narrow window the board has two columns of about 230 px and the other two are below them, after everything in the first two. The table scrolls sideways in its own area.
+- Both pass the automated accessibility check and work with the keyboard: cards move with buttons that name the column. The table also has headers that say the order, which a screen reader can go through by column.
+
+For somebody who works with tasks the board is the better first view, and then it is, after the first use.
+
+What makes records without a press for each one:
+
+| Source | What the record says | A second run | The switch |
+|---|---|---|---|
+| Calendars | Provenance `web`, `calendar`, `calendarEvent` and `link` | The same event stays one record | Each account and calendar, in Connections |
+| Paired devices | `device` with its name; the id begins with `device-` | The same note under the same key is saved once | The door, and the right of each device, in Connections |
+| App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them. A plugin can search before it adds, and adds only when one of its commands or panels runs | The plugin and its permission to add records, in Connections |
+| Agents over MCP | Provenance `agent_service`, and since this change `agent` with the name it gave itself | Each one waits for a yes. The same call within a day does nothing again | The gate, or the MCP server, in Settings |
+| Tasks proposed in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Automatically propose Tasks |
+| Capture of the screen | Provenance `ocr`, `source`, `appName`, `capturedAt` | One picture is taken in once | Settings → Advanced. This version captures nothing yet |
+
+Not in this list: messengers and scheduled jobs make no records. No meeting is recorded by itself. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
+
 ## Architecture Decision Records (ADRs)
 
 - **ADR-001: Node 24 `node:sqlite` for local One-DB** — Chosen over `better-sqlite3` to eliminate C++ toolchain / `node-gyp` build failures for strangers cloning the repo on macOS, Linux, or Windows while keeping real SQLite WAL durability.

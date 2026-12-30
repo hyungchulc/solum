@@ -107,6 +107,7 @@ solum/
 - A record can be part of others, such as a task of a project. `record_links` holds this, and `partOf` of a record names them. It has one direction and no kinds, and a link that would close a circle is refused, over any number of records. A restore from the trash leaves out a link that would close one now. The other record shows its parts with a count, the share that is done and the next due date. These are computed from the records each time and are not stored.
 - The share that is done leaves out archived records, as on a dashboard. A record in the trash is not counted.
 - `saved_views` keeps how One DB shows records under a name: layout, filters, order and board columns. `recordViews.ts` checks and applies a view, in the app too, so a view means the same everywhere. A view that cannot be read, such as one of a newer version, is left out and not shown without some of its filters.
+- `madeBy` tells who or what has made a record, from its provenance and what each source writes into it. Nothing is stored for it. The view that One DB opens with is in [decisions.md](decisions.md).
 - `GET /api/attachments/:id/image` gives a picture for the gallery, by what the file starts with: PNG, JPEG, GIF or WebP, up to 15 MB. An SVG is refused, because it can hold scripts. The gallery asks for two at a time, only near the screen, and keeps a small copy while it is open.
 
 ### 3.3.0 Trash and history (`packages/core/src/db/recordTrash.ts`)
