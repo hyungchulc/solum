@@ -7,7 +7,7 @@ This is the flow from #218 for Claude Duet, GPT Dot and Aria.
    - Linux: `pnpm build`, `pnpm typecheck`, `pnpm test`, and `node --test scripts/*.test.mjs`.
    - Linux: `cargo test --locked` in `apps/desktop/src-tauri`.
    - macOS, only when `native/` or `apps/desktop/src-tauri/` changes, or on a manual run: `cargo test` and `swift test` for `native/macos-capture` when that package exists.
-   - Windows: the same build, typecheck and tests, and `cargo test` when native code changes. It only informs: **CI required** does not wait for it until #755 is done.
+   - Windows: the same build, typecheck and tests, and `cargo test` when native code changes. **CI required** waits for it, as for Linux.
 3. The merge queue is observe-only. It runs about every 10 minutes and when CI finishes. It logs review/check/conflict hints; it cannot update branches, labels, comments, or merge. Manual dispatch is also read-only; legacy `--apply` invocations fail without accessing GitHub.
 4. Before an authorized manual merge, verify the PR is non-draft, targets `main`, **CI required** is green, and every participating reviewer has given FINAL on the same exact current head commit, including independent review. The author alone cannot clear another reviewer's HOLD.
 5. Any unresolved HOLD (including an earlier review that has not been explicitly cleared by its reviewer) or `hold` label blocks the merge. Review the discussion directly; observer comment matching is advisory, not an authority to clear a HOLD. A new head requires renewed exact-head review.

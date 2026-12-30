@@ -43,10 +43,12 @@ node --test "scripts/*.test.mjs"
 node scripts/check-windows-credentials.mjs
 ```
 
+CI runs the same on `windows-latest` for every pull request, in two jobs side by side, and a pull request that fails there cannot be merged.
+
 - **Links.** Some tests make symbolic links, and Windows lets only an administrator do that until *Settings → System → For developers → Developer Mode* is on. Without it they fail with `EPERM: operation not permitted, symlink`.
 - **Credentials.** `check-windows-credentials.mjs` puts a made-up password into the real Credential Manager, reads, changes and deletes it, and says how long each step takes. It removes what it has made, also when a step fails. The tests themselves never touch the real one.
 - **Rust.** `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml` and `cargo test --manifest-path native/managed-launch/Cargo.toml` need the C++ build tools of Visual Studio.
-- **Stand-ins for programs.** Windows starts no script by its first line. A test that needs a made-up `claude` writes it as a Node.js script with `runnable(path, script)` of `scripts/testing/stand-in.mjs`, never as a shell script. `stoppable` and `signal` of `scripts/testing/stoppable.mjs` ask a real `solumd` to stop on every system.
+- **Stand-ins for programs.** Windows starts no script by its first line. A test that needs a made-up `claude` writes it as a Node.js script with `runnable(path, script)` of `scripts/testing/stand-in.mjs`, never as a shell script. `stoppable` and `signal` of `scripts/testing/stoppable.mjs` ask a real `solumd` to stop on every system, and `surroundings` keeps its passwords out of the real Credential Manager.
 - **What Windows does not have.** A test of file modes, of the keychain of a Mac or of a shell is skipped there with `skipIf(process.platform === "win32")` and a comment that says why. On macOS and Linux nothing is skipped for the sake of Windows.
 
 The `windows` job in CI runs the same. It does not hold a merge yet (#755).
