@@ -365,6 +365,8 @@ export async function runRouted(
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
         if (refused) throw new PassedOver(refused);
+        // A session can have begun while the request got ready.
+        if (isIncognito(db) && !forgets(modelId)) throw told(ModelError, "{name}: {reason}", { name: modelId, reason: KEEPS });
         const latest = privateMode(db);
         if (!localOnly && (latest.localOnly || latest.on && !cover)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
         entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system, prompt }, incognito: secret });
