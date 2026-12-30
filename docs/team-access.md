@@ -2,7 +2,8 @@
 
 A first part of [#159](https://github.com/hyungchulc/solum/issues/159): the access control for a company that runs one central
 Solum, as [decided on 2026-12-29](https://github.com/hyungchulc/solum/issues/159#issuecomment-8171899142). It is code in
-`packages/core/src/team/` with tests. **Nothing in the app or in solumd uses it yet**, so there is no server for a team to use, and
+`packages/core/src/team/` with tests. **Nothing in the app asks questions through it yet**: solumd exposes the stored policy and keys
+as admin routes (`/api/team/rbac`, Slice 4), but no chat reaches `team.ask`, so there is no server for a team to use yet, and
 today's routes still let any local caller read everything.
 
 A personal workspace has none of this. The tables are made by `Team.setUp` (and an older team is given the tables and columns added since when
@@ -81,6 +82,21 @@ A team also **stores** the policy and the role and group keys of each person, so
 A search over 2,000 pages with such a policy took 73–91 ms against 108–130 ms without one, because the pages it keeps back are not
 read; the decision itself took about 9 µs per page.
 
+The daemon serves the stored policy and keys to the app over `/api/team/rbac` (Slice 4):
+
+- `GET /api/team/rbac` answers the active policy, every stored policy with its id and revision, and the stored role and group keys of
+  each person as `{ teamEnabled, policy, policies, memberships }`. A read: no header, no audit entry, nothing stored. A personal
+  workspace (no team) answers `{ teamEnabled: false, policy: null, policies: [], memberships: [] }`.
+- `PUT /api/team/rbac/policy` with `{ id, policy }` saves a policy as the active one (revision +1 on every save of the same id);
+  `POST /api/team/rbac/policy/active` with `{ id, active? }` switches one on (it becomes the only active one) or off;
+  `DELETE /api/team/rbac/policy/:id` removes one.
+- `PUT /api/team/rbac/memberships/:personId` with `{ roles, groups }` stores one person's keys (both lists empty removes the mapping);
+  `DELETE /api/team/rbac/memberships/:personId` removes them.
+- Every write needs the `X-Solum-Request: 1` header of the user's app (403 without it) and a team in the workspace (409 in a personal
+  workspace). A malformed policy, id or key list is 400 and changes nothing; an unknown policy or person is 404. Each change is
+  audited as the user's own `user_direct` `settings_change` naming only the policy id and the revision it gets, or the person id —
+  never the policy document or the role and group key values. Deleting keys that are not stored is a no-op and is not audited.
+
 ## Memory from an answer
 
 The page is for whoever may read **everything that was given out** for the question, since nobody can tell what of it a model has used.
@@ -119,8 +135,9 @@ An unknown caller has a row without a person. A page id has its path, which can 
 - No earlier messages of a chat go into a request, and nothing keeps answers. Whoever adds that has to check their sources again.
 - `answer` and `stillAllowed` can only keep back what has not left yet. What a model or a person has read stays read.
 - A list has no deny and a source has no source above it. An entry has one source. Roles and groups are a second gate in front of a
-  question: a policy and the role keys of each person can be stored and loaded, but no admin screen or route sets them yet, and
-  nothing checks who may change them. Only one policy is active at a time; there are no per-group policies or quotas.
+  question: a policy and the role keys of each person can be stored, loaded and changed over `/api/team/rbac`, but there is no admin
+  screen yet, and nothing checks who may change them beyond the app's own local request (header and local boundary) and the audit
+  entry. Only one policy is active at a time; there are no per-group policies or quotas.
 - Attachments, links between records and bookmarks are not given out at all. Tools: whether one may be used, not what it answers. That needs the rights of the asker at the tool.
 - Search by meaning (embeddings) is off here, because its vectors are kept for all pages together. An Agent Memory Forest finds nothing here, because its own program ranks over all pages. The search of a plugin is not used either; its pages are read one by one.
 - Of more than 1,000 readable matches, only the newest 1,000 are ranked.

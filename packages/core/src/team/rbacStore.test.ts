@@ -270,4 +270,30 @@ describe("a stored company policy and the role keys of each person", () => {
     const intern = await team.ask(from("intern"));
     expect([await intern.search("plan"), await intern.count(), await intern.prompt("What is the plan?")]).toEqual([[], 0, null]);
   });
+
+  it("lists every stored policy and each person's keys for the admin API, with a damaged row never shown as rules", () => {
+    team.saveRetrievalPolicy("first", tagPolicy);
+    team.saveRetrievalPolicy("second", folderPolicy);
+    team.saveRetrievalPolicy("first", ceoOnly);
+    expect(team.listRetrievalPolicies().map(({ id, revision, active, policy }) => ({ id, revision, active, policy }))).toEqual([
+      { id: "first", revision: 2, active: true, policy: ceoOnly },
+      { id: "second", revision: 1, active: false, policy: folderPolicy },
+    ]);
+    team.setRetrievalPolicyActive("second", true);
+    expect(team.listRetrievalPolicies().filter(({ active }) => active).map(({ id }) => id)).toEqual(["second"]);
+    // A row that cannot be read back is given with a null policy, as retrievalPolicy() does.
+    team.db.sqlite.prepare("UPDATE team_rbac_policies SET policy = 'not json' WHERE id = 'second'").run();
+    expect(team.listRetrievalPolicies().find(({ id }) => id === "second")!.policy).toBeNull();
+
+    expect(team.listMemberships().map(({ personId, roles, groups }) => ({ personId, roles, groups }))).toEqual([
+      { personId: ceoPerson, roles: ["ceo"], groups: ["executive"] },
+      { personId: internPerson, roles: ["marketing_intern"], groups: ["marketing"] },
+    ].sort((a, b) => a.personId.localeCompare(b.personId)));
+    expect(team.listMemberships().every(({ updatedAt }) => !Number.isNaN(Date.parse(updatedAt)))).toBe(true);
+    // A damaged membership row is left out instead of being given as keys.
+    team.db.sqlite.prepare("UPDATE team_rbac_people SET groups = 'not json' WHERE person_id = ?").run(ceoPerson);
+    expect(team.listMemberships().map(({ personId }) => personId)).toEqual([internPerson]);
+    team.clearMemberships(internPerson);
+    expect(team.listMemberships()).toEqual([]);
+  });
 });

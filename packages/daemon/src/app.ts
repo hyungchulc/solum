@@ -65,6 +65,7 @@ import { readDrivePickerConfig, removeDrivePickerConfig, saveDrivePickerConfig }
 import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting, summarizeTaskRouting } from "./taskRouting.js";
 import { exportWorkspaceLayout, getDashboardLayout, getSidebarLayout, importWorkspaceLayout, listLayoutPresets, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetLayoutPreset, resetSidebarLayout } from "./layoutRoutes.js";
 import { dashboardSummary } from "./dashboardSummary.js";
+import { deleteTeamRbacMemberships, deleteTeamRbacPolicy, getTeamRbac, saveTeamRbacMemberships, saveTeamRbacPolicy, setTeamRbacPolicyActive } from "./teamRbacRoutes.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
@@ -2956,6 +2957,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/layouts/:kind/export", exportWorkspaceLayout), route("POST", "/api/layouts/:kind/import", importWorkspaceLayout),
   // Landing dashboard summary (#519, Slice 2): one light, read-only answer of what is waiting and set up.
   route("GET", "/api/dashboard/summary", dashboardSummary),
+  // Team retrieval RBAC (#159, Slice 4): the company policy and each person's role and group keys.
+  route("GET", "/api/team/rbac", getTeamRbac), route("PUT", "/api/team/rbac/policy", saveTeamRbacPolicy),
+  route("POST", "/api/team/rbac/policy/active", setTeamRbacPolicyActive), route("DELETE", "/api/team/rbac/policy/:id", deleteTeamRbacPolicy),
+  route("PUT", "/api/team/rbac/memberships/:personId", saveTeamRbacMemberships), route("DELETE", "/api/team/rbac/memberships/:personId", deleteTeamRbacMemberships),
 ];
 
 /**
