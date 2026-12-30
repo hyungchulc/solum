@@ -23,15 +23,16 @@ import { OlderChatsWindow } from './OlderChats'
 import {ChatAnswer,isNoAi} from './ChatAnswer'
 import {AnswerRating} from './AnswerRating'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
-import { TaskReceiptList } from './TaskReceipt'
-import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
+import { HomeTurn, KeptMessages, NextMessages, WhyNotSent } from './HomeTurn'
+import { useMyTools } from './ChatTools'
 import { isImeEvent } from '../commandPalette'
 import { pressed } from '../shortcuts'
 import {helpOf,offersTools,searchesWeb} from '../homeHelp'
 import type {SourceDoor} from './ContextSources'
 import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
-import { useChatScroll } from '../useChatScroll'
 import { useCanonicalHome, type HomeSnapshot } from '../useCanonicalHome'
+import { newestAsked, useDecision, useHomeSend, useLiveAnswer, useNextMessages, useTries, type Why } from '../useHomeTurn'
+import { useChatScroll } from '../useChatScroll'
 import { FORGETTING_CLIS } from '../../../../packages/core/src/incognito/clis'
 
 const prompts = [
@@ -75,8 +76,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const conversation=canonical.snapshot?.conversation
   const queue=canonical.snapshot?.queue??[]
   const active=canonical.snapshot?.active
-  const [busy,setBusy]=useState(false)
-  const [recentError,setError]=useState('')
+  const live=useLiveAnswer(canonical,visible),next=useNextMessages(canonical)
   const [resetPreview,setResetPreview]=useState<Awaited<ReturnType<typeof api.previewHomeReset>>>()
   const [resetBusy,setResetBusy]=useState(false)
   const [older,setOlder]=useState(false)
@@ -99,7 +99,6 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   // Only already enabled tools and their exact current grant are offered. No new grants or Auto provider switching.
   const mine=useMyTools('chat',visible,true)
   const tools=!onDevice&&offersTools(model,mine)
-  const asking=active?.waiting
   const [localFiles,setLocalFiles]=useState<AttachmentMeta[]>([])
   const [generated,setGenerated]=useState<EvaluatedDashboard>()
   const [dashboardId,setDashboardId]=useState<string>()
@@ -110,57 +109,30 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const files=canonical.draft.attachmentIds.map(id=>[...(canonical.draft.attachments??[]),...localFiles].find(item=>item.id===id)??{id,name:t('Attachment'),kind:'file' as const})
   const fileInput=useRef<HTMLInputElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
-  const preparing=busy&&(!active||active.phase==='interrupted')
   const modelAvailable=availabilityOfChoice(models,model)
-  const locked=!modelAvailable||busy||!!(active&&active.phase!=='interrupted')||!!queue.length||!!uploads.pending||!canonical.ready||canonical.conflict
-  const submitInFlight=useRef(false),cancelInFlight=useRef(false)
-  useEffect(()=>{
-    if(canonical.ready&&onDevice&&!canonical.draft.onDevice&&(draft.trim()||files.length||uploads.pending))canonical.editDraft({onDevice:true})
-  },[canonical.ready,canonical.draft.onDevice,onDevice,draftKey,draft,files.length,uploads.pending,busy])
-  const boards=data.evaluatedDashboards
-  const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
-
-  const scroll=useChatScroll(visible,active?.id,[conversation?.updatedAt,active?.phase,queue.length].join(' '))
-
-  async function send(text:string) {
-    const message=text.trim()
-    if(!message||locked||submitInFlight.current)return
-    const selectionAtClick=model!==requestedModel?model:canonical.draft.modelId
-    const effortAtClick=model!==requestedModel?undefined:canonical.draft.effort
-    const attachmentIdsAtClick=canonical.draft.attachmentIds
-    submitInFlight.current=true;setBusy(true);setError('')
-    try {
-      // Flush this draft through its exact revision before the sole canonical
-      // Ask route claims it. Never construct a conversation or send on a read.
-      canonical.editDraft({value:text,onDevice,modelId:selectionAtClick,effort:effortAtClick})
-      const accepted=await canonical.flush()
-      if(!accepted)return
-      if(accepted.value.trim()!==message||accepted.modelId!==selectionAtClick||accepted.effort!==effortAtClick||JSON.stringify(accepted.attachmentIds)!==JSON.stringify(attachmentIdsAtClick)){setError(t('The shared draft changed. Review it before sending.'));return}
-      // Do not silently choose a different model or data flow from the one
-      // visible when Send was pressed. A newer privacy gate means retry.
-      if(accepted.onDevice!==onDevice){setError(t('Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.'));return}
-      onSend?.()
-      const result=await api.askHome({message,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision,
-        ...helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined)})
+  const picks=model===requestedModel
+  const {send,sending:preparing,why,tried,error:recentError,setError}=useHomeSend(canonical,{onDevice,modelId:picks?canonical.draft.modelId:model,effort:picks?canonical.draft.effort:undefined,available:modelAvailable,uploading:!!uploads.pending,
+    more:accepted=>helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined),
+    before:()=>onSend?.(),
+    failed:()=>{if(tools)mine.look()},
+    after:async result=>{
+      if('next' in result)return
       if(!result.waiting&&!result.queued&&(result.evaluatedDashboard||result.generatedDashboard)){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
         openInspector?.()
       }
-      await canonical.refresh();await refresh()
-    } catch(failure){
-      setError(errorMessage(failure))
-      if(tools)mine.look()
-      await canonical.refresh()
-    } finally {submitInFlight.current=false;setBusy(false)}
-  }
-  async function decide(decision:Decision) {
-    if(!asking||submitInFlight.current)return
-    submitInFlight.current=true;setBusy(true);setError('')
-    try{await api.decideHomeCall(asking.id,decision!==false,...alwaysOf(asking,decision));if(decision==='always')mine.look()}
-    catch(failure){setError(errorMessage(failure))}
-    finally{await canonical.refresh();submitInFlight.current=false;setBusy(false)}
-  }
+      await refresh()
+    }})
+  const {deciding,decide}=useDecision(canonical,setError,()=>mine.look()),cancelInFlight=useRef(false)
+  useEffect(()=>{
+    if(canonical.ready&&onDevice&&!canonical.draft.onDevice&&(draft.trim()||files.length||uploads.pending))canonical.editDraft({onDevice:true})
+  },[canonical.ready,canonical.draft.onDevice,onDevice,draftKey,draft,files.length,uploads.pending,preparing])
+  const boards=data.evaluatedDashboards
+  const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
+
+  const scroll=useChatScroll(visible,canonical.snapshot&&newestAsked(canonical.snapshot),[conversation?.updatedAt,active?.phase,queue.length,live.partial?.length,active?.additions?.length,...next.items.map(item=>item.state)].join(' '))
+
   async function previewReset() {
     if(resetBusy||canonical.conflict)return
     setResetBusy(true);setError('')
@@ -184,12 +156,12 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   }
   /** Only puts the last question back into the box. The user looks at it, can choose another model, and sends it. */
   const asked=canonical.snapshot?.turns.at(-1)
-  const askAgain=asked?.message&&!draft.trim()&&!files.length&&canonical.ready&&!canonical.conflict&&!busy?()=>{
+  const askAgain=asked?.message&&!draft.trim()&&!files.length&&canonical.ready&&!canonical.conflict&&!preparing?()=>{
     canonical.editDraft(current=>({value:asked.message,attachmentIds:asked.files.map(file=>file.id),onDevice:current.onDevice||onDevice||asked.onDevice}))
     composer.current?.focus()
   }:undefined
   const legacyHistory=canonical.snapshot?.legacyHistory===true
-  const empty=!messages.length&&!queue.length&&!active&&!legacyHistory
+  const empty=!messages.length&&!queue.length&&!active&&!next.items.length&&!legacyHistory
   const modelName=(id:string)=>models.find(o=>o.id===id)?.name??id
   const nameOf=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):modelName(id)
   const alone=model==='solum-local'
@@ -222,16 +194,15 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
               <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear conversation history')}</button></>:<>{legacyHistory&&<button type="button" className="btn" onClick={()=>setOlder(true)}>{t('Show older chats')}</button>} <button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old conversation history')}</button></>}
             {older&&<OlderChatsWindow data={data} incognito={false} close={()=>setOlder(false)}/>}
           </section>}
-          {active&&<div className="message-user">{active.message}</div>}
-          {!!active?.tools?.length&&<><TaskReceiptList steps={active.tools.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/><ToolsUsed steps={active.tools}/></>}
-          {asking&&<AllowCall call={asking} model={nameOf(active?.modelId??'auto')} busy={busy} decide={decision=>void decide(decision)}/>}
-          {asking&&active&&<button type='button' className='btn' onClick={()=>void cancel()}>{t('Cancel')}</button>}
-          {active&&!asking&&<div className="muted flex gap-2 items-center">{active.phase==='interrupted'?t('Interrupted'):<><LoaderCircle className="animate-spin"/>{t('Thinking…')}</>}<button type="button" className="btn" onClick={()=>void cancel()}>{t('Cancel')}</button></div>}
+          {active&&<HomeTurn active={active} live={live} several={!!next.items.length} identity={identity} nameOf={nameOf} model={nameOf(active.modelId??'auto')} deciding={deciding} decide={decision=>void decide(decision)} cancel={()=>void cancel()} stop={t('Cancel')}
+            steps={active.tools?.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>}
+          <NextMessages next={next} nameOf={nameOf}/>
         </div>
       </div>}
       <div className={'compose-area '+(empty?'welcome':'')}>
         {empty&&<><AssistantAvatar icon={identity.assistantIcon} size={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
         {canonical.conflict&&<div className="refresh-notice" role="status"><span>{t('The draft changed in another window. Choose which version to keep.')}</span><button type="button" className="btn" disabled={canonical.saving} onClick={()=>void canonical.retryLocal()}>{t('Keep this draft')}</button><button type="button" className="btn" disabled={canonical.saving} onClick={()=>void canonical.useRemote()}>{t('Use shared draft')}</button></div>}
+        <KeptMessages next={next}/>
         <form className="composer" {...(preparing?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
           <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
           {(!!files.length||uploads.pending)&&<div className="flex flex-wrap gap-2 mb-3">
@@ -253,11 +224,13 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             }}/>
             <button type="button" className="btn !px-2" disabled={preparing||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} disabled={!canonical.ready||preparing||canonical.conflict} change={selection=>canonical.editDraft(selection)} learn={learn}/>
-            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={preparing} onDevice={onDevice}/>
-            <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
+            {/* A call that waits for a yes hears nothing said, so speech stays in the field and is never sent by itself. */}
+            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={why||preparing||active?.waiting?undefined:send} visible={visible} disabled={preparing} onDevice={onDevice}/>
+            <button className="send" disabled={!!why||preparing||!draft.trim()} title={why&&t(why.key)} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
         <div className="home-composer-notices">
+          <WhyNotSent why={why} tried={tried} words={!!draft.trim()}/>
           {onDevice&&<span className="home-privacy-note">{t('This Home chat stays on this computer.')}</span>}
           {/* Only the way to Setup. What is written here, its files, its model and its privacy stay as they are. */}
           {withoutAi&&!(last&&isNoAi({reply:last.text,modelUsed:last.model}))&&<span role="status">{t(!others?NO_AI_TEXTS.none:alone?NO_AI_TEXTS.picked:'None of the models Auto may ask is available.')}{openSetup&&<> <button type="button" className="btn" onClick={openSetup}>{t('Connect an AI')}</button></>}</span>}
@@ -272,7 +245,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
         </div>
         {(recentError||canonical.error||uploads.error)&&<p role="alert">{recentError||canonical.error||uploads.error}</p>}
         {empty&&!draft.trim()&&!files.length&&<div className="prompts">
-          {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
+          {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={!!why||preparing} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
     {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</>,inspector)}
@@ -318,6 +291,8 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const fileInput=useRef<HTMLInputElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
   const locked=busy||!!uploads.pending||!modelAvailable||keeps
+  const why:Why|undefined=uploads.pending?{key:'A file is still being uploaded. You can send when it is there.'}:!modelAvailable||keeps?{key:'No model is available for this message. Choose another one.',quiet:true}:undefined
+  const {tried,tell}=useTries(why)
   const messages:Message[]=turns.flatMap(turn=>[
     {text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice},
     {text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools},
@@ -341,6 +316,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   },[busy,held,heldStill,data.incognito])
   async function send(text:string) {
     const message=text.trim()
+    if(message&&why&&!busy) tell()
     if(!message||locked) return
     setBusy(true);setError('')
     onSend?.()
@@ -391,10 +367,11 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={effort} disabled={busy} change={selection=>{ if(Object.hasOwn(selection,'modelId')) selectModel(selection.modelId??''); if(Object.hasOwn(selection,'effort')) setEffort(selection.effort) }} learn={learn}/>
             <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={busy} onDevice={onDevice}/>
-            <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
+            <button className="send" disabled={locked||!draft.trim()} title={why&&t(why.key)} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
         <div className="home-composer-notices">
+          <WhyNotSent why={why} tried={tried} words={!!draft.trim()}/>
           <span className="home-privacy-note" role="status"><VenetianMask size={14} aria-hidden="true"/> {t('Incognito')} · {t('This chat is only in the memory of solumd until you leave incognito.')}</span>
           {keeps&&<span role="status">{t('{model} can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.',{model:modelName(model)})}</span>}
           {!modelAvailable&&!keeps&&<span role="status">{t(!picked&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</span>}
