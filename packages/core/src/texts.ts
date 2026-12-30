@@ -720,6 +720,7 @@ export const ERROR_TEXTS = [
   "This list has more tasks than Solum can take in.",
   "This task cannot be changed at the server.",
   "Solum cannot write to this list. Either it is not chosen, or the server only lets you read it.",
+  "Solum cannot write to this calendar. Either it is not chosen, or the server only lets you read it.",
   "This calendar is connected already.",
   "Write your name at the calendar server and its password.",
   "Solum cannot use this name or password.",

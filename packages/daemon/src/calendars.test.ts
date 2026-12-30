@@ -86,6 +86,43 @@ it("writes to a task list only after the user has said so, deletes one task afte
   } finally { await ctx.calendars.close(); await ended(dav); }
 });
 
+it("writes to a calendar and puts new events there only after the user has said so, and logs each choice without a title", async () => {
+  const files = new Map([["/e/a.ics", ["Dinner", '"1"']], ["/e/b.ics", ["Call Bo", '"1"']]]), written: string[] = [];
+  const one = (href: string, props: string) => `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
+  const dav = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const multi = (inner: string) => res.writeHead(207).end(`<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${inner}</d:multistatus>`), etag = (href: string) => `<d:getetag>${files.get(href)![1]}</d:getetag>`;
+    if (req.method === "PROPFIND") return multi(one("/e/", '<d:resourcetype><c:calendar/></d:resourcetype><d:displayname>Work</d:displayname><c:calendar-home-set><d:href>/e/</d:href></c:calendar-home-set>') + (req.headers.depth === "1" ? [...files.keys()].map((href) => one(href, etag(href))).join("") : ""));
+    if (req.method === "REPORT") return multi([...files].filter(([href]) => body.includes(href)).map(([href, [title]]) => one(href, `${etag(href)}<c:calendar-data>BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:${href}\nSUMMARY:${title}\nDTSTART:${soon}\nEND:VEVENT\nEND:VCALENDAR</c:calendar-data>`)).join(""));
+    written.push(`${req.method} ${req.url} ${req.headers["if-match"] ?? req.headers["if-none-match"]}`);
+    if (req.method === "DELETE") files.delete(req.url!); else files.set(req.url!, [/SUMMARY:(.*)/.exec(body)![1]!.trim(), `"${written.length + 1}"`]);
+    res.writeHead(204, { ETag: files.get(req.url!)?.[1] ?? "" }).end();
+  });
+  await listening(dav);
+  try {
+    const { data: { account } } = await call("POST", "", { kind: "caldav", address: `http://127.0.0.1:${(dav.address() as AddressInfo).port}/`, username: "ann", password: "made-up" });
+    const calendar = account.calendars[0].id, set = async (change: object) => { const { status } = await call("PATCH", `/${account.id}`, { calendar, ...change }); await ctx.calendars.sync(account.id); return status; };
+    const named = (title: string) => events().find((record) => record.title === title)!, work = () => ctx.calendars.get(account.id)!.calendars[0]!;
+    expect([account.calendars, await set({ writes: true }), await set({ chosen: true })]).toMatchObject([[{ name: "Work", chosen: false, writes: false, takesNew: false }], 400, 200]);
+    ctx.db.updateRecord(named("Dinner").id, { title: "Late dinner" }, "desktop_ui");
+    await ctx.calendars.sync(account.id);
+    expect(written).toEqual([]);
+    expect([await set({ writes: true }), written, files.get("/e/a.ics")![0]]).toEqual([200, ['PUT /e/a.ics "1"'], "Late dinner"]);
+    expect([await set({ takesNew: true }), work().takesNew]).toEqual([200, true]);
+    const { id: mine } = ctx.db.createRecord({ type: "event", title: "Mine", startAt: "2030-05-01", provenance: "user_direct" });
+    await ctx.calendars.sync(account.id);
+    expect(written.slice(1)).toEqual([`PUT /e/${mine}.ics *`]);
+    const { id } = named("Call Bo");
+    new RecordTrash(ctx.db).put(id, "desktop_ui");
+    expect([await set({ event: "x", there: "delete" }), await set({ event: id }), await set({ task: id, there: "delete" }), written.length, work().asks]).toEqual([404, 400, 400, 2, [{ id, title: "Call Bo" }]]);
+    expect([await set({ event: id, there: "delete" }), written.slice(2), work().asks]).toEqual([200, ['DELETE /e/b.ics "1"'], []]);
+    const audit = JSON.stringify(ctx.db.listAudit());
+    expect(["write changes to the calendar Work of 127.0.0.1", "put new events into the calendar Work", `delete the event ${id} in the calendar Work`, "Call Bo", "Late dinner"].map((text) => audit.includes(text))).toEqual([true, true, true, false, false]);
+    expect((await call("PATCH", `/${account.id}`, { calendar, writes: true }, {})).status).toBe(403);
+  } finally { await ctx.calendars.close(); await ended(dav); }
+});
+
 it("answers no other website, and says what is wrong", async () => {
   const wanted = { kind: "ics", address: address() };
   for (const [method, route] of [["POST", ""], ["PATCH", "/x"], ["DELETE", "/x?records=keep"], ["POST", "/x/sync"], ["POST", "/x/look"]] as const) {

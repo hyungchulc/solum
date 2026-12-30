@@ -243,8 +243,8 @@ export const RESTORED: {
     speech_copy: "now",
     // A calendar account is off until the user connects it again, because its password is in no backup. What was read from its calendars comes back.
     calendar_accounts: "narrower", calendars: "narrower", calendar_files: "back", calendar_events: "back",
-    // A list of tasks comes back as one that is only read, and a yes to delete something there is over.
-    calendar_task_lists: "narrower", calendar_tasks: "narrower",
+    // A list of tasks and a calendar come back as ones that are only read, and a yes to delete something there is over.
+    calendar_task_lists: "narrower", calendar_tasks: "narrower", calendar_writes: "narrower", calendar_event_writes: "narrower",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.
     connection_grants: "narrower", connector_accounts: "narrower", connector_services: "narrower", drive_picked_files: "narrower",
     // The Home thread comes back with what the user wrote, without the model of its draft and without the turn that was running.
