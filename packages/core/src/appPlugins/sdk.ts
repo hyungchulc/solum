@@ -1,19 +1,29 @@
 /**
- * The contract between Solum and an app plugin, version 1. This file imports nothing, so an author can copy it.
+ * The contract between Solum and an app plugin, version 2. This file imports nothing, so an author can copy it.
  * The guide is docs/plugins.md. A plugin for the memory of Solum is something else: see docs/memory-plugins.md.
  */
 
-/** Goes up when a plugin that was made for the version before would no longer work. */
-export const PLUGIN_API_VERSION = 1;
+/**
+ * Goes up when the contract gets something new, so that an older Solum can say that it is too old. A plugin names the lowest version
+ * that has what it uses, and one for an older version goes on working. Version 2 added the jobs.
+ */
+export const PLUGIN_API_VERSION = 2;
 
 /** What a plugin has to ask for. Its own storage, the commands and the panels need no permission. */
-export const PLUGIN_PERMISSIONS = ["records.search", "records.create"] as const;
+export const PLUGIN_PERMISSIONS = ["records.search", "records.create", "jobs.run"] as const;
 export type PluginPermission = typeof PLUGIN_PERMISSIONS[number];
 
 export interface PluginContribution {
   /** Lowercase letters, digits and hyphens. */
   id: string;
   title: string;
+}
+
+/** Something that Solum starts by itself. Needs version 2 and the permission "jobs.run". */
+export interface PluginJob extends PluginContribution {
+  every: "hour" | "day";
+  /** For "day", and only for that: when, such as "07:30", in the time zone of the scheduler. */
+  at?: string;
 }
 
 /** The content of solum-plugin.json in the folder of the plugin. A field that is not listed here is refused. */
@@ -32,6 +42,8 @@ export interface PluginManifest {
     commands?: PluginContribution[];
     /** Shown in a window of Solum, drawn by Solum. */
     panels?: PluginContribution[];
+    /** In the scheduler. */
+    jobs?: PluginJob[];
   };
 }
 
@@ -43,10 +55,14 @@ export interface SolumPlugin {
     /** A button was pressed or a form was sent. The view that it returns takes the place of the one before. */
     action?(solum: SolumHost, event: PluginAction): PluginView | Promise<PluginView>;
   }>;
+  jobs?: Record<string, (solum: SolumHost) => PluginJobResult | Promise<PluginJobResult>>;
 }
 
 /** What a command leaves the user with. */
 export type PluginOutcome = { message: string } | { panel: string } | void;
+
+/** What the history of the scheduler says about a run. Nobody waits for it, so it opens no panel. */
+export type PluginJobResult = { message: string } | void;
 
 export interface PluginAction {
   /** The id of the button or the form. */
@@ -81,10 +97,11 @@ export type PluginRecordType = "task" | "note" | "event" | "project" | "artifact
 export type PluginJson = string | number | boolean | null | PluginJson[] | { [key: string]: PluginJson };
 
 /**
- * What Solum does for a plugin, and only while it works on something that the user has asked it for. Each of these fails with an
- * error whose `code` is "not_allowed", "too_much" or "invalid".
+ * What Solum does for a plugin, and only while it works on something that Solum has asked it for: a command, a panel or a job. Each of
+ * these fails with an error whose `code` is "not_allowed", "too_much" or "invalid".
  */
 export interface SolumHost {
+  /** The version that the manifest names. */
   apiVersion: number;
   /** An empty folder that the plugin may write to. It is gone when the plugin ends. */
   dataDir: string;
@@ -122,14 +139,14 @@ export const PLUGIN_LIMITS = {
   messageBytes: 256 * 1024,
   /** Of everything that a plugin says within ten seconds. */
   messages: 200,
-  /** For one command, panel or button, with everything that the plugin asks Solum for meanwhile. */
+  /** For one command, panel, button or job, with everything that the plugin asks Solum for meanwhile. */
   answerMs: 15_000,
-  /** Commands, panels and buttons at once. */
+  /** Commands, panels, buttons and jobs at once. */
   calls: 4,
   /** A plugin that nobody uses ends. */
   idleMs: 60_000,
   heapMb: 128,
-  /** Records for one command, panel or button. */
+  /** Records for one command, panel, button or job. */
   created: 20,
   storageKeys: 100, storageKeyLength: 100, storageBytes: 256 * 1024,
 } as const;
