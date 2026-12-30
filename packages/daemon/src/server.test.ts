@@ -383,7 +383,7 @@ console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",tex
       const reading=(await ok("POST","/api/usage/subscription-quotas",{automatic:true},ASKED)).find(({model}:{model:string})=>model==="claude");
       expect(reading).toMatchObject({whole:true,readings:[{window:"five_hour",usedPct:2},{window:"seven_day",usedPct:9}]});
       expect([await say(),await readFile(asked,"utf8")]).toEqual(["claude","xx"]);
-      expect((await ok("GET","/api/bootstrap")).limits.some(({reached}:{reached:boolean})=>reached)).toBe(false);
+      expect((await ok("GET","/api/bootstrap")).limits).toMatchObject([{model:"claude",window:"five_hour",usedPct:2,reached:false,asked:true},{model:"claude",window:"seven_day",usedPct:9,reached:false,asked:true}]);
     } finally { vi.unstubAllEnvs(); updateSettings(ctx.db,{general:{onboardingCompleted},models:{routingMode,providerPriority}}); }
   });
 

@@ -7,7 +7,7 @@ import { api, type Bootstrap, type BudgetStatus, type ModelCall, type ModelLimit
 import App from './App'
 import { mockHome } from './homeTestFixture'
 import { dailyPoints, UsageView } from './components/UsageView'
-import { CompactUsage, compactQuotaState } from './components/CompactUsage'
+import { CompactUsage, compactQuotaState, quotaReadings } from './components/CompactUsage'
 import { quotaGroups,quotaPercent,quotaGroupName } from './quotaPresentation'
 import type { QuotaRow, QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import { HomeView } from './components/HomeView'
@@ -254,6 +254,25 @@ describe('limits that programs report',()=>{
     const row:QuotaRow={...limit({model:'agy',window:'seven_day'}),group:'A'}
     const groups=quotaGroups([row,{...row,window:'five_hour'},{...row,group:'B'}])
     expect(groups.map(item=>[item.name,item.windows.map(x=>x.window)])).toEqual([['A',['five_hour','seven_day']],['B',['seven_day']]])
+  })
+
+  it('shows the newest number of a window, whether it came with an answer or with a check',()=>{
+    const row=(usedPct:number,minutes:number,more={})=>limit({usedPct,at:at(-minutes),...more})
+    const status=(...readings:ReturnType<typeof row>[])=>({model:'claude',at:at(-5),signedIn:true,supported:true,readings})
+    expect(quotaReadings([row(40,1)],status(row(30,5)))).toMatchObject([{usedPct:40}])
+    expect(quotaReadings([row(20,9)],status(row(30,5)))).toMatchObject([{usedPct:30}])
+    // The groups of Antigravity stay apart, and a report without a number is no newer one.
+    expect(quotaReadings([row(40,1)],status(row(30,5,{group:'A'}),row(10,5,{group:'B'})))).toMatchObject([{usedPct:30},{usedPct:10}])
+    expect(quotaReadings([row(0,1,{usedPct:undefined})],status(row(30,5)))).toMatchObject([{usedPct:30}])
+    expect(quotaReadings([row(40,1)],{...status(),signedIn:false})).toEqual([])
+  })
+
+  it('asks for the order of Quota again after a check, so that it goes by the same numbers',async()=>{
+    const view=(asked?:string)=><UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[{model:'claude',at:at(0),signedIn:asked?true:null,supported:true,readings:[],...(asked&&{asked})}]}/>
+    const data=fixture(), {rerender}=render(view())
+    await waitFor(()=>expect(api.usage).toHaveBeenCalledTimes(1))
+    rerender(view()); expect(api.usage).toHaveBeenCalledTimes(1)
+    rerender(view(at(0))); await waitFor(()=>expect(api.usage).toHaveBeenCalledTimes(2))
   })
 
   it('shows primary quotas without waiting for historical usage and never revives a failed checked account reading',async()=>{

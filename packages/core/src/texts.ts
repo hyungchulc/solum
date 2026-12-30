@@ -313,6 +313,7 @@ export const ERROR_TEXTS = [
   "Thinking: {level}.",
   "Thinking: {level}, because it has no level “{asked}”.",
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.",
+  "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.",
   "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
   "It is its turn.",
   "No other can be asked before it, so it uses the {reserve}% that you keep.",
@@ -1112,14 +1113,14 @@ export interface SolumText {
   params?: { [name: string]: string | number | SolumText | SolumText[] };
 }
 
-/** A param with this name is a moment, as ISO. Whoever shows it says it in the time of this computer. */
-export const MOMENT = "resetsAt";
+/** A param with one of these names is a moment, as ISO. Whoever shows it says it in the time of this computer. */
+export const MOMENTS: readonly string[] = ["resetsAt", "readAt"];
 const moment = (iso: string) => Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export function inEnglish({ key, params = {} }: SolumText): string {
   const put = (value: string | number | SolumText | SolumText[]): string =>
     Array.isArray(value) ? value.map(inEnglish).join("\n") : typeof value === "object" ? inEnglish(value) : String(value);
-  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : name === MOMENT ? moment(String(params[name])) : put(params[name]!));
+  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : MOMENTS.includes(name) ? moment(String(params[name])) : put(params[name]!));
 }
 
 const texts = new WeakMap<Error, SolumText>();

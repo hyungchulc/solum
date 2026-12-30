@@ -131,11 +131,18 @@ function candidates(db: OneDb, asked: Asked, need: Need | undefined, models: Mod
   return [...list.filter((attempt) => !usedUp(attempt)), ...list.filter(usedUp)];
 }
 
-function roomText({ state, window, left, resetsAt }: Room, reserve: number, turns: boolean): SolumText {
+/** A number older than that is shown with its time. The window asks for a new one at most this often. */
+const OLD_MS = 5 * 60_000;
+/** As the footer rounds it: something that is left is never nothing, and something that is used never all. */
+const shownLeft = (left: number) => left > 0 && left < 100 ? Math.min(99, Math.max(1, Math.round(left))) : left;
+
+function roomText({ state, window, left, resetsAt, at }: Room, reserve: number, turns: boolean, now: Date): SolumText {
   if (state === "reserve") return { key: "No other can be asked before it, so it uses the {reserve}% that you keep.", params: { reserve } };
   if (state === "used") return { key: "It says that its limit is used up. Every other one is too, or cannot be asked." };
   if (turns) return { key: "It is its turn." };
-  return state === "room" ? { key: "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.", params: { left: left!, window: { key: LIMIT_NAMES[window!] }, resetsAt: resetsAt! } }
+  const number = state === "room" && { left: shownLeft(left!), window: { key: LIMIT_NAMES[window!] }, resetsAt: resetsAt! };
+  return number ? now.getTime() - Date.parse(at!) > OLD_MS ? { key: "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.", params: { ...number, readAt: at! } }
+    : { key: "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.", params: number }
     : { key: "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly." };
 }
 
@@ -145,14 +152,14 @@ const NEED_TEXTS = {
 } as const satisfies Record<Need["why"], SolumText["key"]>;
 
 /** Why an attempt is made, in the order in which it was decided. */
-function whyOf(db: OneDb, attempt: Attempt, asked: Asked, need: Need | undefined, models: ModelProviderInfo[]): SolumText[] {
+function whyOf(db: OneDb, attempt: Attempt, asked: Asked, need: Need | undefined, models: ModelProviderInfo[], now: Date): SolumText[] {
   const { settings, picked, range } = listed(db, asked, models), task = (asked.role ?? asked.task).replace("_", " ");
   const wanted = within(need?.tier ?? "standard", range), tier = TIER_TEXTS[wanted];
   return [
     ...(need ? [{ key: NEED_TEXTS[need.why], params: { task, tier: TIER_TEXTS[need.tier] } }] : []),
     ...(wanted !== (need?.tier ?? "standard") ? [{ key: "Your limits for {task} make it a {tier}." as const, params: { task, tier } }] : []),
     attempt.picked ? asked.onDevice ? { key: "Your choice for messages that stay on this computer." } : { key: "Your choice for {task}.", params: { task: (picked ?? asked.task).replace("_", " ") } }
-      : attempt.room ? roomText(attempt.room, settings.reserves[attempt.id] ?? DEFAULT_RESERVE, settings.quotaTurns)
+      : attempt.room ? roomText(attempt.room, settings.reserves[attempt.id] ?? DEFAULT_RESERVE, settings.quotaTurns, now)
         : attempt.later ? { key: asked.quota ? "It runs on this computer and uses up no subscription." : "The others in your list come first for this kind of task." }
           : attempt.model && wanted !== "standard" && attempt.tier === wanted ? { key: "First available in your list for {task} with a {tier}.", params: { task, tier } }
             : { key: "First available in your list for {task}.", params: { task } },
@@ -271,7 +278,7 @@ export function quotaOrder(db: OneDb, now = new Date()): { model: string; why: S
   const rows = byQuota(ids.map((id) => ({ id })), quotaState(db, ids, now)).map(({ id, room }) => {
     const reserve = reserves[id] ?? DEFAULT_RESERVE, over = overLimit(db, id, false, now);
     return { over: !!over, model: id, reserve, why: over ?? (room.state === "used" ? limitText(room) : room.state === "reserve" ? { key: "Only the {reserve}% that you keep is left.", params: { reserve } }
-      : quotaTurns ? { key: "Your subscriptions take turns." } : roomText(room, reserve, false)) };
+      : quotaTurns ? { key: "Your subscriptions take turns." } : roomText(room, reserve, false, now)) };
   });
   // Quota passes over one at a limit of the user, so it comes last here.
   return rows.sort((a, b) => Number(a.over) - Number(b.over)).map(({ over: _, ...row }) => row);
@@ -499,7 +506,7 @@ export async function runRouted(
       // What was picked as a model of this computer, or a message that may only go to one, is only sent when it still is one now:
       // askModel verifies a local-only model on its exact destination right before the call.
       const localOnly = onDevice === true || isOnDevice(id, models);
-      return await ask(id, model, whyOf(db, attempt, asked, need(), models), models, () => refusal(db, attempt, asked, models, now(), true), localOnly);
+      return await ask(id, model, whyOf(db, attempt, asked, need(), models, now()), models, () => refusal(db, attempt, asked, models, now(), true), localOnly);
     } catch (error) {
       if (error instanceof PassedOver) { passOver(attempt, error.refused); continue; }
       // Never twice in one request, whatever else it could answer with.

@@ -22,12 +22,13 @@ export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'rema
   return { kind: 'remaining', percent: 100 - used }
 }
 
-/** A new explicit check that cannot verify its account or a supported quota must not revive an earlier account's numbers. */
+/** A new explicit check that cannot verify its account or a supported quota must not revive an earlier account's numbers.
+ * Of a check and what solumd holds since, the newest number of a window counts, as it does for the order of Quota. */
 export function quotaReadings(stored: QuotaRow[], status?: QuotaStatus): QuotaRow[] {
   if (!status) return stored
   if (status.signedIn !== true) return []
-  if (status.readings.length) return status.readings
-  return status.supported ? [] : stored
+  if (!status.readings.length) return status.supported ? [] : stored
+  return status.readings.map(row => !row.group && stored.find(({ window, at, usedPct, reached }) => window === row.window && at > row.at && (usedPct !== undefined || reached)) || row)
 }
 
 /** Show only actual readings for installed providers, in the user's preference order. An installed CLI is not necessarily signed in. */

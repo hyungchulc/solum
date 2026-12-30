@@ -2,7 +2,7 @@ import { addColumn, type OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { privateMode } from "../privacy/privateMode.js";
 import { getSettings } from "../settings/settings.js";
-import { countsFor, LimitLog, type HitLimit, type LimitWindow } from "./limits.js";
+import { countsFor, LimitLog, type HitLimit, type LimitReading, type LimitWindow } from "./limits.js";
 import { providerOfChoice } from "./namedChoices.js";
 import type { QuotaRow, QuotaStatus } from "./quotaStatus.js";
 import { UsageLog } from "./usage.js";
@@ -43,6 +43,19 @@ function roomFor(program: string, windows: readonly Window[], hit: LimitWindow |
   return counting.length && counting.every(({ usedPct }) => usedPct !== undefined) && (!hit || counting.some(({ window, group }) => window === hit && !group)) ? "room" : undefined;
 }
 
+/** What a reading says about the next message, one for each window, for the order of Quota and what the user keeps. */
+function forRanking(program: string, readings: readonly QuotaRow[]): LimitReading[] {
+  // The groups of Claude are weeks of single models, beside the one for all. Antigravity has nothing but groups.
+  const known = readings.filter(({ over, usedPct, group }) => !over && usedPct !== undefined && (program === "agy" || !group));
+  return [...new Set(known.map(({ window }) => window))].map((window) => {
+    const rows = known.filter((row) => row.window === window), open = rows.filter(({ usedPct }) => usedPct! < 100);
+    // Nobody knows in which of its groups the model is that answers. So the one with the least left counts, but one that is used up does not
+    // close the others. When all are, the first one that starts over counts.
+    const { usedPct, resetsAt } = (open.length ? open : rows).sort((a, b) => b.usedPct! - a.usedPct! || (a.resetsAt ?? "~").localeCompare(b.resetsAt ?? "~"))[0]!;
+    return { window, usedPct, ...(resetsAt && { resetsAt }) };
+  });
+}
+
 /** What is known about each program beside its limits: what it said when it was asked, and how often it refused all the same. */
 export class LimitChecks {
   constructor(private readonly db: OneDb) {
@@ -66,20 +79,27 @@ export class LimitChecks {
       if (isIncognito(this.db)) return;
       for (const { model, asked, signedIn, whole, readings } of statuses) {
         if (!READ.includes(model)) continue;
-        // Whoever signs in next can be somebody else.
-        if (signedIn === false) { this.db.sqlite.prepare("DELETE FROM model_limits WHERE model = ? AND window = ?").run(model, ROW); continue; }
-        const check = this.get(model);
-        if (!whole || !readings.length || !asked || (check.read && check.read.at >= asked && check.read.at <= now.toISOString())) continue;
-        // A number about a window that is over says nothing about the one that runs now.
-        const windows = readings.map(({ window, group, usedPct, reached, over }): Window => ({ window, reached, ...(group && { group }), ...(!over && { usedPct }) }));
-        const waits = Object.fromEntries(Object.entries(check.waits).filter(([scope]) => roomFor(model, windows, undefined, scope || undefined) !== "used"));
-        this.put(model, { ...check, read: { at: asked, windows }, waits }, now);
-        for (const row of this.db.sqlite.prepare("SELECT window FROM model_limits WHERE model = ? AND window <> ? AND at < ? AND (reached = 1 OR used_pct >= 100)").all(model, ROW, asked)) {
-          const window = (row.window || undefined) as LimitWindow | undefined;
-          if (roomFor(model, windows, window, scopeOf(window) || undefined) === "room") this.db.sqlite.prepare("UPDATE model_limits SET reached = 0, used_pct = NULL WHERE model = ? AND window = ?").run(model, row.window!);
-        }
+        // Whoever signs in next can be somebody else, so no number of this account is used for them.
+        if (signedIn === false) { this.db.sqlite.prepare("DELETE FROM model_limits WHERE model = ?").run(model); continue; }
+        if (!readings.length || !asked) continue;
+        this.end(model, { asked, whole, readings }, now);
+        new LimitLog(this.db).save(model, forRanking(model, readings), { answered: false, now, asked: new Date(asked) });
       }
     });
+  }
+
+  /** Ends the limits that a whole reading shows to be over. */
+  private end(model: string, { asked, whole, readings }: Pick<QuotaStatus, "whole" | "readings"> & { asked: string }, now: Date): void {
+    const check = this.get(model);
+    if (!whole || check.read && check.read.at >= asked && check.read.at <= now.toISOString()) return;
+    // A number about a window that is over says nothing about the one that runs now.
+    const windows = readings.map(({ window, group, usedPct, reached, over }): Window => ({ window, reached, ...(group && { group }), ...(!over && { usedPct }) }));
+    const waits = Object.fromEntries(Object.entries(check.waits).filter(([scope]) => roomFor(model, windows, undefined, scope || undefined) !== "used"));
+    this.put(model, { ...check, read: { at: asked, windows }, waits }, now);
+    for (const row of this.db.sqlite.prepare("SELECT window FROM model_limits WHERE model = ? AND window <> ? AND at < ? AND (reached = 1 OR used_pct >= 100)").all(model, ROW, asked)) {
+      const window = (row.window || undefined) as LimitWindow | undefined;
+      if (roomFor(model, windows, window, scopeOf(window) || undefined) === "room") this.db.sqlite.prepare("UPDATE model_limits SET reached = 0, used_pct = NULL WHERE model = ? AND window = ?").run(model, row.window!);
+    }
   }
 
   /**

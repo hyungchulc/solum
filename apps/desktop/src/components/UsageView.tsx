@@ -128,7 +128,9 @@ export function UsageView({ data, refresh, openModelSettings, live, onQuotaStatu
     } finally { if (!controller.signal.aborted) setBusy(false) }
   }, [])
   // The settings hold the budget, its reset day and the warning mark.
-  useEffect(() => { void load(); return () => pending.current?.abort() }, [load, data.settings])
+  // A check can change whom Quota would ask, and by which number.
+  const checked = live?.map(({ model, asked }) => `${model} ${asked ?? ''}`).join()
+  useEffect(() => { void load(); return () => pending.current?.abort() }, [load, data.settings, checked])
 
   const showBadges = data.settings.usage.showEstimatedBadges
   const modelName = (id: string) => data.models.find(model => model.id === id)?.name ?? id

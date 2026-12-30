@@ -1,4 +1,4 @@
-import type { OneDb } from "../db/oneDb.js";
+import { addColumn, type OneDb } from "../db/oneDb.js";
 import type { SolumText } from "../texts.js";
 
 /** The windows that programs name in their output, with how long each one lasts. A name that is not here is not known, and gives no value. */
@@ -152,40 +152,50 @@ export interface ModelLimit extends LimitReading {
   reached: boolean;
   /** When the program reported it. */
   at: string;
+  /** It said so when it was asked for its usage, and not along with an answer. */
+  asked?: true;
   /** It has started over since, so how much is used now is not known. */
   over: boolean;
   /** It resets soon and much of it is left, by a value that is fresh. */
   room: boolean;
 }
 
-/** The last thing that each program reported about each of its limits. */
+/** The last thing that each program reported about each of its limits, along with an answer or when it was asked. */
 export class LimitLog {
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(SCHEMA);
+    addColumn(db, "model_limits", "source", "TEXT");
   }
 
   /**
    * `answered` ends every limit that the program does not report again: it could not have answered otherwise. When it was told which
    * of its models to use (`name`), the limits of its others stay as they are. `null` is its own choice next to models with names: nobody
    * knows which one that was, so a limit that is only for some of them stays.
+   *
+   * `asked` is when the program was asked for its usage, for readings that came of that. The newest one of a window counts, whichever way it
+   * came. A refusal is not ended by them here: `LimitChecks` knows whether they are enough for that.
    */
-  save(model: string, readings: LimitReading[], { answered, name, now }: { answered: boolean; name?: string | null; now: Date }): void {
+  save(model: string, readings: LimitReading[], { answered, name, now, asked }: { answered: boolean; name?: string | null; now: Date; asked?: Date }): void {
     const { sqlite } = this.db;
     this.db.transaction(() => {
       if (answered) {
-        const end = sqlite.prepare("UPDATE model_limits SET reached = 0, used_pct = NULL WHERE model = ? AND window = ? AND reached = 1");
+        const end = sqlite.prepare("UPDATE model_limits SET reached = 0, used_pct = NULL WHERE model = ? AND window = ? AND (reached = 1 OR used_pct >= 100)");
         for (const window of ["", ...Object.keys(WINDOW_MS)]) if (name === undefined || !window || countsFor(window as LimitWindow, name ?? undefined)) end.run(model, window);
       }
       for (const { window = "", usedPct, reached, resetsAt, over } of readings) {
         if (over) continue;
-        const row = sqlite.prepare("SELECT reached, resets_at, known_as, at FROM model_limits WHERE model = ? AND window = ?").get(model, window) as { reached: number; resets_at: string | null; known_as: string | null; at: string } | undefined;
+        const row = sqlite.prepare("SELECT reached, used_pct, resets_at, known_as, at, source FROM model_limits WHERE model = ? AND window = ?").get(model, window) as { reached: number; used_pct: number | null; resets_at: string | null; known_as: string | null; at: string; source: string | null } | undefined;
+        if (asked && row && (row.reached === 1 || row.at >= asked.toISOString() && row.at <= now.toISOString())) continue;
         // A report without a time does not take back the one that it gave before for the same window.
         const reset = resetsAt ?? (row?.resets_at && row.resets_at > now.toISOString() ? row.resets_at : null);
         const same = row?.known_as && reset && Math.abs(Date.parse(row.known_as) - Date.parse(reset)) < SAME_WINDOW_MS;
         // A report that does not say whether the limit is reached leaves what was known, as long as it is about the same window.
         const running = row && (row.resets_at ? row.resets_at > now.toISOString() && same : Date.parse(row.at) > Date.parse(reset ?? now.toISOString()) - (window ? LIMIT_WINDOW_MS[window] : 0));
-        sqlite.prepare("INSERT OR REPLACE INTO model_limits (model, window, used_pct, reached, resets_at, known_as, at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-          .run(model, window, usedPct ?? null, Number(reached ?? Boolean(running && row.reached === 1)), reset, same ? row.known_as : reset, now.toISOString());
+        // An answer often says only that its limit was not in the way. That is no newer number than the one that was asked for.
+        const keeps = usedPct === undefined && !reached && running && row.source !== null && row.used_pct !== null && row.used_pct < 100;
+        sqlite.prepare("INSERT OR REPLACE INTO model_limits (model, window, used_pct, reached, resets_at, known_as, at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+          .run(model, window, usedPct ?? (keeps ? row.used_pct : null), Number(reached ?? Boolean(running && row.reached === 1)), reset, same ? row.known_as : reset,
+            keeps ? row.at : (asked ?? now).toISOString(), asked || keeps ? "asked" : null);
       }
     });
   }
@@ -201,7 +211,7 @@ export class LimitLog {
       // Without a name there is nothing to say about it once it is over.
       if (!window && (over || !reached)) return [];
       return [{
-        model: row.model as string, at, over, reached: reached && !over,
+        model: row.model as string, at, over, reached: reached && !over, ...(row.source !== null && { asked: true as const }),
         ...(window && { window: window as LimitWindow }),
         ...(usedPct !== null && !over && { usedPct }),
         ...(row.resets_at !== null && { resetsAt: row.resets_at as string }),
