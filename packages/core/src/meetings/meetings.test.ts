@@ -24,6 +24,38 @@ describe("a transcript", () => {
     expect([0, 59_999, 3_600_000, 36_061_000].map(clockOf)).toEqual(["00:00", "00:59", "1:00:00", "10:01:01"]);
   });
 
+  it("keeps the speakers and the signs of subtitles when it is saved", () => {
+    const lines = readTranscript("WEBVTT\n\n00:01.000 --> 00:02.000\n<v Kim, Minsu>Q&amp;A at 5 &lt; 6, not &amp;lt;\n\n00:03.000 --> 00:04.000\n<v R&amp;D / Ana>&lt;b&gt; is a tag");
+    expect(lines.map(({ text }) => text)).toEqual(["Q&A at 5 < 6, not &lt;", "<b> is a tag"]);
+    expect(transcriptOf(withTranscript("", lines, "Transcript"))).toEqual([
+      { ms: 1000, speaker: "Kim Minsu", text: "Q&A at 5 < 6, not &lt;" }, { ms: 3000, speaker: "R D Ana", text: "<b> is a tag" },
+    ]);
+    const odd = ["@ana", "Jose\u0301", "x".repeat(60), "?!"].map((name) => `00:01.000 --> 00:02.000\n<v ${name}>Hi`).join("\n\n");
+    expect(transcriptOf(withTranscript("", readTranscript(odd), "Transcript")).map(({ speaker }) => speaker)).toEqual(["ana", "José", "x".repeat(40), ""]);
+    // Outside of subtitles, it is what the person wrote.
+    expect(readTranscript("Ana: Write &amp; there")).toEqual([{ speaker: "Ana", text: "Write &amp; there" }]);
+  });
+
+  it("is read in a moment, also when a very long one is a single paragraph", () => {
+    const row = "We talk about the plan today", began = performance.now();
+    const [line, ...more] = readTranscript(`${row}\n`.repeat(40_000));
+    expect(performance.now() - began).toBeLessThan(2000);
+    expect([line!.text.length, more.length]).toEqual([40_000 * (row.length + 1) - 1, 0]);
+  });
+
+  it("knows who speaks when that stands above the words or right behind the time", () => {
+    const said = [{ ms: 0, speaker: "참석자 1", text: "안녕하세요. 시작할까요?" }, { ms: 5000, speaker: "참석자 2", text: "네, 좋습니다" }, { ms: 3_723_000, speaker: "참석자 1", text: "비고: 다음 주에 다시" }];
+    // As transcription apps such as ClovaNote write it, with and without empty lines.
+    expect(readTranscript("참석자 1 00:00 \r\n안녕하세요. 시작할까요?\r\n\r\n참석자 2 00:05 \r\n네, 좋습니다\r\n\r\n참석자 1 01:02:03 \r\n비고: 다음 주에 다시\r\n")).toEqual(said);
+    expect(readTranscript("참석자 1  0:00\n안녕하세요. 시작할까요?\n참석자 2 (0:05)\n\n네, 좋습니다\n참석자 1  1:02:03\n비고: 다음 주에 다시")).toEqual(said);
+    expect(readTranscript("[00:12]김민수: 안녕하세요\n[00:15]이영희: 네\n[00:17] - 좋아요")).toEqual([
+      { ms: 12_000, speaker: "김민수", text: "안녕하세요" }, { ms: 15_000, speaker: "이영희", text: "네" }, { ms: 17_000, speaker: "", text: "좋아요" },
+    ]);
+    // One line that ends with a time is a sentence, and so is what stands in subtitles.
+    expect(readTranscript("We meet at 10:30\nBring cake")).toEqual([{ speaker: "", text: "We meet at 10:30 Bring cake" }]);
+    expect(readTranscript("1\n00:00:01,000 --> 00:00:02,000\nFrom 10:30\nto 11:30\nor so")).toEqual([{ ms: 1000, speaker: "", text: "From 10:30 to 11:30 or so" }]);
+  });
+
   it("is a part of the record that can be replaced alone, in any language", () => {
     const lines = [{ ms: 1000, speaker: "Ana", text: "Hello" }, { speaker: "", text: "Hi there" }, { ms: 3_700_000, speaker: "Bob", text: "Bye: see you" }];
     const body = withTranscript("What I noted\n\n- a point", lines, "대화 내용");

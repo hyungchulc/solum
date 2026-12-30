@@ -6,12 +6,15 @@ import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
+import { AgentAsks } from './AgentAsks'
 import { AgentInbox } from './AgentInbox'
 import { AppleConnections } from './AppleConnections'
+import { CalendarAccounts } from './CalendarAccounts'
+import { PairedDevices } from './PairedDevices'
+import { AppPluginsSection } from './AppPlugins'
 import { ChannelCard } from './ChannelCard'
 import { ExtensionsSection } from './Extensions'
 import { McpAnswer, McpServersSection } from './McpServers'
-import { RepriseImport } from './RepriseImport'
 import { RegisteredMemoryCatalog } from './RegisteredMemoryCatalog'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
@@ -80,7 +83,7 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
 }
 
 export function ConnectionsView({data,refresh}:ViewProps) {
-  const {repriseStatus,agentServices,channels} = data
+  const {agentServices,channels} = data
   const {t,locale} = useI18n()
   // Extensions can add a server to the chat or take one out, and then that list is read again.
   const [chat,setChat] = useState(0)
@@ -104,12 +107,15 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
         </div>
       </section>
+      <CalendarAccounts/>
       <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
       <AppleConnections/>
       <ExtensionsSection chatChanged={()=>setChat(now=>now+1)}/>
       <McpServersSection key={chat}/>
       <section className="space-y-3">
         <h2>{t('External Agents')}</h2>
+        {data.settings.connections.mcpServerEnabled && data.settings.privacy.gateStrictness!=='strict' && <p className="muted">{t('An agent over MCP that wants to add a record, run a job or change how Solum looks waits for your yes now, also one that did so without a question before. The question is here, in Security and in the notices, for an hour.')}</p>}
+        <AgentAsks data={data} refresh={refresh}/>
         {managed&&<p className="muted">{t('Direct external-agent connections to this packaged daemon are not available yet. The app uses its authenticated native connection.')}</p>}
         <div className="grid md:grid-cols-2 gap-4 items-start">
           {!managed&&<McpServerCheckCard defaultUrl={endpoint+'/mcp'}/>}
@@ -126,7 +132,8 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         <p className="muted">{t('Use Connect another agent in the inbox below to register your own HTTPS or MCP agent. Its token gives access only to its own tasks; a token alone does not mean the agent has connected.')}</p>
         <AgentInbox flag={data.settings.privacy.flagSuspiciousDirectives}/>
       </section>
-      <RepriseImport status={repriseStatus} refresh={refresh}/>
+      <PairedDevices/>
+      <AppPluginsSection refresh={refresh}/>
     </div>
   </>
 }

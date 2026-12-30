@@ -319,7 +319,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
             {current.bookmarked && <Bookmark role="img" aria-label={t('Bookmarked')}/>}
             {openRecord&&<button type="button" className="btn" onClick={() => openRecord(current.id)}>{t('Open the record')}</button>}</figcaption>
         </figure>
-        : place ? <div className="timeline-empty"><h3>{t('Nothing is captured yet')}</h3><p>{t('What Solum captures from the screen, or takes over from Reprise, appears here in the order of its time.')}</p></div>
+        : place ? <div className="timeline-empty"><h3>{t('Nothing is captured yet')}</h3><p>{t('What Solum captures from the screen appears here in the order of its time.')}</p></div>
         : !problem && <p role="status">{t('Loading the timeline…')}</p>}
       </div>
       {workspaceKey&&onExpandHome&&<TimelineConversation workspaceKey={workspaceKey} onExpandHome={onExpandHome} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault}/>}

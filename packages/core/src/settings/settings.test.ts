@@ -172,6 +172,22 @@ describe("settings", () => {
     expect(getSettings(db).memory.activeSystem).toBe("memory-forest");
   });
 
+  it("takes the programs that Solum never asked off an old list of Auto, once, and keeps the rest in its order", () => {
+    updateSettings(db, { models: { providerPriority: ["claude", "grok", "agy", "ollama/small", "cursor-agent", "codex"] } });
+    moveOldSettings(db);
+    expect(getSettings(db).models.providerPriority).toEqual(["claude", "ollama/small", "codex"]);
+    // Whoever puts one there later has chosen it.
+    updateSettings(db, { models: { providerPriority: ["claude", "grok"] } });
+    moveOldSettings(db);
+    expect(getSettings(db).models.providerPriority).toEqual(["claude", "grok"]);
+  });
+
+  it("does not store a list for somebody who never changed it", () => {
+    moveOldSettings(db);
+    expect(db.getSetting("models.providerPriority")).toBeNull();
+    expect(getSettings(db)).toEqual(defaults);
+  });
+
   it("lets outside agents change only how Solum looks", () => {
     expect(settingPaths(defaults).filter(isAgentWritable)).toEqual(Object.keys(defaults.appearance).map((field) => `appearance.${field}`));
   });

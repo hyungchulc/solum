@@ -8,6 +8,7 @@ import { createBackup } from "../backup/backup.js";
 import { applyRestore, prepareRestore } from "../backup/restore.js";
 import { OneDb } from "../db/oneDb.js";
 import { LANGUAGES } from "../languages.js";
+import { ForestReadGrants } from "../memory/forestGrants.js";
 import { SentLog } from "../models/sentLog.js";
 import { updateSettings } from "../settings/settings.js";
 import { AgentInbox, INBOX_KINDS, INBOX_LIMITS, InboxRefusal, publicAddress } from "./agentInbox.js";
@@ -209,6 +210,20 @@ describe("a token", () => {
     expect(() => inbox.add("other", "n".repeat(61))).toThrow(/at most 60/);
     for (let n = inbox.agents().length; n < INBOX_LIMITS.agents; n++) add(`Agent ${n}`);
     expect(() => add("One more")).toThrow(/agents already/);
+  });
+
+  it("takes the agent's Memory Forest permission along when its token is revoked or the agent is removed (#524)", () => {
+    const grants = new ForestReadGrants(db), a = add("A"), b = add("B");
+    grants.grant(a.id, { scope: { kind: "all" } });
+    grants.grant(b.id, { scope: { kind: "folders", folders: ["02-ltm"] } });
+    expect([grants.accessState(a.id).active, grants.accessState(b.id).active]).toEqual([true, true]);
+    inbox.revoke(a.id);
+    expect(grants.accessState(a.id)).toMatchObject({ active: false, state: "revoked" });
+    expect(grants.accessState(b.id).active).toBe(true);
+    expect(inbox.remove(b.id)).toBe(true);
+    expect(grants.accessState(b.id)).toMatchObject({ active: false, state: "revoked" });
+    // Revoking the token a second time, or an agent that never had a grant, is no error.
+    expect([inbox.revoke("no-such-agent"), inbox.revoke(a.id)]).toEqual([null, expect.objectContaining({ token: "revoked" })]);
   });
 
   it("is good no more after a restore, which also closes the inbox and takes back the open tasks", async () => {

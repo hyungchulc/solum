@@ -64,7 +64,8 @@ function ProviderLimits({ limits, models, priority, showBadges, quota, live, bus
   const places=quota.filter(({ model }) => models.some(({ id,available })=>id===model&&available))
   const [,tick]=useState(0)
   const now=Date.now()
-  const ids = models.filter(model => model.kind === 'cli' && model.available).map(model => model.id)
+  // The free models of a program report a limit only once it is reached.
+  const ids = [...new Set([...models.filter(model => model.id === model.command && model.kind === 'cli' && model.available).map(model => model.id), ...limits.map(limit => limit.model)])]
   useEffect(()=>{if(!ids.length) return;const timer=setInterval(()=>tick(value=>value+1),30_000);return ()=>clearInterval(timer)},[ids.length])
   if (!ids.length) return null
   const rank=(id:string)=>{const i=priority.indexOf(id);return i<0?priority.length:i}

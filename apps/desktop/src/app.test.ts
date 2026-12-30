@@ -415,6 +415,15 @@ describe('HIG design contracts', () => {
     expect(source('./components/RecordingBar.tsx')).toContain('data-tauri-drag-region="false"')
     expect(source('./App.tsx')).toContain('pt-9')
   })
+
+  it('lets a clicked system notification bring the main window forward', () => {
+    const capability = JSON.parse(source('../src-tauri/capabilities/default.json'))
+    // Clicking a notice in the OS brings Solum forward, even when closing the window hid it (#77).
+    for (const permission of ['core:window:allow-show', 'core:window:allow-unminimize', 'core:window:allow-set-focus']) {
+      expect(capability.permissions).toContain(permission)
+    }
+    expect(source('./components/NoticeCenter.tsx')).toContain('nativeNotices.onTap(')
+  })
 })
 
 const record: OneDbRecord = { id: 'task-1', type: 'task', title: 'Plan the launch', body: 'Review the checklist', status: 'todo', priority: 'medium', tags: ['launch'], properties: {}, provenance: 'user_direct', attachments: [], createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' }
@@ -450,8 +459,11 @@ beforeEach(() => {
   let savedSettings = structuredClone(DEFAULT_SOLUM_SETTINGS)
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
+  vi.spyOn(api, 'calendars').mockResolvedValue({accounts:[]})
+  vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: { clis: [], items: [], found: [], choices: { sync: true, out: [] } } })
+  vi.spyOn(api, 'devices').mockResolvedValue({door:{enabled:false,open:false,port:47824,address:'',refused:0},waiting:[],devices:[]})
   vi.spyOn(api, 'inbox').mockResolvedValue({door:{enabled:false,open:false,agentsOff:false,port:47823,url:'',refused:0},agents:[]})
   vi.spyOn(api, 'memoryPages').mockImplementation(async (instance) => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false, media: colorSchemeQuery })) as unknown as typeof window.matchMedia
@@ -677,7 +689,9 @@ describe('desktop workflow preservation', () => {
 
   it('groups connections and keeps MCP configuration collapsed', () => {
     render(h(ConnectionsView, { data: fixture(), refresh }))
-    for (const name of ['Installed Models', 'Messaging Channels', 'Registered memory systems', 'External Agents', 'Reprise Import']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+    for (const name of ['Installed Models', 'Messaging Channels', 'Registered memory systems', 'External Agents']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Reprise Import' })).toBeNull()
+    expect(screen.queryByText(/Reprise/)).toBeNull()
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
     screen.getByText(/Its token gives access only to its own tasks/)
   })
@@ -759,6 +773,46 @@ describe('desktop workflow preservation', () => {
     expect(within(screen.getByText('ChatGPT Dots').closest('article')!).getByText('Not available yet')).toBeTruthy()
     expect(within(screen.getByText('Grok Bot').closest('article')!).getByText('Not available yet')).toBeTruthy()
     expect(screen.queryByRole('switch',{name:'Tailscale SSH VM Bridge'})).toBeNull()
+  })
+
+  it('connects the Slack chat that sent the code, with both tokens of an app made from the manifest', async () => {
+    const data = fixture()
+    const slack = { id: 'slack' as const, name: 'Slack', protocol: 'Slack Socket Mode', available: true, configured: false, enabled: false, docsUrl: '' }
+    data.channels = [slack]
+    const chat = { id: 'T1/D1', name: 'Acme @solum', people: ['U1'] }
+    const chats = vi.spyOn(api, 'channelChats').mockResolvedValueOnce({ chats: [] }).mockResolvedValue({ chats: [chat] })
+    const connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: slack })
+    const writeText = vi.fn(async (_: string) => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    render(h(ConnectionsView, { data, refresh }))
+    const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    // Copying is not the same as sending the form.
+    await click('Copy manifest')
+    expect(screen.getByText('Copied')).toBeTruthy()
+    expect(JSON.parse(writeText.mock.calls[0]![0])).toMatchObject({ settings: { socket_mode_enabled: true, event_subscriptions: { bot_events: ['message.im'] } }, oauth_config: { scopes: { bot: ['chat:write', 'im:history', 'im:read'] } } })
+    Reflect.deleteProperty(navigator, 'clipboard')
+    const code = screen.getByText(/^solum-[0-9a-f]{16}$/).textContent
+    const find = () => screen.getByRole('button', { name: 'Find my chat' }) as HTMLButtonElement
+    const bot = screen.getByLabelText('Bot token (starts with xoxb-)') as HTMLInputElement, app = screen.getByLabelText('App-level token (starts with xapp-)') as HTMLInputElement
+    expect([bot.type, app.type]).toEqual(['password', 'password'])
+    fireEvent.change(bot, { target: { value: ' xoxb-1 ' } })
+    expect(find().disabled).toBe(true)
+    fireEvent.change(app, { target: { value: 'xapp-1 ' } })
+    expect(chats).not.toHaveBeenCalled()
+    await click('Find my chat')
+    expect(screen.getByText(/^Solum does not see the code/)).toBeTruthy()
+    await click('Find my chat')
+    const login = { url: '', password: 'xoxb-1 xapp-1', code }
+    expect(chats).toHaveBeenLastCalledWith('slack', login)
+    expect(within(screen.getByRole('group', { name: 'Connect this chat?' })).getByText('Acme @solum (U1)')).toBeTruthy()
+    // Another app has other chats.
+    fireEvent.change(app, { target: { value: 'xapp-2' } })
+    expect(screen.queryByRole('button', { name: 'Yes, connect' })).toBeNull()
+    fireEvent.change(app, { target: { value: 'xapp-1' } })
+    await click('Find my chat')
+    expect(connect).not.toHaveBeenCalled()
+    await click('Yes, connect')
+    expect(connect).toHaveBeenCalledExactlyOnceWith('slack', login, chat, [])
   })
 
   it('saves whether Grok Bot comes over the bridge, and shows what solumd says about it', async () => {

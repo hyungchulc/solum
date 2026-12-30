@@ -291,8 +291,7 @@ describe("detectAvailableModels", () => {
     for (const command of ["claude", "codex", "grok", "agy", "cursor-agent", "ollama"]) install(command);
     expect(await available()).toEqual(["solum-local", "claude", "codex", "agy"]);
     const notes = Object.fromEntries((await detectAvailableModels()).map((model) => [model.id, model.note]));
-    expect(notes).toMatchObject({ "cursor-agent": expect.stringContaining("cannot use it yet"), grok: expect.stringContaining("safety controls have not been checked"), agy: expect.stringContaining("agy command"), ollama: expect.stringContaining("not running") });
-    expect(existsSync(join(dir, "call.json"))).toBe(false);
+    expect(notes).toMatchObject({ "cursor-agent": expect.stringContaining("does not ask it yet"), grok: expect.stringContaining("safety controls have not been checked"), agy: expect.stringContaining("agy command"), ollama: expect.stringContaining("not running") });    expect(existsSync(join(dir, "call.json"))).toBe(false);
   });
 
   it("passive Grok inventory never runs a command, and explicit compatibility is independent of account status",async()=>{

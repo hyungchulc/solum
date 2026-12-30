@@ -1,25 +1,17 @@
 ---
 import Base from "../layouts/Base.astro";
 import { dict, localePath, type Locale } from "../i18n";
-import { SITE_URL, OWNER_GITHUB } from "../site.config.mjs";
+import { breadcrumb } from "../schema";
+import { OWNER_GITHUB } from "../site.config.mjs";
 
 interface Props { locale: Locale; page: "privacy" | "license" }
 const { locale, page } = Astro.props;
 const t = dict(locale);
-const path = `/${page}/`;
+const path = `/${page}/` as const;
 const title = page === "privacy" ? t.meta.privacyTitle : t.meta.licenseTitle;
 const description = page === "privacy" ? t.meta.privacyDescription : t.meta.licenseDescription;
 const ids = ["computer", "ai", "devices", "reports", "website"];
-const jsonLd = [
-  {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      { "@type": "ListItem", position: 1, name: "Solum", item: new URL(localePath(locale), SITE_URL).href },
-      { "@type": "ListItem", position: 2, name: title, item: new URL(localePath(locale, path), SITE_URL).href },
-    ],
-  },
-];
+const jsonLd = [breadcrumb(locale, path, title)];
 ---
 <Base locale={locale} path={path} title={title} description={description} jsonLd={jsonLd}>
   {page === "privacy" ? (

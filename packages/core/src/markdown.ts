@@ -16,7 +16,8 @@ export type Block =
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})[^`]*$/
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/
-const ITEM = /^( *)([-*+]|\d{1,9}[.)])(?: +(.*))?$/
+/** Not with a Korean date, such as `2026. 12. 29.` or `12. 29.`, which only looks like numbers of a list. `1. 12. 29.` is an item with a date. */
+const ITEM = /^( *)(?!\d{4}\. *\d{1,2}\.|\d{1,2}\. *\d{1,2}\.(?! *\d{1,2}\.|\d))([-*+]|\d{1,9}[.)])(?: +(.*))?$/
 const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/
 const QUOTE = /^ {0,3}> ?/
 const TABLE_RULE = /^ {0,3}\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/

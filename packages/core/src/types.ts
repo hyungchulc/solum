@@ -11,6 +11,15 @@ export type ProvenanceTag =
   | "approved_plan"
   | "web"
   | "mail"
+  | "contacts"
+  | "calendar"
+  | "drive"
+  | "docs"
+  | "sheets"
+  | "slides"
+  | "forms"
+  | "meet"
+  | "tasks"
   | "message"
   | "notification"
   | "ocr"
@@ -191,6 +200,7 @@ export interface MemoryProposal {
   system: MemorySystemKind;
   path: string;
   layer: MemoryLayer;
+  /** Empty in listProposals once it is committed or rejected. */
   content: string;
   mode: "append" | "replace";
   baseRevision: string;
@@ -235,17 +245,22 @@ export interface MemoryAdapterStatus {
   instance?: string;
   /** Set for a memory plugin by solumd: the folder its code is loaded from. */
   pluginDir?: string;
-  /** Why a memory plugin gives no answers at the moment. */
+  /** Why a memory gives no answers at the moment. */
   problem?: string;
 }
+
+export interface PageMark { /** Of the text. */ hash: string; /** What the file had when it was read. */ stamp?: string }
 
 export interface MemoryAdapter {
   readonly kind: MemorySystemKind;
   readonly rootDir: string;
   init(): Promise<void>;
   status(): Promise<MemoryAdapterStatus>;
-  /** An adapter with a search of its own may ignore `retrieval`. */
-  search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions }): Promise<MemorySearchHit[]>;
+  /**
+   * An adapter with a search of its own may ignore `retrieval`, but never `only`: a page that it turns down is not read and changes
+   * nothing about the others. One that cannot do that finds nothing then.
+   */
+  search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions; only?: (path: string) => boolean }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
   timeline(options?: { since?: string; until?: string; subject?: string; limit?: number; newest?: boolean; signal?: AbortSignal;
@@ -270,8 +285,17 @@ export interface MemoryAdapter {
      */
     seen?: string;
   }): Promise<MemoryProposal>;
+  /**
+   * Stands for the text of a page now, or null without the page. With the one from `before`, a page that is the same is not read again.
+   * Missing when only another program can tell, because this is asked again and again.
+   */
+  markOf?(path: string, before?: PageMark | null): Promise<PageMark | null>;
+  /** Many at once, such as an import, with an error in place of each one that is refused. All of them wait for the user. */
+  proposeAll(inputs: Parameters<MemoryAdapter["proposeWrite"]>[0][]): Promise<(MemoryProposal | Error)[]>;
   /** All pages without their texts. Missing when the memory does not give out its list. */
   outlines?(): Promise<MemoryPageOutline[]>;
+  /** What the last `outlines` has left out, because it could not be read: paths of pages and folders. */
+  unreadable?(): string[];
   commitWrite(
     proposalId: string,
     actor: string,
@@ -281,6 +305,8 @@ export interface MemoryAdapter {
   rejectWrite(proposalId: string, provenance: ProvenanceTag): Promise<MemoryProposal>;
   rollback(revisionId: string, actor: string, provenance: ProvenanceTag): Promise<{ restoredRevision: string }>;
   listProposals(): Promise<MemoryProposal[]>;
+  /** Lists of proposals that could not be read any more. Each was kept, and a new one was begun. */
+  damagedStates?(): Promise<{ file: string; at: string }[]>;
   exportEntries(): Promise<MemoryExportEntry[]>;
   importEntries(entries: MemoryExportEntry[], actor: string): Promise<{ imported: number }>;
   /** Refresh one importer-owned capture page, never overwriting a locally edited page. */
@@ -344,6 +370,8 @@ export interface ModelProviderInfo {
   model?: string;
   serviceTier?: "fast";
   note: string;
+  /** By the words of its provider, what is sent to it may be used to improve it. */
+  learns?: boolean;
   /** How long it can be told to think. Missing for one that has no such choice. */
   efforts?: readonly Effort[];
   /** Whether Solum can tell the program which of its models to use. */
@@ -523,6 +551,13 @@ export interface SolumSettings {
     tokenCapDay: number; tokenCapMonth: number;
     /** A notice when a program reports that this much of one of its limits is used, once for each window. */
     limitWarnings: boolean; limitWarningPct: number;
+    /** Settings → Models ("Tell me about new models"): check configured providers for newly available models and ask before switching. Off, nothing is checked or announced. */
+    newModelNotices: boolean;
+    /**
+     * A yes to a model whose terms say that it may learn from what is sent to it, by model id, for the exact version of those
+     * terms. Auto and Quota ask such a model only while its version stands here.
+     */
+    learnsConsent: Record<string, string>;
   };
   memory: {
     activeSystem: MemorySystemKind; autoIndexCaptures: boolean;
@@ -560,6 +595,12 @@ export interface SolumSettings {
     skipSecureFields: boolean;
     /** Takes what looks like a key or a password out of the text of a capture before it is stored. */
     scrubCaptures: boolean;
+    /** Takes personal data out of every request to a model that does not run on this computer, and puts it back into the answer. */
+    privateMode: boolean;
+    /** With private mode: no model gets anything that does not run on this computer. */
+    privateLocalOnly: boolean;
+    /** Names and other words that private mode takes out, because they cannot be told by how they look. */
+    privateNames: string[];
     /** Keeps word for word what goes to models and tools, in the log of it. Off forgets what was kept. */
     keepSentText: boolean;
     /** How long that log goes back. 0 keeps it all. */

@@ -6,6 +6,7 @@ import type { SettingsSection, SolumSettings } from '../../../packages/core/src/
 import { api, apiOf, showWorkspace, type Bootstrap } from './api'
 import App from './App'
 import { mockHome, homeSnapshot } from './homeTestFixture'
+import { ModelPicker } from './components/ModelPicker'
 import { SettingsModal, settingsTabFromUrl, settingsTabs } from './components/SettingsModal'
 import { createThemeController, initializeTheme } from './theme'
 import { initializeI18n } from './i18n'
@@ -39,6 +40,7 @@ beforeEach(() => {
   home=mockHome()
   vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
   vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{stored=mergeSettings(stored,patch);return {settings:structuredClone(stored)}})
+  vi.spyOn(api,'allowLearnOnce').mockImplementation(async()=>({allowed:true}))
   vi.spyOn(api,'resetSettings').mockImplementation(async section=>{
     stored=mergeSettings(stored,section ? {[section]:DEFAULT_SOLUM_SETTINGS[section]} : DEFAULT_SOLUM_SETTINGS)
     return {settings:structuredClone(stored)}
@@ -240,6 +242,34 @@ describe('Settings window integration',()=>{
     expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})
     expect(stored.models.providerPriority[0]).toBe('claude')
   })
+  it('lets Auto ask a new program only after you add it, says what it does with a message, and takes it off again',async()=>{
+    const learns='Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.'
+    const pickle={id:'opencode/big-pickle',name:'Big Pickle (OpenCode)',kind:'cli' as const,command:'opencode',model:'big-pickle',available:true,learns:true,note:learns}
+    const data=fixture();render(<SettingsModal data={{...data,models:[...data.models,pickle]}} initialTab="models" close={vi.fn()} onSettings={vi.fn()}/>)
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+    // With the program, and before it can be added to Auto.
+    expect(screen.getAllByText(learns)).toHaveLength(1)
+    expect(screen.getAllByRole('button',{name:'Check sign-in'})).toHaveLength(1)
+    // And wherever else it can be chosen.
+    for (const name of ['Default provider','Chat']) expect(within(screen.getByRole('combobox',{name})).getByRole('option',{name:'Big Pickle (OpenCode) · May learn from what you send'})).toBeTruthy()
+    // Auto asks nothing new before the user adds it by name, and adding says what the model may learn.
+    expect((screen.getByRole('combobox',{name:'Add a model to Provider priority'}) as HTMLSelectElement).querySelector('option[value="opencode/big-pickle"]')!.textContent).toBe('Big Pickle (OpenCode) · May learn from what you send')
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+    select('Add a model to Provider priority','opencode/big-pickle')
+    // A model whose terms say that what is sent to it may learn asks first, for that model alone.
+    const question=await screen.findByRole('dialog',{name:'Big Pickle (OpenCode) may learn from what you send'})
+    fireEvent.click(within(question).getByRole('button',{name:'Don’t ask again for this model'}))
+    await waitFor(()=>expect(stored.models.providerPriority).toEqual(['codex','claude','ollama','opencode/big-pickle']))
+    expect(stored.models.learnsConsent).toEqual({'opencode/big-pickle':'2026-12-29'})
+    expect(screen.getByText('4. Big Pickle (OpenCode) · May learn from what you send')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:/^Remove Big Pickle \(OpenCode\)/}));await saved()
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+  })
+  it('says at every picker which model may learn from a message, also when it is the default',()=>{
+    const pickle={id:'opencode/big-pickle',name:'Big Pickle (OpenCode)',kind:'cli' as const,command:'opencode',available:true,learns:true,note:''}
+    render(<ModelPicker models={[pickle]} label="Model" picked="" defaultModel={pickle.id} disabled={false} onChange={vi.fn()}/>)
+    expect(screen.getAllByRole('option').map(option=>option.textContent)).toEqual(['Workspace default: Big Pickle (OpenCode) · May learn from what you send','Big Pickle (OpenCode) · May learn from what you send'])
+  })
   it('sets a monthly limit of tokens for one model, and shows one of a model that is gone until it is taken away',async()=>{
     stored.models.tokenLimits={grok:500};modal('models')
     const limits=()=>screen.getAllByRole('spinbutton',{name:/^Soft limit for/}).map(input=>[input.getAttribute('aria-label'),(input as HTMLInputElement).value])
@@ -352,6 +382,16 @@ describe('Settings window integration',()=>{
     expect(stored.privacy.excludeNotificationKeywords).toContain('private code')
     expect(stored.privacy.excludeNotificationApps).toEqual(DEFAULT_SOLUM_SETTINGS.privacy.excludeNotificationApps)
   })
+  it('leaves Enter to the Korean or Japanese input while a word is being written',async()=>{
+    modal('privacy')
+    const box=screen.getByRole('textbox',{name:'Excluded Notification Keywords: New entry'}) as HTMLInputElement
+    fireEvent.change(box,{target:{value:'비밀번'}})
+    fireEvent.keyDown(box,{key:'Enter',isComposing:true});fireEvent.keyDown(box,{key:'Enter',keyCode:229})
+    expect([box.value,vi.mocked(api.updateSettings).mock.calls.length]).toEqual(['비밀번',0])
+    fireEvent.change(box,{target:{value:'비밀번호'}});fireEvent.keyDown(box,{key:'Enter'});await saved()
+    expect(stored.privacy.excludeNotificationKeywords).toContain('비밀번호')
+    expect(stored.privacy.excludeNotificationKeywords).not.toContain('비밀번')
+  })
   it('has both switches for captured secrets on, says what they cannot do, and saves each alone',async()=>{
     modal('privacy')
     const scrub=screen.getByRole('switch',{name:'Remove keys and passwords from captured text'}),skip=screen.getByRole('switch',{name:'Skip capture while a password field is active'})
@@ -381,12 +421,23 @@ describe('Settings window integration',()=>{
   })
   it('saves memory, connections, scheduler, usage, and advanced controls',async()=>{
     modal('memory');select('Active memory system','custom:notes');expect(stored.memory.activeSystem).toBe('memory-forest');fireEvent.click(screen.getByRole('button',{name:'Switch memory system'}));await saved();select('Search method','keyword');await saved()
-    tab('Connections');fireEvent.click(screen.getByRole('switch',{name:'Reprise capture enabled'}));await saved()
+    tab('Connections');expect(screen.queryByRole('switch',{name:'Reprise capture enabled'})).toBeNull();expect(screen.queryByText(/Reprise/)).toBeNull()
     fireEvent.click(screen.getByRole('switch',{name:'MCP server enabled'}));await saved()
     tab('Scheduler');fireEvent.click(screen.getByRole('switch',{name:'Unified scheduler enabled'}));await saved()
     tab('Usage');const threshold=screen.getByRole('spinbutton',{name:'Budget warning at (%)'});fireEvent.change(threshold,{target:{value:'90'}});fireEvent.blur(threshold);await saved()
-    tab('Advanced');const days=screen.getByRole('spinbutton',{name:'Keep captures for (days)'});fireEvent.change(days,{target:{value:'90'}});fireEvent.blur(days);await saved()
+    tab('Advanced');fireEvent.click(screen.getByRole('switch',{name:'Reprise capture enabled'}));await saved()
+    const days=screen.getByRole('spinbutton',{name:'Keep captures for (days)'});fireEvent.change(days,{target:{value:'90'}});fireEvent.blur(days);await saved()
     expect(stored).toMatchObject({memory:{activeSystem:'custom:notes',retrievalMode:'keyword'},connections:{repriseCaptureEnabled:true,mcpServerEnabled:false},scheduler:{enabled:false},usage:{quotaWarningThresholdPct:90},advanced:{dataRetentionDays:90}})
+  })
+  it('keeps the Reprise import and capture under Advanced, out of the main views and Connections',()=>{
+    modal('connections')
+    expect(screen.queryByText(/Reprise/)).toBeNull()
+    tab('Privacy & Security')
+    expect(screen.queryByText(/Reprise/)).toBeNull()
+    tab('Advanced')
+    expect(screen.getByRole('heading',{name:'Import from Reprise'})).toBeTruthy()
+    expect(screen.getByRole('heading',{name:'Reprise Import'})).toBeTruthy()
+    expect(screen.getByRole('switch',{name:'Reprise capture enabled'})).toBeTruthy()
   })
   it('only tells about a missing connection until the user chooses otherwise',async()=>{
     modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement

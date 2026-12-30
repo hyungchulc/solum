@@ -5,6 +5,7 @@ import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { Effort, ExclusionRules, ModelRole, RoleSettings, SettingsPatch, SettingsSection, SolumSettings, Tier } from "../types.js";
 import { isTakenShortcut, isValidShortcut, normalizeShortcut, shortcutsClash } from "../shortcuts/shortcuts.js";
+import { OPENCODE_LEARNS, OPENCODE_TERMS_VERSION } from "../models/openCodeTerms.js";
 import { told } from "../texts.js";
 import { normalizeAccent } from "./accent.js";
 import { ASSISTANT_ICONS, normalizeAssistantName } from "./assistantIdentity.js";
@@ -41,12 +42,17 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   models: {
     // Messages and notes leave this computer only once the user picks a model or turns Auto on.
     routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "auto",
-    providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
+    // A program that Solum learns to run later is not added here: Auto asks it only once the user has put it on the list.
+    providerPriority: ["codex", "claude", "ollama"],
     taskOverrides: perRole(() => ""), roles: perRole((): RoleSettings => ({ effort: "", min: "light", max: "top", order: [] })),
     // Off, Auto does what it did before there was such a choice. Whoever picks Auto in the app gets it switched on in the same step.
     autoDifficulty: false, autoTaskProposals: true, tierModels: {}, reserves: {}, quotaTurns: false,
     monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {}, dailyTokenLimits: {}, tokenCapDay: 0, tokenCapMonth: 0,
     limitWarnings: true, limitWarningPct: 80,
+    // "Tell me about new models" in Settings → Models (#527). On, a check only compares free provider metadata and asks before any switch.
+    newModelNotices: true,
+    // Empty until the user agrees to a model whose terms say that it may learn from what is sent to it.
+    learnsConsent: {},
     // Nothing goes to another model or out at another time before the user says so.
     whenOffline: "tell",
   },
@@ -66,7 +72,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
-    skipSecureFields: true, scrubCaptures: true, keepSentText: false, sentRetentionDays: 30,
+    skipSecureFields: true, scrubCaptures: true, privateMode: false, privateLocalOnly: false, privateNames: [], keepSentText: false, sentRetentionDays: 30,
     telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
@@ -84,6 +90,13 @@ export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "models.openaiAuthMode",
   "privacy.telemetryCollectionAuthorized",
 ]);
+
+/** What lets agents in, and lets them ask for changes. */
+const AGENT_SWITCHES: ReadonlySet<string> = new Set(["connections.mcpServerEnabled", "connections.mcpHttpEnabled", "privacy.gateStrictness"]);
+/** When one of them is moved, no change of an agent waits any more, so that a question from before does not count again only because it is on again. */
+function endAgentAsks({ sqlite }: OneDb, paths: readonly string[]) {
+  if (paths.some((path) => AGENT_SWITCHES.has(path)) && sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'agent_asks'").get()) sqlite.exec("DELETE FROM agent_asks WHERE state = 'waiting'");
+}
 
 /** Outside agents may change how Solum looks. Everything else can affect privacy, trust or cost. */
 export const isAgentWritable = (path: string) => path.startsWith("appearance.");
@@ -190,6 +203,14 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
   }
   // Any model can have one, also one that is not installed now.
   if (path === "models.tierModels") return parseTierModels(path, value);
+  // Model id to the version of its terms that the user agreed to. An empty version takes the yes back.
+  if (path === "models.learnsConsent") {
+    return Object.fromEntries(entries(value, path).map(([id, version]) => {
+      if (!id.trim() || id.length > 200) throw new TypeError(`${path} must name models.`);
+      if (typeof version !== "string" || !/^[\w.:-]{0,40}$/.test(version)) throw new TypeError(`${path} must hold a version.`);
+      return [id, version];
+    }));
+  }
   if (BY_MODEL.has(path)) {
     const [min, max] = SETTING_RANGES[path]!;
     return Object.fromEntries(entries(value, path).map(([model, tokens]) => {
@@ -282,6 +303,7 @@ export function mergeSettings(current: SolumSettings, patch: SettingsPatch): Sol
   next.models.tokenLimits = byModel("tokenLimits", 0);
   next.models.dailyTokenLimits = byModel("dailyTokenLimits", 0);
   next.models.reserves = byModel("reserves", DEFAULT_RESERVE);
+  next.models.learnsConsent = Object.fromEntries(Object.entries({ ...models.learnsConsent, ...changed.learnsConsent }).filter(([, version]) => version));
   next.models.tierModels = Object.fromEntries([...new Set([...Object.keys(models.tierModels), ...Object.keys(changed.tierModels ?? {})])].flatMap((id) => {
     const names = Object.entries({ ...models.tierModels[id], ...changed.tierModels?.[id] }).filter(([, name]) => name);
     return names.length ? [[id, Object.fromEntries(names)]] : [];
@@ -340,11 +362,15 @@ function store(db: OneDb, patch: SettingsPatch) {
 }
 
 /** Applies every change or, when one of them is refused, none. */
-export function updateSettings(db: OneDb, raw: unknown): SolumSettings {
+export const updateSettings = (db: OneDb, raw: unknown): SolumSettings => db.transaction(() => putSettings(db, raw));
+
+/** The same, for a caller that holds the transaction. */
+export function putSettings(db: OneDb, raw: unknown): SolumSettings {
   const patch = validateSettingsPatch(raw);
   const staged = settingPaths(patch).find((path) => STAGED_SETTINGS.has(path));
   if (staged) throw new TypeError(`${staged} cannot be changed yet, because nothing in this version uses it.`);
-  db.transaction(() => store(db, patch));
+  store(db, patch);
+  endAgentAsks(db, settingPaths(patch));
   return getSettings(db);
 }
 
@@ -353,11 +379,44 @@ export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettin
   const sections = section ? [section] : SETTINGS_SECTIONS;
   const remove = db.sqlite.prepare("DELETE FROM settings WHERE key = ?");
   db.transaction(() => {
-    for (const path of sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }))) {
+    const paths = sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }));
+    for (const path of paths) {
       if (!section || path !== "general.onboardingCompleted") remove.run(path);
     }
+    endAgentAsks(db, paths);
   });
   return getSettings(db);
+}
+
+/** Programs that the list of Auto once held from the start, although Solum could not run them. */
+const NEVER_ASKED = ["grok", "agy", "cursor-agent"];
+const LIST_CLEARED = "auto.listCleared";
+const LEARNS_CLEARED = "models.learnsCleared";
+
+/**
+ * A model whose terms say that what is sent to it may learn from it is not asked because an older version left it in a list or a
+ * choice. Auto and Quota need a yes for the current version of the terms, for that model alone, and nothing of that existed before.
+ */
+function clearLearnsChoices(db: OneDb): void {
+  const learns = new Set<string>(OPENCODE_LEARNS), without = (list: unknown) => Array.isArray(list) ? list.filter((name) => !learns.has(name)) : list;
+  const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+  const list = db.getSetting("models.providerPriority");
+  if (Array.isArray(list)) db.setSetting("models.providerPriority", without(list));
+  const provider = db.getSetting("models.defaultProvider");
+  if (typeof provider === "string" && learns.has(provider)) db.setSetting("models.defaultProvider", DEFAULT_SOLUM_SETTINGS.models.defaultProvider);
+  const overrides = db.getSetting("models.taskOverrides");
+  if (object(overrides)) db.setSetting("models.taskOverrides", Object.fromEntries(Object.entries(overrides).map(([role, model]) => [role, typeof model === "string" && learns.has(model) ? "" : model])));
+  const roles = db.getSetting("models.roles");
+  if (object(roles)) db.setSetting("models.roles", Object.fromEntries(Object.entries(roles).map(([role, value]) => [role, object(value) && Array.isArray(value.order) ? { ...value, order: without(value.order) } : value])));
+  const tiers = db.getSetting("models.tierModels");
+  if (object(tiers)) {
+    const short = new Set(OPENCODE_LEARNS.map((id) => id.replace(/^opencode\//, "")));
+    db.setSetting("models.tierModels", Object.fromEntries(Object.entries(tiers).filter(([id]) => !learns.has(id)).map(([id, of]) => [id,
+      object(of) ? Object.fromEntries(Object.entries(of).filter(([, name]) => !(typeof name === "string" && short.has(name.trim())))) : of])));
+  }
+  // A yes to another version of the terms than the one that is read now does not count.
+  const consent = db.getSetting("models.learnsConsent");
+  if (object(consent)) db.setSetting("models.learnsConsent", Object.fromEntries(Object.entries(consent).filter(([, version]) => version === OPENCODE_TERMS_VERSION)));
 }
 
 /** Moves the choices that versions before the settings schema stored under names of their own. */
@@ -395,5 +454,14 @@ export function moveOldSettings(db: OneDb): void {
       if (checked) store(db, checked);
       db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
     }
+    if (!db.getSetting(LEARNS_CLEARED)) {
+      clearLearnsChoices(db);
+      db.setSetting(LEARNS_CLEARED, true);
+    }
+    // Nobody has chosen them, so a version that can run one must not find it on a list and start it. Once, because that will be a choice.
+    if (db.getSetting(LIST_CLEARED)) return;
+    const list = db.getSetting("models.providerPriority");
+    if (Array.isArray(list)) db.setSetting("models.providerPriority", list.filter((name) => !NEVER_ASKED.includes(name)));
+    db.setSetting(LIST_CLEARED, true);
   });
 }

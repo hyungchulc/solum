@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Effort, ModelProviderInfo, GrokCompatibility } from "../types.js";
 import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
+import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
 import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } from "./namedChoices.js";
 import { parseOllamaTags } from "./ollamaInventory.js";
@@ -100,13 +101,16 @@ interface CliProvider {
   args: string[];
   /** Whether the instructions go in SYSTEM_FILE. Arguments are limited in length and visible to other programs. */
   systemFile?: boolean;
+  /** Other files that it needs in its folder. Nothing of a request goes in them. */
+  files?: Record<string, string>;
+  /** Empty when the level depends on the model in a way that Solum cannot know. */
   effort(level: string): string[];
   /** The levels that it has, from the least to the most. Low, medium and high where none are named. */
   efforts?: readonly Effort[];
-  /** Tells it which of its models to use. Missing where Solum cannot. */
+  /** For a program that serves several models. Without it, the program answers with the one that is set there. */
   model?(name: string): string[];
-  /** Asks the command itself whether an account is signed in. It exits with 0 when one is. */
-  signInStatus: string[];
+  /** Asks the command itself whether an account is signed in. It exits with 0 when one is. Missing when it needs none. */
+  signInStatus?: string[];
   /**
    * When the command exits 0 both signed in and signed out, this reads only the yes or no.
    * The rest of the output can name the account, so it is not kept.
@@ -117,6 +121,11 @@ interface CliProvider {
   input(request: ModelRequest): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
+  /**
+   * Variables of the user that the program must not see, and what it gets instead, whatever the user has set. With `keep`, only
+   * those variables of the whole environment are passed on, so no HOME, cache, API key, proxy or SSH agent reaches it.
+   */
+  sealed?: { drop: RegExp; keep?: readonly string[]; env(cwd: string): Record<string, string> };
   /** Wins over the environment of this process, for a limit that the user's own setting must not lift. */
   lockEnv?: Record<string, string>;
   /**
@@ -128,8 +137,9 @@ interface CliProvider {
   /**
    * What is different for a search of the web. `words` tells what an event of the output searched for, or that
    * it did something that is not known to be harmless. That comes too late to prevent it, which is up to `args`.
+   * Missing when it cannot search.
    */
-  web: { args(args: string[]): string[]; words(event: Json): (string | typeof OTHER_TOOL)[] };
+  web?: { args(args: string[]): string[]; words(event: Json): (string | typeof OTHER_TOOL)[] };
   /**
    * What is different with a tool server. `stray` names whatever an event says that it has, or did, beside the tools of that server.
    * `args` has to prevent it. When it is seen, the program is ended and nothing that came of it counts. `lists` is the event that
@@ -181,6 +191,12 @@ const CLAUDE_REFUSED = /^(API Error: )?(Unable to connect to API|Connection refu
 
 // Notes and captures in a prompt can hold text written by others. Each command therefore runs without tools, without
 // the user's own agent setup and in an empty folder, so that text can shape an answer but cannot act.
+/** What a sealed program still gets of its environment: only what it needs to start on each system. Nothing of the user's accounts. */
+const SEALED_KEEP = [
+  "PATH", "Path", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM",
+  "SystemRoot", "SYSTEMROOT", "windir", "WINDIR", "ComSpec", "COMSPEC", "PATHEXT", "Pathext", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
+] as const;
+
 const CLI_PROVIDERS: Record<string, CliProvider> = {
   claude: {
     name: "Claude",
@@ -385,10 +401,77 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
     limits: () => [],
   },
+  // Version 2. Version 1 knows no --standalone and stops there, before it reads the message.
+  opencode: {
+    name: "OpenCode",
+    // A private server, and not the one in the background with the user's own setup. A title that is given is not asked from a model.
+    args: ["run", "--standalone", "--format", "json", "--title", "Solum", "--agent", "solum"],
+    files: { "config/opencode.json": OPENCODE_CONFIG },
+    effort: () => [],
+    model: (model) => ["--model", `opencode/${model}`],
+    input: ({ system, prompt }) => `${system}\n\n${prompt}`,
+    sealed: { drop: /^(OPENCODE|OTEL)_/i, keep: SEALED_KEEP, env: openCodeEnv },
+    parse(stdout) {
+      const events = eventsOf(stdout), parts = (type: string) => events.flatMap((event) => (event.type === type && event.part ? [event.part as Json] : []));
+      if (parts("tool_use").length !== events.filter(({ type }) => type === "tool_use").length || !parts("tool_use").every(madeUp)) {
+        throw told(ModelError, "It used a tool although it has none here, so its answer was thrown away.");
+      }
+      const failed = events.findLast(({ type }) => type === "error")?.error;
+      if (failed) {
+        // Its words for a limit offer paid plans. What `limits` reads says it without them.
+        if (OPENCODE_LIMITS.has(failed.type) || typeof failed.message !== "string") return null;
+        throw new ModelError(failed.message);
+      }
+      // Something new there, like work that goes on in the background, can be a tool under another name.
+      if (stdout.split("\n").some((line) => line.trim() && !OPENCODE_EVENTS.has(parseJson(line)?.type))) {
+        throw told(ModelError, "It reported something that Solum does not know, so its answer was thrown away.");
+      }
+      const steps = parts("step_finish").flatMap(({ tokens, cost }) => (tokens && typeof tokens === "object" ? [{ tokens: tokens as Json, cost }] : []));
+      const sum = (of: (tokens: Json) => number) => steps.reduce((all, { tokens }) => all + of(tokens), 0);
+      const cached = sum(({ cache }) => count(cache?.read));
+      return {
+        // A later event of the same part holds only what the one before it did not.
+        text: parts("text").map(({ text }) => (typeof text === "string" ? text : "")).join(""),
+        ...(steps.length && {
+          usage: {
+            inputTokens: sum(({ input, cache }) => count(input) + count(cache?.write)) + cached,
+            cachedInputTokens: cached,
+            outputTokens: sum(({ output, reasoning }) => count(output) + count(reasoning)),
+            ...(steps.every(({ cost }) => typeof cost === "number") && { costUsd: steps.reduce((all, { cost }) => all + count(cost), 0) }),
+          },
+        }),
+      };
+    },
+    // It says that a limit was reached, and neither how much is used nor when it resets.
+    limits: (events) => (events.some(({ type, error }) => (type === "error" || type === "retry") && OPENCODE_LIMITS.has(error?.type)) ? [{ reached: true }] : []),
+  },
 };
 
-/** Commands Solum can find but not run yet. */
-const UNSUPPORTED = { "cursor-agent": "Cursor", opencode: "OpenCode" };
+const OPENCODE = "opencode";
+const OPENCODE_LIMITS = new Set(["provider.free-limit", "provider.go-active", "provider.quota", "provider.rate-limit"]);
+const OPENCODE_EVENTS = new Set<unknown>(["step_start", "step_finish", "text", "reasoning", "retry", "tool_use", "error"]);
+/** A model can call a tool that it does not have. Only in these words does OpenCode say that nothing ran. Any other error can come from one that did. */
+const madeUp = ({ state }: Json) => state?.status === "error"
+  && /^(No tool named "|Tool is not available for this request|Tools are not available for this request)/.test(String(state.error));
+
+/** Commands Solum can find but does not ask, and why. What was read about them is in docs/research/cli-programs.md. */
+const UNSUPPORTED = {
+  "cursor-agent": { name: "Cursor", why: "Installed, but Solum does not ask it yet: no documented way was found to run it locked down, without your plugins and hooks." },
+} as const;
+
+interface Runner {
+  command: string;
+  cli: CliProvider;
+  /** Which of its models. */
+  model?: string;
+}
+
+/** The program that answers for a model id. Of OpenCode only the models whose terms are known. */
+function runnerOf(modelId: string): Runner | undefined {
+  const [command, model] = modelId.startsWith(`${OPENCODE}/`) ? [OPENCODE, modelId.slice(OPENCODE.length + 1)] : [modelId, undefined];
+  if (model !== undefined ? !Object.hasOwn(OPENCODE_MODELS, model) : command === OPENCODE || !Object.hasOwn(CLI_PROVIDERS, command)) return undefined;
+  return { command, cli: CLI_PROVIDERS[command]!, ...(model !== undefined && { model }) };
+}
 
 
 export interface CallOptions {
@@ -412,70 +495,172 @@ export interface AskOptions extends Omit<CallOptions, "check"> {
   localOnly?: boolean;
 }
 
+/** Far more than an answer with all its events. A program that never stops writing would otherwise fill the memory. */
+const MAX_OUTPUT = 20_000_000;
+
+function environment({ env, sealed, lockEnv }: CliProvider, cwd: string, onceEnv?: Record<string, string>, extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
+  const all = { ...env, ...process.env, ...onceEnv, ...lockEnv, ...extraEnv };
+  if (!sealed) return all;
+  // With `keep`, nothing of the user's is passed on: no HOME, cache, API key, token, proxy or SSH agent.
+  const base = sealed.keep ? Object.fromEntries(Object.entries(all).filter(([name]) => sealed.keep!.includes(name))) : all;
+  return {
+    ...Object.fromEntries(Object.entries(base).filter(([name]) => !sealed.drop.test(name))),
+    // Solum's own additions for this request, such as the token of its tools server, are not a setting of the user.
+    ...(sealed.keep ? extraEnv : {}),
+    ...sealed.env(cwd),
+  };
+}
+
+/** How long a stopped program has to end by itself. OpenCode gives its own server three seconds of them. */
+const STOP_MS = 5000;
+/** Programs run in a group of their own, so that what they have started can be ended with them. They would outlive Solum without this. */
+const GROUPS = process.platform !== "win32";
+const running = new Set<() => void>();
+process.on("exit", () => { for (const kill of running) kill(); });
+
+interface Run {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  input: string;
+  signal: AbortSignal;
+  /** Gets the output while it comes. An error from here stops the program. */
+  read(chunk: string): void;
+}
+
+/**
+ * Runs a program to its end. Also when it was stopped, nothing of it writes into its folder any more once this returns. What has left
+ * the process group (a group or session of its own), or runs on Windows, is out of reach and can go on.
+ */
+function runProgram(path: string, args: string[], { cwd, env, input, signal, read }: Run): Promise<{ code: number | null; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    // One that was stopped before it starts sends nothing at all.
+    if (signal.aborted) { reject(new Error("It was stopped.")); return; }
+    const child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, env, detached: GROUPS });
+    let failed: Error | undefined, stderr = "", late: NodeJS.Timeout | undefined;
+    // The group is ours only until the program has ended. After that, the same number can belong to another one.
+    let owned = true;
+    const kill = () => {
+      if (!owned) return;
+      try {
+        if (GROUPS && child.pid) process.kill(-child.pid, "SIGKILL"); else child.kill("SIGKILL");
+      } catch { /* Nothing of it is left. */ }
+    };
+    const stop = (error: Error) => {
+      if (failed) return;
+      failed = error;
+      // First only the program itself, because it ends in good order what it has started.
+      child.kill();
+      // It gets nothing more of the request, also when it goes on reading.
+      child.stdin.destroy();
+      if (owned) late = setTimeout(sweep, STOP_MS); else sweep();
+    };
+    const sweep = () => {
+      kill();
+      // What has left the group could keep them open for ever.
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    const aborted = () => stop(new Error("It was stopped."));
+    running.add(kill);
+    const done = () => { owned = false; clearTimeout(late); running.delete(kill); signal.removeEventListener("abort", aborted); };
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      if (failed) return;
+      try { read(chunk); } catch (error) { stop(error as Error); }
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
+    child.on("error", (error) => {
+      if (child.pid !== undefined) return stop(error);
+      done();
+      reject(Object.assign(error, { unsent: true }));
+    });
+    child.on("exit", () => {
+      // What the program has started in its group goes with it, also after an answer. Node has collected the program right before this, in
+      // the same turn of its loop, and the system gives its number to nobody else while one of its group is left. Later that is not
+      // certain, so this is the last signal to it.
+      kill();
+      owned = false;
+      running.delete(kill);
+      if (failed) sweep();
+    });
+    child.on("close", (code) => {
+      done();
+      if (failed) reject(failed); else resolve({ code, stderr });
+    });
+    // A command that exits before reading its input closes the pipe. Its exit code says why.
+    child.stdin.on("error", () => {});
+    // Nothing of the request goes in before the listener is there. One that was stopped by now never sends it.
+    if (signal.aborted) aborted();
+    else { signal.addEventListener("abort", aborted, { once: true }); child.stdin.end(input); }
+  });
+}
+
+const RUN_FOLDER = "solum-model-";
+
+function isRunning(pid: number): boolean {
+  try { return process.kill(pid, 0); } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
+/** Removes the folders of a Solum that was ended in the middle of a request. They can hold rules of the user and logs of the program. */
+async function clearLeftovers(): Promise<void> {
+  for (const name of await readdir(tmpdir()).catch(() => [])) {
+    const owner = name.startsWith(RUN_FOLDER) && Number(/^(\d+)-/.exec(name.slice(RUN_FOLDER.length))?.[1]);
+    // One that cannot be removed now, like that of another account, is not worth failing for.
+    if (owner && !isRunning(owner)) await rm(join(tmpdir(), name), { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+
 /** A program goes to this computer directly, also when it goes elsewhere through a proxy. */
 const LOOPBACK = "127.0.0.1";
 const direct = (env: NodeJS.ProcessEnv) => Object.fromEntries(["NO_PROXY", "no_proxy"].map((name) => [name, [env[name] ?? env.NO_PROXY ?? env.no_proxy, LOOPBACK].filter(Boolean).join(",")]));
 
-async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"],namedMetadataProvider?:"claude"|"agy"): Promise<ModelAnswer> {
+async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"], namedMetadataProvider?: "claude" | "agy"): Promise<ModelAnswer> {
   const { tools } = request;
-  const path = await findExecutable(id);
-  if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
+  const path = await findExecutable(command);
+  if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
   let executable=path,metadata:CatalogIdentity|undefined;
-  if(id==="grok")throw Object.assign(told(ModelError,GROK_COMPATIBILITY_NOTES[(await cachedGrok(path))?.status??"unchecked"]),{unsent:true as const});
-  if((namedMetadataProvider==="claude"||namedMetadataProvider==="agy"||id==="agy")&&request.model){
+  if(command==="grok")throw Object.assign(told(ModelError,GROK_COMPATIBILITY_NOTES[(await cachedGrok(path))?.status??"unchecked"]),{unsent:true as const});
+  if((namedMetadataProvider==="claude"||namedMetadataProvider==="agy"||command==="agy")&&request.model){
     metadata=await verifyMetadataChoice(namedMetadataProvider==="claude"?"claude":"agy",path,request.model);
     if(!metadata)throw Object.assign(told(ModelError,"The selected model is no longer in the provider catalog. No request was sent."),{unsent:true as const});
     executable=metadata.executable;
     // A listed AGY slug already specifies any model-level effort; never
     // add an independent flag that could silently select another variant.
-    if(id==="agy"&&request.effort)throw Object.assign(told(ModelError,"The selected Antigravity model already specifies its listed mode. No request was sent."),{unsent:true as const});
+    if(command==="agy"&&request.effort)throw Object.assign(told(ModelError,"The selected Antigravity model already specifies its listed mode. No request was sent."),{unsent:true as const});
   }
-  const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
+  await clearLeftovers();
+  const cwd = await mkdtemp(join(tmpdir(), `${RUN_FOLDER}${process.pid}-`));
   let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
     if (provider.promptFile) await writeFile(join(cwd, PROMPT_FILE), `${request.system}\n\n${request.prompt}`);
+    for (const [file, text] of Object.entries(provider.files ?? {})) {
+      await mkdir(dirname(join(cwd, file)), { recursive: true });
+      await writeFile(join(cwd, file), text);
+    }
     for (const [name, text] of Object.entries(tools ? provider.tools?.files?.(tools) ?? {} : {})) await writeFile(join(cwd, name), text, { mode: 0o600 });
     if(metadata&&(await catalogIdentity(path))?.key!==metadata.key)throw Object.assign(told(ModelError,"The model executable changed after catalog verification. No request was sent."),{unsent:true as const});
+    // From here to the start nothing waits, so one that was stopped by now, or by the check itself, never starts.
+    signal.throwIfAborted();
     check();
+    signal.throwIfAborted();
     began = new Date();
-    const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
-      // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
-      const base = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web.args(provider.args) : provider.args;
-      const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(request.model && provider.model ? provider.model(request.model) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]));
-      const child = spawn(executable, args, {
-        cwd, ...(tools ? { detached: process.platform !== "win32" } : { signal }), stdio: "pipe", windowsHide: true,
-        env: { ...provider.env, ...process.env, ...once?.env, ...provider.lockEnv, ...(tools && { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token }) },
-      });
-      // A program with tools starts others of its own, which go on when the program alone is ended.
-      const endAll = () => {
-        try { if (process.platform === "win32") child.kill("SIGKILL"); else process.kill(-child.pid!, "SIGKILL"); } catch { /* Nobody is left. */ }
-      };
-      const cut = () => { endAll(); reject(signal.reason); };
-      if (tools && child.pid !== undefined) {
-        signal.addEventListener("abort", cut, { once: true });
-        child.on("close", () => signal.removeEventListener("abort", cut));
-        child.on("exit", endAll);
-        if (signal.aborted) cut();
-      }
-      let seen = 0;
-      let stderr = "";
-      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-        stdout += chunk;
+    // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
+    const base = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web!.args(provider.args) : provider.args;
+    const chosen = model ?? request.model;
+    const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]));
+    const extra = tools ? { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token } : undefined;
+    let seen = 0;
+    const { code, stderr } = await runProgram(executable, args, {
+      cwd, env: environment(provider, cwd, once?.env, extra), input: provider.input(request), signal,
+      read: (chunk) => {
+        if ((stdout += chunk).length > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
         if (!tools) return;
         // A tool of its own ends the run at once, and nothing that came before it counts.
         const end = stdout.lastIndexOf("\n") + 1, stray = eventsOf(stdout.slice(seen, end)).map((event) => provider.tools!.stray(event, tools)).find(Boolean);
         seen = end;
-        if (!stray) return;
-        endAll();
-        reject(told(ModelError, "It has another tool than those of Solum ({tool}), so it was stopped and nothing of its work was kept.", { tool: stray.slice(0, 80) }));
-      });
-      child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
-      child.on("error", (error) => reject(child.pid === undefined ? Object.assign(error, { unsent: true }) : error));
-      child.on("close", (code) => resolve({ code, stderr }));
-      // A command that exits before reading its input closes the pipe. Its exit code says why.
-      child.stdin.on("error", () => {});
-      child.stdin.end(provider.input(request));
+        if (stray) throw told(ModelError, "It has another tool than those of Solum ({tool}), so it was stopped and nothing of its work was kept.", { tool: stray.slice(0, 80) });
+      },
     });
     const events = eventsOf(stdout);
     limits = provider.limits(events, began, new Date());
@@ -492,7 +677,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
       if (lists && !events.some(lists)) throw told(ModelError, "It did not say which tools it has, so nothing of its work was kept. An older version may not be able to.");
       const left = afterAnswer(limits, request.model), said = left.length ? { limits: left } : {};
       if (!request.web) return { ...answer, ...said };
-      const used = events.flatMap(provider.web.words);
+      const used = events.flatMap(provider.web!.words);
       if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
       return { ...answer, ...said, searched: [...new Set(used.filter((words) => typeof words === "string" && words.trim() !== "") as string[])] };
     }
@@ -505,11 +690,13 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     if (error instanceof Error && limits.length) (error as ModelError).limits = limits;
     throw error;
   } finally {
-    await rm(cwd, { recursive: true, force: true });
+    // Windows keeps files locked for a moment after a program has ended.
+    await rm(cwd, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 
-function ollamaUrl(path: string) {
+/** The one address of Ollama that Solum talks to. */
+export function ollamaUrl(path: string) {
   const host = process.env.OLLAMA_HOST || "127.0.0.1:11434";
   const url = new URL(host.includes("://") ? host : `http://${host}`);
   if (!url.port && !host.includes("://")) url.port = "11434";
@@ -521,7 +708,7 @@ function ollamaUrl(path: string) {
 }
 
 /** Snapshot a literal loopback destination. Never resolve a host or use credentials for a local-only request. */
-function localOllamaUrl(url: URL): URL | undefined {
+export function localOllamaUrl(url: URL): URL | undefined {
   if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return undefined;
   if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   return /^(127(?:\.\d+){3}|\[::1\])$/.test(url.hostname) ? url : undefined;
@@ -580,11 +767,11 @@ const notReached = (name: string, reason: string | SolumText) => told(ModelError
 
 export const cannotSearch = () => told(ModelError, "This model cannot search the web here. Choose Claude or Codex, or switch the search off.");
 
-const OLLAMA_PREFIX = "ollama/";
+export const OLLAMA_PREFIX = "ollama/";
 
-/** Whether askModel knows how to run this model. It may still not be installed. "ollama" stands for all of its models. */
+/** Whether askModel knows how to run this model. It may still not be installed. "ollama" and "opencode" stand for all of their models. */
 export const canAsk = (modelId: string) =>
-  Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
+  runnerOf(modelId) !== undefined || Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
 /** How long a model can be told to think. Empty for one that has no such choice. */
 export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]!.efforts ?? ["low", "medium", "high"] : [];
@@ -625,7 +812,7 @@ export async function askModel(
     request={...request,model:exact.model,serviceTier:exact.serviceTier};
     modelId=exact.provider;
   }else if(request.serviceTier)throw Object.assign(told(ModelError,"Fast requires an explicit supported named model. No request was sent."),{unsent:true as const});
-  const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
+  const runner = runnerOf(modelId), cli = runner?.cli;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
   if (request.web && !canSearchWeb(modelId)) throw cannotSearch();
   if (request.tools && !cli?.tools) throw new TypeError("This model cannot use tools here.");
@@ -638,9 +825,9 @@ export async function askModel(
     out = true;
   };
   try {
-    if (localOnly && cli) throw told(ModelError, "It does not run on this computer.");
-    return cli
-      ? await runCli(modelId, cli, request, combined, check, once ? cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined)
+    if (localOnly && runner) throw told(ModelError, "It does not run on this computer.");
+    return runner
+      ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined)
       : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly);
   } catch (error) {
     // Not the fault of the model.
@@ -671,7 +858,8 @@ export async function askModel(
 /** Where a request to this model goes, as far as can be known from here. */
 export async function placeOf(modelId: string): Promise<SentPlace> {
   modelId=providerOfChoice(modelId);
-  if (Object.hasOwn(CLI_PROVIDERS, modelId)) return { at: "provider", name: CLI_PROVIDERS[modelId]!.name };
+  const cli = runnerOf(modelId)?.cli;
+  if (cli) return { at: "provider", name: cli.name };
   if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
   try {
     const url = ollamaUrl("/api/tags");
@@ -687,7 +875,7 @@ export async function placeOf(modelId: string): Promise<SentPlace> {
   return { at: "unknown" };
 }
 
-function ollamaElsewhere(): string | undefined {
+export function ollamaElsewhere(): string | undefined {
   const { hostname } = ollamaUrl("/");
   return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname) ? undefined : `Runs on ${hostname}, not on this computer.`;
 }
@@ -750,8 +938,9 @@ export interface SignInCheck {
  * Only the exit code is used: the output can name the account, which Solum has no reason to read.
  */
 export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 }: CallOptions = {}): Promise<SignInCheck | null> {
-  if (!Object.hasOwn(CLI_PROVIDERS, modelId)) return null;
-  const { name, signInStatus, env, signedIn } = CLI_PROVIDERS[modelId]!;
+  const { cli } = runnerOf(modelId) ?? {};
+  if (!cli?.signInStatus) return null;
+  const { name, signInStatus, env, signedIn } = cli;
   const path = await findExecutable(modelId);
   if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -806,6 +995,15 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
   });
 }
 
+/** Its models by name when it is installed. Which of them are free changes there, and one that is gone says so when it is asked. */
+async function openCodeModels(): Promise<ModelProviderInfo[]> {
+  const entry = { kind: "cli", command: OPENCODE } as const;
+  if (!(await findExecutable(OPENCODE))) return [{ ...entry, id: OPENCODE, name: "OpenCode", available: false, note: "Command unavailable on PATH." }];
+  return Object.entries(OPENCODE_MODELS).map(([model, { name, terms }]) => ({
+    ...entry, id: `${OPENCODE}/${model}`, name: `${name} (OpenCode)`, model, available: true, note: OPENCODE_NOTES[terms], ...(terms === "learns" && { learns: true }),
+  }));
+}
+
 /**
  * Where a request to Ollama goes, from what `detectAvailableModels` has found. One model on the servers of Ollama is enough to name them.
  * An address elsewhere counts even while nothing answers there, because it is what a request would go to.
@@ -822,10 +1020,10 @@ export function ollamaPlace(models: readonly ModelProviderInfo[]): "absent" | "t
 
 export async function detectAvailableModels({ includeOllama = true }: { includeOllama?: boolean } = {}): Promise<ModelProviderInfo[]> {
   const commands = [
-    ...Object.entries(CLI_PROVIDERS).map(([id, { name }]) => ({ id, name, supported: true })),
-    ...Object.entries(UNSUPPORTED).map(([id, name]) => ({ id, name, supported: false })),
+    ...Object.entries(CLI_PROVIDERS).filter(([id]) => id !== OPENCODE).map(([id, { name }]) => ({ id, name, why: undefined as string | undefined })),
+    ...Object.entries(UNSUPPORTED).map(([id, { name, why }]) => ({ id, name, why: why as string | undefined })),
   ];
-  const clis = commands.map(async ({ id, name, supported }): Promise<ModelProviderInfo> => {
+  const clis = commands.map(async ({ id, name, why }): Promise<ModelProviderInfo> => {
     const executable=await findExecutable(id),found=executable!==undefined;
     if(id==="grok"){
       const evidence=executable?await cachedGrok(executable):undefined;
@@ -835,17 +1033,17 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
         ...(evidence?.status==="compatible"&&{efforts:evidence.effort?effortsOf(id):[],takesModel:false})};
     }
     return {
-      id, name, kind: "cli", command: id, available: found && supported,
+      id, name, kind: "cli", command: id, available: found && !why,
       note: !found ? "Command unavailable on PATH."
-        : supported ? `Runs through the ${id} command, with the account signed in there. It receives your message and matching notes.`
-        : "Installed, but Solum cannot use it yet.",
-      ...(supported && { efforts: effortsOf(id), takesModel: takesModel(id) }),
+        : why ?? `Runs through the ${id} command, with the account signed in there. It receives your message and matching notes.`,
+      ...(!why && { efforts: effortsOf(id), takesModel: takesModel(id) }),
     };
   });
   return [
     { id: "solum-local", name: "Solum Local", kind: "builtin", available: true,
       note: "Offline workspace tools; no language model." },
     ...(await Promise.all(clis)),
+    ...(await openCodeModels()),
     ...(includeOllama ? await ollamaModels() : []),
   ];
 }

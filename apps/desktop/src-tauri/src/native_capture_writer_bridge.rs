@@ -1109,6 +1109,7 @@ mod tests {
             },
             binding: Binding::from_canonical(b"workspace", b"generation", b"policy"),
             canonical_policy: "policy".into(),
+            authority_ready: true,
         };
         let mut mismatch =
             super::super::native_capture_transport::tests::synthetic_session_for_binding(
@@ -1277,6 +1278,7 @@ mod tests {
             },
             binding: binding.clone(),
             canonical_policy: "policy".into(),
+            authority_ready: true,
         };
         let mut helper =
             super::super::native_capture_transport::tests::synthetic_session_for_binding(binding);

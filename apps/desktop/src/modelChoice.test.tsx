@@ -37,6 +37,9 @@ beforeEach(() => {
   localStorage.clear(); act(()=>initializeI18n().syncFromSettings(stored.general))
   vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
   vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{stored=mergeSettings(stored,patch);return {settings:structuredClone(stored)}})
+  // The Settings modal now shows the models of Ollama, which asks its own endpoint as soon as it is shown.
+  vi.spyOn(api,'localModels').mockResolvedValue({local:{state:'missing',address:'127.0.0.1:11434',elsewhere:false,commandFound:false,version:null,models:[],loadedKnown:false,listedBytes:null,freeBytes:null},downloads:[]})
+  vi.spyOn(api,'modelDownloads').mockResolvedValue([])
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks();act(()=>initializeI18n().syncFromSettings(DEFAULT_SOLUM_SETTINGS.general))})
 const saved=()=>waitFor(()=>expect(document.querySelector('.settings-footer [role="status"]')?.textContent).toMatch(/Saved/))
@@ -100,8 +103,8 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
     press('Use an order of its own');await saved()
     const list=()=>within(screen.getByRole('list',{name:'Order for Main model'}))
     fireEvent.click(list().getByRole('button',{name:'Move Claude up'}));await saved()
-    fireEvent.click(list().getByRole('button',{name:'Remove grok from Order for Main model'}));await saved()
-    expect(stored.models.roles.chat).toEqual({effort:'max',min:'standard',max:'top',order:['claude','codex','agy','cursor-agent','ollama']})
+    fireEvent.click(list().getByRole('button',{name:'Remove Codex from Order for Main model'}));await saved()
+    expect(stored.models.roles.chat).toEqual({effort:'max',min:'standard',max:'top',order:['claude','ollama']})
     expect(stored.models.providerPriority[0]).toBe('codex')
     expect(screen.getByText('More for Main model: Maximum, Standard model to Top model, own order')).toBeTruthy()
     press('Follow the general order');await saved();expect(stored.models.roles.chat.order).toEqual([])
@@ -118,8 +121,8 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
     // It is the first one now, so it can only go down.
     await waitFor(()=>expect(document.activeElement).toBe(button('Move Claude down')))
     await press('Move Claude down');await waitFor(()=>expect(document.activeElement).toBe(button('Move Claude down')))
-    await press('Remove Claude from Provider priority');await waitFor(()=>expect(document.activeElement).toBe(button('Remove grok from Provider priority')))
-    await press('Remove ollama from Provider priority');await waitFor(()=>expect(document.activeElement).toBe(button('Remove cursor-agent from Provider priority')))
+    await press('Remove Claude from Provider priority');await waitFor(()=>expect(document.activeElement).toBe(button('Remove ollama from Provider priority')))
+    await press('Remove ollama from Provider priority');await waitFor(()=>expect(document.activeElement).toBe(button('Remove Codex from Provider priority')))
     for (const end of ['Cancel','Use this preset']) {
       fireEvent.change(box('Preset'),{target:{value:'all'}});button(end).focus();press(end)
       await waitFor(()=>expect(document.activeElement).toBe(box('Preset')))

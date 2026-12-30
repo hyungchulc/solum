@@ -6,10 +6,13 @@ import { attempts, byQuota, LEVEL_TEXTS, nearestEffort, needOf, TIER_TEXTS, with
 import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
+import { privateMode, type PrivateCover } from "../privacy/privateMode.js";
 import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
-import { SentLog, type SentPart, type SentUse } from "./sentLog.js";
+import { hiddenPart, SentLog, type SentPart, type SentUse } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
+import { hasLearnConsent } from "./openCodeTerms.js";
+import { hasLearnOnce, takeLearnOnce } from "./learnOnce.js";
 
 export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   /** Ask only models that run on this computer. */
@@ -168,12 +171,18 @@ function overLimit(db: OneDb, id: string, here: boolean, now: Date): SolumText |
  * Why a model must not be asked now. Checked right before each attempt: while the model before it was at work, another request
  * can have used up the budget, and the user can have changed the settings.
  */
-function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, models: ModelProviderInfo[], now: Date): Refusal | undefined {
+function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, models: ModelProviderInfo[], now: Date, consumeOnce = false): Refusal | undefined {
   const { settings, chosen, order } = listed(db, asked, models), here = isOnDevice(id, models);
   if (!chosen.includes(id) && !order.includes(id)) return { reason: { key: "It is no longer in your list." } };
   if (asked.onDevice && !here) return { reason: { key: "It does not run on this computer." } };
   const available=models.find(one=>one.id===id);
   if(!available?.available)return {reason:{key:id==="grok"&&available?.compatibility?GROK_COMPATIBILITY_NOTES[available.compatibility]:"It is not available."}};
+  // A model whose terms say that what is sent to it may learn from it needs a yes to the current version of the terms, for it alone.
+  // A "Use once" lets exactly one request through, and is gone right after: it is taken only by the check right before that send.
+  if (available.learns && !hasLearnConsent(settings.learnsConsent, id)
+    && !(consumeOnce ? takeLearnOnce(db, id) : hasLearnOnce(db, id))) {
+    return { reason: { key: "It may learn from what is sent to it, and you have not agreed to that for this model." } };
+  }
   if (out) return { reason: { key: "Its models are weaker or stronger than you allow for this kind of message." } };
   const over = overLimit(db, id, here, now);
   if (over) return { reason: over };
@@ -260,7 +269,7 @@ class PassedOver extends Error {
 }
 
 /** Sends the request to the model of this attempt. It is written down right before that, and nothing goes to a model in another way. */
-export type Send = (request: ModelRequest, options?: CallOptions & { /** With its entry in the log, right before it goes out. */ began?: (entry: string) => void }) => Promise<ModelAnswer>;
+export type Send = (request: ModelRequest, options?: CallOptions & { /** With its entry in the log, right before it goes out. */ began?: (entry: string, cover?: PrivateCover) => void }) => Promise<ModelAnswer>;
 
 export interface RoutedCall {
   /** For the log of what was sent. */
@@ -297,12 +306,14 @@ export interface RoutedCall {
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: wanted, onDevice, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, run }: RoutedCall,
+  { usedFor, about, modelId: wanted, onDevice: onlyHere, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
   const harness = new Harness(db), busy = busyOf(db);
   const mode: ModelRoutingMode = isChoosing(wanted) ? wanted : "manual";
+  // Private mode can keep every request here, as a message can ask for itself.
+  const onDevice = privateMode(db).localOnly || onlyHere;
   const asked: Asked = { task, role, onDevice, paced, quota: mode === "quota" || mode === "auto_quota" };
   // Quota alone never picks a weaker model because something looks easy.
   const need = () => !onDevice && mode !== "manual" && mode !== "quota" && getSettings(db).models.autoDifficulty ? known ?? needOf("", role) : undefined;
@@ -337,15 +348,19 @@ export async function runRouted(
       // One that may wait is sent again by Solum, so the command does not do that itself.
       const once = certifiedUnsentOnly || usedFor === "agent_task" || (usedFor === "chat" && getSettings(db).models.whenOffline === "wait");
       // Durable agent tasks use one CLI invocation with retry disabled where the runner supports it.
-      const answer = await askModel(modelId, { ...request, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
+      // Only a place that askModel proves to be this computer gets the words as they are.
+      const secret = privateMode(db), cover = secret.on && !localOnly ? secret.cover() : undefined;
+      const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
+      const answer = await askModel(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
         if (refused) throw new PassedOver(refused);
-        const { system, prompt, web } = request;
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt } });
+        const latest = privateMode(db);
+        if (!localOnly && (latest.localOnly || latest.on && !cover)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system, prompt } });
         sent.set(entry, undefined);
-        options.began?.(entry);
+        options.began?.(entry, cover);
       } }).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         if (error instanceof ModelError && error.limits) limits.save(accountingId, error.limits, { answered: false, now: now() });
@@ -353,7 +368,7 @@ export async function runRouted(
       });
       sent.set(entry, answer.searched);
       limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
-      return answer;
+      return cover ? { ...answer, text: cover.show(answer.text) } : answer;
     };
     const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => {
       const { id: usageId } = usage.record({
@@ -392,7 +407,8 @@ export async function runRouted(
     const models = await detectAvailableModels();
     const exact=namedChoice(wanted);
     if(exact){
-      if(onDevice)throw told(ModelError,"This message may only go to a model on this computer. Choose one of those.");
+      if(onDevice)throw onlyHere ? told(ModelError,"This message may only go to a model on this computer. Choose one of those.")
+        : told(ModelError,"Private mode lets only models on this computer answer. Choose one of those, or change it under Privacy & Security in the settings.");
       const row=(await namedModelRows(models,{includeAccountCatalogs:true})).find(model=>model.id===wanted);
       if(!row||pinnedName!==undefined&&pinnedName!==exact.model)throw Object.assign(told(ModelError,"The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
       models.push(row);
@@ -402,9 +418,15 @@ export async function runRouted(
       if(!grok?.available)throw Object.assign(told(ModelError,grok?.compatibility?GROK_COMPATIBILITY_NOTES[grok.compatibility]:"It is not available."),{unsent:true as const});
     }
     if (onDevice && !isOnDevice(wanted, models)) {
-      throw told(ModelError, "This message may only go to a model on this computer. Choose one of those.");
+      throw onlyHere ? told(ModelError, "This message may only go to a model on this computer. Choose one of those.")
+        : told(ModelError, "Private mode lets only models on this computer answer. Choose one of those, or change it under Privacy & Security in the settings.");
     }
     // A model that runs here stays here. One that the user picks out there is asked there, as they chose.
+    // A model whose terms say that what is sent to it may learn from it needs a yes to the current terms, also when it is picked
+    // here: a "Use once" lets this one request through and is used up by it, and nothing of it is kept.
+    if (models.find((one) => one.id === wanted)?.learns && !hasLearnConsent(getSettings(db).models.learnsConsent, wanted) && !takeLearnOnce(db, wanted)) {
+      throw told(ModelError, "It may learn from what is sent to it, and you have not agreed to that for this model.");
+    }
     const localOnly = onDevice === true || isOnDevice(wanted, models);
     const { routing, ...reply } = await ask(wanted, exact?exact.model:usedFor === "agent_task" && bare ? undefined : pinnedName===null?undefined:pinnedName??namesFor(db, wanted).standard, because ? [{ key: because as SolumText["key"] }] : [{ key: "Chosen by you." }], models, undefined, localOnly);
     return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, routing };
@@ -443,7 +465,7 @@ export async function runRouted(
       // What was picked as a model of this computer, or a message that may only go to one, is only sent when it still is one now:
       // askModel verifies a local-only model on its exact destination right before the call.
       const localOnly = onDevice === true || isOnDevice(id, models);
-      return await ask(id, model, whyOf(db, attempt, asked, need(), models), models, () => refusal(db, attempt, asked, models, now()), localOnly);
+      return await ask(id, model, whyOf(db, attempt, asked, need(), models), models, () => refusal(db, attempt, asked, models, now(), true), localOnly);
     } catch (error) {
       if (error instanceof PassedOver) { passOver(attempt, error.refused); continue; }
       // Never twice in one request, whatever else it could answer with.

@@ -50,9 +50,35 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "chat_queue", "recordings", "notices_seen", "deleted_files", "picture_compaction", "picture_compaction_pending",
   "scheduler_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory",
   "model_usage", "model_limits", "sent_requests", "security_audit",
+  // Routing decisions of One DB tasks are kept on the device where they were made (#517).
+  "task_routing_audit",
   // What is allowed or connected here. A yes counts only on the device where it was given.
-  "permission_grants", "permission_audit", "native_capture_policy", "channel_connections", "channel_messages", "channel_sent", "mcp_servers",
+  "permission_grants", "permission_audit", "agent_asks", "native_capture_policy", "channel_connections", "channel_messages", "channel_sent", "mcp_servers",
   "extensions", "extension_places", "skill_files", "inbox_agents", "inbox_tasks", "inbox_claims", "inbox_notes", "task_admissions",
+  // Per-agent Memory Forest read grants and their one-time prompts: a yes counts only on the device where it was given (#524).
+  "forest_read_grants", "forest_read_prompts",
+  // The review queue of Memory Forest proposals from agents with a propose grant: approval counts only on the device where it is given (#524).
+  "forest_proposals",
+  // CLI permission presets, Bypass consents, the Bypass audit log and the last verified CLI probe: a choice and a yes count only on the device where they were given (#525).
+  "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes",
+  // The sidebar and landing dashboard layouts are this computer's view (#518, #519), like settings and dashboards.
+  "workspace_layouts",
+  // Connector states: a sign-in and a granted scope count only on the device where the user gave them (#521).
+  "connector_accounts", "connector_services",
+  // Files picked in the Google Drive Picker: the pick belongs to the Google connection of this device (#521).
+  "drive_picked_files",
+  // Connection broker grants: a yes to an agent counts only where and while it was given (#521).
+  "connection_grants",
+  // App plugins run from a folder on this computer, and their yes counts only on this device. What each has kept for itself stays here too.
+  "app_plugins", "app_plugin_storage",
+  // The phones and other devices paired with this computer: the yes to each one counts only here, and its token never leaves this computer.
+  "devices",
+  // Calendars read from their servers on this computer, with the sign-in of this device and the marks of what was read.
+  "calendar_accounts", "calendars", "calendar_events", "calendar_files",
+  // Of a workspace that a company shares: who is in it, who may read what, and the log. These belong to the one database of the team, not to the devices of one person.
+  "team_people", "team_identities", "team_groups", "team_members", "team_sources", "team_entries", "team_made_from", "team_access", "team_log", "team_log_given", "team_checks",
+  // The role and group keys of a person and the company retrieval policy: gates of a question on the one server of the team (#159).
+  "team_rbac_people", "team_rbac_policies",
   // What Solum makes again by itself.
   "search_docs", "search_index", "search_pending", "memory_vectors", "scrub_state",
   // Sync itself.

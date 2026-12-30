@@ -3,12 +3,15 @@ import type { OneDb } from "./db/oneDb.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
+import { AgentAsks } from "./security/agentAsks.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
 const SCHEMA = "CREATE TABLE IF NOT EXISTS notices_seen (id TEXT PRIMARY KEY, seen_at TEXT NOT NULL, over_since TEXT) WITHOUT ROWID;";
 /** A seen notice is forgotten when it has been over for this long. Until then it cannot come back as new. */
 const FORGET_AFTER_MS = 90 * 86_400_000;
+/** For what is over at once, and that the user still has to hear of. */
+const TELL_FOR_MS = 30 * 86_400_000;
 
 export type Notice = {
   /** The same for as long as it is about the same run, proposal, budget or window of a limit. */
@@ -19,7 +22,9 @@ export type Notice = {
   | {kind:"meeting_summary"; recordId:string; title:string}
   | { kind: "job_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
   | { kind: "eval_low"; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
+  | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
+  | { kind: "memory_list"; system: MemorySystemKind; file: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
   | { kind: "limit"; model: string } & LimitReading
 );
@@ -47,7 +52,7 @@ export class Notices {
     const { found, unchecked } = await this.proposals();
     const { notices: jobs, held } = this.jobs();
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
-    const all: Fresh[] = [...jobs, ...found, ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...jobs, ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
     return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
@@ -114,6 +119,13 @@ export class Notices {
     return { notices, held };
   }
 
+  /** What an agent over MCP wants to change, which ends by itself after an hour, and what a stop has left unclear. That is news also to who has seen the question. */
+  private agentChanges(now: Date): Fresh[] {
+    const asks = new AgentAsks(this.db, () => now.getTime());
+    return [...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, tool, state }) =>
+      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), tool, ...(state === "unclear" && { unclear: true }) }));
+  }
+
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */
   private async proposals(): Promise<{ found: Fresh[]; unchecked: MemorySystemKind[] }> {
     const found: Fresh[] = [], unchecked: MemorySystemKind[] = [];
@@ -129,6 +141,18 @@ export class Notices {
       }
     }
     return { found, unchecked };
+  }
+
+  /** A memory whose list of proposals was damaged. The pages are there, and what waited for a yes is not. */
+  private async damagedLists(now: Date): Promise<Fresh[]> {
+    const since = new Date(now.getTime() - TELL_FOR_MS).toISOString(), found: Fresh[] = [];
+    for (const kind of this.hub.kinds) {
+      if (this.hub.unavailableDir(kind)) continue;
+      for (const { file, at } of await this.hub.getAdapter(kind).damagedStates?.().catch(() => []) ?? []) {
+        if (at >= since) found.push({ id: `memory_list:${kind}:${at}`, kind: "memory_list", system: kind, at, file });
+      }
+    }
+    return found;
   }
 
   /** Once at the user's warning mark and once at the limit, in each budget period. Another limit is another budget. */

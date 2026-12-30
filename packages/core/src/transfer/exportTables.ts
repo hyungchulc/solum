@@ -3,6 +3,7 @@ import { ENCRYPTION_KEY } from "../backup/encryption.js";
 import { SECURE_SKIPS_KEY } from "../reprise/nativeCaptureWriter.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
+import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { SYNC_KEY } from "../sync/folderSync.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
 
@@ -127,6 +128,11 @@ export const EXPORTED: Record<string, Kept> = {
     },
     not: "id secret_file last_check offs",
   },
+  // Calendars that are read. The address of a calendar can be its own key or name its owner, so only the host goes out.
+  calendar_accounts: { file: "calendar-accounts", plain: "id kind name host username created_at last_ok", flags: "enabled", not: "secret_file tries next_at problem" },
+  calendars: { file: "calendars", plain: "id account_id name synced_at", flags: "chosen", not: "href token" },
+  // Which event became which record.
+  calendar_events: { file: "calendar-events", plain: "calendar_id uid day record_id", flags: "gone", not: "href starts seen" },
   // A rating of an answer in a chat, and the fixed reason for a down vote. The hash that matches it to the answer stays.
   answer_feedback: { file: "answer-feedback", plain: "id conversation_id turn_id rating reason model task created_at updated_at", json: "rules", not: "answer_revision" },
   // Servers that the user installed for every CLI at once. `spec` holds the names of secrets, never a value of one.
@@ -136,6 +142,9 @@ export const EXPORTED: Record<string, Kept> = {
     file: "skill-files", plain: "extension_id path", flags: "executable",
     as: { content: ["contentBase64", (value) => Buffer.from(value as Uint8Array).toString("base64")] },
   },
+  // App plugins, and what each has kept for itself. The yes to its files and to what it may do counts only here.
+  app_plugins: { file: "app-plugins", plain: "id dir", json: "manifest", flags: "enabled", not: "digest granted note" },
+  app_plugin_storage: { file: "app-plugin-storage", plain: "plugin_id key", as: { value: ["value", (value) => parsed(scrubSecrets(String(value)))] } },
   // The inbox for agents in the cloud: the agents (never the hash of a token), the tasks the user left and what came back.
   inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route", not: "token_hash" },
   inbox_tasks: { file: "inbox-tasks", plain: "number id agent_id text created_at state reason finished_at claims claim_id lease_until", not: "post_key" },
@@ -143,6 +152,22 @@ export const EXPORTED: Record<string, Kept> = {
   // Versions from another device that the user has not decided about yet.
   sync_conflicts: { file: "sync-conflicts", plain: "id kind item_id device found_at", json: "content", not: "version" },
   inbox_notes: { file: "inbox-notes", plain: "number task_id claim_id at text", not: "note_key" },
+  // The phones and other devices of the user, never the hash of a token.
+  devices: { file: "paired-devices", plain: "id name paired_at last_seen_at", json: "may", not: "token_hash" },
+  // Of a workspace that a company shares: who is in it, who may read what, and the log. An import gives nobody a right.
+  team_people: { file: "team-people", plain: "id name created_at", flags: "active" },
+  team_identities: { file: "team-identities", plain: "channel external_id person_id verified_at" },
+  team_groups: { file: "team-groups", plain: "id name created_at" },
+  team_members: { file: "team-members", plain: "group_id person_id" },
+  team_sources: { file: "team-sources", plain: "id name system place created_at" },
+  team_entries: { file: "team-entries", plain: "id kind ref source_id asker_id agent created_at", flags: "own_list" },
+  team_made_from: { file: "team-made-from", plain: "entry_id from_id" },
+  team_access: { file: "team-access", plain: "object who", flags: "can_write" },
+  team_log: { file: "team-log", plain: "id at person_id channel agent held model policy_id policy_revision", json: "tools" },
+  team_log_given: { file: "team-log-given", plain: "log_id entry_id" },
+  // The role and group keys of a person as a company retrieval policy names them, and the policy itself, one active at a time (#159).
+  team_rbac_people: { file: "team-rbac-people", plain: "person_id updated_at", json: "roles groups" },
+  team_rbac_policies: { file: "team-rbac-policies", plain: "id revision updated_at", json: "policy", flags: "active" },
 };
 
 /** The settings have rows of their own kinds, so `exportAll` goes through them by name. */
@@ -153,14 +178,20 @@ export const OTHER_SETTINGS: ReadonlySet<string> = new Set([CONNECTED_DIRS_KEY, 
 /** Rows of it that stay behind on purpose: the locked key of backups, which nothing but a passphrase guards, and notes of Solum about itself. */
 export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY,
-  // Which CLIs extensions are written to, and the open door of the inbox for agents: state of Solum's own files and server, not a setting.
-  "extensions.choices", "agentInbox.door",
+  // Which CLIs extensions are written to, and the open doors for agents and for devices: state of Solum's own files and server, not a setting.
+  "extensions.choices", "agentInbox.door", "devices.door",
+  // Models that Ollama is getting for Solum right now, or was when it was stopped.
+  MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.
   SYNC_KEY,
   // What the last startup database recovery did, shown once as a notice: Solum's own work, not a setting of the user.
   "database.recovery",
+  // That programs that Solum could not run were taken once off the list of Auto: a note of Solum about a list it has cleaned, not a choice of the user.
+  "auto.listCleared",
   // Which pages each pass of a Memory Forest has last seen: a note of Solum about its own work, made again with the next pass.
   "memory.forestPassSeen",
+  // That the one-time cleanup of models whose terms say they may learn has been done: a note of Solum about its own work.
+  "models.learnsCleared",
 ]);
 
 /**
@@ -170,14 +201,20 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen",
   "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
+  // What agents have asked to change. It waits for an hour at most, and what the user allowed is where it was made.
+  "agent_asks",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
   "extension_places",
+  // What was last read of each file of a calendar: marks of its server, without a word of an event.
+  "calendar_files",
   // What each program last reported about its limits; it comes again with the next answer.
   "model_limits",
   // Derived LLM context caches are reconstructed from canonical turns, not exported.
   "home_conversation_summaries",
   // An unsent draft and live admission are explicitly omitted in the manifest. Completed turns are exported above.
   "home_conversation", "chat_note_origins",
+  // What the system of a source said about somebody last. It is asked again with the next question.
+  "team_checks",
   // Where the overwrite of deleted rows stands, with the generation of the last mark: bookkeeping of the database itself.
   "scrub_state",
   // What sync knows of versions and devices, by ids. The records and chats themselves are above.
@@ -189,6 +226,26 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "task_dispatch_workers", "task_api_starts", "task_api_tokens", "task_api_policy",
   // Which old capture pictures were already made half the size, and the note of a run that stopped partway: bookkeeping of the files themselves, which stay as they are.
   "picture_compaction", "picture_compaction_pending",
+  // Per-agent Memory Forest read grants and their one-time prompts. A yes counts only where it was given, so a restore shows none (#524).
+  "forest_read_grants", "forest_read_prompts",
+  // The review queue of Memory Forest proposals from agents with a propose grant: it waits for the user on this device, and a restore
+  // clears it with the grants (#524). The Memory Forest folder keeps the proposals themselves.
+  "forest_proposals",
+  // CLI permission presets, Bypass consents, the Bypass audit log and the last verified CLI probe. A choice and a yes count only in this workspace, a restore drops the
+  // presets, consents and probe snapshots, and the log names folders of this computer (#525).
+  "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes",
+  // Connector states and granted scopes. Tokens are not in a backup either, and a restore starts the connector over (#521).
+  "connector_accounts", "connector_services",
+  // Files picked in the Google Drive Picker: the pick belongs to this device's Google connection (whose tokens are not in a backup either) and its drive.file grant (#521).
+  "drive_picked_files",
+  // Brokered connection grants. A yes to an agent counts only on the device where it was given (#521).
+  "connection_grants",
+  // Routing decisions of One DB tasks: a log of this workspace, which names ids and fixed codes only and is kept on this
+  // device (#517). The selector on the task itself is in records.properties and goes with the record.
+  "task_routing_audit",
+  // The sidebar and landing dashboard layouts are how this computer shows its views (#518, #519), not workspace data:
+  // like settings and dashboards, a restore leaves them as they are.
+  "workspace_layouts",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */

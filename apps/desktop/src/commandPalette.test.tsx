@@ -404,6 +404,32 @@ describe('command palette in the app', () => {
     expect(options()[0].textContent).toContain('설정')
   })
 
+  it('runs a command of a plugin, says whose it is, and shows what comes of it', async () => {
+    const plugin = { id: 'reading-list', name: 'Reading list', contributes: { commands: [{ id: 'next', title: 'Make a task from the next entry' }], panels: [{ id: 'list', title: 'Books' }] } }
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), appPlugins: [plugin] }) as unknown as Bootstrap)
+    const run = vi.spyOn(api, 'runPluginCommand').mockResolvedValueOnce({ outcome: { message: 'Made <b>one</b>' } }), open = vi.spyOn(api, 'openPluginPanel').mockResolvedValue({ view: { blocks: [] } })
+    await openApp()
+    await openPalette()
+    const choose = async () => {
+      fireEvent.change(input(), { target: { value: 'next entry' } })
+      const [option] = options().filter(item => item.textContent?.includes('Make a task from the next entry'))
+      expect(option!.textContent).toContain('Plugin: Reading list')
+      await act(async () => { fireEvent.click(option!) })
+    }
+    await choose()
+    expect(run).toHaveBeenCalledExactlyOnceWith('reading-list', 'next')
+    const shown = await screen.findByRole('dialog', { name: 'Make a task from the next entry' })
+    // As text, whatever it looks like.
+    within(shown).getByText('Made <b>one</b>'); within(shown).getByText('From the plugin Reading list. Write no passwords here.')
+    expect(palette()).toBeNull()
+    await act(async () => { fireEvent.click(within(shown).getByRole('button', { name: 'Close' })) })
+    run.mockResolvedValueOnce({ outcome: { panel: 'list' } })
+    await openPalette(); await choose()
+    await screen.findByRole('dialog', { name: 'Books' }); expect(open).toHaveBeenCalledExactlyOnceWith('reading-list', 'list', undefined)
+    // Its ids belong to this workspace, so they are not kept in the browser.
+    expect(JSON.stringify({ ...localStorage })).not.toContain('reading-list')
+  })
+
   it('runs quick actions: new record, theme and language', async () => {
     const update = vi.spyOn(api, 'updateSettings').mockImplementation(async patch => ({ settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), ...patch } as never }))
     await openApp()

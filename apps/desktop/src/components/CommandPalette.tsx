@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
-  BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus,
+  BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus, Puzzle,
   RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
-import { type Bootstrap, type MemorySearchHit, type MemorySystemKind, type RecordSearchHit, type SettingsSection } from '../api'
+import { type AppPluginInfo, type Bootstrap, type MemorySearchHit, type MemorySystemKind, type RecordSearchHit, type SettingsSection } from '../api'
 import { useApi } from '../workspace'
 import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { settingsTabs } from './SettingsModal'
@@ -41,6 +41,8 @@ export interface PaletteActions {
   runJob: (id: string) => Promise<unknown>
   /** To the connection that was confirmed, and to no other one of that kind. */
   switchMemory: (kind: MemorySystemKind, instance?: string) => Promise<unknown>
+  /** What it answers opens in a window of its own. */
+  runPlugin: (plugin: AppPluginInfo, command: string) => Promise<unknown>
   /** solumd has another memory by now than the one on the screen. */
   stale: () => Promise<unknown>
   /** What went wrong after the palette was closed. */
@@ -202,6 +204,10 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       if (!job.enabled || job.owner !== 'solum_daemon') continue
       command({ id: 'action:run:' + job.id, title: t('Run now: {job}', { job: jobName(job.id, job.type, job.name, t) }), keywords: ['run', 'job', '실행', job.name], icon: <Play />, flight: 'job:' + job.id, once: true, run: () => actions.runJob(job.id) })
     }
+    for (const plugin of data.appPlugins ?? []) for (const { id, title } of plugin.contributes.commands) command({
+      id: 'plugin:' + plugin.id + ':' + id, title, detail: t('Plugin: {name}', { name: plugin.name }), keywords: ['plugin', '플러그인', 'プラグイン', plugin.name], icon: <Puzzle />,
+      flight: 'plugin:' + plugin.id + ':' + id, once: true, run: () => actions.runPlugin(plugin, id),
+    })
     for (const status of data.memoryStatuses) {
       if (status.kind === data.activeMemorySystem || status.unavailableDir) continue
       const name = status.name ?? t(memoryNames[status.kind] as MessageKey)
@@ -211,7 +217,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       })
     }
     return items
-  }, [actions, dark, data.activeMemorySystem, data.jobs, data.memoryStatuses, identity.assistantName, identity.assistantIcon, locale, recording, t])
+  }, [actions, dark, data.activeMemorySystem, data.appPlugins, data.jobs, data.memoryStatuses, identity.assistantName, identity.assistantIcon, locale, recording, t])
 
   /** Only a command that is still there can be confirmed. */
   const confirmationOf = (item: Item) => JSON.stringify([data.workspaceKey, term, mode, targetOf(item)])

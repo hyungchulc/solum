@@ -13,11 +13,17 @@ import { SyncPanel } from './SyncPanel'
 import { ExportPanel } from './ExportPanel'
 import { PrivacyOverview } from './PrivacyOverview'
 import { RemovalPanel } from './RemovalPanel'
+import { isImeEvent } from '../commandPalette'
 import type { HelpPlace } from '../help'
+import { modelLabel } from './ModelPicker'
+import { PrivateModeTry } from './PrivateModeTry'
+import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
+import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { AssistantIdentitySettings } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
+import { LocalModels } from './LocalModels'
 import { StoragePanel } from './StoragePanel'
 import { MemoryManagement } from './MemoryManagement'
 import { DoctorPanel } from './DoctorPanel'
@@ -26,8 +32,8 @@ import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelCho
 import { DevicePermissions } from './DevicePermissions'
 import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
 import { EFFORT_NAMES, effortsToSet } from '../modelChoice'
-import { isImeEvent } from '../commandPalette'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
+import { RepriseImport } from './RepriseImport'
 
 export const settingsTabs = [
   { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
@@ -156,6 +162,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   const [error, setError] = useState('')
   const [failedPendingSave,setFailedPendingSave]=useState(false)
   const [reset, setReset] = useState<SettingsSection | 'all'>()
+  /** A pick of a model whose terms say that what is sent to it may learn, waiting for its answer. */
+  const [asking, setAsking] = useState<{ model: Bootstrap['models'][number]; apply: () => void }>()
+  const [askError, setAskError] = useState('')
   const lock = useRef(false),leaving=useRef(false),fields=useRef(new Set<()=>boolean|Promise<boolean>>())
   const mounted=useRef(false),openedWorkspace=useRef(currentDesktopWorkspace()),settingsNow=useRef(settings)
   settingsNow.current=settings
@@ -204,6 +213,20 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   function change<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, value: SolumSettings[K][F]) {
     return save({ [section]: { [key]: value } } as SettingsPatch)
   }
+  /** Runs a change that picks a model: asks first when its terms say that what is sent to it may learn, and no yes for this model stands. */
+  function pickModel(id: string, apply: () => void) {
+    if (!needsLearnConsent(data.models, settings.models.learnsConsent, id)) { apply(); return }
+    setAskError(''); setAsking({ model: data.models.find(model => model.id === id)!, apply })
+  }
+  async function answerLearn(how: LearnAnswer) {
+    const pending = asking!
+    if (how === 'cancel') { setAsking(undefined); return }
+    try {
+      if (how === 'once') await api.allowLearnOnce(pending.model.id)
+      else if (!(await save({ models: { learnsConsent: { [pending.model.id]: OPENCODE_TERMS_VERSION } } }))) { setAsking(undefined); return }
+      setAsking(undefined); pending.apply()
+    } catch (failure) { setAskError(errorMessage(failure)) }
+  }
   async function confirmReset() {
     if (!reset || lock.current||!currentWorkspace()) return
     lock.current = true; setBusy(true); setError('')
@@ -235,11 +258,14 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   }
   // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
   const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id!=="solum-local" && !isChoosing(model.id)).map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
-    .map(id => ({ value: id, disabled:id==="solum-local", label: (id==="solum-local"?t("No model"):data.models.find(model => model.id === id)?.name ?? id)+(id==="grok"&&!data.models.some(model=>model.id===id&&model.available)?" · "+t("Unavailable"):"") }))
+    .map(id => ({ value: id, disabled:id==="solum-local", label: (id==="solum-local"?t("No model"):modelLabel(id, data.models, t))+(id==="grok"&&!data.models.some(model=>model.id===id&&model.available)?" · "+t("Unavailable"):"") }))
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
-  const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli').map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
+  const forAuto = [...settings.models.providerPriority, ...Object.values(settings.models.taskOverrides)]
+  const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli' && (!model.id.includes('/') || forAuto.includes(model.id))).map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
-  const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy }
+  // The models whose yes for the terms as they are now stands. Shown to see and take back each one.
+  const consented = Object.entries(settings.models.learnsConsent).filter(([, version]) => version === OPENCODE_TERMS_VERSION).map(([id]) => id)
+  const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy, pick: pickModel }
   const levels: Option[] = [{ value: 'auto', label: t('Automatic') }, ...effortsToSet(data.models, '', settings.models.reasoningEffort).map(level => ({ value: level, label: t(EFFORT_NAMES[level]) }))]
   const pane = () => {
     switch (tab) {
@@ -331,17 +357,28 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
-          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok" ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
+          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
+        <LocalModels settings={settings} nameOf={id => data.models.find(model => model.id === id)?.name ?? id} save={save} changed={onData}/>
+        {!!consented.length && <Group title={t('Models you let learn from what you send')} hint={t('These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.')}>
+          {consented.map(id => <Row key={id} id={`learn-consent-${id}`} label={data.models.find(model => model.id === id)?.name ?? id}>
+            <StatusPill tone="success">{t('Agreed')}</StatusPill>
+            <button type="button" className="btn" disabled={busy} aria-label={t('Take back the yes for {model}', { model: data.models.find(model => model.id === id)?.name ?? id })} onClick={() => void change('models', 'learnsConsent', { [id]: '' })}>{t('Take back')}</button>
+          </Row>)}
+        </Group>}
         <Group title={t('Models and budget')}>
-          {field('models','defaultProvider','Default provider',providerOptions)}
+          <Row label={t('Default provider')} id="settings-models-defaultProvider">
+            <select id="settings-models-defaultProvider" aria-label={t('Default provider')} value={settings.models.defaultProvider} onChange={event => { const id = event.target.value; pickModel(id, () => void change('models', 'defaultProvider', id)) }}>
+              {providerOptions.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
+            </select>
+          </Row>
           {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task; workers never start without separate exact approval.')}
           {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'For a chat message whose model cannot be reached. Another choice here keeps back the messages that still wait.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
-            <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)}/></div>
+            <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>
         </Group>
         <Roles {...choice} options={providerOptions}/>
         <AutoAndQuota {...choice}/>
@@ -377,8 +414,6 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       case 'connections': return <>
         <Group title={t('Services')}>
           {field('connections','mcpServerEnabled','MCP server enabled',undefined,'Off shuts out every agent from its next request on.')}{field('connections','mcpHttpEnabled','HTTP MCP transport enabled')}
-          {field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}
-          {field('connections','captureIntervalSec','Capture interval (sec)')}
         </Group>
       </>
       case 'scheduler': return <Group title={t('Automation policy')} hint={t('Each job has its own switch in the Scheduler view.')}>
@@ -396,7 +431,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('privacy','meetingAutoSummary','Transcript and summary after a recording',options([['solum-local','On'],['off','Off']]),'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}
         </Group>
         <Group title={t('Privacy at a glance')} hint={t('How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.')}>
-          <PrivacyOverview settings={settings} open={goTo} openSent={openSent?()=>navigate(openSent):undefined}/>
+          <PrivacyOverview settings={data.settings} open={goTo} openSent={openSent?()=>navigate(openSent):undefined}/>
         </Group>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
           {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}
@@ -405,13 +440,19 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {openPermissions && <Group title={t('What you have allowed')} hint={t('Tools, agents, messengers, folders and everything else that may act or reach beyond this workspace, with a button to take each of them back.')}>
           <Row label={t('What you have allowed')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openPermissions)}>{t('Look at it')}</button></Row>
         </Group>}
-        <Group title={t('What leaves your computer')} hint={t('Solum writes down every request to a model and every call of your tools: when, where to, and what was in it by name. The list stays on this computer.')}>
+        <Group title={t('What leaves your computer')} hint={t('Solum writes down every request to a model, every call of your tools and every answer in a messenger: when, where to, and what was in it by name. The list stays on this computer.')}>
           {field('privacy','sentRetentionDays','Keep the list for (days)',undefined,'0 keeps it until you delete it.')}
           {field('privacy','keepSentText','Keep the exact words, too',undefined,'From now on. It is a second copy of your messages, notes and files in this workspace and its backups, and it stays when you delete the original. Switching it off deletes the words that were kept here, not those in backups.')}
           {openSent && <Row label={t('The list')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openSent)}>{t('Open the list')}</button></Row>}
         </Group>
-        <Group title={t('Captured text')} hint={t('For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.')}>
-          {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures, and for those that another import of the same Reprise library finds again.')}
+        <Group title={t('Private mode')} hint={t('Takes personal data out of every request to a model that does not run on this computer: chats, notes, files, meetings, scheduled runs and what it searches the web for. It puts the data back into the answer here. Your tools, messengers and agents get what they need as before.')}>
+          {field('privacy','privateMode','Private mode',undefined,'It recognizes email addresses, phone and card numbers, Korean resident numbers, many keys and passwords, and the names in your list below. It does not recognize street addresses, health or money matters, or names that are not in the list.')}
+          {field('privacy','privateLocalOnly','Only models on this computer',undefined,'With private mode on, no other model is asked at all. What needs one, such as a search of the web, does not work then.')}
+          <PillList id="settings-privacy-privateNames" label={t('Names and words to take out')} items={settings.privacy.privateNames} onChange={value => change('privacy','privateNames',value)}/>
+          <PrivateModeTry/>
+        </Group>
+        <Group title={t('Captured text')} hint={t('For what Solum takes from the screen. Your own notes and chats and the transcripts of meetings are never changed.')}>
+          {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures.')}
           {field('privacy','skipSecureFields','Skip capture while a password field is active',undefined,'The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.')}
         </Group>
         <Group title={t('Permissions of this computer')} hint={t('The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.')}><DevicePermissions/></Group>
@@ -454,6 +495,11 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Export everything')}><ExportPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Setup health')}><DoctorPanel/></Group>
         <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>
+        <Group title={t('Import from Reprise')}>
+          {field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}
+          {field('connections','captureIntervalSec','Capture interval (sec)')}
+          <RepriseImport status={data.repriseStatus} refresh={onData}/>
+        </Group>
         <Group title={t('Prepare to remove Solum')}><RemovalPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>
       </>
@@ -483,5 +529,6 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       </div>
       <footer className="settings-footer"><div role={error?'alert':'status'}>{error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><div className="flex flex-wrap justify-end gap-2">{failedPendingSave&&error&&!busy&&<button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>{if(currentWorkspace()&&!lock.current)close()}}>{t('Discard unsaved changes and close')}</button>}<button type="button" className="btn" disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(()=>setReset(tab))}>{t('Reset current tab')}</button></div></footer>
     </div>
+    {asking && <LearnConsentDialog model={asking.model} error={askError || undefined} onChoose={how => void answerLearn(how)} />}
   </dialog>
 }

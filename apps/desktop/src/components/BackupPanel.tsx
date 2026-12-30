@@ -82,6 +82,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
           <button type="button" className="btn" disabled={!!busy} aria-label={t('Check {name}',{name:item.name})} onClick={()=>void act('verify',async()=>{ await api.verifyBackup(item.name); return checked(item) })}>{t('Check')}</button>
           <button type="button" className="btn" disabled={!!busy} aria-label={t('Restore {name}',{name:item.name})} onClick={()=>{setDone('');ask({shown:found,backup:item})}}>{t('Restore…')}</button></>}
       </li>)}</ul> : <p className="muted">{t('There are no backups in this folder yet.')}</p>)}
+      {!!found?.unfinished?.length && <p className="break-words">{t('Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.',{names:found.unfinished.join(', ')})}</p>}
     </>}
     {asking && <div role="group" aria-label={t('Restore this backup?')} className="card space-y-2">
       <p>{t('Everything in this workspace is replaced by the backup from {date}: records, chats, files, settings and the memory in the workspace.',{date:stamp(asking.createdAt,locale)})} {contents(asking)}</p>
