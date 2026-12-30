@@ -93,7 +93,7 @@ export const EXPORTED: Record<string, Kept> = {
   saved_search_hits: { file: "search-results", plain: "search_id position record_id score" },
   conversations: { file: "chats", plain: "id title model created_at updated_at imported_from imported_id", flags: "pinned on_device forest" },
   // `forest` only says which forest has a message already, by a number that means nothing outside.
-  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at", json: "routing context files rules web tools memory_context record_context", flags: "on_device imported", not: "forest" },
+  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id", json: "routing context files rules web tools pages memory_context record_context", flags: "on_device imported", not: "forest" },
   // Messages the user sent while the service of a model could not be reached, waiting or held. The consent and the claim stay.
   chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
   // The other columns are for the window that records, and one of them lets it go on.
@@ -136,6 +136,9 @@ export const EXPORTED: Record<string, Kept> = {
   calendar_events: { file: "calendar-events", plain: "calendar_id uid day record_id", flags: "gone", not: "href starts seen" },
   // A rating of an answer in a chat, and the fixed reason for a down vote. The hash that matches it to the answer stays.
   answer_feedback: { file: "answer-feedback", plain: "id conversation_id turn_id rating reason model task created_at updated_at", json: "rules", not: "answer_revision" },
+  // The questions that the user saved from rated answers, what a right answer must do, and how each went.
+  answer_eval_cases: { file: "answer-tests", plain: "id created_at updated_at question model task run_with", json: "cited rules expectation source", flags: "on_device" },
+  answer_eval_results: { file: "answer-test-results", plain: "id case_id at outcome model answer", json: "problem" },
   // Servers that the user installed for every CLI at once. `spec` holds the names of secrets, never a value of one.
   extensions: { file: "extensions", plain: "id kind name title source added_at", json: "spec", flags: "leaving" },
   // The files of a skill that Solum installed, with their content as Base64.

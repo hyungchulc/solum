@@ -16,6 +16,8 @@ import { UsageLog } from "../models/usage.js";
 import { NativeCaptureWriter, SECURE_SKIPS_KEY, type NativeCaptureContext } from "../reprise/nativeCaptureWriter.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { resetSettings, updateSettings } from "../settings/settings.js";
+import { AnswerEvalCases, runEvalCases } from "../models/answerEvalCases.js";
+import { AnswerFeedbackStore } from "../models/answerFeedback.js";
 import { Conversations } from "../db/conversations.js";
 import { MeetingCompletion } from "../meetings/meetingCompletion.js";
 import { prepareHomeContinuity } from "../models/homeContinuity.js";
@@ -219,4 +221,16 @@ it("makes no rolling summary, no meeting completion and no Task proposal or rece
   const after = prepareHomeContinuity(db, made, false);
   expect(after?.compact).toBeDefined();
   expect(after?.save("A synopsis after the session", "claude")).toBeDefined();
+});
+
+it("takes no rating, save and run of an answer eval case while it is on", async () => {
+  const feedback = new AnswerFeedbackStore(db), cases = new AnswerEvalCases(db), empty = { cases: 0, passed: 0, failed: 0, errors: 0, log: "" };
+  beginIncognito(db, true);
+  expect(() => feedback.rate({ conversationId: "c", turnId: 1, rating: "up" })).toThrow(IncognitoError);
+  expect(() => feedback.remove("c", 1)).toThrow(IncognitoError);
+  expect(() => cases.remove("any")).toThrow(IncognitoError);
+  expect(cases.note({ id: "any", updatedAt: "x" } as never, { at: "", outcome: "pass", model: "m", answer: "a" })).toBe(false);
+  expect(await runEvalCases({ db, hub: {} as never })).toEqual(empty);
+  expect(db.sqlite.prepare("SELECT * FROM answer_eval_results").all()).toEqual([]);
+  endIncognito(db);
 });

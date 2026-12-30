@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react'
-import { Download, Pencil, Pin, PinOff, Trash2, Trees, VenetianMask, X } from 'lucide-react'
-import { type Conversation, type HeldChat } from '../api'
+import { Download, Pencil, Pin, PinOff, ThumbsDown, Trash2, Trees, VenetianMask, X } from 'lucide-react'
+import { type Bootstrap, type Conversation, type HeldChat } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { ChatImport, chatOrigins, dayOf } from './ChatImport'
+import { RatedAnswers } from './RatedAnswers'
 import { errorMessage, stamp, useAction } from './ui'
 
 /** As many as solumd gives at once. */
 const MOST_LISTED = 500
 
-export function ConversationList({held=[],session=false,workspace,forest,current,opening,disabled,open,changed,close}:{
+export function ConversationList({held=[],session=false,workspace,models=[],forest,current,opening,disabled,open,changed,close}:{
   /** The incognito chats that solumd has in its memory. No search finds them. */
   held?:HeldChat[]; /** All of Solum is incognito. */ session?:boolean
-  workspace:string
+  workspace:string; models?:Bootstrap['models']
   /** The user marks which chats go to the Memory Forest. */
   forest:boolean
   current?:Conversation; opening?:string; disabled:boolean; open:(id:string)=>void
@@ -28,6 +29,7 @@ export function ConversationList({held=[],session=false,workspace,forest,current
   const [renaming,setRenaming] = useState<string>()
   const [deleting,setDeleting] = useState<string>()
   const [importing,setImporting] = useState(false)
+  const [rated,setRated] = useState(false)
   const {busy,error,run} = useAction()
   const term = query.trim()
 
@@ -50,10 +52,11 @@ export function ConversationList({held=[],session=false,workspace,forest,current
   })
   const locked = disabled||!!busy
 
-  return <aside className="chat-list" aria-label={t('Chats')} onKeyDown={e=>{ if (e.key==='Escape'&&!renaming&&!deleting&&!importing) close() }}>
+  return <aside className="chat-list" aria-label={t('Chats')} onKeyDown={e=>{ if (e.key==='Escape'&&!renaming&&!deleting&&!importing&&!rated) close() }}>
     <div className="flex items-center gap-2">
       <input className="field" type="search" placeholder={t('Search chats…')} aria-label={t('Search chats')} value={query} onChange={e=>setQuery(e.target.value)}/>
       <button className="icon" disabled={locked||session} title={t('Import chats')} aria-label={t('Import chats')} onClick={()=>setImporting(true)}><Download/></button>
+      <button className="icon" disabled={locked||session} title={t('Answers rated down')} aria-label={t('Answers rated down')} onClick={()=>setRated(true)}><ThumbsDown/></button>
       <button className="icon" title={t('Close')} aria-label={t('Close')} onClick={close}><X/></button>
     </div>
     {(failed||error) && <p role="alert">{failed||error}</p>}
@@ -86,6 +89,7 @@ export function ConversationList({held=[],session=false,workspace,forest,current
       </>}
     </li>)}</ul>
     {chats?.length===MOST_LISTED && <p className="muted">{t('Only the newest ones are shown. Search finds the others.')}</p>}
+    {rated && <RatedAnswers models={models} open={open} close={()=>setRated(false)}/>}
     {importing && <ChatImport workspace={workspace} done={()=>setReload(n=>n+1)} close={()=>setImporting(false)}/>}
   </aside>
 }

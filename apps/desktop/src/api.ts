@@ -64,6 +64,8 @@ import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview, KeeperPreview } from '../../../packages/core/src/memory/forestAgent'
 import type { PageChange, PassOffer, PassSettings } from '../../../packages/core/src/memory/forestPasses'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
+import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
+import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { Discarded, HeldChat, IncognitoEnded, IncognitoState } from '../../../packages/core/src/incognito/chats'
 import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
@@ -102,6 +104,9 @@ import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClie
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
+/** What the user said about an answer. `id` is of the rating. */
+export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
+export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
 export type HiddenKind = OutboundKind
 export type { CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
@@ -292,6 +297,9 @@ interface Reply {
   memoryContext?:ConversationTurn['memoryContext']
   rules?:number[]
   web?:ConversationTurn['web']
+  /** The number of the answer in its chat, and the memory pages that it had. */
+  turnId?:number
+  pages?:string[]
   tools?:ToolStep[]
   taskProposal?:ToolStep["taskProposal"]
   waiting?:undefined
@@ -670,7 +678,16 @@ export const api = {
   cancelInboxTask: (task:string) => post<InboxState&{cancelled:boolean}>('inbox/tasks/'+id(task)+'/cancel'),
   deleteInboxTask: (task:string) => request<InboxState>('inbox/tasks/'+id(task),'DELETE'),
   conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
-  conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]; /** What was not sent yet. */ queue?:QueuedMessage[]}>('conversations/'+id(key)),
+  rateAnswer: (chat:string,turn:number,rating:FeedbackRating,reason?:FeedbackReason) => request<{rated:Rated}>(`conversations/${id(chat)}/answers/${turn}/rating`,'PUT',{rating,reason}),
+  unrateAnswer: (chat:string,turn:number) => request<{removed:boolean}>(`conversations/${id(chat)}/answers/${turn}/rating`,'DELETE'),
+  ratedAnswers: (rating:FeedbackRating) => request<{answers:RatedAnswer[]}>('rated-answers?rating='+rating),
+  /** The text of a file. The exact words are in it only while the user has them kept. */
+  exportRated: (ids:string[]) => post<{jsonl:string}>('rated-answers/export',{ids}),
+  evalCases: () => request<{cases:SavedEvalCase[]}>('eval-cases'),
+  addEvalCase: (ratingId:string,made:NewEvalCase) => post<{case:SavedEvalCase}>('eval-cases',{ratingId,...made}),
+  changeEvalCase: (key:string,change:Partial<NewEvalCase>) => request<{case:SavedEvalCase}>('eval-cases/'+id(key),'PATCH',change),
+  deleteEvalCase: (key:string) => request<{deleted:boolean}>('eval-cases/'+id(key),'DELETE'),
+  conversation: (key:string) => request<{conversation:Conversation; turns:(ConversationTurn & {rated?:Rated})[]; /** What was not sent yet. */ queue?:QueuedMessage[]}>('conversations/'+id(key)),
   /** Takes back a message that waits. `late` means that it may have arrived already. The chat is gone when it was all of it. */
   takeBack: (queued:number) => request<{message:string; files:AttachmentMeta[]; late:boolean; conversation:Conversation|null}>('chat/queue/'+queued,'DELETE'),
   /** Nothing of the chat that waits leaves this computer any more. */

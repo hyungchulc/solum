@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
+import { Conversations } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { assertNotIncognito } from "../incognito/session.js";
 import { getSettings } from "../settings/settings.js";
+import { UsageLog } from "./usage.js";
 
 // A thumbs rating on an answer in a chat, kept in One DB only (issue #230). Nothing here is sent anywhere and
 // models never see it. A rating can be turned into an `answer_eval` case and exported, on request, as JSONL.
@@ -60,8 +62,21 @@ export interface AnswerFeedback {
   task?: string;
   /** From the rated turn: the versions of the user's rules that the answer was written with. */
   rules?: number[];
+  /** The call that wrote it, in `model_usage`. What went out for it is in `sent_requests` under the same id. */
+  usageId?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface RatedAnswer extends AnswerFeedback {
+  /** The title of its chat. */
+  chat: string;
+  question: string;
+  answer: string;
+  context: string[];
+  /** The memory pages that went along, by path. Empty for an answer from before Solum wrote that down. */
+  pages: string[];
+  onDevice: boolean;
 }
 
 export interface FeedbackFilter {
@@ -106,7 +121,8 @@ export interface EvalCaseDetail {
 
 type Row = Record<string, unknown>;
 const MAX_MODEL = 200, MAX_ID = 500;
-const MAX_QUESTION = 10_000, MAX_EXPECTED_ANSWER = 20_000;
+export const MAX_QUESTION = 10_000;
+const MAX_EXPECTED_ANSWER = 20_000;
 
 function ruleVersions(value: unknown): number[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -145,7 +161,7 @@ function revisionOf(turn: { message: unknown; reply: unknown; model_used: unknow
     .digest("hex");
 }
 
-const SELECT = `SELECT f.*, t.message AS turn_message, t.reply AS turn_reply, t.model_used AS turn_model, t.routing AS turn_routing, t.rules AS turn_rules
+const SELECT = `SELECT f.*, t.message AS turn_message, t.reply AS turn_reply, t.model_used AS turn_model, t.routing AS turn_routing, t.rules AS turn_rules, t.usage_id AS turn_usage
   FROM answer_feedback f LEFT JOIN conversation_turns t ON t.id = f.turn_id AND t.conversation_id = f.conversation_id`;
 
 /** A rating is current only while its answer is the one that was rated. A changed or missing turn invalidates it. */
@@ -159,7 +175,7 @@ function toFeedback(row: Row): AnswerFeedback {
     id: row.id as string, conversationId: row.conversation_id as string, turnId: row.turn_id as number,
     rating: row.rating as FeedbackRating, ...(row.reason !== null && { reason: row.reason as FeedbackReason }),
     model: row.model as string, ...(row.task !== null && { task: row.task as string }),
-    ...(row.rules !== null && { rules: JSON.parse(row.rules as string) as number[] }),
+    ...(row.rules !== null && { rules: JSON.parse(row.rules as string) as number[] }), ...(typeof row.turn_usage === "string" && { usageId: row.turn_usage }),
     createdAt: row.created_at as string, updatedAt: row.updated_at as string,
   };
 }
@@ -179,6 +195,8 @@ function validReason(value: unknown): value is FeedbackReason {
  */
 export class AnswerFeedbackStore {
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
+    // The turns that the ratings belong to.
+    new Conversations(db);
     db.sqlite.exec(TABLE);
   }
 
@@ -237,9 +255,24 @@ export class AnswerFeedbackStore {
       .filter(isCurrent).map(toFeedback);
   }
 
+  /** With what was asked and answered, and what the answer was made from, so that the user sees what went wrong. Newest rating first. */
+  review(filter: FeedbackFilter = {}): RatedAnswer[] {
+    const turn = this.db.sqlite.prepare("SELECT t.message, t.reply, t.context, t.pages, t.on_device, c.title FROM conversation_turns t JOIN conversations c ON c.id = t.conversation_id WHERE t.id = ?");
+    return this.list(filter).map((feedback) => {
+      const row = turn.get(feedback.turnId)!;
+      return {
+        ...feedback, chat: row.title as string, question: row.message as string, answer: row.reply as string, context: JSON.parse(row.context as string) as string[],
+        pages: row.pages === null ? [] : JSON.parse(row.pages as string) as string[], onDevice: row.on_device === 1,
+      };
+    });
+  }
+
   /** Removes the rating of one answer. */
   remove(conversationId: string, turnId: number): boolean {
-    return Number(this.db.sqlite.prepare("DELETE FROM answer_feedback WHERE conversation_id = ? AND turn_id = ?").run(conversationId, turnId).changes) > 0;
+    return this.db.transaction(() => {
+      assertNotIncognito(this.db);
+      return Number(this.db.sqlite.prepare("DELETE FROM answer_feedback WHERE conversation_id = ? AND turn_id = ?").run(conversationId, turnId).changes) > 0;
+    });
   }
 
   /** The foreign key does this too when a chat is deleted; here for a caller that removes the rows itself. */
@@ -251,14 +284,16 @@ export class AnswerFeedbackStore {
    * The chosen ratings as one JSON object per line, with OpenTelemetry GenAI attribute names, for a local
    * observability tool. It returns a string and writes nothing itself. A rating whose answer has changed
    * since it was rated is skipped rather than exported against the new answer. Only values recorded on the
-   * rating and its turn are written; token counts and traces are left out because no rating is linked to a
-   * usage or sent row for certain. The words of the question and the answer are included only when
+   * rating, its turn and the call that wrote the answer are written, and token counts only when the provider
+   * reported them. The words of the question and the answer are included only when
    * `privacy.keepSentText` is on: passing `keepSentText: false` leaves them out even then, and `true` never
    * adds them while it is off.
    */
   exportJsonl(ids: readonly string[], { keepSentText }: { keepSentText?: boolean } = {}): string {
     const words = getSettings(this.db).privacy.keepSentText === true && keepSentText !== false;
     const select = this.db.sqlite.prepare(`${SELECT} WHERE f.id = ?`);
+    new UsageLog(this.db);
+    const usage = this.db.sqlite.prepare("SELECT usage_source, input_tokens, output_tokens FROM model_usage WHERE id = ?");
     const lines: string[] = [];
     for (const id of ids) {
       const row = select.get(id) as Row | undefined;
@@ -274,6 +309,11 @@ export class AnswerFeedbackStore {
       if (feedback.task !== undefined) attributes["solum.task"] = feedback.task;
       if (feedback.reason !== undefined) attributes["solum.feedback.reason"] = feedback.reason;
       if (feedback.rules?.length) attributes["solum.rules.versions"] = [...feedback.rules];
+      const call = feedback.usageId === undefined ? undefined : usage.get(feedback.usageId);
+      if (call?.usage_source === "measured") {
+        attributes["gen_ai.usage.input_tokens"] = call.input_tokens as number;
+        attributes["gen_ai.usage.output_tokens"] = call.output_tokens as number;
+      }
       if (words) {
         if (typeof row.turn_message === "string") attributes["gen_ai.input.messages"] = [{ role: "user", content: row.turn_message }];
         if (typeof row.turn_reply === "string") attributes["gen_ai.output.messages"] = [{ role: "assistant", content: row.turn_reply }];
@@ -284,27 +324,20 @@ export class AnswerFeedbackStore {
   }
 }
 
-/**
- * Turns a rated answer into an `answer_eval` case. The case keeps its own copy of the question, the cited ids,
- * the rules and the expectation, so it stays when the chat is deleted. Text over a limit is refused, never cut.
- */
-export function buildAnswerEvalCase(feedback: AnswerFeedback, detail: EvalCaseDetail, now: () => Date = () => new Date()): AnswerEvalCase {
-  if (typeof detail.question !== "string" || !detail.question.trim()) throw new TypeError("An eval case needs the question.");
-  const question = detail.question.trim();
-  if (question.length > MAX_QUESTION) throw new TypeError(`The question is too long for an eval case (at most ${MAX_QUESTION} characters).`);
-  const unique = (values: readonly string[] | undefined, what: string) => {
-    const seen = new Set<string>();
-    for (const value of Array.isArray(values) ? values : []) {
-      if (typeof value !== "string") continue;
-      const id = value.trim();
-      if (!id) continue;
-      if (id.length > MAX_ID) throw new TypeError(`${what} is too long for an eval case (at most ${MAX_ID} characters).`);
-      seen.add(id);
-    }
-    return [...seen];
-  };
-  const cited = { recordIds: unique(detail.citedRecords, "A record id"), pageIds: unique(detail.citedPages, "A page id") };
-  const expectation = detail.expectation;
+const unique = (values: readonly string[] | undefined, what: string) => {
+  const seen = new Set<string>();
+  for (const value of Array.isArray(values) ? values : []) {
+    if (typeof value !== "string") continue;
+    const id = value.trim();
+    if (!id) continue;
+    if (id.length > MAX_ID) throw new TypeError(`${what} is too long for an eval case (at most ${MAX_ID} characters).`);
+    seen.add(id);
+  }
+  return [...seen];
+};
+
+/** What a right answer must do, with only what is known of it. */
+export function checkedExpectation(expectation: AnswerEvalExpectation): AnswerEvalExpectation {
   if (!expectation || !(EXPECTATION_KINDS as readonly string[]).includes(expectation.kind)) throw new TypeError("An eval case needs what a right answer must do.");
   let checked: AnswerEvalExpectation;
   if (expectation.kind === "cites") {
@@ -319,6 +352,19 @@ export function buildAnswerEvalCase(feedback: AnswerFeedback, detail: EvalCaseDe
   } else {
     checked = { kind: "says-it-does-not-know" };
   }
+  return checked;
+}
+
+/**
+ * Turns a rated answer into an `answer_eval` case. The case keeps its own copy of the question, the cited ids,
+ * the rules and the expectation, so it stays when the chat is deleted. Text over a limit is refused, never cut.
+ */
+export function buildAnswerEvalCase(feedback: AnswerFeedback, detail: EvalCaseDetail, now: () => Date = () => new Date()): AnswerEvalCase {
+  if (typeof detail.question !== "string" || !detail.question.trim()) throw new TypeError("An eval case needs the question.");
+  const question = detail.question.trim();
+  if (question.length > MAX_QUESTION) throw new TypeError(`The question is too long for an eval case (at most ${MAX_QUESTION} characters).`);
+  const cited = { recordIds: unique(detail.citedRecords, "A record id"), pageIds: unique(detail.citedPages, "A page id") };
+  const checked = checkedExpectation(detail.expectation);
   return {
     version: 1, id: randomUUID(), createdAt: now().toISOString(), question, cited, model: feedback.model,
     ...(feedback.task !== undefined && { task: feedback.task }),

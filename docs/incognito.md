@@ -19,7 +19,7 @@ It stays on until you leave it, also after a crash, a restart, a restore of a ba
 | Scheduled jobs | None starts, also not by hand. One with steps ends early, also a pass in a Memory Forest, of which nothing gets there then. Any other one ends its present work, and that run is noted. What was missed is caught up once afterwards. |
 | Messengers | Solum does not look for messages. They wait at their service, and are answered afterwards, unless they are older than a day by then. |
 | Messages that wait for a connection | They wait on, and Solum sends them afterwards. One that was already on its way when the session began may have arrived, so it is held for you. A message of an incognito chat never waits: when its model cannot be reached, a model on this computer answers if you have chosen that, and else Solum says so. |
-| Feedback on answers | Not taken. |
+| Feedback on answers, ratings and saved answer eval cases (#230, #390) | Not taken: a rating is not saved, changed or removed, an eval case is not saved, changed or removed, and a run of the saved cases asks no case and keeps no result. The list of rated answers can still be read. |
 | Live activity on the Dashboard | A chat is shown only as "Incognito" with its model while it is answered, and is not among what has just finished. It is only in memory in any case. |
 | Models | Only Claude and Codex get a request; Grok, Gemini (`agy`) and OpenCode get nothing, see [below](#what-solum-cannot-promise). Auto passes them over. |
 | Agents through MCP | They can read. Every tool that changes something is refused before anything is written, also into the audit log and the log of permissions. A read that needs a Memory Forest grant asks for nothing and records no prompt. The refusal does not say why. |
