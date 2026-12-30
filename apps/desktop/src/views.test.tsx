@@ -264,24 +264,6 @@ it('asks for two pictures at a time, and not for one that was scrolled past',asy
   answers[1](); answers[2](); expect(await Promise.all([two,four])).toHaveLength(2)
 })
 
-it('makes small copies by both sides without making any larger, and says so when a picture cannot be read',async()=>{
-  vi.spyOn(api,'picture').mockResolvedValue({dataUrl:'data:image/png;base64,AAAA'})
-  const sizes:number[][]=[], draw=vi.fn()
-  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:draw} as never)
-  vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockImplementation(function(this:HTMLCanvasElement){sizes.push([this.width,this.height]);return 'small'+sizes.length})
-  const dimensions=[[1280,320],[10,6400],[8,4]], close=vi.fn(), more=new AbortController().signal, thumbnail=createThumbnails(api)
-  vi.stubGlobal('createImageBitmap',vi.fn(async()=>{const [width,height]=dimensions.shift()??[];if(!width) throw new Error('Not a picture');return {width,height,close}}))
-  vi.stubGlobal('fetch',vi.fn(async()=>({blob:async()=>new Blob()})))
-  try {
-    for(const id of ['wide','tall','tiny']) await thumbnail(id,more)
-    expect(sizes).toEqual([[640,160],[1,640],[8,4]])
-    expect([await thumbnail('wide',more),close.mock.calls.length]).toEqual(['small1',3])
-    await expect(thumbnail('broken',more)).rejects.toThrow('Not a picture')
-    // Another gallery, such as one of another workspace, starts with none.
-    dimensions.push([4,4]); expect(await createThumbnails(api)('wide',more)).toBe('small4')
-  } finally {vi.unstubAllGlobals()}
-})
-
 it('opens as the setting says, or as it was last in this workspace, and a saved view as it was saved',()=>{
   const shown=()=>['Table','Board','Gallery','Calendar','Dashboard'].filter(name=>screen.getByRole('radio',{name}).getAttribute('aria-checked')==='true')
   const open=(defaultRecordView:Bootstrap['settings']['general']['defaultRecordView'],workspaceKey='one',opened?:string)=>{
@@ -304,4 +286,22 @@ it('says on a task who it was given to, only when somebody has chosen, and nothi
   const said=()=>screen.queryAllByTitle('Execution target').map(item=>item.textContent)
   show(); expect(said()).toEqual(['Mina','Only on this computer'])
   fireEvent.click(screen.getByRole('radio',{name:'Board'})); expect(said()).toEqual(['Mina','Only on this computer'])
+})
+
+it('makes small copies by both sides without making any larger, and says so when a picture cannot be read',async()=>{
+  vi.spyOn(api,'picture').mockResolvedValue({dataUrl:'data:image/png;base64,AAAA'})
+  const sizes:number[][]=[], draw=vi.fn()
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:draw} as never)
+  vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockImplementation(function(this:HTMLCanvasElement){sizes.push([this.width,this.height]);return 'small'+sizes.length})
+  const dimensions=[[1280,320],[10,6400],[8,4]], close=vi.fn(), more=new AbortController().signal, thumbnail=createThumbnails(api)
+  vi.stubGlobal('createImageBitmap',vi.fn(async()=>{const [width,height]=dimensions.shift()??[];if(!width) throw new Error('Not a picture');return {width,height,close}}))
+  vi.stubGlobal('fetch',vi.fn(async()=>({blob:async()=>new Blob()})))
+  try {
+    for(const id of ['wide','tall','tiny']) await thumbnail(id,more)
+    expect(sizes).toEqual([[640,160],[1,640],[8,4]])
+    expect([await thumbnail('wide',more),close.mock.calls.length]).toEqual(['small1',3])
+    await expect(thumbnail('broken',more)).rejects.toThrow('Not a picture')
+    // Another gallery, such as one of another workspace, starts with none.
+    dimensions.push([4,4]); expect(await createThumbnails(api)('wide',more)).toBe('small4')
+  } finally {vi.unstubAllGlobals()}
 })

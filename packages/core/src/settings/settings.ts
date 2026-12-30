@@ -31,10 +31,10 @@ const perRole = <T>(make: () => T) => Object.fromEntries(MODEL_ROLES.map((role) 
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     assistantName: "", assistantIcon: "solum",
-    launchAtLogin: false, defaultLandingView: "Home", defaultRecordView: "Table", globalShortcut: "CommandOrControl+Shift+Space",
+    launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
-    onboardingCompleted: false,
+    onboardingCompleted: false, defaultRecordView: "Table",
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: "system", highContrast: false, textSize: "default",
