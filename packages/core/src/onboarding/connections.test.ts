@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { detectOnboardingConnections } from "./connections.js";
+import { detectOnboardingConnections, installFrom } from "./connections.js";
 import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
@@ -120,4 +120,18 @@ describe("detectOnboardingConnections", () => {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     }
   });
+});
+
+it("gives each AI on Windows its maker's page, a sign-in where it has one, and nothing to fetch", () => {
+  expect(installFrom("claude", undefined, "win32")).toEqual({ product: "Claude Code", maker: "Anthropic", page: "https://code.claude.com/docs/en/setup", signIn: true });
+  for (const id of ["codex", "agy", "opencode", "grok", "cursor-agent"] as const) {
+    const said = installFrom(id, undefined, "win32");
+    expect(said.maker).toBeTruthy(); expect(said.page).toMatch(/^https:/); expect(said).not.toHaveProperty("from");
+    expect(said).toEqual(installFrom(id, undefined, "linux"));
+  }
+  // Nobody has looked at its signature, wherever it is.
+  expect(installFrom("claude", "C:\\Users\\ana\\.local\\bin\\claude.exe", "win32")).toMatchObject({ elsewhere: true, signIn: true });
+  // One from npm cannot be started yet, so its button would only fail.
+  expect(installFrom("codex", "C:\\Users\\ana\\AppData\\Roaming\\npm\\codex.CMD", "win32")).toMatchObject({ script: true });
+  expect(installFrom("codex", "/usr/bin/codex.cmd", "linux")).not.toHaveProperty("script");
 });

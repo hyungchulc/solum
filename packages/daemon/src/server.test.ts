@@ -254,7 +254,7 @@ describe("server basics", () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
+      "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "captures", "channels", "computer", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "incognito", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "providerActivity", "records", "recordsRevision", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
@@ -329,6 +329,19 @@ describe("server basics", () => {
       ]));
       expect(withRecording.items.some((item: { task: string }) => item.task === "Held message")).toBe(false);
     } finally { recordings.end(record.id); }
+  });
+
+  it("says with its own platform what this computer can do, whatever is set", async () => {
+    await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
+    try {
+      for (const [platform, env, capture, globalKeys] of [["darwin", {}, true, true], ["win32", {}, false, true], ["linux", { XDG_SESSION_TYPE: "wayland", DISPLAY: ":0" }, false, false], ["linux", { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" }, false, true]] as const) {
+        const real = Object.getOwnPropertyDescriptor(process, "platform")!;
+        for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+        // Only while the answer is made: the rest of solumd goes by the platform too.
+        Object.defineProperty(process, "platform", { ...real, value: platform });
+        try { expect((await ok("GET", "/api/bootstrap")).computer).toMatchObject({ capture, speech: capture, appleApps: capture, globalKeys, smallWindows: globalKeys }); } finally { Object.defineProperty(process, "platform", real); vi.unstubAllEnvs(); }
+      }
+    } finally { await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: false } }); }
   });
 
   it("limits tray status to booleans and rejects a stale workspace capture toggle", async () => {
