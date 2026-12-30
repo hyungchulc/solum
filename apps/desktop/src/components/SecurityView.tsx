@@ -6,6 +6,7 @@ import { useI18n } from '../i18n'
 import { isImeEvent } from '../commandPalette'
 import { said } from '../i18n/said'
 import { GATE_TEXTS } from '../../../../packages/core/src/texts'
+import { CliCapabilityReview } from './CliCapabilityReview'
 import { AgentAsks } from './AgentAsks'
 import { PermissionCenter } from './PermissionCenter'
 import { Disclosure, MetricWidget, StatusPill, errorMessage, stamp, useAction, type ViewProps } from './ui'
@@ -172,6 +173,7 @@ export function SecurityView({data,refresh}:ViewProps) {
       {data.databaseRights==='unknown' && <p role="status">{t('Unverified: Solum could not check whether other accounts on this computer can read your database.')}</p>}
       <AgentAsks data={data} refresh={refresh}/>
       <PermissionCenter data={data} refresh={refresh}/>
+      <CliCapabilityReview key={data.workspaceKey}/>
       <section className="card space-y-4">
         <h2>{t('Privacy exclusions')}</h2>
         <p className="muted">{t('Filter sensitive content before storage. Press Enter to add a tag or paste a comma-separated list.')}</p>
