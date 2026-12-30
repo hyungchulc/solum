@@ -200,7 +200,7 @@ function explain(name: string, model: string | undefined, key: string, { error, 
 const MAX_BYTES = 20_000_000;
 
 /** Each `data:` of a stream of server-sent events. */
-async function* eventsIn(body: ReadableStream<Uint8Array>): AsyncGenerator<Json> {
+async function* eventsIn(body: AsyncIterable<Uint8Array>): AsyncGenerator<Json> {
   const decoder = new TextDecoder();
   let rest = "", bytes = 0, data: string[] = [];
   for await (const chunk of body) {
@@ -286,7 +286,7 @@ export async function askApi(call: ApiCall, model: ApiModel, request: ModelReque
       call.signal?.throwIfAborted();
       try { began(); } catch (error) { refused = { error }; throw error; }
       const response = await get(path, body), reading: Reading = { text: "" };
-      if (response.body) for await (const event of eventsIn(response.body)) read(event, reading);
+      if (response.body) for await (const event of eventsIn(response.body as unknown as AsyncIterable<Uint8Array>)) read(event, reading);
       const paid = reading.usage && { usage: reading.usage };
       // The connection can also end in good order in the middle of an answer.
       if (!reading.end) throw new TypeError("The answer has no end.");

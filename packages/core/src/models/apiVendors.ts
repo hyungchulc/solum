@@ -13,7 +13,9 @@ export type ApiVendorId = keyof typeof API_VENDORS;
 export const API_VENDOR_IDS = Object.keys(API_VENDORS) as ApiVendorId[];
 export const isApiVendor = (id: string): id is ApiVendorId => Object.hasOwn(API_VENDORS, id);
 
-/** The version of the words about who bills. A yes is for exactly these, so new words get a new version and need a new yes. */
+/** What the user agrees to with each key. The app shows it in the user's language. */
+export const API_BILLING_TEXT = "I know that {name} bills me for each use of this key at its own prices, apart from any subscription that I have there.";
+/** The version of these words. A yes is for exactly what was shown, so new words get a new version and need a new yes. */
 export const API_BILLING_TERMS = "2026-12-30";
 
 /** What a company calls a model. Those with more in it, such as a path, are not offered. */
