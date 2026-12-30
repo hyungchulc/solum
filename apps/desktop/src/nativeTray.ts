@@ -7,6 +7,8 @@ export interface TrayLabels {
   statusRecording: string
   statusAgents: string
   statusPaused: string
+  /** The service of Solum does not answer, such as while it starts. */
+  statusOffline: string
   open: string
   timeline: string
   pause: string
@@ -20,6 +22,7 @@ export function trayLabels(t: (key: MessageKey) => string): TrayLabels {
     statusRecording: t('Recording'),
     statusAgents: t('Running agents'),
     statusPaused: t('Capture paused'),
+    statusOffline: t('Not connected'),
     open: t('Open Solum'),
     timeline: t('Open Timeline'),
     pause: t('Pause capture'),
