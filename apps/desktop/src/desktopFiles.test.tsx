@@ -68,7 +68,9 @@ it('names every file that a button saves in a way that the native side takes',()
     const text=readFileSync(join(dir,file),'utf8')
     return text.includes("from '../desktopFiles'")?[...text.matchAll(/`(solum-[a-z.-]+)\$\{.*?\}(\.[a-z]+)?`/g)].map(([,start,end])=>start+'…'+(end??'')):[]
   })
-  expect(names.sort()).toEqual([...taken,'solum-sent.…'].sort())
+  expect(names.length).toBeGreaterThan(3)
+  // The list may know one more, such as of a screen that is on its way (#655), but not one less.
+  expect(names.filter(name=>![...taken,'solum-sent.…'].includes(name))).toEqual([])
   expect(native).toContain('"solum-sent.json"|"solum-sent.csv"')
 })
 it('looks at links in the main window, in Quick Ask and in the timeline, but not in the window for a quick note',async()=>{

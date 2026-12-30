@@ -81,7 +81,7 @@ pub fn safe_link(text:&str)->Option<String>{
 pub fn valid_name(name:&str)->bool{
     if matches!(name,"solum-sent.json"|"solum-sent.csv"){return true}
     // Each has a Save button. desktopFiles.test.tsx compares this list with them.
-    let date=[("solum-notes-",".zip"),("solum-problem-report-",".txt"),("solum-privacy-",".md"),("solum-notion-",".txt")]
+    let date=[("solum-notes-",".zip"),("solum-problem-report-",".txt"),("solum-privacy-",".md"),("solum-notion-",".txt"),("solum-rated-answers-",".jsonl")]
         .iter().find_map(|(start,end)|name.strip_prefix(start)?.strip_suffix(end));
     date.is_some_and(|s|s.len()==10&&s.bytes().enumerate().all(|(i,b)|if matches!(i,4|7){b==b'-'}else{b.is_ascii_digit()}))
 }
