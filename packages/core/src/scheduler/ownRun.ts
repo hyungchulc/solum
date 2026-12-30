@@ -110,7 +110,7 @@ export async function runOwnJob({ db, hub, signal, done }: StepCall, job: OwnJob
     check: ({ place }) => {
       if (homePolicy(db).localOnly && place.at !== "here") throw told(ModelError, "Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.", undefined, "stopped");
       if (hasExcludedWords(db, prompt)) throw told(ModelError, "This goes out with words that you exclude, so Solum does not send it by itself.");
-      if (!found.current()) throw told(ModelError, "What the job had read was changed or deleted before it went out, so nothing was sent. It runs again at its next time.");
+      if (!found.current()) throw told(ModelError, "What the job had read was changed or deleted before it went out, so nothing was sent.");
     },
   }, signal);
   const lines: (RunText | false)[] = [

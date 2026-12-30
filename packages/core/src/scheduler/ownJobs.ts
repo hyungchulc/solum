@@ -63,7 +63,7 @@ function checkOwnSchedule(schedule: string): void {
   if (isOnce(schedule)) return void parseOnce(schedule);
   const { minutes, hours } = parseCron(schedule), sorted = [...minutes].sort((a, b) => a - b);
   const next = [...sorted.slice(1), ...(hours.length > 1 ? [sorted[0]! + 60] : [])];
-  if (next.some((minute, index) => minute - sorted[index]! < GAP_MINUTES)) throw told(TypeError, "Your own job can run every {count} minutes at most.", { count: GAP_MINUTES });
+  if (next.some((minute, index) => minute - sorted[index]! < GAP_MINUTES)) throw told(TypeError, "Your own job can run at most once every {count} minutes.", { count: GAP_MINUTES });
 }
 
 const flags = (value: unknown, ...names: string[]) => {

@@ -127,6 +127,7 @@ A restore is no new yes. What you have switched off or narrowed since the backup
 
 | Setting | After a restore |
 | --- | --- |
+| The user's own jobs in the Scheduler | They come back as they were in the backup, and all of them are off until you switch each one on |
 | Access for agents (MCP, also over HTTP), the bridge for Tailscale, capture, captures into memory, the exact words of what was sent, the scheduler, going on with the next model after a limit | On only if it is on in both |
 | Execution Gate, flags for suspicious directives, skipping password fields, removing keys and passwords from captures | Strict, or on, if it is in one of them |
 | Excluded apps, notification apps and keywords | Those of both |
