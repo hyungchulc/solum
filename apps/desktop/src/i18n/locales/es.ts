@@ -4238,6 +4238,8 @@ export const es: LoadedTexts = {
   "Pair a device": "Vincular un dispositivo",
   "Code for pairing": "Código de vinculación",
   "Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.": "Escribe este código en el dispositivo. Sirve una sola vez, hasta las {time}. Quien lo tenga puede pedir acceso, y aun así tienes que aceptarlo aquí.",
+  "Scan the picture, or copy the text.": "Escanea la imagen o copia el texto.",
+  "QR code for pairing": "Código QR de vinculación",
   "{name} wants to be let in": "{name} quiere tener acceso",
   "Does the device show this number? If not, or if you do not know the device, say no.": "¿Muestra el dispositivo este número? Si no, o si no conoces el dispositivo, responde que no.",
   "It could then: {what}": "Entonces podría: {what}",

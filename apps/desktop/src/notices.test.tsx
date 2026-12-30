@@ -5,6 +5,7 @@ import { api, type Notice, type NoticeList } from './api'
 import { NoticeCenter } from './components/NoticeCenter'
 import { formatMoment, initializeI18n } from './i18n'
 import { nativeNotices } from './nativeNotices'
+import { openedConnection } from './openedConnection'
 import { openedModels } from './openedModels'
 
 const at='2026-12-28T10:00:00Z', job={id:'nightly',type:'nightly_maintenance' as const,name:'Nightly'}
@@ -46,6 +47,10 @@ it('says how a task in the background ended, and leads to its record',async()=>{
   fireEvent.click(button('Notices, 3 new'))
   expect(screen.getAllByRole('listitem').map(item=>item.textContent)).toEqual([expect.stringMatching(/^A task is finishedCompare the offers/),expect.stringMatching(/^A task did not succeed/),
     expect.stringMatching(/^A task was cut off.*Solum does not start it again by itself/)])
+  // When Solum itself had stopped, it says that and not only that nobody knows.
+  get.mockResolvedValue({notices:[task('done'),task('failed'),{...task('unclear'),kind:'task_ended',cutOff:true} as Notice],unchecked:[]})
+  rerender(<NoticeCenter fresh={4} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(screen.getAllByRole('listitem')[2]!.textContent).toMatch(/^A task was cut offCompare the offers · Solum stopped while it ran\. It may have done a part of its work\./)
   fireEvent.click(screen.getAllByRole('button',{name:'Open the record'})[1]!); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','r-failed'); expect(see).toHaveBeenCalledExactlyOnceWith(['task:failed'])
 })
@@ -67,6 +72,29 @@ it('says what is gone when the list of a memory was damaged, and where the old o
   render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
   fireEvent.click(button('Notices, 1 new'))
   expect(screen.getByRole('listitem').textContent).toMatch(/^Solum began a new list of proposals for Memory Forest.*What waited for your approval there is not in the new list.*\/w\/state-damaged\.json/)
+})
+
+it('says which connection has stopped, since when and what is missing, and leads to its card without a word of it to the system',async()=>{
+  const since='2026-12-28T00:00:00Z', stopped=(id:string,more:object)=>({id,at:since,since,seen:false,kind:'connection_stopped',account:id,...more}) as unknown as Notice
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]}), native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  const list=[stopped('work',{source:'calendar',of:'calendar',name:'Work of Ann',cause:'sign_in',lastRead:'2026-12-27T09:00:00Z'}),stopped('bot',{source:'telegram',of:'messages',name:'Telegram',cause:'away'}),
+    stopped('g',{source:'google',of:'service',name:'Google Workspace',cause:'sign_in',parts:['Gmail','Google Calendar']}),stopped('m',{source:'mcp',of:'tools',name:'Team',cause:'sign_in'})]
+  get.mockResolvedValue({notices:list,unchecked:[]})
+  rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
+  // The system hears that there is something new, and nothing else. The ids stay in this window, see nativeNotices.test.ts.
+  expect(native.mock.calls.at(-1)).toEqual([true,'en',expect.any(Function),['work','bot','g','m']])
+  fireEvent.click(button('Notices, 4 new'))
+  const [from,read]=[since,'2026-12-27T09:00:00Z'].map(time=>formatMoment('en',time))
+  expect(screen.getAllByRole('listitem').map(item=>[item.querySelector('strong')!.textContent,item.querySelector('p')!.textContent])).toEqual([
+    ['Work of Ann no longer lets Solum in',`Since ${from}. Only you can fix this. Nothing new has come in since ${read}, so what you see of it can be out of date.`],
+    ['Telegram is not working',`Since ${from}. Solum goes on trying. Messages there get no answer.`],
+    ['Google Workspace no longer lets Solum in',`Since ${from}. Only you can fix this. Out of reach now: Gmail, Google Calendar.`],
+    ['Team no longer lets Solum in',`Since ${from}. Only you can fix this. Its tools cannot be used until then.`]])
+  fireEvent.click(screen.getAllByRole('button',{name:'Open Connections'})[0]!); await settle()
+  expect([go.mock.calls,openedConnection.get()]).toEqual([[['Connections']],{source:'calendar',account:'work'}])
+  openedConnection.set(undefined)
 })
 
 it('says that a chat of a messenger has paused, and leads to its card',async()=>{

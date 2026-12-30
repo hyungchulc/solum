@@ -4238,6 +4238,8 @@ export const ptBR: LoadedTexts = {
   "Pair a device": "Parear um dispositivo",
   "Code for pairing": "Código de pareamento",
   "Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.": "Digite este código no dispositivo. Ele vale uma vez, até {time}. Quem o tiver pode pedir para entrar, e você ainda precisa dizer sim aqui.",
+  "Scan the picture, or copy the text.": "Escaneie a imagem ou copie o texto.",
+  "QR code for pairing": "Código QR de pareamento",
   "{name} wants to be let in": "{name} quer entrar",
   "Does the device show this number? If not, or if you do not know the device, say no.": "O dispositivo mostra este número? Se não, ou se você não conhece o dispositivo, diga não.",
   "It could then: {what}": "Ele poderia então: {what}",

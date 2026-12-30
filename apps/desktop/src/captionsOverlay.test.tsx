@@ -183,6 +183,13 @@ describe('the captions that the main window sends', () => {
     await press({ kind: 'listen', away: true }); expect(start).toHaveBeenCalledExactlyOnceWith('key', 'en-US', false)
     await comeBack(); await press({ kind: 'listen', away: true }); expect(start).toHaveBeenCalledOnce()
   })
+  it('say before the press that a recording has the microphone already', async () => {
+    vi.spyOn(speech, 'beside').mockReturnValue(true); listened.before = true
+    render(page()); await settle(); await leave(); const sent = last()!
+    expect(sent).toMatchObject({ listen: 'away', beside: true }); cleanup()
+    render(<CaptionsOverlay/>); await settle(); await tell('solum:captions-view', sent)
+    screen.getByText(/^A meeting is being recorded\./)
+  })
   it('do what is pressed above the other app, with the answer in the same window', async () => {
     render(page()); await settle(); await leave()
     await hear({ step: 'listening', session: 1, lines: said('When do we ship?') })

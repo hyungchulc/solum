@@ -4,6 +4,7 @@ import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
 import { diskState } from "./db/diskSpace.js";
+import { Outages, type Outage } from "./connectors/outages.js";
 import { addColumn, type OneDb } from "./db/oneDb.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
@@ -35,7 +36,7 @@ export type Notice = {
 } & (
   | {kind:"meeting_summary"; recordId:string; title:string}
   /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
-  | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear" }
+  | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear"; /** Solum stopped while it ran. */ cutOff?: true }
   /** Solum stopped without a clean end. With no work, nothing was cut off. */
   | { kind: "stopped" } & Pick<StopNotice, "work" | "reason">
   | { kind: "job_failed"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
@@ -51,6 +52,8 @@ export type Notice = {
   | { kind: "channel_paused"; name: string }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
+  /** A connection that has stopped (#721): refused at once, and out of reach after a while. `of` is what stops with it. */
+  | { kind: "connection_stopped"; of: Outage["kind"] } & Omit<Outage, "id" | "kind">
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
   | { kind: "limit"; model: string } & LimitReading
   /** There is little room where the workspace is. `paused`: so little that Solum has stopped what can wait. It is over when there is room again. */
@@ -91,7 +94,7 @@ export class Notices {
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
     const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
     // A run that the stop has cut off is named there already.
-    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.newModels(now), ...this.diskSpace());
     const due = new DueReminders(this.db).look(now);
@@ -127,9 +130,11 @@ export class Notices {
   /** Ids that stand for nothing now are left out. */
   async markSeen(ids: readonly string[], now = new Date()): Promise<void> {
     const current = (await this.list(now)).notices.map(({ id }) => id);
+    // The Tasks that a stop has cut off are named in its notice. The next stop takes its place, and then they are no news.
+    const named = ids.some((id) => id.startsWith("stop:") && current.includes(id)) ? stoppedRuns(this.db.workspaceDir).map((id) => `task:${id}`) : [];
     this.db.transaction(() => {
       const mark = this.db.sqlite.prepare("INSERT OR IGNORE INTO notices_seen (id, seen_at) VALUES (?, ?)");
-      for (const id of current) if (ids.includes(id)) mark.run(id, now.toISOString());
+      for (const id of [...current.filter((id) => ids.includes(id)), ...named]) mark.run(id, now.toISOString());
     });
   }
 
@@ -183,14 +188,14 @@ export class Notices {
     const { sqlite } = this.db;
     if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_api_starts'").get()) return [];
     return sqlite.prepare(
-      `SELECT s.run_id, s.state, s.finished_at, r.id, r.title,
+      `SELECT s.*, r.id, r.title,
          (SELECT COUNT(*) FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state IN ('failed', 'held')) AS failed,
          (SELECT COUNT(*) FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state = 'cancelled') AS cancelled
        FROM task_api_starts s JOIN task_admissions a ON a.id = s.run_id JOIN records r ON r.id = a.record_id AND r.type = 'task'
        WHERE s.finished_at >= ? AND s.reconciled_at IS NULL AND s.state <> 'running'`,
     ).all(new Date(now.getTime() - TASK_FOR_MS).toISOString()).flatMap((row): Fresh[] => {
       const outcome = row.state === "uncertain" ? "unclear" : row.failed ? "failed" : row.cancelled ? undefined : "done";
-      return outcome ? [{ id: `task:${row.run_id}`, kind: "task_ended", at: row.finished_at as string, recordId: row.id as string, title: row.title as string, outcome }] : [];
+      return outcome ? [{ id: `task:${row.run_id}`, kind: "task_ended", at: row.finished_at as string, recordId: row.id as string, title: row.title as string, outcome, ...(outcome === "unclear" && row.cut_off === 1 && { cutOff: true as const }) }] : [];
     });
   }
 
@@ -219,6 +224,11 @@ export class Notices {
     const inbox = new Set(sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_agents'").get() ? sqlite.prepare("SELECT id FROM inbox_agents").all().map(({ id }) => id as string) : []);
     // With the time, because one that asks again after its permission has expired is news again.
     return asks.map(({ agentId, agentName, askedAt }) => ({ id: `forest-ask:${agentId}:${askedAt}`, kind: "forest_ask", at: askedAt, agentId, agent: agentName ?? agentId, ...(inbox.has(agentId) && { viaInbox: true }) }));
+  }
+
+  /** One for each outage. Its id stays over a restart, and goes when the connection works again, is switched off or is removed. */
+  private outages(now: Date): Fresh[] {
+    return new Outages(this.db, () => now.getTime()).list().map(({ id, kind, ...outage }) => ({ id: `stopped:${id}`, kind: "connection_stopped", at: outage.since, of: kind, ...outage }));
   }
 
   /** Once for each pause, and only while the chat is switched on. */

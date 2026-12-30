@@ -55,7 +55,10 @@ it("same-tick privacy reversal invalidates an admitted payload, and a copied pri
   const other=api.admit(fixture("other"));
   db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',?,?)").run(run.id,run.workspace,3000,new Date().toISOString());
   const reopened=new TaskLifecycle(db);
+  // Without the lock of the workspace nobody can say that its owner is gone. With it, only that one Task is unclear.
   await expect(reopened.start(other.id,approve(reopened,other.id),signal())).rejects.toThrow("running");
+  expect(reopened.settleCutOff()).toBe(1);expect(reopened.inspect(other.id).startBlocker).toBeUndefined();
+  await expect(reopened.start(run.id,exact,signal())).rejects.toThrow("changed");
   await reopened.close();
 });
 it("rejects insufficient aggregate monthly budget and cancellation has no later start",async()=>{
@@ -186,7 +189,16 @@ it("unowned restarted or expired durable dispatch is uncertain, never a phantom 
   // Activity polling is read-only and never claims or rewrites even an expired prior owner.
   expect(reopened.activity([],now+70000).live.some(item=>item.status==="uncertain")).toBe(true);
   expect(db.sqlite.prepare("SELECT state FROM task_dispatch_workers WHERE run_id=? AND worker_id='0'").get(run.id)?.state).toBe("sending");
+  // Nor does a look at it, as long as nobody has said that the owner is gone: the time of a worker is counted by its owner.
+  db.sqlite.prepare("UPDATE task_dispatch_workers SET lease_until=? WHERE run_id=? AND worker_id='0'").run(now-60000,run.id);
+  reopened.inspect(run.id);expect(db.sqlite.prepare("SELECT state FROM task_dispatch_workers WHERE run_id=? AND worker_id='0'").get(run.id)?.state).toBe("sending");
+  db.sqlite.prepare("UPDATE task_dispatch_workers SET lease_until=? WHERE run_id=? AND worker_id='0'").run(now+60000,run.id);
   await expect(reopened.start(other.id,approve(reopened,other.id),signal())).rejects.toThrow("running");
+  // With the lock: one step, the lease and what was reserved stay, and the other Task can start.
+  expect(reopened.settleCutOff()).toBe(1);expect(reopened.settleCutOff()).toBe(0);
+  expect(db.sqlite.prepare("SELECT state,reserved_cost,cut_off,reconciled_at FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"uncertain",reserved_cost:3000,cut_off:1,reconciled_at:null});
+  expect(db.sqlite.prepare("SELECT state,lease_until FROM task_dispatch_workers WHERE run_id=? AND worker_id='0'").get(run.id)).toEqual({state:"sending",lease_until:now+60000});
+  expect(reopened.inspect(other.id).startBlocker).toBeUndefined();
   reopened.cancel(run.id);expect(reopened.activity([]).live.some(item=>item.taskRunId===run.id&&item.status==="uncertain")).toBe(true);
   expect(reopened.hasRunningWorkers()).toBe(false);expect(existsSync(join(dir,"claude.started"))).toBe(false);
   await reopened.close();
@@ -221,7 +233,8 @@ it("reconciles only the exact terminal unknown receipt without replay, clearing 
   const oldReserved=db.sqlite.prepare("SELECT reserved_cost FROM task_api_starts WHERE run_id=?").get(prior.id);
   const oldTokens=db.sqlite.prepare("SELECT * FROM task_api_tokens WHERE run_id=? ORDER BY model").all(prior.id);
   const pending=api.admit(fixture("next-independent")),exact=approve(api,pending.id);
-  await expect(api.start(pending.id,exact,signal())).rejects.toThrow("running, uncertain");
+  // It holds up nobody else, also before anybody has looked at it.
+  expect(api.inspect(pending.id).startBlocker).toBeUndefined();
   const before=api.reconciliationBlockers().blockers[0]!;
   expect(before).toMatchObject({runId:prior.id,eligible:true,reason:"ready",reservedCostMicros:3000,reservedTokens:[{model:"claude",tokens:100},{model:"codex",tokens:100}]});
   expect(before.workers.every(w=>w.possiblySent&&w.uncertain)).toBe(true);
@@ -255,13 +268,13 @@ it("reconciles only the exact terminal unknown receipt without replay, clearing 
 it("will not reconcile a running/unverified owner or an unknown start with live claims; old workspace evidence is not exposed",async()=>{
   const old=api.admit(fixture("unowned"));db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',?,?)").run(old.id,old.workspace,3000,new Date().toISOString());
   for(const model of ["claude","codex"])db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(old.id,model,100);
-  expect(api.inspect(old.id)).toMatchObject({start:"uncertain",reconciliation:{eligible:false,reason:"owner_unverified"}});
+  expect(api.inspect(old.id)).toMatchObject({start:"uncertain",reconciliation:{eligible:false,reason:"owner_unverified"}});expect(api.inspect(old.id).reconciliation).not.toHaveProperty("cutOff");
   expect(()=>api.reconcile(old.id,{receiptDigest:"0".repeat(64),acknowledgesPossibleDelivery:true})).toThrow("Review it again");
   api.cancel(old.id);expect(api.inspect(old.id).reconciliation?.reason).toBe("owner_unverified");
   db.sqlite.prepare("UPDATE task_api_starts SET state='uncertain' WHERE run_id=?").run(old.id);
   db.sqlite.prepare("INSERT INTO task_dispatch_workers(run_id,worker_id,ordinal,state,lease_until) VALUES(?,? ,0,'sending',?)").run(old.id,"0",Date.now()+60000);
   // Read-only global preview must not settle the live claim or allow acknowledgement.
-  expect(api.reconciliationBlockers().blockers[0]).toMatchObject({eligible:false,reason:"worker_still_claimed"});
+  expect(api.reconciliationBlockers().blockers[0]).toMatchObject({eligible:false,reason:"worker_still_claimed",waitUntil:expect.any(Number)});
   expect(()=>api.reconcile(old.id,{receiptDigest:"0".repeat(64),acknowledgesPossibleDelivery:true})).toThrow("Review it again");
   db.setSetting("workspace.generation","reconciled-other-workspace");
   expect(api.reconciliationBlockers()).toEqual({blockers:[],otherWorkspace:1,truncated:false});
@@ -311,6 +324,41 @@ it("reconciliation list and explicit acknowledgment require managed same-socket 
   }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));await context.taskLifecycle?.close();}
 });
 
+
+it("a run that this process drives is never settled from elsewhere, and a late receipt does not bring one back that was",async()=>{
+  await api.close();const answers:(()=>void)[]=[];
+  api=new TaskLifecycle(db,()=>({run:async(worker,{check})=>{check(worker.destination);await new Promise<void>(resolve=>answers.push(resolve));return {text:"Late "+worker.id,status:"succeeded"};}}));
+  const run=api.admit(fixture("owned")),pending=api.start(run.id,approve(api,run.id),signal());
+  await vi.waitFor(()=>expect(answers).toHaveLength(2));
+  // By the clock on the wall their time is over, as after a sleep. Another process looks, and changes nothing.
+  db.sqlite.prepare("UPDATE task_dispatch_workers SET lease_until=1 WHERE run_id=?").run(run.id);
+  const otherDb=new OneDb({workspaceDir:db.workspaceDir}),other=new TaskLifecycle(otherDb);
+  try{
+    const rows=()=>[db.sqlite.prepare("SELECT * FROM task_api_starts WHERE run_id=?").get(run.id),db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id=?").all(run.id)],before=rows();
+    other.inspect(run.id);other.activity([]);other.reconciliationBlockers();other.stateOf(run.recordId);
+    expect(()=>other.reconcile(run.id,{receiptDigest:"0".repeat(64),acknowledgesPossibleDelivery:true})).toThrow("Review it again");
+    expect(rows()).toEqual(before);expect(api.hasRunningWorkers()).toBe(true);expect(api.activity([]).live.filter(item=>item.status==="running")).toHaveLength(2);
+    // Then a new owner has the workspace, and the old one, which could only have lost the lock by ending, reports after all.
+    other.settleCutOff();answers.forEach(answer=>answer());await pending;
+    expect(db.sqlite.prepare("SELECT state,cut_off FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"uncertain",cut_off:1});
+  }finally{await other.close();otherDb.close();}
+});
+it("only a setting that has to do with it makes a waiting Task stale",async()=>{
+  const run=api.admit(fixture("shown"));expect(api.inspect(run.id).payloads).toHaveLength(2);
+  updateSettings(db,{usage:{showCompactIndicator:false,showEstimatedBadges:false},models:{limitWarnings:false},privacy:{sentRetentionDays:7}});
+  expect(api.inspect(run.id).payloads).toHaveLength(2);expect(api.inspect(run.id).startBlocker).toBeUndefined();
+  updateSettings(db,{privacy:{homeWebSearch:false}});
+  expect(api.inspect(run.id)).toMatchObject({payloads:[],startBlocker:"policy_changed"});
+});
+it("marks what an ordinary quit has cut off, and what the user stopped not",async()=>{
+  await api.close();
+  const hang=()=>new TaskLifecycle(db,()=>({run:async(worker,{check})=>{check(worker.destination);return new Promise(()=>{});}}));
+  for(const quit of [true,false]){
+    api=hang();const run=api.admit(fixture("quit-"+quit)),pending=api.start(run.id,approve(api,run.id),signal());await vi.waitFor(()=>expect(api.hasRunningWorkers()).toBe(true));
+    if(quit)await api.close();else api.cancel(run.id);
+    await pending;expect(db.sqlite.prepare("SELECT state,cut_off,reserved_cost FROM task_api_starts WHERE run_id=?").get(run.id)).toEqual({state:"uncertain",cut_off:Number(quit),reserved_cost:3000});
+  }
+});
 
 it("migrates an old start ledger without manufacturing a finish or an acknowledgment",async()=>{
   const legacy=new OneDb({workspaceDir:join(dir,"legacy")});
