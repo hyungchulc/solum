@@ -54,6 +54,7 @@ import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { ApiKeyInfo, ApiVendorId } from '../../../packages/core/src/models/apiVendors'
 import type { CalendarAccountInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
+import type { AppleContactsHits, AppleContactsStatus, FoundAppleContact } from '../../../packages/core/src/connectors/appleContacts'
 import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
@@ -134,7 +135,7 @@ export type * from '../../../packages/core/src/types'
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
 export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
 export type HiddenKind = OutboundKind
-export type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { AppleContactsHits, AppleContactsStatus, FoundAppleContact, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
@@ -766,6 +767,12 @@ export const api = {
   copyAppleNotes: (notes:string[],conflicts:ImportOptions['conflicts'],receipt:string,signal?:AbortSignal) => request<{result:{created:number;updated:number;made:string[]}}>('apple-notes/copy','POST',{notes,conflicts,receipt},signal,ASKED),
   stopAppleNotes: () => request<{status:AppleNotesStatus}>('apple-notes/stop','POST',{},undefined,ASKED),
   disconnectAppleNotes: () => request<{status:AppleNotesStatus}>('apple-notes','DELETE',undefined,undefined,ASKED),
+  /** The same for Apple Contacts. What a lookup finds is only in its answer. */
+  appleContacts: () => request<{status:AppleContactsStatus}>('apple-contacts'),
+  connectAppleContacts: (signal?:AbortSignal) => request<{all:number;status:AppleContactsStatus}>('apple-contacts/connect','POST',{},signal,ASKED),
+  searchAppleContacts: (query:string,signal?:AbortSignal) => request<{hits:AppleContactsHits}>('apple-contacts/search','POST',{query},signal,ASKED),
+  stopAppleContacts: () => request<{status:AppleContactsStatus}>('apple-contacts/stop','POST',{},undefined,ASKED),
+  disconnectAppleContacts: () => request<{status:AppleContactsStatus}>('apple-contacts','DELETE',undefined,undefined,ASKED),
   mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
   refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),
