@@ -8,6 +8,8 @@ import { openLinksOutside } from './desktopFiles'
 import { isNativeCaptureWindow,isNativeQuickCapture } from './nativeQuickCapture'
 import { isNativeTimelineWindow,nativeTimelineWindow } from './nativeTimelineWindow'
 import { NativeTimelineWindow } from './components/NativeTimelineWindow'
+import { isQuickWriteWindow } from './nativeQuickWrite'
+import { QuickWriteWindow } from './components/QuickWriteWindow'
 import {isNativeQuickAskWindow} from './nativeQuickAsk'
 import { isImeEvent } from './commandPalette'
 import { useI18n } from './i18n'
@@ -37,15 +39,17 @@ function ManagedRoot() {
     return()=>{active=false;clearTimeout(timer);resetManagedDaemon();showWorkspace(undefined)}
   },[])
   useEffect(()=>{if(status.state==='ready')wasReady.current=true;else{showWorkspace(undefined);if(wasReady.current&&isNativeTimelineWindow())void nativeTimelineWindow.close().catch(()=>{})}},[status.state])
-  // Quick Ask and the timeline show answers with links, too. Quick capture has none, and the native owner refuses it.
-  useEffect(()=>isNativeCaptureWindow()?undefined:openLinksOutside(setLinkFailure),[])
+  // Quick Ask and the timeline show answers with links, too. Quick capture and Quick write have none, and the native owner refuses them.
+  useEffect(()=>isNativeCaptureWindow()||isQuickWriteWindow()?undefined:openLinksOutside(setLinkFailure),[])
+  // It is hidden until it has something to say, so it also has to say that there is no connection.
+  if(isQuickWriteWindow())return <QuickWriteWindow/>
   // Only the verified native host's current state can open either window.
   return status.state==='ready'?<><WorkspaceRoot/>{linkFailure&&<div className="refresh-notice fixed bottom-4 left-4 right-4 z-50" role="alert"><span>{linkFailure}</span><button type="button" className="btn" onClick={()=>setLinkFailure('')}>{t('Close')}</button></div>}</>:isNativeTimelineWindow()?<TimelinePending starting={status.state==='starting'}/>:<PackagedConnectionUnavailable starting={status.state==='starting'} reason={status.reason} retry={isNativeCaptureWindow()?undefined:()=>void retryManagedDaemon()}/>
 }
 export function DesktopRoot() {
   const {t,locale}=useI18n()
   useEffect(()=>{
-    if (!isNativeQuickCapture() || isNativeCaptureWindow() || isNativeTimelineWindow() || isCaptionsOverlay()) return
+    if (!isNativeQuickCapture() || isNativeCaptureWindow() || isNativeTimelineWindow() || isCaptionsOverlay() || isQuickWriteWindow()) return
     void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
   },[locale,t])
   // It has no connection of its own, so there is none to wait for.

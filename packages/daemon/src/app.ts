@@ -100,6 +100,7 @@ import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
 import { homeConversation, existingHomeConversation, sharedHomeId, sharedHomeOwns } from "./homeConversation.js";
+import { cleanUpQuickly, forgetQuickWrites, keepQuickWrite, quickWriteState, quickWrites, writeQuickly } from "./quickWriteRoutes.js";
 import { annotationContext, annotationImagePolicy, annotationPrepare, annotationSent } from "./annotationRoutes.js";
 
 export interface SolumContext {
@@ -3181,6 +3182,12 @@ const ROUTES: Route[] = [
   route("POST", "/api/captions/answer", answerCaptions),
   route("GET", "/api/projects/:id", projectView),
   route("PUT", "/api/project-receipts/:id", placeInProject),
+  route("GET", "/api/quick-write", startsPrograms(quickWriteState)),
+  route("POST", "/api/quick-write", startsPrograms(writeQuickly)),
+  route("POST", "/api/quick-write/clean-up", startsPrograms(cleanUpQuickly)),
+  route("GET", "/api/quick-write/history", startsPrograms(quickWrites)),
+  route("POST", "/api/quick-write/history", startsPrograms(keepQuickWrite)),
+  route("DELETE", "/api/quick-write/history", startsPrograms(forgetQuickWrites)),
   route("GET", "/api/records/:id/saved-note", savedNote),
   route("POST", "/api/records/:id/saved-note/undo", undoSavedNote),
   route("GET", "/api/records/:id/changes/:receipt", recordChange),

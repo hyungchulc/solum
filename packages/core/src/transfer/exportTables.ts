@@ -147,6 +147,8 @@ export const EXPORTED: Record<string, Kept> = {
   due_sources: { file: "reminders-from", plain: "id since" },
   // A rating of an answer in a chat, and the fixed reason for a down vote. The hash that matches it to the answer stays.
   answer_feedback: { file: "answer-feedback", plain: "id conversation_id turn_id rating reason model task created_at updated_at", json: "rules", not: "answer_revision" },
+  // What the user has inserted into other apps with Quick write.
+  quick_writes: { file: "quick-writes", plain: "id at kind app request result" },
   // The questions that the user saved from rated answers, what a right answer must do, and how each went. The edit revision is this computer's.
   answer_eval_cases: { file: "answer-tests", plain: "id created_at updated_at question model task run_with", json: "cited rules expectation source", flags: "on_device", not: "revision" },
   answer_eval_results: { file: "answer-test-results", plain: "id case_id at outcome model answer", json: "problem" },

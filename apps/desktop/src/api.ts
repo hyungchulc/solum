@@ -33,6 +33,7 @@ import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, Security
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { UntouchedRecord as SavedNoteState, PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
 import type { MeetingSummary } from '../../../packages/core/src/meetings/summary'
+import type { QuickWriteApp, QuickWriteAsk, QuickWriteEntry, QuickWriteKind, QuickWriteState, QuickWritten } from '../../../packages/core/src/capture/quickWrite'
 import type { CaptionContext } from '../../../packages/core/src/captions/captions'
 import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
 import type { TranslatedCaptions } from '../../../packages/core/src/captions/translate'
@@ -438,7 +439,7 @@ export class WorkspaceGone extends Error {
 async function request<T>(path:string, method:ManagedMethod='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
   requireDaemonConnection()
   // Before anything is waited for, because the next call may be for another one. These ask which workspace is open, or are about none.
-  const context = path === 'bootstrap' || path.startsWith('bootstrap?') || path === 'timeline/context' || path === 'recovery/errors'
+  const context = path === 'bootstrap' || path.startsWith('bootstrap?') || path === 'timeline/context' || path === 'quick-write' && method === 'GET' || path === 'recovery/errors'
   const workspace = context ? undefined : acting
   if (!context) {
     if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
@@ -984,6 +985,13 @@ export const api = {
   checkSpoken: (language:string)=>request<{reason?:SpeechFailure}>('speech/language','POST',{language},undefined,ASKED),
   /** What was said into a message, recognized on this Mac. solumd keeps nothing of the sound. */
   recognizeSpoken: (language:string,wavBase64:string,signal:AbortSignal)=>request<SpokenWords>('speech','POST',{language,wavBase64},signal,ASKED),
+  /** Quick write (#185): what its window needs to know at a press, the texts that a model writes for it, and the list of what was inserted. */
+  quickWriteState: (signal?:AbortSignal)=>request<QuickWriteState>('quick-write','GET',undefined,signal,ASKED),
+  quickWrite: (ask:QuickWriteAsk,signal?:AbortSignal)=>request<QuickWritten>('quick-write','POST',ask,signal,ASKED),
+  cleanUpDictation: (words:string,app:QuickWriteApp,signal?:AbortSignal)=>request<QuickWritten>('quick-write/clean-up','POST',{words,app},signal,ASKED),
+  keepQuickWrite: (entry:{kind:QuickWriteKind;app:QuickWriteApp;request:string;result:string})=>request<{kept:boolean}>('quick-write/history','POST',entry,undefined,ASKED),
+  quickWrites: ()=>request<{entries:QuickWriteEntry[]}>('quick-write/history','GET',undefined,undefined,ASKED),
+  forgetQuickWrites: ()=>request<{removed:number}>('quick-write/history','DELETE',undefined,undefined,ASKED),
   claimMeetingNotice: (record:string)=>post<{claimed:boolean}>('records/'+id(record)+'/auto-summary/notice'),
   makeMeetingTasks: (key:string,todos:string[]) => post<{made:{id:string;updatedAt:string}[];there:number}>('records/'+id(key)+'/todos',{todos}),
   undoMeetingTasks: (key:string,made:{id:string;updatedAt:string}[]) => post<{undone:number;kept:number}>('records/'+id(key)+'/todos/undo',{ids:made.map(task=>task.id),updatedAt:made.map(task=>task.updatedAt)}),
