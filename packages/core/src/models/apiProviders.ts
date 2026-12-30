@@ -36,7 +36,7 @@ const nameOf = (name: unknown) => (typeof name === "string" && name.trim() ? { n
 const NO_TEXT = /embed|whisper|transcri|tts|dall-e|image|imagine|audio|realtime|moderation|sora|veo|video|^(babbage|davinci)-/i;
 
 /** What the documentation of OpenAI names with these three levels. The list does not say it. */
-const OPENAI_LEVELS = /^gpt-(5\.4|5\.5|6|6\.1|6\.2|6\.3)(-(astra|sol|terra|luna))?(-\d{4}-\d{2}-\d{2})?$/;
+const OPENAI_LEVELS = /^gpt-(5\.4|5\.5|6-astra|6-luna|6\.1-sol|6\.1-terra|6\.2-astra|6\.2-sol|6\.3-astra)(-\d{4}-\d{2}-\d{2})?$/;
 /** The same of Google's `thinkingLevel`. Gemini 2.5 has a budget in tokens instead, which is no such choice. */
 const GEMINI_LEVELS = /^gemini-(4-argon|3\.8-flash|3\.6-flash|3\.5-flash-lite|3\.1-flash-lite|3-flash)(-preview|-latest)?(-\d+)*$/;
 
