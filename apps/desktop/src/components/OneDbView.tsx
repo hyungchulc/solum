@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from '
 import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, Images, LayoutDashboard, Paperclip, Plus, Search, Star, Table2, Trash2 } from 'lucide-react'
 import { type OneDbRecord, type RecordStatus, type SavedView } from '../api'
 import { useApi } from '../workspace'
-import { applyView, DEFAULT_VIEW, partsOf, propertyText, rollup, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
+import { applyView, DEFAULT_VIEW, partsOf, propertyText, rollup, VIEW_MODES, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
 import { formatNumber, intlLocale, useI18n, type MessageKey } from '../i18n'
 import { colors, dateOf, dayKey, EmptyState, priorities, recordTypes, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
 import { fields, hiddenFilters, sortName, ViewBar } from './ViewBar'
@@ -15,6 +15,7 @@ import { TrashView } from './TrashView'
 import { useUploads } from './uploads'
 import { sourceText } from '../recordSources'
 import { DashboardPicker } from './Dashboard'
+import { ChosenTarget } from './TaskRoutingControl'
 
 const modes={Table:Table2,Board:Columns3,Gallery:Images,Calendar:CalendarDays,Dashboard:LayoutDashboard}
 type Mode=keyof typeof modes
@@ -72,6 +73,14 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
   </div>
 }
 
+const lastMode=(workspace:string)=>'solum.oneDbView:'+workspace
+/** How One DB opens without a saved view, as the setting says. */
+function firstMode({settings,workspaceKey}:ViewProps['data']):RecordViewSpec['mode'] {
+  const chosen=settings.general.defaultRecordView
+  if(chosen!=='last') return chosen??DEFAULT_VIEW.mode
+  try {return VIEW_MODES.find(mode=>mode===localStorage.getItem(lastMode(workspaceKey)))??DEFAULT_VIEW.mode} catch {return DEFAULT_VIEW.mode}
+}
+
 /** What the command palette asked One DB to open: a new record, or one record by its id. */
 export type OneDbIntent = {kind:'new'} | {kind:'record'; record:OneDbRecord}
 
@@ -80,7 +89,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
   const api=useApi()
   const {t,locale}=useI18n()
   const saved=data.savedViews.find(({id})=>id===savedId)
-  const [view,setView]=useState<RecordViewSpec>(saved?.view??{...DEFAULT_VIEW})
+  const [view,setView]=useState<RecordViewSpec>(()=>saved?.view??{...DEFAULT_VIEW,mode:firstMode(data)})
   /** The open view as it was last there. Another window can delete it. Its filters would then hide records under "All records". */
   const known=useRef(saved?.id)
   useEffect(()=>{
@@ -206,7 +215,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
     <div className="view-actions"><button className="btn ml-auto" onClick={()=>setTransfer(true)}><ArrowLeftRight/>{t('Import or export')}</button><button className="btn" onClick={()=>setTrash(true)}><Trash2/>{t('Trash')}</button><button className="btn primary" onClick={()=>setEditing('new')}><Plus/>{t('New Record')}</button></div>
     <div className="page">
       <div className="flex flex-wrap gap-3 justify-between items-center">
-        <SegmentedControl label={t('Database view')} value={mode} onChange={next=>{setDashboard(next==='Dashboard');if(next!=='Dashboard') change({mode:next})}} options={(Object.keys(modes) as Mode[]).map(m=>{
+        <SegmentedControl label={t('Database view')} value={mode} onChange={next=>{setDashboard(next==='Dashboard');if(next!=='Dashboard') {change({mode:next});try {localStorage.setItem(lastMode(data.workspaceKey),next)} catch { /* It opens as a table then. */ }}}} options={(Object.keys(modes) as Mode[]).map(m=>{
           const Icon=modes[m]
           return {value:m,label:<><Icon/>{t(m)}</>}
         })}/>
@@ -239,7 +248,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
         {!!parts.size&&<th>{t('Includes')}</th>}
       </tr></thead><tbody>{records.map(r=><tr key={r.id} {...uploads.dropProps(r.id)}>
         <td><div className="flex items-center gap-1"><BookmarkButton record={r} busy={!!busy} run={run}/><button className="text-left font-medium hover:text-accent min-w-40 break-words" onClick={()=>setEditing(r)}>{r.title}</button></div></td>
-        <td><span className="chip">{t(recordTypes[r.type])}</span></td>
+        <td><span className="chip">{t(recordTypes[r.type])}</span><ChosenTarget record={r}/></td>
         <td><button className="chip" disabled={!!busy} title={t('Cycle status')} onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
           <span className="size-2 rounded-full" style={{background:colors[r.status]}}/>{t(statuses[r.status])}</button></td>
         <td>{t(priorities[r.priority])}</td><td className="whitespace-nowrap">{r.dueAt||r.startAt?shortDate((r.dueAt||r.startAt)!,locale):'—'}</td>
@@ -262,7 +271,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
             onClickCapture={e=>{if(!skipOpen.current) return; skipOpen.current=false; if(e.detail===0) return; e.preventDefault(); e.stopPropagation()}}>
             <button className="font-medium text-left break-words w-full hover:text-accent" onClick={()=>setEditing(r)}>{r.title}</button>
             <div className="flex items-center gap-1">
-              <span className="muted mr-auto">{t(recordTypes[r.type])}{r.dueAt&&' · '+shortDate(r.dueAt,locale)}</span>
+              <span className="muted mr-auto">{t(recordTypes[r.type])}{r.dueAt&&' · '+shortDate(r.dueAt,locale)}<ChosenTarget record={r}/></span>
               {movable&&i>0&&<button disabled={!!busy} className="icon" aria-label={t('Move to {status}',{status:nameOf(values[i-1])})} onClick={()=>moveTo(r,values[i-1])}><ChevronLeft/></button>}
               {movable&&i<values.length-1&&<button disabled={!!busy} className="icon" aria-label={t('Move to {status}',{status:nameOf(values[i+1])})} onClick={()=>moveTo(r,values[i+1])}><ChevronRight/></button>}
             </div>
