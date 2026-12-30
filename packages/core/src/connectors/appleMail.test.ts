@@ -213,7 +213,7 @@ describe("one mail", () => {
   });
 
   it("takes only the words of HTML, and leaves other text as it is", () => {
-    expect(appleMailText("<!DOCTYPE html><html><head><title>T</title><style>p{}</style></head><body><p>Hello&nbsp;<b>you</b></p>\n<script>alert(1)</script><table><tr><td>a</td><td>b</td></tr></table></body></html>")).toBe("Hello you\na b");
+    expect(appleMailText("<!DOCTYPE html><html><head><title>T</title><style>p{}</style></head><body><p>Hello&nbsp;<b>you</b></p>\n<script>alert(1)</script><table><tr><td>a</td><td>b</td></tr></table></body></html>")).toBe("Hello you\n\na b");
     expect(appleMailText("a < b\n<b>not html</b>")).toBe("a < b\n<b>not html</b>");
   });
 

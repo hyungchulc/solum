@@ -67,7 +67,9 @@ describe('Setup without an AI', () => {
   it('keeps those that Solum does not use yet apart, says so, and never chooses one', async () => {
     const has: Record<string, boolean> = {}; others(has); open()
     fireEvent.click(await screen.findByText('Others that Solum does not use yet'))
-    expect(screen.getAllByText(/Solum sends nothing to it yet\.$/)).toHaveLength(2)
+    expect(screen.getAllByText(/Solum sends nothing to it yet\./)).toHaveLength(2)
+    // Cursor's page is the page of Grok Build by now, so the button does not promise Cursor alone.
+    expect(screen.getByText(/Its page can lead to Grok Build now/)).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Get Cursor CLI' }).getAttribute('href')).toBe('https://example.com/cursor')
     fireEvent.click(button('Install Grok CLI')); await screen.findByText('Getting Grok CLI from xAI…'); has.grok = true
     await goes({ id: 'grok', run: 'r', step: 'done', installed: true }, 'Grok CLI is installed.')
@@ -162,6 +164,34 @@ describe('Setup without an AI', () => {
     open()
     expect((await screen.findByRole('link', { name: 'Get Codex' })).getAttribute('href')).toBe('https://example.com/codex')
     expect(screen.queryByRole('button', { name: 'Install Codex' })).toBeNull()
+  })
+
+  it('leads to the page of the maker when the one that is here is a script that Windows cannot start', async () => {
+    has.codex.installed = true
+    const script = (checked: boolean) => { const all = connections(checked); all.connections.clis.forEach(cli => { cli.install = { ...cli.install!, from: undefined, ...(cli.id === 'codex' && { elsewhere: true, script: true }) }; cli.signedIn = null }); return all }
+    vi.spyOn(api, 'onboarding').mockImplementation(async () => script(false)); vi.spyOn(api, 'onboardingSignIn').mockImplementation(async () => script(true))
+    open(); expect(await screen.findByText(/^Codex is here only as a script, such as from npm/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Get Codex' })).toBeTruthy(); expect(screen.queryByRole('button', { name: 'Sign in to Codex' })).toBeNull()
+  })
+
+  it('ends the sign-in when Setup is closed, also one whose answer comes after that, but no installation', async () => {
+    const stop = vi.spyOn(api, 'stopInstall').mockImplementation(async () => ({ install: now = { id: 'codex', run: 'r', step: 'stopped', installed: true } }))
+    has.codex.installed = true
+    const first = open(); fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Codex' })); await screen.findByText(/^Finish the sign-in in your browser/)
+    expect(stop).not.toHaveBeenCalled(); first.unmount(); expect(stop).toHaveBeenCalledTimes(1)
+
+    let answer = () => {}
+    signIn.mockImplementationOnce(() => new Promise(resolve => { answer = () => resolve({ install: { id: 'codex', run: 's', step: 'check' } }) }))
+    const second = open(); fireEvent.click(await screen.findByRole('button', { name: 'Sign in to Codex' })); second.unmount()
+    expect(stop).toHaveBeenCalledTimes(1); await act(async () => { answer() }); expect(stop).toHaveBeenCalledTimes(2)
+
+    const third = open(); fireEvent.click(await screen.findByRole('button', { name: 'Install Claude Code' })); await screen.findByText('Getting Claude Code from Anthropic…')
+    third.unmount(); await act(async () => { await vi.advanceTimersByTimeAsync(100) }); expect(stop).toHaveBeenCalledTimes(2)
+
+    // One that was begun in Settings for another account.
+    now = { id: 'codex', run: 't', step: 'sign_in', installed: true, account: 'codex@1a2b3c4d' }
+    const fourth = open(); await screen.findByText(/^Finish the sign-in in your browser/); fourth.unmount()
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) }); expect(stop).toHaveBeenCalledTimes(2)
   })
 
   it('opens the browser only when somebody looks at the window, and not after a stop', async () => {

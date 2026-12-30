@@ -33,6 +33,12 @@ that moment. There is no copy that could say something else, and nothing can be 
 - An address is shown without what follows a `?`, and in a command the value of an option or a variable that is
   called like a key is `[redacted]`. A secret in another place, such as the path of an address, is not recognized.
 
+## Where this Mac is
+
+Location is no entry of this list, because there is no standing yes for it. The switch in **Connections → Location** only lets a model in Home
+ask. Each question shows what would go and to whom, and needs a yes of its own. Each yes is in the audit log as `Solum: current location`,
+without the place. macOS keeps a permission of its own for the app, in System Settings. See [apple-connections.md](apple-connections.md#location).
+
 ## What a permission is
 
 A grant belongs to one **subject** and one **capability**:
@@ -148,6 +154,9 @@ refused as before, and nobody is asked.
 - **After a stop in the middle**, a record or a setting is there with the word that it is done, or neither is, and then the question is
   gone. A job is different: it can have done a part or all of it. So the same call hears `unclear` for a day and starts nothing.
   The user sees it in the same places, with "I have looked". After that, or after the day, the same call is a new question.
+- **A record that was made can be taken back.** The question is its receipt, in the history of the record. Connections and Security show
+  what agents have added in the last day with Undo, and the history of the record has it after that too. See
+  [security](security.md#changes-by-the-assistant-and-by-agents). A setting and a run of a job have no Undo.
 - **Limits:** a question runs out after an hour. 5 can wait for one name and 20 in all, 30 can come in an hour, and one has at most
   20,000 characters. An agent over the limit hears that nothing waits.
 - **What ends all that waits:** moving one of the switches for agents (off, HTTP off, strict gate) in either direction, a start of

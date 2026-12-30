@@ -1,10 +1,10 @@
 import { McpError } from "../adapters/mcpReach.js";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
-import { isElement, parseHtml, type HtmlNode } from "../transfer/html.js";
 import { AppleApp, type AppleAppOptions, type AppleAppState } from "./appleApp.js";
 import { appleMailDraft, type AppleMailDraft } from "./appleMailDraft.js";
 import { APPLE_MAIL_SCRIPT } from "./appleMailScript.js";
+import { htmlToText } from "./mailText.js";
 
 /** Whether the user has connected Mail, the chosen mailboxes, and how it answered last. No export, sync or restore takes it along: it is a yes for this Mac. */
 export const APPLE_MAIL_KEY = "appleMail.connection";
@@ -60,12 +60,13 @@ interface Stored { on: boolean; state: AppleAppState; at: string; chosen: AppleM
 interface ReadMail { id: number; box: string; subject: string; from: string; date: string | null }
 
 const nfc = (text: string) => text.normalize("NFC");
-const LINES = new Set(["p", "div", "br", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "ul", "ol", "blockquote", "pre", "hr"]);
-const linesOf = (nodes: readonly HtmlNode[]): string => nodes.map((node) => (!isElement(node) ? node.replace(/\s+/g, " ") : node.tag === "title" ? "" : linesOf(node.children) + (LINES.has(node.tag) ? "\n" : node.tag === "td" ? " " : ""))).join("");
 
-/** Mail gives the text of a mail that is only HTML as it shows it. Should HTML come after all, only its words are taken. */
+/**
+ * Mail gives the text of a mail that is only HTML as it shows it. Should HTML come after all, only its words are taken, in the way
+ * of every mail service. Quotes stay: this is one mail that the user reads, and nobody can look whether what it quotes is somewhere else.
+ */
 export function appleMailText(text: string): string {
-  const plain = /^\s*<(?:!doctype\s+html|html|head|body)\b/i.test(text) ? linesOf(parseHtml(text).children).replace(/ *\n */g, "\n") : text;
+  const plain = /^\s*<(?:!doctype\s+html|html|head|body)\b/i.test(text) ? htmlToText(text) : text;
   // U+FFFC stands where a picture or a file is.
   return nfc(plain).replace(/\r\n?/g, "\n").replaceAll("\ufffc", "").replace(/\n{4,}/g, "\n\n\n").trim();
 }

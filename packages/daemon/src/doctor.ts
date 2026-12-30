@@ -3,10 +3,11 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, workspaceFilesystem, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
+import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, isOther, lookAtPrograms, mergeSettings, PROGRAM_NAMES, PROGRAMS_KEY, type ProgramView, readManifest, usePrograms, workspaceFilesystem, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
 
 import type { DoctorCheck, DoctorMessage, DoctorReport } from "@solum/core";
 export type { DoctorCheck, DoctorReport } from "@solum/core";
+import { folderWord } from "./programFolders.js";
 import { speechCopiesLeft } from "./speechCopies.js";
 export interface DoctorOptions {
   workspaceDir?: string; port?: number; full?: boolean;
@@ -28,9 +29,9 @@ async function directory(dir: string, writable: boolean): Promise<boolean> {
 }
 
 /** These are the only persisted keys this report reads; no records, channel credentials or notes. */
-const keys = ["models.defaultProvider", "models.routingMode", "models.taskOverrides", "memory.activeSystem", "memory.embeddingModel", "scheduler.enabled", "scheduler.timeZone", "memory.connectedDirs", "memory.plugins"] as const;
+const keys = ["models.defaultProvider", "models.routingMode", "models.taskOverrides", "memory.activeSystem", "memory.embeddingModel", "scheduler.enabled", "scheduler.timeZone", PROGRAMS_KEY, "memory.connectedDirs", "memory.plugins"] as const;
 type Key = typeof keys[number];
-interface Config { settings: SolumSettings; connected: Record<string, string>; plugins: Record<string, string> }
+interface Config { settings: SolumSettings; programs?: unknown; connected: Record<string, string>; plugins: Record<string, string> }
 const freshConfig = (): Config => ({ settings: structuredClone(DEFAULT_SOLUM_SETTINGS), connected: {}, plugins: {} });
 function paths(value: unknown): Record<string, string> {
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.values(value).some((path) => typeof path !== "string")) throw new TypeError("Invalid paths");
@@ -77,6 +78,7 @@ async function database(workspace: string, checks: DoctorCheck[]): Promise<Confi
         const value: unknown = JSON.parse(entry.value as string);
         if (key === "memory.connectedDirs") config.connected = paths(value);
         else if (key === "memory.plugins") config.plugins = paths(value);
+        else if (key === PROGRAMS_KEY) config.programs = value;
         else {
           const [section, field] = key.split(".");
           config.settings = mergeSettings(config.settings, { [section]: { [field]: value } });
@@ -124,7 +126,7 @@ async function portCheck(port: number): Promise<DoctorCheck> {
   });
 }
 
-async function modelChecks(config: Config | null, signal?: AbortSignal): Promise<DoctorCheck[]> {
+async function modelChecks(config: Config | null, seen: readonly ProgramView[], signal?: AbortSignal): Promise<DoctorCheck[]> {
   const models = await detectAvailableModels({ includeOllama: false });
   const required = new Set([config?.settings.models.defaultProvider, ...Object.values(config?.settings.models.taskOverrides ?? {})]);
   // A program with several models is one program.
@@ -132,6 +134,9 @@ async function modelChecks(config: Config | null, signal?: AbortSignal): Promise
   return Promise.all([...programs].map(async ([command, model]) => {
     const id = `cli.${command}`;
     const severity = [...required].some((one) => one?.split("/")[0] === command) ? "fail" : "warn";
+    const program = seen.find((one) => one.command === command), used = program?.found.find((one) => one.used);
+    if (program?.gone) return row(id, severity, "The program that you chose for this is gone. Choose one in Settings → Models. Solum takes no other one by itself.");
+    if (isOther(command, used)) return row(id, severity, "The program with this name is another one, so Solum sends nothing to it.");
     if (!model.available) return row(id, severity, "CLI is unavailable or not supported. Install a supported CLI if you intend to use it.");
     const auth = await checkSignIn(model.id, { timeoutMs: 5000, signal }).catch(() => undefined);
     if (auth === null) return row(id, "pass", "CLI needs no account for the models that Solum asks. No model was asked.");
@@ -217,7 +222,10 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
   }
   const config = workspaceOk ? await database(workspace, checks) : workspaceMissing ? freshConfig() : null;
   checks.push(options.running ? row("port", "pass", "This Solum daemon is responding on the loopback port.") : await portCheck(port));
-  checks.push(...await modelChecks(config, options.signal));
+  // The daemon has the choices of its workspace already. In a terminal, this process has to go by the same ones.
+  if (!options.running) usePrograms(config?.programs);
+  const programs = (await lookAtPrograms()).filter(({ found, gone }) => found.length > 0 || gone);
+  checks.push(...await modelChecks(config, programs, options.signal));
   if (config) {
     if (checks.some(({id,status}) => status === "fail" && (id === "config.memory.connectedDirs" || id === "config.memory.plugins"))) {
       checks.push(row("memory", "warn", "Memory registry is incomplete; only known configured folders can be checked."));
@@ -235,10 +243,27 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
       : "Scheduler is paused; scheduled jobs will not run."));
     checks.push(await embeddingCheck(config.settings.memory.embeddingModel));
   } else checks.push(row("config", "warn", "Workspace settings could not be checked, so memory, scheduler and embedding checks were skipped."));
-  return { version: 1, checks, ...(options.full ? { workspace } : {}) };
+  return { version: 1, checks, programs, ...(options.full ? { workspace } : {}) };
 }
 
 export function doctorExitCode(report: DoctorReport): number { return report.checks.some(({ status }) => status === "fail") ? 1 : 0; }
+/** A number and a word such as beta. More of a version can be a word of whoever built it. */
+const versionWord = (version: string | null) => /^\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc|nightly|canary|preview|dev)(?:\.\d+)?(?![0-9A-Za-z.-]))?/.exec(version ?? "")?.[0] ?? "";
+/** For everybody who may read it: no path that only this computer has, and no more of a version than its number. */
+export function sharedReport({ programs, ...report }: DoctorReport): DoctorReport {
+  const place = (path: string) => folderWord(path, homedir());
+  return { ...report, ...(programs && { programs: programs.map(({ chosen, gone, found, ...program }) => ({
+    ...program, found: found.map((one) => ({ ...one, path: place(one.path), shown: place(one.path), version: versionWord(one.version) || null })), ...(chosen !== undefined && { chosen: place(chosen) }), ...(gone && { gone: place(chosen!) }),
+  })) }) };
+}
+/** Where the programs are and which one is used. With `full`, their whole paths. */
+function programLines({ programs = [], workspace }: DoctorReport): string[] {
+  const place = ({ path }: { path: string }) => workspace ? JSON.stringify(path) : folderWord(path, homedir());
+  return programs.flatMap(({ command, found, gone, chosen }) => [
+    ...(gone ? [`     cli.${command}: the chosen program is gone from ${place({ path: chosen! })}`] : []),
+    ...found.map((one) => `     cli.${command}: ${one.used ? chosen ? "chosen" : "used" : "another one"}, ${one.is === "unknown" ? "an unknown program" : PROGRAM_NAMES[one.is]}${versionWord(one.version).replace(/^(?=.)/, " ")}, in ${place(one)}`),
+  ]);
+}
 export function formatDoctorReport(report: DoctorReport): string {
-  return [...(report.workspace ? [`Workspace: ${JSON.stringify(report.workspace)}`] : []), ...report.checks.map(({ id, status, message }) => `${status.toUpperCase().padEnd(4)} ${id}: ${message}`)].join("\n");
+  return [...(report.workspace ? [`Workspace: ${JSON.stringify(report.workspace)}`] : []), ...report.checks.map(({ id, status, message }) => `${status.toUpperCase().padEnd(4)} ${id}: ${message}`), ...programLines(report)].join("\n");
 }

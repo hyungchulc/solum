@@ -4,7 +4,8 @@ import { type OneDbRecord, type RecordType } from '../api'
 import { useI18n } from '../i18n'
 import { createThumbnails } from '../thumbnails'
 import { useApi } from '../workspace'
-import { colors, recordTypes, shortDate, statuses } from './ui'
+import { DueText } from './Repeats'
+import { colors, recordTypes, statuses } from './ui'
 import type { useUploads } from './uploads'
 
 const icons={task:CheckSquare,event:CalendarDays,project:Folder,note:FileText,artifact:Package,capture:Image,dashboard:LayoutDashboard} satisfies Record<RecordType,unknown>
@@ -43,7 +44,7 @@ function Cover({record,thumbnail}:{record:OneDbRecord;thumbnail:ReturnType<typeo
 }
 
 export function RecordGallery({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbRecord)=>void;drop:ReturnType<typeof useUploads>['dropProps']}) {
-  const {t,locale}=useI18n()
+  const {t}=useI18n()
   const [shown,setShown]=useState(PAGE)
   const api=useApi()
   const [thumbnail]=useState(()=>createThumbnails(api))
@@ -52,7 +53,7 @@ export function RecordGallery({records,edit,drop}:{records:OneDbRecord[];edit:(r
       <button className="block w-full text-left hover:text-accent" onClick={()=>edit(r)}><Cover record={r} thumbnail={thumbnail}/><span className="block font-medium break-words px-3 pt-3">{r.title}</span></button>
       <div className="flex flex-wrap gap-1.5 items-center p-3 pt-2">
         <span className="chip"><span className="size-2 rounded-full" style={{background:colors[r.status]}}/>{t(statuses[r.status])}</span>
-        <span className="muted">{t(recordTypes[r.type])}{(r.dueAt||r.startAt)&&' · '+shortDate((r.dueAt||r.startAt)!,locale)}</span>
+        <span className="muted">{t(recordTypes[r.type])}{(r.dueAt||r.startAt)&&<> · <DueText record={r}/></>}</span>
         {r.tags.map(tag=><span key={tag} className="chip">{tag}</span>)}
       </div>
     </li>)}</ul>

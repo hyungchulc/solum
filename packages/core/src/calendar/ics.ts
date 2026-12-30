@@ -1,6 +1,6 @@
 // ICS calendar texts — RFC 5545 parsing (#143, first slice; VTODO from #144).
 //
-// This file only turns an ICS subscription text into events and tasks (VTODO). It does not fetch anything, write records, expand
+// This file only turns an ICS text into events and tasks (VTODO). `parseIcs` is for the files of an account, and `feed.ts` reads a subscription with the same rules for each event. It does not fetch anything, write records, expand
 // recurring events or turn a TZID into an UTC offset (no VTIMEZONE arithmetic); the date-time of an event with a
 // TZID is kept as the local wall time it was written with, together with the zone id. `calendars.ts` reads events into
 // One DB and `eventWriting.ts` writes them back (#143), and `taskLists.ts` and `tasks.ts` sync tasks both ways (#144).
@@ -43,6 +43,8 @@ export interface IcsEvent {
   sequence?: number;
   organizer?: string;
   attendees?: string[];
+  /** The mail addresses of guests who have said no (PARTSTAT=DECLINED), in small letters. */
+  declinedBy?: string[];
   /** TRANSP as written (OPAQUE / TRANSPARENT). */
   transparency?: string;
   /** LAST-MODIFIED, when it is a UTC date-time. A damaged one is left out and does not cost the event. */
@@ -87,14 +89,24 @@ export interface IcsTodo {
   sequence?: number;
 }
 
+/** What there is to know of an event that could not be used. */
+export interface SkippedEvent {
+  /** As written, and empty for an event that has none. */
+  uid: string;
+  /** On one line, and shortened. It is there only to say which event it is. */
+  title?: string;
+  /** The day that it starts on, `YYYY-MM-DD`, when that could be read. */
+  date?: string;
+}
+
 export interface IcsCalendar {
   /** X-WR-CALNAME when the feed names itself. */
   name?: string;
   events: IcsEvent[];
   /** VEVENT blocks that could not be used (malformed event fields), counted rather than failing the whole feed. */
   skippedEvents: number;
-  /** The UIDs of those, as written, with an empty one for an event that has none. Missing when nothing was skipped. */
-  skippedUids?: string[];
+  /** Which ones those are. Missing when nothing was skipped. */
+  skipped?: SkippedEvent[];
   /** VTODO blocks (#144 first slice), in feed order. */
   todos: IcsTodo[];
   /** VTODO blocks that could not be used (malformed task fields), counted rather than failing the whole feed. */
@@ -121,7 +133,8 @@ const SINGLETONS = ["UID", "SUMMARY", "DESCRIPTION", "LOCATION", "URL", "DTSTART
 /** Task properties that may appear at most once in a VTODO. */
 const TODO_SINGLETONS = ["UID", "SUMMARY", "DESCRIPTION", "URL", "DTSTART", "DUE", "DURATION", "COMPLETED", "STATUS", "PRIORITY", "PERCENT-COMPLETE", "RRULE", "RECURRENCE-ID", "SEQUENCE"] as const;
 
-interface Prop {
+/** One line, taken apart. */
+export interface Prop {
   name: string;
   params: Record<string, string>;
   value: string;
@@ -130,11 +143,11 @@ interface Prop {
 }
 
 /** Replaces `\n`, `\,`, `\;` and `\\` in a TEXT value. */
-function unescapeText(value: string): string {
+export function unescapeText(value: string): string {
   return value.replace(/\\([\\,;nN])/g, (_, ch: string) => (ch === "n" || ch === "N" ? "\n" : ch));
 }
 
-function limitText(value: string, max: number): string {
+export function limitText(value: string, max: number): string {
   return value.length > max ? value.slice(0, max) : value;
 }
 
@@ -167,7 +180,7 @@ function unquote(value: string): string {
   return trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed;
 }
 
-function parseProperty(line: string): Prop | undefined {
+export function parseProperty(line: string): Prop | undefined {
   const split = splitContentLine(line);
   if (!split) return undefined;
   const [name, ...rawParams] = splitOutsideQuotes(split.left, ";");
@@ -232,7 +245,7 @@ function daysInMonth(year: number, month: number): number {
  * written value (`VALUE=DATE` is date-only, `VALUE=DATE-TIME` has a time; another VALUE is refused), a `TZID` is
  * refused on a date or on a UTC value, and a TZID longer than 200 characters is refused (not shortened).
  */
-function parseDateTime(prop: Prop): IcsDateTime | undefined {
+export function parseDateTime(prop: Prop): IcsDateTime | undefined {
   const raw = prop.value.trim();
   const match = DATE_VALUE.exec(raw);
   if (!match) return undefined;
@@ -272,7 +285,7 @@ function sameComparableZone(a: IcsDateTime, b: IcsDateTime): boolean {
  * Parses one VEVENT's properties into an event, or returns `undefined` when the event is malformed. A malformed event
  * is skipped and counted; it never becomes a master event without its identity or a half-filled event.
  */
-function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
+export function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
   for (const name of SINGLETONS) {
     if ((props[name]?.length ?? 0) > 1) return undefined;
   }
@@ -358,6 +371,7 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
   const transparency = textOf("TRANSP", LIMITS.text);
   const changed = first("LAST-MODIFIED") && parseDateTime(first("LAST-MODIFIED")!), modified = changed?.utc ? changed : undefined;
   const attendees = (props.ATTENDEE ?? []).map((prop) => limitText(prop.value.trim(), LIMITS.text)).filter(Boolean);
+  const declinedBy = (props.ATTENDEE ?? []).filter(({ params }) => params.PARTSTAT?.toUpperCase() === "DECLINED").map(({ value }) => limitText(value.trim(), LIMITS.text).replace(/^mailto:/i, "").toLowerCase()).filter(Boolean);
 
   return {
     ...(uid !== undefined && { uid }),
@@ -379,9 +393,18 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
     ...(sequence !== undefined && { sequence }),
     ...(organizer && { organizer }),
     ...(attendees.length > 0 && { attendees }),
+    ...(declinedBy.length > 0 && { declinedBy }),
     ...(transparency && { transparency }),
     ...(modified && { modified }),
   };
+}
+
+const SKIPPED_TITLE = 100;
+/** Says which event it is that could not be read, as far as its lines tell. */
+export function skippedOf(props: Record<string, Prop[]>): SkippedEvent {
+  const [start] = props.DTSTART ?? [], date = start && parseDateTime(start)?.value.slice(0, 10);
+  const title = limitText(limitText(unescapeText(props.SUMMARY?.[0]?.value ?? ""), LIMITS.summary).replace(/[\s\x00-\x1f\x7f]+/g, " ").trim(), SKIPPED_TITLE);
+  return { uid: unescapeText(props.UID?.[0]?.value ?? "").slice(0, MAX_UID), ...(title && { title }), ...(date && { date }) };
 }
 
 /** Disallowed raw control characters in a VTODO property value (C0 controls except tab; CR/LF cannot appear in one line). */
@@ -638,7 +661,7 @@ export function parseIcs(text: string): IcsCalendar {
   let closedCalendar = false;
   const events: IcsEvent[] = [];
   let skippedEvents = 0;
-  const skippedUids: string[] = [];
+  const skipped: SkippedEvent[] = [];
   const todos: IcsTodo[] = [];
   let skippedTodos = 0;
   const stack: string[] = [];
@@ -690,7 +713,7 @@ export function parseIcs(text: string): IcsCalendar {
         if (event) events.push(event);
         else {
           skippedEvents += 1;
-          skippedUids.push(unescapeText(current.UID?.[0]?.value ?? ""));
+          skipped.push(skippedOf(current));
         }
         current = undefined;
       }
@@ -727,5 +750,5 @@ export function parseIcs(text: string): IcsCalendar {
   if (stack.length > 0) throw new IcsParseError(`Missing END:${stack[stack.length - 1]}.`);
   if (!sawCalendar) throw new IcsParseError("The text is not an ICS calendar (no BEGIN:VCALENDAR).");
   if (!closedCalendar) throw new IcsParseError("Missing END:VCALENDAR.");
-  return { ...(calendarName !== undefined && { name: calendarName }), events, skippedEvents, ...(skippedUids.length > 0 && { skippedUids }), todos, skippedTodos };
+  return { ...(calendarName !== undefined && { name: calendarName }), events, skippedEvents, ...(skipped.length > 0 && { skipped }), todos, skippedTodos };
 }
