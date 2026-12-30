@@ -152,7 +152,7 @@ it("takes the sound only from the app itself, for the workspace that is open, an
   const message = { language: "ko-KR", wavBase64: wav(1).toString("base64") }, log = vi.spyOn(console, "error").mockImplementation(() => {});
   let { call, stop } = await serve(true);
   try {
-    expect((await call("/api/bootstrap"))[1].speaksHere).toBe(false);
+    expect((await call("/api/bootstrap"))[1]).not.toHaveProperty("speaksHere");
     expect((await call("/api/speech", message))[0]).toBe(403);
     ctx.nativeSpeech = new NativeSpeechService(ctx.db, owner(ctx.db));
     expect((await call("/api/bootstrap"))[1].speaksHere).toBe(true);

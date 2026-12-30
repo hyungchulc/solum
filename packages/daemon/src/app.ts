@@ -995,8 +995,8 @@ async function bootstrap({ ctx, query }: RouteCall) {
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
     incognito: incognitoState(ctx),
-    // Whether this Mac can write down a spoken message by itself. The language is another question.
-    speaksHere: ctx.nativeSpeech?.hears === true,
+    // This Mac can write down a spoken message by itself. Which language is another question.
+    ...(ctx.nativeSpeech?.hears && { speaksHere: true }),
     databaseIntegrity: ctx.databaseIntegrity,
     ...(ctx.databaseRecovery && { databaseRecovery: ctx.databaseRecovery }),
     activity: liveActivity(ctx),

@@ -124,7 +124,7 @@ function SpeakButton(props: Props) {
     const workspace = data.workspaceKey
     void voice.start(workspace, spokenLanguage(data.settings, locale), elsewhere, (text, released) => { waiting.current = { text, released, workspace }; latest.current() }, macOf(data, api))
   }
-  const release = () => { letGoWith.current = draft; voice.release() }
+  const release = () => { if (voice.get().step === 'ending') return; letGoWith.current = draft; voice.release() }
   /** The first press begins, and the next one ends what a short press has begun. */
   const press = (by?: 'pointer' | 'key') => {
     pointed.current = by === 'pointer'
@@ -205,7 +205,7 @@ export function WhereVoiceRuns({ data, language }: { data: Bootstrap; language: 
     window.addEventListener('focus', look)
     return () => { live = false; window.removeEventListener('focus', look) }
   }, [api, language, here, incognito, key])
-  const where = !found || found.key !== key ? [t('Checking…')] : found.by === 'mac' ? [t('The speech is recognized on this Mac once you let go. The sound is sent nowhere, and is removed right after.')]
+  const where = !here && !voiceSpeech.supported() ? [t('This app cannot recognize speech here.')] : !found || found.key !== key ? [t('Checking…')] : found.by === 'mac' ? [t('The speech is recognized on this Mac once you let go. The sound is sent nowhere, and is removed right after.')]
     : [found.why && t(WHY_NOT[found.why]), found.by === 'here' ? t('The speech is recognized on this computer.') : found.by === 'away' ? t('The speech recognition of this app cannot promise that the sound stays on this computer in this language. It may send it to its maker, such as Apple or Google.')
       : (!found.why || !voiceSpeech.supported()) && t('This app cannot recognize speech here.')]
   return <p className="settings-hint" role="status">{where.filter(Boolean).join(' ')}</p>

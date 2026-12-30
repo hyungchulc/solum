@@ -113,7 +113,7 @@ it('sends what was let go of only when all of it is there and nothing was writte
   await home({ general: { voiceSendOnRelease: true } })
   let answer = later(); await hold(); await speak(); await letGo(); await answer({ lines: ['half of it'], gaps: 1 }); await pass(500)
   expect([field().value, daemon.ask.mock.calls.length, said().includes('A part of what you said is missing')]).toEqual(['half of it', 0, true])
-  answer = later(); await hold(); await speak(); await letGo(); fireEvent.change(field(), { target: { value: 'half of it, but' } }); await answer({ lines: ['more'], gaps: 0 }); await pass(500)
+  answer = later(); await hold(); await speak(); await letGo(); fireEvent.change(field(), { target: { value: 'half of it, but' } }); fireEvent.click(button(), { detail: 0 }); await answer({ lines: ['more'], gaps: 0 }); await pass(500)
   expect([field().value, daemon.ask.mock.calls.length]).toEqual(['half of it, but more', 0])
   await hold(); await speak(); await letGo(); await pass(500)
   expect(daemon.ask.mock.calls.map(([{ message }]) => message)).toEqual(['half of it, but more see you at three'])
