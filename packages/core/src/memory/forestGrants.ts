@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { showableAgentId } from "./forestAgentName.js";
 import { validatePath } from "./memoryForest.js";
 
 /**
@@ -55,7 +56,7 @@ export type ForestGrantScope =
   | { kind: "tags"; tags: string[] };
 
 /** Why a prompt was not shown (or will not be shown again). */
-export type ForestPromptBlock = "granted" | "asked" | "declined" | "revoked" | "disabled";
+export type ForestPromptBlock = "granted" | "asked" | "declined" | "revoked" | "disabled" | "name" | "full";
 
 export interface ForestReadGrant {
   agentId: string;
@@ -117,6 +118,8 @@ export class ForestReadDeniedError extends Error {
 
 export const FOREST_GRANT_LIMITS = {
   agent: 200, name: 200, value: 300, tag: 100, values: 200, path: 1000,
+  /** Agents that wait for an answer at once. A name costs nothing, so one program could ask under any number of them. */
+  asking: 20,
 } as const;
 
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/;
@@ -347,18 +350,27 @@ export function forestPage(path: string, options: { tags?: readonly string[]; co
  * database as it is at that moment. One grant per agent: a new `grant` replaces the earlier scope and mode.
  */
 export class ForestReadGrants {
-  constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
-    db.sqlite.exec(TABLE);
+  private there = false;
+
+  constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {}
+
+  /** The tables come with the first ask or yes, so a look at them changes nothing in a database that has neither. */
+  private exists(): boolean {
+    return this.there ||= hasTable(this.db.sqlite, "forest_read_prompts");
+  }
+
+  private create(): void {
+    if (!this.exists()) this.db.sqlite.exec(TABLE);
   }
 
   /** The grant stored for an agent, in whatever state it is. Read fresh from the database. */
   get(agentId: string): ForestReadGrant | undefined {
-    const row = this.db.sqlite.prepare("SELECT * FROM forest_read_grants WHERE agent_id = ?").get(cleanAgentId(agentId));
-    return row ? grantFromRow(row as Row) : undefined;
+    return this.find(cleanAgentId(agentId));
   }
 
   /** Every grant, newest first. */
   list(): ForestReadGrant[] {
+    if (!this.exists()) return [];
     return (this.db.sqlite.prepare("SELECT * FROM forest_read_grants ORDER BY created_at DESC, rowid DESC").all() as Row[]).map(grantFromRow);
   }
 
@@ -375,6 +387,7 @@ export class ForestReadGrants {
     const at = this.now(), createdAt = at.toISOString();
     const expiresAt = cleanExpiresAt(input.expiresAt, at) ?? null;
     const values = JSON.stringify(scopeValues(scope));
+    this.create();
     return this.db.transaction(() => {
       const existing = this.get(id);
       if (existing) {
@@ -410,9 +423,13 @@ export class ForestReadGrants {
     return true;
   }
 
-  /** Revokes the agent's grant for good; the next read is refused and `enable` cannot bring it back. */
+  /**
+   * Revokes the agent's grant for good; the next read is refused and `enable` cannot bring it back. What the agent
+   * still asks for goes with it, also when it never had a grant, such as an inbox agent that is removed.
+   */
   revoke(agentId: string): boolean {
     const id = cleanAgentId(agentId), grant = this.get(id);
+    if (this.exists()) this.db.sqlite.prepare("DELETE FROM forest_read_prompts WHERE agent_id = ? AND state = 'asked'").run(id);
     if (!grant || grant.revokedAt) return false;
     const at = this.now().toISOString();
     this.db.sqlite.prepare("UPDATE forest_read_grants SET enabled = 0, revoked_at = ?, updated_at = ? WHERE agent_id = ?").run(at, at, id);
@@ -421,6 +438,7 @@ export class ForestReadGrants {
 
   /** Revokes every grant and returns how many were still revocable. */
   revokeAll(): number {
+    if (!this.exists()) return 0;
     const at = this.now().toISOString();
     return Number(this.db.sqlite.prepare("UPDATE forest_read_grants SET enabled = 0, revoked_at = ?, updated_at = ? WHERE revoked_at IS NULL").run(at, at).changes);
   }
@@ -504,18 +522,20 @@ export class ForestReadGrants {
 
   /** The one-time prompt stored for an agent, if any. Read fresh from the database. */
   promptOf(agentId: string): ForestPrompt | undefined {
-    const row = this.db.sqlite.prepare("SELECT * FROM forest_read_prompts WHERE agent_id = ?").get(cleanAgentId(agentId));
+    const id = cleanAgentId(agentId);
+    const row = this.exists() && this.db.sqlite.prepare("SELECT * FROM forest_read_prompts WHERE agent_id = ?").get(id);
     return row ? promptFromRow(row as Row) : undefined;
   }
 
   listPrompts(): ForestPrompt[] {
+    if (!this.exists()) return [];
     return (this.db.sqlite.prepare("SELECT * FROM forest_read_prompts ORDER BY asked_at DESC, rowid DESC").all() as Row[]).map(promptFromRow);
   }
 
   /**
    * Whether the one-time prompt is due now, without recording anything. Not due when the agent has an active or
-   * switched-off grant, when its grant was revoked, when it was asked already, or when it declined. After a grant
-   * expired the agent may be asked again.
+   * switched-off grant, when its grant was revoked, when it was asked already, or when it declined, nor under a name
+   * that the app does not show or while too many agents wait. After a grant expired the agent may be asked again.
    */
   promptStatus(agentId: string): ForestPromptDecision {
     const id = cleanAgentId(agentId), found = this.accessState(id);
@@ -525,6 +545,9 @@ export class ForestReadGrants {
     const prompt = this.promptOf(id);
     if (prompt?.state === "declined") return { show: false, state: "declined", blockedBy: "declined" };
     if (prompt?.state === "asked") return { show: false, state: "asked", blockedBy: "asked" };
+    // The app does not show such a name, so the user could not answer it.
+    if (!showableAgentId(id)) return { show: false, blockedBy: "name" };
+    if (this.listPrompts().filter(({ state }) => state === "asked").length >= FOREST_GRANT_LIMITS.asking) return { show: false, blockedBy: "full" };
     return { show: true };
   }
 
@@ -537,6 +560,7 @@ export class ForestReadGrants {
     const id = cleanAgentId(agentId), decision = this.promptStatus(id);
     if (!decision.show) return decision;
     const name = cleanAgentName(options.agentName);
+    this.create();
     this.db.sqlite.prepare(`INSERT INTO forest_read_prompts (agent_id, agent_name, state, asked_at, declined_at)
       VALUES (?, ?, 'asked', ?, NULL)
       ON CONFLICT(agent_id) DO UPDATE SET agent_name = COALESCE(excluded.agent_name, forest_read_prompts.agent_name),
@@ -550,6 +574,7 @@ export class ForestReadGrants {
    */
   declinePrompt(agentId: string, options: { agentName?: string } = {}): ForestPrompt {
     const id = cleanAgentId(agentId), name = cleanAgentName(options.agentName), at = this.now().toISOString();
+    this.create();
     return this.db.transaction(() => {
       const existing = this.promptOf(id);
       this.db.sqlite.prepare("UPDATE forest_read_grants SET enabled = 0, revoked_at = COALESCE(revoked_at, ?), updated_at = ? WHERE agent_id = ?").run(at, at, id);
@@ -563,11 +588,11 @@ export class ForestReadGrants {
 
   /** Lets the one-time prompt be shown again for this agent (the user chose to reconsider). True when one existed. */
   reopenPrompt(agentId: string): boolean {
-    return Number(this.db.sqlite.prepare("DELETE FROM forest_read_prompts WHERE agent_id = ?").run(cleanAgentId(agentId)).changes) > 0;
+    return this.exists() && Number(this.db.sqlite.prepare("DELETE FROM forest_read_prompts WHERE agent_id = ?").run(cleanAgentId(agentId)).changes) > 0;
   }
 
   private find(agentId: string): ForestReadGrant | undefined {
-    const row = this.db.sqlite.prepare("SELECT * FROM forest_read_grants WHERE agent_id = ?").get(agentId);
+    const row = this.exists() && this.db.sqlite.prepare("SELECT * FROM forest_read_grants WHERE agent_id = ?").get(agentId);
     return row ? grantFromRow(row as Row) : undefined;
   }
 

@@ -1,7 +1,9 @@
 import {
-  assembleLiveActivity, Recordings, type LiveActivity, type LiveProject, type LiveWork,
+  assembleLiveActivity, finishedWork, Recordings, type LiveActivity, type LiveProject, type LiveWork,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
+import { HttpError } from "./refuse.js";
+import { optString, type Input } from "./validate.js";
 
 const projectsOf = (db: SolumContext["db"]): LiveProject[] =>
   db.listRecords({ type: "project" }).map(({ id, title }) => ({ id, title }));
@@ -75,4 +77,11 @@ export function liveActivity(ctx: SolumContext): LiveActivity {
     status:run.status==="ok"?"done" as const:run.status==="error"?"failed" as const:"cancelled" as const,startedAt:run.startedAt,finishedAt:run.finishedAt,
   }));
   return assembleLiveActivity(live, [...jobs, ...inbox.recent,...tasks.recent], projects);
+}
+
+/** What is over, also from before Solum was started. One page. */
+export function finishedActivity(ctx: SolumContext, query: Input) {
+  const before = optString(query, "before");
+  if (Object.keys(query).some((key) => key !== "before") || before !== undefined && (Number.isNaN(Date.parse(before)) || new Date(before).toISOString() !== before)) throw new HttpError(400, "before is a time as a page gave it.");
+  return finishedWork(ctx.db, { ...(before && { before }) });
 }

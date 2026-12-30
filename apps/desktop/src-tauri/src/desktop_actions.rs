@@ -24,8 +24,11 @@ impl ActionGuard {
 impl Drop for ActionGuard {
     fn drop(&mut self) { BUSY.store(false, Ordering::Release); }
 }
+/// Main, or the one Quick Ask/Timeline window that is on the screen now. A link
+/// in an answer there needs the same click, review and workspace as in main.
 pub fn trusted(window: &WebviewWindow) -> bool {
-    window.label() == "main" && crate::managed_daemon::trusted_window(window)
+    (window.label() == "main" || crate::native_timeline::presented(window))
+        && crate::managed_daemon::trusted_window(window)
         && window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
         && window.url().ok().is_some_and(|u| u.scheme()=="tauri" && u.host_str()==Some("localhost")
             && u.port().is_none() && u.username().is_empty() && u.password().is_none())
@@ -78,8 +81,9 @@ pub fn safe_link(text:&str)->Option<String>{
 pub fn valid_name(name:&str)->bool{
     if name=="solum-sidebar-layout.json"{return true}
     if matches!(name,"solum-sent.json"|"solum-sent.csv"){return true}
-    let date=name.strip_prefix("solum-notes-").and_then(|s|s.strip_suffix(".zip"))
-        .or_else(||name.strip_prefix("solum-problem-report-").and_then(|s|s.strip_suffix(".txt")));
+    // Each has a Save button. desktopFiles.test.tsx compares this list with them.
+    let date=[("solum-notes-",".zip"),("solum-problem-report-",".txt"),("solum-privacy-",".md"),("solum-notion-",".txt"),("solum-rated-answers-",".jsonl")]
+        .iter().find_map(|(start,end)|name.strip_prefix(start)?.strip_suffix(end));
     date.is_some_and(|s|s.len()==10&&s.bytes().enumerate().all(|(i,b)|if matches!(i,4|7){b==b'-'}else{b.is_ascii_digit()}))
 }
 pub fn decode(name:&str,base64:&str)->Option<Vec<u8>>{
@@ -107,7 +111,7 @@ pub async fn review(window:&WebviewWindow,detail:String,save:bool,language:&str)
     let window_now=window.clone();
     let deadline=Instant::now()+Duration::from_secs(120);
     window.run_on_main_thread(move||{
-        let accepted=Instant::now()<deadline&&trusted(&window_now)&&unsafe{solum_capture_confirm_text_only(title.as_ptr(),detail.as_ptr(),cancel.as_ptr(),confirm.as_ptr())};
+        let accepted=Instant::now()<deadline&&trusted(&window_now)&&{crate::native_timeline::keep_open_for_review(&window_now);true}&&unsafe{solum_capture_confirm_text_only(title.as_ptr(),detail.as_ptr(),cancel.as_ptr(),confirm.as_ptr())};
         let _=tx.send(accepted);
     }).map_err(|_|"Desktop action unavailable.")?;
     tauri::async_runtime::spawn_blocking(move||rx.recv_timeout(deadline.saturating_duration_since(Instant::now())))
@@ -148,7 +152,8 @@ mod tests{
     #[test] fn exact_export_names_and_canonical_bounded_content(){
         assert!(valid_name("solum-sidebar-layout.json")&&!valid_name("solum-dashboard-layout.json"));
         assert_eq!(decode("solum-problem-report-2030-01-01.txt","YQ=="),Some(vec![b'a']));
-        for name in ["../solum-sent.csv","fake.txt","solum-sent.exe","solum-notes-2030-01-01.zip/","solum-sent.csv\n"]{assert!(!valid_name(name));}
+        for name in ["solum-notes-2030-01-01.zip","solum-privacy-2030-01-01.md","solum-notion-2030-01-01.txt","solum-sent.json"]{assert!(valid_name(name),"{name}");}
+        for name in ["solum-privacy-2030-01-01.txt","solum-notion-2030-01-01.zip","solum-privacy-.md","solum-other-2030-01-01.txt","../solum-sent.csv","fake.txt","solum-sent.exe","solum-notes-2030-01-01.zip/","solum-sent.csv\n"]{assert!(!valid_name(name));}
         for data in ["YQ","YQ===","YQ==\n","Y!Q="]{assert!(decode("solum-sent.csv",data).is_none());}
     }
 }

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { pluginJobId } from "../appPlugins/jobs.js";
 import { StoppedBackupError } from "../backup/errors.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
 import { ForestPasses } from "../memory/forestPasses.js";
@@ -8,9 +9,11 @@ import type { MemoryHub } from "../memory/memoryHub.js";
 import { ModelError } from "../models/providers.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
 import type { SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
-import { followTimeZone, nextSlot, parseCron, previousSlot, zoneOffset } from "./cron.js";
+import { followTimeZone, isOnce, nextSlot, parseCron, previousSlot, zoneOffset } from "./cron.js";
 import { lockJob } from "./jobLock.js";
 import { hasSteps, isDone, Pipelines, runMetrics, type PipelineView, type RunDetail, type StepEnd } from "./pipeline.js";
+import { MAX_OWN_JOBS, newOwnId, nextTimes, OwnJobs, readOwnJob, stepOf, yesTo, type OwnJob, type OwnJobPreview } from "./ownJobs.js";
+import { runOwnJob } from "./ownRun.js";
 import { STEPS, type PipelineStep, type StepCall, type StepKind } from "./steps.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { isSafeMode } from "../recovery/recovery.js";
@@ -21,6 +24,8 @@ type Result = Pick<SchedulerRunRecord, "metrics" | "summary">;
 type RunText = typeof RUN_TEXTS[number];
 
 const READ_ONLY: RunText = "Skipped. The connected memory is maintained outside Solum.";
+const OFF_NOW: RunText = "The plugin was stopped in the middle of this run.";
+const NOTHING: RunText = "The plugin says nothing about this run.";
 const ALREADY: RunText = "Skipped. The job that does the same was running at that moment.";
 const RUNS = "SELECT *, (SELECT COUNT(*) FROM scheduler_run_steps s WHERE s.run_id = scheduler_runs.id) AS steps FROM scheduler_runs";
 
@@ -199,20 +204,29 @@ export interface SchedulePreview {
   nextRuns: string[];
 }
 
+/** Runs one job of an app plugin, and gives what it says about it. `signal` ends it at once. */
+export type PluginJobRunner = (plugin: string, job: string, signal: AbortSignal) => Promise<string>;
+const isOfPlugin = ({ type }: Pick<SchedulerJob, "type">) => type === "app_plugin";
+
 /** A step or a job ended because it was told to, and not by a failure. */
 const isStop = (error: unknown) => error instanceof StoppedBackupError || error instanceof ModelError && error.kind === "stopped";
 const stoppedBy = (user: boolean): RunText => user ? "You stopped this run." : "Solum was stopped in the middle of this run.";
+
+/** A run that begins this long after its time is told as a late one. */
+const LATE_MS = 10 * 60_000;
 
 const isScheduled = (job: SchedulerJob) => job.enabled && job.owner === "solum_daemon";
 
 export class SchedulerEngine {
   private readonly pipelines: Pipelines;
+  private readonly own: OwnJobs;
   /** Runs in this process that can be stopped, by their job. */
   private readonly running = new Map<string, AbortController>();
   /** When each run in this process began. */
   private readonly startedAt = new Map<string, string>();
   private readonly simpleRunIds = new Map<string,string>();
   private halted = false;
+  private pluginRunner?: PluginJobRunner;
 
   constructor(private readonly db: OneDb) {
     // A workspace from before a job had a zone of its own. Empty follows the shared scheduler setting, as every job did.
@@ -220,6 +234,7 @@ export class SchedulerEngine {
     db.sqlite.exec(SCHEMA);
     refreshTimeZoneTriggers(db);
     this.pipelines = new Pipelines(db);
+    this.own = new OwnJobs(db);
   }
 
   /** Safe mode and incognito leave out every job that would start by itself. What is missed is caught up once after that, like after a pause. */
@@ -360,6 +375,8 @@ export class SchedulerEngine {
     return this.edit(id, (job) => {
       const next = { ...job, enabled: enabled ?? !job.enabled };
       if (next.enabled && next.owner === "disabled") throw told(Error, "Assign an owner before enabling the job");
+      // Switched on without a time to come, it would look as if it did something.
+      if (next.enabled && !job.enabled && isOnce(job.schedule)) nextTimes(job.schedule, new Date(), this.zoneOf(job).timeZone, 1);
       return next;
     });
   }
@@ -367,6 +384,31 @@ export class SchedulerEngine {
   /** Also while it runs, when `toggleJob` has to wait: a run writes nothing back that could switch it on again. */
   switchOff(id: string): void {
     this.db.sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
+  }
+
+  /** The plugins know what runs their jobs. Until they are there, none runs. */
+  runPluginJobs(runner: PluginJobRunner): void { this.pluginRunner = runner; }
+
+  pluginJobs(plugin: string): SchedulerJob[] {
+    return this.db.sqlite.prepare("SELECT * FROM scheduler_jobs WHERE type = 'app_plugin'").all().map(toJob).filter(({ id }) => id.startsWith(pluginJobId(plugin, "")));
+  }
+
+  /**
+   * The jobs of an app plugin are jobs like any other, so they are claimed, caught up and written down in the same way. While the plugin
+   * may not run them, nobody owns them, and the switch of the user for each stays as it is. With `jobs`, exactly these are there from
+   * now on. Unlike `edit`, it does not wait for a run, which writes nothing of this back. The caller holds a transaction with what it
+   * goes by, and ends what runs with `stopPluginJobs`.
+   */
+  followPlugin(plugin: string, mayRun: boolean, jobs?: Pick<SchedulerJob, "id" | "name" | "schedule" | "description">[]): void {
+    const owner = mayRun ? "solum_daemon" : "disabled", known = this.pluginJobs(plugin);
+    for (const job of jobs ?? known) this.save({ type: "app_plugin", enabled: true, ...known.find(({ id }) => id === job.id), ...job, owner });
+    if (jobs) for (const { id } of known) if (!jobs.some((job) => job.id === id)) this.db.sqlite.prepare("DELETE FROM scheduler_jobs WHERE id = ?").run(id);
+  }
+
+  /** At once, of one plugin or of all: when it may not run them any more, or when the user pauses the scheduler. */
+  stopPluginJobs(plugin?: string, by: "plugin" | "user" = "plugin", except?: string): void {
+    const from = plugin === undefined ? "app-plugin:" : pluginJobId(plugin, "");
+    for (const [id, stop] of this.running) if (id.startsWith(from) && id !== from + except) stop.abort(by);
   }
 
   /** Whether backups are made without anybody asking: by the job for them, or by a step of the nightly run. */
@@ -387,7 +429,11 @@ export class SchedulerEngine {
   /** A cron schedule or `ON_MEMORY_CHANGE`. The job waits for its next time, or for the next change. */
   async setSchedule(id: string, schedule: string) {
     checkSchedule(schedule);
-    return this.edit(id, (job) => ({ ...job, schedule }));
+    return this.edit(id, (job) => {
+      // The times are a part of what the user has said yes to.
+      if (job.type === "own") throw new Error("Change your own job as a whole.");
+      return { ...job, schedule };
+    });
   }
 
   /**
@@ -396,17 +442,22 @@ export class SchedulerEngine {
    */
   async setTimeZone(id: string, timeZone: string) {
     const zone = checkTimeZone(timeZone);
-    return this.edit(id, (job) => withTimeZone(job, zone));
+    return this.edit(id, (job) => {
+      if (job.type === "own") throw new Error("Change your own job as a whole.");
+      return withTimeZone(job, zone);
+    });
   }
 
   async setOwner(id: string, owner: SchedulerOwner) {
     return this.edit(id, (job) => ({ ...job, owner, enabled: owner !== "disabled" }));
   }
 
+  /** Not of the jobs of plugins, whose times are not from the user. They wait for each other like all. */
   async detectOverlaps() {
     const groups = new Map<string, string[]>();
     for (const job of await this.listJobs()) {
-      if (!job.enabled || job.owner === "disabled" || job.schedule === ON_MEMORY_CHANGE) continue;
+      // One of the user writes no memory, and jobs run one after another anyway.
+      if (!job.enabled || job.owner === "disabled" || job.type === "own" || job.schedule === ON_MEMORY_CHANGE || isOfPlugin(job)) continue;
       const group = groups.get(job.schedule) ?? [];
       group.push(job.id);
       groups.set(job.schedule, group);
@@ -463,6 +514,66 @@ export class SchedulerEngine {
     return { schedule, ...zone, zoneName: zone.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone, active, nextRuns };
   }
 
+  private zoneOf(job: Pick<SchedulerJob, "timeZone">): JobTimeZone { return jobTimeZone(job, getSettings(this.db).scheduler.timeZone); }
+
+  ownJobs(): OwnJob[] { return this.own.list(); }
+
+  /** What a job of the user would be, with its next times and what stands for a yes to exactly that. Saves nothing. Throws for what cannot be a job. */
+  previewOwnJob(value: unknown, now = new Date()): OwnJobPreview {
+    const job = readOwnJob(value, checkTimeZone), { timeZone, timeZoneSource } = this.zoneOf(job);
+    const zoneName = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone, nextRuns = nextTimes(job.schedule, now, timeZone, PREVIEW_RUNS);
+    return { job, zoneName, timeZoneSource, active: getSettings(this.db).scheduler.enabled && !this.resting(), nextRuns, yes: yesTo(job, zoneName, nextRuns) };
+  }
+
+  /** `yes` is that of the preview which the user has seen. When anything of it is another one by now, nothing is saved. */
+  private agreed(value: unknown, yes: string, now: Date) {
+    const { job, yes: current } = this.previewOwnJob(value, now);
+    if (yes !== current) throw told(Error, "Stale yes: the job or its next times are not the ones that you saw any more, so nothing was saved. Look at it again.");
+    return job;
+  }
+
+  /** Makes a job of the user, which is on. One proposal makes one job, however often its yes comes in. */
+  createOwnJob(value: unknown, yes: string, proposalId?: string, now = new Date()): SchedulerJob {
+    return this.db.transaction(() => {
+      const made = proposalId && this.own.ofProposal(proposalId);
+      if (made) return this.find(made.id)!;
+      const own = this.agreed(value, yes, now), id = newOwnId();
+      if (this.own.list().length >= MAX_OWN_JOBS) throw told(Error, "You can have {count} jobs of your own at most. Delete one that you no longer need.", { count: MAX_OWN_JOBS });
+      const job = this.save(withTimeZone<SchedulerJob>({ id, name: own.name, type: "own", schedule: own.schedule, owner: "solum_daemon", enabled: true, description: "" }, own.timeZone), now);
+      this.own.write(id, 1, own, proposalId);
+      return job;
+    });
+  }
+
+  private ownAt(id: string, version: number): OwnJob {
+    const own = this.own.get(id);
+    if (own?.version !== version) throw told(Error, "Stale job: it was changed or deleted somewhere else meanwhile, so nothing was changed from here. Look at it as it is now.");
+    return own;
+  }
+
+  /** It stays on or off as it is. Only a single run that is over is on again with its new time, because nothing else can be meant. */
+  async changeOwnJob(id: string, version: number, value: unknown, yes: string, now = new Date()): Promise<SchedulerJob> {
+    this.ownAt(id, version);
+    return this.edit(id, (job) => {
+      this.ownAt(id, version);
+      const own = this.agreed(value, yes, now), over = isOnce(job.schedule) && !nextSlot(job.schedule, now, this.zoneOf(job).timeZone);
+      this.own.write(id, version + 1, own);
+      return withTimeZone({ ...job, name: own.name, schedule: own.schedule, enabled: job.enabled || over }, own.timeZone);
+    });
+  }
+
+  /** With its history. The notes that it has made stay. Not while it runs. */
+  deleteOwnJob(id: string, version: number): void {
+    this.ownAt(id, version);
+    const unlock = lockJob(this.db, id);
+    if (!unlock) throw told(Error, "Job is already running");
+    try {
+      this.db.transaction(() => { this.ownAt(id, version); this.own.remove(id); });
+    } finally {
+      unlock();
+    }
+  }
+
   /** Up to when the times of a job are done with. One that is too far ahead stands for nothing, and counts as now. */
   private handledUntil(jobId: string, now: Date): Date {
     const row = this.db.sqlite.prepare("SELECT handled_until FROM scheduler_cursors WHERE job_id = ?").get(jobId);
@@ -483,7 +594,10 @@ export class SchedulerEngine {
       if (this.handledUntil(id, now) === now) this.db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ? WHERE job_id = ?").run(now.toISOString(), id);
       // Safe mode may have been turned on since the caller looked; then the slot stays unclaimed for later.
       const slot = enabled && !this.resting() && previousSlot(schedule, now, jobTimeZone(job, shared).timeZone);
-      return slot ? this.take(id, slot.toISOString()) : false;
+      if (!slot || !this.take(id, slot.toISOString())) return undefined;
+      // Its only time is used up. A clock or a zone that is set back does not bring it again.
+      if (isOnce(schedule)) this.switchOff(id);
+      return slot;
     });
   }
 
@@ -533,12 +647,12 @@ export class SchedulerEngine {
         if (!job || !isScheduled(job)) continue;
         // Checked again right before claiming, so the slot of a job skipped for safe mode is still caught up later.
         if (this.resting()) continue;
-        let due: boolean;
+        let due: boolean, slot: Date | undefined;
         if (job.schedule === ON_MEMORY_CHANGE) {
           const revision = await memoryRevision(hub);
           due = revision !== null && this.claimChange(job.id, revision, now);
-        } else due = this.claim(job, now);
-        if (due) runs.push(await this.run(job.id, hub));
+        } else due = !!(slot = this.claim(job, now));
+        if (due) runs.push(await this.run(job.id, hub, undefined, slot));
       } finally {
         unlock();
       }
@@ -559,45 +673,60 @@ export class SchedulerEngine {
   }
 
   /** The caller holds the job's lock. */
-  private async run(jobId: string, hub: MemoryHub, check?: () => void): Promise<SchedulerRunRecord> {
+  private async run(jobId: string, hub: MemoryHub, check?: () => void, /** The time that it was claimed for. */ slot?: Date): Promise<SchedulerRunRecord> {
     this.settleHeld(jobId);
     const startedAt = new Date().toISOString(), stop = new AbortController();
     // The steps can change without the lock, also by another program. So they are read together with the job.
-    const { job, begun, runId } = this.db.transaction(() => {
+    const { job, own, begun, runId } = this.db.transaction(() => {
       // Such a run would be cut off at once, so what allowed it is not used up.
       if (check && this.halted) throw told(Error, "Job is not started any more, because Solum is closing.");
       check?.();
       const job = this.find(jobId);
       if (!job) throw new Error("Unknown scheduler job: " + jobId);
-      if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
+      // Taking the only time of a single run has switched it off just now.
+      if (!isScheduled(job) && !(slot && isOnce(job.schedule))) throw told(Error, "Job is disabled or has an external owner");
       this.assertAwake();
+      const own = this.own.get(jobId);
+      if (own) return { job, own, begun: this.pipelines.begin(jobId, startedAt, [stepOf(own)]), runId: "" };
+      if (isOfPlugin(job) && isSafeMode(this.db.workspaceDir)) throw told(Error, "Plugins do not run in safe mode.");
       if (hasSteps(job)) return { job, begun: this.pipelines.begin(jobId, startedAt), runId: "" };
       // A backup takes long, so it is also written down when it begins. One that is cut off is known at the next start then.
-      const takesLong = job.type === "backup", runId = takesLong ? this.pipelines.begin(jobId, startedAt, false).runId : randomUUID();
+      const takesLong = job.type === "backup", runId = takesLong ? this.pipelines.begin(jobId, startedAt, []).runId : randomUUID();
       return { job, begun: undefined, runId };
     });
+    if (own) {
+      const now = new Date(startedAt), when = { now, timeZone: this.zoneOf(job).timeZone, late: !!slot && now.getTime() - slot.getTime() > LATE_MS };
+      return this.runSteps(job, hub, startedAt, begun, (call) => runOwnJob(call, own, when));
+    }
     if (begun) return this.runSteps(job, hub, startedAt, begun);
-    // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, so it is in it.
-    if (job.type === "backup") this.running.set(job.id, stop);
+    // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, and a plugin can hang, so they are in it.
+    const plugin = isOfPlugin(job);
+    if (job.type === "backup" || plugin) this.running.set(job.id, stop);
     this.simpleRunIds.set(job.id, runId);
     this.startedAt.set(job.id, startedAt);
     if (this.halted) stop.abort("halt");
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
     try {
-      const { state, summary = "", metrics = {} } = job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, signal: stop.signal });
+      const { state, summary = "", metrics = {} }: StepEnd = plugin ? await this.runPlugin(job, stop.signal) : job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, signal: stop.signal });
       result = { summary, metrics };
       if (state === "error") status = "error";
     } catch (error) {
-      const byUser = stop.signal.reason === "user" || stop.signal.reason === "incognito";
-      status = byUser && isStop(error) ? "stopped" : "error";
-      result = { summary: isStop(error) ? (stop.signal.reason === "incognito" ? "Solum went incognito in the middle of this run." : stoppedBy(byUser)) : error instanceof Error ? error.message : String(error), metrics: {} };
+      const reason: unknown = stop.signal.reason, byUser = reason === "user" || reason === "incognito" || reason === "plugin", stopped = isStop(error) || plugin && stop.signal.aborted;
+      status = byUser && stopped ? "stopped" : "error";
+      result = { summary: stopped ? (reason === "incognito" ? "Solum went incognito in the middle of this run." : reason === "plugin" ? OFF_NOW : stoppedBy(byUser)) : error instanceof Error ? error.message : String(error), metrics: {} };
     } finally {
       this.running.delete(job.id);
       this.startedAt.delete(job.id);
       this.simpleRunIds.delete(job.id);
     }
     return this.finish(job, { id: runId, startedAt, status, ...result });
+  }
+
+  private async runPlugin({ id }: SchedulerJob, signal: AbortSignal): Promise<StepEnd> {
+    const [, plugin, name] = id.split(":");
+    if (!this.pluginRunner || !plugin || !name) throw new Error("No local handler for " + id);
+    return { state: "ok", summary: await this.pluginRunner(plugin, name, signal) || NOTHING };
   }
 
   /** Jobs that are running in this process or still open after a stop. */
@@ -674,8 +803,8 @@ export class SchedulerEngine {
     }
   }
 
-  private async runSteps(job: SchedulerJob, hub: MemoryHub, startedAt: string, { runId, steps }: ReturnType<Pipelines["begin"]>): Promise<SchedulerRunRecord> {
-    const stop = new AbortController(), call = { db: this.db, hub, work: {} };
+  private async runSteps(job: SchedulerJob, hub: MemoryHub, startedAt: string, { runId, steps }: ReturnType<Pipelines["begin"]>, own?: StepCall["own"]): Promise<SchedulerRunRecord> {
+    const stop = new AbortController(), call = { db: this.db, hub, work: {}, ...(own && { own }) };
     this.running.set(job.id, stop);
     this.startedAt.set(job.id, startedAt);
     if (this.halted) stop.abort("halt");

@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { OneDb } from "../db/oneDb.js";
+import { addColumn, type OneDb } from "../db/oneDb.js";
 import { ForestReadGrants } from "../memory/forestGrants.js";
 import { SentLog } from "../models/sentLog.js";
 import { PermissionStore } from "../security/permissions.js";
@@ -31,7 +31,16 @@ CREATE TABLE IF NOT EXISTS inbox_agents (
   -- Why there is none: "revoked" or "restored".
   token_ended TEXT,
   last_seen_at INTEGER,
-  last_route TEXT
+  last_route TEXT,
+  -- With the token of now: when it last took a task, and when an answer of it that says "done" last counted.
+  -- Kept here, because the user can delete the task.
+  last_claim_at INTEGER,
+  last_done_at INTEGER,
+  -- What it says about itself (JSON). Text of the agent, which allows it nothing.
+  hello TEXT,
+  hello_at INTEGER,
+  -- What the user wrote down about it for themselves. No agent gets it.
+  note TEXT
 );
 CREATE TABLE IF NOT EXISTS inbox_tasks (
   number INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -86,7 +95,9 @@ export const INBOX_PORT = 47823;
 
 const MINUTE = 60_000, DAY = 86_400_000;
 export const INBOX_LIMITS = {
-  agents: 20, name: 60,
+  agents: 20, name: 60, ownNote: 500,
+  /** What an agent says about itself: one text, and a list of short ones. */
+  about: 300, can: 12, canEach: 80,
   /** In characters. */
   task: 8_000, note: 2_000, answer: 20_000, key: 200,
   /** Of one agent. */
@@ -132,6 +143,8 @@ export interface InboxTask {
   /** Answers that came when the task was cancelled, or when another claim had it. The agent may have done the work all the same. */
   late: InboxAnswer[];
 }
+/** What an agent says about itself. Nobody has checked it. */
+export interface InboxHello { at: string; about: string; can: string[] }
 export interface InboxAgent {
   id: string;
   kind: InboxKind;
@@ -142,6 +155,13 @@ export interface InboxAgent {
   /** Any request with its token, and the way that it took. */
   lastSeenAt?: string;
   lastRoute?: InboxRoute;
+  /** When it last took a task, and when it last sent an answer that says "done" and counted. Both since this token was made. */
+  lastClaimAt?: string;
+  lastDoneAt?: string;
+  /** Only while its token is good. */
+  hello?: InboxHello;
+  /** The user's own words. They are for the user alone. */
+  note?: string;
   waiting: number;
   claimed: number;
 }
@@ -175,6 +195,11 @@ export class AgentInbox {
 
   constructor(private readonly db: OneDb, private readonly now: () => number = Date.now) {
     db.sqlite.exec(TABLES);
+    for (const [column, type] of [["last_claim_at", "INTEGER"], ["last_done_at", "INTEGER"], ["hello", "TEXT"], ["hello_at", "INTEGER"], ["note", "TEXT"]] as const) addColumn(db, "inbox_agents", column, type);
+    // For agents from before these columns, from the tasks that are still there.
+    for (const [column, at, only] of [["last_claim_at", "at", ""], ["last_done_at", "answered_at", "AND answer_status = 'done' AND late = 0"]] as const) {
+      db.sqlite.exec(`UPDATE inbox_agents SET ${column} = (SELECT MAX(${at}) FROM inbox_claims c WHERE c.agent_id = inbox_agents.id AND c.${at} >= token_made_at ${only}) WHERE ${column} IS NULL`);
+    }
     this.sent = new SentLog(db, () => new Date(now()));
   }
 
@@ -216,21 +241,29 @@ export class AgentInbox {
     return { agent: this.agent(id)!, token };
   }
 
-  /** The one before is no longer good from the next request on. Open tasks stay. */
+  /** The one before is no longer good from the next request on. Open tasks stay. What was seen of the agent was with the token before, so it proves nothing any more. */
   renew(id: string): { agent: InboxAgent; token: string } | null {
     const token = newToken();
-    const { changes } = this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = ?, token_made_at = ?, token_ended = NULL, last_seen_at = NULL, last_route = NULL WHERE id = ?").run(hash(token), this.now(), id);
+    const { changes } = this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = ?, token_made_at = ?, token_ended = NULL, last_seen_at = NULL, last_route = NULL, last_claim_at = NULL, last_done_at = NULL, hello = NULL, hello_at = NULL WHERE id = ?").run(hash(token), this.now(), id);
     return changes ? { agent: this.agent(id)!, token } : null;
   }
 
   /** Counts from the next request on, also for a claim that is open. A later token does not bring the open tasks back. */
   revoke(id: string): InboxAgent | null {
     this.act(() => {
-      this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = NULL, token_ended = 'revoked' WHERE id = ?").run(id);
+      this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = NULL, token_ended = 'revoked', hello = NULL, hello_at = NULL WHERE id = ?").run(id);
       this.db.sqlite.prepare(`UPDATE inbox_tasks SET state = 'cancelled', reason = 'revoked', finished_at = ?, lease_until = NULL WHERE agent_id = ? AND state IN (${OPEN})`).run(this.now(), id);
     });
     // The token is what the agent's access was tied to, so its Memory Forest permission goes with it (#524).
     new ForestReadGrants(this.db).revoke(id);
+    return this.agent(id);
+  }
+
+  /** For the user alone: no request of an agent gives it out. Empty for none. */
+  setNote(id: string, given: string): InboxAgent | null {
+    const note = clean(given).trim();
+    if (note.length > INBOX_LIMITS.ownNote) throw told(TypeError, "A note can have at most {count} characters. This one has {length}.", { count: INBOX_LIMITS.ownNote, length: note.length });
+    this.db.sqlite.prepare("UPDATE inbox_agents SET note = ? WHERE id = ?").run(note || null, id);
     return this.agent(id);
   }
 
@@ -325,6 +358,15 @@ export class AgentInbox {
     this.db.sqlite.prepare("UPDATE inbox_agents SET last_seen_at = ?, last_route = ? WHERE id = ?").run(this.now(), route, agentId);
   }
 
+  /** Kept for the user to read. It takes the place of the one before, opens nothing for the agent and is no task's answer. */
+  hello(agentId: string, { about: given, can = [] }: { about: string; can?: string[] }): void {
+    const about = checkText(given, INBOX_LIMITS.about, "about");
+    if (can.length > INBOX_LIMITS.can) throw new InboxRefusal("too_long", `can takes at most ${INBOX_LIMITS.can} entries. This one has ${can.length}. Leave some out and send it again.`);
+    // One line each, so that no entry looks like several.
+    const list = can.map((one) => checkText(one, INBOX_LIMITS.canEach, "An entry of can").replace(/\s+/g, " "));
+    this.db.sqlite.prepare("UPDATE inbox_agents SET hello = ?, hello_at = ? WHERE id = ?").run(JSON.stringify({ about, can: list }), this.now(), agentId);
+  }
+
   /** How many tasks wait. */
   count(agentId: string): number {
     return this.act(() => this.db.sqlite.prepare("SELECT COUNT(*) AS n FROM inbox_tasks WHERE agent_id = ? AND state = 'waiting'").get(agentId)!.n as number);
@@ -351,6 +393,7 @@ export class AgentInbox {
       const id = randomUUID();
       sqlite.prepare("INSERT INTO inbox_claims (id, task_id, agent_id, claim_key, at, sent_id) VALUES (?, ?, ?, ?, ?, ?)").run(id, task.id as string, agentId, key ?? null, this.now(), this.leaves(agentId, task));
       sqlite.prepare("UPDATE inbox_tasks SET state = 'claimed', claims = claims + 1, claim_id = ?, lease_until = ? WHERE id = ?").run(id, this.now() + INBOX_LIMITS.leaseMs, task.id as string);
+      sqlite.prepare("UPDATE inbox_agents SET last_claim_at = ? WHERE id = ?").run(this.now(), agentId);
       return toClaimed(this.taskRow(task.id), id);
     });
   }
@@ -398,6 +441,7 @@ export class AgentInbox {
       this.sent.end(found.sent_id as string, "ok");
       if (!counts) return over(task, KEPT);
       sqlite.prepare("UPDATE inbox_tasks SET state = ?, reason = ?, finished_at = ?, lease_until = NULL WHERE id = ?").run(status, status === "failed" ? "agent" : null, this.now(), task.id as string);
+      if (status === "done") sqlite.prepare("UPDATE inbox_agents SET last_done_at = ? WHERE id = ?").run(this.now(), agentId);
       return { task: task.id as string, state: status, replayed: false };
     });
   }
@@ -505,10 +549,10 @@ function checkKey(key: string | undefined) {
   if (key !== undefined && (!key.trim() || key.length > INBOX_LIMITS.key)) throw new InboxRefusal("invalid", `key must have 1 to ${INBOX_LIMITS.key} characters.`);
 }
 
-function checkText(given: string, most: number): string {
+function checkText(given: string, most: number, what = "text"): string {
   const text = clean(given).trim();
-  if (!text) throw new InboxRefusal("invalid", "text must not be empty.");
-  if (text.length > most) throw new InboxRefusal("too_long", `text can have at most ${most} characters. This one has ${text.length}. Shorten it and send it again.`);
+  if (!text) throw new InboxRefusal("invalid", `${what} must not be empty.`);
+  if (text.length > most) throw new InboxRefusal("too_long", `${what} can have at most ${most} characters. This one has ${text.length}. Shorten it and send it again.`);
   return text;
 }
 
@@ -518,5 +562,8 @@ const toAgent = (row: Row): InboxAgent => ({
   id: row.id as string, kind: row.kind as InboxKind, name: row.name as string, createdAt: iso(row.created_at),
   token: row.token_hash !== null ? "active" : row.token_ended === "restored" ? "restored" : "revoked", tokenMadeAt: iso(row.token_made_at),
   ...(row.last_seen_at !== null && { lastSeenAt: iso(row.last_seen_at), lastRoute: row.last_route as InboxRoute }),
+  ...(row.last_claim_at !== null && { lastClaimAt: iso(row.last_claim_at) }), ...(row.last_done_at !== null && { lastDoneAt: iso(row.last_done_at) }),
+  ...(row.token_hash !== null && row.hello !== null && { hello: { at: iso(row.hello_at), ...JSON.parse(row.hello as string) as { about: string; can: string[] } } }),
+  ...(row.note !== null && { note: row.note as string }),
   waiting: row.waiting as number, claimed: row.claimed as number,
 });
