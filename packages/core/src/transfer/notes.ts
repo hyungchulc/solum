@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { basename, isAbsolute, join, posix } from "node:path";
+import type { TaskRepeat } from "../calendar/repeat.js";
 import { decoded, mapLinks, withoutCode, type WrittenLink } from "../memory/links.js";
 import { told } from "../texts.js";
 import type { OneDbRecord, RecordStatus, RecordType } from "../types.js";
@@ -66,6 +67,7 @@ export interface ReadNote {
   dueAt?: string;
   startAt?: string;
   endAt?: string;
+  repeat?: TaskRepeat;
   tags: string[];
   properties: Record<string, unknown>;
   /** The record it was exported from. */

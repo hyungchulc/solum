@@ -32,6 +32,7 @@ import { Harness } from "../models/harness.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
 import { PermissionStore } from "../security/permissions.js";
 import { SentLog } from "../models/sentLog.js";
+import { QuickWriteHistory } from "../capture/quickWriteModel.js";
 import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
 import { NativeCaptureWriter } from "../reprise/nativeCaptureWriter.js";
@@ -93,6 +94,8 @@ async function everything() {
   void new CliPermissionStore(db);
   void new TaskRoutingStore(db);
   void new WorkspaceLayoutStore(db);
+  // Its table comes with the first entry.
+  const written = new QuickWriteHistory(db); written.add({ kind: "write", app: "Invented", request: "", result: "invented" }); written.clear();
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
   new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new AnswerEvalCases(db); new LimitLog(db); new ApiKeys(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
@@ -299,7 +302,7 @@ describe("an export of everything", () => {
     put(join(workspace, "credentials-calendar/one"), "SECRET-calendar");
     db.sqlite.exec(`INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'SECRET-file', 1, '', NULL, 1, NULL, '{"error":"SECRET-problem"}');
       INSERT INTO calendars VALUES ('d', 'c', 'https://calendar.example/SECRET-href', 'Team', 1, 'SECRET-token', NULL);
-      INSERT INTO calendar_files VALUES ('d', 'SECRET-href', 'SECRET-etag', NULL, 0, 0); INSERT INTO calendar_events VALUES ('d', 'u', '', 'SECRET-href', 'm', 0, 'SECRET-seen', 0);
+      INSERT INTO calendar_files VALUES ('d', 'SECRET-href', 'SECRET-etag', NULL, 1, 0, 'SECRET-unread'); INSERT INTO calendar_events VALUES ('d', 'u', '', 'SECRET-href', 'm', 0, 'SECRET-seen', 0);
       INSERT INTO calendar_writes (calendar_id, writes) VALUES ('d', 1); INSERT INTO calendar_event_writes (calendar_id, uid, wish) VALUES ('d', 'SECRET-uid', 'SECRET-wish');
       INSERT INTO calendar_task_lists (id, account_id, href, name, chosen, mark) VALUES ('l', 'c', 'https://calendar.example/SECRET-href', 'Errands', 1, 'SECRET-mark');
       INSERT INTO calendar_tasks (list_id, uid, href, etag, record_id, seen) VALUES ('l', 'u', '/SECRET-href', 'SECRET-etag', 'm', 'SECRET-seen');`);

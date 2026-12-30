@@ -27,6 +27,7 @@ It stays on until you leave it, also after a crash, a restart, a restore of a ba
 | Models | Only Claude, Codex, the models of Ollama and models with [your own API key](security.md#models) get a request; Grok, Gemini (`agy`) and OpenCode get nothing, see [below](#what-solum-cannot-promise). That holds for each of their models too, such as `opencode/…` and `agy/…`, and for everything that asks a model, not only for chats. Auto passes them over. |
 | Agents through MCP | They can read. Every tool that changes something is refused before anything is written, also into the audit log and the log of permissions. A read that needs a Memory Forest grant asks for nothing and records no prompt. The refusal does not say why. |
 | The inbox for agents | It answers `503`, without a reason. You cannot leave a task either, because its text would be stored. |
+| [Quick write](quick-write.md) | Works, and keeps nothing: its list gets no entry. Without "answers may use what is there", no memory goes to the model. The Mac app recognizes no speech by itself then. |
 | Imports | Refused: chats, notes and captures from Reprise. A running import from Reprise is stopped and can go on later. |
 | Tools of MCP servers | Off, because Solum cannot see what a tool or its server keeps. A call that waited for your yes is dropped. |
 | Plugins of the app | They run, but they can make no record and change nothing in their storage, and are told no reason. What one prints when it fails is not noted. |
@@ -50,6 +51,7 @@ Besides that, in a session:
 
 - the row of the session itself, until you leave it,
 - in the log of permissions and in the security audit, that an agent has read something through MCP: the time, the way in, the agent's own name, the name of the tool and the scope of its grant, never what it asked or got. Without it, an agent could read unseen just then. Changes that you make to what is allowed are there too, and so is that a plugin was started. When you look at the permissions for the first time, it notes what was allowed before,
+- when Solum tells that a task is due or an event begins: the id of the record, its date and the moment. The message itself has no title then. Without it, it would come again,
 - a counter that makes permissions for a capture from before invalid (`native_capture_policy`),
 - a message that was on its way for a connection when the session began is marked as held, or as waiting again,
 - that solumd is running, by the time of a small file in `recovery/`, so that the next start knows of a crash and about when it was. The log of errors gets nothing,

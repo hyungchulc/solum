@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
+import { addColumn, type OneDb, type UpdateRecordInput } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { isIncognito } from "../incognito/session.js";
+import { DueReminders } from "../reminders/due.js";
 import { Credentials } from "../security/credentials.js";
 import { lockedAs } from "../security/passwordGate.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
@@ -10,8 +11,9 @@ import type { ExclusionRules, OneDbRecord } from "../types.js";
 import { CalDav, type Lookup } from "./caldav.js";
 import { freeEvent } from "./events.js";
 import { AGAIN, EventWriting, type CalendarPlace, type EventWritingChange, type EventWritingInfo, type Field, type Fields, type Written } from "./eventWriting.js";
+import { IcsFeed, type Feed } from "./feed.js";
 import { parseIcs, type IcsCalendar, type IcsEvent } from "./ics.js";
-import { CalendarError, digest, IcsFeed, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
+import { CalendarError, digest, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
 import { occurrencesOf, type Occurrence } from "./recurrence.js";
 import { TaskLists, type TaskListChange, type TaskListInfo } from "./taskLists.js";
 
@@ -43,7 +45,7 @@ CREATE TABLE IF NOT EXISTS calendars (
   synced_at TEXT,
   UNIQUE (account_id, href)
 );
--- A file of a calendar, with one event or a whole feed. None of its text is here.
+-- A file of a calendar, with one event or a whole feed. Of its text, only the titles of a few events that could not be read are here.
 CREATE TABLE IF NOT EXISTS calendar_files (
   calendar_id TEXT NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
   href TEXT NOT NULL,
@@ -52,6 +54,8 @@ CREATE TABLE IF NOT EXISTS calendar_files (
   again_at TEXT,
   unread INTEGER NOT NULL,
   withheld INTEGER NOT NULL,
+  -- Which ones of the unread, for the panel.
+  unread_names TEXT,
   PRIMARY KEY (calendar_id, href)
 ) WITHOUT ROWID;
 -- Which event became which record. It stays when the record goes, so that what the user has deleted does not come back.
@@ -80,6 +84,8 @@ const BACK = 90 * DAY, AHEAD = 180 * DAY;
 const ALWAYS = { from: -Infinity, to: Infinity };
 const EVERY_MS = 15 * 60_000, FIRST_WAIT_MS = 5 * 60_000, LONGEST_WAIT_MS = 6 * 3_600_000;
 const MOST_RECORDS = 10_000;
+/** How many of the events that could not be read are named. */
+const NAMED = 5;
 /** Who it was, in the history and in the trash. */
 export const CALENDAR_ACTOR = "calendar";
 
@@ -91,7 +97,13 @@ export interface CalendarInfo extends EventWritingInfo {
   events: number;
   /** Events that Solum could not read, or not all of them, and events or notes that the exclusion rules have kept out. */
   unread: number; withheld: number;
+  /** Solum tells before its events begin. */
+  tells: boolean;
+  /** The first few of the unread ones, as far as something of them could be read. */
+  unreadNames: UnreadName[];
 }
+/** `date` is a day, `YYYY-MM-DD`. */
+export interface UnreadName { title?: string; date?: string }
 export interface CalendarAccountInfo {
   id: string; kind: CalendarKind; name: string; host: string; username?: string; enabled: boolean; lastOk?: string; nextAt?: string;
   /** `signIn`: only the user can go on, such as with another password. `locked`: the keychain did not give out the password. */
@@ -100,7 +112,7 @@ export interface CalendarAccountInfo {
   /** Each is only read until the user allows more. */
   calendars: CalendarInfo[];
   /** Its lists of tasks, which can be written to as well. */
-  taskLists: TaskListInfo[];
+  taskLists: (TaskListInfo & { /** Solum tells when its tasks are due. */ tells: boolean })[];
 }
 
 /** `url` is what the user wrote, or where the domain led. */
@@ -122,6 +134,7 @@ export class Calendars {
   private readonly trash: RecordTrash;
   private readonly taskLists: TaskLists;
   private readonly writing: EventWriting;
+  private readonly due: DueReminders;
   private readonly running = new Map<string, { stop: AbortController; done: Promise<void> }>();
   private closed = false;
   /** One after the other, so that the same calendar is not connected twice while the keychain is asked. */
@@ -129,9 +142,11 @@ export class Calendars {
 
   constructor(private readonly db: OneDb, private readonly rules: () => ExclusionRules, private readonly options: { now?: () => Date; zone?: string; lookup?: Lookup } = {}) {
     db.sqlite.exec(TABLES);
+    addColumn(db, "calendar_files", "unread_names", "TEXT");
     this.credentials = new Credentials(db.workspaceDir, "credentials-calendar");
     this.trash = new RecordTrash(db);
     const about = { now: () => this.now(), zone: () => this.zone(), actor: CALENDAR_ACTOR };
+    this.due = new DueReminders(db);
     this.taskLists = new TaskLists(db, this.trash, rules, about);
     this.writing = new EventWriting(db, (text, etag, calendar, own) => this.written(text, etag, calendar, own), about);
   }
@@ -146,16 +161,17 @@ export class Calendars {
       (SELECT COUNT(*) FROM calendar_events e JOIN records r ON r.id = e.record_id WHERE e.calendar_id = c.id) AS events,
       (SELECT COALESCE(SUM(unread), 0) FROM calendar_files f WHERE f.calendar_id = c.id) AS unread,
       (SELECT COALESCE(SUM(withheld), 0) FROM calendar_files f WHERE f.calendar_id = c.id) AS withheld
-      FROM calendars c WHERE account_id = ? ORDER BY name COLLATE NOCASE, id`);
+      FROM calendars c WHERE account_id = ? ORDER BY name COLLATE NOCASE, id`), names = sqlite.prepare("SELECT unread_names FROM calendar_files WHERE calendar_id = ? AND unread_names IS NOT NULL ORDER BY href LIMIT ?");
     return (sqlite.prepare("SELECT * FROM calendar_accounts ORDER BY created_at, id").all() as Row[]).map((row) => ({
       id: row.id as string, kind: row.kind as CalendarKind, name: row.name as string, host: row.host as string, enabled: !!row.enabled, running: this.running.has(row.id as string),
       ...(row.username && { username: row.username as string }), ...(row.last_ok && { lastOk: row.last_ok as string }), ...(row.next_at && { nextAt: row.next_at as string }),
       ...(row.problem && { problem: JSON.parse(row.problem as string) as CalendarAccountInfo["problem"] }),
       calendars: (calendars.all(row.id!) as Row[]).map((one) => ({
         id: one.id as string, name: one.name as string, chosen: !!one.chosen, ...(one.synced_at && { syncedAt: one.synced_at as string }),
-        events: one.events as number, unread: one.unread as number, withheld: one.withheld as number, ...this.writing.info(one.id as string),
+        events: one.events as number, unread: one.unread as number, withheld: one.withheld as number,
+        unreadNames: (names.all(one.id!, NAMED) as Row[]).flatMap((file) => JSON.parse(file.unread_names as string) as UnreadName[]).slice(0, NAMED), ...this.writing.info(one.id as string), tells: this.due.tells(one.id as string),
       })),
-      taskLists: this.taskLists.of(row.id as string),
+      taskLists: this.taskLists.of(row.id as string).map((list) => ({ ...list, tells: this.due.tells(list.id) })),
     }));
   }
 
@@ -191,7 +207,7 @@ export class Calendars {
   /** The address, or its name and password, as the user gave them, and what is there. */
   private async meet(kind: CalendarKind, address: string, username: string | undefined, password: string | undefined, signal: AbortSignal): Promise<{ secret: Secret; name?: string; calendars: FoundCalendar[] }> {
     if (kind === "ics") {
-      const url = typedAddress(address), { text } = (await new IcsFeed(url).read(signal))!, { name } = feedOf(text);
+      const url = typedAddress(address), { feed: { name } } = (await this.feedAt(url).read(signal))!;
       return { secret: { url: url.href }, ...(name && { name: name.slice(0, 80) }), calendars: [{ href: "", name: name?.slice(0, 200) || url.host }] };
     }
     if (!username || !password) throw told(TypeError, "Write your name at the calendar server and its password.");
@@ -214,6 +230,8 @@ export class Calendars {
     }
   }
 
+  private feedAt(url: URL) { return new IcsFeed(url, () => this.now().getTime() - BACK); }
+
   private async secretOf(row: Row, signal?: AbortSignal): Promise<Secret | undefined> {
     const text = await this.credentials.get(row.secret_file as string, signal);
     return text === undefined ? undefined : JSON.parse(text) as Secret;
@@ -227,7 +245,7 @@ export class Calendars {
       error.signIn = true;
       throw error;
     }
-    return row.kind === "ics" ? new IcsFeed(new URL(secret.url)) : new CalDav(new URL(secret.url), { username: row.username as string, password: secret.password ?? "" }, secret.homes);
+    return row.kind === "ics" ? this.feedAt(new URL(secret.url)) : new CalDav(new URL(secret.url), { username: row.username as string, password: secret.password ?? "" }, secret.homes);
   }
 
   /** Another password, or for a subscription another address. What came in stays connected. */
@@ -272,7 +290,7 @@ export class Calendars {
   async choose(id: string, calendar: string, chosen: boolean): Promise<CalendarAccountInfo | null> {
     const { changes } = this.db.sqlite.prepare("UPDATE calendars SET chosen = ? WHERE id = ? AND account_id = ?").run(Number(chosen), calendar, id);
     if (!changes) return null;
-    if (!chosen) this.writing.end(calendar);
+    if (!chosen) { this.writing.end(calendar); this.due.setTells(calendar, false); }
     if (chosen) this.db.sqlite.prepare("UPDATE calendar_accounts SET next_at = ? WHERE id = ? AND next_at IS NOT NULL").run(this.later(0), id);
     await this.halt(id);
     if (chosen) void this.sync(id);
@@ -280,7 +298,18 @@ export class Calendars {
   }
 
   /** What the user decides about a list of tasks. Null when it is not there. */
-  async changeTasks(id: string, list: string, change: TaskListChange): Promise<CalendarAccountInfo | null> { return this.taskLists.change(id, list, change) ? this.anew(id) : null; }
+  async changeTasks(id: string, list: string, change: TaskListChange): Promise<CalendarAccountInfo | null> {
+    if ("chosen" in change && !change.chosen) this.due.setTells(list, false);
+    return this.taskLists.change(id, list, change) ? this.anew(id) : null;
+  }
+
+  /** Whether Solum tells of what is in this calendar or list. Only of one that it reads. Nothing is asked for at the server. */
+  changeTells(id: string, place: string, on: boolean): CalendarAccountInfo | null {
+    const account = this.get(id), one = [...account?.calendars ?? [], ...account?.taskLists ?? []].find((each) => each.id === place);
+    if (!one || (on && !one.chosen)) return null;
+    this.due.setTells(place, on, this.now());
+    return this.get(id);
+  }
 
   /** The same for what goes to a calendar with events. */
   async changeEvents(id: string, calendar: string, change: EventWritingChange): Promise<CalendarAccountInfo | null> { return this.writing.change(id, calendar, change) ? this.anew(id) : null; }
@@ -300,9 +329,11 @@ export class Calendars {
     this.db.sqlite.prepare("UPDATE calendar_accounts SET enabled = 0 WHERE id = ?").run(id);
     await this.halt(id);
     this.db.transaction(() => {
+      this.db.sqlite.prepare("DELETE FROM due_sources WHERE id IN (SELECT id FROM calendars WHERE account_id = ?1 UNION SELECT id FROM calendar_task_lists WHERE account_id = ?1)").run(id);
       // An event that was made here has the id of its record as its UID. It did not come from there, and stays.
       const records = this.db.sqlite.prepare("SELECT DISTINCT record_id FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id WHERE c.account_id = ? AND e.uid <> e.record_id").all(id) as Row[];
       if (!keep) for (const record of [...records.map(({ record_id: event }) => event as string), ...this.taskLists.cameFrom(id)]) this.trash.put(record, "desktop_ui");
+      this.taskLists.releaseAccount(id);
       this.db.sqlite.prepare("DELETE FROM calendar_accounts WHERE id = ?").run(id);
     });
     await this.credentials.forget(row.secret_file as string);
@@ -361,7 +392,7 @@ export class Calendars {
         // One calendar that is not there any more does not keep the others from being read.
         try {
           const whole = await this.read(provider, row, calendar, signal);
-          if (whole && provider instanceof CalDav) await this.writing.push(provider, { id: calendar.id as string, name: calendar.name as string, host: row.host as string, href: calendar.href as string }, check, signal);
+          if (whole && provider instanceof CalDav) await this.writing.push(provider, { id: calendar.id as string, name: calendar.name as string, host: row.host as string, href: calendar.href as string, ...(row.username && { user: row.username as string }) }, check, signal);
         } catch (error) {
           signal.throwIfAborted();
           if (error instanceof Ended || (error as CalendarError).signIn) throw error;
@@ -388,7 +419,7 @@ export class Calendars {
 
   /** False when so much is missing at once that nothing goes on before the user has said what to do. */
   private async read(provider: CalendarProvider, account: Row, calendar: Row, signal: AbortSignal): Promise<boolean> {
-    const { sqlite } = this.db, id = calendar.id as string, now = this.now().toISOString(), place = { id, name: calendar.name as string, host: account.host as string };
+    const { sqlite } = this.db, id = calendar.id as string, now = this.now().toISOString(), place = { id, name: calendar.name as string, host: account.host as string, ...(account.username && { user: account.username as string }) };
     const known = new Map((sqlite.prepare("SELECT href, etag, again_at FROM calendar_files WHERE calendar_id = ?").all(id) as Row[]).map((file) => [file.href as string, { etag: file.etag as string | null, stale: file.again_at !== null && String(file.again_at) <= now }]));
     const kept = this.unconnected(), gone: string[] | undefined = this.writing.guards(id) ? [] : undefined;
     // Each file is a step of its own, with what is known of it. After a stop, the ones that are in are not asked for again.
@@ -426,8 +457,8 @@ export class Calendars {
       sqlite.prepare("UPDATE calendars SET token = ?, synced_at = ? WHERE id = ?").run(change.token, this.now().toISOString(), id);
       return;
     }
-    const save = (etag: string | null, again: string | null, unread: number, withheld: number) => sqlite.prepare(`INSERT INTO calendar_files VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT DO UPDATE SET etag = excluded.etag, again_at = excluded.again_at, unread = excluded.unread, withheld = excluded.withheld`).run(id, change.href, etag, again, unread, withheld);
+    const save = (etag: string | null, again: string | null, unread: number, withheld: number, names: UnreadName[] = []) => sqlite.prepare(`INSERT INTO calendar_files (calendar_id, href, etag, again_at, unread, withheld, unread_names) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT DO UPDATE SET etag = excluded.etag, again_at = excluded.again_at, unread = excluded.unread, withheld = excluded.withheld, unread_names = excluded.unread_names`).run(id, change.href, etag, again, unread, withheld, names.length ? JSON.stringify(names) : null);
     const links = sqlite.prepare("SELECT * FROM calendar_events WHERE calendar_id = ? AND href = ? AND gone = 0").all(id, change.href) as Row[];
     if ("gone" in change) {
       for (const link of links) this.toTrash(link, keep);
@@ -436,25 +467,27 @@ export class Calendars {
       return;
     }
     if ("missing" in change) { save(null, this.later(0), 1, 0); return; }
-    let file: IcsCalendar;
-    // A feed is all there is. One damaged event of a calendar is not, and it can be right again later.
-    try { file = change.href === "" ? feedOf(change.text) : parseIcs(change.text); } catch (error) {
-      if (change.href === "") throw error;
+    let file: Feed | IcsCalendar;
+    // One damaged event of a calendar can be right again later. A feed that is damaged as a whole does not get here.
+    try { file = "feed" in change ? change.feed : parseIcs(change.text); } catch {
       save(change.etag, this.later(AGAIN), 1, 0);
       return;
     }
-    const now = this.now().getTime(), window = { from: now - BACK, to: now + AHEAD }, groups = new Map<string, IcsEvent[]>(), unclear = new Set(file.skippedUids);
+    const now = this.now().getTime(), window = { from: now - BACK, to: now + AHEAD }, groups = new Map<string, IcsEvent[]>(), unclear = new Set(file.skipped?.map(({ uid }) => uid));
     // Some feeds leave the UID out. Such an event is another one when its time or its title changes.
     for (const event of file.events) { const uid = event.uid ?? `solum:${digest(event.start.value + event.summary)}`; groups.set(uid, [...groups.get(uid) ?? [], event]); }
+    const names: UnreadName[] = [], name = (one: UnreadName) => { const named = names.length < NAMED && this.nameOf(one, calendar); if (named) names.push(named); };
+    file.skipped?.forEach(name);
     let unread = file.skippedEvents, withheld = 0, room = MOST_RECORDS - Number(sqlite.prepare("SELECT COUNT(*) AS count FROM calendar_events WHERE calendar_id = ?").get(id)!.count);
     const here = this.zone(), present = new Set<string>(), verdicts = new Map<IcsEvent, Fields | null>();
     // What it takes to write its event, where the user lets Solum do that.
-    const mine = this.writing.on(id) ? this.writtenIn(file, change.text, change.etag, calendar) : undefined, single = mine && "event" in mine ? mine : undefined;
+    const mine = "text" in change && this.writing.on(id) ? this.writtenIn(file as IcsCalendar, change.text, change.etag, calendar) : undefined, single = mine && "event" in mine ? mine : undefined;
     const etag = mine && sqlite.prepare("SELECT etag FROM calendar_files WHERE calendar_id = ? AND href = ?").get(id, change.href)?.etag;
     let lasting = unread > 0;
     for (const [uid, events] of groups) {
       const { found, unclear: some } = occurrencesOf(events, single && sqlite.prepare("SELECT 1 FROM calendar_events WHERE calendar_id = ? AND uid = ? AND day = ''").get(id, uid) ? ALWAYS : window, here);
-      if (some) { unclear.add(uid); unread++; }
+      const about = events.find(({ recurrenceId }) => !recurrenceId) ?? events[0]!, unreadOne = () => { unread++; name({ title: about.summary, date: about.start.value }); };
+      if (some) { unclear.add(uid); unreadOne(); }
       lasting ||= some || found.length > 0 || events.some(({ recurrence }) => recurrence);
       // It has begun to repeat. The record is the first one of the row now.
       if (found[0]?.day && !found.some(({ day }) => !day)) sqlite.prepare("UPDATE OR IGNORE calendar_events SET day = ? WHERE calendar_id = ? AND uid = ? AND day = ''").run(found[0].day, id, uid);
@@ -470,7 +503,7 @@ export class Calendars {
         const { day } = occurrence, fields = fieldsOf(words, uid, occurrence), back = single && this.writing.mine(calendar, uid, single);
         const made = this.put({ calendar: id, uid, day, href: change.href, starts: occurrence.starts }, fields, kept, room > 0);
         back?.();
-        if (made === "new") room--; else if (made === "full") { unread++; break; }
+        if (made === "new") room--; else if (made === "full") { unreadOne(); break; }
       }
       if (mine) this.writing.saw(calendar, uid, mine, change.etag !== null && etag === change.etag);
     }
@@ -479,7 +512,7 @@ export class Calendars {
     for (const link of sqlite.prepare("SELECT * FROM calendar_events WHERE calendar_id = ? AND href = ? AND gone = 0").all(id, change.href) as Row[]) {
       if (!present.has(`${link.uid}\n${link.day}`) && !unclear.has(link.uid as string) && !unclear.has("") && Number(link.starts) >= over) this.toTrash(link);
     }
-    save(change.etag, lasting ? this.later(AGAIN) : null, unread, withheld);
+    save(change.etag, lasting ? this.later(AGAIN) : null, unread, withheld, names);
   }
 
   /** The event of a file as One DB has it, when Solum may write it. The server has to say which version this is, or one would be written over another. */
@@ -493,12 +526,18 @@ export class Calendars {
     try { return this.writtenIn(parseIcs(text), text, etag, calendar, own); } catch { return { held: 1 }; }
   }
 
+  /** What is said of an event that could not be read. A title that the exclusion rules keep out is not shown here either. */
+  private nameOf({ title = "", date }: UnreadName, { host }: CalendarPlace): UnreadName | undefined {
+    const words = title.trim().slice(0, 100), shown = words && evaluateIngestFilter({ kind: "notification", site: host, title: words, body: "" }, this.rules()).allowed ? words : "";
+    return shown || date ? { ...(shown && { title: shown }), ...(date && { date: date.slice(0, 10) }) } : undefined;
+  }
+
   /** What the exclusion rules let in: null for none of it, and without `body` when only that stays out. */
-  private wordsOf(event: IcsEvent, { name, host }: { name: string; host: string }, own = false): Fields | null {
+  private wordsOf(event: IcsEvent, { name, host, user }: CalendarPlace, own = false): Fields | null {
     const allowed = (title: string, body = "") => own || evaluateIngestFilter({ kind: "notification", site: host, title, body }, this.rules()).allowed;
     if (!allowed(event.summary, event.location)) return null;
     const link = event.url && /^https?:\/\//i.test(event.url) && URL.canParse(event.url) ? event.url : null, body = event.description ?? "";
-    return { title: event.summary.trim() || name, ...(allowed("", body) && { body }), calendar: name, location: event.location ?? null, link };
+    return { title: event.summary.trim() || name, ...(allowed("", body) && { body }), calendar: name, location: event.location ?? null, link, answer: user && event.declinedBy?.includes(user.toLowerCase()) ? "declined" : null };
   }
 
   private toTrash({ calendar_id: calendar, uid, day, record_id: record }: Row, keep = false) {
@@ -549,11 +588,6 @@ export class Calendars {
 }
 
 const fieldsOf = (words: Fields, uid: string, { day, startAt, endAt, zone }: Occurrence): Fields => ({ ...words, startAt, endAt: endAt ?? null, timeZone: zone ?? null, calendarEvent: `${uid} ${day}`.trim() });
-
-/** A whole subscription. A page that asks for a sign-in is none. */
-function feedOf(text: string): IcsCalendar {
-  try { return parseIcs(text.replace(/^\ufeff/, "")); } catch { throw told(CalendarError, "What is at this address is not a calendar that Solum can read."); }
-}
 
 /** Looks each minute which calendar is due. */
 export function startCalendars(calendars: Calendars, { intervalMs = 60_000 }: { intervalMs?: number } = {}): () => Promise<void> {
