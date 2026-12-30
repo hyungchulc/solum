@@ -1,3 +1,5 @@
+import type { ProgramView } from "./models/programs.js";
+
 // Wire contract: messages are static system labels, never raw provider output or file paths.
 export const DOCTOR_MESSAGES = [
   "Database not initialized. Start Solum once to create it.",
@@ -18,6 +20,8 @@ export const DOCTOR_MESSAGES = [
   "Could not bind the loopback port. Check networking permissions.",
   "Loopback port is available.",
   "CLI is unavailable or not supported. Install a supported CLI if you intend to use it.",
+  "The program that you chose for this is gone. Choose one in Settings → Models. Solum takes no other one by itself.",
+  "The program with this name is another one, so Solum sends nothing to it.",
   "CLI reported a signed-in account.",
   "CLI needs no account for the models that Solum asks. No model was asked.",
   "CLI is not signed in. Sign in through its own terminal command.",
@@ -60,4 +64,5 @@ export const DOCTOR_MESSAGES = [
 ] as const;
 export type DoctorMessage = typeof DOCTOR_MESSAGES[number];
 export interface DoctorCheck { id: string; status: "pass" | "warn" | "fail"; message: DoctorMessage }
-export interface DoctorReport { version: 1; checks: DoctorCheck[]; workspace?: string }
+/** `programs` has whole paths for the app. A text of the report says them only as `doctor.ts` allows. */
+export interface DoctorReport { version: 1; checks: DoctorCheck[]; workspace?: string; programs?: ProgramView[] }

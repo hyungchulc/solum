@@ -33,6 +33,8 @@ export * from "./cliStart.js";
 export * from "./noAi.js";
 export * from "./namedChoices.js";
 export { catalogIdentity } from "./catalogProcess.js";
+export * from "./programs.js";
+export * from "./programChoice.js";
 export * from "./apiVendors.js";
 export * from "./apiKeys.js";
 export * from "./chatMemory.js";

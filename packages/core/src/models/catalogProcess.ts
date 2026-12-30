@@ -2,16 +2,34 @@ import {spawn} from "node:child_process";
 import {access,constants,mkdtemp,realpath,rm,stat} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {delimiter,join} from "node:path";
+import {chosenProgram} from "./programChoice.js";
 
-/** Existing PATH lookup, shared by model execution and fixed metadata probes. */
-export async function findExecutable(command:string):Promise<string|undefined>{
-  const extensions=process.platform==="win32"?(process.env.PATHEXT??".EXE;.CMD;.BAT").split(";"):[""];
-  for(const dir of (process.env.PATH??"").split(delimiter).filter(Boolean)){
-    for(const ext of extensions){
-      const path=join(dir,command+ext);
-      try{await access(path,constants.X_OK);if((await stat(path)).isFile())return path;}catch{}
-    }
+/** Every program with this name on the PATH, in its order. */
+async function* onPath(command:string,env:NodeJS.ProcessEnv):AsyncGenerator<string>{
+  const extensions=process.platform==="win32"?(env.PATHEXT??".EXE;.CMD;.BAT").split(";"):[""];
+  for(const dir of (env.PATH??"").split(delimiter).filter(Boolean))for(const ext of extensions){
+    const path=join(dir,command+ext);
+    if(await canStart(path))yield path;
   }
+}
+const canStart=async(path:string)=>{try{await access(path,constants.X_OK);return (await stat(path)).isFile();}catch{return false;}};
+
+/** The one program that Solum uses for a command: the first on the PATH, or the one that the user has chosen. When that one is gone there
+ * is none, because another one in its place would be a choice of Solum. Shared by model execution and fixed metadata probes. */
+export async function findExecutable(command:string,env:NodeJS.ProcessEnv=process.env):Promise<string|undefined>{
+  const own=chosenProgram(command);
+  if(own!==undefined)return await canStart(own)?own:undefined;
+  for await(const path of onPath(command,env))return path;
+}
+
+/** All that are there, whatever was chosen. Two names of the same file count once. */
+export async function findExecutables(command:string,env:NodeJS.ProcessEnv=process.env):Promise<string[]>{
+  const found=new Map<string,string>();
+  for await(const path of onPath(command,env)){
+    const real=await realpath(path).catch(()=>path);
+    if(!found.has(real))found.set(real,path);
+  }
+  return [...found.values()];
 }
 
 export interface CatalogIdentity{executable:string;key:string}
@@ -27,14 +45,14 @@ export async function catalogIdentity(path:string):Promise<CatalogIdentity|undef
 /** These are fixed CLI metadata commands, never a prompt or a sign-in. Keep
  * output bounded, temporary working directory, no shell, no raw output logs.
  * The AGY list is an account catalog read; callers gate it after setup. */
-export async function metadataCommand(executable:string,command:"claude-help"|"agy-help"|"agy-models"|"grok-models"):Promise<{stdout:string;stderr:string}|undefined>{
+export async function metadataCommand(executable:string,command:"claude-help"|"agy-help"|"agy-models"|"grok-models"|"version"):Promise<{stdout:string;stderr:string}|undefined>{
   let cwd:string;try{cwd=await mkdtemp(join(tmpdir(), "solum-model-catalog-"));}catch{return;}
-  const args=command==="agy-models"||command==="grok-models"?["models"]:["--help"];
+  const args=command==="agy-models"||command==="grok-models"?["models"]:command==="version"?["--version"]:["--help"];
   try{
     return await new Promise(resolve=>{
       const group=process.platform!=="win32";
       const child=spawn(executable,args,{cwd,stdio:["ignore","pipe","pipe"],windowsHide:true,detached:group,
-        env:{...process.env,...(command==="claude-help"&&{DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"}),...(command==="grok-models"&&{GROK_MEMORY:"0",GROK_DISABLE_AUTOUPDATER:"1",GROK_SUBAGENTS:"0",GROK_GOAL:"0",GROK_WEB_FETCH:"0",GROK_WRITE_FILE:"0",GROK_SANDBOX:"read-only"})}});
+        env:{...process.env,...((command==="claude-help"||command==="version")&&{DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"}),...((command==="grok-models"||command==="version")&&{GROK_MEMORY:"0",GROK_DISABLE_AUTOUPDATER:"1",GROK_SUBAGENTS:"0",GROK_GOAL:"0",GROK_WEB_FETCH:"0",GROK_WRITE_FILE:"0",GROK_SANDBOX:"read-only"})}});
       let done=false,bytes=0,stdout:Buffer[]=[],stderr:Buffer[]=[];
       const stop=()=>{if(child.pid===undefined)return;try{if(group)process.kill(-child.pid,"SIGKILL");else child.kill("SIGKILL");}catch{}};
       const finish=(good:boolean,terminate=false)=>{if(done)return;done=true;clearTimeout(timer);if(terminate)stop();

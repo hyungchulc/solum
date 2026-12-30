@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isOther, programSaid } from "./programs.js";
 import { checkSignIn, findExecutable } from "./providers.js";
 import type { ModelLimit } from "./limits.js";
 
@@ -116,7 +117,7 @@ export async function refreshQuotaStatus(signal?: AbortSignal, {supportedOnly=fa
   const deadline = AbortSignal.timeout(20_000), bounded = signal ? AbortSignal.any([deadline, signal]) : deadline;
   return (await Promise.all((supportedOnly ? ["codex", "agy"] : ["codex", "claude", "grok", "agy"]).map(async model => {
     const path = await findExecutable(model);
-    if (!path || bounded.aborted) return undefined;
+    if (!path || bounded.aborted || isOther(model, await programSaid(path))) return undefined;
     const supported = model === "codex" || model === "agy";
     // Current Grok Build help does not expose whoami; an unknown positional command could be a prompt.
     const signIn = model === "grok" ? null : await checkSignIn(model, { signal: bounded, timeoutMs: 4_000 });

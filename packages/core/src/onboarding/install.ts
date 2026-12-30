@@ -7,7 +7,9 @@ import { delimiter, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { checkSignIn, findExecutable } from "../models/providers.js";
-import { textOf, told, type SolumText } from "../texts.js";
+import { chosenProgram } from "../models/programChoice.js";
+import { programProblem } from "../models/programs.js";
+import { inEnglish, textOf, told, withText, type SolumText } from "../texts.js";
 
 /** An AI program that Solum can sign in to, and fetch where its maker lets anybody check what was fetched. */
 export interface Installer {
@@ -337,6 +339,9 @@ export class AiInstaller {
     const own = join(programFolder(this.tools.home), now.id), cwd = await mkdtemp(join(tmpdir(), "solum-install-"));
     try {
       if (!(await runs(own))) {
+        // With a chosen one that is gone, the user decides first which one it is to be. One that is put back where it was needs no choice.
+        const problem = chosenProgram(now.id) === own ? undefined : await programProblem(now.id);
+        if (problem) throw withText(new Error(inEnglish(problem)), problem);
         // One from elsewhere is there to be signed in to. It is not what this would have installed, so it is not called that.
         if (await findExecutable(now.id)) throw told(Error, "{product} is on this computer already. Sign in to it.", { product });
         now.step = "download";
@@ -373,6 +378,8 @@ export class AiInstaller {
     try {
       let program: Program;
       // The one that Solum asks in the chat as well.
+      const problem = onlyOwn ? undefined : await programProblem(now.id);
+      if (problem) throw withText(new Error(inEnglish(problem)), problem);
       const there = await runs(own), found = onlyOwn ? undefined : await findExecutable(now.id);
       if (!there && !found) throw told(Error, "{product} is not on this computer any more.", { product });
       if (!found || there && await realpath(found) === await realpath(own)) program = await this.verified(installer, await realpath(own), env, cwd, within(CHECK_MS)).catch(late);
