@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState,type RefObject} from 'react'
+import {Paperclip,X} from 'lucide-react'
 import {useApi} from '../workspace'
-import type {Bootstrap,Api} from '../api'
+import type {AttachmentMeta,Bootstrap,Api} from '../api'
 import {isChoosing} from '../../../../packages/core/src/settings/settings'
 import {MODE_NAMES} from '../modelChoice'
 import {HomeModelControls,availabilityOfChoice} from './HomeModelControls'
@@ -11,7 +12,9 @@ import {useOverlayExchange} from '../useOverlayExchange'
 import {noteOverlayAsk} from '../overlayPlace'
 import {useI18n} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
-import {AllowCall,alwaysOf,ToolsUsed,type Decision} from './ChatTools'
+import {AllowCall,alwaysOf,ToolsUsed,useMyTools,type Decision} from './ChatTools'
+import {helpOf,offersTools,searchesWeb} from '../homeHelp'
+import type {SourceDoor} from './ContextSources'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
 import {ChatAnswer} from './ChatAnswer'
 import {TaskReceiptList} from './TaskReceipt'
@@ -20,7 +23,7 @@ import {errorMessage} from './ui'
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
-export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,quickAsk=false}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;quickAsk?:boolean}) {
+export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,quickAsk=false,openSource,moment}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;quickAsk?:boolean;openSource?:SourceDoor;moment?:{id:string;name:string;text:boolean}}) {
   const api=useApi(),{t,locale}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,flush,refresh,retryLocal,useRemote}=canonical
   const currentExchange=useOverlayExchange(workspaceKey,snapshot)
@@ -57,6 +60,9 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const needsYes=!!model&&unasked(model)
   const allowedModels=(models??[]).filter(item=>!localOnly||isLocal(item.id)).map(item=>unasked(item.id)?{...item,available:false,name:item.name+' · '+t('May learn from what you send')}:item)
   const friendly=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):models?.find(item=>item.id===id)?.name??({claude:'Claude',codex:'Codex',agy:'Gemini',grok:'Grok','cursor-agent':'Cursor',opencode:'OpenCode','solum-local':'Solum Local'} as Record<string,string>)[id]??(id.startsWith('ollama/')?id.slice(7)+' (Ollama)':id)
+  // The same help as on Home. solumd leaves the web out when that is off in the settings.
+  const mine=useMyTools('chat',true,true)
+  const web=!localOnly&&!!model&&searchesWeb(models??[],model),tools=!localOnly&&!!model&&offersTools(model,mine)
   const [pending,setPending]=useState(false),[sending,setSending]=useState(false),[failure,setFailure]=useState('')
   const operating=useRef(false),submitting=useRef(false),alive=useRef(true)
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
@@ -117,10 +123,24 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       // Before the request, because the window can be gone when it is answered.
       const now=latest.current.snapshot
       noteOverlayAsk(workspaceKey,now?.conversation?.id??null,now?.turns.length??0)
-      await api.askHome({message:accepted.value,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision})
-    }catch(problem){if(alive.current)setFailure(errorMessage(problem))}
+      await api.askHome({message:accepted.value,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision,
+        ...(model&&helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined))})
+    }catch(problem){if(alive.current)setFailure(errorMessage(problem));mine.look()}
     finally{if(alive.current){await refresh();if(alive.current)setSending(false)}submitting.current=false}
   }
+  // Only a press takes a moment along, and only the one that is on the screen then. It is a file of the draft from there on.
+  const [taken,setTaken]=useState<Record<string,string>>({}),[added,setAdded]=useState<AttachmentMeta[]>([])
+  const has=!!moment&&draft.attachmentIds.includes(taken[moment.id]??'')
+  const take=()=>{
+    if(!moment||has)return
+    const {id}=moment
+    void action(async()=>{
+      const {attachment}=await api.homeMoment(id)
+      setTaken(all=>({...all,[id]:attachment.id}));setAdded(all=>[...all,attachment])
+      editDraft(now=>({attachmentIds:[...new Set([...now.attachmentIds,attachment.id])]}))
+    })
+  }
+  const fileNames=(id:string)=>[...draft.attachments,...added].find(item=>item.id===id)?.name??t('Attachment')
   const waiting=snapshot?.active?.phase==='waiting'?snapshot.active.waiting:undefined
   const decide=(choice:Decision)=>{
     if(!waiting)return
@@ -130,7 +150,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {!ready&&<p role="status">{t('Loading…')}</p>}
       {!snapshot?.active&&currentExchange&&<div key={currentExchange.createdAt+':'+snapshot?.turns.length} className="timeline-conversation-turn">
         <div className="message-user whitespace-pre-wrap">{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}</div>
-        <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand}/>
+        <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}}/>
       </div>}
       {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
       {snapshot?.active&&<div><p className="message-user whitespace-pre-wrap">{snapshot.active.message}</p><p role="status">{t(snapshot.active.phase==='waiting'?'Waiting for your approval':snapshot.active.phase==='interrupted'?'Interrupted':snapshot.active.phase==='cancelling'?'Stopping…':'Running…')}</p>
@@ -141,15 +161,18 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     </div>
   const compose=<form className="timeline-conversation-compose" onSubmit={event=>{event.preventDefault();void send()}}>
       {conflict&&<div role="alert"><p>{t('The draft changed in another window. Choose which version to keep.')}</p><button className="btn" type="button" disabled={saving} onClick={()=>void retryLocal()}>{t('Keep this draft')}</button><button className="btn" type="button" disabled={saving} onClick={()=>void useRemote()}>{t('Use shared draft')}</button></div>}
-      {!!draft.attachmentIds.length&&<p className="muted">{t('Files: {count}',{count:draft.attachmentIds.length})} {draft.attachments.map(item=>item.name).join(' · ')}</p>}
+      {!!draft.attachmentIds.length&&<ul className="flex flex-wrap gap-1" aria-label={t('Files: {count}',{count:draft.attachmentIds.length})}>{draft.attachmentIds.map(id=><li key={id} className="chip"><span dir="auto">{fileNames(id)}</span>
+        <button type="button" aria-label={t('Remove {name}',{name:fileNames(id)})} title={t('Remove {name}',{name:fileNames(id)})} onClick={()=>editDraft(now=>({attachmentIds:now.attachmentIds.filter(item=>item!==id)}))}><X/></button></li>)}</ul>}
+      {moment?.text&&!has&&<button type="button" className="btn justify-self-start" disabled={!ready||pending||conflict} title={t('Adds the text on this screen to your question. It is sent only when you ask.')} onClick={take}><Paperclip size={14} aria-hidden="true"/>{t('Ask about this moment: {moment}',{moment:moment.name})}</button>}
       <textarea className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value,...(localOnly&&{onDevice:true})})} onKeyDown={quickAsk?event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!isImeEvent(event.nativeEvent)){event.preventDefault();if(!event.repeat&&!pending&&!sending)void send()}}:undefined}/>
       <div className="actions">
         {models&&defaultModel&&model?<HomeModelControls models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
         {localOnly&&<span className="muted">{t('Only on this computer')}</span>}
         <button type="submit" className="btn primary" disabled={!ready||!available||needsYes||pending||sending||conflict||!!(snapshot?.active&&snapshot.active.phase!=='interrupted')||!!snapshot?.queue.length||!draft.value.trim()}>{t('Ask')}</button>
       </div>
-      {models&&model&&!available&&<p className="muted" role="status">{t(model==='solum-local'?'Connect a language model to ask your assistant. See Help under “Connect a model”.':'This model is not available now. Choose another one here. What you wrote stays.')}</p>}
+      {models&&model&&!available&&<p className="muted" role="status">{t(model==='solum-local'?'Connect a language model to ask your assistant. See Help under “Connect a model”.':!draft.modelId&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</p>}
       {model&&available&&needsYes&&<p className="muted" role="status">{t('{model} may learn from what you send. Choose it in Home first, where you can agree to that. What you wrote stays.',{model:friendly(model)})}</p>}
+      {(web||tools)&&<p className="muted">{t('As on Home, the model may also look on the web and use your tools, as far as your settings allow.')}</p>}
       {modelError&&<p role="alert">{modelError}</p>}
       {saving&&<span role="status" className="muted">{t('Saving…')}</span>}
       {(failure||error)&&<p role="alert">{failure||error}</p>}

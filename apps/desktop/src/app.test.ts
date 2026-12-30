@@ -595,7 +595,7 @@ describe('desktop workflow preservation', () => {
     vi.spyOn(api,'sidebarLayout').mockImplementation(async()=>entry())
     const save=vi.spyOn(api,'resetSidebarPreset').mockImplementation(async preset=>{selected=preset;return {kind:'sidebar',presetId:preset,...entry()}})
     const {unmount}=render(h(App)); await screen.findByRole('heading',{name:'Home'})
-    const names=()=>within(screen.getByRole('navigation',{name:'Workspace navigation'})).getAllByRole('button').map(b=>b.textContent)
+    const names=()=>within(screen.getByRole('navigation',{name:'Workspace navigation'})).getAllByRole('button').filter(b=>!b.closest('h2')).map(b=>b.textContent)
     expect(names()).toContain('One DB');expect(names()).not.toContain('Search');expect(names()).not.toContain('Usage')
     fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
     fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
@@ -607,10 +607,10 @@ describe('desktop workflow preservation', () => {
     fireEvent.click(screen.getByRole('button',{name:'Confirm sidebar layout'}))
     await screen.findByText('Current sidebar layout: Minimal sidebar')
     expect(save).toHaveBeenCalledOnce();expect(save.mock.calls[0]?.[0]).toBe('minimal')
-    fireEvent.keyDown(window,{key:'Escape'});expect(names()).toEqual(['Home','Connections','Security'])
+    fireEvent.keyDown(window,{key:'Escape'});expect(names()).toEqual(['Dashboard','Home','Connections','Security'])
     expect(document.querySelector('.sidebar-footer .settings-entry')).toBeTruthy()
     unmount();render(h(App));await screen.findByRole('heading',{name:'Home'})
-    await waitFor(()=>expect(names()).toEqual(['Home','Connections','Security']))
+    await waitFor(()=>expect(names()).toEqual(['Dashboard','Home','Connections','Security']))
     fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true});fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
     await screen.findByText('Current sidebar layout: Minimal sidebar')
     fireEvent.change(screen.getByRole('combobox',{name:'Sidebar layout presets'}),{target:{value:'default'}})
@@ -1100,6 +1100,16 @@ describe('desktop workflow preservation', () => {
     next();done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
     expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true},models:{routingMode:'manual',defaultProvider:'claude'}})
+  })
+
+  it('keeps an exact version that is the default, and shows its program as the chosen one', async () => {
+    const data=unset('claude','codex')
+    data.homeModels=[...data.models,{...data.models[1],id:'claude/opus',name:'Claude Opus',provider:'claude',model:'opus'}]
+    const {settings,close}=first(data,[],{defaultModel:'claude/opus'})
+    expect(tile(/^Claude/).checked).toBe(true);expect(tile(/^Codex/).checked).toBe(false)
+    next();done()
+    await waitFor(()=>expect(close).toHaveBeenCalledOnce())
+    expect(settings.mock.calls[0][0]).not.toHaveProperty('models')
   })
 
   it('starts with Auto when more than one AI is signed in', async () => {

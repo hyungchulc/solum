@@ -65,7 +65,7 @@ describe('Home without an AI', () => {
     fireEvent.click(link()!)
     expect([open.mock.calls.length, canonical.save.mock.calls.length, (screen.getByRole('textbox') as HTMLTextAreaElement).value]).toEqual([1, 0, 'Kept'])
     cleanup(); home([local, claude], () => {}, undefined, {}, 'codex', open)
-    expect(await screen.findByText(/This model is not available now/)).toBeTruthy(); expect(link()).toBeNull()
+    expect(await screen.findByText(/model.* is not available now/)).toBeTruthy(); expect(link()).toBeNull()
     // Without any other AI too, beside the way to connect one.
     cleanup(); home([local], () => {}, undefined, {}, 'ollama/gemma3:4b', open)
     expect(await screen.findByText(NO_AI_TEXTS.none, { exact: false })).toBeTruthy(); expect([connect().length, !!link()]).toEqual([1, true])

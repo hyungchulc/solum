@@ -237,7 +237,7 @@ export function exportTextOf(value: unknown, kind: LayoutKind): string | undefin
 
 type Settled<T> = { ok: true; value: T } | { ok: false }
 /** The text of a chosen file: `Blob.text()` where the window has it, `FileReader` otherwise. */
-function readFileText(file: File): Promise<string> {
+export function readFileText(file: File): Promise<string> {
   if (typeof file.text === 'function') return file.text()
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
