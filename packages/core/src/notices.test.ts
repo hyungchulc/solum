@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "./db/oneDb.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import { MemoryHub } from "./memory/memoryHub.js";
+import { diffModelCatalogs, emptyModelUpdateState, ignoreModel, MODEL_UPDATES_FILE, writeModelUpdatesFile, type CatalogModel } from "./models/modelUpdates.js";
 import { UsageLog } from "./models/usage.js";
 import { Notices } from "./notices.js";
 import { SchedulerEngine } from "./scheduler/scheduler.js";
@@ -12,7 +13,7 @@ import { TaskAdmissions } from "./scheduler/taskAdmission.js";
 import { TaskDispatch } from "./scheduler/taskDispatch.js";
 import { installTaskLifecycleSchema } from "./scheduler/taskLifecycleSchema.js";
 import { updateSettings } from "./settings/settings.js";
-import type { SchedulerRunRecord } from "./types.js";
+import type { RunLate, SchedulerRunRecord } from "./types.js";
 
 let dir: string, db: OneDb, hub: MemoryHub, notices: Notices;
 beforeEach(async () => {
@@ -38,6 +39,51 @@ function ran(job: string, status: "ok" | "error", metrics: SchedulerRunRecord["m
 }
 const list = async (now?: Date) => (await notices.list(now)).notices;
 const kinds = async () => (await list()).map(({ id, seen }) => [id, seen]);
+
+describe("new models", () => {
+  const catalog = (kind: "cli" | "local", ...models: CatalogModel[]) => [{ provider: kind === "cli" ? "codex" : "ollama", kind, models }];
+  const first = new Date("2030-01-01T00:00:00Z"), second = new Date("2030-01-02T00:00:00Z"), third = new Date("2030-01-03T00:00:00Z");
+  const path = () => join(dir, MODEL_UPDATES_FILE);
+
+  it("are one notice for each check that found some, until the user has decided about all of them", async () => {
+    const { snapshot } = diffModelCatalogs({ catalogs: catalog("cli", { id: "codex/a", version: "1" }), now: first });
+    const then = diffModelCatalogs({ catalogs: catalog("cli", { id: "codex/a", version: "2" }, { id: "codex/b", name: "B" }, { id: "codex/c" }), snapshot, now: second });
+    let state = emptyModelUpdateState();
+    const store = (more = {}) => writeModelUpdatesFile(path(), { snapshot: then.snapshot, state, pending: then.suggestions, look: { at: second.toISOString(), programs: "x" }, ...more });
+    store();
+    const id = `new-models:${second.toISOString()}`;
+    // Another version of a model that was there is no new model.
+    expect(await list()).toMatchObject([{ id, kind: "new_models", at: second.toISOString(), seen: false, models: [{ provider: "codex", name: "B" }, { provider: "codex", name: "codex/c" }] }]);
+    await notices.markSeen([id]);
+    const [, b, c] = then.suggestions;
+    state = ignoreModel(state, { ...b!, now: second });
+    store();
+    expect(await list()).toMatchObject([{ id, seen: true, models: [{ name: "codex/c" }] }]);
+    // The next check does not see it any more, such as after its program was removed.
+    store({ look: { at: third.toISOString(), programs: "x" } });
+    expect(await list()).toEqual([]);
+    store();
+    state = ignoreModel(state, { ...c!, now: second });
+    store();
+    expect(await list()).toEqual([]);
+  });
+
+  it("are quiet while they are switched off, and about what the settings do not allow now", async () => {
+    const before = diffModelCatalogs({ catalogs: [...catalog("cli", { id: "codex/a" }), ...catalog("local", { id: "ollama/a" })], now: first });
+    const then = diffModelCatalogs({ catalogs: [...catalog("cli", { id: "codex/b" }), ...catalog("local", { id: "ollama/b" })], snapshot: before.snapshot, now: second });
+    writeModelUpdatesFile(path(), { snapshot: then.snapshot, state: emptyModelUpdateState(), pending: then.suggestions, look: { at: second.toISOString(), programs: "" } });
+    const names = async () => (await list()).flatMap((notice) => notice.kind === "new_models" ? notice.models.map(({ name }) => name) : []);
+    expect(await names()).toEqual(["codex/b", "ollama/b"]);
+    updateSettings(db, { privacy: { homeLocalOnly: true } });
+    expect(await names()).toEqual(["ollama/b"]);
+    updateSettings(db, { models: { newModelNotices: false } });
+    expect(await names()).toEqual([]);
+    // A damaged file is no reason for the bell to fail.
+    updateSettings(db, { models: { newModelNotices: true }, privacy: { homeLocalOnly: false } });
+    writeFileSync(path(), "{");
+    expect(await list()).toEqual([]);
+  });
+});
 
 describe("jobs", () => {
   it("are a notice once for each failed run, until they work again", async () => {
@@ -187,6 +233,47 @@ it("tells once when the list of a memory was damaged and what waited in it is go
   expect(await list()).toEqual([{ ...notice, seen: true }]);
   // The file stays for good, and the notice does not.
   expect(await list(new Date(Date.now() + 31 * 86_400_000))).toEqual([]);
+});
+
+describe("runs that came late", () => {
+  const now = new Date("2030-01-02T00:00:00Z");
+  const late = (job: string, value: RunLate, status: "ok" | "error" = "ok") => {
+    const id = ran(job, status);
+    db.sqlite.prepare("UPDATE scheduler_runs SET late = ? WHERE id = ?").run(JSON.stringify(value), id);
+    return id;
+  };
+  const due = "2029-12-31T08:00:00.000Z", until = "2029-12-31T23:00:00.000Z";
+
+  it("are one notice for all that were held up by the same thing, for as long as they are the last ones", async () => {
+    const brief = late("brief", { due, missed: 2, why: "asleep", since: "2029-12-30T20:00:00.000Z", until });
+    const night = late("nightly_maintenance", { due: "2029-12-31T02:00:00.000Z", why: "asleep", since: "2029-12-30T20:00:00.000Z", until });
+    const [notice, ...more] = await list(now);
+    expect(more).toEqual([]);
+    expect(notice).toMatchObject({ id: `late:asleep:${until}`, kind: "jobs_late", seen: false, why: "asleep", since: "2029-12-30T20:00:00.000Z", until });
+    expect(notice).toHaveProperty("jobs", expect.arrayContaining([expect.objectContaining({ id: "brief", type: "brief", run: brief, due, missed: 2 }), expect.objectContaining({ id: "nightly_maintenance", run: night, due: "2029-12-31T02:00:00.000Z" })]));
+    await notices.markSeen([notice!.id], now);
+    // Another one that waited for the same thing is no new notice.
+    late("retrieval_eval", { due, why: "asleep", since: "2029-12-30T20:00:00.000Z", until });
+    expect(await list(now)).toMatchObject([{ id: notice!.id, seen: true, jobs: [{}, {}, {}] }]);
+    for (const job of ["brief", "nightly_maintenance", "retrieval_eval"]) ran(job, "ok");
+    expect(await list(now)).toEqual([]);
+  });
+
+  it("are told without a reason when there is none, not at all when Solum was at work, and for a week", async () => {
+    const id = late("brief", { due });
+    late("nightly_maintenance", { due, why: "busy" });
+    const [notice, ...more] = await list(now);
+    expect([notice!.id, more]).toEqual([`late:${id}`, []]);
+    expect(notice).not.toHaveProperty("why");
+    expect(await list(new Date("2030-01-09T00:00:00Z"))).toEqual([]);
+    updateSettings(db, { scheduler: { enabled: false } });
+    expect(await list(now)).toEqual([]);
+  });
+
+  it("stand beside the failure of the same run", async () => {
+    late("brief", { due, why: "started", until }, "error");
+    expect((await list(now)).map(({ kind }) => kind).sort()).toEqual(["job_failed", "jobs_late"]);
+  });
 });
 
 it("tells once for each agent that asks for the memory, until it is answered, and again when it asks anew", async () => {

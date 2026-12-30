@@ -412,8 +412,11 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755
       expect(await readFile(started, "utf8").catch(() => "")).toBe("");
       const response = await call("GET", "/api/doctor?full=true", undefined, asked);
       expect(response.status).toBe(200);
-      expect(await readFile(started, "utf8")).toBe("x");
+      // Once for its version, and once for its account.
+      expect(await readFile(started, "utf8")).toBe("xx");
       const report = response.data.report;
+      expect(report.programs).toMatchObject([{ command: "codex", found: [{ path: "another folder", is: "unknown" }] }]);
+      expect(response.data.programs).toMatchObject([{ command: "codex", found: [{ path: path.join(bin, "codex") }] }]);
       expect(report.version).toBe(1);
       expect(report.checks.find((check: {id:string})=>check.id==="port")).toMatchObject({status:"pass",message:"This Solum daemon is responding on the loopback port."});
       expect(report.checks.find((check: {id:string})=>check.id==="memory.runtime")).toMatchObject({status:"pass"});
@@ -897,6 +900,8 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       const local=http.createServer(async(req,res)=>{
         let body="";for await(const chunk of req)body+=chunk;
         if(req.url==="/api/tags"){res.end(JSON.stringify({models:[{name:"small"}]}));return;}
+        // What it is asked about its window has nothing of the user.
+        if(req.url!=="/api/chat"){expect(body).not.toContain(privateText);res.statusCode=404;res.end("{}");return;}
         calls.push(body);
         res.end(JSON.stringify({message:{content:calls.length===1?consider:keep(privateText)}}));
       });
@@ -1058,6 +1063,12 @@ describe("a library of Reprise", () => {
     expect(await ask("R1-1")).toMatchObject({ status: 400, error: expect.stringContaining("not a recovery key") });
     expect(JSON.stringify(await ask(key.replace("06CT0", "06CT8")))).not.toContain("06CT");
     expect((await call("POST", "/api/reprise/import", { sourcePath: "library.sqlite" })).status).toBe(400);
+    // How much it is, before anything comes.
+    expect((await call("POST", "/api/reprise/size", { sourcePath: "library.sqlite" })).status).toBe(400);
+    expect(await call("POST", "/api/reprise/size", { sourcePath: path.join(workspaceDir, "gone") })).toMatchObject({ status: 400, data: { error: "No library of Reprise was found there." } });
+    const { size } = await ok("POST", "/api/reprise/size", { sourcePath });
+    expect(size).toMatchObject({ encrypted: false, screens: 1, transcripts: 0, pictures: { count: 0, bytes: 0 }, freeBytes: expect.any(Number) });
+    expect(ctx.db.listRecords({ type: "capture" }).some(({ body }) => body === "A heron")).toBe(false);
     expect((await ok("GET", "/api/reprise/import")).import).toBe(null);
     expect(await importLibrary({ sourcePath })).toMatchObject({ report: { sourcePath, scanned: 1, imported: 1, total: 1 }, problems: 0 });
     // Neither the key nor what went wrong with a path is kept as more than a text.

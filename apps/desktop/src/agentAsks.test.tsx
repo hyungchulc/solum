@@ -76,3 +76,17 @@ it('says in the log what an agent only says of itself, in each language, and lea
   await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Open Security' })[0]!) }); expect(go).toHaveBeenCalledWith('Security')
   for (const [locale, words] of [['ko', '이번만 허락: 기록 추가'], ['ja', '今回だけ許可: レコードの追加']] as const) { cleanup(); act(() => initializeI18n().setPreference(locale)); await open(); screen.getByRole('button', { name: words }) }
 })
+
+it('shows what agents have added in the last day, with Undo', async () => {
+  asks = []; const seen: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+    if (url === '/api/agent-asks') return Response.json({ asks, unclear, made: [{ receiptId: 'q1', recordId: 'n1', title: 'Ferns', at, way: 'mcp_http', agent: 'codex' }] })
+    seen.push(`${init.method ?? 'GET'} ${url}`)
+    return Response.json(url.endsWith('/undo') ? { state: 'trash', title: 'Ferns' } : { state: 'current', made: 'create', title: 'Ferns', before: {}, after: { title: 'Ferns' } })
+  })
+  await open()
+  expect(text()).toContain('What agents have added'); expect(text()).toContain('It calls itself “codex”')
+  await click('Undo: Ferns')
+  expect(text()).toContain('The record “Ferns” is in the trash.'); expect(refresh).toHaveBeenCalled()
+  expect(seen).toEqual(['GET /api/records/n1/changes/q1', 'POST /api/records/n1/changes/q1/undo'])
+})

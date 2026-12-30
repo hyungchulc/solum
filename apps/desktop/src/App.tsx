@@ -1,6 +1,7 @@
 import { useSubscriptionQuotas } from './useSubscriptionQuotas'
+import type { AnswerPlace } from './answerSources'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
+import { Captions as CaptionsIcon, BarChart3, CalendarClock, ChevronDown, ChevronRight, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
 import { api, apiOf, endpoint, RecoveryNeeded, showWorkspace, WorkspaceGone, type WaitingRecovery, type Bootstrap, type IncognitoEnded, type IncognitoState, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
 import { usesManagedDaemon } from './daemonConnection'
 import { WorkspaceApi } from './workspace'
@@ -8,7 +9,13 @@ import { IncognitoBar, useHeldWords } from './components/Incognito'
 import { OfflineNotice } from './components/OfflineNotice'
 import { RecoveryScreen, RecoveryNotice } from './components/RecoveryScreen'
 import { useTheme } from './theme'
-import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
+import { Mark, SegmentedControl, StatusDot, errorMessage } from './components/ui'
+import { OpenReport, Part } from './components/Part'
+import { Dialogs, Pages } from './components/Parts'
+import { KeptWords } from './components/KeptWords'
+import { WorkspaceFacts } from './components/WorkspaceFacts'
+import { LayoutDashboard, Maximize2, X } from 'lucide-react'
+import { FirstScreen } from './components/FirstScreen'
 import { HomeView } from './components/HomeView'
 import { CompactUsage } from './components/CompactUsage'
 import { SentView } from './components/SentView'
@@ -19,6 +26,8 @@ import { SchedulerView } from './components/SchedulerView'
 import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { NoticeCenter } from './components/NoticeCenter'
+import { AfterStop } from './components/AfterStop'
+import { recoveryPlace } from './components/RecoveryPanel'
 import { OnboardingModal } from './components/OnboardingModal'
 import { nativeSetupAvailable,setNativeSetupWindow } from './setupWindow'
 import { AssistantAvatar } from './components/AssistantIdentity'
@@ -48,7 +57,7 @@ import type { OneDbIntent } from './components/OneDbView'
 import { useI18n, type MessageKey } from './i18n'
 import { SidebarPresetsContext, sidebarSections, useSidebarPresets } from './sidebarPresets'
 import { sidebarTarget, type SidebarCommand } from './sidebarItems'
-import type { SidebarTarget } from '../../../packages/core/src/settings/sidebarLayout'
+import { setSidebarSectionCollapsed, type SidebarTarget } from '../../../packages/core/src/settings/sidebarLayout'
 import { defaultModelOf } from "../../../packages/core/src/settings/settings"
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
@@ -65,7 +74,9 @@ export const navigation = [
   { label: 'Security', icon: ShieldCheck, group: 'Automation', subtitle: 'You stay in control' },
 ] as const
 const views = { Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
-export type Page = typeof navigation[number]['label']
+/** Above the sections of the sidebar, which are the user's own. */
+const firstScreen = { label: 'Dashboard', icon: LayoutDashboard, subtitle: 'What goes on, right now' } as const
+export type Page = typeof navigation[number]['label'] | typeof firstScreen.label
 /** How soon this window sees what another one did. */
 const INCOGNITO_MS = 5000
 /** Below these widths, a panel lies over the content instead of beside it. The same as in index.css. */
@@ -76,8 +87,14 @@ export default function App() {
   const {t,locale} = useI18n()
   const [usageTab,setUsageTab] = useState<'usage'|'sent'>('usage')
   const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
+  /** Settings were opened for the models of Ollama. */
+  const [settingsPlace,setSettingsPlace] = useState<string>()
+  useEffect(()=>{if(!settingsTab)setSettingsPlace(undefined)},[settingsTab])
   const loaded = useRef(false)
   const [page,setPage] = useState<Page>('Home')
+  /** The chat of Home beside the first screen. It is the same one, only in another place. */
+  const [chatBeside,setChatBeside] = useState(false)
+  const chatButton = useRef<HTMLButtonElement>(null)
   const [timelineDraftNotice,setTimelineDraftNotice] = useState<'unsynced'|'expired'>()
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
@@ -113,7 +130,9 @@ export default function App() {
   /** The heading of the view on the screen. Choosing a view moves focus here, so the next Tab starts in the new view. */
   const heading = useRef<HTMLHeadingElement>(null)
   const [oneDbIntent,setOneDbIntent] = useState<OneDbIntent>()
-  const [memoryPage,setMemoryPage] = useState<{path:string;instance?:string}>()
+  const [memoryPage,setMemoryPage] = useState<{path:string;instance?:string;line?:number}>()
+  /** Where a source of an answer leads, a new object each time. */
+  const [meetingPlace,setMeetingPlace] = useState<{id:string;ms:number}>(), [timelineStart,setTimelineStart] = useState<{id:string;at:number}>()
   const paletteReturn = useRef<HTMLElement|null>(null)
   const paletteNow = useRef<PaletteMode>(undefined)
   /** How often quick capture was asked for since it was closed. The keyboard handler reads the ref. */
@@ -173,6 +192,10 @@ export default function App() {
   const nativeCaptions=useDeviceShortcut(captionsDevice,data?.settings.general.captionsShortcut,overApps)
   const nativeAnswer=useDeviceShortcut(answerDevice,data?.settings.general.answerShortcut,overApps&&nativeCaptions.enabled)
   const [meeting,setMeeting] = useState<string>()
+  /** How often the user wanted to see again what the last crash has cut off. */
+  const [stopAsked,setStopAsked] = useState(0)
+  /** The run that a notice has led to. */
+  const [shownRun,setShownRun] = useState<{jobId:string;runId:string}>()
   /** The name of the meeting that was just recorded. It is only offered, because the user may be writing something by now. */
   const [kept,setKept] = useState('')
   /** The keyboard handler takes the newest one from here. */
@@ -204,7 +227,7 @@ export default function App() {
         setData(state)
         setWaiting(undefined)
         setActivity(state.activity ?? emptyLiveActivity())
-        if (workspace.current !== state.workspaceKey) { setTimelineDraftNotice(undefined); setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setPluginWindow(undefined); setOneDb(({start})=>({start:start+1})) }
+        if (workspace.current !== state.workspaceKey) { setTimelineDraftNotice(undefined); setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setShownRun(undefined); setKept(''); setOneDbIntent(undefined); setPluginWindow(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
@@ -431,7 +454,7 @@ export default function App() {
     if(open && usesManagedDaemon() && isApplePlatform()){
       void nativeTimelineWindow.open().catch(failure=>setCommandError(errorMessage(failure)));return
     }
-    timelineNow.current = open;setTimeline(open)
+    timelineNow.current = open;setTimeline(open);setTimelineStart(undefined)
   }
   const closeCapture = () => { captureNow.current = 0;setCapture(0) }
   function openPalette(mode: PaletteMode) {
@@ -482,7 +505,7 @@ export default function App() {
       if (untouched && heading.current?.isConnected) heading.current.focus()
     })
   }
-  const showView = (view: Page, moveFocus = false) => { setPage(view); setMemoryPage(undefined); if (over('sidebar')) setSidebarOpen(false); if (moveFocus) focusHeading() }
+  const showView = (view: Page, moveFocus = false) => { setPage(view); setMemoryPage(undefined); setShownRun(undefined); if (over('sidebar')) setSidebarOpen(false); if (moveFocus) focusHeading() }
 
   function showIncognito(incognito: IncognitoState) {
     setData(previous=>previous&&JSON.stringify(previous.incognito)!==JSON.stringify(incognito)?{...previous,incognito}:previous)
@@ -570,18 +593,19 @@ export default function App() {
   const defaultModel = defaultModelOf(data.settings.models)
   // First-run is its own presentation in the trusted main renderer: no workspace
   // views, notices, history, recording controls or settings are mounted behind it.
-  if(firstRun) return <WorkspaceApi value={here}><OnboardingModal key={'first-run '+data.workspaceKey} data={data} refresh={refresh} defaultModel={defaultModel} firstRun close={()=>{}} complete={verified=>{
+  if(firstRun) return <WorkspaceApi value={here}><OnboardingModal key={'first-run '+data.workspaceKey} data={data} refresh={refresh} defaultModel={defaultModel} firstRun close={()=>{}} complete={(verified,histories)=>{
     if(workspace.current!==verified.workspaceKey||!verified.settings.general.onboardingCompleted)return
     firstRunNow.current=false
     setFirstRun(false)
     // Onboarding is a distinct accepted load; do not reuse a separately returned snapshot across it.
     recordsSnapshot.current=undefined
     setData(current=>current?.workspaceKey===verified.workspaceKey&&!current.settings.general.onboardingCompleted?verified:current)
-    setSettingsTab(undefined)
+    setSettingsTab(histories?'memory':undefined)
   }}/></WorkspaceApi>
   const modelId = picked || defaultModel
-  const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Rules' || page==='Usage' ? null : views[page]
+  const View = page==='Dashboard' || page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
+  const openLog = () => { recoveryPlace.wanted = true;setSettingsTab('advanced') }
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
   const recordMeeting = (name = '') => {
     // Before the microphone is asked for. solumd refuses it all the same.
@@ -596,6 +620,18 @@ export default function App() {
       if (workspace.current===workspaceKey) setKept(record.title)
     },data.settings.appearance.captionSpoken||SPOKEN[locale])
   }
+  /** What it opens takes the focus to the exact place itself. Always in this window: the timeline over the other apps cannot be told where to begin. */
+  const openSource = async (place: AnswerPlace) => {
+    setCommandError('');timelineNow.current = place.kind==='capture';setTimeline(place.kind==='capture')
+    try {
+      if (place.kind==='capture') setTimelineStart({id:place.id,at:place.at})
+      else if (place.kind==='meeting' && data.records.some(({id})=>id===place.id)) { setMeeting(place.id);setMeetingPlace({id:place.id,ms:place.ms});showView('Meetings') }
+      else if (place.kind==='memory') {
+        if (data.memoryStatuses.find(({kind})=>kind===data.activeMemorySystem)?.instance!==place.instance) throw new Error(t('This page is in another memory. Switch to that memory to open it.'))
+        showView('Memory');setMemoryPage({path:place.path,instance:place.instance,line:place.line})
+      } else await paletteActions.openRecord(place.id)
+    } catch (failure) { setCommandError(errorMessage(failure)) }
+  }
   toggleMeeting.current = () => {
     const {step} = recorder.get()
     if (step==='recording' || step==='paused') recorder.stop()
@@ -603,10 +639,10 @@ export default function App() {
   }
   const {general} = data.settings
   const shown = (id: ShortcutId) => ' ('+shownKeys(id,general)[0]+')'
-  const focusComposer = () => {
-    showView('Home')
-    requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('[data-home-composer]')?.focus())
-  }
+  const toComposer = () => { requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('[data-home-composer]')?.focus()) }
+  const focusComposer = () => { showView('Home'); toComposer() }
+  const beside = page==='Dashboard'&&chatBeside
+  const closeBeside = () => { setChatBeside(false); requestAnimationFrame(()=>chatButton.current?.focus()) }
   const paletteActions: PaletteActions = {
     goToView: view => { openView(); if (view==='Search') focusComposer(); else showView(view as Page,true) },
     openSettings: tab => setSettingsTab(tab),
@@ -648,8 +684,18 @@ export default function App() {
     stale: refresh,
     failed: setCommandError,
   }
-  /** The saved view on the screen, when the sidebar has an item of its own for it. */
-  const viewHere = page==='One DB'&&sidebarPresets.layout.sections.some(({items})=>items.some(({target,hidden})=>!hidden&&target.kind==='view'&&target.viewId===oneDb.view)) ? oneDb.view : undefined
+  const sections = sidebarSections(sidebarPresets.layout)
+  /** The saved view on the screen, when the sidebar shows an item of its own for it. */
+  const viewHere = page==='One DB'&&sections.some(({items})=>items.some(({target})=>target.kind==='view'&&target.viewId===oneDb.view)) ? oneDb.view : undefined
+  async function foldSection(id:string,folded:boolean) {
+    const {workspaceKey}=data!
+    const {status,layout,save,reload}=sidebarPresets
+    if(status==='loading'||status==='saving') return
+    if(status==='ready'&&await save(setSidebarSectionCollapsed(layout,id,folded))) return
+    if(workspace.current!==workspaceKey) return
+    setCommandError(t('The sidebar could not be saved. Try it again.'))
+    void reload()
+  }
   function openSidebarItem(target:SidebarTarget) {
     const commands:Record<SidebarCommand,()=>void> = {'action:new-record':paletteActions.newRecord,'action:quick-capture':paletteActions.quickCapture,'action:timeline':paletteActions.timeline,'action:captions':paletteActions.captions}
     setCommandError('')
@@ -663,16 +709,19 @@ export default function App() {
     else if(target.kind==='command') commands[target.commandId as SidebarCommand]?.()
   }
   const props = {data,refresh,inspector,openInspector}
-  const current = navigation.find(item=>item.label===page)!
+  const current = page==='Dashboard' ? firstScreen : navigation.find(item=>item.label===page)!
   const identity=assistantIdentity(data.settings.general), homeName=identity.assistantName||t('Home')
   const displayPage=page==='Home'?homeName:t(page)
-  return <WorkspaceApi value={here}><SidebarPresetsContext.Provider value={sidebarPresets}><div className="workspace-window" data-macos-overlay={macOverlay}>
+  return <WorkspaceApi value={here}><OpenReport value={()=>openHelp('report')}><SidebarPresetsContext.Provider value={sidebarPresets}><div className="workspace-window" data-macos-overlay={macOverlay}>
     <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus() }}>{t('Skip to main content')}</a>
     <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
       <div className="brand" data-tauri-drag-region="deep"><Mark width={25}/><span>Solum</span></div>
       <nav aria-label={t('Workspace navigation')}>
-        {sidebarSections(sidebarPresets.layout).map(group=><div className="nav-group" key={group.id}>
-          <h2>{group.name??(group.id==='workspace'?t('Workspace'):group.id==='automation'?t('Automation'):t('Sidebar'))}</h2>
+        <button className="source-row" aria-current={page==='Dashboard'?'page':undefined} onClick={()=>{showView('Dashboard',true);void refresh()}}><LayoutDashboard/><span className="truncate">{t('Dashboard')}</span></button>
+        {sections.map(group=><div className="nav-group" key={group.id}>
+          <h2><button type="button" className="group flex w-full items-center gap-1 uppercase text-start" aria-expanded={!group.collapsed} onClick={()=>void foldSection(group.id,!group.collapsed)}>
+            <span className="truncate" dir="auto">{group.name??(group.id==='workspace'?t('Workspace'):group.id==='automation'?t('Automation'):t('Sidebar'))}</span>
+            {group.collapsed?<ChevronRight aria-hidden="true" className="size-[11px]"/>:<ChevronDown aria-hidden="true" className="size-[11px] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"/>}</button></h2>
           {group.items.map(item=>{
             const pageId=item.target.kind==='page'?item.target.page:undefined
             const nav=navigation.find(candidate=>(candidate.label==='One DB'?'onedb':candidate.label.toLowerCase())===pageId)
@@ -701,6 +750,7 @@ export default function App() {
         <button className="icon" title={t('Toggle sidebar')+shown('sidebar')} aria-label={t('Toggle sidebar')} aria-keyshortcuts="Meta+Alt+S" aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}><PanelLeft/></button>
         <div className="toolbar-heading"><h1 ref={heading} tabIndex={-1}>{page==='Home'&&<AssistantAvatar icon={identity.assistantIcon} size={18}/>}<span className="truncate" dir="auto">{displayPage}</span></h1><span>{t(current.subtitle)}</span></div>
         <div className="toolbar-actions">
+          {data.settings?.privacy?.privateMode&&<button type="button" className="running-indicator" title={t('Private mode is on. Press to see what it does.')} onClick={()=>setSettingsTab('privacy')}><ShieldCheck size={14} aria-hidden="true"/><span>{t('Private mode')}</span></button>}
           <RunningIndicator activity={activity} open={()=>{ showView('Home',true); setInspectorOpen(true) }}/>
           <button className="command-palette-trigger" aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
             title={t('Open command palette')} onClick={()=>openPalette('commands')}>
@@ -709,9 +759,14 @@ export default function App() {
           <button className="icon" aria-label={t('Quick capture')} aria-haspopup="dialog" title={t('Quick capture')+shown('quickCapture')} onClick={openCapture}><SquarePen/></button>
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
-          <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId)=>{
+          <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId,jobId)=>{
+            if(next==='Stop'){setStopAsked(count=>count+1);return}
+            if(next==='Log'){openLog();return}
+            if(next==='Models'){setSettingsTab('models');return}
             if(next==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
-            if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}/>
+            if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true)
+            if(next==='Scheduler'&&recordId&&jobId)setShownRun({jobId,runId:recordId})
+            void refresh()}}/>
           <button className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
           <span className="toolbar-divider"/>
@@ -722,9 +777,14 @@ export default function App() {
         <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={displayPage}>
           <OfflineNotice/>
           <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>
+          <AfterStop key={data.workspaceKey} asked={stopAsked} fresh={data} openLog={openLog} changed={refresh} go={(to,recordId)=>{
+            if(to==='Import'){setSettingsTab('advanced');return}
+            if(to==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
+            if(to==='Meetings'&&recordId)setMeeting(recordId);showView(to,true)}}/>
           {timelineDraftNotice&&<div className="refresh-notice" role="alert"><span>{t(timelineDraftNotice==='unsynced'?'Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.':'Timeline draft could not be synced before the window expired. Check the shared draft.')}</span>{timelineDraftNotice==='unsynced'&&<button className="btn" onClick={()=>showTimeline(true)}>{t('Reopen Timeline')}</button>}<button className="btn" onClick={()=>setTimelineDraftNotice(undefined)}>{t('Close')}</button></div>}
           {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{data.workspaceFilesystem.warning}</span></div>}
           <RecordingProblem/>
+          <KeptWords workspace={data.workspaceKey} session={data.incognito?.session?.id}/>
           <IncognitoBar state={data.incognito} asking={leaving} ask={setLeaving} note={incognitoNote} seen={()=>setIncognitoNote('')} left={(state,discarded)=>{
             ++latest.current;showIncognito(state)
             setIncognitoNote(t('You have left incognito. Discarded: {what}',{what:heldWords(discarded)}))
@@ -736,35 +796,47 @@ export default function App() {
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
           {/* Nothing of one workspace stays on the screen of another, or of the same one after a restore. */}
           <Fragment key={data.workspaceKey}>
-          <HomeView {...props} inspectorOpen={inspectorOpen} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openModelSettings={()=>setSettingsTab('models')} openSetup={()=>setSetup('connect')}/>
+          {/* Home keeps its place in here, so that its conversation and draft go on beside the first screen and back. */}
+          <div className="first-row" data-on={page==='Dashboard'||undefined}>
+          <div id="chat-beside" className="chat-place" data-beside={beside||undefined} {...(beside&&{role:'complementary','aria-label':homeName})} onKeyDown={event=>{
+            if(!beside||event.key!=='Escape'||event.defaultPrevented||isImeEvent(event.nativeEvent)||(event.target as Element).closest('dialog'))return
+            event.preventDefault();event.stopPropagation();closeBeside()
+          }}>
+          {beside&&<header className="chat-beside-heading"><AssistantAvatar icon={identity.assistantIcon} size={18}/><strong className="truncate" dir="auto">{homeName}</strong>
+            <button type="button" className="icon" aria-label={t('Open the whole chat')} title={t('Open the whole chat')} onClick={()=>{setChatBeside(false);showView('Home',true)}}><Maximize2/></button>
+            <button type="button" className="icon" aria-label={t('Close the chat')} title={t('Close the chat')} onClick={closeBeside}><X/></button></header>}
+          <Pages page={page}><HomeView {...props} onSend={()=>{if(beside){setChatBeside(false);showView('Home');toComposer()}}} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openLocalModels={()=>{setSettingsPlace('local-models');setSettingsTab('models')}} openSetup={()=>setSetup('connect')}/></Pages>
+          </div>
+          <Pages page={page}>{page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')}
+            go={(next,recordId)=>{if(next==='Stop'){setStopAsked(count=>count+1);return}if(next==='Log'){openLog();return}if(next==='Models'){setSettingsTab('models');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
+            chat={!beside&&<button ref={chatButton} type="button" className="btn chat-launcher" aria-expanded={false} aria-controls="chat-beside" onClick={()=>{setChatBeside(true);toComposer()}}><AssistantAvatar icon={identity.assistantIcon} size={22}/><span dir="auto">{identity.assistantName?t('Ask {assistant}',{assistant:identity.assistantName}):t('Ask Solum')}</span></button>}/>}</Pages>
+          </div>
+          <Pages page={page}>
           <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)} openHome={focusComposer}/>}
           {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch} openSettings={()=>setSettingsTab('memory')}/>}
-          <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={setMeeting} start={recordMeeting}/>
-          {View && <View {...props}/>}
+          <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={id=>{setMeetingPlace(undefined);setMeeting(id)}} start={recordMeeting} place={meetingPlace}/>
+          {page==='Scheduler' ? <SchedulerView {...props} opened={shownRun} closeOpened={()=>setShownRun(undefined)}/> : View && <View {...props}/>}
           {page==='Usage' && <><div className="usage-tabs"><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/></div>
             <div key={usageTab} className="page usage-page" role="region" aria-label={t(usageTab==='usage'?'Usage overview':'What leaves your computer')} tabIndex={0}>
               {usageTab==='sent' ? <SentView models={data.models} privacy={data.settings.privacy} openSettings={()=>setSettingsTab('privacy')}/>
                 : <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} live={quotaStatus.results} quotaCheck={quotaStatus} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
             </div></>}
+          </Pages>
           </Fragment>
         </main>
         <aside id="workspace-inspector" className="inspector" hidden={!inspectorOpen} aria-label={t('Inspector')}>
           <header className="inspector-heading"><h2>{t(page==='Home'?'Live Dashboard':'Workspace')}</h2><StatusDot tone="info"/></header>
           <div ref={setInspector} className="inspector-content" hidden={page!=='Home'}/>
           {page!=='Home'&&<div className="inspector-content space-y-4">
-            <Mark width={32}/><h3>{t('Your local workspace')}</h3><p className="muted">{t('Your ideas, knowledge, and routines in one place.')}</p>
-            <MetricWidget label={t('Records')} value={data.records.length+data.captures.total-data.captures.listed}/>
-            <MetricWidget label={t('Scheduled jobs')} value={data.jobs.filter(job=>job.enabled).length} hint={t('Enabled routines')}/>
-            <div className="inspector-property"><span>{t('Memory')}</span><strong>{t(memoryNames[data.activeMemorySystem] as MessageKey)}</strong></div>
-            <div className="inspector-property"><span>{t('Model')}</span><strong>{(data.homeModels??data.models).find(model=>model.id===modelId)?.name??modelId}</strong></div>
-            <Disclosure title={t('Workspace details')}><p className="break-all font-mono">{data.workspaceDir}</p><p className="mt-2 break-all">{usesManagedDaemon()?t('Authenticated native connection'):endpoint}</p></Disclosure>
+            <Part kind="inspector" visible={inspectorOpen}><WorkspaceFacts data={data} modelId={modelId}/></Part>
           </div>}
         </aside>
       </div>
     </div>
 
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
+    <Dialogs>
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} initialPlace={settingsPlace} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
 
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp}/>}
@@ -777,11 +849,12 @@ export default function App() {
     {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} overApps={nativeCaptions.enabled} save={saveAppearance}
       savePause={ms=>void here.updateSettings({general:{answerPauseMs:ms}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))} close={()=>setCaptions(false)}
       openRecord={id=>{ setCommandError(''); void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure))) }}/>}
-    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} openRecord={id=>{
+    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} start={timelineStart} openSource={openSource} openRecord={id=>{
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}
     {pluginWindow && <PluginWindow key={'plugin '+data.workspaceKey} {...pluginWindow} refresh={refresh} close={()=>setPluginWindow(undefined)}/>}
     {setup && <OnboardingModal key={'setup '+data.workspaceKey} {...props} defaultModel={defaultModel} suggest={setup==='connect'} close={()=>setSetup(false)}/>}
-  </div></SidebarPresetsContext.Provider></WorkspaceApi>
+    </Dialogs>
+  </div></SidebarPresetsContext.Provider></OpenReport></WorkspaceApi>
 }

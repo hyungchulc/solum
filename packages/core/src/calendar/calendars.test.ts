@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
+import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { Calendars } from "./calendars.js";
@@ -226,6 +227,26 @@ it("changes nothing when a server fails, waits longer each time, and does not kn
   await calendars.renew(id, { password: PASSWORD }, signal);
   await calendars.sync(id);
   expect([calendars.get(id)!.problem, titles(), readdirSync(join(dir, "credentials-calendar")).length]).toEqual([undefined, ["a2", "b"], 1]);
+});
+
+it("reads nothing by itself while Solum is incognito, and catches up afterwards", async () => {
+  for (let index = 0; index < 120; index++) fake.put(`${index}.ics`, calendar(ics(`u${index}`, `n${index}`)));
+  const account = await calendars.add({ kind: "caldav", address: fake.url, username: "ann", password: PASSWORD }, signal);
+  // The session begins while the second part is on its way.
+  fake.answer = (key) => { if (!key.startsWith("calendar-multiget") || fake.count("calendar-multiget") < 2) return false; beginIncognito(db, true); void calendars.rest(); return true; };
+  await calendars.choose(account.id, account.calendars[0]!.id, true);
+  await expect.poll(() => fake.count("calendar-multiget") === 2 && !calendars.list()[0]!.running).toBe(true);
+  expect([records().length, calendars.list()[0]!.problem]).toEqual([50, undefined]);
+  fake.answer = () => false; fake.asked = []; now += 86_400_000;
+  await calendars.runDue();
+  expect([records().length, fake.asked]).toEqual([50, []]);
+  endIncognito(db);
+  await calendars.runDue();
+  expect(records()).toHaveLength(120);
+  // What the user asks for by hand is theirs, also in a session.
+  beginIncognito(db, true); fake.put("new.ics", calendar(ics("new", "new")));
+  await calendars.sync(account.id);
+  expect(titles()).toContain("new");
 });
 
 it("goes on where it stopped, and ends at once when it is switched off", async () => {

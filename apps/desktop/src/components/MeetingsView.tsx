@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FileText, Mic, Pencil, Play, SquarePen, Users } from 'lucide-react'
 import type { RecordingState } from '../../../../packages/core/src/meetings/recordings'
-import { clockOf, readTranscript, renameSpeaker, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, transcriptOf, withTranscript, type SpokenLine } from '../../../../packages/core/src/meetings/transcript'
+import { clockOf, MISSING_PARTS, readTranscript, renameSpeaker, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, transcriptOf, withTranscript, type SpokenLine } from '../../../../packages/core/src/meetings/transcript'
 import type { OneDbRecord } from '../api'
 import { formatDate, formatNumber, useI18n } from '../i18n'
 import { nowPlaying } from '../captions'
@@ -16,11 +16,11 @@ import { useRecorder } from './RecordingBar'
 import { dateOf, EmptyState, errorMessage, useAction, type ViewProps } from './ui'
 
 const isMeeting = (record: OneDbRecord) => record.type === 'event' && record.properties.kind === 'meeting'
-const speechGaps=new Set(['(This part could not be transcribed.)','(이 부분은 받아쓰지 못했습니다.)','（この部分は文字に起こせませんでした。）'])
+const speechGaps=new Set(Object.values(MISSING_PARTS))
 const megabytes = (bytes: number) => Math.max(1, Math.round(bytes / 1024 / 1024))
 
 /** Meetings are records in One DB. This page plays their recording beside their transcript. It stays mounted, so a summary is still there after a look at another page. */
-export function MeetingsView({ data, refresh, visible, defaultModel, opened, open, start }: ViewProps & { visible: boolean; defaultModel: string; opened?: string; open: (id: string) => void; start: (title: string) => void }) {
+export function MeetingsView({ data, refresh, visible, defaultModel, opened, open, start, place }: ViewProps & { visible: boolean; defaultModel: string; /** A second of a meeting to go to. */ place?: { id: string; ms: number }; opened?: string; open: (id: string) => void; start: (title: string) => void }) {
   const { t, locale } = useI18n()
   const api = useApi()
   const { step, record: recorded } = useRecorder()
@@ -60,13 +60,13 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
         <ul className="card !p-2 self-start" aria-label={t('Meetings')}>{meetings.map(meeting => <li key={meeting.id}>
           <button className="meeting-row" aria-current={meeting.id === chosen?.id || undefined} onClick={() => open(meeting.id)}>
             <span className="break-words">{meeting.title}</span><span className="muted">{meeting.id === recorded?.id ? t('Recording') : meeting.startAt && formatDate(locale, dateOf(meeting.startAt))}</span></button></li>)}</ul>
-        {chosen && <Meeting key={chosen.id} meeting={chosen} visible={visible} data={data} defaultModel={defaultModel} summaries={summaries} busy={!!busy} run={run} refresh={refresh} edit={() => setEditing(chosen)}/>}
+        {chosen && <Meeting key={chosen.id} meeting={chosen} visible={visible} data={data} defaultModel={defaultModel} summaries={summaries} busy={!!busy} run={run} refresh={refresh} edit={() => setEditing(chosen)} place={place?.id === chosen.id ? place : undefined}/>}
       </div>}
     {editing && <RecordForm key={editing.id} record={editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={() => setEditing(undefined)}/>}
   </div>
 }
 
-function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, refresh, edit }: { meeting: OneDbRecord; visible: boolean; data: ViewProps['data']; defaultModel: string; summaries: ReturnType<typeof useSummaries>; busy: boolean; run: ReturnType<typeof useAction>['run']; refresh:ViewProps['refresh']; edit: () => void }) {
+function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, refresh, edit, place }: { meeting: OneDbRecord; visible: boolean; data: ViewProps['data']; defaultModel: string; summaries: ReturnType<typeof useSummaries>; busy: boolean; run: ReturnType<typeof useAction>['run']; refresh:ViewProps['refresh']; edit: () => void; place?: { ms: number } }) {
   const { t, locale } = useI18n()
   const api = useApi()
   const lines = useMemo(() => transcriptOf(meeting.body), [meeting.body])
@@ -98,6 +98,16 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, r
       if (!mine.signal.aborted) setUrl(address)
     } catch (failure) { if (!mine.signal.aborted) setProblem(errorMessage(failure)) } finally { if (!mine.signal.aborted) setLoading(false) }
   }
+  // It shows what was said then. The sound waits until somebody plays it, and begins there too.
+  const list = useRef<HTMLOListElement>(null)
+  useEffect(() => {
+    if (!place || !visible) return
+    if (player.current) player.current.currentTime = place.ms / 1000
+    setNow(place.ms)
+    const line = list.current?.children[lines.findLastIndex(({ ms }) => ms !== undefined && ms <= place.ms)] as HTMLElement | undefined
+    line?.scrollIntoView?.({ block: 'center' }); line?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [place, visible])
   const at = now < 0 ? -1 : lines.reduce((found, { ms }, index) => (ms !== undefined && ms <= now ? index : found), -1)
   // The captions follow it, also with the translation of what comes next.
   const spoken = useMemo(() => lines.map(({ speaker, text }) => (speaker && speaker + ': ') + text), [lines])
@@ -119,7 +129,7 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, r
         onLoadedMetadata={() => { player.current!.currentTime = wanted.current; void player.current!.play().catch(() => undefined) }} onTimeUpdate={() => setNow(player.current!.currentTime * 1000)}
         onPlay={() => setPlays(true)} onPause={() => setPlays(false)}
         onError={() => { setPlays(false); setUrl(''); setNow(-1); setProblem(t('The recording could not be played.')) }}/>
-      : <button className="btn" disabled={loading} onClick={() => void play(0)}><Play/>{t(loading ? 'Loading the recording…' : 'Play the recording ({size} MB)', { size: formatNumber(locale, megabytes(sound.sizeBytes)) })}</button>
+      : <button className="btn" disabled={loading} onClick={() => void play(Math.max(0, now))}><Play/>{t(loading ? 'Loading the recording…' : 'Play the recording ({size} MB)', { size: formatNumber(locale, megabytes(sound.sizeBytes)) })}</button>
       : <p className="muted">{typeof removedAt === 'string' && removedAt ? t('The recording was deleted on {date}, because your settings keep sound only for a time.', { date: formatDate(locale, dateOf(removedAt)) }) : t('This meeting has no recording.')}</p>}
     {typeof missingMs === 'number' && <p role="note">{t('{time} of this recording is missing.', { time: clockOf(missingMs) })}</p>}
     {problem && <p role="alert">{problem}</p>}
@@ -132,7 +142,7 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, r
     <MeetingSummary meeting={meeting} lines={lines} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run}/>
     <MeetingSpeech meeting={meeting} hasTranscript={!!lines.length} spoken={data.settings.appearance.captionSpoken || SPOKEN[locale]} visible={visible} refresh={refresh}/>
     {lines.some(line=>speechGaps.has(line.text))&&<p role="note">{t('Some parts could not be transcribed. The recording is kept.')}</p>}
-    {lines.length ? <ol className="transcript" aria-label={t('Transcript')}>{lines.map((line, index) => <li key={index} aria-current={index === at || undefined}>
+    {lines.length ? <ol ref={list} className="transcript" aria-label={t('Transcript')}>{lines.map((line, index) => <li key={index} tabIndex={-1} aria-current={index === at || undefined}>
         {line.ms === undefined ? <span/> : <button className="transcript-time" disabled={!sound} aria-label={t('Play from {time}', { time: clockOf(line.ms) })} onClick={() => void play(line.ms!)}>{clockOf(line.ms)}</button>}
         <p>{line.speaker && <strong>{line.speaker} </strong>}{line.text}</p></li>)}</ol>
       : <p className="muted">{t('There is no transcript yet.')}</p>}
