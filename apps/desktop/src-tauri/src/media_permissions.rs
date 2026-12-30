@@ -6,19 +6,19 @@
 
 use tauri::webview::{PermissionKind, PermissionResponse};
 
+fn own_page(url: Option<&url::Url>) -> bool {
+    url.is_some_and(|url| {
+        // The packaged macOS app uses Tauri's custom scheme, never an
+        // HTTP loopback page or a remote host.
+        url.scheme() == "tauri"
+            && url.host_str() == Some("localhost")
+            && url.port().is_none()
+            && url.username().is_empty()
+            && url.password().is_none()
+    })
+}
 fn trusted_main(label: &str, window_label: &str, focused: bool, url: Option<&url::Url>) -> bool {
-    label == "main"
-        && window_label == "main"
-        && focused
-        && url.is_some_and(|url| {
-            // The packaged macOS app uses Tauri's custom scheme, never an
-            // HTTP loopback page or a remote host.
-            url.scheme() == "tauri"
-                && url.host_str() == Some("localhost")
-                && url.port().is_none()
-                && url.username().is_empty()
-                && url.password().is_none()
-        })
+    label == "main" && window_label == "main" && focused && own_page(url)
 }
 
 fn decision(kind: PermissionKind, trusted: bool) -> PermissionResponse {
@@ -36,11 +36,19 @@ pub fn on_request(webview: tauri::Webview, kind: PermissionKind) -> PermissionRe
         return PermissionResponse::Deny;
     }
     let window = webview.window();
+    let url = webview.url().ok();
+    // Quick write (#185) listens beside another app, so its window has no focus, and a question of
+    // the web engine in it could not be answered while a key is held. The user has turned it on and
+    // presses its shortcut each time, and only until that is over this is the answer. Whether Solum
+    // may use the microphone at all stays with macOS.
+    if crate::quick_write::listens(webview.label(), window.label(), own_page(url.as_ref())) {
+        return PermissionResponse::Allow;
+    }
     let trusted = trusted_main(
         webview.label(),
         window.label(),
         window.is_focused().unwrap_or(false),
-        webview.url().ok().as_ref(),
+        url.as_ref(),
     );
     decision(kind, trusted)
 }
@@ -61,6 +69,7 @@ mod tests {
         for (label, window_label, focused, url) in [
             ("quick-capture", "quick-capture", true, Some(&url)),
             ("native-timeline", "native-timeline", true, Some(&url)),
+            ("quick-write", "quick-write", true, Some(&url)),
             ("main", "native-timeline", true, Some(&url)),
             ("main", "main", false, Some(&url)),
             ("main", "main", true, None),

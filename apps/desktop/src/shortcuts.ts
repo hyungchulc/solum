@@ -8,7 +8,7 @@ type General = SolumSettings['general']
 
 /** Where the keys work, in the order of the list. */
 export const shortcutPlaces = {
-  app: 'Everywhere in Solum', chat: 'In a message', palette: 'In the command palette', capture: 'In quick capture', timeline: 'In the timeline',
+  app: 'Everywhere in Solum', anywhere: 'In any app, with Quick write on in the Mac app', chat: 'In a message', palette: 'In the command palette', capture: 'In quick capture', timeline: 'In the timeline',
   notes: 'In the notes of a record', page: 'In the editor of a memory page', captions: 'On the handle of the live captions',
 } as const satisfies Record<string, MessageKey>
 
@@ -23,7 +23,7 @@ interface Shortcut {
   setting?: { [K in keyof General]: K extends `${string}Shortcut` ? K : never }[keyof General]
   /** Command and Control both work, on every computer. */
   either?: true
-  /** The text field does this itself. */
+  /** The text field does this itself, or the Mac app outside of its windows. */
   native?: true
 }
 
@@ -39,6 +39,9 @@ export const shortcuts = {
   meeting: { place: 'app', does: 'Start or end the recording of a meeting', setting: 'meetingShortcut' },
   captions: { place: 'app', does: 'Show or hide the live captions', setting: 'captionsShortcut' },
   answer: { place: 'app', does: 'Look for an answer to what was said last', setting: 'answerShortcut' },
+  quickWriteDictate: { place: 'anywhere', does: 'Dictate: hold it and speak', setting: 'quickWriteDictateShortcut', native: true },
+  quickWriteAsk: { place: 'anywhere', does: 'Write for me: hold it and say what you want, or press it', setting: 'quickWriteAskShortcut', native: true },
+  quickWriteType: { place: 'anywhere', does: 'Type what you want written', setting: 'quickWriteTypeShortcut', native: true },
   settings: { place: 'app', does: 'Open or close Settings', keys: ['CommandOrControl+Comma'] },
   sidebar: { place: 'app', does: 'Show or hide the sidebar', keys: ['Command+Alt+S'], elsewhere: ['Control+Shift+S'] },
   inspector: { place: 'app', does: 'Show or hide the inspector', keys: ['Command+Alt+I'], elsewhere: ['Control+Shift+I'] },
