@@ -1175,6 +1175,7 @@ export const ja = {
   "The backup could not be verified.": "バックアップを確認できませんでした。",
   "The backup could not be restored safely.": "バックアップを安全に復元できませんでした。",
   "The backup folder could not be opened.": "バックアップフォルダを開けませんでした。",
+  "No backup is available to restore: no backup folder is set, or it has no backups.": "復元できるバックアップがありません。バックアップフォルダが設定されていないか、バックアップがありません。",
   "The recovery journal could not be verified.": "復旧記録を確認できませんでした。",
   "Recovery was interrupted and needs review.": "復旧が中断され、確認が必要です。",
   "The backup list could not be matched to this recovery. Refresh to check again.": "バックアップ一覧が今回の復旧に対応するか確認できませんでした。更新して再確認してください。",

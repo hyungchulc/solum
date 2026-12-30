@@ -27,7 +27,7 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
   /** Opens the step of Setup where an AI is chosen. */
   onConnect?:()=>void}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null)
-  const text=answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.tools?.some(step=>step.jobProposal)?t('This is the job as Solum would save it. Nothing is saved before your yes.')
+  const text=answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='This is the job as Solum would save it. Nothing is saved before your yes.'?t('This is the job as Solum would save it. Nothing is saved before your yes.')
     :answer.reply==='No job was proposed. Say in one message what should happen and when.'?t('No job was proposed. Say in one message what should happen and when.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
   const instead=insteadText(locale,answer.routing,answer.modelUsed,modelName)
   const count=(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
