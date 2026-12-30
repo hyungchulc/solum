@@ -4577,5 +4577,7 @@ export const en = {
   "Show again": "Show again",
   "Show {model} again": "Show {model} again",
   "Model discovery": "Model discovery",
-  "Tell me about new models": "Tell me about new models",} as const
+  "Tell me about new models": "Tell me about new models",
+  "Saved cases of Answer Eval that Solum answers on this computer now, because this workspace did not have the same ones with the same model: {count}. Pick a model for them again in the Scheduler if you want.": "Saved cases of Answer Eval that Solum answers on this computer now, because this workspace did not have the same ones with the same model: {count}. Pick a model for them again in the Scheduler if you want.",
+} as const
 export type MessageKey = keyof typeof en

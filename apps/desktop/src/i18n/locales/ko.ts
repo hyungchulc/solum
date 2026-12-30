@@ -4579,4 +4579,6 @@ export const ko = {
   "Show again": "다시 표시",
   "Show {model} again": "{model} 다시 표시",
   "Model discovery": "모델 발견",
-  "Tell me about new models": "새 모델 알림",} satisfies Record<MessageKey, string>
+  "Tell me about new models": "새 모델 알림",
+  "Saved cases of Answer Eval that Solum answers on this computer now, because this workspace did not have the same ones with the same model: {count}. Pick a model for them again in the Scheduler if you want.": "이 작업 공간에 같은 모델을 쓰는 같은 케이스가 없어서 이제 Solum이 이 컴퓨터에서 답하는 답변 평가의 저장 케이스: {count}개. 원하면 스케줄러에서 모델을 다시 고르십시오.",
+} satisfies Record<MessageKey, string>

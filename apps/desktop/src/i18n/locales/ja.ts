@@ -4579,4 +4579,6 @@ export const ja = {
   "Show again": "再表示",
   "Show {model} again": "{model}を再表示",
   "Model discovery": "モデルの検出",
-  "Tell me about new models": "新しいモデルの通知",} satisfies Record<MessageKey, string>
+  "Tell me about new models": "新しいモデルの通知",
+  "Saved cases of Answer Eval that Solum answers on this computer now, because this workspace did not have the same ones with the same model: {count}. Pick a model for them again in the Scheduler if you want.": "このワークスペースに同じモデルを使う同じケースがなかったため、Solum がこのコンピュータで回答するようになった回答の評価の保存ケース: {count} 件。必要ならスケジューラでモデルを選び直してください。",
+} satisfies Record<MessageKey, string>
