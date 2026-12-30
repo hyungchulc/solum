@@ -381,7 +381,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/app-plugins` | — | read | — | — | Lists app plugins |
 | POST | `/api/app-plugins/preview` | — | read | — | — | Previews a plugin folder |
 | POST | `/api/app-plugins` | yes | write | — | — | Adds an app plugin |
-| PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables/changes an app plugin |
+| PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables an app plugin, or changes a permission, such as `jobs.run` for its scheduled jobs |
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
@@ -487,7 +487,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/scheduler/:id/stop` | — | write | — | — | Stops the job's current run |
 | POST | `/api/scheduler/:id/toggle` | — | write | — | — | Enables/disables a job |
 | POST | `/api/scheduler/:id/schedule` | — | write | — | — | Changes a job's schedule / memory trigger |
-| POST | `/api/scheduler/:id/run` | — | write | — | — | Runs a job now |
+| POST | `/api/scheduler/:id/run` | — | write | — | — | Runs a job now. One of an app plugin (`app-plugin:<plugin>:<job>`) needs `X-Solum-Request: 1` |
 | GET | `/api/permissions` | — | read | — | — | Permission center: everything that is allowed |
 | GET | `/api/permissions/log` | — | read | — | — | Permission log page (`before`, `limit` ≤ 200) |
 | POST | `/api/permissions/revoke` | yes | write | — | — | Takes permissions back |

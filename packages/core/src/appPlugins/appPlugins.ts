@@ -7,7 +7,7 @@ import { evaluateExecutionGate } from "../security/provenanceGate.js";
 import { textOf, told } from "../texts.js";
 import type { ProtectedActionType, SchedulerJob } from "../types.js";
 import { readPlugin, type CheckedManifest, type PluginCopy } from "./folder.js";
-import { jobSchedule, pluginJobId } from "./jobs.js";
+import { jobSchedule, PLUGIN_JOB, pluginJobId } from "./jobs.js";
 import { StaleAppPluginError, toNote, type AppPluginNote } from "./note.js";
 import { AppPluginError, PluginProcess, PluginRefused } from "./process.js";
 import { PLUGIN_LIMITS, type PluginJson, type PluginOutcome, type PluginPermission, type PluginRecordHit, type PluginRecordType, type PluginView } from "./sdk.js";
@@ -54,8 +54,6 @@ export type AppPluginPreview = CheckedManifest & {
 };
 
 const UI_ACTOR = "desktop_ui";
-/** The description of each of their jobs. The app has it in its languages. */
-const PLUGIN_JOB = "From an app plugin. Connections says whether it may run by itself.";
 /** Of what a job says about its run, this much goes into the history. */
 const SAID = 500;
 /** What one is called in the list of what the user has allowed. */
