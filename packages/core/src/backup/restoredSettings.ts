@@ -18,6 +18,8 @@ interface Narrower<T> {
 type Decision<T> = "back" | "now" | Narrower<T>;
 
 const offWins: Narrower<boolean> = { pick: (now, backup) => now && backup, narrowest: false };
+/** It acts in other apps, so the user turns it on again after every restore. */
+const offAgain: Narrower<boolean> = { pick: () => false, narrowest: false };
 const onWins: Narrower<boolean> = { pick: (now, backup) => now || backup, narrowest: true };
 const { privacy, models } = DEFAULT_SOLUM_SETTINGS;
 const idsOf = (...maps: object[]) => [...new Set(maps.flatMap(Object.keys))];
@@ -78,6 +80,10 @@ export const RESTORED: {
       defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
       voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins, voiceAnswers: offWins, voiceAnswerVoice: "back", voiceAnswerSpeed: "back",
+      quickWrite: offAgain, quickWriteDictateShortcut: "back", quickWriteAskShortcut: "back", quickWriteTypeShortcut: "back", quickWriteCleanUp: offWins, quickWriteContext: offWins,
+      quickWritePreview: { pick: (now, backup) => now === "always" ? now : backup, narrowest: "always" },
+      // Nothing is added to the list while Quick write is off.
+      quickWriteHistory: offWins,
       // What Solum calls itself, and how it looks. Neither lets it do anything.
       assistantName: "back", assistantIcon: "back",
       // How One DB opens.
@@ -259,6 +265,8 @@ export const RESTORED: {
     home_conversation: "narrower", home_conversation_summaries: "narrower",
     // The receipt of a note that was saved from a chat. It holds no text of its own.
     chat_note_origins: "back",
+    // What the user has inserted into other apps with Quick write. The list goes on only once they turn it on again.
+    quick_writes: "back",
     // What this Solum decided about routing here. None of it comes back.
     task_routing_audit: "now",
     // What a meeting's completion has done comes back. An open claim is over, and the lane counts from a new generation.
