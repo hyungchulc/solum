@@ -3,6 +3,7 @@ import { type HarnessVersion } from '../api'
 import { useApi } from '../workspace'
 import { intlLocale, useI18n } from '../i18n'
 import { MAX_RULES_LENGTH, RULE_TASKS, ruleScopes, scopeName } from '../rules'
+import { useKeptState } from './Part'
 import { errorMessage, SegmentedControl, StatusDot, StatusPill, useAction, type ViewProps } from './ui'
 
 /** Stays mounted, so text that is not saved yet survives a look at another view. */
@@ -11,7 +12,7 @@ export function RulesView({data,visible}:ViewProps & {visible:boolean}) {
   const {t,locale} = useI18n()
   const [rules,setRules] = useState<HarnessVersion[]>()
   const [scope,setScope] = useState('global')
-  const [drafts,setDrafts] = useState<Record<string,string>>({})
+  const [drafts,setDrafts] = useKeptState<Record<string,string>>('drafts',{})
   const [versions,setVersions] = useState<HarnessVersion[]>([])
   const [model,setModel] = useState('')
   const [kind,setKind] = useState('')

@@ -89,6 +89,8 @@ function ConnectChat({channel,refresh}:{channel:Channel} & Pick<ViewProps,'refre
     {picked && <div role="group" aria-label={t('Connect this chat?')} className="warning rounded-lg p-3 space-y-2">
       <p>{t(slack?'Is this your member ID? Your profile in Slack has it under “Copy member ID”. This account can ask Solum about everything it knows, and reads every answer:':telegram?'Is this your Telegram account? It can ask Solum about everything it knows, and reads every answer:':'Are all of these addresses yours? Each of them can ask Solum about everything it knows, and reads every answer:')}</p>
       <ul className="list-disc pl-5">{picked.people.map(address=><li key={address} className="break-all">{byCode&&picked.name!==address?`${picked.name} (${address})`:address}</li>)}</ul>
+      <p>{t('For an answer, Solum looks in your memory and your records: tasks, events, notes, meetings and captured screens. It only reads there. What your rules exclude stays out.')}</p>
+      <p>{t('So that you can go on where you left off, Solum keeps the last 12 answers of the chat in mind, for a day at most and only until it is closed. It saves none of this text.')}</p>
       {telegram && <p>{t('Solum answers what you write from now on. Messages that wait for this bot now are dropped.')}</p>}
       {slack && <p>{t('Solum answers what you write from now on. A message in a thread is answered there.')}</p>}
       {!byCode && <><label className="block space-y-1"><span>{t('Answer only messages that start with (optional)')}</span>
@@ -113,6 +115,7 @@ export function ChannelCard({channel,data,refresh}:{channel:Channel} & ViewProps
   const {chat} = channel
   const asked = defaultModelOf(data.settings.models)
   const model = everyModel(data).find(({id})=>id===asked)?.name ?? asked
+  const {homeLocalOnly,privateMode,privateLocalOnly} = data.settings.privacy, athome = homeLocalOnly||privateMode&&privateLocalOnly
   const enable = (on:boolean) => run('switch',()=>api.switchChannel(channel.id,on))
 
   return <article className="card space-y-2">
@@ -127,7 +130,10 @@ export function ChannelCard({channel,data,refresh}:{channel:Channel} & ViewProps
     {!channel.available ? <p className="muted">{t('Not available yet.')}</p> : !chat ? <ConnectChat channel={channel} refresh={refresh}/> : <>
       <p className="break-words">{t('Solum answers in the chat {name}.',{name:chat.name})}</p>
       {!!chat.names.length && <p className="break-words">{t('Only messages that start with {names}.',{names:chat.names.join(', ')})}</p>}
-      <p className="muted">{t('{model} answers. It gets the message and the pages of your memory that fit it.',{model})}</p>
+      <p className="muted">{t('{model} answers. It gets the message, the last ones before it, and what fits it in your memory.',{model})}</p>
+      <label className="flex items-center gap-2"><Toggle label={t('Look in your records too')} checked={chat.records} disabled={!!busy} onChange={on=>void run('records',()=>api.letChannelRead(channel.id,on))}/>{t('Look in your records too')}</label>
+      <p className="muted">{chat.records ? t('It also reads your tasks, events, notes, meetings and captured screens, as on Home, and changes nothing there.') : t('It does not read your tasks, events, notes, meetings and captured screens. Switch this on if answers with them may go to {name}.',{name:channel.name})}
+        {chat.records && athome && ' '+t('Not at the moment, because you keep Home on this computer in the settings.')}</p>
       {channel.enabled && channel.problem && <p role="alert">{errorText(channel.problem,channel.problemText,locale)}</p>}
       {channel.enabled && channel.checkedAt && <p className="muted">{t('Last checked {time}',{time:stamp(channel.checkedAt,locale)})}</p>}
       {leaving ? <div role="group" aria-label={t('Disconnect {name}',{name:channel.name})} className="space-y-2">

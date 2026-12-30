@@ -128,7 +128,7 @@ describe("shortcuts", () => {
   });
 
   it("does not take what the app and every other app use", () => {
-    for (const taken of ["Cmd+C", "Control+V", "CommandOrControl+K", "Super+Comma", "Command+Alt+S", "Control+Shift+Z"]) expect(isTakenShortcut(taken), taken).toBe(true);
+    for (const taken of ["Cmd+C", "Control+V", "CommandOrControl+K", "Super+Comma", "Command+Alt+S", "Control+Shift+Z", "Control+Comma", "CommandOrControl+Shift+S", "Control+Shift+I"]) expect(isTakenShortcut(taken), taken).toBe(true);
     for (const free of ["CommandOrControl+Shift+C", "Control+Alt+N", "Alt+Space"]) expect(isTakenShortcut(free), free).toBe(false);
   });
 
@@ -166,6 +166,15 @@ describe("quick capture shortcut setting", () => {
     withDb((db) => {
       expect(() => updateSettings(db, { general: { quickCaptureShortcut: "Cmd+C" } })).toThrow(/already use this shortcut/);
       expect(updateSettings(db, { general: { quickCaptureShortcut: "shift + ctrl + j" } }).general.quickCaptureShortcut).toBe("Control+Shift+J");
+    });
+  });
+
+  it("keeps one that was chosen before Solum took its keys, and refuses it only as a new choice", () => {
+    withDb((db) => {
+      db.setSetting("general.quickCaptureShortcut", "CommandOrControl+Shift+S");
+      expect(getSettings(db).general.quickCaptureShortcut).toBe("CommandOrControl+Shift+S");
+      expect(updateSettings(db, { general: { noticePopups: false } }).general.quickCaptureShortcut).toBe("CommandOrControl+Shift+S");
+      expect(() => updateSettings(db, { general: { meetingShortcut: "CommandOrControl+Shift+I" } })).toThrow(/already use this shortcut/);
     });
   });
 

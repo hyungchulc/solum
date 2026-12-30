@@ -86,7 +86,7 @@ export async function problemReport({ db, version, description, parts, doctor, n
 }): Promise<string> {
   const write: Record<ReportPart, [title: string, lines: () => Lines | Promise<Lines>]> = {
     system: ["Versions and system", () => system(version)],
-    setup: ["Setup health, as solum doctor gives it", async () => [formatDoctorReport({ version: 1, checks: (await doctor()).checks })]],
+    setup: ["Setup health, as solum doctor gives it", async () => { const { checks, programs } = await doctor(); return [formatDoctorReport({ version: 1, checks, programs })]; }],
     counts: ["Counts", () => counts(db)],
     settings: ["Settings", () => settingLines(getSettings(db))],
     jobs: ["Failed jobs, by kind", () => failedJobs(db)],

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { updateSettings } from "@solum/core";
+import { AppleLocation, coarse, positionText, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
@@ -19,7 +19,7 @@ if (args[0] === "--version") { console.log("2.1.200 (Claude Code)"); process.exi
 if (args[0] === "--help") { console.log('Options:\\n  --permission-mode <mode>  Permission mode (choices: "auto", "bypassPermissions", "dontAsk")\\n  --model <model>  Model\\n'); process.exit(0); }
 const input = fs.readFileSync(0, "utf8"), system = fs.readFileSync("instructions.txt", "utf8"), plans = input.startsWith("{");
 fs.appendFileSync(${JSON.stringify(join(dir, "runs.jsonl"))}, JSON.stringify({ mode: args[args.indexOf("--permission-mode") + 1], locked: args.includes("--tools"), plans, system }) + "\\n");
-console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? '{"answer":"Written by the plan."}' : "Did it." }));`);
+console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? JSON.parse(input).capabilities.location ? '{"tool":"current_location"}' : '{"answer":"Written by the plan."}' : "Did it." }));`);
   chmodSync(file, 0o755);
 }
 const runs = () => existsSync(join(dir, "runs.jsonl")) ? readFileSync(join(dir, "runs.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { mode: string; locked: boolean; plans: boolean; system: string }) : [];
@@ -89,6 +89,18 @@ it("answers a message in the chat with the choice, once, and plans it in Manual 
   await call("PUT", "/api/cli-permissions/claude/preset", { preset: "manual" });
   expect((await ask("Tidy my folder")).reply).toBe("Written by the plan.");
   expect(modes().slice(3)).toEqual([`plan: ${LOCKED}`]);
+});
+
+it("gives nothing of it to an answer that has waited for the yes to where the user is", async () => {
+  await call("PUT", "/api/cli-permissions/claude/preset", { preset: "auto" });
+  ctx.appleLocation = new AppleLocation(ctx.db, "darwin");
+  await call("PUT", "/api/apple-location", { on: true, exact: false });
+  const { waiting } = await ask("Is there a bakery near me?"), now = Date.now();
+  expect(waiting.tool).toBe("current_location");
+  const position = coarse({ latitude: 59.332581, longitude: 18.064903, accuracy: 35, at: now, read: now, exact: true });
+  await call("POST", `/api/home/calls/${waiting.id}`, { approved: true, position, text: positionText(position) });
+  expect(modes()).toHaveLength(runs().filter(({ mode, locked }) => mode === "dontAsk" && locked).length);
+  expect(runs().length).toBeGreaterThan(1);
 });
 
 it("runs with Bypass only where the user has chosen the program, and writes each run down", async () => {

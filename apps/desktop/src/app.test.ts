@@ -512,6 +512,7 @@ beforeEach(() => {
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'calendars').mockResolvedValue({accounts:[]})
+  vi.spyOn(api, 'appleLocation').mockResolvedValue({status:{supported:false,on:false,exact:false}})
   vi.spyOn(api, 'appleContacts').mockResolvedValue({status:{supported:false,state:'not-asked',on:false,running:false}})
   vi.spyOn(api, 'appleMail').mockResolvedValue({status:{supported:false,state:'not-asked',on:false,chosen:[],running:false}})
   vi.spyOn(api, 'appleNotes').mockResolvedValue({status:{supported:false,state:'not-asked',chosen:[],running:false}})
@@ -570,6 +571,24 @@ describe('reusable HIG controls', () => {
 })
 
 describe('desktop workflow preservation', () => {
+  it('opens Settings at the models of Ollama from Home, and at the tab the next time', async () => {
+    const data=fixture()
+    vi.spyOn(api,'bootstrap').mockResolvedValue({...data,settings:mergeSettings(data.settings,{models:{routingMode:'manual',defaultProvider:'ollama/gemma3:4b'}})})
+    vi.spyOn(api,'localModels').mockRejectedValue(new Error('no Ollama in this test'))
+    render(h(App)); await screen.findByRole('heading',{name:'Home'})
+    fireEvent.click(await screen.findByRole('button',{name:'Local models in Ollama'}))
+    const dialog=()=>within(screen.getByRole('dialog',{name:'Settings'}))
+    expect(dialog().getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(dialog().getByRole('heading',{name:'Local models in Ollama'}))
+    fireEvent.keyDown(window,{key:'Escape'})
+    await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull())
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
+    expect(document.activeElement).toBe(dialog().getByRole('tab',{name:'General'}))
+    // Settings, Memory, leads there too, beside the name of the model for the search by meaning.
+    fireEvent.click(dialog().getByRole('tab',{name:'Memory'}))
+    fireEvent.click(dialog().getByRole('button',{name:'Open'}))
+    await waitFor(()=>expect(document.activeElement).toBe(dialog().getByRole('heading',{name:'Local models in Ollama'})))
+  })
   it('applies sidebar presets through Appearance, preserves the footer, and restores the saved navigation on restart', async () => {
     let selected:LayoutPresetId='default'
     const entry=()=>({usedDefault:selected==='default',layout:createSidebarPreset(selected)})
@@ -579,7 +598,7 @@ describe('desktop workflow preservation', () => {
     const {unmount}=render(h(App)); await screen.findByRole('heading',{name:'Home'})
     const names=()=>within(screen.getByRole('navigation',{name:'Workspace navigation'})).getAllByRole('button').filter(b=>!b.closest('h2')).map(b=>b.textContent)
     expect(names()).toContain('One DB');expect(names()).not.toContain('Search');expect(names()).not.toContain('Usage')
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
     await screen.findByText('Current sidebar layout: Default')
     fireEvent.change(screen.getByRole('combobox',{name:'Sidebar layout presets'}),{target:{value:'minimal'}})
@@ -593,7 +612,7 @@ describe('desktop workflow preservation', () => {
     expect(document.querySelector('.sidebar-footer .settings-entry')).toBeTruthy()
     unmount();render(h(App));await screen.findByRole('heading',{name:'Home'})
     await waitFor(()=>expect(names()).toEqual(['Dashboard','Home','Connections','Security']))
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true});fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true});fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
     await screen.findByText('Current sidebar layout: Minimal sidebar')
     fireEvent.change(screen.getByRole('combobox',{name:'Sidebar layout presets'}),{target:{value:'default'}})
     fireEvent.click(screen.getByRole('button',{name:'Apply sidebar layout'}));fireEvent.click(screen.getByRole('button',{name:'Confirm sidebar layout'}))
@@ -631,6 +650,7 @@ describe('desktop workflow preservation', () => {
   })
 
   it('navigates the six views, persists appearance only in Settings, and toggles panes with physical macOS shortcuts', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
     let settings = fixture().settings
     vi.spyOn(api, 'bootstrap').mockImplementation(async () => ({...fixture(), settings: structuredClone(settings)}))
     vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { settings = mergeSettings(settings, patch); return {settings: structuredClone(settings)} })
@@ -836,16 +856,26 @@ describe('desktop workflow preservation', () => {
     await fill()
     fireEvent.change(screen.getByLabelText('Answer only messages that start with (optional)'), { target: { value: 'Solum, 솔룸,' } })
     expect(connect).not.toHaveBeenCalled()
+    // What it reads and what it keeps, before the yes.
+    expect(group.isConnected ? group.textContent : screen.getByRole('group', { name: 'Connect this chat?' }).textContent).toMatch(/tasks, events, notes, meetings and captured screens.*It only reads.*last 12 answers.*saves none of this text/s)
     await click('Yes, connect')
     expect(connect).toHaveBeenCalledExactlyOnceWith('imessage', login, chat, ['Solum', '솔룸'])
 
-    const connected = { ...imessage, configured: true, enabled: true, chat: { name: 'Me', people: chat.people, names: ['Solum'] }, problem: 'It cannot be reached.' }
+    const connected = { ...imessage, configured: true, enabled: true, chat: { name: 'Me', people: chat.people, names: ['Solum'], records: false }, problem: 'It cannot be reached.' }
     const update = vi.spyOn(api, 'switchChannel').mockResolvedValue({ channel: imessage })
     const disconnect = vi.spyOn(api, 'disconnectChannel').mockResolvedValue({ disconnected: 'imessage' })
     rerender(h(ConnectionsView, { data: { ...data, channels: [connected] }, refresh }))
     expect(screen.getByRole('alert').textContent).toBe('It cannot be reached.')
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Answer in iMessage' })) })
     expect(update).toHaveBeenCalledWith('imessage', false)
+    // Connected before a chat could read records: nothing is read until the switch says so.
+    expect(screen.getByText(/^It does not read your tasks, events, notes/)).toBeTruthy()
+    const read = vi.spyOn(api, 'letChannelRead').mockResolvedValue({ channel: imessage })
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Look in your records too' })) })
+    expect(read).toHaveBeenCalledExactlyOnceWith('imessage', true)
+    const settings = { ...data.settings, privacy: { ...data.settings.privacy, homeLocalOnly: true } }
+    rerender(h(ConnectionsView, { data: { ...data, settings, channels: [{ ...connected, chat: { ...connected.chat, records: true } }] }, refresh }))
+    expect(screen.getByText(/^It also reads your tasks.*Not at the moment/s)).toBeTruthy()
     await click('Disconnect iMessage'); expect(disconnect).not.toHaveBeenCalled(); await click('Disconnect')
     expect(disconnect).toHaveBeenCalledExactlyOnceWith('imessage')
   })
@@ -1303,7 +1333,7 @@ describe('desktop workflow preservation', () => {
     render(h(App))
     await screen.findByRole('dialog',{name:'Setup Wizard'})
     expect(screen.queryByRole('navigation')).toBeNull()
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
     fireEvent.click(screen.getByRole('button',{name:'Next'}))
     expect(screen.getByRole('button',{name:'Finish setup'}).closest('.setup-footer')).toBeTruthy()

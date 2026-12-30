@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import type { McpServerInfo, NewMcpServer } from "../adapters/mcpServers.js";
 import type { OneDb } from "../db/oneDb.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
-import { inEnglish, textOf, told, type SolumText } from "../texts.js";
+import { insteadOfCursor, programProblem } from "../models/programs.js";
+import { inEnglish, textOf, told, withText, type SolumText } from "../texts.js";
 import { secretParts, SHORTEST_SECRET } from "../adapters/mcpSession.js";
-import { CLI_IDS, CLIS, commandLines, commandOf, entryFor, readEntry, programIdentity, runCli, unsure, type Cli, type CliId, type CliPlace } from "./clis.js";
+import { CLI_IDS, CLIS, commandLines, commandOf, entryFor, isUsedHere, readEntry, programIdentity, runCli, unsure, type Cli, type CliId, type CliPlace } from "./clis.js";
 import { ConfigError, contentOf, editConfig, entryAt, keepCopy, parseConfig, readConfig, replaceConfig, type ConfigFile } from "./configFile.js";
 import { memberOf } from "./json.js";
 import { assertText, checkedName, checkedSpec, downloadsFrom, joinCommand, samePlace, type ServerSpec } from "./server.js";
@@ -422,6 +422,8 @@ export class Extensions {
       step.change = there === undefined ? "add" : "replace";
       if (there !== undefined) step.notes.push(note("Somebody else has changed it there. That change would be lost."));
       if (cli.id === "cursor" && spec.secrets.some(({ variable }) => /_(TOKEN|KEY|SECRET)$/i.test(variable))) step.notes.push(note("Cursor before version 3.37 passes on no variable that ends in _TOKEN, _KEY or _SECRET."));
+      const other = cli.id === "cursor" ? await insteadOfCursor(this.place.env) : undefined;
+      if (other) step.notes.push(note("The command cursor-agent is {program} here. This is written for Cursor, and Solum does not know whether {program} reads it.", { program: other }));
       step.written = canonical(value);
     }
     const put = value, copy = (now: ConfigFile) => {
@@ -432,6 +434,8 @@ export class Extensions {
     // What others have put there is shown without the values, because one of them can be a secret.
     if (there !== undefined && !mine) step.removed = lines(pretty(name, hidden(there, new Set(textsIn(value!)))));
     if (cli.byCommand) {
+      const problem = await programProblem(cli.command);
+      if (problem) throw withText(new ConfigError(inEnglish(problem)), problem);
       const program = await commandOf(cli, this.place);
       if (!program) throw told(ConfigError, "Solum does not find the command {command}, which has to make this change.", { command: cli.command });
       const identity = programIdentity(program);
@@ -540,10 +544,7 @@ export class Extensions {
     return { cli, name, ...(url !== undefined && { url }), ...(command && { command: joinCommand(command) }), settings, secrets: secrets.map((secret) => secret.name), more, ...(problem && { problem: saidOf(problem) }) };
   }
 
-  private async isHere(cli: Cli): Promise<boolean> {
-    const trace = cli.trace?.(this.place);
-    return !!(await commandOf(cli, this.place)) || (trace !== undefined && existsSync(trace));
-  }
+  private isHere(cli: Cli): Promise<boolean> { return isUsedHere(cli, this.place); }
 
   /** Why a change is not done. */
   private open() { return note(this.busy ? "Solum is still writing this." : "Solum was stopped before this was done."); }

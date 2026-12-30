@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Eye, History, Pencil, Trash2 } from 'lucide-react'
-import { type OneDbRecord, type RecordField, type RecordStatus, type RecordType, type UpdateRecordInput } from '../api'
+import { type OneDbRecord, type RecordField, type RepeatScope, type RecordStatus, type RecordType, type UpdateRecordInput } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { fields, RecordHistory, useFieldText } from './RecordHistory'
@@ -12,9 +12,12 @@ import { NewTaskTarget, TaskRoutingControl } from './TaskRoutingControl'
 import type { TaskExecutionTargetSpec } from '../../../../packages/core/src/db/taskRouting'
 import type { RecordTaskRoutingDecision } from '../../../../packages/core/src/db/taskRoutingStore'
 import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/taskRouting'
+import { atOfDue, movedSeries, planOf, ruleOf } from '../../../../packages/core/src/calendar/repeat'
+import { draftFrom, inputOf, RepeatFields, zoneHere } from './Repeats'
 import { NotesEditor } from './NotesEditor'
 import { Markdown } from './Markdown'
 import { setTask } from '../markdown/editing'
+import { dialogPart } from './Part'
 import { dateOf, dayKey, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
 
 export const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
@@ -30,12 +33,25 @@ interface Props {
 }
 type Seen=Required<Pick<UpdateRecordInput,RecordField>>
 /** As it is compared and sent. No date is null. */
-const seenOf=({title,type,body,status,priority,tags,properties,dueAt=null,startAt=null,endAt=null}:OneDbRecord|Seen):Seen=>({title,type,body,status,priority,tags,properties,dueAt,startAt,endAt})
+const seenOf=({title,type,body,status,priority,tags,properties,dueAt=null,startAt=null,endAt=null,repeat=null}:OneDbRecord|Seen):Seen=>({title,type,body,status,priority,tags,properties,dueAt,startAt,endAt,repeat})
+/** Of a task that repeats, these can be meant for this one time or for all from here on. */
+const FOR_ALL:RecordField[]=['title','body','priority','tags','properties','dueAt']
 /** The same time so many days later. A date without a time stays one. */
 function later(value:string,days:number) {
   const date=dateOf(value)
   date.setDate(date.getDate()+days)
   return value.length===10?dayKey(date):date.toISOString()
+}
+const timeOf=(value?:string)=>{
+  if(!value||value.length===10) return ''
+  const date=dateOf(value)
+  return `${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`
+}
+/** The end of an event that begins at another time. It goes on for as long as before. One that gets a time, or loses it, keeps only a later last day. */
+function endFor(end:string,from:string,to:string,days:number) {
+  if(from.length===10===(to.length===10)) return timeOf(from)===timeOf(to)?later(end,days):new Date(Date.parse(to)+Date.parse(end)-Date.parse(from)).toISOString()
+  const last=dayKey(dateOf(later(end,days)))
+  return last>dayKey(dateOf(to))?last:null
 }
 const pieces=(text:string)=>text.split(',').map(piece=>piece.trim()).filter(Boolean)
 /** The tags in the field. One that the record had already can have a comma in it, from a file or from Notion, and stays whole. */
@@ -52,11 +68,11 @@ function tagsIn(text:string,had:string[]) {
 }
 const pickFields=(from:Seen,names:RecordField[])=>Object.fromEntries(names.map(name=>[name,from[name]])) as UpdateRecordInput
 
-export function RecordForm(props:Props) {
+export const RecordForm = dialogPart(function RecordForm(props:Props) {
   /** Counts up when the user takes what is stored now in place of the draft. */
   const [start,setStart]=useState({record:props.record,count:0})
   return <Form key={start.count} {...props} record={start.record} restart={record=>setStart(({count})=>({record,count:count+1}))}/>
-}
+})
 
 function Form({record,records,flagDirectives,close,open,openHome,refresh,restart}:Props & {restart:(record:OneDbRecord)=>void}) {
   const api=useApi()
@@ -71,6 +87,9 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   const [writing,setWriting]=useState(!record?.body)
   const [properties,setProperties]=useState(record?.properties??{})
   const [target,setTarget]=useState<TaskExecutionTargetSpec>({target:'auto'})
+  const [repeats,setRepeats]=useState(()=>draftFrom(record?.repeat))
+  /** What waits for the user to say whom a change of a task that repeats is for. */
+  const [asking,setAsking]=useState<{go:(scope:RepeatScope)=>void}>()
   /** What waits for the user to say whether the draft may go. */
   const [leaving,setLeaving]=useState<{go:()=>void}>()
   const before=useRef<Element|null>(null)
@@ -102,7 +121,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
     if(saved) seen.current={...base,body:next}
     else setBody(body)
   }
-  function change() {setChanged(true);setLeaving(undefined)}
+  function change() {setChanged(true);setLeaving(undefined);setAsking(undefined)}
   /** Escape, which also ends the input of Korean or Japanese, must not take what was written with it. */
   function leave(go=close) {
     if(!changed) {go();return}
@@ -111,6 +130,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   }
   function stay() {setLeaving(undefined);if(before.current instanceof HTMLElement) before.current.focus()}
   const revert=(id:number)=>leave(async()=>{setLeaving(undefined);if(await run('revert',()=>api.revertRecord(record!.id,id))) close()})
+  const undo=(receipt:string)=>leave(async()=>{setLeaving(undefined);if(await run('undo',()=>api.undoRecordChange(record!.id,receipt))) close()})
   async function saveRouting(target:TaskExecutionTargetSpec|null,expected:TaskExecutionTargetSpec|null){
     if(!record||record.type!=='task'||type!=='task'||changed||!seen.current)return undefined
     let result:RecordTaskRoutingDecision|undefined
@@ -126,33 +146,59 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   }
   const initial=record?.type==='event'?record.startAt:record?.dueAt
   const initialDay=initial?dayKey(dateOf(initial)):''
-  async function save(form:FormData) {
+  const [day,setDay]=useState(initialDay)
+  const initialTime=timeOf(initial)
+  const [time,setTime]=useState(initialTime)
+  /** The date in the form. One that had a time keeps it on another day. */
+  const dateOn=(day:string,at=time)=>{
+    if(day&&at!==initialTime) return at?new Date(`${day}T${at}`).toISOString():day
+    const days=day&&initialDay?Math.round((dateOf(day).getTime()-dateOf(initialDay).getTime())/86_400_000):0
+    return day===initialDay?initial:initial&&days?later(initial,days):day||undefined
+  }
+  /** A rule that is being made goes along with the date. The one that the task has already waits for the answer of the user. */
+  function pickDate(next:string,at:string) {
+    const {plan,fromDone,touched}=repeats, from=dateOn(day), to=dateOn(next,at), rule=plan&&ruleOf(plan,fromDone)
+    if(next&&rule&&from&&to&&(touched||!record?.repeat)) {
+      const moved=movedSeries({rule,at:atOfDue(from,zoneHere()),...(fromDone&&{fromDone})},atOfDue(to,zoneHere()))
+      if(moved) setRepeats({...repeats,plan:planOf(moved.rule,moved.at,fromDone)})
+    }
+    setDay(next);setTime(at)
+  }
+  async function save(form:FormData,scope?:RepeatScope) {
     const value=(key:string)=>String(form.get(key)??'').trim()
     const title=value('title')
     if(!title) return
     const common={title,type,priority:value('priority') as OneDbRecord['priority'],
       status:value('status') as RecordStatus,tags:tagsIn(value('tags'),record?.tags??[])}
-    const day=value('day')
     const days=day&&initialDay?Math.round((dateOf(day).getTime()-dateOf(initialDay).getTime())/86_400_000):0
-    const date=day===initialDay?initial:initial&&days?later(initial,days):day||undefined
+    const date=dateOn(day), repeat=type==='task'&&date?inputOf(repeats):undefined
+    if(type==='task'&&date&&repeats.touched&&repeats.plan&&!repeat) return
     const isEvent=type==='event'
     if(!record||!seen.current) {
       const chosen=type==='task'&&target.target!=='auto'?{taskExecutionTarget:serializeTaskExecutionTarget(target)}:{}, own={...properties,...chosen}
-      if(await run('save',()=>api.create({...common,body,...(Object.keys(own).length>0&&{properties:own}),provenance:'user_direct',...(isEvent?{startAt:date}:{dueAt:date})}))) close()
+      if(await run('save',()=>api.create({...common,body,...(Object.keys(own).length>0&&{properties:own}),provenance:'user_direct',...(repeat&&{repeat}),...(isEvent?{startAt:date}:{dueAt:date})}))) close()
       return
     }
     const base=seen.current
-    const next:Seen={...base,...common,body,properties,...(day!==initialDay||isEvent!==(record.type==='event')?isEvent
-      ?{startAt:date??null,endAt:date&&base.endAt&&record.type==='event'?later(base.endAt,days):null,dueAt:null}:{dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})}:{})}
+    const next:Seen={...base,...common,body,properties,...(day!==initialDay||day&&time!==initialTime||isEvent!==(record.type==='event')?isEvent
+      ?{startAt:date??null,endAt:date&&base.endAt&&initial&&record.type==='event'?endFor(base.endAt,initial,date,days):null,dueAt:null}:{dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})}:{})}
     // Only what was changed here. Everything else may have changed elsewhere since the form opened.
     const mine=(Object.keys(next) as RecordField[]).filter(name=>JSON.stringify(next[name])!==JSON.stringify(base[name]))
-    if(!mine.length) {close();return}
+    // Without a date there is nothing to count from. solumd does the same for another kind of record.
+    const rule=!record.repeat&&!repeat||record.repeat?.elsewhere?undefined:repeats.touched?repeat??null:record.repeat&&!date?null:undefined
+    if(!mine.length&&rule===undefined) {close();return}
+    if(rule===undefined&&record.repeat&&!record.repeat.elsewhere&&!record.repeat.closed&&type==='task'&&!scope&&mine.some(name=>FOR_ALL.includes(name))) {
+      before.current=document.activeElement
+      setLeaving(undefined);setAsking({go:scope=>{setAsking(undefined);void save(form,scope)}})
+      return
+    }
     let other=false
     // The user has seen what is stored now for the fields of a conflict. It is compared once more, because it can change again.
     const now=conflict?{...base,...pickFields(seenOf(conflict.stored),conflict.names)}:base
     const ok=await run('save',async()=>{
-      try {await api.update(record.id,pickFields(next,mine),pickFields(now,mine))}
-      catch(e) {await stale(e,mine);other=true}
+      const names:RecordField[]=rule!==undefined||scope?[...mine,'repeat']:mine
+      try {await api.update(record.id,{...pickFields(next,mine),...(rule!==undefined&&{repeat:rule})},pickFields(now,names),...(scope?[scope]:[]))}
+      catch(e) {await stale(e,names);other=true}
     })
     if(ok&&!other) close()
   }
@@ -168,8 +214,11 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
         <label>{t('Type')}<select className="field" name="type" value={type} onChange={e=>setType(e.target.value as RecordType)}>{types.map(item=><option key={item} value={item}>{t(recordTypes[item])}</option>)}</select></label>
         <label>{t('Status')}<select className="field" name="status" defaultValue={record?.status}>{Object.entries(statuses).map(([s,text])=><option key={s} value={s}>{t(text)}</option>)}</select></label>
         <label>{t('Priority')}<select className="field" name="priority" defaultValue={record?.priority??'medium'}>{Object.entries(priorities).map(([p,text])=><option key={p} value={p}>{t(text)}</option>)}</select></label>
-        <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" defaultValue={initialDay}/></label>
+        <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" value={day} onChange={e=>pickDate(e.target.value,time)}/></label>
+        <label>{t('Time (optional)')}<input type="time" className="field" name="time" value={time} disabled={!day} onChange={e=>pickDate(day,e.target.value)}/></label>
       </div>
+      {type==='task'&&<RepeatFields record={record?.type==='task'?record:undefined} records={records} due={dateOn(day)} draft={repeats} change={next=>{setRepeats(next);change()}} busy={!!busy} blocked={changed}
+        skip={()=>void run('skip',()=>api.skipTask(record!.id)).then(ok=>{if(ok) close()})} stop={()=>void run('stop',()=>api.update(record!.id,{repeat:null},{repeat:record!.repeat})).then(ok=>{if(ok) close()})} open={changed?undefined:open}/>}
       <label>{t('Tags')}<input className="field" name="tags" placeholder={t('Separate with commas')} defaultValue={record?.tags.join(', ')}/></label>
       <div><div className="flex items-center justify-between mb-1.5"><span>{t('Notes')}</span>
         {!!body.trim()&&<button type="button" className="btn" disabled={!!busy} onClick={()=>setWriting(!writing)}>{writing?<><Eye/>{t('Show as it looks')}</>:<><Pencil/>{t('Edit notes')}</>}</button>}</div>
@@ -185,6 +234,11 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
       {conflict&&<div className="card !p-3 space-y-2"><p role="alert">{t('This record was changed elsewhere while it was open here. Nothing was saved. This is what is stored now:')}</p>
         <dl className="muted break-words whitespace-pre-wrap max-h-64 overflow-y-auto" tabIndex={0} aria-label={t('What is stored now')}>{conflict.names.map(name=><div key={name}><dt className="inline font-medium">{t(fields[name])}: </dt><dd className="inline">{fieldText(name,conflict.stored[name])}</dd></div>)}</dl>
         <button type="button" className="btn" disabled={!!busy} onClick={()=>{clear();restart(conflict.stored)}}>{t('Go on with what is stored')}</button></div>}
+      {asking&&<div role="alertdialog" aria-label={t('This task repeats.')} className="warning rounded-lg p-3 space-y-2">
+        <p>{t('This task repeats. What should your change count for?')}</p>
+        <div className="flex flex-wrap gap-2"><button type="button" className="btn" autoFocus onClick={()=>asking.go('one')}>{t('Only this one')}</button>
+          <button type="button" className="btn" onClick={()=>asking.go('series')}>{t('This one and all that follow')}</button>
+          <button type="button" className="btn" onClick={()=>{setAsking(undefined);if(before.current instanceof HTMLElement) before.current.focus()}}>{t('Keep writing')}</button></div></div>}
       {leaving&&<div role="alertdialog" aria-label={t('What you changed here is not saved.')} className="warning rounded-lg p-3 space-y-2">
         <p>{t('What you changed here is not saved.')}</p>
         <div className="flex gap-2"><button type="button" className="btn" autoFocus onClick={stay}>{t('Keep writing')}</button>
@@ -196,7 +250,7 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
         <button className="btn primary" disabled={!!busy}>{t(conflict&&changed?'Save mine anyway':record?'Save changes':'Create record')}</button>
       </div>
     </form>
-    {history&&!deleting&&record&&<div className="mt-4"><RecordHistory recordId={record.id} busy={!!busy} revert={async({id})=>revert(id)}/></div>}
+    {history&&!deleting&&record&&<div className="mt-4"><RecordHistory recordId={record.id} busy={!!busy} revert={async({id})=>revert(id)} undo={undo}/></div>}
     {error&&<p role="alert">{error}</p>}
   </Modal>
 }

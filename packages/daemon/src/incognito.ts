@@ -34,6 +34,7 @@ export async function enterIncognito({ ctx, body }: { ctx: SolumContext; body: I
     existingHomeConversation(ctx)?.attempt?.controller.abort();
     for (const id of [...ctx.toolRuns.keys()]) { expireCall(ctx, id); ended.calls++; }
     ctx.chatQueue.rest();
+    ctx.channels.forget();
     ended.jobs = ctx.scheduler.rest();
     await ctx.calendars.rest();
     const running = ctx.repriseImport.current();
@@ -59,6 +60,7 @@ export function leaveIncognito({ ctx, body }: { ctx: SolumContext; body: Input }
   endIncognito(ctx.db);
   invalidateTaskApprovals(ctx.db);
   settleHome(ctx);
+  ctx.taskLifecycle?.settleAnswers();
   return { incognito: incognitoState(ctx), discarded };
 }
 
