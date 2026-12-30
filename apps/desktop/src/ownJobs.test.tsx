@@ -122,6 +122,20 @@ it('makes, runs, changes, pauses and deletes a job of the user', async () => {
   expect(await api.ownJobs()).toEqual([])
 }, 40_000)
 
+it('says with each run of a job in its history why it was not on time', async () => {
+  const job = wish()
+  await api.saveOwnJob(await api.previewOwnJob(job))
+  const [{ id }] = await api.ownJobs()
+  data = await api.bootstrap()
+  const run = { id: 'one', jobId: id, jobName: job.name, jobType: 'own' as const, owner: 'solum_daemon' as const, startedAt: '2026-12-01T09:00:00Z', finishedAt: '2026-12-01T09:00:05Z', status: 'ok' as const, summary: 'claude answered with 10 characters.', metrics: {}, steps: 1 }
+  vi.spyOn(api, 'jobRuns').mockResolvedValue({ runs: [{ ...run, late: { due: '2026-12-01T08:00:00Z', missed: 2, why: 'started', until: '2026-12-01T09:00:00Z' } }, { ...run, id: 'two' }] })
+  show()
+  await screen.findByText(job.prompt)
+  press('Past runs', screen.getByRole('article', { name: job.name }))
+  expect(await screen.findAllByText('claude answered with 10 characters.')).toHaveLength(2)
+  expect(screen.getAllByText(/^Not on time\. Planned for .* Solum was not started until .* Earlier times without a run: 2\./)).toHaveLength(1)
+})
+
 const answer = (job: OwnJobSettings) => ({ reply: 'This is the job as Solum would save it. Nothing is saved before your yes.', modelUsed: 'claude', context: [], tools: [{ server: 'Solum', tool: 'plan_job', input: {}, outcome: 'answered' as const, text: '', jobProposal: { id: 'one', job } }] })
 const chat = (job: OwnJobSettings, more: object = {}) => render(<WorkspaceApi value={api}><ChatAnswer answer={answer(job)} modelName={id => id} models={data.models} {...more}/></WorkspaceApi>)
 
