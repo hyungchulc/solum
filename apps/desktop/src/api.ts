@@ -22,7 +22,7 @@ import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMe
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
-  Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport,
+  Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport, RepriseSize,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
 import type { RecordTaskRoutingDecision } from '../../../packages/core/src/db/taskRoutingStore'
@@ -1018,6 +1018,8 @@ export const api = {
   importSample:async(sampleJsonl:string) => (await post<{report:RepriseMigrationReport}>('reprise/migrate',{sampleJsonl})).report,
   /** The one that solumd is doing, or the last one since it has started. */
   repriseImport:async() => (await request<{import:RepriseImportState|null}>('reprise/import')).import,
+  /** How much an import would bring. No key goes along. */
+  repriseSize:async(sourcePath:string) => (await post<{size:RepriseSize}>('reprise/size',{sourcePath})).size,
   startRepriseImport:async(input:{sourcePath:string;recoveryKey?:string;withFiles:boolean;language:Language}) => (await post<{import:RepriseImportState}>('reprise/import',input)).import,
   stopRepriseImport:async(which:string) => (await request<{import:RepriseImportState|null}>('reprise/import/'+id(which),'DELETE')).import,
 }

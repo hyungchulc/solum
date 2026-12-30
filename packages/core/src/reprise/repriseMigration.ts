@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { open, rm } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -9,7 +8,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { cleanCaptureUrl, removeSecrets, scrubSecrets } from "../security/scrubSecrets.js";
-import { copyRepriseFile, NoRoomError, type RepriseFiles } from "./repriseFiles.js";
+import { copyRepriseFile, detectFormat, NoRoomError, type RepriseFiles } from "./repriseFiles.js";
 import { meetingText } from "./repriseMeeting.js";
 import { repriseLibraryAt } from "./repriseVault.js";
 import { openStaging, type Staging } from "./staging.js";
@@ -80,10 +79,8 @@ const EXTENSIONS: Record<string, string> = {
   "audio/mp4": ".m4a", "audio/wav": ".wav", "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "audio/flac": ".flac",
 };
 
-const SQLITE_HEADER = "SQLite format 3\0";
-const DB_EXTENSIONS = new Set([".db", ".sqlite", ".sqlite3"]);
 // Reprise itself stores both screen OCR and meeting transcripts in `moments`.
-const CAPTURE_TABLES = ["moments", "captures", "frames", "transcripts"] as const;
+export const CAPTURE_TABLES = ["moments", "captures", "frames", "transcripts"] as const;
 
 // Export layouts vary, so each field takes the first column that exists and has a value.
 const COLUMNS = {
@@ -134,19 +131,6 @@ function normalizeTimestamp(raw: string | undefined): string | undefined {
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-async function detectFormat(path: string): Promise<"sqlite" | "jsonl" | "unreadable"> {
-  const file = await open(path, "r");
-  try {
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(4096), 0, 4096, 0);
-    const head = buffer.subarray(0, bytesRead);
-    if (head.toString("latin1", 0, 16) === SQLITE_HEADER) return "sqlite";
-    if (DB_EXTENSIONS.has(extname(path).toLowerCase()) || head.includes(0)) return "unreadable";
-    return "jsonl";
-  } finally {
-    await file.close();
-  }
 }
 
 async function* readJsonl(path: string, report: RepriseMigrationReport): AsyncGenerator<CaptureItem> {

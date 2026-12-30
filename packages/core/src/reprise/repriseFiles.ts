@@ -1,7 +1,7 @@
 import { createDecipheriv, hkdfSync } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath, statfs, type FileHandle } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { mediaType } from "../mediaType.js";
 import { told } from "../texts.js";
 
@@ -18,7 +18,9 @@ const PATHS = { picture: /^(?:captures|imports)\/(?!\.|.*\/\.)[^\\\0]+$/, sound:
 const MAGIC = "RPV1", HEADER = 32, TAG = 16;
 const PIECE = 1024 * 1024;
 /** Left free on the disk of the workspace. */
-const ROOM = 512 * 1024 * 1024;
+export const ROOM = 512 * 1024 * 1024;
+/** What the copy of an encrypted library may take beside it, for each of its bytes. */
+export const COPY_ROOM = 1.1;
 
 /** Nothing else fits any more, so the import stops instead of failing at every file. */
 export class NoRoomError extends Error {}
@@ -31,6 +33,22 @@ async function readFully(file: FileHandle, target: Buffer, position: number): Pr
     const { bytesRead } = await file.read(target, done, target.length - done, position + done);
     if (!bytesRead) throw damaged();
     done += bytesRead;
+  }
+}
+
+const SQLITE_HEADER = "SQLite format 3\0";
+const DB_EXTENSIONS = new Set([".db", ".sqlite", ".sqlite3"]);
+
+export async function detectFormat(path: string): Promise<"sqlite" | "jsonl" | "unreadable"> {
+  const file = await open(path, "r");
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(4096), 0, 4096, 0);
+    const head = buffer.subarray(0, bytesRead);
+    if (head.toString("latin1", 0, 16) === SQLITE_HEADER) return "sqlite";
+    if (DB_EXTENSIONS.has(extname(path).toLowerCase()) || head.includes(0)) return "unreadable";
+    return "jsonl";
+  } finally {
+    await file.close();
   }
 }
 
@@ -69,16 +87,22 @@ async function* contentOf(file: FileHandle, key: Buffer | undefined): AsyncGener
   }
 }
 
+/** Where a file of the folder is, and null when it is gone. `root` has no link in it. */
+export async function placeOf(root: string, kind: "picture" | "sound", path: string): Promise<string | null> {
+  if (!PATHS[kind].test(path)) throw notMedia();
+  const place = join(root, path), source = await realpath(place).catch(() => null);
+  // Not through a link on the way either, also when it stays in the folder of Reprise.
+  if (source !== null && source !== place) throw notMedia();
+  return source;
+}
+
 /**
  * Writes the content of one of its files to `target`, which must not be there yet. Tells how long and what it is, and null when it is
  * gone. A file that is no picture or recording by its content is refused, so nothing else comes over, encrypted or not.
  */
 export async function copyRepriseFile({ root, key }: RepriseFiles, kind: "picture" | "sound", path: string, target: string, signal?: AbortSignal): Promise<{ bytes: number; type: string } | null> {
-  if (!PATHS[kind].test(path)) throw notMedia();
-  const place = join(await realpath(root), path), source = await realpath(place).catch(() => null);
+  const source = await placeOf(await realpath(root), kind, path);
   if (source === null) return null;
-  // Not through a link on the way either, also when it stays in the folder of Reprise.
-  if (source !== place) throw notMedia();
   const input = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const info = await input.stat(), { size } = info;
