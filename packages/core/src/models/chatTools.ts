@@ -29,6 +29,8 @@ export interface ToolCall {
   /** The server says itself that it reaches outside or can destroy something. */
   outside?: true;
   input: Record<string, unknown>;
+  /** It asks where the user is (#490), so the window looks that up and shows what would go, and to whom. `exact` is what the user has chosen. */
+  position?: { model: string; place: SentPlace; /** It can use it in a search of the web as well. */ web: boolean; exact: boolean };
 }
 
 /** Of one tool, for the record of permissions. */
@@ -73,6 +75,8 @@ export interface ToolStep {
   jobProposal?: {id:string;job:OwnJobSettings};
   /** The note that a message of the user asked for. It was saved together with this turn. */
   savedNote?: {recordId:string;title:string;receiptId:string};
+  /** A task or an event that a message of the user asked to add or to change. Its receipt is in the history of the record. */
+  change?: {recordId:string;title:string;receiptId:string;made:"create"|"edit";type:"task"|"event"|"project"};
   /** Where this message belongs. It is written again when the user moves it. */
   project?: KeptProject;
   /** It has words that the user excludes from meetings, so no model got its input and its text. */

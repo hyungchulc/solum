@@ -17,7 +17,7 @@ const accounts: Record<AiInstallState['id'], MessageKey> = {
   agy: 'It is what Solum calls Gemini. You sign in with your Google account.',
   opencode: 'Its free models need no account.',
   grok: 'Solum sends nothing to it yet.',
-  'cursor-agent': 'Solum sends nothing to it yet.',
+  'cursor-agent': 'Solum sends nothing to it yet. Its page can lead to Grok Build now, which can have the same command.',
 }
 
 /** Fetches an AI from its maker after a press on a button that names it, and goes on to its sign-in. `ready` gets the one that can be used then, or that is only here and `unasked`. */

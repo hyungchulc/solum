@@ -1,6 +1,7 @@
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/apple_connections.m");
+        println!("cargo:rerun-if-changed=src/apple_location.m");
         println!("cargo:rerun-if-changed=src/speech_permission.m");
         println!("cargo:rerun-if-changed=src/native_capture_consent.m");
         println!("cargo:rerun-if-changed=src/desktop_actions.m");
@@ -9,6 +10,7 @@ fn main() {
         cc::Build::new().file("src/desktop_download.c").compile("solum_desktop_download");
         cc::Build::new()
             .file("src/apple_connections.m")
+            .file("src/apple_location.m")
             .file("src/speech_permission.m")
             .file("src/native_capture_consent.m")
             .file("src/desktop_actions.m")
