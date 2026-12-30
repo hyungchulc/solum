@@ -28,6 +28,7 @@ export * from "./cliPermissionProbe.js";
 export * from "./cliPermissionStore.js";
 
 export * from "./noAi.js";
+export * from "./homeChanges.js";
 export * from "./namedChoices.js";
 export * from "./chatMemory.js";
 export * from "./chatRecords.js";
