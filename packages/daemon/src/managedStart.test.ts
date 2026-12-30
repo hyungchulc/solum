@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createBackup, OneDb, prepareRestore, recoveryStatus, type StartProgress } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -54,7 +55,7 @@ async function open(env: Record<string, string> = {}): Promise<App> {
   const log = join(dir, `app-${apps.length}.log`), port = await freePort(), challenge = randomBytes(32).toString("hex");
   const digest = createHash("sha256").update(challenge, "ascii").digest("hex");
   writeFileSync(log, "");
-  const app = spawn(process.execPath, [join(dir, "app.mjs"), log, challenge, "--no-warnings", "--import", join(dir, "before.mjs"), "--import", "tsx", "src/server.ts"], {
+  const app = spawn(process.execPath, [join(dir, "app.mjs"), log, challenge, "--no-warnings", "--import", pathToFileURL(join(dir, "before.mjs")).href, "--import", "tsx", "src/server.ts"], {
     cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "ignore", "inherit", "ipc"],
     env: { PATH: "", HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1", SOLUM_MANAGED_LAUNCH: "1", SOLUM_MANAGED_LIFELINE: "1", SOLUM_CREDENTIALS: "file", ...env },
   });

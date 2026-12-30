@@ -184,8 +184,7 @@ it("needs a new look after a backup was restored", async () => {
   expect((await add()).data.plugin).toMatchObject({ enabled: true, jobs: [{ id: "morning", on: true }] });
 });
 
-// Windows does not say when a process has begun, so nothing is ended there (#758).
-it.skipIf(process.platform === "win32")("ends with a solumd that is killed: what keeps the processor busy goes when the next one starts", async () => {
+it("ends with a solumd that is killed: what keeps the processor busy goes when the next one starts", async () => {
   await stop();
   const tmp = join(root, "tmp"), workspace = join(root, "crash"), entry = join(dir, "index.mjs");
   mkdirSync(tmp);
@@ -216,7 +215,8 @@ it.skipIf(process.platform === "win32")("ends with a solumd that is killed: what
     db.close();
     await running.kill();
     await lost;
-    expect(alive(pid)).toBe(true);
+    // On Windows Node ends what it has started itself when it is ended, and only the folder is left.
+    expect(alive(pid)).toBe(process.platform !== "win32");
     expect(readdirSync(tmp).filter((name) => name.startsWith("solum-plugin-"))).toHaveLength(1);
     running = await solumd();
     await vi.waitFor(() => expect([alive(pid), readdirSync(tmp).filter((name) => name.startsWith("solum-plugin-"))]).toEqual([false, []]), 10_000);
