@@ -1,5 +1,5 @@
 import {useRef} from 'react'
-import {ChevronRight} from 'lucide-react'
+import {ChevronRight,RotateCcw} from 'lucide-react'
 import type {Bootstrap,ConversationTurn} from '../api'
 import {useI18n} from '../i18n'
 import {saidFirst,whyText} from '../i18n/said'
@@ -16,7 +16,8 @@ import {ChangeReceipts} from './ChangeReceipt'
 import {TaskReceiptList} from './TaskReceipt'
 import {ToolsUsed} from './ChatTools'
 import {RulesUsed} from './RulesUsed'
-import {Disclosure,Mark,StatusPill} from './ui'
+import {AssistantAvatar,type Identity} from './AssistantIdentity'
+import {Disclosure,StatusPill} from './ui'
 
 /** Older chats hold this text. */
 const OLD_NO_AI='No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.'
@@ -30,9 +31,11 @@ const homeText=({reply,tools}:Pick<ConversationTurn,'reply'|'tools'>)=>{
 }
 
 type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'>
-export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,visible,onOpenRecord,onReviewHome,onOpenModelSettings,onConnect}:{answer:Answer;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];memoryStatuses?:Bootstrap['memoryStatuses'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
+export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,memoryStatuses,visible,onOpenRecord,onReviewHome,onOpenModelSettings,onConnect}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];memoryStatuses?:Bootstrap['memoryStatuses'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
   /** Opens the step of Setup where an AI is chosen. */
-  onConnect?:()=>void}) {
+  onConnect?:()=>void
+  /** Puts the question back into the box, and sends nothing. */
+  onAskAgain?:()=>void}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null)
   const own=homeText(answer),text=own?t(own):answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
   const instead=insteadText(locale,answer.routing,answer.modelUsed,modelName)
@@ -52,7 +55,7 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
-    <div className="chat-answer-header"><Mark width={12}/><span dir="auto">{modelName(answer.modelUsed)}</span>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</div>
+    <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong><span aria-hidden="true">·</span></>}<span dir="auto">{modelName(answer.modelUsed)}</span>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</div>
     <Markdown text={text} citations={citationActions}/>
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     <ChangeReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
@@ -63,7 +66,8 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
     {!!answer.web?.searched.length&&!answer.web.pages.length&&<p className="chat-answer-warning">{t('The search named no page, so check this answer yourself.')}</p>}
     {toolWarnings.map((step,index)=><p key={index} className="chat-answer-warning">{step.server}: {step.tool} · {step.outcome==='failed'&&t('Failed. It may have changed something all the same.')}{step.takenBack&&' '+t('You took the permission back while it ran, so Solum stopped it.')}{step.withheld&&' '+t('This has words that you have excluded, so no model got it.')}</p>)}
     <div className="chat-answer-actions">
-      <CopyButton text={text} label={t('Copy answer')}/>
+      <span className="chat-answer-buttons"><CopyButton text={text} label={t('Copy answer')}/>
+        {onAskAgain&&<button type="button" className="icon" aria-label={t('Ask again')} title={t('Put this question back into the box. Nothing is sent before you send it.')} onClick={onAskAgain}><RotateCcw/></button>}</span>
       {detailsExist&&<details ref={details} className="chat-answer-details">
         <summary><ChevronRight/>{t('Answer details')}{count>0&&<> · {t('Sources ({count})',{count})}</>}</summary>
         <div className="chat-answer-detail-body">

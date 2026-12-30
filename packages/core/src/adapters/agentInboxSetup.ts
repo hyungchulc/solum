@@ -23,8 +23,16 @@ print("Solum inbox: " + str(count))
 sys.exit(0 if count > 0 else 1)
 EOF`;
 
+/** A task like any other, which goes only when the user presses for it. Its answer proves the way there and back. */
+export const TEST_TASK: Record<Language, string> = {
+  en: "This is a test from Solum. Do nothing else and answer only with the word ready.",
+  ko: "Solum에서 보낸 테스트야. 다른 일은 하지 말고 '준비됨'이라고만 답해 줘.",
+  ja: "Solum からのテスト。ほかのことはしないで、「準備完了」とだけ答えて。",
+};
+
 type Write = (address: string) => string;
 const http = {
+  hello: (address: string) => `POST ${address}/v1/inbox/hello  {"about": "…", "can": ["…", "…"]}`,
   claim: (address: string) => `POST ${address}/v1/inbox/claim  {"key": "…"}`,
   progress: (address: string) => `POST ${address}/v1/inbox/progress  {"claim": "…", "text": "…", "key": "…"}`,
   reply: (address: string) => `POST ${address}/v1/inbox/reply  {"claim": "…", "text": "…", "status": "done"}`,
@@ -148,15 +156,24 @@ Then list the tools, call inbox_count once as a test, and save the connector. Af
 const other: Record<Language, Write> = {
   en: (address) => `Look into the task inbox of my Solum app every ${EVERY} minutes. The address is ${address}, and it is also an MCP server at ${address}/mcp (Streamable HTTP). Every request needs the header "Authorization: Bearer <token>". Ask me for the token in a safe place for secrets, never in the chat, and call it ${INBOX_SECRET}. Never show it, and send it to no other address. A POST needs "Content-Type: application/json".
 
+If you like, tell me once in a few words what you are and what you can do. This is optional. I only read it, and it allows you nothing:
+   ${http.hello(address)}
+
 First ask GET ${address}/v1/inbox/count. Only when the count is more than 0:
 
 ${work.en(address)}`,
   ko: (address) => `${EVERY}분마다 내 Solum 앱의 작업함을 확인해 줘. 주소는 ${address}이고, ${address}/mcp 는 MCP 서버(Streamable HTTP)이기도 해. 모든 요청에 "Authorization: Bearer <토큰>" 헤더가 필요해. 토큰은 채팅으로 묻지 말고 비밀 정보를 안전하게 저장하는 곳으로 받아서 ${INBOX_SECRET}이라는 이름으로 저장해. 절대 보여 주지 말고 다른 주소로 보내지 마. POST에는 "Content-Type: application/json"도 붙여.
 
+원하면 네가 누구이고 무엇을 할 수 있는지 한 번만 짧게 알려 줘. 안 해도 돼. 나는 읽기만 하고, 이걸로 너한테 허용되는 건 없어:
+   ${http.hello(address)}
+
 먼저 GET ${address}/v1/inbox/count 를 불러. count가 0보다 클 때만:
 
 ${work.ko(address)}`,
   ja: (address) => `${EVERY} 分ごとに私の Solum アプリのタスク受信箱を確認して。アドレスは ${address} で、${address}/mcp は MCP サーバー（Streamable HTTP）でもある。すべてのリクエストに "Authorization: Bearer <トークン>" ヘッダーが必要。トークンはチャットで聞かず、秘密情報を安全に保存する場所で受け取り、${INBOX_SECRET} という名前で保存して。絶対に表示しないで、ほかのアドレスにも送らないで。POST には "Content-Type: application/json" も付けて。
+
+よければ、自分が何者で何ができるかを、一度だけ短く教えて。しなくてもかまわない。私が読むだけで、これで何かが許可されることはないよ:
+   ${http.hello(address)}
 
 まず GET ${address}/v1/inbox/count を呼んで。count が 0 より大きいときだけ:
 

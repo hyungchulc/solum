@@ -32,6 +32,8 @@ export * from "./cliStart.js";
 export * from "./noAi.js";
 export * from "./homeChanges.js";
 export * from "./namedChoices.js";
+export * from "./apiVendors.js";
+export * from "./apiKeys.js";
 export * from "./chatMemory.js";
 export * from "./chatRecords.js";
 export * from "./homeContinuity.js";

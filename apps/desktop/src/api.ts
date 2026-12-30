@@ -49,7 +49,9 @@ import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
+import type { ApiKeyInfo, ApiVendorId } from '../../../packages/core/src/models/apiVendors'
 import type { CalendarAccountInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
+import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { AgentMade } from '../../../packages/daemon/src/agentChanges'
 import type { ChangeState } from '../../../packages/core/src/db/changeReceipts'
@@ -131,7 +133,7 @@ export type * from '../../../packages/core/src/types'
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
 export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
 export type HiddenKind = OutboundKind
-export type { CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView }
@@ -617,6 +619,12 @@ export const api = {
   forgetModel: async(which:string,revision:string) => (await request<{downloads:ModelDownload[]}>('local-models/downloads/'+id(which),'DELETE',{revision},undefined,ASKED)).downloads,
   /** With what the user has seen of it, so that nothing else is removed. */
   removeModel: async({name,digest,sizeBytes}:LocalModel,preview:{endpoint:string;generation:string}) => (await request<{local:LocalModels}>('local-models/remove','POST',{model:name,digest,sizeBytes,...preview},undefined,ASKED)).local,
+  /** The user's own keys for the APIs of model companies. A key goes out once with `saveModelKey`, and no answer ever has one. */
+  modelKeys: async() => (await request<{keys:ApiKeyInfo[]}>('model-keys')).keys,
+  saveModelKey: async(vendor:ApiVendorId,key:string,agreed:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor),'PUT',{key,agreed},undefined,ASKED)).keys,
+  removeModelKey: async(vendor:ApiVendorId) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor),'DELETE',undefined,undefined,ASKED)).keys,
+  checkModelKey: async(vendor:ApiVendorId) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor)+'/check','POST',{},undefined,ASKED)).keys,
+  chooseKeyModels: async(vendor:ApiVendorId,models:string[]) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor)+'/models','PUT',{models},undefined,ASKED)).keys,
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   /** New-model suggestions (#527). The summary is a non-consuming count for a badge: a poll never swallows a notice. */
   modelSuggestionsSummary: (signal?:AbortSignal) => request<ModelSuggestionSummaryAnswer>('models/suggestions/summary','GET',undefined,signal),
@@ -750,6 +758,15 @@ export const api = {
   lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
   /** Answers at once, while it reads. */
   syncCalendar: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/sync','POST',{},undefined,ASKED),
+  /** What Solum knows of the connection to Apple Notes. Notes is asked only by the ones below, each after a press. */
+  appleNotes: () => request<{status:AppleNotesStatus}>('apple-notes'),
+  appleNotesFolders: (signal?:AbortSignal) => request<{folders:AppleNotesFolder[];status:AppleNotesStatus}>('apple-notes/folders','POST',{},signal,ASKED),
+  chooseAppleNotesFolders: (folders:string[]) => request<{status:AppleNotesStatus}>('apple-notes/folders','PUT',{folders},undefined,ASKED),
+  searchAppleNotes: (query:string,signal?:AbortSignal) => request<{hits:AppleNotesHits}>('apple-notes/search','POST',{query},signal,ASKED),
+  previewAppleNotes: (notes:string[],conflicts:ImportOptions['conflicts'],signal?:AbortSignal) => request<AppleNotesPreview>('apple-notes/preview','POST',{notes,conflicts},signal,ASKED),
+  copyAppleNotes: (notes:string[],conflicts:ImportOptions['conflicts'],receipt:string,signal?:AbortSignal) => request<{result:{created:number;updated:number;made:string[]}}>('apple-notes/copy','POST',{notes,conflicts,receipt},signal,ASKED),
+  stopAppleNotes: () => request<{status:AppleNotesStatus}>('apple-notes/stop','POST',{},undefined,ASKED),
+  disconnectAppleNotes: () => request<{status:AppleNotesStatus}>('apple-notes','DELETE',undefined,undefined,ASKED),
   mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
   refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),
@@ -793,6 +810,8 @@ export const api = {
   inboxTunnels: () => request<{tunnels:TunnelCheck[]}>('inbox/tunnels','GET',undefined,undefined,ASKED),
   /** The token is in this answer only. */
   addInboxAgent: (kind:InboxKind,name:string) => post<InboxState&{id:string;token:string}>('inbox/agents',{kind,name}),
+  /** The user's own note about the agent. Empty takes it away. */
+  noteInboxAgent: (agent:string,note:string) => request<InboxState>('inbox/agents/'+id(agent),'PATCH',{note}),
   renewInboxToken: (agent:string) => post<InboxState&{id:string;token:string}>('inbox/agents/'+id(agent)+'/token'),
   revokeInboxToken: (agent:string) => post<InboxState>('inbox/agents/'+id(agent)+'/revoke'),
   removeInboxAgent: (agent:string) => request<InboxState>('inbox/agents/'+id(agent),'DELETE'),

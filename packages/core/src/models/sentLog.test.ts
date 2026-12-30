@@ -67,6 +67,10 @@ it("is the only way to a model", () => {
   const sources = readdirSync(join(import.meta.dirname, ".."), { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"));
   const calls = sources.filter((file) => /\baskModel\(/.test(readFileSync(join(import.meta.dirname, "..", file), "utf8"))).map((file) => file.replaceAll("\\", "/"));
   expect(calls.sort()).toEqual(["models/providers.ts", "models/routing.ts"]);
+  // The same for a model with a key of the user: `ApiKeys.ask` is the one that calls `askApi`, and only routing.ts calls that.
+  const having = (pattern: RegExp) => sources.filter((file) => pattern.test(readFileSync(join(import.meta.dirname, "..", file), "utf8"))).map((file) => file.replaceAll("\\", "/")).sort();
+  expect(having(/\baskApi\(/)).toEqual(["models/apiKeys.ts", "models/apiProviders.ts"]);
+  expect(having(/new ApiKeys\([^)]*\)\.ask\(/)).toEqual(["models/routing.ts"]);
 });
 
 it("has it before the answer is there, and also what failed, was stopped or never came back", async () => {
