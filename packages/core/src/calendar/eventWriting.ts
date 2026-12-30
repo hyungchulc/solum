@@ -41,10 +41,11 @@ CREATE TABLE IF NOT EXISTS calendar_event_writes (
 /** A file is read again after this long, whatever its ETag says. */
 export const AGAIN = 7 * 86_400_000;
 
-export type Field = "title" | "body" | "startAt" | "endAt" | "calendar" | "calendarEvent" | "location" | "link" | "timeZone";
+export type Field = "title" | "body" | "startAt" | "endAt" | "calendar" | "calendarEvent" | "location" | "link" | "timeZone" | "answer";
 /** An event as One DB has it, field by field. */
 export type Fields = Partial<Record<Field, string | null>>;
-export interface CalendarPlace { id: string; name: string; host: string }
+/** `user` is the name at the server. When it is a mail address, it says which guest the user is. */
+export interface CalendarPlace { id: string; name: string; host: string; user?: string }
 /** The one event of a file that Solum may write, or why it does not: see `held` above. */
 export type Written = { event: IcsEvent; fields: Fields; starts: number } | { held: 1 | 2 };
 
@@ -306,7 +307,7 @@ export class EventWriting {
       this.link(id, uid, href, mine, ready.after!);
       note("record_at = ?, held = 0, sent = 0, wish = NULL", at);
       // Without an ETag, the server may have made something else of it, and it is read once more.
-      sqlite.prepare("INSERT INTO calendar_files VALUES (?, ?, ?, ?, 0, 0) ON CONFLICT DO UPDATE SET etag = excluded.etag").run(id, href, next ?? null, new Date(now + AGAIN).toISOString());
+      sqlite.prepare("INSERT INTO calendar_files (calendar_id, href, etag, again_at, unread, withheld) VALUES (?, ?, ?, ?, 0, 0) ON CONFLICT DO UPDATE SET etag = excluded.etag").run(id, href, next ?? null, new Date(now + AGAIN).toISOString());
     });
     return true;
   }

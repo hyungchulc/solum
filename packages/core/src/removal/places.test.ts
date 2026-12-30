@@ -512,6 +512,10 @@ describe("what this list goes by", () => {
       "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/accountStatus.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
       // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421).
       "packages/core/src/onboarding/install.ts",
+      // Asks Windows' own PowerShell with a fixed script for the PATH of a new terminal, and writes no file (#760).
+      "packages/core/src/onboarding/windowsPath.ts",
+      // Runs Windows' own taskkill with the number of a program that Solum has started (#760).
+      "packages/core/src/processTree.ts",
       "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/security/windowsCredentialManager.ts", "packages/core/src/timeline/pictureStorage.ts",
       // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
       "packages/daemon/src/nativeCaptureOwner.ts",
@@ -593,6 +597,9 @@ describe("what this list goes by", () => {
     const selfPid = /\bstd::process::id\(\)/g;
     const timeline = native.find((path) => basename(path) === "native_timeline.rs")!;
     expect([...readFileSync(timeline, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()", "std::process::id()"]);
+    // Quick write tells Solum's own windows from the app in front by the same read-only number, and starts nothing.
+    const writes = native.find((path) => basename(path) === "quick_write.rs")!;
+    expect([...readFileSync(writes, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()"]);
     const writerFixture = native.find((path) => basename(path) === "native_capture_writer_bridge.rs")!;
     const writerSource=readFileSync(writerFixture,"utf8");
     const [writerProduction,writerTests]=writerSource.split("#[cfg(test)]");
@@ -606,7 +613,7 @@ describe("what this list goes by", () => {
     expect(native.filter((path) => {
       if(path===quick)return false;
       const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
-      return /\bprocess::|Command::new/.test(path === timeline ? source.replace(selfPid, "") : source);
+      return /\bprocess::|Command::new/.test(path === timeline || path === writes ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
   });
 });

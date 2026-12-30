@@ -5,6 +5,7 @@ import type { OneDb } from "./oneDb.js";
 import type { ChangeSource, ChangeState } from "./changeReceipts.js";
 import { bringLinksBack, keepLinks } from "./recordLinks.js";
 import { HAPPENED_MS } from "./recordSearch.js";
+import { followRepeat } from "./repeats.js";
 import { holds } from "./searchIndex.js";
 import { told } from "../texts.js";
 
@@ -15,7 +16,7 @@ const CHANGES_KEPT = 200;
 /** Which column holds which field. */
 export const RECORD_COLUMNS = {
   type: "type", title: "title", body: "body", status: "status", priority: "priority", dueAt: "due_at", startAt: "start_at",
-  endAt: "end_at", tags: "tags", properties: "properties",
+  endAt: "end_at", repeat: "repeats", tags: "tags", properties: "properties",
 } as const;
 export type RecordField = keyof typeof RECORD_COLUMNS;
 const FIELDS = Object.keys(RECORD_COLUMNS) as RecordField[];
@@ -127,7 +128,7 @@ function insert(sqlite: DatabaseSync, table: string, row: Row): void {
 export function fieldsOf(row: Row): Partial<Record<RecordField, unknown>> {
   return Object.fromEntries(FIELDS.filter((field) => RECORD_COLUMNS[field] in row).map((field) => {
     const value = row[RECORD_COLUMNS[field]]!;
-    return [field, field === "tags" || field === "properties" ? JSON.parse(value as string) : value];
+    return [field, value !== null && (field === "tags" || field === "properties" || field === "repeat") ? JSON.parse(value as string) : value];
   }));
 }
 
@@ -370,9 +371,11 @@ export class RecordTrash {
       const rows = sqlite.prepare("SELECT id, before FROM record_changes WHERE record_id = ? AND id >= ? ORDER BY id DESC").all(recordId, changeId);
       if (rows.at(-1)?.id !== changeId) return null;
       const next = Object.entries(Object.assign({}, ...rows.map((row) => JSON.parse(row.before as string) as Row)) as Row);
+      const before = sqlite.prepare("SELECT status, repeats FROM records WHERE id = ?").get(recordId) as { status: string; repeats: string | null };
       if (noteEdit(sqlite, recordId, actor, next, "revert")) {
         sqlite.prepare(`UPDATE records SET ${next.map(([name]) => `${name} = ?`).join(", ")}, updated_at = ? WHERE id = ?`)
           .run(...next.map(([, value]) => value), new Date().toISOString(), recordId);
+        if (next.some(([name]) => name === "status")) followRepeat(this.db, recordId, before, actor);
       }
       return this.db.getRecord(recordId);
     });
