@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { access, readdir } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import type {
-  MemoryAdapter, MemoryAdapterStatus, MemoryLayer, MemorySearchHit, MemoryTimelineEntry,
+  MemoryAbout, MemoryAdapter, MemoryAdapterStatus, MemoryLayer, MemorySearchHit, MemoryTimelineEntry,
 } from "../types.js";
 import { validatePath } from "./memoryForest.js";
 import { isBy, NOBODY } from "./authors.js";
@@ -36,6 +36,8 @@ const layers: Record<string, MemoryLayer> = {
 };
 const markers = ["forest.toml", ".forest", ...Object.keys(layers)];
 const revision = "managed-by-forest";
+/** Its own agents write and file there, with programs of their own. What those send away, Solum cannot know. */
+export const AGENT_FOREST: MemoryAbout = { search: "own", pages: "read", links: false, copy: false, keeps: "own-rules", outside: "unknown" };
 /** For one list of the newest dates: pages in one answer of the forest, answers, and time for all of them. */
 const MOST = { pages: 1000, asks: 40, ms: 45_000 };
 const datedLine = /^\s*- (?:\[[^\]]*\] )?(\d{4}-\d{2}-\d{2})\b/;
@@ -166,7 +168,7 @@ export class AgentForestAdapter implements MemoryAdapter {
       }
     }
     return {
-      kind: this.kind, rootDir: this.rootDir, fileCount, pendingProposals: 0, currentRevision: revision, readOnly: true,
+      kind: this.kind, rootDir: this.rootDir, fileCount, pendingProposals: 0, currentRevision: revision, readOnly: true, about: AGENT_FOREST,
     };
   }
 

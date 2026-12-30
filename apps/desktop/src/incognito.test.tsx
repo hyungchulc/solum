@@ -11,6 +11,7 @@ import { showWorkspace, type Bootstrap } from './api'
 import App from './App'
 import { CHAT_DRAFT_KEY } from './chatDraft'
 import { initializeI18n } from './i18n'
+import { microphone } from './microphone'
 
 // The whole app against the real solumd, with a program that stands in for a model.
 // Looking through the whole app by role is slow, and each answer comes from another process.
@@ -103,6 +104,10 @@ it('says on every page that Solum is incognito, keeps nothing of a chat, and sho
   await inIncognitoHome()
   expect(field().value).toBe('')
   expect(screen.queryByRole('button', { name: 'Build a live dashboard' })).toBeNull()
+  // The Enter that ends a Korean syllable, as the web view of the Mac app tells it: not composing any more, but 229.
+  type('메모')
+  fireEvent.keyDown(field(), { key: 'Enter', keyCode: 229 })
+  expect([field().value, field().disabled]).toEqual(['메모', false])
   await send(`About the ${SECRET}`)
   await answered()
   type(`More of the ${SECRET}`)
@@ -214,6 +219,21 @@ it('follows another window into a session and out of it, also with an answer on 
   expect([field().value, await titles()]).toEqual(['', ['A saved one']])
   expect(stored.join()).not.toContain('heron')
 }, 20_000)
+
+it('takes the microphone from who has it when Solum goes incognito and when it leaves that, also while nobody looks', async () => {
+  await open()
+  const ended = vi.fn(), listen = () => microphone.hold('captions', true, ended)
+  listen(); await command('Go incognito')
+  await waitFor(() => expect(bar()).toBeTruthy())
+  expect(ended.mock.calls).toEqual([['incognito']])
+  // Captions may listen in there after another press. Another window leaves it, and this one is hidden.
+  await act(async () => { listen() }); expect(ended).toHaveBeenCalledTimes(1)
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  const { incognito } = await solumd<{ incognito: Bootstrap['incognito'] }>('incognito')
+  await solumd('incognito', 'DELETE', { mark: incognito!.mark })
+  await waitFor(() => expect(ended.mock.calls).toEqual([['incognito'], ['incognito']]), { timeout: 15_000 })
+  expect(microphone.used()).toBe(false)
+}, 30_000)
 
 it('is switched in Settings, which say what is kept, and asks before it ends', async () => {
   await open()

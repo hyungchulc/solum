@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, ArrowLeft, Check, Cloud, Cpu, Sparkles, Terminal, X } from 'lucide-react'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
@@ -7,16 +7,23 @@ import { startAuto } from '../../../../packages/core/src/settings/presets'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import type { ExclusionRules } from '../../../../packages/core/src/types'
-import type { OnboardingConnections } from '../api'
+import type { MemoryFolderLook, OnboardingConnections } from '../api'
 import { ExclusionEditor } from './SecurityView'
 import { Disclosure, Mark, memoryNames, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
 import { ConnectAi } from './ConnectAi'
+import { MemoryAbout } from './MemoryAbout'
+import { AddPlugin } from './MemoryManagement'
 import { AssistantIdentityFields, AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity, normalizeAssistantName } from '../../../../packages/core/src/settings/assistantIdentity'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 
 const steps = ['Models and agents','Workspace & Memory'] as const satisfies readonly MessageKey[]
+
+const FOLDERS = {
+  'agent-forest': 'This is an Agent Memory Forest with {count} pages. Solum only reads it.', 'memory-forest': 'This is a Memory Forest of Solum with {count} pages.', 'llm-wiki': 'This is an LLM Wiki with {count} pages.',
+  empty: 'This folder is empty. Solum begins the memory that you picked above in it.', other: 'This folder holds other things and {count} Markdown files, so it cannot be connected as it is. A memory plugin can use such a folder in place: the example “Markdown folder” comes with the source of Solum.',
+} as const satisfies Record<MemoryFolderLook['is'],MessageKey>
 
 const sameRules = (left: ExclusionRules, right: ExclusionRules) => JSON.stringify(left) === JSON.stringify(right)
 
@@ -67,8 +74,8 @@ function ProviderMark({id}:{id:string}){
 function SetupFrame({firstRun,close,busy,children}:{firstRun:boolean;close:()=>void;busy:boolean;children:ReactNode}){
   const {t}=useI18n()
   const dialog=useRef<HTMLDialogElement>(null)
-  useEffect(()=>{const element=dialog.current;if(!element)return;element.showModal();return()=>element.close()},[firstRun])
-  return firstRun?<main className="setup-shell"><section className="setup-frame setup-first-run" role="dialog" aria-label={t('Setup Wizard')}>{children}</section></main>
+  useLayoutEffect(()=>{const element=dialog.current;if(!element)return;element.showModal();return()=>element.close()},[firstRun])
+  return firstRun?<main className="setup-shell" data-tauri-drag-region><section className="setup-frame setup-first-run" role="dialog" aria-label={t('Setup Wizard')}>{children}</section></main>
     :<dialog ref={dialog} className="setup-dialog" aria-label={t('Setup Wizard')} onCancel={event=>{event.preventDefault();if(!busy)close()}}><div className="setup-frame">{children}</div></dialog>
 }
 
@@ -89,10 +96,11 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   const [asking,setAsking] = useState<ViewProps['data']['models'][number]>()
   const [askError,setAskError] = useState('')
   const [folder,setFolder] = useState('')
+  const [looked,setLooked] = useState<MemoryFolderLook>(), folderNow = useRef('')
   const [found,setFound] = useState<OnboardingConnections>()
   const [detecting,setDetecting] = useState(false)
   const [detectError,setDetectError] = useState('')
-  const {run,busy,error,clear} = useAction(refresh)
+  const {run,busy,error,clear} = useAction(refresh), folderLook = useAction()
   const formId=useId(), scroll=useRef<HTMLDivElement>(null), heading=useRef<HTMLHeadingElement>(null)
   useEffect(()=>{if(scroll.current)scroll.current.scrollTop=0;heading.current?.focus({preventScroll:true})},[step])
   const opened = useRef({ memoryIdentities: new Map(data.memoryStatuses.map(item=>[item.kind,memoryIdentity(data,item.kind)])), workspace: data.workspaceKey, model: defaultModel, savedModel: chosenModel(data.settings), memory: data.activeMemorySystem, rules: data.exclusionRules })
@@ -181,6 +189,14 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     return ok
   }
 
+  const chosen=data.memoryStatuses.find(status=>status.kind===kind)
+  const lookAtFolder=()=>folderLook.run('look',async()=>{
+    const path=folder.trim(),found=await api.lookAtMemoryFolder(path)
+    if(!alive.current||folderNow.current!==path)return
+    setLooked(found)
+    // The folder says what it is. An empty one can become the kind that is picked.
+    if(found.kind&&(found.is!=='empty'||kind.startsWith('custom:')))setKind(found.kind)
+  })
   const cards = modelCards(data.models, found)
   const ollama=cards.filter(card=>card.id.startsWith('ollama/'))
   const shown=ollama.length>1?cards.filter(card=>!card.id.startsWith('ollama/')):cards
@@ -207,7 +223,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   </label>
   return <SetupFrame firstRun={firstRun} close={close} busy={!!busy}>
     {asking&&<LearnConsentDialog model={asking} error={askError||undefined} onChoose={how=>void answerModel(how)}/>}
-    <header className="setup-header">
+    <header className="setup-header" data-tauri-drag-region="deep">
       <div className="setup-brand"><AssistantAvatar icon={identity.assistantIcon} size={30}/><div><h1>{t('Setup Wizard')}</h1><p className="muted">{t('A workspace that feels like yours.')}</p></div></div>
       {!firstRun&&<button className="icon" disabled={!!busy} aria-label={t('Close')} onClick={close}><X/></button>}
       <div className="setup-progress" aria-hidden="true">{steps.map((name,i)=><span key={name} data-done={i<=step}/>)}</div>
@@ -258,10 +274,31 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
           <span>{name??memoryNames[id]}<span className="block muted">{t(id==='memory-forest'?'Organize notes automatically by memory layer.':id==='llm-wiki'?'Keep a wiki of linked Markdown pages.':'A memory plugin that you added.')}</span></span>
         </label>)}
       </fieldset>
-      <p className="muted">{t('Registered memory systems appear here. You can add another system in Settings after setup.')}</p>
-      <label>{t('Connect an existing memory folder (optional)')}
-        <input className="field" value={folder} onChange={e=>setFolder(e.target.value)} placeholder={t('Absolute folder path')}/>
-      </label>
+      {/* A connected folder can be another kind of memory than the one of that name in the workspace. */}
+      {folder.trim()?!looked&&<p className="muted">{t('Look at the folder to see what this memory can do there.')}</p>
+        :<MemoryAbout about={chosen?.about} label={t('What {name} can do',{name:chosen?.name??memoryNames[kind]})}/>}
+      <p className="muted">{t('Only one memory is in use at a time. The others stay as they are, with what waits there for your yes, and you can switch back.')}</p>
+      <div className="flex items-end gap-2">
+        <label className="flex-1">{t('Connect an existing memory folder (optional)')}
+          <input className="field" value={folder} disabled={!!busy} onChange={e=>{folderNow.current=e.target.value.trim();setFolder(e.target.value);setLooked(undefined);folderLook.clear()}} placeholder={t('Absolute folder path')}/>
+        </label>
+        <button type="button" className="btn" disabled={!!busy||!!folderLook.busy||!folder.trim()||!!looked} onClick={()=>void lookAtFolder()}>{t(folderLook.busy?'Looking…':'Look at this folder')}</button>
+      </div>
+      {folderLook.error&&<p role="alert">{folderLook.error}</p>}
+      {looked&&<div role="group" aria-label={t('What is in this folder')} className="card space-y-2">
+        <p>{t(FOLDERS[looked.is],{count:looked.more?`${looked.pages}+`:looked.pages})}</p>
+        {!!looked.adds.length&&<p className="muted">{t('Connecting it adds what is missing, and changes no page: {names}',{names:looked.adds.join(', ')})}</p>}
+        {looked.kind&&<MemoryAbout about={looked.about} label={t('What is in this folder')}/>}
+      </div>}
+      <Disclosure title={t('Use a memory plugin, such as Mem0')}>
+        <AddPlugin busy={!!busy} add={(dirPath,digest)=>run('plugin',async()=>{
+          const {kind:added}=await api.addMemoryPlugin(dirPath,undefined,digest),fresh=await api.bootstrap()
+          if(!alive.current||fresh.workspaceKey!==opened.current.workspace)return
+          // It came from here, so it is no change by somebody else.
+          opened.current.memoryIdentities.set(added,memoryIdentity(fresh,added))
+          setKind(added);setFolder('');setLooked(undefined)
+        })}/>
+      </Disclosure>
       <Disclosure title={t('What Solum filters')}>
         <p className="muted">{t('Review what Solum filters before saving content to {memory}.',{memory:data.memoryStatuses.find(status=>status.kind===kind)?.name??memoryNames[kind]})}</p>
         <ExclusionEditor rules={opened.current.rules} busy={!!busy} formId={formId} save={rules=>{ void finish(rules) }} children={null}/>
@@ -273,7 +310,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       <div className="setup-footer-actions">
         <button type="button" className="btn" disabled={step===0||!!busy} onClick={()=>{clear();setStep(step-1)}}><ArrowLeft/>{t('Back')}</button>
         {step<steps.length-1?<button type="button" className="btn primary" disabled={!!busy} onClick={()=>setStep(step+1)}>{t('Next')}<ArrowRight/></button>
-          :<button type="submit" form={formId} className="btn primary" disabled={identityName===undefined||!!busy||installing}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
+          :<button type="submit" form={formId} className="btn primary" disabled={identityName===undefined||!!busy||installing||looked?.is==='other'}><Check/>{t(busy?'Saving…':'Finish setup')}</button>}
       </div>
     </footer>
   </SetupFrame>

@@ -17,7 +17,7 @@ export function RecordSources({ data, settings, goTo, openConnections }: { data:
   const [calendars, setCalendars] = useState<number | null>(null), [devices, setDevices] = useState<number | null>(null)
   useEffect(() => {
     let gone = false
-    void api.calendars().then(({ accounts }) => { if (!gone) setCalendars(accounts.filter(account => account.enabled).flatMap(account => account.calendars.filter(one => one.chosen)).length) }).catch(() => {})
+    void api.calendars().then(({ accounts }) => { if (!gone) setCalendars(accounts.filter(account => account.enabled).flatMap(account => [...account.calendars, ...account.taskLists].filter(one => one.chosen)).length) }).catch(() => {})
     void api.devices().then(({ door, devices: all }) => { if (!gone) setDevices(door.enabled ? all.filter(device => device.may.includes('note')).length : 0) }).catch(() => {})
     return () => { gone = true }
   }, [api])
@@ -25,7 +25,7 @@ export function RecordSources({ data, settings, goTo, openConnections }: { data:
   const { connections, privacy, models } = settings
   const field = (tab: SettingsSection, key: string) => () => goTo(tab, `settings-${tab}-${key}`)
   const rows: { source: RecordMaker; on: boolean | number | null; hint: MessageKey; go?: () => void }[] = [
-    { source: 'calendar', on: calendars, hint: 'Events of the calendars that you have chosen. The same event stays one record.', go: openConnections },
+    { source: 'calendar', on: calendars, hint: 'Events and tasks of the calendars and task lists that you have chosen. The same one stays one record.', go: openConnections },
     { source: 'device', on: devices, hint: 'Notes that you write on a paired device that may write notes.', go: openConnections },
     { source: 'plugin', on: plugins, hint: 'Tasks and notes from plugins that may add records.', go: openConnections },
     // The strict gate leaves agents what they may read, and only takes the changes away.
