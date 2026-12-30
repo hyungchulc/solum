@@ -68,7 +68,7 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
         return <div key={key} className={'border-r border-b p-1.5 '+(weekly?'min-h-80':'min-h-24 ')+(day.getMonth()!==month&&!weekly?' bg-canvas text-tertiary':'')}>
           <span className={'grid place-content-center rounded-full size-6 text-xs '+(key===dayKey(new Date())?'bg-accent text-accent-contrast':'')}>{day.getDate()}</span>
           {byDate.get(key)?.map(r=><button key={r.id} {...drop(r.id)} onClick={()=>edit(r)} title={r.title}
-            className="block w-full text-left text-xs break-words p-1.5 mt-1 rounded-md bg-accent-soft hover:bg-accent-soft text-accent">{r.title}</button>)}
+            className="block w-full text-left text-xs break-words p-1.5 mt-1 rounded-md bg-accent-soft hover:bg-accent-soft text-(--accent-hover)">{r.title}</button>)}
         </div>
       })}
     </div>
@@ -87,7 +87,7 @@ function firstMode({settings,workspaceKey}:ViewProps['data']):RecordViewSpec['mo
 export type OneDbIntent = {kind:'new'} | {kind:'record'; record:OneDbRecord}
 
 /** `savedId` is the saved view that is open. The sidebar shows it too, so the app holds it. It starts with that view, and opening another one here changes it. */
-export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:ViewProps & {savedId?:string; setSavedId:(id?:string)=>void; intent?:OneDbIntent; onIntentDone?:()=>void}) {
+export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone,openHome}:ViewProps & {savedId?:string; setSavedId:(id?:string)=>void; intent?:OneDbIntent; onIntentDone?:()=>void; openHome?:()=>void}) {
   const api=useApi()
   const {t,locale}=useI18n()
   const saved=data.savedViews.find(({id})=>id===savedId)
@@ -286,7 +286,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
       })}</div>}
       {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={data.records} onRecordSelect={setEditing}/></div>}
     </div>
-    {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={()=>setEditing(undefined)}/>}
+    {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} openHome={data.incognito?.session?undefined:openHome} refresh={refresh} close={()=>setEditing(undefined)}/>}
     {transfer&&<NoteTransfer workspace={data.workspaceDir} captures={data.captures.total} records={data.records} shown={records} refresh={refresh} close={()=>setTransfer(false)}/>}
     {trash&&<TrashView refresh={refresh} close={()=>setTrash(false)}/>}
   </>

@@ -111,10 +111,33 @@ describe("moving from an export of Notion in Markdown and CSV", () => {
     expect(planned(seen, "집")).toMatchObject({ links: 4, missing: [], differences: [] });
   });
 
+  it("loses no column when two of them mean the same field", async () => {
+    await bring({
+      [`Tasks ${TASKS}.csv`]: 'Name,Date,Due,Status,상태\nReport,"May 3, 2026","May 10, 2026",Done,확인 필요\nTrip,"May 5, 2026 → May 7, 2026","May 1, 2026",,진행 중\nCall,"May 4, 2026",,,\n',
+      // The page says it again above its text, and those lines go.
+      [`Tasks/Report ${DESIGN}.md`]: "# Report\n\nDate: May 3, 2026\nDue: May 10, 2026\nStatus: Done\n상태: 확인 필요\n\nText",
+    });
+    expect(titled("Report")).toMatchObject({ body: "Text", dueAt: "2026-05-10", status: "done", properties: { Date: "2026-05-03", 상태: "확인 필요" } });
+    expect(titled("Trip")).toMatchObject({ dueAt: "2026-05-01", startAt: "2026-05-05", endAt: "2026-05-07", status: "in_progress", properties: {} });
+    expect(titled("Call")).toMatchObject({ dueAt: "2026-05-04", properties: {} });
+  });
+
+  it("knows when something is due that has a time in Korean", async () => {
+    await bring({ [`할 일 ${TASKS}.csv`]: "이름,마감일\n보고서,2026년 5월 3일 오후 2:00 (GMT+9)\n여행,2026년 5월 5일 오전 9:00 (GMT+9) → 2026년 5월 7일 오후 6:00 (GMT+9)\n" });
+    expect(titled("보고서")).toMatchObject({ dueAt: "2026-05-03T05:00:00.000Z", properties: {} });
+    expect(titled("여행")).toMatchObject({ startAt: "2026-05-05T00:00:00.000Z", endAt: "2026-05-07T09:00:00.000Z", dueAt: "2026-05-07T09:00:00.000Z" });
+  });
+
   it("makes quotes of callouts, but not of those in code", async () => {
     const { seen } = await bring({ [`집 ${HOME}.md`]: "# 집\n\n<aside>\n💡 Mind this\n\nand that\n\n</aside>\n\n```\n<aside>\nx\n</aside>\n```\n\n<aside>\n\n</aside>\n\n<aside>\nopen" });
     expect(titled("집").body).toBe("> 💡 Mind this\n>\n> and that\n\n\n\n```\n<aside>\nx\n</aside>\n```\n\n\n\n\n\n<aside>\nopen");
     expect(told(seen, "집")).toEqual({ callout: ["💡 Mind this"] });
+  });
+
+  it("leaves code as it is, also where that looks like a link with brackets in it", async () => {
+    const code = "Call `run[0](go(1))`.\r\n\r\n```js\r\nhandlers[i](event(x))\r\n```";
+    await bring({ [`집 ${HOME}.md`]: `# 집\r\n\r\n${code}\r\n\r\n[Plan](${at("집", `Plan (2026) ${PLAN}.md`)}) and [Plan](${at("집", `Plan (2026) ${PLAN}.md`)})`, [`집/Plan (2026) ${PLAN}.md`]: "# Plan" });
+    expect(titled("집").body).toBe(`${code}\r\n\r\n${link("Plan")} and ${link("Plan")}`);
   });
 
   it("writes nothing in the preview", async () => {
