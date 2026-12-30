@@ -46,7 +46,8 @@ extern "C" {
     fn solum_speech_permission_result() -> i32;
 }
 
-// Invoke only from the explicit transcript permission button. No startup,
+// Invoke only from the two explicit permission buttons: of a transcript, and
+// of a message that is spoken in Home (#184). No startup,
 // automatic retry, timeline, quick-capture, onboarding, or background calls.
 #[tauri::command]
 pub async fn request_speech_recognition(window: WebviewWindow) -> Result<SpeechRecognitionPermission, String> {
