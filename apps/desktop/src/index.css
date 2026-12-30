@@ -1115,6 +1115,9 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .chat-answer-header { display:flex; align-items:center; gap:6px; margin-block-end:4px; color:var(--label-secondary); font:var(--type-caption); }
 .chat-answer-header svg { flex:none; }
 .chat-answer-actions { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 8px; align-items:start; margin-block-start:5px; }
+.chat-answer-actions:has(> .answer-thumbs) { grid-template-columns:auto auto minmax(0,1fr); }
+.answer-thumbs ~ .chat-answer-details { grid-area:1 / 3; }
+.answer-rating { grid-column:1 / -1; min-width:0; }
 .chat-answer-buttons { display:flex; gap:2px; }
 .chat-answer-buttons > .icon { position:static; min-width:28px; min-height:28px; }
 .chat-answer-details { min-width:0; font:var(--type-caption); color:var(--label-secondary); }
