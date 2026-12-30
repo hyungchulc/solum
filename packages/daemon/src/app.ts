@@ -59,7 +59,7 @@ import { declineForestRead, disableForestRead, enableForestRead, forestGrantStat
 import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
 import { inboxForestToolsOf } from "./forestInbox.js";
 import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant, revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
-import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, probeCliPermissions, pruneCliPermissionAudit, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
+import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, cliProbeHistory, probeCliPermissions, pruneCliPermissionAudit, pruneCliPermissionProbes, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
 import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
 import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles, pickDriveFile } from "./drivePicker.js";
 import { readDrivePickerConfig, removeDrivePickerConfig, saveDrivePickerConfig } from "./pickerConfig.js";
@@ -2933,10 +2933,12 @@ const ROUTES: Route[] = [
   route("POST", "/api/connection-grants/:id/disable", disableConnectionGrant),
   route("POST", "/api/connection-grants/:id/enable", enableConnectionGrant),
   route("POST", "/api/connection-grants/:id/revoke", revokeConnectionGrant),
-  // CLI permission presets (#525, Slice 4–6): Manual/Auto, the warning dialog's Bypass consent, revoke and the audit log.
+  // CLI permission presets (#525, Slice 4–7): Manual/Auto, the warning dialog's Bypass consent, revoke, the audit log and the probe history.
   route("GET", "/api/cli-permissions", ({ ctx }) => cliPermissionStatus(ctx)),
   route("GET", "/api/cli-permissions/audit", cliBypassAudit),
   route("POST", "/api/cli-permissions/audit/prune", pruneCliPermissionAudit),
+  route("GET", "/api/cli-permissions/probes", cliProbeHistory),
+  route("POST", "/api/cli-permissions/probes/prune", pruneCliPermissionProbes),
   route("POST", "/api/cli-permissions/probe", startsPrograms(probeCliPermissions)),
   route("PUT", "/api/cli-permissions/:cli/preset", setCliPreset),
   route("POST", "/api/cli-permissions/:cli/accept-bypass", acceptCliBypass),

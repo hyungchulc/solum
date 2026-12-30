@@ -1,18 +1,19 @@
 import {
   assertExecutionAllowed, bypassCapabilityFingerprint, cliPermissionMapping, CLI_BYPASS_AUDIT_LIMITS,
-  CLI_BYPASS_AUDIT_PRUNE_LIMITS, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CliPermissionStore, isCliPermissionCli,
-  probeCliCapabilities,
+  CLI_BYPASS_AUDIT_PRUNE_LIMITS, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_PROBES_LIMITS,
+  CLI_PERMISSION_PROBES_PRUNE_LIMITS, CliPermissionStore, isCliPermissionCli, probeCliCapabilities,
   type BypassConsentRecord, type BypassInvalidationReason, type CliBypassAuditEntry, type CliPermissionCli,
-  type CliPermissionPreset, type CliProbeOutcome, type CliProbeRunner, type CliProbeStatus, type OneDb,
+  type CliPermissionPreset, type CliProbeHistoryEntry, type CliProbeOutcome, type CliProbeRunner, type CliProbeStatus,
+  type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 import { InputError, optCount, optString, reqString, type Input } from "./validate.js";
 
 /**
- * The daemon's part of the CLI permission presets (#525, Slice 4–6): the app lists each CLI's preset, its Bypass consent
+ * The daemon's part of the CLI permission presets (#525, Slice 4–7): the app lists each CLI's preset, its Bypass consent
  * and the recent Bypass audit rows, chooses Manual or Auto, records the warning dialog's explicit Bypass consent,
- * revokes Bypass, and reads and prunes the audit log. The store and every rule are `CliPermissionStore` (Slice 3),
+ * revokes Bypass, reads and prunes the audit log, and reads and prunes the probe history. The store and every rule are `CliPermissionStore` (Slice 3),
  * `resolveCliPermission` (Slice 1) and the capability probe (Slice 2); this module only reads and changes them for the user.
  *
  * Nothing here starts a CLI, changes `providers.ts`, the Settings UI or any EN/KO/JA text. Bypass is never chosen
@@ -183,6 +184,57 @@ export function pruneCliPermissionAudit({ ctx, body, asked }: CliCall) {
     (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR }),
   );
   return cliPermissionsOf(ctx.db).pruneAudit({
+    ...(olderThanDays !== undefined && { maxAgeDays: olderThanDays }),
+    ...(maxRows !== undefined && { maxRows }),
+  });
+}
+
+export interface CliProbeHistoryAnswer {
+  entries: CliProbeHistoryEntry[];
+  /** The limit that was applied after clamping to `CLI_PERMISSION_PROBES_LIMITS`. */
+  limit: number;
+}
+
+/**
+ * `GET /api/cli-permissions/probes`: the probe history, newest first. Read-only and not audited: no CLI is started,
+ * nothing is written and no preset, consent or snapshot changes. `limit` is clamped to 1–500 (default 50) and `cli`
+ * filters to one CLI; a bad `limit` or `cli` is 400. Each entry carries only the CLI, CLI version, capability
+ * fingerprint and time (plus its row id) — raw stdout/stderr, the child environment and any token are never stored,
+ * so they can never appear here.
+ */
+export function cliProbeHistory({ ctx, query }: CliCall): CliProbeHistoryAnswer {
+  const requested = optCount(query, "limit");
+  const limit = Math.min(CLI_PERMISSION_PROBES_LIMITS.max, Math.max(1, requested ?? CLI_PERMISSION_PROBES_LIMITS.default));
+  const wanted = optString(query, "cli");
+  const cli = wanted === undefined ? undefined : cliOf(wanted.trim());
+  const entries = cliPermissionsOf(ctx.db).listProbes({ limit, ...(cli !== undefined && { cli }) });
+  return { entries, limit };
+}
+
+const DEFAULT_PROBE_PRUNE_AGE_DAYS = CLI_PERMISSION_PROBES_PRUNE_LIMITS.maxAgeDays.default;
+
+/**
+ * `POST /api/cli-permissions/probes/prune`: removes probe history rows that are old or beyond the kept history. The
+ * newest row of each CLI is always kept, because it is the snapshot the next re-probe compares against.
+ * `olderThanDays` defaults to 90 (clamped 1..36,500) and `maxRows` to 10,000 rows kept (clamped 100..1,000,000); an
+ * omitted body uses both defaults. Only rows of `cli_permission_probes` are deleted — presets, Bypass consents and the
+ * Bypass audit log are never touched. The request must carry the `X-Solum-Request: 1` header of the user's app, and
+ * the removal goes through the `delete_record` gate as the user's own (`user_direct`), audited with the bounds only.
+ * Returns only the count deleted.
+ */
+export function pruneCliPermissionProbes({ ctx, body, asked }: CliCall) {
+  if (!asked) throw new HttpError(403, "Pruning the CLI permission probe history needs the header X-Solum-Request: 1.");
+  const olderThanDays = optCount(body, "olderThanDays");
+  const maxRows = optCount(body, "maxRows");
+  const days = olderThanDays === undefined ? DEFAULT_PROBE_PRUNE_AGE_DAYS
+    : Math.min(CLI_PERMISSION_PROBES_PRUNE_LIMITS.maxAgeDays.max, Math.max(CLI_PERMISSION_PROBES_PRUNE_LIMITS.maxAgeDays.min, Math.floor(olderThanDays)));
+  const keep = maxRows === undefined ? CLI_PERMISSION_PROBES_PRUNE_LIMITS.maxRows.default
+    : Math.min(CLI_PERMISSION_PROBES_PRUNE_LIMITS.maxRows.max, Math.max(CLI_PERMISSION_PROBES_PRUNE_LIMITS.maxRows.min, Math.floor(maxRows)));
+  assertExecutionAllowed(
+    { action: "delete_record", target: `CLI permission probe history rows recorded more than ${days} days ago, or beyond the newest ${keep} rows (keeping each CLI's latest)`, provenance: "user_direct", actor: UI_ACTOR },
+    (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR }),
+  );
+  return cliPermissionsOf(ctx.db).pruneProbes({
     ...(olderThanDays !== undefined && { maxAgeDays: olderThanDays }),
     ...(maxRows !== undefined && { maxRows }),
   });
