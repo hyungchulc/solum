@@ -96,7 +96,7 @@ describe('the Help window', () => {
   }, 20_000)
   it('opens on the topic of each tab of Settings, and leaves Settings open behind it', async () => {
     await open()
-    fireEvent.click(button('Settings ' + 'Win+,'))
+    fireEvent.click(button('Settings ' + 'Ctrl+,'))
     for (const { title } of settingsTabs) {
       const settings = within(screen.getByRole('dialog', { name: 'Settings' }))
       fireEvent.click(settings.getByRole('tab', { name: title }))
@@ -261,7 +261,7 @@ describe('the report about a problem', () => {
   })
 
   it('can be reached from Settings, Privacy, which says that nothing is sent', async () => {
-    await open(); fireEvent.click(button('Settings Win+,')); fireEvent.click(screen.getByRole('tab', { name: 'Privacy & Security' }))
+    await open(); fireEvent.click(button('Settings Ctrl+,')); fireEvent.click(screen.getByRole('tab', { name: 'Privacy & Security' }))
     expect(screen.getByText(/^Solum never sends diagnostics\./)).toBeTruthy()
     fireEvent.click(button('Report a problem'))
     expect(inHelp().getByText(/sends it nowhere/)).toBeTruthy()

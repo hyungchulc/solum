@@ -146,7 +146,7 @@ describe('automated accessibility check', () => {
   it('finds no violations in the Settings tabs and the Help window', async () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Home' })
-    fireEvent.keyDown(window, { key: ',', metaKey: true })
+    fireEvent.keyDown(window, { key: ',', ctrlKey: true })
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
     for (const name of ['General', 'Appearance', 'Models', 'Memory', 'Connections', 'Scheduler', 'Privacy & Security', 'Usage', 'Advanced']) {
       fireEvent.click(screen.getByRole('tab', { name }))

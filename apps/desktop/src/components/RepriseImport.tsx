@@ -6,6 +6,7 @@ import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { useApi } from '../workspace'
+import { useComputer } from '../computer'
 import { formatBytes } from './StoragePanel'
 import { errorMessage, Toggle, useAction, type ViewProps } from './ui'
 
@@ -32,7 +33,7 @@ function Counts({ report, problems }: { report: RepriseMigrationReport; problems
 /** solumd does the work, so it goes on when this is closed, and is here again when it is opened. */
 export function RepriseImport({ status, refresh }: { status: RepriseCaptureStatus; refresh: ViewProps['refresh'] }) {
   const api = useApi()
-  const { t, locale } = useI18n()
+  const { t, locale } = useI18n(), { capture } = useComputer()
   const [path, setPath] = useState(''), [recoveryKey, setRecoveryKey] = useState(''), [withFiles, setWithFiles] = useState(false)
   const [sample, setSample] = useState<RepriseMigrationReport>()
   const [work, setWork] = useState<RepriseImportState | null>(null)
@@ -79,10 +80,10 @@ export function RepriseImport({ status, refresh }: { status: RepriseCaptureStatu
   return <section className="card space-y-4">
     <div className="flex gap-2 items-center flex-wrap">
       <Monitor className="text-accent"/><h2>{t('Reprise Import')}</h2>
-      <span className="ml-auto">{t('Capture')}</span>
-      <Toggle checked={status.enabled} label={t('Reprise capture')} disabled={!!busy} onChange={enabled => run('capture', () => api.capture(enabled))}/>
+      {capture && <><span className="ml-auto">{t('Capture')}</span>
+      <Toggle checked={status.enabled} label={t('Reprise capture')} disabled={!!busy} onChange={enabled => run('capture', () => api.capture(enabled))}/></>}
     </div>
-    <p className="muted">{said(status.note, NOTE_TEXTS, locale)}</p>
+    {capture && <p className="muted">{said(status.note, NOTE_TEXTS, locale)}</p>}
     <form className="space-y-2" onSubmit={event => { event.preventDefault(); start() }}>
       <div className="flex gap-2"><input className="field" required aria-label={t('Reprise export path')} value={path} disabled={running} onChange={event => setPath(event.target.value)}
         placeholder={t('Path of the Reprise folder, a SQLite database or a JSONL export')}/>

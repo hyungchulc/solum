@@ -24,6 +24,9 @@ const STATUS: &str = "tray-status";
 const OPEN: &str = "tray-open";
 const TIMELINE: &str = "tray-timeline";
 const CAPTURE: &str = "tray-capture";
+/// Where no key works in every app, as under Wayland, this is the way to a quick note.
+#[cfg(not(target_os = "macos"))]
+const NOTE: &str = "tray-note";
 #[cfg(target_os = "macos")]
 const CAPTURE_ONCE: &str = "tray-capture-one-window";
 const QUIT: &str = "tray-quit";
@@ -40,6 +43,7 @@ pub struct TrayLabels {
     pub status_offline: String,
     pub open: String,
     pub timeline: String,
+    pub note: String,
     pub pause: String,
     pub resume: String,
     pub quit: String,
@@ -106,6 +110,7 @@ pub struct TrayLabelInput {
     status_offline: String,
     open: String,
     timeline: String,
+    note: String,
     pause: String,
     resume: String,
     quit: String,
@@ -140,6 +145,12 @@ impl TrayLabels {
             status_offline: text("Not connected", "연결되지 않음", "未接続").into(),
             open: text("Open Solum", "Solum 열기", "Solum を開く").into(),
             timeline: text("Open Timeline", "타임라인 열기", "タイムラインを開く").into(),
+            note: text(
+                "Write a note or a task",
+                "메모나 할 일 쓰기",
+                "ノートかタスクを書く",
+            )
+            .into(),
             pause: text("Pause capture", "캡처 일시 정지", "キャプチャを一時停止").into(),
             resume: text("Resume capture", "캡처 재개", "キャプチャを再開").into(),
             quit: text("Quit Solum", "Solum 종료", "Solum を終了").into(),
@@ -155,6 +166,7 @@ impl TrayLabels {
             status_offline: input.status_offline,
             open: input.open,
             timeline: input.timeline,
+            note: input.note,
             pause: input.pause,
             resume: input.resume,
             quit: input.quit,
@@ -167,6 +179,7 @@ impl TrayLabels {
             &labels.status_offline,
             &labels.open,
             &labels.timeline,
+            &labels.note,
             &labels.pause,
             &labels.resume,
             &labels.quit,
@@ -387,7 +400,8 @@ fn snapshot_from_body(body: &str) -> Option<Snapshot> {
             value.get("recording")?.as_bool()?,
             value.get("agents")?.as_bool()?,
         ),
-        capture_enabled: value.get("captureEnabled")?.as_bool()?,
+        // Only a Mac captures, so nothing is paused elsewhere, whatever the workspace brings along.
+        capture_enabled: value.get("captureEnabled")?.as_bool()? || cfg!(not(target_os = "macos")),
         reachable: true,
         workspace: Some(workspace.into()),
     })
@@ -428,6 +442,8 @@ struct TrayMenu {
     status: MenuItem<tauri::Wry>,
     open: MenuItem<tauri::Wry>,
     timeline: MenuItem<tauri::Wry>,
+    #[cfg(not(target_os = "macos"))]
+    note: MenuItem<tauri::Wry>,
     capture: MenuItem<tauri::Wry>,
     #[cfg(target_os = "macos")]
     capture_once: Option<MenuItem<tauri::Wry>>,
@@ -479,14 +495,25 @@ fn build_menu(
         Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, &separator, &quit])
     }.map_err(|error| error.to_string())?;
     #[cfg(not(target_os = "macos"))]
-    let menu = Menu::with_items(app, &[&status, &separator, &open, &timeline, &capture, &separator, &quit])
+    let note = MenuItem::with_id(app, NOTE, &labels.note, true, None::<&str>)
         .map_err(|error| error.to_string())?;
+    // Without the switch for the capture, which only a Mac has.
+    #[cfg(not(target_os = "macos"))]
+    let menu = Menu::with_items(
+        app,
+        &[
+            &status, &separator, &open, &timeline, &note, &separator, &quit,
+        ],
+    )
+    .map_err(|error| error.to_string())?;
     Ok((
         menu,
         TrayMenu {
             status,
             open,
             timeline,
+            #[cfg(not(target_os = "macos"))]
+            note,
             capture,
             #[cfg(target_os = "macos")]
             capture_once,
@@ -499,6 +526,8 @@ fn apply_menu(menu: &TrayMenu, labels: &TrayLabels, snapshot: &Snapshot) {
     let _ = menu.status.set_text(labels.status_text(snapshot));
     let _ = menu.open.set_text(&labels.open);
     let _ = menu.timeline.set_text(&labels.timeline);
+    #[cfg(not(target_os = "macos"))]
+    let _ = menu.note.set_text(&labels.note);
     let _ = menu.capture.set_text(labels.capture_text(snapshot));
     let _ = menu.capture.set_enabled(snapshot.reachable);
     #[cfg(target_os = "macos")]
@@ -602,6 +631,13 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             show_main(app);
             if let Some(main) = app.get_webview_window("main") {
                 let _ = main.eval("window.dispatchEvent(new Event('solum:tray-open-timeline'))");
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        NOTE => {
+            // The page knows whether Setup is done, and opens the small window as its own button does.
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.eval("window.dispatchEvent(new Event('solum:tray-open-note'))");
             }
         }
         CAPTURE => {
@@ -799,6 +835,7 @@ mod tests {
             status_offline: "Not connected".into(),
             open: "Open Solum".into(),
             timeline: "Open Timeline".into(),
+            note: "Write a note or a task".into(),
             pause: "Pause capture".into(),
             resume: "Resume capture".into(),
             quit: "Quit Solum".into(),
