@@ -323,6 +323,7 @@ export const ERROR_TEXTS = [
   // models/routing.ts
   "It is no longer in your list.",
   "This moment has no text to ask about.",
+  "The picture of the marked part cannot be used.",
   "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",
   "It is not available.",
