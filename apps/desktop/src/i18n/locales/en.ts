@@ -1576,6 +1576,8 @@ export const en = {
   "Runs on {host}, not on this computer.": "Runs on {host}, not on this computer.",
   "{name} is signed in.": "{name} is signed in.",
   "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.": "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.",
+  "Private mode is on. Press to see what it does.": "Private mode is on. Press to see what it does.",
+  "Calendars wait too, unless you read one by hand. Plugins run, but they save nothing until you leave.": "Calendars wait too, unless you read one by hand. Plugins run, but they save nothing until you leave.",
   "{name} did not say whether an account is signed in. An older version may not be able to.": "{name} did not say whether an account is signed in. An older version may not be able to.",
   "Pickle supports scheduling; Solum provides a scoped inbox setup guide, not a verified provider API.": "Pickle supports scheduling; Solum provides a scoped inbox setup guide, not a verified provider API.",
   "Muse supports user-created connectors; Solum provides a scoped inbox setup guide, not a verified provider API.": "Muse supports user-created connectors; Solum provides a scoped inbox setup guide, not a verified provider API.",

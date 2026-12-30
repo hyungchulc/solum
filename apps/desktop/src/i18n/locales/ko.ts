@@ -1578,6 +1578,8 @@ export const ko = {
   "Runs on {host}, not on this computer.": "이 컴퓨터가 아니라 {host}에서 실행됩니다.",
   "{name} is signed in.": "{name}에 로그인되어 있습니다.",
   "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.": "{name}에 로그인되어 있지 않습니다. 터미널에서 \"{command}\"을(를) 실행해 로그인하세요.",
+  "Private mode is on. Press to see what it does.": "개인정보 보호 모드가 켜져 있습니다. 누르면 무엇을 하는지 볼 수 있습니다.",
+  "Calendars wait too, unless you read one by hand. Plugins run, but they save nothing until you leave.": "캘린더도 직접 읽어 오지 않는 한 기다립니다. 플러그인은 실행되지만 끝낼 때까지 아무것도 저장하지 않습니다.",
   "{name} did not say whether an account is signed in. An older version may not be able to.": "{name}에 로그인되어 있는지 확인하지 못했습니다. 이전 버전에는 이 기능이 없을 수 있습니다.",
   "Pickle supports scheduling; Solum provides a scoped inbox setup guide, not a verified provider API.": "Pickle은 예약 작업을 지원합니다. Solum은 범위가 제한된 작업함 설정 안내를 제공하며, 검증된 서비스 API는 제공하지 않습니다.",
   "Muse supports user-created connectors; Solum provides a scoped inbox setup guide, not a verified provider API.": "Muse는 사용자 정의 커넥터를 지원합니다. Solum은 범위가 제한된 작업함 설정 안내를 제공하며, 검증된 서비스 API는 제공하지 않습니다.",
