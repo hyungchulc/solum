@@ -1,5 +1,6 @@
 import { CalendarClock, CalendarDays, Captions, Database, FileText, Globe, History, House, LayoutDashboard, Pin, Plug, Plus, ScrollText, Settings2, ShieldCheck, SquarePen, Trees, Users, type LucideIcon } from 'lucide-react'
 import type { SidebarPage, SidebarSettingsTab, SidebarTarget } from '../../../packages/core/src/settings/sidebarLayout'
+import { assistantIdentity } from '../../../packages/core/src/settings/assistantIdentity'
 import type { Bootstrap } from './api'
 import type { MessageKey } from './i18n'
 import { jobName } from './i18n/jobLabels'
@@ -30,7 +31,7 @@ export const memoryAtHand = (data: Bootstrap) => {
 /** What an item points at, by its own name. Without a name it is not there any more, or not now. */
 export function sidebarTarget(target: SidebarTarget, data: Bootstrap, t: T): { name?: string; icon: LucideIcon } {
   switch (target.kind) {
-    case 'page': { const page = sidebarPages[target.page]; return { name: page && t(page[0]), icon: page?.[1] ?? LayoutDashboard } }
+    case 'page': { const page = sidebarPages[target.page]; return { name: (target.page === 'home' && assistantIdentity(data.settings.general).assistantName) || (page && t(page[0])), icon: page?.[1] ?? LayoutDashboard } }
     case 'settings': return { name: t('Settings: {tab}', { tab: t(sidebarTabs[target.tab]) }), icon: Settings2 }
     case 'view': return { name: data.savedViews.find(({ id }) => id === target.viewId)?.name, icon: Pin }
     case 'record': return { name: data.records.find(({ id }) => id === target.recordId)?.title, icon: FileText }
