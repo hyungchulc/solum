@@ -1,6 +1,7 @@
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
 import type { OneDb } from "./db/oneDb.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
+import { stopNotice, stoppedRuns, type StopNotice } from "./recovery/stopped.js";
 import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
 import { AgentAsks } from "./security/agentAsks.js";
@@ -24,6 +25,8 @@ export type Notice = {
   | {kind:"meeting_summary"; recordId:string; title:string}
   /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
   | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear" }
+  /** Solum stopped without a clean end. With no work, nothing was cut off. */
+  | { kind: "stopped" } & Pick<StopNotice, "work" | "reason">
   | { kind: "job_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
   | { kind: "eval_low"; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
   | { kind: "case_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; failed: number; cases: number }
@@ -57,7 +60,9 @@ export class Notices {
     const { found, unchecked } = await this.proposals();
     const { notices: jobs, held } = this.jobs();
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
-    const all: Fresh[] = [...jobs, ...this.tasks(now), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.budget(now), ...this.limits(now), ...meetings];
+    const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
+    // A run that the stop has cut off is named there already.
+    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
     return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
@@ -142,6 +147,13 @@ export class Notices {
       const outcome = row.state === "uncertain" ? "unclear" : row.failed ? "failed" : row.cancelled ? undefined : "done";
       return outcome ? [{ id: `task:${row.run_id}`, kind: "task_ended", at: row.finished_at as string, recordId: row.id as string, title: row.title as string, outcome }] : [];
     });
+  }
+
+  /** The last stop that was not a clean one, also when the app has told it: once, and for as long as the user may still look for it. */
+  private stop(now: Date): Fresh[] {
+    const stop = stopNotice(this.db);
+    if (!stop || stop.at < new Date(now.getTime() - TELL_FOR_MS).toISOString()) return [];
+    return [{ id: `stop:${stop.id}`, kind: "stopped", at: stop.at, work: stop.work, ...(stop.reason && { reason: stop.reason }) }];
   }
 
   /** What an agent over MCP wants to change, which ends by itself after an hour, and what a stop has left unclear. That is news also to who has seen the question. */

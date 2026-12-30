@@ -24,7 +24,8 @@ export interface ErrorEntry extends ErrorPlace {
 }
 
 const errorFile = (workspaceDir: string) => join(recoveryDir(workspaceDir), ERROR_LOG_FILE);
-const CORE = join(dirname(fileURLToPath(import.meta.url)), "..");
+/** The folder of this package, as it is in the repository and in the app. */
+const CORE = join(dirname(fileURLToPath(import.meta.url)), "../..");
 
 function parse(line: string): ErrorEntry | undefined {
   let value: Record<string, unknown> | null;

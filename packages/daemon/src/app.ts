@@ -21,7 +21,7 @@ import {
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
-  AppPluginError, AppPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
+  AppPluginError, AppPlugins, isSafeMode, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, providerOfChoice,
@@ -83,7 +83,7 @@ import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
-import { changeSafeMode, clearRecoveryLog, noteAppError, readRecovery } from "./recoveryRoutes.js";
+import { changeSafeMode, clearRecoveryLog, noteAppError, readRecovery, seeStop } from "./recoveryRoutes.js";
 import { VERSION } from "./version.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { finishedActivity, liveActivity } from "./activity.js";
@@ -355,6 +355,9 @@ export async function createSolumContext(
       // On a slow or missing disk this can take long, and nothing waits for it.
       void removeCutOff(db);
     }
+    // Before anything of the last run is settled. What a restore has brought was cut off by nothing here.
+    // Only the words about it are lost when that fails.
+    if (options.finishRestore) try { noteStop(db, restoredAtStartup); } catch (error) { console.error(error); }
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
@@ -594,7 +597,8 @@ async function followPlugins(db: OneDb, hub: MemoryHub, failedAt: Map<MemorySyst
     } catch (error) {
       failedAt.set(kind, Date.now());
       if (away === dir) continue;
-      console.error(`The memory plugin in ${dir} cannot be used: ${(error as Error).message}`);
+      // In safe mode it is left out on purpose, which is no error.
+      if (!isSafeMode(db.workspaceDir)) console.error(`The memory plugin in ${dir} cannot be used: ${(error as Error).message}`);
       await hub.markUnavailable(kind, dir);
     }
   }
@@ -3304,6 +3308,7 @@ const ROUTES: Route[] = [
   })),
   route("GET", "/api/recovery", readRecovery),
   route("PUT", "/api/recovery/safe-mode", changeSafeMode),
+  route("PUT", "/api/recovery/stop", seeStop),
   route("DELETE", "/api/recovery/crashes", clearRecoveryLog),
   route("POST", "/api/recovery/errors", noteAppError),
   // Per-agent Memory Forest read permission (#524): the user's yes, switch, revoke and the answer to a request.

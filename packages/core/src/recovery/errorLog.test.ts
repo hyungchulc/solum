@@ -16,7 +16,7 @@ describe("what is kept of an error", () => {
   it("is its class, a fixed code and the place in Solum's code, and nothing of its message", () => {
     class NoteError extends Error {}
     const error = new NoteError(`${NAME} could not be read with ${KEY}\n    at ${KEY} (/Users/ada/${NAME}.md:1:2)`);
-    expect(describeError(error)).toEqual({ kind: "NoteError", place: expect.stringMatching(/^core\/recovery\/errorLog\.test\.ts:\d+:\d+$/) });
+    expect(describeError(error)).toEqual({ kind: "NoteError", place: expect.stringMatching(/^core\/src\/recovery\/errorLog\.test\.ts:\d+:\d+$/) });
     error.message = "Another text than the one in the stack";
     error.name = NAME;
     // The old text is still in the stack, and its last line looks like one of it. It names nothing all the same.
@@ -24,7 +24,7 @@ describe("what is kept of an error", () => {
 
     let missing: unknown;
     try { readFileSync(join(ws, NAME)); } catch (failure) { missing = failure; }
-    expect(describeError(missing)).toEqual({ kind: "Error", code: "ENOENT", place: expect.stringMatching(/^core\/recovery\/errorLog\.test\.ts:\d+:\d+$/) });
+    expect(describeError(missing)).toEqual({ kind: "Error", code: "ENOENT", place: expect.stringMatching(/^core\/src\/recovery\/errorLog\.test\.ts:\d+:\d+$/) });
     expect(describeError(Object.assign(new Error("x"), { code: KEY })).code).toBeUndefined();
     expect(describeError(Object.assign(new Error("x"), { code: "SECRET" })).code).toBeUndefined();
   });

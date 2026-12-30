@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { pluginJobId } from "../appPlugins/jobs.js";
@@ -607,9 +606,8 @@ export class SchedulerEngine {
       this.assertAwake();
       if (isOfPlugin(job) && isSafeMode(this.db.workspaceDir)) throw told(Error, "Plugins do not run in safe mode.");
       if (hasSteps(job)) return { job, begun: this.pipelines.begin(jobId, startedAt), runId: "" };
-      // A backup takes long, so it is also written down when it begins. One that is cut off is known at the next start then.
-      const takesLong = job.type === "backup", runId = takesLong ? this.pipelines.begin(jobId, startedAt, false).runId : randomUUID();
-      return { job, begun: undefined, runId };
+      // Every run is written down when it begins. One that is cut off is known at the next start then.
+      return { job, begun: undefined, runId: this.pipelines.begin(jobId, startedAt, false).runId };
     });
     if (begun) return this.runSteps(job, hub, startedAt, begun);
     // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, and a plugin can hang, so they are in it.
@@ -811,7 +809,7 @@ export class SchedulerEngine {
     const stop = this.running.get(jobId);
     if (stop) return stop.abort("user");
     this.settle(jobId);
-    throw this.pipelines.open(jobId) ? told(Error, "Job is run by another program that uses this workspace, so it cannot be stopped from here.") : told(Error, "Job is not running any more.");
+    throw this.pipelines.open(jobId) && !this.startedAt.has(jobId) ? told(Error, "Job is run by another program that uses this workspace, so it cannot be stopped from here.") : told(Error, "Job is not running any more.");
   }
 
   /** For the beginning of an incognito session. A step that asks a model ends at once, any other one when it is done. */

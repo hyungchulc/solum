@@ -1,6 +1,6 @@
-import { assertExecutionAllowed, clearCrashLog, clearErrorLog, isIncognito, noteError, readErrorLog, recoveryStatus, setSafeMode } from "@solum/core";
+import { assertExecutionAllowed, clearCrashLog, clearErrorLog, isIncognito, markStop, noteError, Notices, readErrorLog, recoveryStatus, setSafeMode, stopNotice } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { InputError, optBoolean, reqString, type Input } from "./validate.js";
+import { InputError, optBoolean, reqEnum, reqString, type Input } from "./validate.js";
 import { VERSION } from "./version.js";
 
 interface RecoveryCall {
@@ -18,7 +18,8 @@ const UI_ACTOR = "desktop_ui";
 function recoveryOf(ctx: SolumContext) {
   const recovery = recoveryStatus(ctx.workspaceDir);
   const restartRequired = recovery.safeMode.on && ctx.memoryHub.pluginsLoaded().length > 0;
-  return { recovery: { ...recovery, restartRequired, errors: readErrorLog(ctx.workspaceDir) } };
+  const stop = stopNotice(ctx.db);
+  return { recovery: { ...recovery, restartRequired, errors: readErrorLog(ctx.workspaceDir), ...(stop && { stop }) } };
 }
 
 export function readRecovery({ ctx }: RecoveryCall) {
@@ -35,6 +36,14 @@ export function changeSafeMode({ ctx, body }: RecoveryCall) {
   );
   setSafeMode(ctx.workspaceDir, on);
   if (on) ctx.appPlugins.stopAll();
+  return recoveryOf(ctx);
+}
+
+/** The app says that it shows what the last stop has cut off, or that the user has closed that. Then the bell counts it as seen, too. */
+export async function seeStop({ ctx, body }: RecoveryCall) {
+  const id = reqString(body, "id"), as = reqEnum(body, "as", ["told", "closed"]);
+  markStop(ctx.workspaceDir, id, as);
+  if (as === "closed") await new Notices(ctx.db, ctx.memoryHub).markSeen([`stop:${id}`]);
   return recoveryOf(ctx);
 }
 

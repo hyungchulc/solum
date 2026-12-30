@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import {
-  readRecoveryKey, RecordSearch, repriseLibraryAt, textOf, told, withRepriseLibrary,
+  noteImport, readRecoveryKey, RecordSearch, repriseLibraryAt, textOf, told, withRepriseLibrary,
   type OneDb, type RepriseFiles, type RepriseImportState, type RepriseMigrationOptions, type RepriseMigrationReport,
 } from "@solum/core";
 
@@ -44,6 +44,7 @@ export class RepriseImport {
       state.step = "reading";
       onProgress(await migrate(path, { signal, onProgress, ...(withFiles && { files }) }));
     };
+    const ended = noteImport(this.db.workspaceDir, "reprise");
     this.done = (async () => {
       try {
         if (recoveryKey) await withRepriseLibrary({ source: sourcePath, recoveryKey, db: this.db, signal }, read);
@@ -60,6 +61,7 @@ export class RepriseImport {
         }
       } finally {
         state.running = false;
+        ended();
       }
     })();
     return this.current()!;
