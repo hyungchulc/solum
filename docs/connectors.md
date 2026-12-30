@@ -107,11 +107,13 @@ old one. If the scopes asked for are already granted, nothing is opened at Googl
   401 (`fresh: true`). Only one renewal runs at a time. A renewal that Google refuses for good (`invalid_grant`,
   `invalid_client`, `unauthorized_client`) deletes the tokens and moves the account and every service that was in use
   to `needs_reauth`. A renewal that only failed for now (a 5xx, an unreachable host) keeps the tokens and the state.
-  Renewed credentials must match the verified subject. Scope removal marks affected services as needing reauthorization.
-  A stale renewal or read from a changed connection is discarded.
+  Renewed credentials must match the verified subject. Scope removal narrows saved scope evidence, marks affected services
+  as needing reauthorization, and refuses the read admitted on the previous scope snapshot. A stale renewal or read from
+  a changed connection is discarded.
 - **Disconnect** (`disconnect`) deletes the tokens here first, moves the account and every service to `revoked`
   (scopes and switches cleared), clears the picked-file registry and revokes this connector’s local agent grants before
-  removing the subject binding, and asks Google to revoke the refresh and access tokens. `revoked` is false when
+  removing the subject binding, and asks Google to revoke the refresh and access tokens. A persistent local cleanup marker
+  refuses reconnection until interrupted cleanup has completed. `revoked` is false when
   Google did not confirm; the local tokens are gone either way. Turning a single capability off stops Solum from
   using the scope; Google has no per-scope revoke, so the grant itself ends with disconnect.
 - **After a restore** the connector starts over: `connector_accounts` and `connector_services` are in `LEFT_TABLES`

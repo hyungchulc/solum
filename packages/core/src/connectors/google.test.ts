@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
 import { CONNECTOR_CREDENTIALS_FOLDER, GoogleConnection, GoogleError, GoogleSignInNeeded, scopesToAsk } from "./google.js";
@@ -457,4 +457,46 @@ it("discards a pending read when the associated Google connection is disconnecte
   await google.disconnect();
   release();
   await rejected;
+});
+
+it("requires completed local cleanup even when explicit disconnect was interrupted", async () => {
+  await google.saveClient(client); await signIn();
+  const picked=new PickedDriveFiles(db);picked.pick({fileId:"synthetic-picked"});
+  const clear=vi.spyOn(PickedDriveFiles.prototype,"clear").mockImplementationOnce(()=>{throw Error("synthetic storage failure")});
+  try { await expect(google.disconnect()).rejects.toThrow(/could not be cleared/); }
+  finally {clear.mockRestore();}
+  expect(tokensOf()).toBeNull();
+  expect(picked.count()).toBe(1);
+  await google.saveClient(client); // re-saving the same client is not a completed disconnect
+  await expect(google.beginSignIn({serviceId:"gmail"})).rejects.toBeInstanceOf(GoogleSignInNeeded);
+  await google.disconnect();
+  expect(picked.count()).toBe(0);
+  await signIn();
+});
+
+it("does not send a pending read when renewal no longer grants the previous scope", async () => {
+  await google.saveClient(client); await signIn();
+  const refreshed=fake.refreshTokens.get(tokensOf()!.refresh!)!;
+  refreshed.scopes=["openid","email"];
+  clock+=3600001;
+  fake.on("/synthetic-read",()=>({body:{data:"not requested"}}));
+  await expect(google.apiGet(fake.origin+"/synthetic-read")).rejects.toBeInstanceOf(GoogleSignInNeeded);
+  expect(fake.requests.some(req=>req.url.pathname==="/synthetic-read")).toBe(false);
+  expect(google.store.service("google","gmail")?.state).toBe("needs_reauth");
+});
+
+it("removes an optional advanced scope from every stored service when the provider no longer grants it", async () => {
+  await google.saveClient(client);
+  const driveFile="https://www.googleapis.com/auth/drive.file",driveAll="https://www.googleapis.com/auth/drive.readonly";
+  const first=await google.beginSignIn({serviceId:"drive"});
+  const callback=await browserSignIn(first,["openid","email",driveFile,driveAll]);
+  expect((await visitCallback(callback.redirect,{state:callback.state,code:callback.code})).text).toContain("You are signed in");
+  await google.settled();
+  expect(google.store.service("google","drive")?.scopes).toContain(driveAll);
+  const next=await google.beginSignIn({serviceId:"gmail"});
+  const again=await browserSignIn(next,["openid","email",driveFile,GMAIL_READ]);
+  expect((await visitCallback(again.redirect,{state:again.state,code:again.code})).text).toContain("You are signed in");
+  await google.settled();
+  expect(google.store.service("google","drive")?.scopes).toEqual([driveFile]);
+  expect(google.store.service("google","drive")?.enabled.read).toBe(true);
 });
