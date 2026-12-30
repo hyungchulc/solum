@@ -49,7 +49,7 @@ Slack can read what you write and what Solum answers, and that can come from you
 - **As plain text.** `&`, `<` and `>` are escaped, addresses are not made into links and get no preview, and nobody can be mentioned. A long answer comes in parts of up to 4000 characters.
 - **When Slack wants a pause** of up to 30 seconds, Solum waits, looks again whether the chat is still yours and switched on, and then sends. After a longer one it says that the answer was not sent.
 - **When a token is revoked** or Socket Mode is switched off in the app, Solum stops asking and says so under Connections. After a new token, disconnect and connect again.
-- A chat that is shared with another company is left out. So are messages of bots, edits and messages with files.
+- A chat that is shared with another company is left out. So are messages of bots and edits.
 
 ## What Solum does with a message
 
@@ -60,7 +60,22 @@ Slack can read what you write and what Solum answers, and that can come from you
 - Each answer stands in “What leaves your computer” under Usage, for all messengers. The text is kept there only if you have switched that on.
 - If Solum cannot tell whether an answer arrived, it says so under Connections and does not send it again.
 - Switch it off, and what is written until you switch it on again is not answered. An answer that a model was still writing is dropped. One that was on its way to Slack at that moment may have arrived, so Solum says that it does not know, and does not send it again. Switching on asks the messenger for its newest message, so it works only while the server can be reached, and everything up to that message is left out. For a message that was sent before that and arrives later, Solum compares the time that the messenger shows with the clock of this computer. If BlueBubbles runs on another computer, keep both clocks right.
-- Attachments, reactions and edits are left out.
+- Pictures, voice messages and other things that are not text are not opened, see below.
+
+### Pictures, voice messages and other things
+
+Solum downloads nothing from a chat. It sees only that something came, and of a file its name.
+
+| What comes | iMessage | Telegram | Slack | What Solum does |
+| --- | --- | --- | --- | --- |
+| Text with something attached, or a caption | photo, video, audio or voice message, file, sticker, contact, location | photo or album, video, audio, voice message, animation, file | file of any kind, voice or video clip | Answers the text. The model is told how many of which kind came, and that it cannot see them |
+| Something attached, without text | the same | the same, and stickers, contacts, polls, locations and venues | the same | One fixed sentence that it reads only text here, in the language of the app and without a model. It is said again only when nothing has come alone for ten minutes. In a chat where Solum has a name, nothing is said |
+| Preview of an address | left out | is not sent as an attachment | left out | Answers the text |
+| Reaction, edit, joining or another note of the service | left out | not asked for, or left out | left out | Nothing |
+
+The names of files and music go to the model with the message, at most five of them and at most 80 characters of each, on one line and marked as data. They are untrusted like the message itself. What looks like a key in them is masked. No name is stored.
+
+Slack may not say what a file is, because the app asks for no permission to read files. Then it counts as a file. If BlueBubbles sends no list of what is attached, the text still shows how many there were, and the model hears of “attachments”.
 
 Solum stores which messages it answered, for 30 days, and none of their text. The password or token is kept in the user's default keychain by the app on macOS (usually the login keychain; see [security](security.md)), in the desktop's Secret Service keyring on Linux when it is available, in Windows Credential Manager on Windows when Windows PowerShell can reach it, or in a file of its own under `credentials` in your workspace readable by your account alone in tests, on headless Linux or Windows (for a workspace that never used the store) and on other systems (`SOLUM_CREDENTIALS=file` keeps the file on macOS, Linux and Windows too). No request and no agent can read it back. **Disconnect** removes both.
 

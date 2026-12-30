@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { fileOf, type ChannelAttachment } from "./channelAttachments.js";
 import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
 import { told } from "../texts.js";
 
@@ -12,7 +13,25 @@ interface Handle { address?: string; service?: string }
 interface Chat { guid?: string; displayName?: string; chatIdentifier?: string; participants?: Handle[]; lastMessage?: { dateCreated?: number } | null }
 interface Message {
   originalROWID?: number; guid?: string; text?: string | null; handle?: Handle | null; isFromMe?: boolean; dateCreated?: number | null;
-  itemType?: number; associatedMessageGuid?: string | null; dateRetracted?: number | null;
+  itemType?: number; associatedMessageGuid?: string | null; dateRetracted?: number | null; isAudioMessage?: boolean; attachments?: Attachment[] | null;
+}
+interface Attachment { uti?: string | null; mimeType?: string | null; transferName?: string | null; hideAttachment?: boolean; isSticker?: boolean }
+
+/** Messages puts it into the text where an attachment is. */
+const PLACE = "\uFFFC";
+
+/** The preview of an address is an attachment for Messages too, and no one has sent it. */
+function attachedTo({ text, attachments, isAudioMessage }: Message): ChannelAttachment[] {
+  const sent = (attachments ?? []).filter(({ hideAttachment, transferName }) => !hideAttachment && !transferName?.endsWith(".pluginPayloadAttachment"));
+  // Without the list, the text still says how many there are.
+  if (!sent.length) return attachments?.length ? [] : Array.from({ length: (text ?? "").split(PLACE).length - 1 }, () => ({ kind: "other" as const }));
+  return sent.map(({ uti, mimeType, transferName, isSticker }) => {
+    if (isSticker) return { kind: "sticker" };
+    if (/\.loc\.vcf$/i.test(transferName ?? "") || mimeType === "text/x-vlocation" || uti === "public.vlocation") return { kind: "location" };
+    if (mimeType === "text/vcard" || uti === "public.vcard") return { kind: "contact" };
+    const file = fileOf(mimeType, transferName);
+    return isAudioMessage && file.kind === "audio" ? { kind: "voice" } : file;
+  });
 }
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -103,7 +122,7 @@ export class BlueBubbles implements ChannelConnector {
     ];
     let page: Message[];
     do {
-      page = await this.list<Message>("message/query", { chatGuid: chatId, where, after: since, sort: "ASC", limit: PAGE, offset: rows.length }, signal);
+      page = await this.list<Message>("message/query", { chatGuid: chatId, with: ["attachments"], convertAttachments: false, where, after: since, sort: "ASC", limit: PAGE, offset: rows.length }, signal);
       rows.push(...page);
     } while (page.length === PAGE);
     // On a new Mac or with a new database, the numbers begin again below the place. Then everything since `since` is read once more. What was answered is known by its id.
@@ -116,9 +135,12 @@ export class BlueBubbles implements ChannelConnector {
       cursor: String(last),
       messages: rows.filter(({ guid, isFromMe, handle, itemType, associatedMessageGuid, dateRetracted }) =>
         guid && !isFromMe && handle?.service === IMESSAGE && !itemType && !associatedMessageGuid && !dateRetracted,
-      ).map(({ guid, text, handle, dateCreated }) => ({
-        id: guid!, sender: handle?.address?.trim() ?? "", text: (text ?? "").replaceAll("\uFFFC", "").trim(), sentAt: dateCreated ?? 0,
-      })),
+      ).map((message) => {
+        const { guid, text, handle, dateCreated } = message, attachments = attachedTo(message);
+        return {
+          id: guid!, sender: handle?.address?.trim() ?? "", text: (text ?? "").replaceAll(PLACE, "").trim(), sentAt: dateCreated ?? 0, ...(attachments.length && { attachments }),
+        };
+      }),
     };
   }
 

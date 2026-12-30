@@ -1153,6 +1153,7 @@ export const ko = {
   "No AI is connected yet. Connect one and I can answer.": "아직 연결된 AI가 없어요. AI를 연결하면 답할 수 있어요.",
   "Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.": "지금은 Solum Local이 선택되어 있어서 질문에 답할 수 없어요. AI를 고르면 답할 수 있어요.",
   "None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.": "이번에는 답할 수 있는 AI가 없었어요. ‘답변 세부 정보’에서 이유를 확인하고, AI를 골라 다시 물어보세요.",
+  "I can only read text here, not pictures, voice messages or other files. Write to me what it is about.": "여기서는 글만 읽을 수 있고 사진, 음성 메시지, 다른 파일은 볼 수 없어요. 어떤 내용인지 글로 적어 주세요.",
   "Connect an AI": "AI 연결하기",
   "Another AI is being installed. Wait until that is done, or stop it.": "다른 AI를 설치하고 있습니다. 끝날 때까지 기다리거나 멈추세요.",
   "Solum cannot install this here. Use the page of its maker.": "이 컴퓨터에서는 Solum이 설치할 수 없습니다. 만든 곳의 페이지를 이용하세요.",

@@ -9,6 +9,7 @@ import { PermissionStore } from "../security/permissions.js";
 import { Credentials } from "../security/credentials.js";
 import type { ChannelAdapterInfo } from "../types.js";
 import { BlueBubbles } from "./blueBubbles.js";
+import type { ChannelAttachment } from "./channelAttachments.js";
 import { ChannelError, getDefaultChannelAdapters, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
 import { Slack } from "./slack.js";
 import { Telegram } from "./telegram.js";
@@ -48,9 +49,10 @@ const CONNECTORS: Partial<Record<ChannelId, Connect>> = {
 
 /**
  * `text` is what someone wrote in a chat, so it is untrusted. It may be answered, and nothing else may come of it.
- * `problem` says for the user why the reply is only an apology.
+ * `attachments` came with it, and nobody here can look into them. Without a text they came alone: then the reply is one fixed sentence,
+ * and no model is asked. `problem` says for the user why the reply is only an apology.
  */
-export type AnswerMessage = (message: { text: string; provenance: "message" }, signal: AbortSignal) => Promise<{ reply: string; problem?: SolumText }>;
+export type AnswerMessage = (message: { text: string; attachments?: ChannelAttachment[]; provenance: "message" }, signal: AbortSignal) => Promise<{ reply: string; problem?: SolumText }>;
 
 const TOO_OLD_MS = 24 * 60 * 60 * 1000;
 const KEPT_DAYS = 30;
@@ -63,6 +65,8 @@ const ECHO_MS = 60_000;
 const MOST_ANSWERS = 12, ANSWERS_MS = 5 * 60_000;
 /** How long and how often an answer waits when the service wants a pause. Other chats wait along. */
 const MOST_WAIT_MS = 30_000, MOST_WAITS = 2;
+/** Pictures that come one after the other get one sentence. It is said again once nothing came alone for this long. */
+const BURST_MS = 10 * 60_000;
 const REST_MS = 5_000, LONGEST_REST_MS = 60_000;
 /** What is left for Solum of a message, without its name. Undefined when the message is for someone else. */
 export function calledText(text: string, names: string[]): string | undefined {
@@ -324,7 +328,7 @@ export class ChannelRuntime {
     for (const message of messages) {
       if (!this.isCurrent(id, connection) || isIncognito(this.db)) return;
       const text = calledText(message.text, connection.names);
-      if (!text || message.sentAt <= since) continue;
+      if (text === undefined || (!text && !message.attachments?.length) || message.sentAt <= since) continue;
       if (!connection.chat.people.some((address) => normal(address) === normal(message.sender))) continue;
       if (connector.echoes && this.isOwn(id, connection, message)) continue;
       try {
@@ -379,8 +383,13 @@ export class ChannelRuntime {
   }
 
   private lastReplyFailed(id: ChannelId) {
-    const last = this.db.sqlite.prepare("SELECT state FROM channel_messages WHERE channel = ? AND state <> 'own' ORDER BY rowid DESC LIMIT 1").get(id);
+    const last = this.db.sqlite.prepare("SELECT state FROM channel_messages WHERE channel = ? AND state NOT IN ('own', 'noted') ORDER BY rowid DESC LIMIT 1").get(id);
     return !!last && last.state !== "answered";
+  }
+
+  /** Whether the chat was told not long before that Solum reads only text. */
+  private saidLately(id: ChannelId, arrived: number) {
+    return !!this.db.sqlite.prepare("SELECT 1 FROM channel_messages WHERE channel = ? AND state = 'noted' AND received_at >= ? LIMIT 1").get(id, new Date(arrived - BURST_MS).toISOString());
   }
 
   /** The user can switch the chat off and on, or connect another one, while a model is still answering. */
@@ -400,7 +409,7 @@ export class ChannelRuntime {
     const { chat } = connection;
     // What waited while Solum was closed came in when it was written, not all at once now.
     const arrived = Math.min(message.sentAt, this.now());
-    const mark = (state: "sending" | "answered" | "failed" | "unsure" | "halted") =>
+    const mark = (state: "sending" | "answered" | "failed" | "unsure" | "halted" | "noted") =>
       this.db.sqlite.prepare("UPDATE channel_messages SET state = ? WHERE channel = ? AND message_id = ?").run(state, id, message.id);
     this.db.sqlite.prepare("INSERT OR IGNORE INTO channel_messages (channel, message_id, received_at, state) VALUES (?, ?, ?, 'received')")
       .run(id, message.id, new Date(arrived).toISOString());
@@ -408,7 +417,12 @@ export class ChannelRuntime {
     // Solum stopped while it was sending. The answer may have arrived, so it is not sent again.
     if (state === "sending") mark("unsure");
     if (state !== "received") return;
-    const { count } = this.db.sqlite.prepare("SELECT count(*) AS count FROM channel_messages WHERE channel = ? AND state NOT IN ('received', 'own') AND received_at >= ?")
+    // Only something attached, and nothing that has to be answered by a model. `noted` is for the sentence about it and for all that needs none.
+    if (!message.text && this.saidLately(id, arrived)) {
+      mark("noted");
+      return;
+    }
+    const { count } = this.db.sqlite.prepare("SELECT count(*) AS count FROM channel_messages WHERE channel = ? AND state NOT IN ('received', 'own', 'noted') AND received_at >= ?")
       .get(id, new Date(Math.max(connection.since, arrived - ANSWERS_MS)).toISOString()) as { count: number };
     if (count >= MOST_ANSWERS) {
       mark("halted");
@@ -417,7 +431,7 @@ export class ChannelRuntime {
 
     await this.requireSamePeople(connection, connector, mark, signal);
     if (!this.isCurrent(id, connection)) return;
-    const { reply, problem } = await this.answer({ text: message.text, provenance: "message" }, signal).catch((error: unknown) => {
+    const { reply, problem } = await this.answer({ text: message.text, ...(message.attachments && { attachments: message.attachments }), provenance: "message" }, signal).catch((error: unknown) => {
       signal.throwIfAborted();
       // Asking again at every check could cost money each time.
       mark("failed");
@@ -496,7 +510,7 @@ export class ChannelRuntime {
       }
     }
     this.sent.end(entry, "ok");
-    mark(problem ? "failed" : "answered");
+    mark(problem ? "failed" : message.text ? "answered" : "noted");
     if (problem) throw told(ChannelError, problem.key, problem.params);
   }
 }

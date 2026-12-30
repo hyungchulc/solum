@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { fileOf, type ChannelAttachment } from "./channelAttachments.js";
 import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
 import { readLimited } from "./mcpSession.js";
 import { messageParts } from "./telegram.js";
@@ -43,7 +44,8 @@ const LACKING = new Set(["missing_scope", "no_permission"]);
 /** Slack says of these that a part may have been done all the same. */
 const UNSURE = new Set(["internal_error", "fatal_error", "service_unavailable"]);
 
-interface Message { type?: string; subtype?: string; user?: string; text?: string; ts?: string; thread_ts?: string; latest_reply?: string; bot_id?: string; hidden?: boolean }
+interface Message { type?: string; subtype?: string; user?: string; text?: string; ts?: string; thread_ts?: string; latest_reply?: string; bot_id?: string; hidden?: boolean; files?: unknown }
+interface File { mimetype?: unknown; name?: unknown; mode?: unknown; subtype?: unknown }
 interface Payload { team_id?: string; api_app_id?: string; authorizations?: unknown; is_ext_shared_channel?: boolean; event?: Message & { channel?: string; channel_type?: string } }
 interface Conversation { id?: string; user?: string; is_im?: boolean; is_user_deleted?: boolean; is_ext_shared?: boolean }
 
@@ -84,6 +86,10 @@ export function plainText(text: string): string {
     return !label || target.endsWith(label) ? target.replace(/^mailto:/, "") : `${label} (${target})`;
   }).replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 }
+
+/** Slack writes the name of a file like a text, so it is read like one. */
+const attached = ({ mimetype, name, subtype }: File): ChannelAttachment =>
+  subtype === "slack_audio" ? { kind: "voice" } : subtype === "slack_video" ? { kind: "video" } : fileOf(mimetype, typeof name === "string" ? plainText(name) : undefined);
 
 /** Parts that Slack takes also once they are escaped. */
 export function slackParts(text: string, max = MAX_TEXT): string[] {
@@ -351,11 +357,14 @@ export class Slack implements ChannelConnector {
     return missed.whole && !missed.threads.length;
   }
 
-  /** What a person has typed. Leaves out bots, edits, joins and files. */
-  private written({ type, subtype, bot_id, hidden, user, text, ts, thread_ts }: Message): ChannelMessage | undefined {
-    if (type !== "message" || (subtype && subtype !== "thread_broadcast") || bot_id || hidden || typeof user !== "string" || typeof text !== "string" || !isTime(ts)) return undefined;
+  /** What a person has typed, and what came with it. Leaves out bots, edits and joins. */
+  private written({ type, subtype, bot_id, hidden, user, text = "", ts, thread_ts, files }: Message): ChannelMessage | undefined {
+    if (type !== "message" || (subtype && subtype !== "thread_broadcast" && subtype !== "file_share") || bot_id || hidden || typeof user !== "string" || typeof text !== "string" || !isTime(ts)) return undefined;
+    const attachments = list<File>(files).filter(({ mode }) => mode !== "tombstone").map(attached);
+    // Slack can keep to itself what the file is, because the app may not read files.
+    if (subtype === "file_share" && !attachments.length) attachments.push({ kind: "file" });
     return {
-      id: `${this.chat ?? ""}/${ts}`, sender: user, text: plainText(text).trim(), sentAt: Number(ts) * 1000,
+      id: `${this.chat ?? ""}/${ts}`, sender: user, text: plainText(text).trim(), sentAt: Number(ts) * 1000, ...(attachments.length && { attachments }),
       ...(isTime(thread_ts) && thread_ts !== ts && { thread: thread_ts }),
     };
   }

@@ -1119,6 +1119,7 @@ export const ja = {
   "No AI is connected yet. Connect one and I can answer.": "まだ AI が接続されていません。接続すると、質問に答えられます。",
   "Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.": "今は Solum Local が選ばれていて、質問には答えられません。AI を選ぶと答えられます。",
   "None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.": "今回は答えられる AI がありませんでした。「回答の詳細」で理由を確認し、AI を選んでもう一度質問してください。",
+  "I can only read text here, not pictures, voice messages or other files. Write to me what it is about.": "ここで読めるのは文字だけで、写真や音声メッセージ、ほかのファイルは見られません。内容を文字で送ってください。",
   "Connect an AI": "AI を接続",
   "Another AI is being installed. Wait until that is done, or stop it.": "別の AI をインストールしています。終わるまで待つか、止めてください。",
   "Solum cannot install this here. Use the page of its maker.": "このコンピュータでは Solum からインストールできません。提供元のページを使ってください。",

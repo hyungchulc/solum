@@ -17,6 +17,7 @@ let db: OneDb;
 let slack: FakeSlack;
 let channels: ChannelRuntime;
 let asked: string[];
+let seen: (string[] | undefined)[];
 let reply: string;
 /** Added to the real time. */
 let ahead: number;
@@ -24,7 +25,7 @@ let onAnswer: () => unknown;
 const runtimes: ChannelRuntime[] = [];
 
 function runtime(database = db) {
-  const made = new ChannelRuntime(database, async ({ text }) => { asked.push(text); await onAnswer(); return { reply }; }, { slack: (to) => new Slack(to, slack.place, () => Date.now() + ahead) }, () => Date.now() + ahead);
+  const made = new ChannelRuntime(database, async ({ text, attachments }) => { asked.push(text); seen.push(attachments?.map(({ kind, name }) => name ? `${kind} ${name}` : kind)); await onAnswer(); return { reply }; }, { slack: (to) => new Slack(to, slack.place, () => Date.now() + ahead) }, () => Date.now() + ahead);
   runtimes.push(made);
   return made;
 }
@@ -39,6 +40,7 @@ beforeEach(async () => {
   db = new OneDb({ workspaceDir: dir });
   slack = new FakeSlack();
   asked = [];
+  seen = [];
   reply = "An answer";
   ahead = 0;
   onAnswer = () => {};
@@ -115,7 +117,7 @@ describe("Slack", () => {
     slack.write("By a bot", { bot_id: "B1" });
     slack.write("By another person", { user: "U0OTHER" });
     slack.write("Elsewhere", { channel: "D0OTHER" });
-    for (const subtype of ["message_changed", "message_deleted", "channel_join", "file_share", "me_message", "bot_message"]) slack.write(subtype, { subtype });
+    for (const subtype of ["message_changed", "message_deleted", "channel_join", "reaction_added", "me_message", "bot_message"]) slack.write(subtype, { subtype });
     slack.line.send(slack.envelope(slack.row("Of another workspace"), { id: "other", team_id: "T0OTHER" }));
     slack.line.send(slack.envelope(slack.row("Of a shared chat"), { id: "shared", is_ext_shared_channel: true }));
     // Not something to handle, and still acknowledged.
@@ -136,6 +138,23 @@ describe("Slack", () => {
     expect(db.listAudit().find(({ action }) => action === "send_message")).toMatchObject({ allowed: true, provenance: "approved_plan", actor: "channel:slack", target: CHAT });
     // Neither text is kept.
     expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM channel_messages").all())).not.toMatch(/next|answer"/);
+  });
+
+  it("answers a text that came with files, and gives one answer to files alone, live and read later", async () => {
+    await connect();
+    const files = [{ name: "q3 &amp; q4.pdf", mimetype: "application/pdf" }, { name: "x.png", mimetype: "image/png" }, { subtype: "slack_audio", mimetype: "audio/webm" }, { mode: "tombstone" }];
+    slack.write("What is in this?", { subtype: "file_share", files });
+    await arrived();
+    await check();
+    expect([asked, seen]).toEqual([["What is in this?"], [["file q3 & q4.pdf", "photo", "voice"]]]);
+    // Read from the chat after a restart, once without a word about what it is.
+    channels.close();
+    await vi.waitFor(() => expect(slack.line.open).toBe(false));
+    slack.write("", { subtype: "file_share" });
+    slack.write("", { files: [{ mimetype: "video/mp4" }] });
+    channels = runtime();
+    await check();
+    expect([asked.slice(1), seen.slice(1), slack.sent.length]).toEqual([[""], [["file"]], 2]);
   });
 
   it("acknowledges while a model is still answering", async () => {

@@ -1,4 +1,5 @@
 import type { ChannelAdapterInfo } from "../types.js";
+import type { ChannelAttachment } from "./channelAttachments.js";
 
 export interface ChannelChat {
   id: string;
@@ -10,7 +11,10 @@ export interface ChannelChat {
 export interface ChannelMessage {
   id: string;
   sender: string;
+  /** What was written, also below a picture. Empty when only `attachments` came. */
   text: string;
+  /** What came with it that is not text. */
+  attachments?: ChannelAttachment[];
   /** In milliseconds. */
   sentAt: number;
   /** The thread that it was written in. Its answer goes there too. */
@@ -31,8 +35,8 @@ export interface ChannelConnector {
   /** The place after the newest message. */
   start(chatId: string): Promise<string>;
   /**
-   * New messages of other people that can be read as text, and the place to go on from. `since` is in milliseconds. Leaves out
-   * every message that the service does not show to come from its sender.
+   * New messages of other people with a text or something attached, and the place to go on from. `since` is in milliseconds. Leaves
+   * out reactions, edits, notes of the service, and every message that the service does not show to come from its sender.
    */
   receive(chatId: string, cursor: string, since: number, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }>;
   /** For a service with a longest message. Each part is sent by itself, and only while the user still wants that. */

@@ -56,6 +56,7 @@ let db: OneDb;
 let telegram: FakeTelegram;
 let channels: ChannelRuntime;
 let asked: string[];
+let seen: (string[] | undefined)[];
 let reply: string;
 let now: number;
 /** Runs before a request of this kind is answered, and can answer it itself. */
@@ -67,10 +68,11 @@ beforeEach(() => {
   db = new OneDb({ workspaceDir: dir });
   telegram = new FakeTelegram();
   asked = [];
+  seen = [];
   reply = "An answer";
   now = Date.now();
   onCall = {};
-  channels = new ChannelRuntime(db, async ({ text }) => { asked.push(text); return { reply }; }, { telegram: (to) => new Telegram(to, telegram.fetch, () => now) }, () => now);
+  channels = new ChannelRuntime(db, async ({ text, attachments }) => { asked.push(text); seen.push(attachments?.map(({ kind, name }) => name ? `${kind} ${name}` : kind)); return { reply }; }, { telegram: (to) => new Telegram(to, telegram.fetch, () => now) }, () => now);
 });
 
 afterEach(() => {
@@ -126,6 +128,66 @@ describe("Telegram", () => {
     expect(asked).toEqual(["What is next?"]);
     expect(telegram.sent).toEqual([{ chat_id: 7, text: "An answer", link_preview_options: { is_disabled: true } }]);
     expect(channels.status("telegram").problem).toBeUndefined();
+  });
+
+  it("uses what stands below a picture, and says what came along", async () => {
+    await connect();
+    telegram.write(undefined, { caption: " What does this letter want? ", photo: [{ file_id: "small" }, { file_id: "large" }] });
+    telegram.write(undefined, { caption: "And this?", document: { file_name: "offer.pdf", mime_type: "application/pdf" } });
+    // An album comes as one message for each picture, and the text is below the first.
+    telegram.write(undefined, { media_group_id: "55", photo: [{}], caption: "Which one?" });
+    for (let i = 0; i < 2; i++) telegram.write(undefined, { media_group_id: "55", photo: [{}] });
+    await check();
+    // The last of it can come with the next page.
+    telegram.write(undefined, { media_group_id: "55", photo: [{}] });
+    await check();
+    expect(asked).toEqual(["What does this letter want?", "And this?", "Which one?"]);
+    expect(seen).toEqual([["photo"], ["file offer.pdf"], ["photo", "photo", "photo"]]);
+    expect(telegram.sent).toHaveLength(3);
+  });
+
+  it.each([
+    ["photo", { photo: [{}] }], ["video", { video: { file_name: "a.mp4" } }], ["video", { video_note: {} }], ["voice", { voice: { mime_type: "audio/ogg" } }], ["audio song.mp3", { audio: { file_name: "song.mp3" } }],
+    ["animation", { animation: {}, document: { file_name: "x.gif", mime_type: "video/mp4" } }], ["photo", { document: { file_name: "x.png", mime_type: "image/png" } }], ["sticker", { sticker: {} }], ["contact", { contact: { phone_number: "1" } }],
+    ["poll", { poll: { question: "Private?" } }], ["location", { location: { latitude: 1 } }], ["location", { venue: { title: "Home" }, location: {} }],
+  ])("gives one answer to a %s alone, without a text", async (kind, extra) => {
+    await connect();
+    telegram.write(undefined, extra);
+    await check();
+    expect([asked, seen, telegram.sent.length]).toEqual([[""], [[kind]], 1]);
+  });
+
+  it("gives one answer to a burst of things that came alone, and another one later, also after a restart", async () => {
+    await connect();
+    for (let i = 0; i < 5; i++) { now += 1000; telegram.write(undefined, { photo: [{}] }); }
+    await check();
+    now += 5 * 60_000;
+    telegram.write(undefined, { sticker: {} });
+    channels = new ChannelRuntime(db, async ({ text }) => { asked.push(text); return { reply }; }, { telegram: (to) => new Telegram(to, telegram.fetch, () => now) }, () => now);
+    await check();
+    expect(telegram.sent).toHaveLength(1);
+    // A text between them is a question like any other, and they do not bring the pause nearer.
+    telegram.write("Hello?");
+    for (let i = 0; i < 20; i++) telegram.write(undefined, { photo: [{}] });
+    await check();
+    expect([asked, telegram.sent.length, channels.status("telegram").problem]).toEqual([["", "Hello?"], 2, undefined]);
+    now += 11 * 60_000;
+    telegram.write(undefined, { voice: {} });
+    await check();
+    expect(telegram.sent).toHaveLength(3);
+  });
+
+  it("answers no edit, no reaction and no note of Telegram", async () => {
+    await connect();
+    telegram.write(undefined, { new_chat_photo: [{}] });
+    telegram.write(undefined, { pinned_message: { text: "x", photo: [{}] } });
+    const id = telegram.next++;
+    telegram.pending.push({ update_id: id, edited_message: { message_id: id, text: "Changed", chat: OWNER, from: { id: 7, is_bot: false } } } as never);
+    telegram.pending.push({ update_id: telegram.next++, message_reaction: { chat: OWNER } } as never);
+    await check();
+    expect([asked, telegram.sent]).toEqual([[], []]);
+    // It asks for none of them in the first place.
+    expect(telegram.bodies.filter(({ allowed_updates }) => allowed_updates).every(({ allowed_updates }) => String(allowed_updates) === "message")).toBe(true);
   });
 
   it("tells Telegram that a message is handled only after its answer, and reads one page at a time", async () => {

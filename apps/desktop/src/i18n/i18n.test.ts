@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { en, type MessageKey } from './locales/en'
 import { ko } from './locales/ko'
+import { ONLY_TEXT_HERE } from '../../../../packages/core/src/adapters/channelAttachments'
 import { createI18nController, formatCurrency, formatDate, firstSupported, formatNumber, languageStorageKey, LOCALES, resolveLocale, SUPPORTED_LOCALES, translate } from './index'
 
 const placeholders = (value: string) => [...value.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort()
@@ -22,6 +23,9 @@ describe('translation catalogs', () => {
     delete dictionary.Settings
     try { expect(translate('ko','Settings')).toBe('Settings') }
     finally { dictionary.Settings = original }
+  })
+  it.each(SUPPORTED_LOCALES)('has the sentence that solumd itself writes into a chat with the same words in %s', locale => {
+    expect(translate(locale, ONLY_TEXT_HERE.en as MessageKey)).toBe(ONLY_TEXT_HERE[locale])
   })
   it('calls every language by its own name', () => {
     expect(SUPPORTED_LOCALES.map(locale => LOCALES[locale].name)).toEqual(['English', '한국어', '日本語'])

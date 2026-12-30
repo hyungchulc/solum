@@ -202,6 +202,8 @@ export const LOCAL_TEXTS = [
   "No AI is connected yet. Connect one and I can answer.",
   "Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.",
   "None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.",
+  // To a chat of a messenger, when only a picture or a file came.
+  "I can only read text here, not pictures, voice messages or other files. Write to me what it is about.",
   "Created “{title}” with live One DB queries.",
   "From your workspace",
   "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.",

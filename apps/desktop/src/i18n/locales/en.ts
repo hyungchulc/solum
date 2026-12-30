@@ -1151,6 +1151,7 @@ export const en = {
   "No AI is connected yet. Connect one and I can answer.": "No AI is connected yet. Connect one and I can answer.",
   "Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.": "Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.",
   "None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.": "None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.",
+  "I can only read text here, not pictures, voice messages or other files. Write to me what it is about.": "I can only read text here, not pictures, voice messages or other files. Write to me what it is about.",
   "Connect an AI": "Connect an AI",
   "Another AI is being installed. Wait until that is done, or stop it.": "Another AI is being installed. Wait until that is done, or stop it.",
   "Solum cannot install this here. Use the page of its maker.": "Solum cannot install this here. Use the page of its maker.",

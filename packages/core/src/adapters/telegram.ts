@@ -1,4 +1,5 @@
 import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
+import { fileOf, type ChannelAttachment } from "./channelAttachments.js";
 import { told } from "../texts.js";
 
 const API = "https://api.telegram.org";
@@ -13,7 +14,29 @@ const MESSAGES = ["message"];
 const KEPT_MS = 24 * 60 * 60 * 1000;
 
 interface Chat { id: number; type: string; first_name?: string; last_name?: string; username?: string }
-interface Update { update_id: number; message?: { message_id: number; date: number; text?: string; chat: Chat; from?: { id: number; is_bot: boolean } } }
+interface File { mime_type?: unknown; file_name?: unknown }
+interface Message {
+  message_id: number; date: number; chat: Chat; from?: { id: number; is_bot: boolean }; text?: string; caption?: string;
+  /** Each picture of an album is a message of its own, and they share this. */
+  media_group_id?: string;
+  photo?: unknown[]; video?: File; video_note?: File; voice?: File; audio?: File; animation?: File; document?: File;
+  sticker?: object; contact?: object; poll?: object; location?: object; venue?: object;
+}
+interface Update { update_id: number; message?: Message }
+
+/** An animation comes as a document too, and a venue as a location too. A name is only of use for a document and a piece of music. */
+function attachedTo({ photo, video, video_note, voice, audio, animation, document, sticker, contact, poll, location, venue }: Message): ChannelAttachment[] {
+  if (photo?.length) return [{ kind: "photo" }];
+  if (video || video_note) return [{ kind: "video" }];
+  if (voice) return [{ kind: "voice" }];
+  if (audio) return [fileOf("audio/", audio.file_name)];
+  if (animation) return [{ kind: "animation" }];
+  if (document) return [fileOf(document.mime_type, document.file_name)];
+  if (sticker) return [{ kind: "sticker" }];
+  if (contact) return [{ kind: "contact" }];
+  if (poll) return [{ kind: "poll" }];
+  return location || venue ? [{ kind: "location" }] : [];
+}
 
 /** Parts that a messenger takes, cut at the end of a line or a word where there is one. */
 export function messageParts(text: string, max = MAX_TEXT): string[] {
@@ -83,11 +106,22 @@ export class Telegram implements ChannelConnector {
     return this.post<Update[]>("getUpdates", { limit, timeout: 0, ...more }, READ_TIMEOUT_MS, signal);
   }
 
-  /** What people wrote themselves in a private chat with the bot. */
+  /** What people sent themselves in a private chat with the bot. Notes of Telegram, such as a new picture of the chat, have neither a text nor anything attached. */
   private messages(updates: Update[]) {
-    return updates.flatMap(({ message }) =>
-      message?.text !== undefined && message.chat.type === "private" && message.from?.id === message.chat.id && !message.from.is_bot
-        ? [{ ...message, text: message.text }] : []);
+    const all: { message_id: number | string; date: number; chat: Chat; text: string; attachments: ChannelAttachment[] }[] = [];
+    for (const { message } of updates) {
+      if (!message || message.chat.type !== "private" || message.from?.id !== message.chat.id || message.from.is_bot) continue;
+      const { chat, date, media_group_id: album } = message, text = (message.text ?? message.caption ?? "").trim(), attachments = attachedTo(message);
+      if (!text && !attachments.length) continue;
+      // An album is one message for whoever sent it. What of it comes only with the next page has the same id, so it is known by then.
+      const id = album ? `album:${album}` : message.message_id;
+      const same = album && all.find((item) => item.message_id === id && item.chat.id === chat.id);
+      if (same) {
+        same.text ||= text;
+        same.attachments.push(...attachments);
+      } else all.push({ message_id: id, date, chat, text, attachments });
+    }
+    return all;
   }
 
   async chats(): Promise<ChannelChat[]> {
@@ -97,7 +131,7 @@ export class Telegram implements ChannelConnector {
     // Without an offset, so that nothing is forgotten before the user has confirmed anything.
     const waiting = await this.updates(PAGE);
     for (const { chat, text } of this.messages(waiting)) {
-      if (text.trim() !== this.code) continue;
+      if (text !== this.code) continue;
       const id = String(chat.id);
       const name = [chat.first_name, chat.last_name].filter(Boolean).join(" ");
       chats.set(chat.id, { id, name: [name, chat.username && `@${chat.username}`].filter(Boolean).join(" ") || id, people: [id] });
@@ -140,7 +174,7 @@ export class Telegram implements ChannelConnector {
       cursor: this.placeAfter(updates),
       messages: this.messages(updates).filter(({ chat }) => String(chat.id) === chatId).map((message) => ({
         // Telegram counts messages in each chat of each bot.
-        id: `${bot}:${chatId}:${message.message_id}`, sender: chatId, text: message.text.trim(),
+        id: `${bot}:${chatId}:${message.message_id}`, sender: chatId, text: message.text, ...(message.attachments.length && { attachments: message.attachments }),
         // It cuts the time to seconds. The end of the second keeps what was sent right after the chat was connected.
         sentAt: (message.date + 1) * 1000,
       })),
