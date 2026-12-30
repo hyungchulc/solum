@@ -25,7 +25,7 @@ import {
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, providerOfChoice,
-  type AppleContacts, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
+  type AppleContacts, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
@@ -58,6 +58,7 @@ import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDelet
 import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { appleContactsStatus, connectAppleContacts, disconnectAppleContacts, searchAppleContacts, stopAppleContacts } from "./appleContacts.js";
+import { appleMailboxes, appleMailStatus, chooseAppleMailboxes, disconnectAppleMail, draftInAppleMail, openAppleMail, searchAppleMail, stopAppleMail } from "./appleMail.js";
 import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyAppleNotes, disconnectAppleNotes, previewAppleNotes, searchAppleNotes, stopAppleNotes } from "./appleNotes.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
@@ -126,6 +127,8 @@ export interface SolumContext {
   appleNotes?: AppleNotes;
   /** The same for Contacts. */
   appleContacts?: AppleContacts;
+  /** And for Mail. */
+  appleMail?: AppleMail;
   /** Agents that wait to hear of changes. */ mcpListeners: McpListeners;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
@@ -2817,6 +2820,14 @@ const ROUTES: Route[] = [
   route("POST", "/api/apple-contacts/connect", startsPrograms(connectAppleContacts)),
   route("POST", "/api/apple-contacts/search", startsPrograms(searchAppleContacts)),
   route("POST", "/api/apple-contacts/stop", startsPrograms(stopAppleContacts)),
+  route("GET", "/api/apple-mail", appleMailStatus),
+  route("DELETE", "/api/apple-mail", startsPrograms(disconnectAppleMail)),
+  route("POST", "/api/apple-mail/mailboxes", startsPrograms(appleMailboxes)),
+  route("PUT", "/api/apple-mail/mailboxes", startsPrograms(chooseAppleMailboxes)),
+  route("POST", "/api/apple-mail/search", startsPrograms(searchAppleMail)),
+  route("POST", "/api/apple-mail/open", startsPrograms(openAppleMail)),
+  route("POST", "/api/apple-mail/draft", startsPrograms(draftInAppleMail)),
+  route("POST", "/api/apple-mail/stop", startsPrograms(stopAppleMail)),
   route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
   route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await ctx.mcpServers.refresh(params[0]!, signal), "MCP server") }))),
