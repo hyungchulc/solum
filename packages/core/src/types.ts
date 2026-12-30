@@ -525,6 +525,13 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
+    /** Tell when a task is due and before an event begins. */
+    dueReminders: boolean;
+    /** The hour at which a task or an event of a whole day is told. */
+    dueDayHour: number;
+    /** So many minutes before its time. 0 is at its time. */
+    dueTaskLeadMin: number;
+    dueEventLeadMin: number;
     /** False until the user finishes the first-run Setup. A new workspace opens Setup by itself until then. */
     onboardingCompleted: boolean;
   };

@@ -18,7 +18,7 @@ import {
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
@@ -2596,6 +2596,12 @@ async function changeCalendar({ ctx, params, body, signal }: RouteCall) {
       authorizeUserAction(ctx, "settings_change", `${chosen ? "read" : "stop reading"} ${where}`);
       return tasks ? ctx.calendars.changeTasks(id, one.id, { chosen }) : ctx.calendars.choose(id, one.id, chosen);
     }
+    const tells = optBoolean(body, "tells");
+    if (tells !== undefined) {
+      if (tells && !one.chosen) throw new InputError("Solum tells only of what it reads.");
+      authorizeUserAction(ctx, "settings_change", `${tells ? "tell" : "do not tell"} when the ${what} in ${where} are due`);
+      return ctx.calendars.changeTells(id, one.id, tells);
+    }
     if (writes !== undefined) {
       authorizeUserAction(ctx, "settings_change", `${writes ? "write changes to" : "stop writing to"} ${where}`);
       return change({ writes });
@@ -3312,6 +3318,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/sync/conflicts/:id", settleSyncConflict),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
+  // A window asks before it shows a message about what is due, so that no other window and no later start shows it again.
+  route("POST", "/api/notices/claim", ({ ctx, body }) => ({ claimed: new DueReminders(ctx.db).claim(reqString(body, "id")) })),
   route("GET", "/api/harness", harnessState),
   route("PUT", "/api/harness", saveHarness),
   route("GET", "/api/harness/versions", harnessVersions),

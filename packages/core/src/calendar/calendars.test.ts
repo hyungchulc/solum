@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
+import { DueReminders } from "../reminders/due.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { Calendars } from "./calendars.js";
 import { nextAddress, sameHouse } from "./provider.js";
@@ -276,6 +277,30 @@ it("keeps the records of a calendar that is removed or puts them into the trash,
   expect(records().map((one) => [one.id, one.title])).toEqual([[record, "One, later"]]);
   await calendars.remove(id, false);
   expect([records(), trash()]).toEqual([[], [["One, later", "desktop_ui"]]]);
+});
+
+it("tells of a calendar's events only when the user says so, and never of one that they have declined", async () => {
+  const at = (minutes: number) => `DTSTART:${new Date(now + minutes * 60_000).toISOString().replace(/[-:]|\.\d+/g, "")}`, told = () => new DueReminders(db).look(new Date(now)).notices.flatMap(({ records: found }) => found.map(({ title }) => title)).sort();
+  // The names of a server and of a guest are the same without regard to large letters.
+  const guest = (state: string) => `ATTENDEE;PARTSTAT=${state}:MAILTO:Ann`;
+  fake.put("a.ics", calendar(ics("a", "Team", guest("ACCEPTED"), at(600)))); fake.put("b.ics", calendar(ics("b", "Not me", guest("DECLINED"), at(600)))); fake.put("c.ics", calendar(ics("c", "Off", "STATUS:CANCELLED", at(600))));
+  const id = await connect(), place = calendars.get(id)!.calendars[0]!;
+  expect([place.tells, records().map(({ title, properties }) => [title, properties.answer]).sort()]).toEqual([false, [["Not me", "declined"], ["Team", undefined]]]);
+  expect(calendars.changeTells(id, "none", true)).toBe(null);
+  expect(told()).toEqual([]);
+  now += 60_000;
+  expect(calendars.changeTells(id, place.id, true)!.calendars[0]!.tells).toBe(true);
+  // The records were written by the clock of this computer, so this only looks at what is told, not at when.
+  db.sqlite.prepare("UPDATE records SET created_at = ?").run(new Date(NOW).toISOString()); db.sqlite.prepare("UPDATE record_changes SET at = ?").run(new Date(NOW).toISOString());
+  now += 590 * 60_000;
+  expect(told()).toEqual(["Team"]);
+  // A calendar that is not read any more is not told, and does not begin again by itself.
+  await calendars.choose(id, place.id, false);
+  expect([calendars.get(id)!.calendars[0]!.tells, calendars.changeTells(id, place.id, true)]).toEqual([false, null]);
+  await calendars.choose(id, place.id, true);
+  expect(calendars.changeTells(id, place.id, true)!.calendars[0]!.tells).toBe(true);
+  await calendars.remove(id, true);
+  expect(db.sqlite.prepare("SELECT id FROM due_sources").all()).toEqual([{ id: "solum" }]);
 });
 
 it("asks for the password again when it is not on this computer", async () => {

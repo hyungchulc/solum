@@ -2376,6 +2376,19 @@ it("does not enroll automatic meeting completion for interrupted or legacy manua
 });
 
 describe("notices", () => {
+  it("tell what is due, once for all windows, without a job and a model", async () => {
+    const dueAt = new Date(Date.now() + 600).toISOString(), task = ctx.db.createRecord({ type: "task", title: "Due soon", dueAt, provenance: "user_direct" });
+    const due = async () => (await ok("GET", "/api/notices")).notices.filter(({ kind, records }: { kind: string; records: { id: string }[] }) => kind === "due" && records.some(({ id }) => id === task.id));
+    expect([await due(), (await ok("GET", "/api/notices")).nextAt]).toEqual([[], dueAt]);
+    await new Promise((resolve) => { setTimeout(resolve, 700); });
+    const [notice] = await due();
+    expect(notice).toMatchObject({ when: "now", seen: false, records: [{ title: "Due soon", due: dueAt }] });
+    expect([await ok("POST", "/api/notices/claim", { id: notice.id }), await ok("POST", "/api/notices/claim", { id: notice.id }), await ok("POST", "/api/notices/claim", { id: "due:none" }), (await call("POST", "/api/notices/claim", {})).status]).toEqual([{ claimed: true }, { claimed: false }, { claimed: false }, 400]);
+    ctx.db.updateRecord(task.id, { status: "done" }, "desktop_ui");
+    expect(await due()).toEqual([]);
+    ctx.db.deleteRecord(task.id);
+  });
+
   it("lists what an agent proposed until the user has decided, and what the user has seen", async () => {
     await ctx.memoryHub.proposeWrite({
       path: "02-ltm/notice.md", layer: "ltm", mode: "replace", content: "x", baseRevision: (await ctx.memoryHub.status()).currentRevision,

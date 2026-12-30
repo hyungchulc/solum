@@ -2,6 +2,7 @@ import { MeetingCompletion } from "./meetings/meetingCompletion.js";
 import type { OneDb } from "./db/oneDb.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
+import { DueReminders, type DueNotice } from "./reminders/due.js";
 import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
 import { AgentAsks } from "./security/agentAsks.js";
@@ -34,12 +35,16 @@ export type Notice = {
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
   | { kind: "limit"; model: string } & LimitReading
+  /** Tasks that are due and events that begin. What came together is one message. */
+  | ({ kind: "due" } & Pick<DueNotice, "when" | "records">)
 );
 export interface NoticeList {
   /** Newest first. */
   notices: Notice[];
   /** Memories that did not answer. Whether something waits in them is not known. */
   unchecked: MemorySystemKind[];
+  /** When the next task or event is to be told. */
+  nextAt?: string;
 }
 type Fresh<T = Notice> = T extends unknown ? Omit<T, "seen"> : never;
 
@@ -59,10 +64,11 @@ export class Notices {
     const { found, unchecked } = await this.proposals();
     const { notices: jobs, held } = this.jobs();
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
-    const all: Fresh[] = [...jobs, ...this.tasks(now), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const due = new DueReminders(this.db).look(now);
+    const all: Fresh[] = [...due.notices.map((notice): Fresh => ({ ...notice, kind: "due" })), ...jobs, ...this.tasks(now), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
-    return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
+    return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked, ...(due.nextAt && { nextAt: due.nextAt }) };
   }
 
   /**

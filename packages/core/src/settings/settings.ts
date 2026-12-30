@@ -34,6 +34,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
+    dueReminders: true, dueDayHour: 9, dueTaskLeadMin: 0, dueEventLeadMin: 10,
     onboardingCompleted: false, defaultRecordView: "Table",
   },
   appearance: {
@@ -142,6 +143,9 @@ const SHORTCUTS = {
 export const SETTING_RANGES: Record<string, readonly [min: number, max: number]> = {
   "models.monthlyBudgetUsd": [0, 1_000_000],
   "general.answerPauseMs": [500, 15_000],
+  "general.dueDayHour": [0, 23],
+  "general.dueTaskLeadMin": [0, 1440],
+  "general.dueEventLeadMin": [0, 1440],
   "appearance.captionSize": [12, 96],
   "appearance.captionBackdrop": [0, 100],
   "appearance.captionLines": [1, 6],

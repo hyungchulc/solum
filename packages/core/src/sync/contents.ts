@@ -80,6 +80,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "calendar_accounts", "calendars", "calendar_events", "calendar_files",
   // The same for lists of tasks. That Solum may write to one, or to a calendar, is a yes for this device.
   "calendar_task_lists", "calendar_tasks", "calendar_writes", "calendar_event_writes",
+  // Which tasks and events were told on this computer, and which calendars it tells of.
+  "due_told", "due_sources",
   // Of a workspace that a company shares: who is in it, who may read what, and the log. These belong to the one database of the team, not to the devices of one person.
   "team_people", "team_identities", "team_groups", "team_members", "team_sources", "team_entries", "team_made_from", "team_access", "team_log", "team_log_given", "team_checks",
   // The role and group keys of a person and the company retrieval policy: gates of a question on the one server of the team (#159).

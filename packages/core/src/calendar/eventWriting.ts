@@ -41,10 +41,11 @@ CREATE TABLE IF NOT EXISTS calendar_event_writes (
 /** A file is read again after this long, whatever its ETag says. */
 export const AGAIN = 7 * 86_400_000;
 
-export type Field = "title" | "body" | "startAt" | "endAt" | "calendar" | "calendarEvent" | "location" | "link" | "timeZone";
+export type Field = "title" | "body" | "startAt" | "endAt" | "calendar" | "calendarEvent" | "location" | "link" | "timeZone" | "answer";
 /** An event as One DB has it, field by field. */
 export type Fields = Partial<Record<Field, string | null>>;
-export interface CalendarPlace { id: string; name: string; host: string }
+/** `user` is the name at the server. When it is a mail address, it says which guest the user is. */
+export interface CalendarPlace { id: string; name: string; host: string; user?: string }
 /** The one event of a file that Solum may write, or why it does not: see `held` above. */
 export type Written = { event: IcsEvent; fields: Fields; starts: number } | { held: 1 | 2 };
 

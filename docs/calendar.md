@@ -37,6 +37,9 @@ Each event is a record of kind `event` with the provenance `web`: title, start, 
 - **Repeating.** `DAILY`, `WEEKLY`, `MONTHLY` and `YEARLY` with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`,
   `BYSETPOS` and `WKST`, with `RDATE`, `EXDATE` and moved or cancelled single ones. A record stands for one day of the row, so
   it stays the same one when the time of the row changes.
+- **Telling.** Each calendar, subscription and task list has a switch for whether Solum tells before its events begin or when its tasks are due. It is off at
+  first, because most calendars ring by themselves. An event that the user has declined has the property `answer` with `declined` and is never told. Solum
+  knows that only when the name at the server is the mail address of the guest, and never for a subscription. See blueprint.md, 3.5.1.1.
 - **Not understood**: another rule, `THISANDFUTURE`, an unknown zone, a damaged event. Nothing is guessed. Of such a row only the
   first date comes in, what was here stays, and the panel says how many there are.
 - **Exclusion rules.** The keywords and the apps or sites for notifications count. When one is in the title or the place, the event
@@ -206,7 +209,7 @@ All of them are in a backup. The password folder goes with the workspace when So
 
 ## What is not here yet
 
-- Writing events that repeat, single days of them, and events with guests. Alarms cannot be set. Which view of One DB goes with which calendar cannot be chosen.
+- Writing events that repeat, single days of them, and events with guests. Alarms cannot be set, and those in an event are not read: Solum tells by its own settings. Which view of One DB goes with which calendar cannot be chosen.
 - Google Calendar and Apple's EventKit. Both can be read by the address or by CalDAV where their service has one.
 - `VTIMEZONE` is not read. A zone with a name that Solum does not know is "not understood".
 - Tasks (#144): Apple Reminders over EventKit, Google Tasks and Microsoft To Do. iCloud does not give Reminders over CalDAV any more once they
