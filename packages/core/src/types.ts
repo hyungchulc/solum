@@ -527,6 +527,11 @@ export interface SolumSettings {
     voiceSendOnRelease: boolean;
     /** Voice input may use a speech recognition that cannot promise to keep the sound on this computer. */
     voiceElsewhere: boolean;
+    /** Answers to spoken messages are read aloud. */
+    voiceAnswers: boolean;
+    /** The voice of this computer for that, by its address there. Empty, or one that is not here, leaves it to the language of the answer. */
+    voiceAnswerVoice: string;
+    voiceAnswerSpeed: "slow" | "normal" | "fast" | "faster";
     /** False until the user finishes the first-run Setup. A new workspace opens Setup by itself until then. */
     onboardingCompleted: boolean;
   };
