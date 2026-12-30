@@ -46,8 +46,9 @@ import { EmptyState, StatusPill } from './ui'
  *   have a reviewable text, and its freshly computed digest must equal the one reviewed. Only then is
  *   `approve(id, reviewedDigest)` called. The daemon does not trust that alone: at the commit boundary it recomputes
  *   the digest over the Memory Forest's pending proposal and verifies the queued row matches it (path, layer, mode,
- *   baseRevision, content), refusing with 409 when either differs (and re-checking the grant, 403). A change after the
- *   preview — even under the same proposal id — can therefore never be committed through the queue.
+ *   baseRevision, content), refusing with 409 when either differs (and re-checking the grant, 403); the Memory Forest adapter verifies the digest
+ *   again inside its own commit lock before any gate, audit or page write. A change after the preview — even under the
+ *   same proposal id — can therefore never be committed through the queue.
  * - If the proposal is gone, stale, changed, unreviewable, or the re-check read fails, nothing is approved: the card
  *   shows a generic sentence saying why and reads the queue again so the owner reviews the new text with a new review
  *   ref. A proposal whose text is missing, not text, or longer than the preview bound cannot be reviewed here and its

@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, ForestProposals, FOREST_PROPOSAL_LIMITS, FOREST_PROPOSAL_PRUNE_LIMITS, FOREST_PROPOSAL_STATUSES,
+  assertExecutionAllowed, evaluateExecutionGate, ForestProposals, FOREST_PROPOSAL_LIMITS, FOREST_PROPOSAL_PRUNE_LIMITS, FOREST_PROPOSAL_STATUSES,
   forestProposalReviewDigest, type ForestPage, type ForestProposal, type MemoryAdapter, type MemoryProposal, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -117,7 +117,7 @@ export async function listForestProposals({ ctx, query }: ProposalCall) {
   };
 }
 
-type ProposeOutcome = ForestOutcome | "stale" | "review mismatch" | "queue mismatch";
+type ProposeOutcome = ForestOutcome | "stale" | "gone" | "review mismatch" | "queue mismatch";
 
 /**
  * `GET /api/forest-proposals/summary`: a light summary for a badge or a dashboard — how many proposals wait, are
@@ -208,13 +208,19 @@ async function recheckProposeGrant(ctx: SolumContext, row: ForestProposal): Prom
   return { ok: true };
 }
 
-/** The user's own yes to commit one proposal, through the execution gate and into the audit log, by its id only. */
-function authorizeApproval(ctx: SolumContext, row: ForestProposal) {
+/**
+ * The user's own yes to commit one proposal: the execution gate is decided before the commit, and recorded in the audit
+ * log by the proposal id and the agent only — as allowed when the commit went through, or as refused when it did
+ * not, so a refused commit never leaves a success entry behind.
+ */
+function approveDecision(ctx: SolumContext, row: ForestProposal) {
   const summary = `Approve Memory Forest proposal ${row.id} of agent ${row.agentId}`;
-  assertExecutionAllowed(
-    { action: "memory_commit_upper", target: row.id, provenance: "user_direct", actor: UI_ACTOR },
-    (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR, summary }),
-  );
+  const decision = evaluateExecutionGate({ action: "memory_commit_upper", target: row.id, provenance: "user_direct", actor: UI_ACTOR });
+  return {
+    recordAllowed: () => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR, summary }),
+    decision,
+    summary,
+  };
 }
 
 /** A refusal of the approval, recorded with the proposal id, the agent and the outcome word only. */
@@ -237,9 +243,12 @@ function auditApprovalRefused(ctx: SolumContext, row: ForestProposal, outcome: P
  * answered 409, and a page that changed since the proposal was made (stale) is 409. So a change made after the
  * preview — even to the same proposal id — can never be committed through the queue. An agent whose grant is no
  * longer active in `propose` mode for this page is 403 and the proposal stays waiting. Otherwise the row moves
- * `pending -> approved` atomically, the Memory Forest commits the change as the user's own (`user_direct`), and
- * the proposed text is dropped from the queue. If the commit fails the claim is put back to waiting, so nothing is
- * lost. A refusal is audited by the proposal id, the agent and the outcome word only — never the text.
+ * `pending -> approved` atomically, the agent's grant is read once more (the last authorization boundary before the
+ * commit), and the Memory Forest commits the change as the user's own (`user_direct`), verifying the digest again
+ * inside its own commit lock against the pending proposal it is about to write; the proposed text is dropped from
+ * the queue. The `memory_commit_upper` audit entry is written only when the commit went through. If the commit fails
+ * the claim is put back to waiting, so nothing is lost. A refusal is audited by the proposal id, the agent and the
+ * outcome word only — never the text.
  */
 export async function approveForestProposal({ ctx, params, body }: ProposalCall) {
   const id = params[0] ?? "";
@@ -277,23 +286,45 @@ export async function approveForestProposal({ ctx, params, body }: ProposalCall)
     auditApprovalRefused(ctx, waiting, "review mismatch");
     throw new HttpError(409, "The Memory Forest proposal does not match the change you reviewed, so nothing was approved.");
   }
-  const allowed = await recheckProposeGrant(ctx, waiting);
-  if (!allowed.ok) {
-    auditApprovalRefused(ctx, waiting, allowed.outcome);
-    throw new HttpError(403, allowed.reason);
+  // The execution gate is decided before the commit; its audit entry is written only once the commit went through.
+  const decision = approveDecision(ctx, waiting);
+  if (!decision.decision.allowed) {
+    ctx.db.recordAudit({ ...decision.decision, actor: UI_ACTOR, summary: decision.summary });
+    throw new HttpError(403, decision.decision.reason);
   }
-  authorizeApproval(ctx, waiting);
   const claimed = store.claim(id, "approved", UI_ACTOR);
   if (!claimed) throw new HttpError(409, "This proposal was already decided.");
   try {
-    const committed = await forest.commitWrite(id, UI_ACTOR, "user_direct");
+    // The last authorization boundary before the commit: the grant is read again as it is now.
+    const allowed = await recheckProposeGrant(ctx, waiting);
+    if (!allowed.ok) {
+      auditApprovalRefused(ctx, waiting, allowed.outcome);
+      throw new HttpError(403, allowed.reason);
+    }
+    // The adapter verifies the digest again inside its own commit lock, against the pending proposal it is about to
+    // commit — after this handler's read and before the gate, audit and page write — so a same-id change made in
+    // between is refused there as well.
+    const committed = await forest.commitWrite(id, UI_ACTOR, "user_direct", undefined, { digest: reviewedDigest });
+    decision.recordAllowed();
     store.discardContent(id);
     return { proposal: proposalView(store.get(id)!), revisionId: committed.revisionId };
   } catch (error) {
     store.release(id, "approved", UI_ACTOR);
+    if (error instanceof HttpError) throw error;
     const message = (error as Error).message;
-    if (/^Page changed since proposal/.test(message)) throw new HttpError(409, "The page changed since this proposal was made, so it can only be rejected.");
-    if (/^No pending proposal/.test(message)) throw new HttpError(409, "The Memory Forest has no pending proposal with this id any more.");
+    const pending = store.get(id);
+    if (/^The pending proposal does not match the reviewed change/.test(message)) {
+      if (pending) auditApprovalRefused(ctx, pending, "review mismatch");
+      throw new HttpError(409, "The Memory Forest proposal does not match the change you reviewed, so nothing was approved.");
+    }
+    if (/^Page changed since proposal/.test(message)) {
+      if (pending) auditApprovalRefused(ctx, pending, "stale");
+      throw new HttpError(409, "The page changed since this proposal was made, so it can only be rejected.");
+    }
+    if (/^No pending proposal/.test(message)) {
+      if (pending) auditApprovalRefused(ctx, pending, "gone");
+      throw new HttpError(409, "The Memory Forest has no pending proposal with this id any more.");
+    }
     throw error;
   }
 }

@@ -3,7 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { forestProposalReviewDigest } from "@solum/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 /**
@@ -35,6 +35,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
@@ -364,6 +365,42 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     expect(again.data.error).toContain("does not match the change you reviewed");
     expect(rowOf(proposal.id)!.status).toBe("pending");
     await expect(ctx.memoryHub.read(NEW_PAGE)).rejects.toMatchObject({ code: "ENOENT" });
+    noSecret(audit(), NEW_PAGE, TAG_PAGE);
+  });
+
+  it("refuses a same-id mutation that lands after the handler validation and before the adapter commit starts — no page write, no success audit, queue still pending", async () => {
+    await grant("pickle", { kind: "all" }, "propose");
+    const proposal = await proposed("pickle");
+    const row = (await queue("?status=pending")).proposals.find((item) => item.id === proposal.id)!;
+    const reviewedDigest = forestProposalReviewDigest({ id: row.id, path: row.path, layer: row.layer, mode: row.mode, baseRevision: row.baseRevision, content: row.content });
+
+    // A deterministic barrier: the handler's read, hash, gate decision and grant re-check have finished; just as the
+    // adapter commit is about to start, the pending proposal changes under the same id.
+    const forest = ctx.memoryHub.getAdapter("memory-forest");
+    const commit = forest.commitWrite.bind(forest);
+    const barrier = vi.spyOn(forest, "commitWrite").mockImplementation(async (id, actor, provenance, approval, review) => {
+      const statePath = path.join(root, ".solum-meta", "state.json");
+      const state = JSON.parse(await readFile(statePath, "utf8")) as { proposals: { id: string; content: string }[] };
+      state.proposals.find((item) => item.id === id)!.content = `${row.content}- tampered after validation ${SECRET}\n`;
+      await writeFile(statePath, JSON.stringify(state));
+      return commit(id, actor, provenance, approval, review);
+    });
+
+    const answer = await call("POST", `/api/forest-proposals/${proposal.id}/approve`, { reviewedDigest });
+    expect(answer.status, JSON.stringify(answer.data)).toBe(409);
+    expect(answer.data.error).toContain("does not match the change you reviewed");
+    // The reviewed digest was passed into the adapter commit, which checked it against the in-lock proposal snapshot.
+    expect(barrier).toHaveBeenCalledWith(proposal.id, "desktop_ui", "user_direct", undefined, { digest: reviewedDigest });
+    barrier.mockRestore();
+
+    // No page was written, the queue row is waiting again with its text, and no success audit was recorded.
+    await expect(ctx.memoryHub.read(NEW_PAGE)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(rowOf(proposal.id)!.status).toBe("pending");
+    expect(rowOf(proposal.id)!.content).toBe(row.content);
+    const audited = audit().filter(({ action, target }) => action === "memory_commit_upper" && target === proposal.id);
+    expect(audited.filter(({ allowed }) => allowed)).toHaveLength(0);
+    expect(audited.filter(({ allowed }) => !allowed)).toHaveLength(1);
+    expect(audited[0]!.summary).toContain("review mismatch");
     noSecret(audit(), NEW_PAGE, TAG_PAGE);
   });
 });
