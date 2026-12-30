@@ -146,6 +146,13 @@ describe('Canonical Home conversation',()=>{
     expect(await screen.findByText('Deleted since this answer.')).toBeTruthy();expect(screen.queryByRole('button',{name:'Open the record'})).toBeNull()
   })
 
+  it('shows the results of a Task as an answer of their own, without an empty message before them',async()=>{
+    mockHome('key',{conversation:chat('a'),turns:[turn('Compare both',{reply:'Proposed'}),turn('',{reply:'Both results together'})]})
+    const {container}=render(<HomeView {...props} selectModel={vi.fn()}/>)
+    await screen.findByText('Both results together')
+    expect([...container.querySelectorAll('.message-user')].map(message=>message.textContent)).toEqual(['Compare both'])
+  })
+
   it('opens the one existing history automatically, retains each turn and has no new-chat chooser',async()=>{
     const daemon=mockHome('key',{conversation:chat('a'),turns:[turn('Earlier',{reply:'Earlier answer',files:[{id:'f',name:'a.txt'}]})]})
     const list=vi.spyOn(api,'conversations'),old=vi.spyOn(api,'conversation'),remove=vi.spyOn(api,'deleteConversation')
@@ -304,7 +311,7 @@ describe('Canonical Home conversation',()=>{
 
   it('offers a one-time preview for old history even when nothing is queued',async()=>{
     const daemon=mockHome('key',{legacyHistory:true,conversation:chat('a'),turns:[turn('Old fixture',{reply:'Old answer'})]})
-    const preview=vi.spyOn(api,'previewHomeReset').mockResolvedValue({token:'fixture-token',conversations:1,turns:1,queued:0})
+    const preview=vi.spyOn(api,'previewHomeReset').mockResolvedValue({token:'fixture-token',conversations:4,imported:3,turns:9,queued:0,files:2})
     const cleared=homeSnapshot('key',{legacyHistory:false})
     const reset=vi.spyOn(api,'confirmHomeReset').mockImplementation(async()=>{daemon.replace(cleared);return {cleared:true,state:cleared}})
     render(<HomeView {...props} selectModel={vi.fn()}/>)
@@ -319,6 +326,8 @@ describe('Canonical Home conversation',()=>{
     expect(screen.queryByRole('dialog',{name:'Older chats'})).toBeNull()
     await click('Review old conversation history')
     expect(preview).toHaveBeenCalledOnce()
+    // It says that older and imported chats go as well, and what else goes with them.
+    screen.getByText(/every chat in this workspace, not only the one shown here\? That is 4 chats \(3 of them imported from other apps\) with 9 questions and answers.* 2 files/)
     expect(reset).not.toHaveBeenCalled()
     await click('Clear conversation history')
     await waitFor(()=>expect(reset).toHaveBeenCalledExactlyOnceWith('fixture-token'))

@@ -806,10 +806,23 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         .path
         .strip_prefix("/api/home/calls/")
         .filter(|id| transport::valid_request_id(id));
+    // A message that waits for its turn.
+    let next = request
+        .path
+        .strip_prefix("/api/home/next/")
+        .filter(|id| transport::valid_request_id(id));
+    let next_send = request
+        .path
+        .strip_prefix("/api/home/next/")
+        .and_then(|rest| rest.strip_suffix("/send"))
+        .filter(|id| transport::valid_request_id(id));
     if matches!(request.path.as_str(), "/api/home/conversation" | "/api/home/models") {
         return request.method == "GET" && request.body.is_none();
     }
-    if call.is_some() && request.method == "DELETE" {
+    if let Some(query) = request.path.strip_prefix("/api/home/live?") {
+        return request.method == "GET" && request.body.is_none() && live_query(query);
+    }
+    if (call.is_some() || next.is_some()) && request.method == "DELETE" {
         return request.body.is_none();
     }
     // Only a moment can bring a picture of the part that was marked. solumd takes 1.5 MB of it, which is 2 MB in Base64.
@@ -916,6 +929,15 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
                     .and_then(|v| v.as_str())
                     .is_some_and(transport::valid_request_id)
         }
+        ("PUT", _) if next.is_some() => {
+            revision()
+                && fields.len() == 2
+                && text("message", 64 * 1024)
+                && fields["message"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+        }
+        ("POST", _) if next_send.is_some() => fields.is_empty(),
         ("POST", _) if call.is_some() => {
             boolean("approved")
                 && optional("always", boolean("always"))
@@ -926,6 +948,18 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         }
         _ => false,
     }
+}
+/// The text of one running turn, and how much of it the window has already.
+fn live_query(query: &str) -> bool {
+    let Some((turn, after)) = query
+        .strip_prefix("turn=")
+        .and_then(|rest| rest.split_once("&after="))
+    else {
+        return false;
+    };
+    transport::valid_request_id(turn)
+        && (1..=15).contains(&after.len())
+        && after.bytes().all(|b| b.is_ascii_digit())
 }
 fn timeline_request(request: &NativeRequest) -> bool {
     if request.path.starts_with("/api/home/") {
@@ -1059,6 +1093,37 @@ pub fn managed_daemon_retry(app: tauri::AppHandle, window: WebviewWindow) -> Sta
         start_for_handle(&app);
     }
     host.status()
+}
+/// The error that solumd ended with, from the file that it leaves in the fixed
+/// workspace. It has only a kind, a place in the code, a version and a time.
+/// The window checks each of them again before it shows one.
+#[tauri::command]
+pub fn managed_daemon_last_error(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+) -> Option<serde_json::Value> {
+    if window.label() != "main" || !trusted_window(&window) {
+        return None;
+    }
+    last_error(&workspace(&app.path().home_dir().ok()?)?)
+}
+fn last_error(work: &Path) -> Option<serde_json::Value> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let folder = work.join("recovery");
+    if !fs::symlink_metadata(&folder).ok()?.is_dir() {
+        return None;
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(folder.join("last-error.json"))
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(4096).read_to_string(&mut text).ok()?;
+    serde_json::from_str(&text).ok()
 }
 /// Diagnostic only, no capture grant/launch/TCC prompt. The verified receipt's
 /// owned-child generation must still be the same before and after the static
@@ -1988,6 +2053,64 @@ mod timeline_scope_tests {
         assert!(timeline_request(&request));
         request.path.push_str("/other");
         assert!(!timeline_request(&request));
+    }
+    #[test]
+    fn timeline_reaches_one_waiting_message_and_the_text_of_one_turn() {
+        const ID: &str = "12345678-1234-4234-8234-123456789abc";
+        let ask = |method: &str, path: String, body: Option<&str>| {
+            timeline_request(&NativeRequest {
+                request_id: "fixture".into(),
+                method: method.into(),
+                path,
+                body: body.map(str::to_owned),
+                workspace: Some("fixture".into()),
+                confirmed: Some(true),
+            })
+        };
+        let next = format!("/api/home/next/{ID}");
+        let changed = r#"{"message":"fixture","expectedRevision":1}"#;
+        assert!(ask("PUT", next.clone(), Some(changed)));
+        for bad in [
+            r#"{"message":" ","expectedRevision":1}"#,
+            r#"{"message":"fixture"}"#,
+            r#"{"message":"fixture","expectedRevision":1,"onDevice":false}"#,
+            "{}",
+        ] {
+            assert!(!ask("PUT", next.clone(), Some(bad)), "{bad}");
+        }
+        assert!(ask("DELETE", next.clone(), None));
+        assert!(!ask("DELETE", next.clone(), Some("{}")));
+        assert!(!ask("GET", next.clone(), None));
+        assert!(!ask("POST", next.clone(), Some("{}")));
+        assert!(ask("POST", format!("{next}/send"), Some("{}")));
+        assert!(!ask(
+            "POST",
+            format!("{next}/send"),
+            Some(r#"{"onDevice":false}"#)
+        ));
+        assert!(!ask("DELETE", format!("{next}/send"), None));
+        assert!(!ask("PUT", "/api/home/next/other".into(), Some(changed)));
+        assert!(ask(
+            "GET",
+            format!("/api/home/live?turn={ID}&after=0"),
+            None
+        ));
+        for bad in [
+            "turn=other&after=0".to_owned(),
+            format!("turn={ID}"),
+            format!("turn={ID}&after="),
+            format!("turn={ID}&after=-1"),
+            format!("turn={ID}&after=1&all=1"),
+            format!("after=1&turn={ID}"),
+        ] {
+            assert!(!ask("GET", format!("/api/home/live?{bad}"), None), "{bad}");
+        }
+        assert!(!ask("GET", "/api/home/live".into(), None));
+        assert!(!ask(
+            "POST",
+            format!("/api/home/live?turn={ID}&after=0"),
+            Some("{}")
+        ));
     }
     #[test]
     fn closing_overlay_cannot_send_or_decide_even_if_hide_is_in_flight() {

@@ -96,15 +96,30 @@ extern "C" {
     fn solum_open_desktop_url(url:*const c_char)->bool;
     fn solum_write_download(folder:*const c_char,name:*const c_char,bytes:*const u8,len:usize,out:*mut c_char,outlen:usize)->i32;
 }
-pub async fn review(window:&WebviewWindow,detail:String,save:bool,language:&str)->Result<bool,String>{
-    let (title,cancel,confirm)=match (language,save){
+fn review_copy(language:&str,save:bool)->(&'static str,&'static str,&'static str){
+    match (language,save){
         ("ko",true)=>("다운로드 폴더에 파일을 저장할까요?","취소","저장"),
         ("ko",false)=>("이 링크를 시스템 앱에서 열까요?","취소","열기"),
         ("ja",true)=>("ダウンロードにファイルを保存しますか？","キャンセル","保存"),
         ("ja",false)=>("このリンクをシステムアプリで開きますか？","キャンセル","開く"),
+        ("zh-Hans",true)=>("要把这个文件存储到“下载”文件夹吗？","取消","存储"),
+        ("zh-Hans",false)=>("要在别的 App 中打开这个链接吗？","取消","打开"),
+        ("zh-Hant",true)=>("要把這個檔案儲存到「下載項目」嗎？","取消","儲存"),
+        ("zh-Hant",false)=>("要在別的 App 中打開這個連結嗎？","取消","打開"),
+        ("es",true)=>("¿Guardar este archivo en Descargas?","Cancelar","Guardar"),
+        ("es",false)=>("¿Abrir este enlace en otra app?","Cancelar","Abrir"),
+        ("pt-BR",true)=>("Salvar este arquivo em Downloads?","Cancelar","Salvar"),
+        ("pt-BR",false)=>("Abrir este link em outro app?","Cancelar","Abrir"),
+        ("fr",true)=>("Enregistrer ce fichier dans Téléchargements ?","Annuler","Enregistrer"),
+        ("fr",false)=>("Ouvrir ce lien dans une autre app ?","Annuler","Ouvrir"),
+        ("de",true)=>("Diese Datei in „Downloads“ speichern?","Abbrechen","Speichern"),
+        ("de",false)=>("Diesen Link in einer anderen App öffnen?","Abbrechen","Öffnen"),
         (_,true)=>("Save this file in Downloads?","Cancel","Save"),
         _=>("Open this link in another app?","Cancel","Open"),
-    };
+    }
+}
+pub async fn review(window:&WebviewWindow,detail:String,save:bool,language:&str)->Result<bool,String>{
+    let (title,cancel,confirm)=review_copy(language,save);
     let string=|s:&str|CString::new(s).map_err(|_|"Invalid desktop action.".to_owned());
     let (title,detail,cancel,confirm)=(string(title)?,string(&detail)?,string(cancel)?,string(confirm)?);
     let (tx,rx)=std::sync::mpsc::sync_channel(1);
@@ -145,6 +160,15 @@ pub fn save(folder:&Path,name:&str,bytes:&[u8])->Result<String,String>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test] fn review_asks_in_each_language_and_in_english_otherwise(){
+        let mut titles=std::collections::HashSet::new();
+        for language in ["en","ko","ja","zh-Hans","zh-Hant","es","pt-BR","fr","de"]{for save in [true,false]{
+            let (title,cancel,confirm)=review_copy(language,save);
+            assert!(titles.insert(title)&&!cancel.is_empty()&&cancel!=confirm,"{language}");
+        }}
+        assert_eq!(review_copy("de",true),("Diese Datei in „Downloads“ speichern?","Abbrechen","Speichern"));
+        assert_eq!(review_copy("sv",false),review_copy("en",false));
+    }
     #[test] fn exact_link_and_bare_mailto_only(){
         for url in ["https://example.invalid/path?q=%20","http://127.0.0.1:3000/","mailto:fixture+qa@example.invalid"]{assert!(safe_link(url).is_some(),"{url}");}
         for url in ["javascript:alert(1)","file:///etc/passwd","https://me:pass@example.invalid/","https://example.invalid/%0d%0a","https://example.invalid/%250a","mailto:fixture@example.invalid?bcc=other@example.invalid","mailto:fixture@example.invalid%0d%0aBcc:other@example.invalid","mailto:one@example.invalid,two@example.invalid","mailto:one@example.invalid#other","https:\\example.invalid"]{assert!(safe_link(url).is_none(),"{url}");}

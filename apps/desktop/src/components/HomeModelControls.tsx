@@ -70,7 +70,7 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
   const id=picked||defaultModel
   const selected=choices.find(c=>c.id===id)
   const provider=providerOfChoice(choices,id)
-  const providers=choices.filter(c=>!variant(c)&&c.id!=='solum-local')
+  const providers=choices.filter(c=>!variant(c)&&!c.account&&c.id!=='solum-local')
   const options=named(choices,provider)
   const standard=options.filter(c=>c.serviceTier!=='fast')
   const families=agyFamilies(standard)

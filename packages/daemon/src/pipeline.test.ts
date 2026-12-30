@@ -115,7 +115,8 @@ it.each([["is killed", "SIGKILL", "interrupted"], ["is asked to end", "SIGTERM",
   expect(runs).toMatchObject([{ status: "error", steps: 3, summary: expect.stringMatching(/in the middle of this run\.\nFinished steps: 1 of 3\./) }]);
   expect((await call("GET", `${NIGHTLY}/runs/${runs[0].id}`)).data.detail.steps.map((item: { state: string }) => item.state)).toEqual(["ok", state, "not_run"]);
   expect((await call("GET", `${NIGHTLY}/pipeline`)).data.pipeline.running).toBeNull();
-  expect((await call("GET", "/api/notices")).data.notices).toMatchObject([{ kind: "job_failed", id: `run:${runs[0].id}` }]);
+  // One notice either way. After a kill it is the one about the stop, which names everything that this has cut off.
+  expect((await call("GET", "/api/notices")).data.notices).toMatchObject([signal === "SIGKILL" ? { kind: "stopped", work: [{ kind: "job", job: { id: "nightly_maintenance" } }] } : { kind: "job_failed", id: `run:${runs[0].id}` }]);
   expect(asked()).toHaveLength(1);
 }, 40_000);
 
@@ -182,7 +183,10 @@ it("leaves no half backup when solumd is quit or killed in the middle of one, an
   const other = ".solum-backup-20300101-000000-0a1b2c3d.partial";
   mkdirSync(join(folder, other));
   await start();
-  expect(await failed()).toEqual(["Solum was stopped or could not go on in the middle of this run."]);
+  // The notice about the stop names it, so there is no second one. The history has the run as failed.
+  expect(await failed()).toEqual([]);
+  expect((await call("GET", "/api/notices")).data.notices).toMatchObject([{ kind: "stopped", work: [{ kind: "job", job: { id: "backup" } }] }]);
+  expect((await call("GET", `${job}/runs`)).data.runs[0]).toMatchObject({ status: "error", summary: "Solum was stopped or could not go on in the middle of this run." });
   await vi.waitFor(() => expect(partial()).toEqual([other]), { timeout: 10_000 });
   expect((await call("GET", "/api/backups")).data).toMatchObject({ backups: [], unfinished: [other] });
 }, 60_000);
