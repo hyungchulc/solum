@@ -261,18 +261,22 @@ export default function App() {
       const timeout = setTimeout(() => controller.abort(), 5000)
       try {
         const next = await here.activity(controller.signal)
-        if (live && mine === seq) setActivity(next)
+        // Every view is drawn again with a new one, so what is the same as before stays the same object.
+        if (live && mine === seq) setActivity(before => JSON.stringify(before)===JSON.stringify(next) ? before : next)
       } catch {
         // With no answer nothing is known to be running, so counts from before do not stay up.
-        if (live && mine === seq) setActivity(emptyLiveActivity())
+        if (live && mine === seq) setActivity(before => JSON.stringify(before)===JSON.stringify(emptyLiveActivity()) ? before : emptyLiveActivity())
       } finally {
         clearTimeout(timeout)
         if (current === controller) current = undefined
       }
     }
     void look()
-    const timer = setInterval(() => { void look() }, 1500)
-    return () => { live = false; current?.abort(); clearInterval(timer) }
+    // Nobody sees it while the window is hidden. It is looked up again at once when the window is back.
+    const again = () => { if (document.visibilityState !== 'hidden') void look() }
+    const timer = setInterval(again, 1500)
+    document.addEventListener('visibilitychange', again)
+    return () => { live = false; current?.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', again) }
   },[data?.workspaceKey])
   useEffect(()=>{
     // A window that gets narrow would otherwise hide its content behind panels that were beside it.
