@@ -51,7 +51,7 @@ Contract, limits and setup: [agent-inbox.md](integrations/agent-inbox.md).
 - Bodies, headers, time and connections have limits. After 30 requests without a good token in a minute the next ones get 429, and when all connections are taken, one of a stranger is closed first. Neither holds up a good token. An attacker who floods the tunnel itself can still keep an agent out.
 - What an agent sends is `agent_service`: text for the user. It becomes no record, no memory and no part of a request to a model, and it starts nothing. An agent cannot leave a task, not even for itself.
 - A task is written into the list of what was sent before it is given out. When that fails, it is not given out.
-- A restore closes the inbox, takes every token away and cancels the open tasks of the backup. It starts no program: an address that Solum had opened stays, and the app shows it.
+- A restore closes the inbox, takes every token away and cancels the open tasks of the backup. It opens nothing by itself: no address is opened and no token from the backup is good.
 - Whoever runs the tunnel may read what goes through: Cloudflare can, Tailscale says that it cannot. The agent and its maker read the tasks in any case.
 
 ## The user's own devices
