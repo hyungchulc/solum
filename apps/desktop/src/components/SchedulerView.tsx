@@ -57,7 +57,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
 
   return <>
     <div className="page">
-      {paused && <div className="warning rounded-lg p-3 flex flex-wrap items-center gap-3"><p className="me-auto">{t('The schedule of Solum is paused. Its jobs run only when you start them. A job that was already running goes on, and other programs keep their own schedule.')}</p>
+      {paused && <div className="warning rounded-lg p-3 flex flex-wrap items-center gap-3"><p className="me-auto">{t('The schedule of Solum is paused. Its jobs run only when you start them. A job that was already running goes on, except one of an app plugin, and other programs keep their own schedule.')}</p>
         <button className="btn" disabled={!!busy} onClick={()=>void switchAll(true)}><Play/>{t('Go on with the schedule')}</button></div>}
       {error && !editing && <p role="alert">{error}</p>}
       <div className="metric-grid">
@@ -122,7 +122,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
           <tbody>{runs.map(r=><tr key={r.id}>
             <td className="whitespace-nowrap">{stamp(r.finishedAt,locale)}</td><td>{runName(r)}</td>
             <td><StatusPill tone={r.status==='ok'?'success':r.status==='stopped'?'neutral':'destructive'}>{t(r.status==='ok'?'Succeeded':r.status==='stopped'?'Stopped':'Failed')}</StatusPill></td>
-            <td className="whitespace-pre-line">{r.status==='error'?r.summary:r.jobType==='brief'?saidFirst(r.summary,RUN_TEXTS,locale):saidLines(r.summary,RUN_TEXTS,locale)}
+            <td className="whitespace-pre-line wrap-anywhere min-w-48">{r.status==='error'?r.summary:r.jobType==='brief'?saidFirst(r.summary,RUN_TEXTS,locale):saidLines(r.summary,RUN_TEXTS,locale)}
               {!!r.steps && <p><button className="btn" aria-label={t('Steps of the run from {date}',{date:stamp(r.finishedAt,locale)})} onClick={()=>setShownRun(r)}>{t('Steps')}</button></p>}</td>
           </tr>)}</tbody>
         </table> : <p className="empty">{t('Run a job to see its results here.')}</p>}</div>

@@ -335,6 +335,8 @@ export type SchedulerJobType =
   | "benchmark_eval"
   | "backup"
   | "reprise_sync"
+  /** Brought by an app plugin, which also runs it. */
+  | "app_plugin"
   | "custom";
 
 export type SchedulerOwner = "solum_daemon" | "external_mcp" | "disabled";
@@ -507,7 +509,6 @@ export interface SolumSettings {
     /** Local cosmetic identity only. An empty name uses the localized Home label. */
     assistantName: string;
     assistantIcon: AssistantIcon;
-    launchAtLogin: boolean;
     defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
     /** How One DB opens without a saved view. "last" is what this computer used last in this workspace. */
     defaultRecordView: "Table" | "Board" | "Gallery" | "Calendar" | "last";

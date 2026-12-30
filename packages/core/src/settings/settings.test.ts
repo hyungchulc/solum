@@ -126,8 +126,10 @@ describe("settings", () => {
   });
 
   it("refuses the whole change when nothing obeys one of the settings yet", () => {
-    expect(() => updateSettings(db, { appearance: { theme: "dark" }, general: { launchAtLogin: true } })).toThrow("general.launchAtLogin cannot be changed yet");
+    expect(() => updateSettings(db, { appearance: { theme: "dark" }, models: { openaiAuthMode: "chatgpt-oauth" } })).toThrow("models.openaiAuthMode cannot be changed yet");
     expect(getSettings(db)).toEqual(defaults);
+    // Launch at login is a state of this computer that only its own switch changes, so no setting has it (#149).
+    expect(() => updateSettings(db, { general: { launchAtLogin: true } })).toThrow("Unknown setting: general.launchAtLogin.");
     const all = settingPaths(defaults);
     expect([...STAGED_SETTINGS].filter((path) => !all.includes(path))).toEqual([]);
   });

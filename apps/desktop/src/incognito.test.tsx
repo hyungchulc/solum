@@ -104,6 +104,10 @@ it('says on every page that Solum is incognito, keeps nothing of a chat, and sho
   await inIncognitoHome()
   expect(field().value).toBe('')
   expect(screen.queryByRole('button', { name: 'Build a live dashboard' })).toBeNull()
+  // The Enter that ends a Korean syllable, as the web view of the Mac app tells it: not composing any more, but 229.
+  type('메모')
+  fireEvent.keyDown(field(), { key: 'Enter', keyCode: 229 })
+  expect([field().value, field().disabled]).toEqual(['메모', false])
   await send(`About the ${SECRET}`)
   await answered()
   type(`More of the ${SECRET}`)

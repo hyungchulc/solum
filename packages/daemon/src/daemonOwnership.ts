@@ -3,7 +3,6 @@ import { mkdir, realpath } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { beginRun, endRun } from "@solum/core";
-import { removeLeftSpeech } from "./nativeSpeechOwner.js";
 
 /**
  * The daemon (not each CLI reader) owns one workspace at a time. The persistent
@@ -45,9 +44,6 @@ export async function acquireDaemonWorkspace(workspace: string): Promise<() => v
     db.close();
     throw error;
   }
-  // Nobody else has this workspace now, so what is there of a message that was spoken is from a run that was killed. One that cannot
-  // be removed keeps nobody from starting: the list of what Solum has stored shows it.
-  try { removeLeftSpeech(root); } catch { /* As above. */ }
   let closed = false;
   return () => {
     if (closed) return;

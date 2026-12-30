@@ -1,12 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { AUDIO, beginIncognito, endIncognito, findPlaces, OneDb, Recordings, updateSettings, wavHeader, workspaceKey } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer } from "./app.js";
-import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { DaemonSpeechOwner, NativeSpeechService } from "./nativeSpeechOwner.js";
+import { clearSpeechCopies } from "./speechCopies.js";
 
 /** Such as the words of a message. No test has a real helper, a microphone or a voice. */
 const WORDS = "invented words of a message";
@@ -52,8 +54,9 @@ it("gives the helper a private file with the sound, and leaves neither that nor 
   const counted = rows();
   expect(await service.hear(wav(1), "ko-KR", never)).toEqual({ lines: [WORDS], gaps: 0 });
   const [call] = got();
-  expect([got().length, dirname(dirname(call!.path)), /^\.solum-voice-\w{6}$/.test(basename(dirname(call!.path))), call]).toEqual([1, workspace, true, expect.objectContaining({ locale: "ko-KR", mode: 0o400, folder: 0o700, bytes: 32_044 })]);
-  expect([readdirSync(workspace).sort(), rows()]).toEqual([before, counted]);
+  expect([got().length, dirname(dirname(call!.path)), /^\.solum-speech-\w{6}$/.test(basename(dirname(call!.path))), call]).toEqual([1, workspace, true, expect.objectContaining({ locale: "ko-KR", mode: 0o400, folder: 0o700, bytes: 32_044 })]);
+  // Nothing but the folder for the note of such a copy, and the note is gone.
+  expect([readdirSync(workspace).filter((name) => name !== "locks").sort(), readdirSync(join(workspace, "locks")), rows()]).toEqual([before, [], counted]);
   db.sqlite.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   expect(readFileSync(join(workspace, "solum.db")).includes(WORDS)).toBe(false);
   // Silence is no failure.
@@ -123,19 +126,24 @@ it("knows without any sound whether this Mac recognizes a language, and asks aga
   expect([without.hears, await without.language("ko-KR"), await without.hear(wav(1), "ko-KR", never)]).toEqual([false, "helperUnavailable", { reason: "helperUnavailable" }]);
 });
 
-it("removes at the next start what a crash has left, and nothing that only looks like it", async () => {
-  const put = (name: string, ...files: string[]) => { mkdirSync(join(workspace, name), { mode: 0o700 }); for (const file of files) writeFileSync(join(workspace, name, file), "invented"); };
-  put(".solum-voice-aB3xYz", "recording.wav", "piece.wav"); put(".solum-voice-empty1");
-  put(".solum-voice-letter", "recording.wav", "my letter.txt"); put(".solum-speech-aB3xYz", "recording.wav"); put(".solum-voice-of mine", "recording.wav");
-  put(".solum-voice-shared", "recording.wav"); chmodSync(join(workspace, ".solum-voice-shared"), 0o755);
-  mkdirSync(join(dir, "elsewhere")); writeFileSync(join(dir, "elsewhere", "recording.wav"), "invented"); symlinkSync(join(dir, "elsewhere"), join(workspace, ".solum-voice-linked"));
-  const release = await acquireDaemonWorkspace(workspace);
-  expect(left().sort()).toEqual([".solum-speech-aB3xYz", ".solum-voice-letter", ".solum-voice-linked", ".solum-voice-of mine", ".solum-voice-shared"]);
-  expect([readdirSync(join(workspace, ".solum-voice-letter")).length, existsSync(join(dir, "elsewhere", "recording.wav"))]).toEqual([2, true]);
-  // Another one does not get as far as that while this one has the workspace.
-  put(".solum-voice-inUse1", "recording.wav"); await expect(acquireDaemonWorkspace(workspace)).rejects.toThrow("Another daemon owns this workspace.");
-  expect(left()).toContain(".solum-voice-inUse1"); release();
-});
+it("removes at the next start what a crash has left of a message, as of a recording, and only when its helper is gone too", async () => {
+  say("hold");
+  const script = join(dir, "hear.mts"), at = (path: string) => JSON.stringify(new URL(path, import.meta.url).href);
+  writeFileSync(script, `import { OneDb } from ${at("../../core/dist/index.js")};
+import { DaemonSpeechOwner } from ${at("./nativeSpeechOwner.ts")};
+const db = new OneDb({ workspaceDir: ${JSON.stringify(workspace)} }), sound = Buffer.from(${JSON.stringify(wav(1).toString("base64"))}, "base64");
+await new DaemonSpeechOwner(db, { path: ${JSON.stringify(helper)}, current: () => true }, () => true).hear(sound, "ko-KR", new AbortController().signal);`);
+  const other = spawn(process.execPath, ["--no-warnings", "--import", "tsx", script], { cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "ignore", "inherit"] });
+  try {
+    await vi.waitFor(() => expect(got()).toHaveLength(1), { timeout: 15_000 });
+    const over = once(other, "exit"); other.kill("SIGKILL"); await over;
+    // The program of the Mac can live longer than its solumd, and reads the sound.
+    expect([await clearSpeechCopies(db), left().length]).toEqual([{ left: 0, inUse: 1 }, 1]);
+    const { pid } = got()[0]!; process.kill(pid, "SIGKILL");
+    await vi.waitFor(() => gone(pid), { timeout: 5000 });
+    expect([await clearSpeechCopies(db), left()]).toEqual([{ left: 0, inUse: 0 }, []]);
+  } finally { other.kill("SIGKILL"); }
+}, 30_000);
 
 it("takes the sound only from the app itself, for the workspace that is open, and not in incognito", async () => {
   const ctx = await createSolumContext({ workspaceDir: join(dir, "served"), port: 0, seedDemo: false });

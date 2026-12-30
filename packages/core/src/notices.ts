@@ -1,5 +1,6 @@
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
 import type { OneDb } from "./db/oneDb.js";
+import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
@@ -12,6 +13,8 @@ const SCHEMA = "CREATE TABLE IF NOT EXISTS notices_seen (id TEXT PRIMARY KEY, se
 const FORGET_AFTER_MS = 90 * 86_400_000;
 /** For what is over at once, and that the user still has to hear of. */
 const TELL_FOR_MS = 30 * 86_400_000;
+/** A Task that has ended needs nothing more, so that is not listed for as long. */
+const TASK_FOR_MS = 7 * 86_400_000;
 
 export type Notice = {
   /** The same for as long as it is about the same run, proposal, budget or window of a limit. */
@@ -20,10 +23,13 @@ export type Notice = {
   seen: boolean;
 } & (
   | {kind:"meeting_summary"; recordId:string; title:string}
+  /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
+  | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear" }
   | { kind: "job_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
   | { kind: "eval_low"; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
   | { kind: "case_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; failed: number; cases: number }
   | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
+  | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
@@ -53,7 +59,7 @@ export class Notices {
     const { found, unchecked } = await this.proposals();
     const { notices: jobs, held } = this.jobs();
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
-    const all: Fresh[] = [...jobs, ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...jobs, ...this.tasks(now), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
     return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
@@ -99,12 +105,12 @@ export class Notices {
   private jobs(): { notices: Fresh[]; held: Set<string> } {
     const { scheduler } = getSettings(this.db);
     const rows = this.db.sqlite.prepare(
-      `SELECT j.id, j.name, j.type, j.enabled, r.id AS run, r.finished_at, r.status, r.summary, r.metrics FROM scheduler_jobs j
+      `SELECT j.id, j.name, j.type, j.enabled, j.owner, r.id AS run, r.finished_at, r.status, r.summary, r.metrics FROM scheduler_jobs j
        JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)`,
     ).all();
     const held = new Set<string>();
     const notices = rows.flatMap((row): Fresh[] => {
-      if (!scheduler.enabled || row.enabled !== 1) {
+      if (!scheduler.enabled || row.enabled !== 1 || row.owner === "disabled") {
         held.add(`run:${row.run}`).add(`cases:${row.run}`);
         return [];
       }
@@ -124,11 +130,40 @@ export class Notices {
     return { notices, held };
   }
 
+  /** Tasks that Solum ran in the background. One that the user has cancelled, or whose unclear end they have looked at, is no news, and neither is one that is in the trash. */
+  private tasks(now: Date): Fresh[] {
+    const { sqlite } = this.db;
+    if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_api_starts'").get()) return [];
+    return sqlite.prepare(
+      `SELECT s.run_id, s.state, s.finished_at, r.id, r.title,
+         (SELECT COUNT(*) FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state IN ('failed', 'held')) AS failed,
+         (SELECT COUNT(*) FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state = 'cancelled') AS cancelled
+       FROM task_api_starts s JOIN task_admissions a ON a.id = s.run_id JOIN records r ON r.id = a.record_id AND r.type = 'task'
+       WHERE s.finished_at >= ? AND s.reconciled_at IS NULL AND s.state <> 'running'`,
+    ).all(new Date(now.getTime() - TASK_FOR_MS).toISOString()).flatMap((row): Fresh[] => {
+      const outcome = row.state === "uncertain" ? "unclear" : row.failed ? "failed" : row.cancelled ? undefined : "done";
+      return outcome ? [{ id: `task:${row.run_id}`, kind: "task_ended", at: row.finished_at as string, recordId: row.id as string, title: row.title as string, outcome }] : [];
+    });
+  }
+
   /** What an agent over MCP wants to change, which ends by itself after an hour, and what a stop has left unclear. That is news also to who has seen the question. */
   private agentChanges(now: Date): Fresh[] {
     const asks = new AgentAsks(this.db, () => now.getTime());
     return [...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, tool, state }) =>
       ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), tool, ...(state === "unclear" && { unclear: true }) }));
+  }
+
+  /**
+   * Agents that may not read the memory and have asked for it, once for each. A yes, a no or a restore ends it. The name
+   * proves nothing, unless the agent came in with a token of the inbox.
+   */
+  private forestAsks(): Fresh[] {
+    const asks = new ForestReadGrants(this.db).listPrompts().filter(({ state }) => state === "asked");
+    if (!asks.length) return [];
+    const { sqlite } = this.db;
+    const inbox = new Set(sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_agents'").get() ? sqlite.prepare("SELECT id FROM inbox_agents").all().map(({ id }) => id as string) : []);
+    // With the time, because one that asks again after its permission has expired is news again.
+    return asks.map(({ agentId, agentName, askedAt }) => ({ id: `forest-ask:${agentId}:${askedAt}`, kind: "forest_ask", at: askedAt, agentId, agent: agentName ?? agentId, ...(inbox.has(agentId) && { viaInbox: true }) }));
   }
 
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */

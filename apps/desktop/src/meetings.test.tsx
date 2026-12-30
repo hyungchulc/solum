@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { todosOf } from '../../../packages/core/src/meetings/todos'
 import { summaryOf, transcriptOf, withSummary } from '../../../packages/core/src/meetings/transcript'
 import type { RecordingState } from '../../../packages/core/src/meetings/recordings'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
@@ -21,6 +22,7 @@ const body = 'My notes\n\n## Transcript\n\n- [00:01] A: Hello\n- [00:10] B: Hi\n
 const api = {
   recording: vi.fn(async (): Promise<{ recording: RecordingState | null }> => ({ recording: null })), endRecording: vi.fn(async () => ({ record: meeting('1') })),
   audio: vi.fn(async (_id: string, _signal?: AbortSignal) => '/api/attachments/wav/audio?workspace=key'), update: vi.fn(async (..._: unknown[]) => ({ record: meeting('1') })), summarize: vi.fn(),
+  makeMeetingTasks: vi.fn(), undoMeetingTasks: vi.fn(),
   autoSummary: vi.fn(async () => ({ completion: null, speech: { here: false, canAsk: false } })),
 }
 const models = [{ id: 'auto', name: 'Auto', kind: 'builtin', provider: '' }, { id: 'solum-local', name: 'Solum Local', kind: 'local', provider: 'local' }, { id: 'claude', name: 'Claude', kind: 'cloud', provider: 'anthropic' }]
@@ -253,4 +255,19 @@ it('discloses default local completion and clearly marks a missed speech segment
   expect(screen.getByRole('note').textContent).toBe('Some parts could not be transcribed. The recording is kept.')
   expect(screen.getByText('(This part could not be transcribed.)')).toBeTruthy()
   expect(button('Play from 01:00').disabled).toBe(false)
+})
+
+it('makes tasks of the to-dos that the user leaves ticked, once, and takes them back', async () => {
+  const text = withSummary('', '**To do**\n\n- Call Ana\n- Send the plan\n\n**Main points**\n\n- Late', 'Summary'), one = meeting('1', { body: text })
+  const [ana, plan] = todosOf(text).map(({ key }) => key), task = (id: string, key?: string) => meeting(id, { type: 'task', title: id, partOf: ['1'], properties: { meetingTodo: key } })
+  const next = await show([one]), group = () => within(screen.getByRole('group', { name: 'Tasks from this summary' }))
+  expect(group().getAllByRole('checkbox')).toHaveLength(2); expect(api.makeMeetingTasks).not.toHaveBeenCalled()
+  fireEvent.click(group().getByLabelText('Send the plan')); const made = [{ id: 't1', updatedAt: 'then' }]
+  api.makeMeetingTasks.mockResolvedValueOnce({ made, there: 0 })
+  fireEvent.click(button('Make tasks: 1')); await waitFor(() => expect(api.makeMeetingTasks).toHaveBeenCalledExactlyOnceWith('1', [ana])); await screen.findByText('Tasks made in One DB: 1')
+  next(true, [one, task('t1', ana)]); expect((group().getByLabelText(/^Call Ana/) as HTMLInputElement).disabled).toBe(true); group().getByText(/is a task already/); expect(button('Make tasks: 0').disabled).toBe(true)
+  api.undoMeetingTasks.mockResolvedValueOnce({ undone: 0, kept: 1 })
+  fireEvent.click(button('Undo')); await waitFor(() => expect(api.undoMeetingTasks).toHaveBeenCalledExactlyOnceWith('1', made)); await screen.findByText('Changed since, so they stay: 1'); expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+  next(true, [one, task('t1', ana), task('t2', plan)]); expect(screen.queryByRole('button', { name: /^Make tasks/ })).toBeNull()
+  cleanup(); await show([meeting('1', { body: withSummary('', '**Main points**\n\n- Late', 'Summary') })]); expect(screen.queryByRole('group', { name: 'Tasks from this summary' })).toBeNull()
 })

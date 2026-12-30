@@ -70,6 +70,8 @@ export function openForestGate(ctx: Pick<SolumContext, "db">, agent: ForestAgent
   if (isIncognito(ctx.db)) return { ok: false, state: state.state, reason: `${base} Solum is incognito, so the ask waits until you leave that.`, ...(scope && { scope }) };
   const decision = store.requestPrompt(agent.id, { agentName: agent.name }), prompt = store.promptOf(agent.id);
   const next = decision.show ? "The user has been asked in Solum to allow it."
+    : decision.blockedBy === "name" ? "The user is not asked, because the name looks like a key or a folder. Use another name."
+    : decision.blockedBy === "full" ? "The user is not asked now, because too many agents already wait for an answer."
     : prompt?.state === "declined" ? "The user declined Memory Forest access for this agent."
     : "Memory Forest access for this agent waits for the user's yes in Solum.";
   return { ok: false, state: state.state, reason: `${base} ${next}`, ...(scope && { scope }) };
