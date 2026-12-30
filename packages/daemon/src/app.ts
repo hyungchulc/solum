@@ -1,5 +1,5 @@
 import { bootstrapRecords } from "./bootstrapRecords.js";
-import { NativeSpeechService } from "./nativeSpeechOwner.js";
+import { isSpokenSound, NativeSpeechService, SPOKEN_REQUEST_BYTES } from "./nativeSpeechOwner.js";
 import { tidySpeechCopies } from "./speechCopies.js";
 import { NativeCaptureRuntime } from './nativeCaptureRuntime.js';
 import { createHash, randomUUID } from "node:crypto";
@@ -1020,6 +1020,8 @@ async function bootstrap({ ctx, query }: RouteCall) {
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
     incognito: incognitoState(ctx),
+    // This Mac can write down a spoken message by itself. Which language is another question.
+    ...(ctx.nativeSpeech?.hears && { speaksHere: true }),
     databaseIntegrity: ctx.databaseIntegrity,
     ...(ctx.databaseRecovery && { databaseRecovery: ctx.databaseRecovery }),
     activity: liveActivity(ctx),
@@ -1178,6 +1180,24 @@ function meetingSpeechStatus(ctx:SolumContext,id:string){
   const completion=new MeetingCompletion(ctx.db).status(id),progress=ctx.nativeSpeech?.progress(id);
   return {completion,speech:{here:ctx.nativeSpeech?.available===true,canAsk:ctx.nativeSpeech?.canRetry(id)===true,...(progress&&{progress})}};
 }
+
+/** Only the app itself, for the workspace that it shows, as for a recording that is transcribed. Nothing of it while Solum is incognito, because the sound needs a file. */
+const spoken = (handler: (speech: NativeSpeechService, language: string, call: RouteCall) => Promise<unknown>, ...allowed: string[]): Handler => (call) => {
+  const { ctx, body, taskAuthorized } = call, language = optString(body, "language");
+  if (!taskAuthorized || !ctx.nativeSpeech) throw new HttpError(403, "Authenticated workspace speech request required.");
+  if (isIncognito(ctx.db)) throw told(IncognitoError, "Solum is incognito, so it records nothing. Leave that first.");
+  if (Object.keys(body).some((key) => key !== "language" && !allowed.includes(key))) throw new InputError(`Speech accepts only ${["language", ...allowed].join(" and ")}.`);
+  if (!language || !/^[a-z]{2,3}-[A-Z]{2}$/.test(language)) throw new InputError("language must be such as ko-KR.");
+  return handler(ctx.nativeSpeech, language, call);
+};
+/** The words of a message that was spoken. The sound is in no database, and in a file only for as long as the recognition needs it. */
+const recognizeSpoken = spoken(async (speech, language, { body, signal }) => {
+  const sound = decodeBase64(optString(body, "wavBase64") ?? "");
+  if (!isSpokenSound(sound)) throw new HttpError(415, "wavBase64 must be a WAV of at most two minutes, with 16-bit samples of one channel at 16 kHz.");
+  return speech.hear(sound, language, signal);
+}, "wavBase64");
+/** Whether this Mac recognizes a language by itself, or why not. No sound is needed for that. */
+const checkSpoken = spoken(async (speech, language) => { const reason = await speech.language(language); return reason ? { reason } : {}; });
 
 /** With the lease of the window that records, or for a record whose recording a user wants to end from another one. */
 function endRecording({ ctx, body, asked, taskAuthorized }: RouteCall) {
@@ -2987,6 +3007,8 @@ const ROUTES: Route[] = [
     return meetingSpeechStatus(ctx,params[0]!);
   }),
   route("POST", "/api/records/:id/auto-summary/notice", ({ctx,params})=>({claimed:new MeetingCompletion(ctx.db).claimNotice(params[0]!)})),
+  route("POST", "/api/speech", recognizeSpoken),
+  route("POST", "/api/speech/language", checkSpoken),
   route("POST", "/api/captions/translate", translateLines),
   route("POST", "/api/captions/answer", answerCaptions),
   route("GET", "/api/projects/:id", projectView),
@@ -3588,7 +3610,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   }
   let body: Input = {};
   if (req.method !== "GET") {
-    const text = await readBody(req,taskRoute||recoveryMutation?256*1024:MAX_BODY_BYTES);
+    const text = await readBody(req,taskRoute||recoveryMutation?256*1024:url.pathname==="/api/speech"?SPOKEN_REQUEST_BYTES:MAX_BODY_BYTES);
     let parsed: unknown = {};
     try {
       if (text.trim()) parsed = JSON.parse(text);

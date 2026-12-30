@@ -34,6 +34,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
+    // The sound leaves this computer, and a message goes without being read first, only once the user says so.
+    voiceLanguage: "", voiceSendOnRelease: false, voiceElsewhere: false,
     onboardingCompleted: false, defaultRecordView: "Table",
   },
   appearance: {
@@ -106,6 +108,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "general.defaultLandingView": ["Home", "One DB", "Memory", "Scheduler", "Connections", "Security"],
   "general.defaultRecordView": [...VIEW_MODES, "last"],
   "general.language": ["system", ...LANGUAGES],
+  "general.voiceLanguage": ["", ...CAPTION_LANGUAGES],
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],

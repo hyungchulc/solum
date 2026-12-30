@@ -77,6 +77,7 @@ export const RESTORED: {
     general: {
       defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
+      voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins,
       // What Solum calls itself, and how it looks. Neither lets it do anything.
       assistantName: "back", assistantIcon: "back",
       // How One DB opens.

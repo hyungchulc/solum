@@ -14,6 +14,7 @@ const JOB = 'backup'
 
 /** Where a setting is that allows less than in the restored backup, in the words that are there. A test holds it against the ones of the core. */
 export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:MessageKey]> = {
+  'general.voiceSendOnRelease':['General','Send as soon as I let go'], 'general.voiceElsewhere':['General','Allow speech recognition that may send the sound away'],
   'models.routingMode':['Models','Routing mode'], 'models.defaultProvider':['Models','Default provider'], 'models.providerPriority':['Models','Provider priority'],
   'models.taskOverrides':['Models','Per-task overrides'], 'models.monthlyBudgetUsd':['Models','Monthly budget (USD)'], 'models.autoFallbackOnRateLimit':['Models','Auto-fallback on rate limit'], 'models.tokenLimits':['Models','Soft limits for Auto'], 'models.whenOffline':['Models','When there is no connection'],
   'models.dailyTokenLimits':['Models','Soft limits for a day'], 'models.tokenCapDay':['Models','All models together, in tokens a day'], 'models.tokenCapMonth':['Models','All models together, in tokens a month'],
