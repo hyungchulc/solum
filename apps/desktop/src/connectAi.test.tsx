@@ -166,14 +166,6 @@ describe('Setup without an AI', () => {
     expect(screen.queryByRole('button', { name: 'Install Codex' })).toBeNull()
   })
 
-  it('leads to the page of the maker when the one that is here is a script that Windows cannot start', async () => {
-    has.codex.installed = true
-    const script = (checked: boolean) => { const all = connections(checked); all.connections.clis.forEach(cli => { cli.install = { ...cli.install!, from: undefined, ...(cli.id === 'codex' && { elsewhere: true, script: true }) }; cli.signedIn = null }); return all }
-    vi.spyOn(api, 'onboarding').mockImplementation(async () => script(false)); vi.spyOn(api, 'onboardingSignIn').mockImplementation(async () => script(true))
-    open(); expect(await screen.findByText(/^Codex is here only as a script, such as from npm/)).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Get Codex' })).toBeTruthy(); expect(screen.queryByRole('button', { name: 'Sign in to Codex' })).toBeNull()
-  })
-
   it('ends the sign-in when Setup is closed, also one whose answer comes after that, but no installation', async () => {
     const stop = vi.spyOn(api, 'stopInstall').mockImplementation(async () => ({ install: now = { id: 'codex', run: 'r', step: 'stopped', installed: true } }))
     has.codex.installed = true

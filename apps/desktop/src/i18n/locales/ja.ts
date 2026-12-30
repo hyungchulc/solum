@@ -1244,7 +1244,7 @@ export const ja = {
   "The command cursor-agent is {program} here. This is written for Cursor, and Solum does not know whether {program} reads it.": "ここでは cursor-agent コマンドは {program} です。これは Cursor 用に書き込むもので、{program} が読むかどうかは Solum には分かりません。",
   "Others that Solum does not use yet": "Solum がまだ使わないほかの AI",
   "Solum starts no sign-in for this.": "Solum はこのプログラムのサインインを始めません。",
-  "{product} is here only as a script, such as from npm, and on Windows Solum cannot start that yet. {maker} shows how to get the program itself.": "{product} は npm などで入れたスクリプトとしてのみあり、Windows ではまだ Solum から起動できません。プログラム本体の入手方法は {maker} のページにあります。",
+  "On Windows, {program} is a script that only the command prompt can start, and Solum does not hand your text to that. Install the program itself from its maker.": "Windows では {program} はコマンドプロンプトからしか起動できないスクリプトで、Solum はあなたの文章をコマンドプロンプトに渡しません。提供元のプログラム本体をインストールしてください。",
   "Installing {product}… This can take a few minutes.": "{product} をインストールしています… 数分かかることがあります。",
   "Checking {product}…": "{product} を確認しています…",
   "Finish the sign-in in your browser. Solum goes on by itself.": "ブラウザでサインインを終えてください。続きは Solum が自動で進めます。",

@@ -1,7 +1,8 @@
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { setTimeout as pause } from "node:timers/promises";
+import { endTree, inGroup } from "../processTree.js";
+import { startProgram } from "../startProgram.js";
 import { textOf, told, withText, type SolumText } from "../texts.js";
 import { bearerChallenge, type McpChallenge } from "./mcpOauth.js";
 import { McpError } from "./mcpReach.js";
@@ -593,19 +594,19 @@ process.on("exit", () => { for (const kill of running) kill(); });
 /** A program that reads and writes one message on each line. It runs with the rights of the user until it is closed. */
 function overStdio([command = "", ...args]: string[], env: Record<string, string> = {}, hide = (text: string) => text): Transport {
   const passed = Object.fromEntries(PASSED_ON.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]!]])));
-  const group = process.platform !== "win32";
+  const group = inGroup();
   // A group of its own, because programs like npx start the server as another one.
-  const child = spawn(command, args, { cwd: homedir(), env: { ...passed, ...env }, stdio: "pipe", windowsHide: true, detached: group });
+  const child = startProgram(command, args, { cwd: homedir(), env: { ...passed, ...env }, stdio: "pipe", windowsHide: true, detached: group });
   const waiting = new Map<unknown, { resolve(value: JsonObject): void; reject(error: Error): void }>();
   let ended: Error | undefined, gone = false, modern = false, buffer = "", complaint = "";
-  const kill = (signal: NodeJS.Signals) => {
+  const kill = (signal: NodeJS.Signals, atExit = false) => {
     // Its number may belong to another program by then.
     if (gone) return;
-    try {
-      if (group && child.pid) process.kill(-child.pid, signal); else child.kill(signal);
-    } catch { /* It has ended. */ }
+    // Windows cannot ask a program to end, so what has started more ends with it at once.
+    if (!group || signal === "SIGKILL") return endTree(child, { atExit });
+    try { if (child.pid) process.kill(-child.pid, signal); } catch { /* It has ended. */ }
   };
-  const killNow = () => kill("SIGKILL");
+  const killNow = () => kill("SIGKILL", true);
   running.add(killNow);
   const end = (error: Error) => {
     ended ??= error;

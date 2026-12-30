@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
+import { startProgram } from "../startProgram.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { AgentInbox } from "./agentInbox.js";
 import { DENY, ROUTES } from "./portKeeper.js";
@@ -322,7 +323,7 @@ export class InboxFunnel {
   private run(path: string, args: string[]): Promise<Ran> {
     return new Promise((resolve) => {
       let stdout = "", stderr = "", over = false;
-      const child = spawn(path, args, { cwd: tmpdir(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, TAILSCALE_BE_CLI: "1" } });
+      const child = startProgram(path, args, { cwd: tmpdir(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, TAILSCALE_BE_CLI: "1" } });
       this.asking = child;
       const end = (failed: boolean) => {
         if (over) return;

@@ -97,15 +97,15 @@ export function ConnectAi({ clis, checked, shown, ready, onBusy }: {
   // A sign-in ends with the window that shows it, with all that it has started. An installation goes on, and so does the sign-in of one more account, which belongs to Settings.
   useEffect(() => () => { if (isBusy(last.current) && !last.current!.account && (signing.current || last.current!.step === 'sign_in')) void bound.current.stopInstall().catch(() => undefined) }, [])
   const install = state && products.get(state.id), names = install ? { product: install.product, maker: install.maker } : undefined
-  const missing = clis.filter((cli): cli is Installable => !!cli.install && (!cli.installed || cli.install.script || checked && cli.signedIn === false && !!cli.install.signIn))
+  const missing = clis.filter((cli): cli is Installable => !!cli.install && (!cli.installed || checked && cli.signedIn === false && !!cli.install.signIn))
   const steps: Record<AiInstallState['step'], MessageKey> = {
     download: 'Getting {product} from {maker}…', install: 'Installing {product}… This can take a few minutes.', check: 'Checking {product}…',
     sign_in: 'Finish the sign-in in your browser. Solum goes on by itself.', installed: '{product} is installed.', done: '{product} is ready.', failed: '{product} is not ready yet.', stopped: 'Stopped. What was installed by then stays.',
   }
-  const row = ({ id, installed, install: { product, maker, from, page, elsewhere, script } }: Installable) => <div key={id} className="flex flex-wrap items-center gap-3 py-2">
+  const row = ({ id, installed, install: { product, maker, from, page, elsewhere } }: Installable) => <div key={id} className="flex flex-wrap items-center gap-3 py-2">
     <div className="min-w-0 flex-1"><strong>{product}</strong>
-      <p className="muted">{script ? t('{product} is here only as a script, such as from npm, and on Windows Solum cannot start that yet. {maker} shows how to get the program itself.', { product, maker }) : elsewhere && t('It is on this computer from elsewhere, so Solum has not checked who made it.')}{!installed && (from ? t('From {maker}, at {from}. It goes into your own folder.', { maker, from }) : t('{maker} shows how to install it. After that, it is found here.', { maker }))} {t(accounts[id as AiInstallState['id']])}</p></div>
-    {installed && !script ? <button type="button" className="btn" disabled={busy} onClick={() => signIn(id)}>{t('Sign in to {product}', { product })}</button>
+      <p className="muted">{elsewhere && t('It is on this computer from elsewhere, so Solum has not checked who made it.')}{!installed && (from ? t('From {maker}, at {from}. It goes into your own folder.', { maker, from }) : t('{maker} shows how to install it. After that, it is found here.', { maker }))} {t(accounts[id as AiInstallState['id']])}</p></div>
+    {installed ? <button type="button" className="btn" disabled={busy} onClick={() => signIn(id)}>{t('Sign in to {product}', { product })}</button>
       : from ? <button type="button" className="btn" disabled={busy} onClick={() => start(id)}>{t('Install {product}', { product })}</button>
       : <a className="btn" href={page} target="_blank" rel="noreferrer">{t('Get {product}', { product })}</a>}
   </div>

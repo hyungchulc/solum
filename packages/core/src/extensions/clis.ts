@@ -1,9 +1,9 @@
-import { execFile } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { findExecutable } from "../models/catalogProcess.js";
 import { hasCursorCli } from "../models/programs.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
+import { askProgram } from "../startProgram.js";
 import { told } from "../texts.js";
 import { ConfigError, type ConfigFormat } from "./configFile.js";
 import { memberOf } from "./json.js";
@@ -169,7 +169,7 @@ const COMMAND_MS = 60_000;
 /** Runs a CLI in the home folder, where it finds no settings of a project. */
 export function runCli(path: string, args: string[], { home, env }: CliPlace): Promise<void> {
   return new Promise((done, fail) => {
-    execFile(path, args, { cwd: home, env: { ...env, HOME: home }, timeout: COMMAND_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    askProgram(path, args, { cwd: home, env: { ...env, HOME: home }, timeout: COMMAND_MS, maxBuffer: 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (!error) return done();
       const words = scrubSecrets((stderr.trim() || stdout.trim() || String(error.code ?? error.signal ?? "?")).slice(0, 300));
       fail(told(ConfigError, "The command of the CLI has failed: {reason}", { reason: words }));

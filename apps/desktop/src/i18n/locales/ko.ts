@@ -1278,7 +1278,7 @@ export const ko = {
   "The command cursor-agent is {program} here. This is written for Cursor, and Solum does not know whether {program} reads it.": "여기서 cursor-agent 명령은 {program}입니다. 이 내용은 Cursor용으로 쓰는 것이고, {program}이(가) 읽는지는 Solum이 알지 못합니다.",
   "Others that Solum does not use yet": "Solum이 아직 쓰지 않는 다른 AI",
   "Solum starts no sign-in for this.": "Solum은 이 프로그램의 로그인을 시작하지 않습니다.",
-  "{product} is here only as a script, such as from npm, and on Windows Solum cannot start that yet. {maker} shows how to get the program itself.": "{product}은(는) npm 등으로 설치한 스크립트로만 있는데, Windows에서는 아직 Solum이 그것을 시작하지 못합니다. 프로그램 자체를 받는 방법은 {maker} 페이지에 있습니다.",
+  "On Windows, {program} is a script that only the command prompt can start, and Solum does not hand your text to that. Install the program itself from its maker.": "Windows에서 {program}은(는) 명령 프롬프트로만 시작할 수 있는 스크립트이고, Solum은 작성하신 내용을 명령 프롬프트에 넘기지 않습니다. 제작사에서 제공하는 프로그램 자체를 설치하십시오.",
   "Installing {product}… This can take a few minutes.": "{product} 설치 중… 몇 분 걸릴 수 있습니다.",
   "Checking {product}…": "{product} 확인 중…",
   "Finish the sign-in in your browser. Solum goes on by itself.": "브라우저에서 로그인을 마치세요. 그다음은 Solum이 알아서 이어 갑니다.",

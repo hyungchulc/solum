@@ -1,7 +1,8 @@
-import {spawn} from "node:child_process";
 import {realpath,stat} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import type {Effort,GrokCompatibility} from "../types.js";
+import {endTree,inGroup} from "../processTree.js";
+import {startProgram} from "../startProgram.js";
 import {metadataCommand} from "./catalogProcess.js";
 
 /** A local CLI's help contract is checked only on an explicit model/sign-in request.
@@ -13,18 +14,20 @@ async function grokHelp(path: string, signal?: AbortSignal): Promise<string | nu
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   if (combined.aborted) return null;
   return new Promise<string | null>((resolve) => {
-    const child = spawn(path, ["--help"], {
-      cwd: tmpdir(), signal: combined, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
+    const child = startProgram(path, ["--help"], {
+      cwd: tmpdir(), detached: inGroup(), stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
       env: { ...process.env, GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" },
     });
     let stdout = "", oversized = false;
+    const end = () => { endTree(child); child.stdout.destroy(); };
+    combined.addEventListener("abort", end, { once: true });
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       if (oversized) return;
-      if (stdout.length + chunk.length > 64 * 1024) { oversized = true; child.kill("SIGKILL"); return; }
+      if (stdout.length + chunk.length > 64 * 1024) { oversized = true; end(); return; }
       stdout += chunk;
     });
     child.on("error", () => resolve(null));
-    child.on("close", (code) => resolve(code === 0 && !oversized && !combined.aborted ? stdout : null));
+    child.on("close", (code) => { combined.removeEventListener("abort", end); resolve(code === 0 && !oversized && !combined.aborted ? stdout : null); });
     // Windows throws at once when the file is no program.
   }).catch(() => null);
 }

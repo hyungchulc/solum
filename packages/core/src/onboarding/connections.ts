@@ -4,7 +4,6 @@ import { inboxSight } from "../adapters/agentServices.js";
 import { checkSignIn, detectAvailableModels, findExecutable, type SignInCheck } from "../models/providers.js";
 import { askedProgram } from "../models/programs.js";
 import type { CallOptions } from "../models/providers.js";
-import { isWindowsScript } from "../models/commandFiles.js";
 import { canInstall, INSTALLERS, isInstallable, programFolder, type Installer } from "./install.js";
 import { takeNewFolders } from "./windowsPath.js";
 
@@ -18,8 +17,8 @@ export interface OnboardingCli {
   /** Null when the command was not asked, or gave no clear answer. */
   signedIn: boolean | null;
   note: string;
-  /** With `signIn`, Solum can start its sign-in. With `from`, it can also fetch it, from that site. Otherwise `page` says how to get it. `unasked` is one that Solum sends nothing to yet. `elsewhere` is one that is here, but not from Solum or the maker's own installer. `script` is one that npm has put there on Windows, which Solum cannot start yet, so `page` is the way on. */
-  install?: { product: string; maker: string; page: string; from?: string; elsewhere?: boolean; script?: boolean; signIn?: boolean; unasked?: boolean };
+  /** With `signIn`, Solum can start its sign-in. With `from`, it can also fetch it, from that site. Otherwise `page` says how to get it. `unasked` is one that Solum sends nothing to yet. `elsewhere` is one that is here, but not from Solum or the maker's own installer. */
+  install?: { product: string; maker: string; page: string; from?: string; elsewhere?: boolean; signIn?: boolean; unasked?: boolean };
   compatibility?:import("../types.js").GrokCompatibility;
   compatibilityNote?:string;
 }
@@ -59,7 +58,7 @@ export function installFrom(id: keyof typeof INSTALLERS, found: string | undefin
   const { product, maker, page, release, signIn, unasked }: Installer = INSTALLERS[id];
   return {
     product, maker, page, ...(signIn && { signIn: true }), ...(unasked && { unasked }), ...(found && (platform === "win32" || dirname(found) !== programFolder()) && { elsewhere: true }),
-    ...(found && signIn && isWindowsScript(found, platform) && { script: true }), ...(release && canInstall(id, { platform }) && { from: new URL(release.url).hostname }),
+    ...(release && canInstall(id, { platform }) && { from: new URL(release.url).hostname }),
   };
 }
 

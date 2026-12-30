@@ -131,7 +131,5 @@ it("gives each AI on Windows its maker's page, a sign-in where it has one, and n
   }
   // Nobody has looked at its signature, wherever it is.
   expect(installFrom("claude", "C:\\Users\\ana\\.local\\bin\\claude.exe", "win32")).toMatchObject({ elsewhere: true, signIn: true });
-  // One from npm cannot be started yet, so its button would only fail.
-  expect(installFrom("codex", "C:\\Users\\ana\\AppData\\Roaming\\npm\\codex.CMD", "win32")).toMatchObject({ script: true });
-  expect(installFrom("codex", "/usr/bin/codex.cmd", "linux")).not.toHaveProperty("script");
+  expect(installFrom("codex", "C:\\Users\\ana\\AppData\\Roaming\\npm\\codex.CMD", "win32")).toMatchObject({ elsewhere: true, signIn: true });
 });

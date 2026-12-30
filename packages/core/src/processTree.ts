@@ -12,11 +12,12 @@ export const inGroup = (platform: NodeJS.Platform = process.platform) => platfor
 /** How long Windows may take for it. After that the program itself is ended at least. */
 const TREE_MS = 4000;
 
-/** Windows' own tool, and never one of that name from the PATH. */
-export function taskkillPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
+/** One of Windows' own tools, and never one of that name from the PATH. */
+export function systemTool(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   const root = env.SystemRoot ?? env.windir;
-  return root && win32.isAbsolute(root) ? win32.join(root, "System32", "taskkill.exe") : undefined;
+  return root && win32.isAbsolute(root) ? win32.join(root, "System32", name) : undefined;
 }
+export const taskkillPath = (env?: NodeJS.ProcessEnv) => systemTool("taskkill.exe", env);
 
 export function endTree(child: ChildProcess, { platform = process.platform, taskkill = taskkillPath(), atExit = false }: {
   platform?: NodeJS.Platform;

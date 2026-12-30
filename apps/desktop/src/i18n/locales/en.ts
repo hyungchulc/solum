@@ -1276,7 +1276,7 @@ export const en = {
   "The command cursor-agent is {program} here. This is written for Cursor, and Solum does not know whether {program} reads it.": "The command cursor-agent is {program} here. This is written for Cursor, and Solum does not know whether {program} reads it.",
   "Others that Solum does not use yet": "Others that Solum does not use yet",
   "Solum starts no sign-in for this.": "Solum starts no sign-in for this.",
-  "{product} is here only as a script, such as from npm, and on Windows Solum cannot start that yet. {maker} shows how to get the program itself.": "{product} is here only as a script, such as from npm, and on Windows Solum cannot start that yet. {maker} shows how to get the program itself.",
+  "On Windows, {program} is a script that only the command prompt can start, and Solum does not hand your text to that. Install the program itself from its maker.": "On Windows, {program} is a script that only the command prompt can start, and Solum does not hand your text to that. Install the program itself from its maker.",
   "Installing {product}… This can take a few minutes.": "Installing {product}… This can take a few minutes.",
   "Checking {product}…": "Checking {product}…",
   "Finish the sign-in in your browser. Solum goes on by itself.": "Finish the sign-in in your browser. Solum goes on by itself.",

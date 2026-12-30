@@ -1,8 +1,8 @@
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { findExecutable } from "../models/providers.js";
+import { startProgram } from "../startProgram.js";
 import { told } from "../texts.js";
 import { ForestError, type ForestRunner } from "./agentForest.js";
 
@@ -40,7 +40,7 @@ const busy = () => told(ForestError, "Something else is writing into the forest 
 
 function hold(python: string, file: string, seconds: number): Promise<(() => Promise<void>) | "busy" | undefined> {
   return new Promise((done) => {
-    const child = spawn(python, ["-I", "-c", HOLD, file, String(seconds)], { stdio: ["pipe", "pipe", "ignore"] });
+    const child = startProgram(python, ["-I", "-c", HOLD, file, String(seconds)], { stdio: ["pipe", "pipe", "ignore"] });
     let said = "";
     const gone = new Promise<void>((over) => child.once("close", () => over()));
     child.on("error", () => done(undefined));

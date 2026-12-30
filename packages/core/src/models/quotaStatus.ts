@@ -1,7 +1,8 @@
-import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { endTree, inGroup } from "../processTree.js";
+import { startProgram } from "../startProgram.js";
 import { isOther, programSaid } from "./programs.js";
 import { checkSignIn, findExecutable } from "./providers.js";
 import type { ModelLimit } from "./limits.js";
@@ -70,15 +71,15 @@ async function cliQuota(path: string, model: string, signal: AbortSignal, { run,
     return await new Promise<{ quota?: unknown; account?: unknown }>((resolve) => {
       if (signal.aborted) return resolve({});
       const codex = model === "codex";
-      const child = spawn(path, [...run?.args ?? [], ...codex ? ["app-server", "--listen", "stdio://"] : ["usage", "--json"]],
-        { cwd, ...(run && { env: run.env }), stdio: [codex ? "pipe" : "ignore", "pipe", "ignore"], windowsHide: true });
+      const child = startProgram(path, [...run?.args ?? [], ...codex ? ["app-server", "--listen", "stdio://"] : ["usage", "--json"]],
+        { cwd, ...(run && { env: run.env }), stdio: [codex ? "pipe" : "ignore", "pipe", "ignore"], windowsHide: true, detached: inGroup() });
       let finished = false, data = "", bytes = 0, answer: { quota?: unknown; account?: unknown } = {}, account: unknown, quota: unknown;
       const finish = (value: typeof answer = {}) => {
         if (finished) return;
         finished = true; answer = value;
         signal.removeEventListener("abort", stop);
         child.stdin?.end();
-        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        if (child.exitCode === null && child.signalCode === null) endTree(child);
       };
       const stop = () => finish();
       signal.addEventListener("abort", stop, { once: true });
