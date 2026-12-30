@@ -5,6 +5,7 @@ import { api, type Notice, type NoticeList } from './api'
 import { NoticeCenter } from './components/NoticeCenter'
 import { formatMoment, initializeI18n } from './i18n'
 import { nativeNotices } from './nativeNotices'
+import { openedModels } from './openedModels'
 
 const at='2026-12-28T10:00:00Z', job={id:'nightly',type:'nightly_maintenance' as const,name:'Nightly'}
 const failed=(id:string,seen=false):Notice=>({id,at,seen,kind:'job_failed',job,summary:'Out of reach'})
@@ -317,4 +318,18 @@ it('opens the notices list when the system notification is clicked',async()=>{
   expect(see).not.toHaveBeenCalled()
   unmount()
   expect(off).toHaveBeenCalledOnce()
+})
+
+it('tells of new models by name, together when one check has found several, and leads to them',async()=>{
+  const found=(id:string,...names:string[]):Notice=>({id,at,seen:false,kind:'new_models',models:names.map(name=>({provider:'codex',name}))})
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[found('new-models:2','GPT-6'),found('new-models:1','A','B')],unchecked:[]})
+  const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 2 new'))
+  expect(screen.getAllByRole('listitem').map(item=>item.textContent)).toEqual([
+    expect.stringMatching(/^A new model is there: GPT-6Solum has changed nothing\./),expect.stringMatching(/^New models are there: 2A, B\. Solum has changed nothing\./)])
+  expect(openedModels.take()).toBe(false)
+  fireEvent.click(screen.getAllByRole('button',{name:'Look at them'})[0]!); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Models'); expect(see).toHaveBeenCalledExactlyOnceWith(['new-models:2'])
+  expect([openedModels.take(),openedModels.take()]).toEqual([true,false])
 })

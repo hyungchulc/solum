@@ -19,10 +19,14 @@ import { RemovalPanel } from './RemovalPanel'
 import { isImeEvent } from '../commandPalette'
 import type { HelpPlace } from '../help'
 import { modelLabel } from './ModelPicker'
+import { availabilityOfChoice, HomeModelControls } from './HomeModelControls'
 import { PrivateModeTry } from './PrivateModeTry'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
+import type { DeviceShortcut } from '../captionsOverlay'
 import { ShortcutRecorder } from './ShortcutRecorder'
+import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
+import { spokenLanguage, WhereVoiceRuns } from './VoiceInput'
 import { SidebarPresetSettings } from './SidebarPresetSettings'
 import { SidebarEditor } from './SidebarEditor'
 import { useSidebarPresetsContext } from '../sidebarPresets'
@@ -41,7 +45,7 @@ import { createLoginItemController, nativeLoginItem, type LoginItemResult } from
 import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
 import { DevicePermissions } from './DevicePermissions'
 import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
-import { EFFORT_NAMES, effortsToSet } from '../modelChoice'
+import { EFFORT_NAMES, effortsToSet, everyModel } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 import { RepriseImport } from './RepriseImport'
 import { RecordSources } from './RecordSources'
@@ -182,9 +186,20 @@ function LoginItemSetting() {
 type Option = { value: string; label: string; disabled?: boolean }
 
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
+/** The yes of this device to a shortcut that works in every app, and what the system said to it. */
+function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: string; label: string; hint: string; shortcut: DeviceShortcut; disabled?: boolean }) {
+  const { t } = useI18n()
+  return <Row label={label} id={id} hint={hint}>
+    <button id={id} type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={shortcut.enabled} disabled={disabled||shortcut.status==='checking'} onClick={()=>shortcut.toggle(!shortcut.enabled)}><span/></button>
+    {shortcut.failed&&<span role="alert" className="muted">{t('The device shortcut preference could not be saved.')}</span>}
+    {shortcut.status==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
+    {shortcut.status==='fallback'&&shortcut.enabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. The shortcut still works in Solum.')}</span>}
+  </Row>
+}
 
-  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
+
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
   openSent?: () => void
@@ -289,6 +304,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     const find = () => (id && document.getElementById(id)) || document.getElementById(`settings-tab-${to}`)
     navigate(()=>{if (to === tab) find()?.focus();else { focusOn(find); setTab(to); setReset(undefined) }})
   }
+  const languageNames = new Intl.DisplayNames([locale], { type: 'language' })
   const options = (values: readonly [string, MessageKey][]): Option[] => values.map(([value, label]) => ({ value, label: t(label) }))
   function field<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, label: MessageKey, choices?: Option[], hint?: MessageKey) {
     const value = settings[section][key], id = `settings-${section}-${String(key)}`
@@ -303,8 +319,11 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     </Row>
   }
   // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
-  const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id!=="solum-local" && !isChoosing(model.id)).map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
+  const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id!=="solum-local" && !isChoosing(model.id)).map(model => model.id), ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
     .map(id => ({ value: id, disabled:id==="solum-local", label: (id==="solum-local"?t("No model"):modelLabel(id, data.models, t))+(id==="grok"&&!data.models.some(model=>model.id===id&&model.available)?" · "+t("Unavailable"):"") }))
+  // The same controls as in Home. The default itself stays in the list when it is gone, so that nothing else looks chosen.
+  const forDefault = everyModel(data).filter(({ id, available }) => !isChoosing(id) && (available || id === settings.models.defaultProvider)).map(model => ({ ...model, name: modelLabel(model.id, everyModel(data), t) }))
+  const defaultGone = settings.models.defaultProvider !== 'solum-local' && !availabilityOfChoice(everyModel(data), settings.models.defaultProvider)
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
   const forAuto = [...settings.models.providerPriority, ...Object.values(settings.models.taskOverrides)]
   const limited = [...new Set([...data.models.filter(model => model.available && (model.kind === 'cli' && !model.id.includes('/') || !!apiChoice(model.id) || model.kind === 'cli' && forAuto.includes(model.id))).map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
@@ -325,6 +344,12 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'defaultRecordView', 'First view of One DB', options([...VIEW_MODES.map(mode => [mode, mode] as [string, MessageKey]), ['last', 'The view used last']]), 'For the next time that you open One DB. A saved view stays as it was saved.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
+        </Group>
+        <Group title={t('Voice input')} hint={t('This is for the microphone button below the message in Home. What you say becomes text there. Solum keeps no sound of it.')}>
+          {field('general', 'voiceLanguage', 'Spoken language', [{ value: '', label: t('Same as the captions') }, ...CAPTION_LANGUAGES.map(code => ({ value: code, label: languageNames.of(code) ?? code }))])}
+          {field('general', 'voiceSendOnRelease', 'Send as soon as I let go', undefined, 'The whole message is sent, with what was written before. Off, it waits for you to read it.')}
+          {field('general', 'voiceElsewhere', 'Allow speech recognition that may send the sound away', undefined, 'Only used where the speech cannot be recognized on this computer, and never in private mode or for a chat that stays here.')}
+          <div className="px-4 pb-3"><WhereVoiceRuns data={data} language={spokenLanguage(settings, locale)}/></div>
         </Group>
         <LoginItemSetting/>
         <Group title={t('Shortcuts')}>
@@ -365,14 +390,18 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
             <ShortcutRecorder id="settings-general-meetingShortcut" label={t('Meeting shortcut')} value={settings.general.meetingShortcut} disabled={busy}
               onSave={shortcut => change('general', 'meetingShortcut', shortcut)}/>
           </Row>
-          <Row label={t('Captions shortcut')} id="settings-general-captionsShortcut" hint={t('Shows and hides the live captions, while Solum is in front.')}>
+          <Row label={t('Captions shortcut')} id="settings-general-captionsShortcut" hint={t(overApps?.captions.status==='active'?'Shows and hides the live captions from any app.':overApps?.captions.status==='checking'?'Checking whether the global shortcut is available…':'Shows and hides the live captions, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-captionsShortcut" label={t('Captions shortcut')} value={settings.general.captionsShortcut} disabled={busy}
               onSave={shortcut => change('general', 'captionsShortcut', shortcut)}/>
           </Row>
-          <Row label={t('Answer shortcut')} id="settings-general-answerShortcut" hint={t('Opens the live captions and looks for an answer to what was said last, while Solum is in front.')}>
+          {isNativeQuickCapture()&&overApps&&<DeviceSwitch id="native-captions" label={t('Captions over other apps on this device')} shortcut={overApps.captions}
+            hint={t('Off by default. Open captions stay in a small window above the app that you use, and their shortcut works in every app, where it can override another one. Neither turns the microphone on by itself.')}/>}
+          <Row label={t('Answer shortcut')} id="settings-general-answerShortcut" hint={t(overApps?.answer.status==='active'?'Opens the live captions and looks for an answer to what was said last, from any app.':overApps?.answer.status==='checking'?'Checking whether the global shortcut is available…':'Opens the live captions and looks for an answer to what was said last, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-answerShortcut" label={t('Answer shortcut')} value={settings.general.answerShortcut} disabled={busy}
               onSave={shortcut => change('general', 'answerShortcut', shortcut)}/>
           </Row>
+          {isNativeQuickCapture()&&overApps&&<DeviceSwitch id="native-answer" label={t('Global answer shortcut on this device')} shortcut={overApps.answer} disabled={!overApps.captions.enabled}
+            hint={t('Off by default. It needs the captions over other apps, which show the answer, and can override shortcuts in other apps.')}/>}
         </Group>
       </>
       case 'appearance': return <>
@@ -387,7 +416,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Layout')} hint={t('Saved for the next workspace launch.')}>
           {field('appearance','sidebarDefaultOpen','Open sidebar by default')}{field('appearance','inspectorDefaultOpen','Open inspector by default')}
         </Group>
-        {sidebarPresets&&<Group title={t('Sidebar')}><div className="p-3 space-y-4"><SidebarPresetSettings sidebar={sidebarPresets}/><SidebarEditor sidebar={sidebarPresets} data={data}/></div></Group>}
+        {sidebarPresets&&<Group title={t('Sidebar')}><div className="p-3 space-y-4"><SidebarPresetSettings sidebar={sidebarPresets}/><SidebarEditor sidebar={sidebarPresets} data={data} refresh={onData}/></div></Group>}
         <Group title={t('Preferences')}>
           <Row label={t('Reduce motion')} hint={t('System follows the Reduce Motion setting of this computer. On always leaves animations out, and Off keeps them.')}>
             <SegmentedControl label={t('Reduce motion')} value={settings.appearance.reducedMotion} options={options([['system','System'],['on','On'],['off','Off']])} onChange={value => change('appearance','reducedMotion', value as SolumSettings['appearance']['reducedMotion'])}/>
@@ -410,7 +439,8 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Model discovery')}>
           {field('models','newModelNotices','Tell me about new models')}
         </Group>
-        {settings.models.newModelNotices !== false && <ModelSuggestions key={JSON.stringify([data.workspaceKey, settings.privacy.homeLocalOnly, settings.privacy.privateMode, settings.privacy.privateLocalOnly, settings.models.routingMode, settings.models.defaultProvider])} pollMs={0}/>}
+        {settings.models.newModelNotices !== false && <ModelSuggestions key={JSON.stringify([data.workspaceKey, settings.privacy.homeLocalOnly, settings.privacy.privateMode, settings.privacy.privateLocalOnly])} pollMs={0}
+          use={{ settings: settings.models, nameOf: id => data.models.find(model => model.id === id)?.name ?? id, pick: pickModel, used: next => { settingsNow.current=next;setSettings(next); syncSettingsPresentation(next); onSettings(next) } }}/>}
         <LocalModels settings={settings} nameOf={id => data.models.find(model => model.id === id)?.name ?? id} save={save} changed={onData}/>
         {!!consented.length && <Group title={t('Models you let learn from what you send')} hint={t('These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.')}>
           {consented.map(id => <Row key={id} id={`learn-consent-${id}`} label={data.models.find(model => model.id === id)?.name ?? id}>
@@ -419,15 +449,15 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           </Row>)}
         </Group>}
         <Group title={t('Models and budget')}>
-          <Row label={t('Default provider')} id="settings-models-defaultProvider">
-            <select id="settings-models-defaultProvider" aria-label={t('Default provider')} value={settings.models.defaultProvider} onChange={event => { const id = event.target.value; pickModel(id, () => void change('models', 'defaultProvider', id)) }}>
-              {providerOptions.map(option => <option key={option.value} value={option.value} disabled={option.disabled}>{option.label}</option>)}
-            </select>
+          <Row label={t('Default provider')} id="settings-models-defaultProvider" hint={t('For every message without a choice of its own. A version and Fast mode are here only where the program really offers them.')}>
+            <HomeModelControls models={forDefault} picked={settings.models.defaultProvider} defaultModel="solum-local" disabled={false} setting={{ id: 'settings-models-defaultProvider', label: t('Default provider') }}
+              change={({ modelId: id }) => { if (id) pickModel(id, () => void change('models', 'defaultProvider', id)) }}/>
           </Row>
+          {defaultGone && <div className="settings-list"><p role="status">{t('The default model is not available now. No other model answers in its place. Choose another one here.')}</p></div>}
           {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
-          {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task, and a project when the work will last; workers never start without separate exact approval.')}
+          {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task, and a project when the work will last; workers never start without separate exact approval. For something at a set time, it shows a scheduled job, which is saved only after your yes.')}
           {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],...(settings.models.whenOffline==='wait'?[['wait','Wait until there is a connection'] as [string,MessageKey]]:[]),['tell','Only tell me']]),'This choice counts only in incognito. The chat on Home says when a model cannot be reached and keeps your words in the field, so that you can send them again. Nothing is sent later by itself.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
             <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>

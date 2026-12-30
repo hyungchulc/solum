@@ -5,7 +5,7 @@ import type { MeetingSummary as Summary } from '../../../../packages/core/src/me
 import type { Bootstrap, OneDbRecord } from '../api'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
-import { MODE_NAMES } from '../modelChoice'
+import { everyModel, MODE_NAMES } from '../modelChoice'
 import { useApi } from '../workspace'
 import { Markdown } from './Markdown'
 import { MeetingTodos } from './MeetingTodos'
@@ -61,11 +61,11 @@ export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, 
   const [picked, setPicked] = useState(LOCAL)
   const [onDevice, setOnDevice] = useState(false)
   const modelId = picked || defaultModel
-  const model = data.models.find(({ id }) => id === modelId)
+  const model = everyModel(data).find(({ id }) => id === modelId)
   // Whatever is said to stay here is also asked for that way, so solumd refuses if the model has moved elsewhere since.
   const here = onDevice || modelId === LOCAL || model?.kind === 'local'
   const count = formatNumber(locale, lines.reduce((sum, { text }) => sum + text.length, 0))
-  const nameOf = (id: string) => data.models.find(item => item.id === id)?.name ?? id
+  const nameOf = (id: string) => everyModel(data).find(item => item.id === id)?.name ?? id
   const stale = !!work && !sameSource(work.of, meeting)
   // Only over the meeting as it is on the screen, where the user can compare them.
   const save = () => run('summary', async () => {
@@ -89,7 +89,7 @@ export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, 
       : !!lines.length && <>
         {work?.problem && <p role="alert">{work.problem}</p>}
         <div className="flex flex-wrap items-center gap-3">
-          <ModelPicker models={data.models} label={t('Model for summaries')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked} learn={learn}/>
+          <ModelPicker models={data.models} every={everyModel(data)} label={t('Model for summaries')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked} learn={learn}/>
           <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
           <button className="btn" onClick={() => void summaries.make(meeting, modelId, here)}><Sparkles/>{t('Summarize')}</button>
         </div>

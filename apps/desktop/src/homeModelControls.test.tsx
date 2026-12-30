@@ -4,6 +4,7 @@ import {afterEach,describe,expect,it,vi} from 'vitest'
 import {useState} from 'react'
 import {HomeModelControls} from './components/HomeModelControls'
 import {HomeView} from './components/HomeView'
+import {ModelPicker} from './components/ModelPicker'
 import {TimelineConversation} from './components/TimelineConversation'
 import type {Bootstrap,Effort} from './api'
 import {DEFAULT_SOLUM_SETTINGS} from '../../../packages/core/src/settings/settings'
@@ -195,6 +196,43 @@ describe('shared exact model selector',()=>{
     await waitFor(()=>expect(daemon.ask).toHaveBeenCalledTimes(1))
     expect(daemon.ask.mock.lastCall?.[0]).toMatchObject({message:'Synthetic question',modelId:'codex/fixture-one/fast',effort:'low'})
     expect(daemon.read().conversation?.id).toBe('continuous')
+  })
+  it('uses an exact default with Fast in Home and Timeline while nothing is chosen there, and says when it is gone',async()=>{
+    const daemon=mockHome('key'),DEFAULT='codex/fixture-one/fast'
+    const data={settings:DEFAULT_SOLUM_SETTINGS,workspaceKey:'key',workspaceDir:'/synthetic',models:models.filter(row=>!row.provider),homeModels:models,evaluatedDashboards:[],records:[],savedViews:[],memoryStatuses:[]} as unknown as Bootstrap
+    const both=(rows:Entry[])=><><div data-testid="home"><HomeView data={{...data,homeModels:rows}} refresh={async()=>{}} visible picked="" defaultModel={DEFAULT} selectModel={()=>{}}/></div>
+      <div data-testid="timeline"><TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={rows} modelDefault={DEFAULT}/></div></>
+    const view=render(both(models)),surfaces=['home','timeline'].map(id=>within(view.getByTestId(id)))
+    for(const surface of surfaces){
+      const provider=surface.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
+      await waitFor(()=>expect(provider.disabled).toBe(false))
+      expect(provider.selectedOptions[0].textContent).toBe('Codex · Default')
+      expect((surface.getByRole('combobox',{name:'Model version'}) as HTMLSelectElement).value).toBe('codex/fixture-one')
+      expect(surface.getByRole('button',{name:'Fast mode'}).getAttribute('aria-pressed')).toBe('true')
+    }
+    // A choice here is one of its own, and without it the default is back.
+    fireEvent.click(surfaces[0].getByRole('button',{name:'Fast mode'}))
+    await waitFor(()=>expect(daemon.read().draft.modelId).toBe('codex/fixture-one'))
+    fireEvent.change(surfaces[0].getByRole('combobox',{name:'Chat model'}),{target:{value:''}})
+    await waitFor(()=>expect(daemon.read().draft.modelId).toBeUndefined())
+    expect(surfaces[0].getByRole('button',{name:'Fast mode'}).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.change(surfaces[0].getByRole('textbox',{name:'Message Solum'}),{target:{value:'Kept words'}})
+    view.rerender(both(models.filter(row=>row.serviceTier!=='fast')))
+    for(const surface of surfaces){
+      expect(surface.getByText(/^The default model from Settings is not available now/)).toBeTruthy()
+      expect((surface.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).selectedOptions[0].textContent).toBe(DEFAULT+' · Unavailable')
+    }
+    expect((surfaces[0].getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true)
+    expect((surfaces[0].getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement).value).toBe('Kept words')
+    expect(daemon.ask).not.toHaveBeenCalled()
+  })
+  it('names an exact default where only whole programs can be chosen, and says when it is gone',()=>{
+    const picker=(every:Entry[])=><ModelPicker models={models.filter(row=>!row.provider)} every={every} label="Model" picked="" defaultModel="codex/fixture-one" disabled={false} onChange={()=>{}}/>
+    const {rerender}=render(picker(models))
+    expect([select('Model').options[0].textContent,select('Model').options[0].disabled]).toEqual(['Workspace default: Fixture One',false])
+    expect([...select('Model').options].map(item=>item.value)).toEqual(['','solum-local','auto','codex','claude'])
+    rerender(picker([]))
+    expect([select('Model').options[0].textContent,select('Model').options[0].disabled]).toEqual(['Workspace default: codex/fixture-one · Unavailable',true])
   })
   it('keeps ordinary draft notices collapsed while preserving clear web and local-only warnings',async()=>{
     mockHome('key')

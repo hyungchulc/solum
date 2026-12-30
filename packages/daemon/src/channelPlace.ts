@@ -24,7 +24,7 @@ export function messengerSituation({ lines, now, records }: Pick<AskedInChat, "l
     ...times,
     ...(lines.length > 1 ? ["Its lines were sent one after the other and are one message. Give one answer to all of it. A later line corrects an earlier one."] : []),
     "Write a short, plain message as one does in a chat: no headings, no tables, no other Markdown, and no source labels such as [R1] or [M1].",
-    "From here you can only read and answer. You can make, change or send nothing: no dashboard, task, event, note or setting. When the user really asks for that, say that it can be done in the Solum app, a dashboard on Home there. A message that only mentions such a thing is a question like any other.",
+    "From here you can only read and answer. You can make, change or send nothing: no dashboard, task, event, note, repeating job or setting. When the user really asks for that, say that it can be done in the Solum app, a dashboard on Home there. A message that only mentions such a thing is a question like any other.",
     ...(records ? [] : ["You do not see the tasks, events and notes of the user here. When the message asks about them, say so, and that they can be switched on for this chat under Connections in Solum. Do not guess."]),
   ].join("\n");
 }

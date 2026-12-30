@@ -98,6 +98,8 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ["models.defaultProvider", "codex", "solum-local", "solum-local"], ["models.defaultProvider", "solum-local", "codex", "solum-local"], ["models.defaultProvider", "codex", "claude", "claude"],
   // By its name alone nobody knows where it runs.
   ["models.defaultProvider", "ollama/big-cloud", "claude", "claude"], ["models.defaultProvider", "ollama", "claude", "ollama"],
+  // An exact version and Fast are another model too, so a restore neither turns Fast on nor changes the version.
+  ["models.defaultProvider", "codex/a/fast", "codex/a", "codex/a"], ["models.defaultProvider", "codex/a/fast", "solum-local", "solum-local"],
   ...[["wait", "wait", "wait"], ["local", "local", "local"], ["wait", "tell", "tell"], ["tell", "wait", "tell"], ["wait", "local", "tell"], ["local", "wait", "tell"]].map((all) => ["models.whenOffline", ...all] as [string, unknown, unknown, unknown]),
   ["models.providerPriority", ["codex", "claude", "ollama"], ["ollama", "claude"], ["ollama", "claude"]], ["models.providerPriority", ["ollama"], ["codex", "ollama"], ["ollama"]],
   ["models.taskOverrides", { coding: "codex", chat: "ollama" }, { chat: "claude", analysis: "grok" }, { chat: "ollama", coding: "", analysis: "grok", quick_lookup: "", summary: "", writing: "", local_private: "" }],
@@ -112,11 +114,12 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ...["advanced.dataRetentionDays", "advanced.shrinkCapturePicturesDays", "advanced.soundRetentionDays", "advanced.trashRetentionDays", "privacy.sentRetentionDays"]
     .flatMap((path) => [[path, 7, 0, 0], [path, 0, 7, 0], [path, 7, 90, 90], [path, 90, 7, 90]] as [string, unknown, unknown, unknown][]),
   ["advanced.backupsKept", 1, 9, 9], ["advanced.backupsKept", 9, 1, 1],
-  ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["memory.embeddingModel", "nomic", "", "nomic"],
+  ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["general.voiceLanguage", "ja-JP", "", "ja-JP"], ["memory.embeddingModel", "nomic", "", "nomic"],
   ["models.limitWarnings", false, true, false], ["models.limitWarningPct", 50, 90, 50],
   // What leaves this computer for Home, and what private mode takes out: on in either is less.
   ...["privacy.homeLocalOnly", "privacy.privateMode", "privacy.privateLocalOnly"].flatMap((path) => [[path, true, false, true], [path, false, true, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
-  ...["privacy.homeWebSearch", "models.autoTaskProposals"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
+  // The sound of voice input goes away, and what was said goes out unread, only where the user has it so now.
+  ...["privacy.homeWebSearch", "models.autoTaskProposals", "general.voiceElsewhere", "general.voiceSendOnRelease"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
   ["privacy.privateNames", ["Old", "Both"], ["Both", "New"], ["Both", "New", "Old"]], ["privacy.privateNames", [], ["New"], ["New"]],
 ];
 
