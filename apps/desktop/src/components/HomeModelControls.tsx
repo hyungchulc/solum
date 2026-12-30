@@ -81,6 +81,7 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
   const fast=base&&options.find(c=>c.serviceTier==='fast'&&sameModel(c,base)&&c.available)
   const fastOn=selected?.serviceTier==='fast'
   const fastPeer=fastOn?base:fast
+  const fastHint=!fastPeer&&options.some(item=>item.serviceTier==='fast'&&item.available)?t('Fast mode appears here when you choose a version that has it.'):undefined
   const [confirmation,setConfirmation]=useState<{from:string;to:string}>()
   useEffect(()=>{if(confirmation&&(confirmation.from!==id||confirmation.to!==fast?.id||disabled))setConfirmation(undefined)},[confirmation,id,fast?.id,disabled])
   function applyChoice(next:string) {
@@ -117,10 +118,10 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
     <select className="field model-picker home-model-provider" aria-label={t('Chat model')} title={t('Provider')} value={provider==='solum-local'?'__no_ai__':provider} disabled={disabled} onChange={e=>{const next=e.target.value;if(next===''||providers.some(item=>item.id===next&&item.available))choose(next)}}>
       {provider==='solum-local'&&<option value="__no_ai__" disabled>{t('No model')}</option>}
       {provider!=='solum-local'&&!providers.some(item=>item.id===provider)&&<option value={provider} disabled>{selected?.name??provider} · {t('Unavailable')}</option>}
-      {providers.map(item=><option key={item.id} value={item.id} disabled={!item.available}>{name(item)}{!item.available?' · '+t('Unavailable'):''}</option>)}
+      {providers.map(item=><option key={item.id} value={item.id} disabled={!item.available}>{name(item)}{!picked&&item.id===provider?' · '+t('Default'):''}{!item.available?' · '+t('Unavailable'):''}</option>)}
       {picked&&defaultModel!=='solum-local'&&<option value="">{t('Use settings default')}</option>}
     </select>
-    {canVersion&&<select key={"version:"+provider} className="field model-picker home-model-version" aria-label={t('Model version')} title={selectedFamily?.name??base?.name??selected?.name} value={selectedFamily?.representative.id??base?.id??(selected&&variant(selected)?selected.id:'')} disabled={disabled||(!standard.length&&!base)}
+    {canVersion&&<select key={"version:"+provider} className="field model-picker home-model-version" aria-label={t('Model version')} title={[selectedFamily?.name??base?.name??selected?.name,fastHint].filter(Boolean).join('\n')} aria-description={fastHint} value={selectedFamily?.representative.id??base?.id??(selected&&variant(selected)?selected.id:'')} disabled={disabled||(!standard.length&&!base)}
       onChange={event=>{const next=event.target.value;if(!next||versions.some(item=>item.id===next&&item.available))chooseVersion(next)}}>
       <option value="">{t('Provider chooses model')}</option>
       {!base&&selected&&variant(selected)&&<option value={selected.id} disabled>{selected.name} · {t('Unavailable')}</option>}

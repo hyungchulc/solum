@@ -61,6 +61,7 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
       {detailsExist&&<details ref={details} className="chat-answer-details">
         <summary><ChevronRight/>{t('Answer details')}{count>0&&<> · {t('Sources ({count})',{count})}</>}</summary>
         <div className="chat-answer-detail-body">
+          {/^codex\/.+\/fast$/.test(answer.modelUsed)&&<p className="muted">{t('Fast mode was asked for. Solum is not told whether the provider used it.')}</p>}
           {answer.routing&&<p className="routing-rationale"><span>{t(answer.routing.mode?MODE_NAMES[answer.routing.mode]:'Routing rationale')}</span> {whyText(answer.routing,locale)}</p>}
           {answer.web&&<AnswerSources sources={answer.web.pages.map(page=>({...page,kind:'page'}))} searched={answer.web.searched}/>}
           {answer.recordContext&&<RecordContextSources context={answer.recordContext} records={records} onOpenRecord={onOpenRecord}/>}

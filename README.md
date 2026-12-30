@@ -44,10 +44,12 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 
 ### One DB
 
-- **Task execution target.** Open an existing One DB task to preview its current routing and explicitly save or clear the target (a named delegate, Auto, this computer, or cloud). This changes a preference and records an audit decision; it does not dispatch a task. The app refuses stale selector changes. Actual execution and packaged-app verification remain separate.
+- **First view.** **Settings → General → First view of One DB** says whether it opens as a table (as it does unless you change that), a board, a gallery or a calendar, or as you used it last on this computer. Saved views stay as they were saved.
+- **Task execution target.** Choose the target of a One DB task (a named delegate, Auto, this computer, or cloud) when you make it, or open an existing one to preview its current routing and explicitly save or clear the target. A target that you chose is shown on the task in the table and on the board. This changes a preference and records an audit decision; it does not dispatch a task. The app refuses stale selector changes. Actual execution and packaged-app verification remain separate.
 
 - **One local store.** Tasks, events, notes, projects, captures, meetings and dashboards live in one SQLite (WAL) database through Node's built-in `node:sqlite`.
 - **Five views.** Table, Board, Gallery, Calendar and Dashboard. Saved views keep filters, sorting and grouping, and can be pinned to the sidebar. Records can link to each other and carry their own properties.
+- **Who made it.** Filter or sort by **Made by** to see what came from a calendar, a plugin, an agent, a paired device, an import or yourself. **Settings → Connections → What adds records by itself** lists what can add records without you, whether it is on, and where to switch it off.
 - **Notes.** A block menu (type `/`), checklists you can tick, and properties.
 - **Your other calendars, read only.** Under **Connections → Calendars**, add a calendar by its `.ics` or `webcal:` address, or an account over CalDAV (iCloud, Fastmail, Nextcloud) with a password for apps, and choose which of its calendars Solum reads. Their events come into One DB and stay up to date, with repeating ones for a window of time. What you change here is not written back yet, and no real server has been tried yet. See [docs/calendar.md](docs/calendar.md).
 - **Trash and history.** Deleted records go to the trash and can be restored. Earlier versions of a record can be viewed and restored.
