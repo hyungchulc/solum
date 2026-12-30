@@ -31,6 +31,13 @@ import { StatusPill } from './ui'
  *
  * What it does:
  *
+ * - **Selection source carries an immutable identity, and everything binds to it.** `anchorSource` is required: a
+ *   frozen screen's capture/snapshot id (`captureId`), a Timeline frame's record id (and picture attachment when
+ *   it has one), or a record attachment's record id + attachment id, optionally with the capture time `at`. A
+ *   source without a usable identity disables Prepare and consent with a hint. Changing the source (the same box
+ *   and route on another frame or attachment, or another screen capture) aborts an in-flight Prepare, clears the
+ *   shown preview result and clears the crop consent, so a late answer for the previous source is ignored and
+ *   consent given for one source can never ride on another.
  * - **Normalized region box + preview.** Left, top, width and height are fractions of the frame from 0 to 1. The
  *   preview is a schematic rectangle drawn from those numbers only — the card never reads, cuts, stores or shows
  *   the original picture or any pixel of it. A box outside the frame, or a width or height of 0, keeps Prepare
@@ -44,11 +51,11 @@ import { StatusPill } from './ui'
  *   optional `modelId` / `providerId`. Nothing in the card can assert picture support or a destination, so a
  *   user cannot check a box to make an unsupported model look vision-capable. When the route changes, an
  *   in-flight Prepare is aborted and the shown result is cleared.
- * - **Crop consent binds the exact region and route.** The consent control stores the region box, picture size,
- *   maximum edge and route values it was given for, and the request sends `userConfirmedCrop: true` only while
- *   all of them are still exactly those values; changing the region, picture size or selected route clears the
- *   consent (editing only the question keeps it). Without it the daemon answers `confirmation_required`, which
- *   the card shows as blocked like any other refusal.
+ * - **Crop consent binds the exact region, route and selection source.** The consent control stores the region box,
+ *   picture size, maximum edge, route values and the source identity it was given for, and the request sends
+ *   `userConfirmedCrop: true` only while all of them are still exactly those values; changing the region, picture
+ *   size, selected route or source clears the consent (editing only the question keeps it). Without it the daemon
+ *   answers `confirmation_required`, which the card shows as blocked like any other refusal.
  * - **Prepare.** Calls `client.prepare(request, signal)` — the body of `POST /api/annotations/prepare`: the
  *   version 1 annotation (anchor, region, no marks, optional question), `destination`, `modelSupportsVision`,
  *   `userConfirmedCrop`, optional `modelId` / `providerId` and optional `imageSize` / `maxEdge`. Workspace privacy
@@ -66,10 +73,10 @@ import { StatusPill } from './ui'
  * - **Loading / error / retry.** `aria-busy` and a `Loading…` status while busy; Prepare is disabled in flight.
  *   A failed Prepare shows only a generic alert with `Try again` — the rejection text (which can carry a path,
  *   SQL or a token) is never shown.
- * - **Source identity / stale safety.** Changing `client`, `workspaceKey` or the route, or unmounting, aborts an
- *   in-flight Prepare, ignores late answers and clears what was shown (a new client or workspace resets the
- *   whole composer, the form included). Editing any field clears the shown result and aborts an in-flight
- *   Prepare, so a result can never belong to different values than the ones on screen.
+ * - **Source identity / stale safety.** Changing `client`, `workspaceKey`, the route or the selection source, or
+ *   unmounting, aborts an in-flight Prepare, ignores late answers and clears what was shown (a new client or
+ *   workspace resets the whole composer, the form included). Editing any field clears the shown result and aborts
+ *   an in-flight Prepare, so a result can never belong to different values than the ones on screen.
  *
  * Copy for the card lives in `COPY` below and is rendered through expressions; the locale catalogs
  * (`i18n/locales/*`) are a hot file this lane does not edit (AGENTS.md §1), so the labels move into EN/KO/JA
@@ -77,11 +84,11 @@ import { StatusPill } from './ui'
  * use `t()`.
  */
 
-/** What the annotation is drawn on. The card fills in the time (`at`) when it builds the request. */
+/** What the annotation is drawn on. Every kind carries an immutable identity that consent and preview bind to. */
 export type AnnotationAnchorInput =
-  | { kind: 'screen' }
-  | { kind: 'frame'; recordId: string; picture?: string }
-  | { kind: 'attachment'; recordId: string; attachmentId: string }
+  | { kind: 'screen'; captureId: string; at?: number }
+  | { kind: 'frame'; recordId: string; picture?: string; at?: number }
+  | { kind: 'attachment'; recordId: string; attachmentId: string; at?: number }
 
 /** The anchor as it goes over the wire, with the millisecond time the selection was prepared at. */
 export type AnnotationAnchorOut =
@@ -187,8 +194,12 @@ export interface AnnotationComposerCardProps {
   workspaceKey?: string
   /** Accessible name of the region and its visible heading. */
   heading?: string
-  /** What the selection is drawn on (screen, Timeline frame or attachment). Defaults to the current screen. */
-  anchorSource?: AnnotationAnchorInput
+  /**
+   * What the selection is drawn on, with the immutable identity of that frozen source (a screen capture/snapshot
+   * id, a Timeline frame record, or a record attachment). Required: consent and the shown result bind to it, and a
+   * source without a usable identity cannot be prepared or consented to.
+   */
+  anchorSource: AnnotationAnchorInput
 }
 
 /** The card's copy, rendered through expressions so it can move into the locale catalogs as one block. */
@@ -196,6 +207,12 @@ const COPY = {
   intro: 'Pick the region as fractions of the frame, add a short question, then prepare. Nothing here reads, cuts or shows the original picture or its pixels.',
   previewOnlyPill: 'Preview only — nothing is sent or recorded',
   nonRecordingNotice: 'Preparing is a local preview. This card sends nothing to a model and writes nothing to "What leaves your computer" (the sent log); recording belongs to the step that actually sends a request.',
+  sourceTitle: 'Selection source (read-only)',
+  sourceScreen: 'Frozen screen capture · {id}',
+  sourceFrame: 'Timeline frame {id}',
+  sourceFramePicture: 'Timeline frame {id} · picture {picture}',
+  sourceAttachment: 'Attachment {attachmentId} · record {recordId}',
+  anchorInvalid: 'The selection source has no immutable identity (a screen capture id, a frame record id or a record attachment), so nothing can be prepared or consented.',
   regionTitle: 'Selected region (normalized, 0 to 1)',
   regionHint: 'Left and top are the top-left corner; width and height are the box size. The box must stay inside the frame.',
   regionX: 'Left (x)',
@@ -220,9 +237,9 @@ const COPY = {
   consentTitle: 'Crop send consent',
   consentLabel: 'I allow sending the crop of this exact region to this exact route',
   consentBound: 'Bound to: {region} → {route}',
-  consentBoundNote: 'Consent is bound to this region and route. It sends the confirmation flag only — nothing is transmitted here.',
-  consentHint: 'Changing the region, the picture size or the selected route clears this consent.',
-  consentUnavailable: 'Fix the region and picture size before giving consent.',
+  consentBoundNote: 'Consent is bound to this region, route and selection source. It sends the confirmation flag only — nothing is transmitted here.',
+  consentHint: 'Changing the region, the picture size, the selected route or the selection source clears this consent.',
+  consentUnavailable: 'Fix the region, picture size and selection source before giving consent.',
   pictureTitle: 'Original picture size (optional, whole pixels)',
   pictureHint: 'Only used to compute the crop rectangle. The picture itself is never read here.',
   pictureWidth: 'Picture width (px)',
@@ -365,14 +382,68 @@ function readRoute(route: unknown): RouteView {
   }
 }
 
+/** The latest time a JavaScript `Date` holds, in milliseconds since 1970 (the core annotation time bound). */
+const LATEST_TIME = 8_640_000_000_000_000
+
+/** An optional capture time: absent, a valid millisecond time, or invalid (`undefined`). */
+function readAnchorTime(value: unknown): number | null | undefined {
+  if (value === undefined) return null
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > LATEST_TIME) return undefined
+  return value
+}
+
+interface AnchorView {
+  /** Immutable identity of the frozen source; consent and the shown result bind to it. */
+  key: string
+  at: number | null
+  kind: 'screen' | 'frame' | 'attachment'
+  captureId?: string
+  recordId?: string
+  picture?: string
+  attachmentId?: string
+}
+
 /**
- * What the crop consent is bound to: the exact region box, picture size, maximum edge and route. The consent
- * control stores this value and the request sends `userConfirmedCrop: true` only while the current values still
- * produce the same key, so a changed region or route can never ride on an earlier approval.
+ * Reads the required selection source fail-closed: every kind needs its immutable identity (screen capture id, frame
+ * record id / picture attachment, record attachment id) and a valid capture time when one is given. A source
+ * without a usable identity answers `undefined`, so nothing can be prepared or consented to for it.
  */
-function consentKeyOf(region: AnnotationRegionBox | undefined, picture: PictureInput, route: RouteView): string | undefined {
-  if (!region || !picture.ok) return undefined
+function readAnchorSource(source: unknown): AnchorView | undefined {
+  if (!isDict(source)) return undefined
+  const at = readAnchorTime(source.at)
+  if (at === undefined) return undefined
+  if (source.kind === 'screen') {
+    const captureId = readRouteId(source.captureId)
+    if (!captureId) return undefined
+    return { key: JSON.stringify(['screen', captureId, at]), at, kind: 'screen', captureId }
+  }
+  if (source.kind === 'frame') {
+    const recordId = readRouteId(source.recordId)
+    if (!recordId) return undefined
+    const picture = source.picture === undefined ? undefined : readRouteId(source.picture)
+    if (source.picture !== undefined && !picture) return undefined
+    return { key: JSON.stringify(['frame', recordId, picture ?? null, at]), at, kind: 'frame', recordId, ...(picture !== undefined && { picture }) }
+  }
+  if (source.kind === 'attachment') {
+    const recordId = readRouteId(source.recordId), attachmentId = readRouteId(source.attachmentId)
+    if (!recordId || !attachmentId) return undefined
+    return { key: JSON.stringify(['attachment', recordId, attachmentId, at]), at, kind: 'attachment', recordId, attachmentId }
+  }
+  return undefined
+}
+
+/**
+ * What the crop consent is bound to: the exact region box, picture size, maximum edge, route and selection source
+ * identity. The consent control stores this value and the request sends `userConfirmedCrop: true` only while the
+ * current values still produce the same key, so a changed region, route or source can never ride on an earlier
+ * approval.
+ */
+function consentKeyOf(
+  region: AnnotationRegionBox | undefined, picture: PictureInput, route: RouteView, anchorKey: string | undefined,
+): string | undefined {
+  if (!region || !picture.ok || anchorKey === undefined) return undefined
   return JSON.stringify([
+    anchorKey,
     region.x, region.y, region.width, region.height,
     picture.imageSize ? [picture.imageSize.width, picture.imageSize.height] : null,
     picture.maxEdge ?? null,
@@ -381,7 +452,7 @@ function consentKeyOf(region: AnnotationRegionBox | undefined, picture: PictureI
 }
 
 function buildRequest(
-  form: FormState, anchorSource: AnnotationAnchorInput, at: number, route: RouteView, userConfirmedCrop: boolean,
+  form: FormState, anchorView: AnchorView, route: RouteView, userConfirmedCrop: boolean, now: number,
 ): AnnotationPrepareRequest | undefined {
   const region = readFormRegion(form)
   if (!region) return undefined
@@ -389,10 +460,11 @@ function buildRequest(
   if ([...question].length > ANNOTATION_LIMITS.question) return undefined
   const picture = readFormPicture(form)
   if (!picture.ok) return undefined
-  const anchor: AnnotationAnchorOut = anchorSource.kind === 'frame'
-    ? { kind: 'frame', recordId: anchorSource.recordId, at, ...(anchorSource.picture ? { picture: anchorSource.picture } : {}) }
-    : anchorSource.kind === 'attachment'
-      ? { kind: 'attachment', recordId: anchorSource.recordId, attachmentId: anchorSource.attachmentId, at }
+  const at = anchorView.at ?? now
+  const anchor: AnnotationAnchorOut = anchorView.kind === 'frame'
+    ? { kind: 'frame', recordId: anchorView.recordId!, at, ...(anchorView.picture ? { picture: anchorView.picture } : {}) }
+    : anchorView.kind === 'attachment'
+      ? { kind: 'attachment', recordId: anchorView.recordId!, attachmentId: anchorView.attachmentId!, at }
       : { kind: 'screen', at }
   return {
     annotation: {
@@ -480,7 +552,7 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
  * question, the selected route read-only, region-and-route-bound crop consent, and Prepare (showing the fixed
  * image-send decision and reason code plus the crop geometry). It sends nothing and writes no sent-log entry.
  */
-export function AnnotationComposerCard({ client, route, workspaceKey, heading = 'Annotation preview', anchorSource = { kind: 'screen' } }: AnnotationComposerCardProps) {
+export function AnnotationComposerCard({ client, route, anchorSource, workspaceKey, heading = 'Annotation preview' }: AnnotationComposerCardProps) {
   const { t, locale } = useI18n()
   const baseId = useId()
   const fieldId = (name: string) => `${baseId}-${name}`
@@ -501,7 +573,7 @@ export function AnnotationComposerCard({ client, route, workspaceKey, heading = 
     prepareGen.current += 1
   }, [])
 
-  /** Clears whatever Prepare showed: used by every edit, consent toggle and route change. */
+  /** Clears whatever Prepare showed: used by every edit, consent toggle and route/source change. */
   const clearResult = () => {
     setPrepared(undefined)
     setPrepareFailed(false)
@@ -523,11 +595,15 @@ export function AnnotationComposerCard({ client, route, workspaceKey, heading = 
     }
   }, [cancelPrepare, client, workspaceKey])
 
+  const anchorView = readAnchorSource(anchorSource)
+  const anchorKey = anchorView?.key
   const routeView = readRoute(route)
   const routeKey = JSON.stringify([routeView.destination, routeView.modelSupportsVision, routeView.modelId ?? null, routeView.providerId ?? null])
+  const sourceKey = JSON.stringify([routeKey, anchorKey ?? null])
 
-  // A different selected route is different values: abort an in-flight Prepare, clear the shown result and drop
-  // the crop consent, which was bound to the route that changed.
+  // A different selected route or selection source is different values: abort an in-flight Prepare, clear the
+  // shown result and drop the crop consent, which was bound to the route and source that changed. A late answer
+  // for the previous route or source therefore never shows, and consent for one source never rides on another.
   useEffect(() => {
     cancelPrepare()
     setPrepareBusy(false)
@@ -535,7 +611,7 @@ export function AnnotationComposerCard({ client, route, workspaceKey, heading = 
     setPrepareFailed(false)
     setUnreadable(false)
     setConsent(undefined)
-  }, [cancelPrepare, routeKey])
+  }, [cancelPrepare, sourceKey])
 
   /** Any edit aborts an in-flight Prepare and clears what was shown: a result never belongs to other values. */
   const edit = (patch: Partial<FormState>) => {
@@ -551,9 +627,9 @@ export function AnnotationComposerCard({ client, route, workspaceKey, heading = 
   const picture = readFormPicture(form)
   const questionLength = [...form.question.trim()].length
   const questionTooLong = questionLength > ANNOTATION_LIMITS.question
-  const formValid = !!region && picture.ok && !questionTooLong
+  const formValid = !!region && picture.ok && !questionTooLong && anchorView !== undefined
 
-  const currentConsent = consentKeyOf(region, picture, routeView)
+  const currentConsent = consentKeyOf(region, picture, routeView, anchorKey)
   const confirmed = currentConsent !== undefined && consent === currentConsent
 
   const toggleConsent = (checked: boolean) => {
@@ -564,7 +640,8 @@ export function AnnotationComposerCard({ client, route, workspaceKey, heading = 
   }
 
   const onPrepare = async () => {
-    const request = buildRequest(form, anchorSource, Date.now(), routeView, confirmed)
+    if (!anchorView) return
+    const request = buildRequest(form, anchorView, routeView, confirmed, Date.now())
     if (!request) return
     const mine = ++prepareGen.current
     prepareAbort.current?.abort()
@@ -594,6 +671,15 @@ export function AnnotationComposerCard({ client, route, workspaceKey, heading = 
     : ''
   const routeLabel = [routeView.destination === 'local' ? COPY.destinationLocalShort : COPY.destinationCloudShort,
     routeView.modelId ?? routeView.providerId].filter(Boolean).join(' · ')
+  const sourceLabel = anchorView === undefined
+    ? undefined
+    : anchorView.kind === 'screen'
+      ? fill(COPY.sourceScreen, { id: anchorView.captureId ?? '' })
+      : anchorView.kind === 'frame'
+        ? anchorView.picture
+          ? fill(COPY.sourceFramePicture, { id: anchorView.recordId ?? '', picture: anchorView.picture })
+          : fill(COPY.sourceFrame, { id: anchorView.recordId ?? '' })
+        : fill(COPY.sourceAttachment, { attachmentId: anchorView.attachmentId ?? '', recordId: anchorView.recordId ?? '' })
 
   return (
     <section
@@ -682,6 +768,13 @@ export function AnnotationComposerCard({ client, route, workspaceKey, heading = 
             <p className="muted" data-invalid="picture">{picture.maxEdgeOnly ? COPY.maxEdgeInvalid : COPY.pictureInvalid}</p>
           )}
         </fieldset>
+
+        <div className="space-y-2" data-source>
+          <h3 className="font-medium">{COPY.sourceTitle}</h3>
+          {sourceLabel !== undefined
+            ? <p>{sourceLabel}</p>
+            : <p className="muted" data-invalid="source">{COPY.anchorInvalid}</p>}
+        </div>
 
         <div className="space-y-2" data-route>
           <h3 className="font-medium">{COPY.routeTitle}</h3>

@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ANNOTATION_LIMITS } from '../../../packages/core/src/capture/annotation'
 import { ANNOTATION_IMAGE_SEND_REASONS, type AnnotationImageSendReason } from '../../../packages/core/src/capture/annotationPolicy'
 import {
-  AnnotationComposerCard, type AnnotationComposerClient, type AnnotationComposerCardProps, type AnnotationPrepareAnswer,
-  type AnnotationPrepareRequest, type AnnotationRoute,
+  AnnotationComposerCard, type AnnotationAnchorInput, type AnnotationComposerClient, type AnnotationComposerCardProps,
+  type AnnotationPrepareAnswer, type AnnotationPrepareRequest, type AnnotationRoute,
 } from './components/AnnotationComposerCard'
 import { initializeI18n } from './i18n'
 
 const NOW = 1_700_000_000_000
 const cloudRoute: AnnotationRoute = { destination: 'cloud', modelSupportsVision: false }
+const screenSource: AnnotationAnchorInput = { kind: 'screen', captureId: 'screen-1' }
 
 const allowedAnswer = (): AnnotationPrepareAnswer => ({
   context: {
@@ -64,7 +65,7 @@ const deferred = <T,>() => {
 }
 
 const mount = (client: AnnotationComposerClient, props: Partial<AnnotationComposerCardProps> = {}) =>
-  render(<AnnotationComposerCard client={client} route={cloudRoute} workspaceKey="ws-a" {...props} />)
+  render(<AnnotationComposerCard client={client} route={cloudRoute} anchorSource={screenSource} workspaceKey="ws-a" {...props} />)
 
 const region = () => screen.getByRole('region', { name: 'Annotation preview' })
 const prepareButton = () => screen.getByRole('button', { name: 'Prepare' }) as HTMLButtonElement
@@ -151,7 +152,7 @@ describe('AnnotationComposerCard (non-recording Prepare/Preview)', () => {
     expect(prepareButton().disabled).toBe(true)
     expect(consentBox().disabled).toBe(true)
     expect(document.querySelector('[data-invalid="region"]')?.textContent).toContain('width and height above 0')
-    expect(screen.getByText('Fix the region and picture size before giving consent.')).toBeTruthy()
+    expect(screen.getByText('Fix the region, picture size and selection source before giving consent.')).toBeTruthy()
 
     // Running past the frame edge is refused, not clipped.
     fireEvent.change(field('Width'), { target: { value: '0.6' } })
@@ -210,7 +211,7 @@ describe('AnnotationComposerCard (non-recording Prepare/Preview)', () => {
 
     // The screen hands over a real local vision route; the card only reads it.
     const localRoute: AnnotationRoute = { destination: 'local', modelSupportsVision: true, modelId: 'vision-1', providerId: 'local-llm' }
-    view.rerender(<AnnotationComposerCard client={client} route={localRoute} workspaceKey="ws-a" />)
+    view.rerender(<AnnotationComposerCard client={client} route={localRoute} anchorSource={screenSource} workspaceKey="ws-a" />)
     const routeBlock = document.querySelector('[data-route]') as HTMLElement
     expect(rowValue(routeBlock, 'Destination')).toBe('On this computer (local)')
     expect(rowValue(routeBlock, 'Accepts pictures')).toBe('Yes')
@@ -265,17 +266,111 @@ describe('AnnotationComposerCard (non-recording Prepare/Preview)', () => {
     expect(prepare).not.toHaveBeenCalled()
   })
 
-  it('passes a frame or attachment anchor when the screen gives one', async () => {
+  it('passes a frame or attachment anchor and the source identity read-only, using the source capture time when given', async () => {
     const { client, prepare } = makeClient()
     const view = mount(client, { anchorSource: { kind: 'frame', recordId: 'rec-1', picture: 'att-1' } })
+    expect((document.querySelector('[data-source]') as HTMLElement).textContent).toContain('Timeline frame rec-1 · picture att-1')
     await clickPrepare()
     expect(prepare.mock.calls[0]?.[0].annotation.anchor).toEqual({ kind: 'frame', recordId: 'rec-1', at: NOW, picture: 'att-1' })
 
     view.unmount()
     const second = makeClient()
-    mount(second.client, { anchorSource: { kind: 'attachment', recordId: 'rec-2', attachmentId: 'att-2' } })
+    mount(second.client, { anchorSource: { kind: 'attachment', recordId: 'rec-2', attachmentId: 'att-2', at: 1_700_000_000_123 } })
+    expect((document.querySelector('[data-source]') as HTMLElement).textContent).toContain('Attachment att-2 · record rec-2')
     await clickPrepare()
-    expect(second.prepare.mock.calls[0]?.[0].annotation.anchor).toEqual({ kind: 'attachment', recordId: 'rec-2', attachmentId: 'att-2', at: NOW })
+    expect(second.prepare.mock.calls[0]?.[0].annotation.anchor).toEqual({ kind: 'attachment', recordId: 'rec-2', attachmentId: 'att-2', at: 1_700_000_000_123 })
+  })
+
+  it('shows the frozen screen capture identity and refuses to prepare or consent without an immutable source identity', async () => {
+    const { client } = makeClient()
+    const view = mount(client)
+    expect((document.querySelector('[data-source]') as HTMLElement).textContent).toContain('Frozen screen capture · screen-1')
+    expect(prepareButton().disabled).toBe(false)
+    expect(consentBox().disabled).toBe(false)
+    view.unmount()
+
+    const missing = makeClient()
+    const bad = mount(missing.client, { anchorSource: { kind: 'screen', captureId: '   ' } as AnnotationAnchorInput })
+    expect(document.querySelector('[data-invalid="source"]')).not.toBeNull()
+    expect(prepareButton().disabled).toBe(true)
+    expect(consentBox().disabled).toBe(true)
+    fireEvent.click(prepareButton())
+    expect(missing.prepare).not.toHaveBeenCalled()
+    bad.unmount()
+
+    for (const broken of [
+      { kind: 'frame', recordId: '' },
+      { kind: 'frame', recordId: 'rec-1', picture: 'bad\u0000picture' },
+      { kind: 'attachment', recordId: 'rec-1', attachmentId: '   ' },
+      { kind: 'screen', captureId: 'cap-1', at: -1 },
+      { kind: 'other' },
+      null,
+    ]) {
+      const { client: c } = makeClient()
+      mount(c, { anchorSource: broken as unknown as AnnotationAnchorInput })
+      expect(document.querySelector('[data-invalid="source"]')).not.toBeNull()
+      expect(prepareButton().disabled).toBe(true)
+      cleanup()
+    }
+  })
+
+  it('binds consent to the selection source: the same box and route on another frame clears it and the old anchor is not sent', async () => {
+    const { client, prepare } = makeClient()
+    const frameA: AnnotationAnchorInput = { kind: 'frame', recordId: 'rec-A', picture: 'pic-A' }
+    const frameB: AnnotationAnchorInput = { kind: 'frame', recordId: 'rec-B', picture: 'pic-B' }
+    const view = mount(client, { anchorSource: frameA })
+
+    fireEvent.click(consentBox())
+    await clickPrepare()
+    expect(prepare.mock.calls[0]?.[0]).toMatchObject({
+      userConfirmedCrop: true,
+      annotation: { anchor: { kind: 'frame', recordId: 'rec-A', picture: 'pic-A', at: NOW }, region: { x: 0.1, y: 0.1, width: 0.5, height: 0.4 } },
+    })
+
+    // Same geometry, same route, another frozen frame: the preview result is cleared and the consent is gone.
+    view.rerender(<AnnotationComposerCard client={client} route={cloudRoute} anchorSource={frameB} workspaceKey="ws-a" />)
+    expect(document.querySelector('[data-prepare-result]')).toBeNull()
+    expect(consentBox().checked).toBe(false)
+    expect(document.querySelector('[data-consent-bound]')).toBeNull()
+    expect((document.querySelector('[data-source]') as HTMLElement).textContent).toContain('Timeline frame rec-B · picture pic-B')
+
+    // The next Prepare sends frame B with userConfirmedCrop false — never B's anchor riding on A's consent.
+    await clickPrepare()
+    expect(prepare.mock.calls[1]?.[0]).toMatchObject({
+      userConfirmedCrop: false,
+      annotation: { anchor: { kind: 'frame', recordId: 'rec-B', picture: 'pic-B', at: NOW } },
+    })
+
+    // Only a fresh consent for B sends the confirmation with B.
+    fireEvent.click(consentBox())
+    await clickPrepare()
+    expect(prepare.mock.calls[2]?.[0]).toMatchObject({
+      userConfirmedCrop: true,
+      annotation: { anchor: { kind: 'frame', recordId: 'rec-B', picture: 'pic-B', at: NOW } },
+    })
+  })
+
+  it('aborts an in-flight Prepare and ignores its late answer when the selection source changes', async () => {
+    const pending = deferred<AnnotationPrepareAnswer>()
+    let signal: AbortSignal | undefined
+    const { client } = makeClient({ prepare: (_request, provided) => { signal = provided; return pending.promise } })
+    const frameA: AnnotationAnchorInput = { kind: 'frame', recordId: 'rec-A', picture: 'pic-A' }
+    const frameB: AnnotationAnchorInput = { kind: 'frame', recordId: 'rec-B' }
+    const view = mount(client, { anchorSource: frameA })
+    fireEvent.click(consentBox())
+    fireEvent.click(prepareButton())
+    expect(signal?.aborted).toBe(false)
+    expect(region().getAttribute('aria-busy')).toBe('true')
+
+    // Same geometry and route, another frame: the in-flight Prepare for A is aborted and the consent is cleared.
+    view.rerender(<AnnotationComposerCard client={client} route={cloudRoute} anchorSource={frameB} workspaceKey="ws-a" />)
+    expect(signal?.aborted).toBe(true)
+    expect(region().getAttribute('aria-busy')).toBe('false')
+    expect(consentBox().checked).toBe(false)
+
+    await act(async () => { pending.resolve(allowedAnswer()) })
+    expect(document.querySelector('[data-prepare-result]')).toBeNull()
+    expect(document.body.textContent ?? '').not.toContain('Image allowed')
   })
 
   it('reads the route fail-closed: only a literal local destination stays local and only a literal true accepts pictures', async () => {
@@ -356,7 +451,7 @@ describe('AnnotationComposerCard (non-recording Prepare/Preview)', () => {
     fireEvent.click(consentBox())
     expect(consentBox().checked).toBe(true)
     const otherRoute: AnnotationRoute = { destination: 'local', modelSupportsVision: true, modelId: 'm-2' }
-    view.rerender(<AnnotationComposerCard client={client} route={otherRoute} workspaceKey="ws-a" />)
+    view.rerender(<AnnotationComposerCard client={client} route={otherRoute} anchorSource={screenSource} workspaceKey="ws-a" />)
     expect(consentBox().checked).toBe(false)
     expect(screen.getByText('Bound to: x 0.1 · y 0.1 · 0.4 × 0.4 → On this computer (local) · m-2')).toBeTruthy()
     await clickPrepare()
@@ -531,7 +626,7 @@ describe('AnnotationComposerCard (non-recording Prepare/Preview)', () => {
     expect(region().getAttribute('aria-busy')).toBe('true')
 
     const second = makeClient()
-    view.rerender(<AnnotationComposerCard client={second.client} route={cloudRoute} workspaceKey="ws-b" />)
+    view.rerender(<AnnotationComposerCard client={second.client} route={cloudRoute} anchorSource={screenSource} workspaceKey="ws-b" />)
     expect(oldSignal?.aborted).toBe(true)
     expect(region().getAttribute('aria-busy')).toBe('false')
     expect((field('Question or note (optional)') as unknown as HTMLTextAreaElement).value).toBe('')
@@ -556,11 +651,11 @@ describe('AnnotationComposerCard (non-recording Prepare/Preview)', () => {
     expect(document.querySelector('[data-prepare-result="ready"]')).not.toBeNull()
 
     // Same client, same workspace, an equivalent route object: the result stays.
-    view.rerender(<AnnotationComposerCard client={client} route={{ destination: 'cloud', modelSupportsVision: false }} workspaceKey="ws-a" />)
+    view.rerender(<AnnotationComposerCard client={client} route={{ destination: 'cloud', modelSupportsVision: false }} anchorSource={screenSource} workspaceKey="ws-a" />)
     expect(document.querySelector('[data-prepare-result="ready"]')).not.toBeNull()
 
     // A different route is different values: the shown result is cleared and it is never shown for the new route.
-    view.rerender(<AnnotationComposerCard client={client} route={{ destination: 'cloud', modelSupportsVision: true }} workspaceKey="ws-a" />)
+    view.rerender(<AnnotationComposerCard client={client} route={{ destination: 'cloud', modelSupportsVision: true }} anchorSource={screenSource} workspaceKey="ws-a" />)
     expect(document.querySelector('[data-prepare-result]')).toBeNull()
     expect(consentBox().checked).toBe(false)
 
@@ -572,7 +667,7 @@ describe('AnnotationComposerCard (non-recording Prepare/Preview)', () => {
     const secondView = mount(second.client)
     fireEvent.click(prepareButton())
     expect(signal?.aborted).toBe(false)
-    secondView.rerender(<AnnotationComposerCard client={second.client} route={{ destination: 'local', modelSupportsVision: true }} workspaceKey="ws-a" />)
+    secondView.rerender(<AnnotationComposerCard client={second.client} route={{ destination: 'local', modelSupportsVision: true }} anchorSource={screenSource} workspaceKey="ws-a" />)
     expect(signal?.aborted).toBe(true)
     expect(region().getAttribute('aria-busy')).toBe('false')
     await act(async () => { pending.resolve(allowedAnswer()) })
