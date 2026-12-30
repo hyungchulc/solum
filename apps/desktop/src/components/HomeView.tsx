@@ -47,6 +47,8 @@ type HomeProps = ViewProps & {
   activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void;openSource?:SourceDoor;openModelSettings?:()=>void
   /** Setup at the step where an AI is chosen. */
   openSetup?:()=>void
+  /** Right when a message is on its way. */
+  onSend?:()=>void
 }
 
 /** While Solum is incognito for all of it, Home is the chat that is only in the memory of solumd. The shared conversation is left as it is. */
@@ -56,7 +58,7 @@ export function HomeView(props: HomeProps) {
 }
 
 /** The one shared Home conversation, saved in One DB. */
-function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openSource,openModelSettings,openSetup}:HomeProps) {
+function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openSource,openModelSettings,openSetup,onSend}:HomeProps) {
   const api = useApi()
   const hasInspector = !!inspector && inspectorOpen !== false
   const { t, locale } = useI18n()
@@ -111,6 +113,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const picks=model===requestedModel
   const {send,sending:preparing,why,tried,error:recentError,setError}=useHomeSend(canonical,{onDevice,modelId:picks?canonical.draft.modelId:model,effort:picks?canonical.draft.effort:undefined,available:modelAvailable,uploading:!!uploads.pending,
     more:accepted=>helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined),
+    before:()=>onSend?.(),
     failed:()=>{if(tools)mine.look()},
     after:async result=>{
       if('next' in result)return
@@ -258,7 +261,7 @@ type IncognitoSession = NonNullable<Bootstrap['incognito']['session']>
  * the shared conversation is not written, and files are uploaded into the memory of solumd only. A program that can keep a history
  * of its own (anything but Claude and Codex) gets nothing here.
  */
-function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,activity,openTaskRecord,openModelSettings,openSetup,session}:HomeProps & {session:IncognitoSession}) {
+function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,activity,openTaskRecord,openModelSettings,openSetup,session,onSend}:HomeProps & {session:IncognitoSession}) {
   const api=useApi()
   // A hidden inspector cannot be the only route to the live dashboard in a narrow window.
   const hasInspector=!!inspector&&inspectorOpen!==false
@@ -314,6 +317,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
     if(message&&why&&!busy) tell()
     if(!message||locked) return
     setBusy(true);setError('')
+    onSend?.()
     const sentFiles=files, beganHeld=held
     setDraft('');setFiles([])
     try {
