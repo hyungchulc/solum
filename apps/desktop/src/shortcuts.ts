@@ -1,5 +1,5 @@
 import type { SolumSettings } from '../../../packages/core/src/types'
-import { formatShortcut, matchesKeys, matchesShortcut, type ShortcutKeyboardEvent } from '../../../packages/core/src/shortcuts/shortcuts'
+import { ariaShortcut, formatShortcut, matchesKeys, matchesShortcut, type ShortcutKeyboardEvent } from '../../../packages/core/src/shortcuts/shortcuts'
 import type { MessageKey } from './i18n'
 
 export const isApplePlatform = (platform = typeof navigator === 'undefined' ? '' : navigator.platform + ' ' + navigator.userAgent) => /Mac|iPhone|iPad/.test(platform)
@@ -17,6 +17,8 @@ interface Shortcut {
   does: MessageKey
   /** Each of them does it. */
   keys?: readonly string[]
+  /** The keys outside of a Mac, where others are usual there. No Windows key, which the system keeps, and no Ctrl+Alt with a letter, which is AltGr. */
+  elsewhere?: readonly string[]
   /** The user chooses the keys in Settings. */
   setting?: { [K in keyof General]: K extends `${string}Shortcut` ? K : never }[keyof General]
   /** Command and Control both work, on every computer. */
@@ -37,9 +39,9 @@ export const shortcuts = {
   meeting: { place: 'app', does: 'Start or end the recording of a meeting', setting: 'meetingShortcut' },
   captions: { place: 'app', does: 'Show or hide the live captions', setting: 'captionsShortcut' },
   answer: { place: 'app', does: 'Look for an answer to what was said last', setting: 'answerShortcut' },
-  settings: { place: 'app', does: 'Open or close Settings', keys: ['Command+Comma'] },
-  sidebar: { place: 'app', does: 'Show or hide the sidebar', keys: ['Command+Alt+S'] },
-  inspector: { place: 'app', does: 'Show or hide the inspector', keys: ['Command+Alt+I'] },
+  settings: { place: 'app', does: 'Open or close Settings', keys: ['CommandOrControl+Comma'] },
+  sidebar: { place: 'app', does: 'Show or hide the sidebar', keys: ['Command+Alt+S'], elsewhere: ['Control+Shift+S'] },
+  inspector: { place: 'app', does: 'Show or hide the inspector', keys: ['Command+Alt+I'], elsewhere: ['Control+Shift+I'] },
   help: { place: 'app', does: 'Show this list, while no text field has the focus', keys: ['?'] },
   close: { place: 'app', does: 'Close what is in front', keys: ['Escape'] },
   send: { place: 'chat', does: 'Send the message', keys: ['Enter'] },
@@ -67,21 +69,28 @@ export const shortcuts = {
   moveCaptions: { place: 'captions', does: 'Move the captions', keys: ['Left', 'Right', 'Up', 'Down'] },
 } as const satisfies Record<string, Shortcut>
 export type ShortcutId = keyof typeof shortcuts
-const row = (id: ShortcutId): Shortcut => shortcuts[id]
+type FixedShortcut = { [K in ShortcutId]: (typeof shortcuts)[K] extends { keys: readonly string[] } ? K : never }[ShortcutId]
+const row = (id: ShortcutId, mac: boolean): Shortcut => { const one: Shortcut = shortcuts[id]; return !mac && one.elsewhere ? { ...one, keys: one.elsewhere } : one }
 
 /** Whether these keys were pressed. Look at `isImeEvent` before, and at `repeat` for what a held key must not do again. */
 export function pressed(event: ShortcutKeyboardEvent | { nativeEvent: ShortcutKeyboardEvent }, id: ShortcutId, general?: General, mac = isApplePlatform()): boolean {
   const native = 'nativeEvent' in event ? event.nativeEvent : event
-  const { keys, setting, either } = row(id)
+  const { keys, setting, either } = row(id, mac)
   if (setting) return !!general && matchesShortcut(native, general[setting], mac)
   return keys!.some(key => matchesKeys(native, key, mac) || !!either && matchesKeys(native, key, !mac))
 }
 
-/** The keys as this computer writes them. */
-export function shownKeys(id: ShortcutId, general: General, mac = isApplePlatform()): string[] {
-  const { keys, setting } = row(id)
-  return (setting ? [general[setting]] : keys!).map(key => formatShortcut(key, mac))
+function keysNow(id: ShortcutId, general: General, mac: boolean): readonly string[] {
+  const { keys, setting } = row(id, mac)
+  return setting ? [general[setting]] : keys!
 }
 
+/** The keys as this computer writes them. */
+export const shownKeys = (id: ShortcutId, general: General, mac = isApplePlatform()): string[] => keysNow(id, general, mac).map(key => formatShortcut(key, mac))
+/** The same keys for `aria-keyshortcuts`. */
+export const ariaKeys = (id: ShortcutId, general: General, mac = isApplePlatform()): string => keysNow(id, general, mac).map(key => ariaShortcut(key, mac)).join(' ')
+/** Of a row that is no setting, where the settings are not at hand. */
+export const fixedKey = (id: FixedShortcut, mac = isApplePlatform()): string => formatShortcut(row(id, mac).keys![0]!, mac)
+
 /** The key next to the Timeline-to-Home button follows the platform and the inventory. */
-export const timelineHomeKeys=()=>formatShortcut(shortcuts.timelineHome.keys[0],isApplePlatform())
+export const timelineHomeKeys=()=>fixedKey('timelineHome')

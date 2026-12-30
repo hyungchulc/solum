@@ -90,6 +90,7 @@ import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
+import type { ComputerAbilities } from '../../../packages/core/src/onboarding/computer'
 import type { OnboardingConnections } from '../../../packages/core/src/onboarding/connections'
 import type { AiInstallState } from '../../../packages/core/src/onboarding/install'
 /** What becomes of a recording by itself. `canAsk` is for one that Solum may still transcribe, while nothing else is transcribed. */
@@ -329,6 +330,8 @@ export interface Bootstrap {
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
   incognito: IncognitoState
+  /** What this computer can do. Missing from older daemons, and then nothing is hidden. */
+  computer?: ComputerAbilities
   /** The helper of the Mac app can write down a spoken message. Missing from older daemons. */
   speaksHere?: boolean
   /** Running chats, jobs and agent tasks. Missing from older daemons. */
