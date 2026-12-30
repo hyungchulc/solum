@@ -64,7 +64,6 @@ import type { CalendarAccountInfo, CalendarInfo, NewCalendarAccount } from '../.
 import type { EventWritingChange } from '../../../packages/core/src/calendar/eventWriting'
 import type { TaskListChange, TaskListInfo } from '../../../packages/core/src/calendar/taskLists'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
-import type { AgentMade } from '../../../packages/daemon/src/agentChanges'
 import type { ChangeState } from '../../../packages/core/src/db/changeReceipts'
 import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
 import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
@@ -196,7 +195,8 @@ export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; wait
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { OwnJob, OwnJobPreview, OwnJobSettings }
-export type { AgentAsk, AgentMade, BackupSummary, ChangeState, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
+export type { AgentAsk, BackupSummary, ChangeState, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
+export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent"> { receiptId: string; recordId: string; title: string }
 export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; made?:AgentMade[]}
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
