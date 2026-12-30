@@ -330,6 +330,7 @@ export const ERROR_TEXTS = [
   "Maximum",
   // models/routing.ts
   "It is no longer in your list.",
+  "This moment has no text to ask about.",
   "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",
   "It is not available.",
@@ -805,6 +806,8 @@ export const ERROR_TEXTS = [
   "Request body is too large.",
   "Solum has another workspace open now, so nothing was saved there.",
   "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.",
+  "This model is not offered as it was shown any more. Nothing was changed. Check again.",
+  "Your choice of models has changed since this was shown. Nothing was changed. Check again.",
   "Model discovery settings changed. Nothing was recorded. Check again.",
   // adapters/agentInbox.ts
   "Give the agent a name of at most {count} characters.",

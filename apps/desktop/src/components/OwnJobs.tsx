@@ -9,6 +9,7 @@ import { describeSchedule, readSchedule, writeSchedule, type Every } from '../sc
 import { useApi } from '../workspace'
 import { modelLabel, OnDeviceSwitch } from './ModelPicker'
 import { RunView } from './PipelineEditor'
+import { dialogPart } from './Part'
 import { ScheduleFields } from './ScheduleForm'
 import { errorMessage, Modal, stamp, StatusDot, StatusPill, Toggle, useAction } from './ui'
 
@@ -65,7 +66,7 @@ const Limits = ({ job }: { job: OwnJobSettings }) => {
 const empty = (modelId: string): OwnJobSettings => ({ name: '', prompt: '', modelId, onDevice: false, schedule: '0 8 * * *', timeZone: '', reads: { records: true, memory: false }, result: { note: true, notice: true } })
 
 /** For a new job, one that is there, or one that was proposed. What it shows below the fields is what is saved. */
-function OwnJobForm({ first, of, proposalId, models, timeZone, saved, close }: {
+const OwnJobForm = dialogPart(function OwnJobForm({ first, of, proposalId, models, timeZone, saved, close }: {
   first: OwnJobSettings; of?: OwnJob; proposalId?: string; models: Bootstrap['models']; /** Of the schedule of Solum, when it is known. */ timeZone?: string; saved: () => Promise<unknown> | void; close: () => void
 }) {
   const api = useApi(), { t } = useI18n(), { run, busy, error } = useAction()
@@ -107,9 +108,9 @@ function OwnJobForm({ first, of, proposalId, models, timeZone, saved, close }: {
         <button className="btn primary" disabled={!!busy || !preview}>{t(of ? 'Save' : 'Save this job')}</button></div>
     </form>
   </Modal>
-}
+})
 
-function JobHistory({ job, models, close }: { job: OwnJob; models: Bootstrap['models']; close: () => void }) {
+const JobHistory = dialogPart(function JobHistory({ job, models, close }: { job: OwnJob; models: Bootstrap['models']; close: () => void }) {
   const api = useApi(), { t, locale } = useI18n()
   const [runs, setRuns] = useState<SchedulerRunRecord[]>(), [error, setError] = useState(''), [shown, setShown] = useState<string>()
   useEffect(() => {
@@ -126,7 +127,7 @@ function JobHistory({ job, models, close }: { job: OwnJob; models: Bootstrap['mo
         <p className="muted whitespace-pre-line break-words">{run.status === 'error' ? run.summary : saidLines(run.summary, RUN_TEXTS, locale)}</p>
       </li>)}</ul>}
   </Modal>{shown && <RunView jobId={job.id} runId={shown} catalog={[]} models={models} close={() => setShown(undefined)}/>}</>
-}
+})
 
 /** The user's own jobs in the Scheduler. */
 export function OwnJobs({ jobs, models, timeZone, nextRuns, defaultModel, refresh }: { jobs: SchedulerJob[]; models: Bootstrap['models']; timeZone: string; nextRuns: Bootstrap['nextRuns']; defaultModel: string; refresh: () => Promise<void> }) {

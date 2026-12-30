@@ -9,6 +9,7 @@ import { ChatAnswer } from './ChatAnswer'
 import { ChatImport, chatOrigins, dayOf } from './ChatImport'
 import { ConversationList } from './ConversationList'
 import { Row } from './settingsParts'
+import { dialogPart } from './Part'
 import { errorMessage, Modal, stamp } from './ui'
 
 /** An imported chat can have thousands. */
@@ -30,7 +31,7 @@ export function OlderChats({ data }: { data: Bootstrap }) {
   </>
 }
 
-export function OlderChatsWindow({ data, incognito, close }: { data: Bootstrap; incognito: boolean; close: () => void }) {
+export const OlderChatsWindow = dialogPart(function OlderChatsWindow({ data, incognito, close }: { data: Bootstrap; incognito: boolean; close: () => void }) {
   const { t } = useI18n()
   const [reading, setReading] = useState<string>()
   const from = useRef<HTMLElement>(null)
@@ -41,7 +42,7 @@ export function OlderChatsWindow({ data, incognito, close }: { data: Bootstrap; 
       open={(id, button) => { from.current = button; setReading(id) }}/></div>
     {reading && <ReadChat key={reading} id={reading} data={data} back={() => setReading(undefined)}/>}
   </Modal>
-}
+})
 
 /** Only to read. Home is the one place to write in. */
 function ReadChat({ id, data, back }: { id: string; data: Bootstrap; back: () => void }) {
@@ -63,7 +64,7 @@ function ReadChat({ id, data, back }: { id: string; data: Bootstrap; back: () =>
       <p className="muted">{conversation.importedFrom ? `${chatOrigins[conversation.importedFrom]} · ${dayOf(conversation.updatedAt, locale)}` : stamp(conversation.updatedAt, locale)} · {t('This chat can only be read. To go on with something from it, copy it to Home.')}</p>
       {turns.slice(0, count).map((turn, index) => <div key={turn.id ?? index} className="space-y-4">
         {(!turn.imported || turn.message || !!turn.files.length) && <div className="message-user">{turn.message}{turn.files.map((file, at) => <div key={at} className="muted mt-1">{file.name}</div>)}</div>}
-        {(!turn.imported || turn.reply || !!turn.context.length) && <ChatAnswer answer={turn} modelName={nameOf} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses}/>}
+        {(!turn.imported || turn.reply || !!turn.context.length) && <ChatAnswer answer={turn} modelName={nameOf} models={data.models} records={data.records}/>}
       </div>)}
       {turns.length > count && <button type="button" className="btn" onClick={() => setCount(now => now + AT_ONCE)}>{t('Show more')}</button>}
       {turns.length <= count && queue.map(({ id, message, files, state, reason }) => <div key={'queued-' + id}>
