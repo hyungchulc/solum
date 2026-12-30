@@ -224,7 +224,8 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             }}/>
             <button type="button" className="btn !px-2" disabled={preparing||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} disabled={!canonical.ready||preparing||canonical.conflict} change={selection=>canonical.editDraft(selection)} learn={learn}/>
-            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={why||preparing?undefined:send} visible={visible} disabled={preparing} onDevice={onDevice}/>
+            {/* A call that waits for a yes hears nothing said, so speech stays in the field and is never sent by itself. */}
+            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={why||preparing||active?.waiting?undefined:send} visible={visible} disabled={preparing} onDevice={onDevice}/>
             <button className="send" disabled={!!why||preparing||!draft.trim()} title={why&&t(why.key)} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
