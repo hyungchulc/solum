@@ -72,6 +72,7 @@ beforeEach(() => {
       tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
   })
   vi.spyOn(api, 'calendars').mockResolvedValue({ accounts: [] })
+  vi.spyOn(api, 'appleNotes').mockResolvedValue({ status: { supported: true, state: 'allowed', at: '2026-12-30T10:00:00Z', chosen: [{ id: 'f', name: 'Work', account: 'iCloud', within: [] }], running: false } })
   vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
   vi.spyOn(api, 'agentAsks').mockResolvedValue({ asks: [{ id: 'a', digest: 'd', at: '2026-12-29T10:00:00Z', until: '2026-12-29T11:00:00Z', way: 'mcp_stdio', agent: 'codex', change: { kind: 'record', record: { type: 'note', title: 'Ferns', body: 'Water them' } } }], unclear: [{ id: 'u', at: '2026-12-29T10:00:00Z', way: 'mcp_http', job: { id: 'brief', type: 'brief', name: 'Daily Workspace Brief' } }] })

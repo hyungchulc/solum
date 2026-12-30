@@ -316,6 +316,15 @@ The Memory view shows an author for each entry, and can show one author alone. T
   - **Solum as an app there.** Solum registers itself for each sign-in where the service allows that. It has no public website, so it cannot use a client ID that is an address. Where neither works, the user can enter a client ID.
 - What a tool gets can also go over plain http to another computer, because a tunnel or a VPN may protect that. The app warns about it.
 
+## Apple Notes
+
+- Solum reads the Notes app on this Mac over its own scripting interface, never its database, and only after a press of the user in the app. No model, job, agent or plugin has a way to it. solumd's own routes need `X-Solum-Request`, because they start `osascript`.
+- The script is a constant. What the user wrote and the ids of folders and notes are data on its stdin, and it has no word that changes something in Notes.
+- macOS asks the user itself and keeps the answer. Solum shows only how Notes answered last.
+- Only folders that were shown to the user can be chosen, and solumd puts in the chosen ones itself, so a request with the id of another note gets nothing. Of a note with a password only the number goes out.
+- What was copied is text from elsewhere, like an imported file: an instruction in it is no wish of the user. The audit log has that folders were chosen and how many, without their names.
+- See [apple-connections.md](apple-connections.md#apple-notes) for the limits, the permission and what a restore does.
+
 ## App plugins
 
 The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-does-not).
