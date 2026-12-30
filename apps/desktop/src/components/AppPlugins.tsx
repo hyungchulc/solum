@@ -6,6 +6,7 @@ import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
 import { jobSchedule } from '../../../../packages/core/src/appPlugins/jobs'
 import { describeSchedule } from '../schedule'
+import { dialogPart } from './Part'
 import { Disclosure, Modal, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
 const permissions:Record<PluginPermission,{title:MessageKey;text:MessageKey}> = {
@@ -175,7 +176,7 @@ function Block({block,busy,act}:{block:PluginBlock;busy:boolean;act:(id:string,v
 }
 
 /** What a plugin shows, drawn by Solum. It always says whose it is, because a plugin could write anything into it. */
-export function PluginWindow({plugin,show,refresh,close}:{plugin:Pick<AppPluginInfo,'id'|'name'|'contributes'>;show:{panel:string}|{command:string;message?:string};refresh:()=>Promise<void>;close:()=>void}) {
+export const PluginWindow = dialogPart(function PluginWindow({plugin,show,refresh,close}:{plugin:Pick<AppPluginInfo,'id'|'name'|'contributes'>;show:{panel:string}|{command:string;message?:string};refresh:()=>Promise<void>;close:()=>void}) {
   const api = useApi(), {t} = useI18n(), {busy,error,run} = useAction()
   const [view,setView] = useState<{shown:PluginView;count:number}>(), body = useRef<HTMLDivElement>(null), here = useRef(true), pressed = useRef<string>(undefined)
   const panel = 'panel' in show ? show.panel : undefined
@@ -209,4 +210,4 @@ export function PluginWindow({plugin,show,refresh,close}:{plugin:Pick<AppPluginI
       {view?.shown.blocks.map((block,index)=><Block key={view.count+' '+index} block={block} busy={!!busy} act={(id,values)=>void ask({id,values})}/>)}
     </div>
   </Modal>
-}
+})

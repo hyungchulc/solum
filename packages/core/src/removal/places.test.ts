@@ -442,7 +442,9 @@ describe("what this list goes by", () => {
       "packages/core/src/appPlugins/folder.ts", "packages/core/src/appPlugins/process.ts",
       "packages/core/src/backup/backup.ts", "packages/core/src/backup/cutOff.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
       // Writes the backup folder pointer beside the workspace so a damaged database can still find its backups (#240).
-      "packages/core/src/db/backupFolderPointer.ts", "packages/core/src/db/oneDb.ts",
+      "packages/core/src/db/backupFolderPointer.ts",
+      // Opens the list of a folder in a chat O_RDONLY to know its files; writes nothing.
+      "packages/core/src/db/chatFiles.ts", "packages/core/src/db/oneDb.ts",
       // Writes the recovery journal and keeps the damaged database in a `damaged-…/` folder inside the workspace (#240).
       "packages/core/src/db/recovery.ts",
       // Opens a bounded, regular recovery journal O_RDONLY to derive the current consent fingerprint; no writes.
@@ -496,7 +498,7 @@ describe("what this list goes by", () => {
     ]);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
-    expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/agentHistory/sources.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/localModels.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/onboarding/install.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
+    expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/agentHistory/sources.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/localModels.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/programs.ts", "packages/core/src/onboarding/install.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
     // cliPermissionProbe.ts runs only each CLI's own --version / --help with fixed constant arguments (shell: false, 3 s timeout), reads what it prints and writes no file (#525).
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
       // funnel.ts has Tailscale open a public address for the inbox after a yes, only for as long as solumd runs. Nothing of it stays.
@@ -510,6 +512,10 @@ describe("what this list goes by", () => {
       "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/accountStatus.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
       // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421).
       "packages/core/src/onboarding/install.ts",
+      // Asks Windows' own PowerShell with a fixed script for the PATH of a new terminal, and writes no file (#760).
+      "packages/core/src/onboarding/windowsPath.ts",
+      // Runs Windows' own taskkill with the number of a program that Solum has started (#760).
+      "packages/core/src/processTree.ts",
       "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/security/windowsCredentialManager.ts", "packages/core/src/timeline/pictureStorage.ts",
       // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
       "packages/daemon/src/nativeCaptureOwner.ts",
@@ -517,11 +523,12 @@ describe("what this list goes by", () => {
       "packages/daemon/src/nativeSpeechOwner.ts",
     ]);
     // The keychain has its own line in the list.
-    // clis.ts names the CLIs' own settings files for extensions; quotaStatus.ts reads a JSON bucket byId.codex (not a file); privacySummary.ts only has a text key called provider.codex.
+    // clis.ts names the CLIs' own settings files for extensions; quotaStatus.ts reads a JSON bucket byId.codex (not a file); privacySummary.ts and its texts in other languages only have a text key called provider.codex.
     expect(sources.filter((path) => /\.claude\.json|claude_desktop_config|\.codex\b|\.mcp\.json|\bmcp add\b|LaunchAgents|crontab|keytar|add-generic-password/.test(read(path)))).toEqual([
       // Only reads the history folders of Claude Code and Codex (transcripts and sessions); never ~/.claude.json, config.toml, auth.json or any credential file (#622).
       "packages/core/src/agentHistory/records.ts", "packages/core/src/agentHistory/sources.ts",
-      "packages/core/src/extensions/clis.ts", "packages/core/src/extensions/skillFolders.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/privacy/privacySummary.ts", "packages/core/src/security/keychain.ts",
+      "packages/core/src/extensions/clis.ts", "packages/core/src/extensions/skillFolders.ts", "packages/core/src/models/aiAccounts.testPrograms.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/privacy/privacySummary.ts",
+      ...["de", "es", "fr", "pt-BR", "zh-Hans", "zh-Hant"].map((language) => `packages/core/src/privacy/summaryTexts/${language}.ts`), "packages/core/src/security/keychain.ts",
     ]);
   });
 
@@ -551,6 +558,8 @@ describe("what this list goes by", () => {
       "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata",
       // Fixed packaged speech binary metadata + no-follow bounded Mach-O header read.
       "fs::{MetadataExt, OpenOptionsExt}", "fs::OpenOptions", "fs::symlink_metadata", "fs::symlink_metadata",
+      // Read-only: what solumd has noted about the error that ended it, from one fixed file of the workspace.
+      "fs::OpenOptionsExt", "fs::symlink_metadata", "fs::OpenOptions",
       "fs::{symlink, PermissionsExt}", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all",
       "fs::create_dir", "fs::write", "fs::write", "fs::set_permissions", "fs::Permissions",
       // Only disposable fixture files: never start the synthetic executable.

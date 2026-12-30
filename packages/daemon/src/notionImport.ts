@@ -16,8 +16,8 @@ export class NotionImport {
   private forgetting: NodeJS.Timeout | undefined;
   private closed = false;
 
-  /** `place` is for tests. */
-  constructor(private readonly place?: NotionPlace) {}
+  /** `begins` is called when a reading begins, and what it returns when that has ended in any way. `place` is for tests. */
+  constructor(private readonly place?: NotionPlace, private readonly begins: () => () => void = () => () => {}) {}
 
   /** The last one, as long as there is something to say about it. */
   current(): NotionReadingState | null {
@@ -28,6 +28,7 @@ export class NotionImport {
     if (this.closed || this.state?.running) throw told(Error, "Stale request: Notion is being read already.");
     const token = checkNotionToken(typed), { signal } = (this.stopping = new AbortController());
     this.forget();
+    const ended = this.begins();
     const state: NotionReadingState = this.state = { id: randomUUID(), running: true, read: 0, known: 0, files: 0 };
     this.done = (async () => {
       try {
@@ -45,6 +46,7 @@ export class NotionImport {
         }
       } finally {
         state.running = false;
+        ended();
       }
     })();
     return this.current()!;
