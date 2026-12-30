@@ -67,16 +67,19 @@ test("Cargo manifests use the root LICENSE and are not publishable", () => {
   }
 });
 
-test("README, CONTRIBUTING, and website copy align without promising free official builds or claiming public visibility", () => {
+test("README, CONTRIBUTING, and website copy align on the public source-available repository without promising free official builds or claiming open source", () => {
   const readme = read("README.md");
   assert.match(readme, /Personal self-build \(free\)/);
   assert.match(readme, /Official builds and updates/);
   assert.match(readme, /No unauthorized resale or redistribution/);
   assert.match(readme, /@hyungchulc/);
+  assert.match(readme, /The repository is public on GitHub/);
+  assert.doesNotMatch(readme, /If and when the repository is made public/i);
   assert.doesNotMatch(readme, /from the public source/i);
 
   const contributing = read("CONTRIBUTING.md");
-  assert.match(contributing, /The Solum repository is private/);
+  assert.match(contributing, /The Solum repository is a public, source-available repository \(not open source\)/);
+  assert.doesNotMatch(contributing, /repository is private/i);
   assert.match(contributing, /proprietary software/);
 
   const schema = read("apps/website/src/schema.ts");
@@ -85,8 +88,14 @@ test("README, CONTRIBUTING, and website copy align without promising free offici
 
   for (const path of ["apps/website/src/i18n/en.ts", "apps/website/src/i18n/ko.ts", "apps/website/src/llms.ts"]) {
     const text = read(path);
-    assert.doesNotMatch(text, /public source|공개 소스/i, `${path} must not claim the private repo is already public`);
+    assert.doesNotMatch(text, /public source|공개 소스/i, `${path} must not label Solum as open source (public source-available, not open source)`);
   }
+  const en = read("apps/website/src/i18n/en.ts");
+  assert.match(en, /The source is public on GitHub/);
+  assert.doesNotMatch(en, /If and when source is made public/i);
+  const ko = read("apps/website/src/i18n/ko.ts");
+  assert.match(ko, /소스는 GitHub에 공개되어 있어요/);
+  assert.doesNotMatch(ko, /소스가 GitHub에 공개되는 경우/);
   for (const path of ["apps/website/src/i18n/en.ts", "apps/website/src/i18n/ko.ts"]) {
     const text = read(path);
     assert.doesNotMatch(text, /Solum is free for (personal|individuals)/i, `${path} must not promise free personal use of official builds`);

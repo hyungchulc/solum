@@ -401,7 +401,7 @@ export const en = {
       ],
       [
         "GitHub & third-party rights",
-        "If and when source is made public on GitHub, GitHub Terms of Service platform rights apply on GitHub only, and bundled third-party library and font licenses remain respected."
+        "The source is public on GitHub; GitHub Terms of Service platform rights apply on GitHub only, and bundled third-party library and font licenses remain respected."
       ],
       [
         "Warranty",
