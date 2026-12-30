@@ -111,8 +111,9 @@ export function googleSetupOf(response:GoogleConnectorResponse):GoogleSetup {
 }
 import type { CliPermissionCli, CliPermissionPreset } from '../../../packages/core/src/models/cliPermissions'
 import type { CliProbeStatus } from '../../../packages/core/src/models/cliPermissionProbe'
+import type { CliPresetOffer } from '../../../packages/core/src/models/cliStart'
 import type { CliProbeHistoryEntry } from '../../../packages/core/src/models/cliPermissionStore'
-export interface CliCapabilityResult { agentId:CliPermissionCli; status:CliProbeStatus; version:string|null; capabilities:{flags:string[];accepts:string[]}; invalidated:boolean; previousMode:CliPermissionPreset; currentMode:CliPermissionPreset; reason?:string }
+export interface CliCapabilityResult { agentId:CliPermissionCli; status:CliProbeStatus; version:string|null; capabilities:{flags:string[];accepts:string[]}; invalidated:boolean; previousMode:CliPermissionPreset; currentMode:CliPermissionPreset; reason?:string; offers?:Record<'auto'|'bypass',CliPresetOffer> }
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
@@ -510,6 +511,7 @@ function googleAccountRequest<T>(path:string,method:ManagedMethod='GET',body?:un
 
 export const api = {
   sidebarLayout: (signal?:AbortSignal) => request<unknown>('layouts/sidebar','GET',undefined,signal),
+  saveSidebarLayout: (layout:import('../../../packages/core/src/settings/sidebarLayout').SidebarLayout,signal?:AbortSignal) => request<unknown>('layouts/sidebar','PUT',layout,signal,ASKED),
   resetSidebarPreset: (presetId:import('../../../packages/core/src/settings/layoutPresets').LayoutPresetId,signal?:AbortSignal) => request<unknown>('layouts/sidebar/reset','POST',{presetId},signal,ASKED),
   dashboardSummary: (signal?:AbortSignal) => request<DashboardSummary>('dashboard/summary','GET',undefined,signal),
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
@@ -598,6 +600,10 @@ export const api = {
   disconnectGoogle: ()=>request<{revoked:boolean}>('connectors/google/disconnect','POST',{},undefined,ASKED),
   cliProbeHistory: (signal?:AbortSignal) => request<{entries:CliProbeHistoryEntry[];limit:number}>('cli-permissions/probes','GET',undefined,signal),
   probeCliCapability: (agentId:CliPermissionCli,signal?:AbortSignal) => request<{results:CliCapabilityResult[]}>('cli-permissions/probe','POST',{agentId},signal,ASKED),
+  cliPermissions: (signal?:AbortSignal) => request<{clis:{cli:CliPermissionCli;preset:CliPermissionPreset}[]}>('cli-permissions','GET',undefined,signal),
+  setCliPreset: (cli:CliPermissionCli,preset:'manual'|'auto') => request<{preset:CliPermissionPreset}>('cli-permissions/'+cli+'/preset','PUT',{preset},undefined,ASKED),
+  /** With exactly what the warning has shown. */
+  acceptCliBypass: (cli:CliPermissionCli,yes:{cliVersion:string;capabilityFingerprint:string;termsVersion:number;affirmative:true}) => request<{consent:object}>('cli-permissions/'+cli+'/accept-bypass','POST',yes,undefined,ASKED),
   localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
   localModelReferences: async (model: string) => (await request<{ references: ModelReferenceSummary }>('models/local/'+id(model)+'/references')).references,
   modelDownloads: async() => (await request<{downloads:ModelDownload[]}>('local-models/downloads')).downloads,
@@ -797,6 +803,7 @@ export const api = {
   inboxTasks: (agent:string,before:number) => request<InboxTasks>('inbox/agents/'+id(agent)+'/tasks?before='+before),
   /** The same `key` again leaves one task. */
   postInboxTask: (agent:string,text:string,key:string) => post<InboxState>('inbox/agents/'+id(agent)+'/tasks',{text,key}),
+  giveInboxTaskAgain: (task:string) => post<InboxState&{again:boolean}>('inbox/tasks/'+id(task)+'/again'),
   cancelInboxTask: (task:string) => post<InboxState&{cancelled:boolean}>('inbox/tasks/'+id(task)+'/cancel'),
   deleteInboxTask: (task:string) => request<InboxState>('inbox/tasks/'+id(task),'DELETE'),
   conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),

@@ -4,6 +4,7 @@ import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type Se
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, accentMetadata, initializeTheme, isCustomAccent } from '../theme'
+import { VIEW_MODES } from '../../../../packages/core/src/db/recordViews'
 import { normalizeAccent } from '../../../../packages/core/src/settings/accent'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
@@ -22,6 +23,7 @@ import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './Learn
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { SidebarPresetSettings } from './SidebarPresetSettings'
+import { SidebarEditor } from './SidebarEditor'
 import { useSidebarPresetsContext } from '../sidebarPresets'
 import { AssistantIdentitySettings } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
@@ -40,6 +42,7 @@ import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields
 import { EFFORT_NAMES, effortsToSet } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 import { RepriseImport } from './RepriseImport'
+import { RecordSources } from './RecordSources'
 
 export const settingsTabs = [
   { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
@@ -150,13 +153,15 @@ function NativeNoticeSetting() {
 type Option = { value: string; label: string; disabled?: boolean }
 
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openSetup, openConnect, help = () => {} }: {
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
 
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
   openSent?: () => void
   openPermissions?: () => void
+  /** The view with the calendars, the devices and the plugins. */
+  openConnections?: () => void
   /** Runs the Setup Wizard again. */
   openSetup?: () => void
   /** Setup at the step where an AI is installed, signed in to and chosen. */
@@ -288,6 +293,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Preferences')}>
           {field('general', 'language', 'Language', [{ value: 'system', label: t('System language') }, ...SUPPORTED_LOCALES.map(code => ({ value: code, label: LOCALES[code].name }))], 'Uses the first supported system language; otherwise English.')}
           {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
+          {field('general', 'defaultRecordView', 'First view of One DB', options([...VIEW_MODES.map(mode => [mode, mode] as [string, MessageKey]), ['last', 'The view used last']]), 'For the next time that you open One DB. A saved view stays as it was saved.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
         </Group>
@@ -354,7 +360,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Layout')} hint={t('Saved for the next workspace launch.')}>
           {field('appearance','sidebarDefaultOpen','Open sidebar by default')}{field('appearance','inspectorDefaultOpen','Open inspector by default')}
         </Group>
-        {sidebarPresets&&<Group title={t('Sidebar')}><SidebarPresetSettings sidebar={sidebarPresets}/></Group>}
+        {sidebarPresets&&<Group title={t('Sidebar')}><div className="p-3 space-y-4"><SidebarPresetSettings sidebar={sidebarPresets}/><SidebarEditor sidebar={sidebarPresets} data={data}/></div></Group>}
         <Group title={t('Preferences')}>
           <Row label={t('Reduce motion')} hint={t('System follows the Reduce Motion setting of this computer. On always leaves animations out, and Off keeps them.')}>
             <SegmentedControl label={t('Reduce motion')} value={settings.appearance.reducedMotion} options={options([['system','System'],['on','On'],['off','Off']])} onChange={value => change('appearance','reducedMotion', value as SolumSettings['appearance']['reducedMotion'])}/>
@@ -434,6 +440,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Services')}>
           {field('connections','mcpServerEnabled','MCP server enabled',undefined,'Off shuts out every agent from its next request on.')}{field('connections','mcpHttpEnabled','HTTP MCP transport enabled')}
         </Group>
+        <RecordSources data={data} settings={settings} goTo={goTo} openConnections={openConnections&&(()=>navigate(openConnections))}/>
       </>
       case 'scheduler': return <Group title={t('Automation policy')} hint={t('Each job has its own switch in the Scheduler view.')}>
         {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}

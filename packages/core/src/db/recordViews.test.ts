@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "./oneDb.js";
 import { setPartOf } from "./recordLinks.js";
 import { RecordTrash } from "./recordTrash.js";
-import { applyView, DEFAULT_VIEW, parseView, partsOf, rollup, type RecordViewSpec } from "./recordViews.js";
+import { Devices } from "../adapters/devices.js";
+import { applyView, DEFAULT_VIEW, madeBy, parseView, partsOf, rollup, type RecordViewSpec } from "./recordViews.js";
 import { SavedViews } from "./savedViews.js";
 
 let dir: string, db: OneDb, trash: RecordTrash;
@@ -177,6 +178,38 @@ describe("views", () => {
     expect(sorted.indexOf("가계부")).toBeLessThan(sorted.indexOf("회의 9"));
   });
 
+  it("tells who or what has made a record, and shows and sorts the records by it", () => {
+    new Devices(db).writeNote({ id: "d1", name: "iPhone" }, { text: "From the phone", key: "k" });
+    add("mine");
+    // What the user writes into a record of their own makes it nobody else's.
+    add("named", { properties: { device: "camera", plugin: "x", agent: "y", calendarEvent: "z" } });
+    add("home", { properties: { taskAdmissionId: "run" } });
+    add("event", { type: "event", provenance: "web", properties: { calendar: "Work", calendarEvent: "uid 2030-01-10" } });
+    add("listed", { provenance: "web", properties: { calendar: "Errands", calendarTask: "a" } });
+    add("ticked", { provenance: "meet", properties: { meetingTodo: "k" } });
+    add("page", { provenance: "web" });
+    // An agent cannot pass for something else.
+    add("agent", { provenance: "agent_service", properties: { agent: "codex", plugin: "x" } });
+    add("plugin", { provenance: "tool_output", properties: { plugin: "weather" } });
+    add("sample", { provenance: "tool_output", properties: { demo: true } });
+    add("screen", { type: "capture", provenance: "ocr", properties: { source: "solum-native-screen", appName: "Notes" } });
+    add("old", { type: "capture", provenance: "ocr", properties: { source: "reprise" } });
+    add("file", { type: "note", provenance: "file" });
+    const made = Object.fromEntries(db.listRecords().map((record) => [record.title, Object.values(madeBy(record)).join(" · ")]));
+    expect(made).toEqual({
+      "From the phone": "device · iPhone", mine: "you", named: "you", home: "chat", event: "calendar · Work", listed: "calendar · Errands", ticked: "you", page: "other", agent: "agent · codex", plugin: "plugin · weather",
+      sample: "example", screen: "screen · Notes", old: "import · Reprise", file: "import",
+    });
+    expect([show({ source: "calendar" }).sort(), show({ source: "you" }).sort(), show({ source: "plugin", text: "nothing" })]).toEqual([["event", "listed"], ["mine", "named", "ticked"], []]);
+    const order = show({ sort: { field: "source", direction: 1 } });
+    expect([order.slice(0, 3).sort(), order[3], order.at(-1)]).toEqual([["mine", "named", "ticked"], "home", "page"]);
+  });
+
+  it("reads a view from before there was a choice of who made a record", () => {
+    const { source: _, ...old } = DEFAULT_VIEW;
+    expect(parseView({ ...old, mode: "Board" })).toEqual({ ...DEFAULT_VIEW, mode: "Board" });
+  });
+
   it("keeps a view with a name, also after a restart", () => {
     let views = new SavedViews(db);
     const spec: RecordViewSpec = { ...DEFAULT_VIEW, mode: "Board", tags: ["work"], due: "week", sort: { field: "property:cost", direction: -1 }, group: "priority", properties: [{ name: "area", value: "" }] };
@@ -197,7 +230,7 @@ describe("views", () => {
 
   it.each([
     [null], [[]], ["x"], [{ mode: "x" }], [{ extra: 1 }], [{ tags: "a" }], [{ tags: [" "] }], [{ sort: "title" }], [{ sort: { field: "body", direction: 1 } }], [{ sort: { field: "title", direction: 0 } }],
-    [{ properties: [null] }], [{ properties: [{ name: "" }] }], [{ bookmarked: "yes" }], [{ text: "x".repeat(201) }], [{ due: "tomorrow" }],
+    [{ properties: [null] }], [{ properties: [{ name: "" }] }], [{ bookmarked: "yes" }], [{ text: "x".repeat(201) }], [{ due: "tomorrow" }], [{ source: "toString" }], [{ mode: "Dashboard" }],
   ])("refuses %j", (value) => {
     expect(() => parseView(value)).toThrow(TypeError);
   });

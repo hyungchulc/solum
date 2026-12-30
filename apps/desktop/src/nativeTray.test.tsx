@@ -42,6 +42,7 @@ describe('tray labels', () => {
       statusRecording: '녹음 중',
       statusAgents: '에이전트 실행 중',
       statusPaused: '캡처 일시 정지됨',
+      statusOffline: '연결되지 않음',
       open: 'Solum 열기',
       timeline: '타임라인 열기',
       pause: '캡처 일시 정지',

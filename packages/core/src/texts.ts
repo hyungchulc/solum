@@ -18,6 +18,12 @@ export const PICK_TEXTS = [
   "First available in your list for {task}.",
   "The others in your list come first for this kind of task.",
   "Incognito: only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended are noted.",
+  "It could use its own tools: Auto (approve for me).",
+  "It could use its own tools without any question: Bypass permissions.",
+  "It ran in Manual this time, because the answer uses the web or a tool of a server.",
+  "It ran in Manual this time, because private mode is on.",
+  "It ran in Manual this time, because Bypass counts only when you choose the program yourself.",
+  "It ran in Manual this time, because what you had allowed does not fit the installed program now. Look at it in Security.",
 ] as const;
 
 /** What a scheduled run did: each line of `summary` when it went well. The later lines of a daily brief are titles of pages. */
@@ -254,6 +260,14 @@ export const NOTE_TEXTS = [
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
 export const ERROR_TEXTS = [
+  "{name} was stopped, because you took back what it may do. What it had done until then stays.",
+  "Solum does not start this program yet, so there is nothing to choose.",
+  "Solum starts this program with a setup that refuses it every tool, so it can only run in Manual.",
+  "This program has no such way to run.",
+  "The installed program could not be checked, so only Manual is possible.",
+  "The help of the installed version does not list what this needs: {names}",
+  "Only the Solum app itself can allow this. Nothing was changed.",
+  "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.",
   "Another AI is being installed. Wait until that is done, or stop it.",
   "Solum cannot install this here. Use the page of its maker.",
   "The installation stopped: {reason}",
@@ -269,6 +283,7 @@ export const ERROR_TEXTS = [
   "{product} is not on this computer any more.",
   "{product} is on this computer already. Sign in to it.",
   "This installation is over. Press the button to sign in.",
+  "Solum starts no sign-in for this.",
   "The selected model or Fast mode is no longer available. No request was sent.",
   "This model does not support the selected thinking level. No request was sent.",
   "The selected model is no longer in the provider catalog. No request was sent.",
