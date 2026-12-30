@@ -40,7 +40,7 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
   conversations: { sent: "id title pinned created_at updated_at imported_from", not: "model on_device forest imported_id" },
   // Of `files` only the names. `rules` counts versions of the rules on this device. `on_device` is a private turn that stays on this
   // computer: only turns with `on_device = 0` are sent, and the receipts of local tools stay here too (see `sharedTools`).
-  conversation_turns: { sent: "message reply model_used routing context files web tools imported created_at", not: "id conversation_id rules forest on_device memory_context record_context usage_id pages" },
+  conversation_turns: { sent: "message reply model_used routing context files web tools imported unfinished created_at", not: "id conversation_id rules forest on_device memory_context record_context usage_id pages" },
 };
 
 /** Tables that stay on the device, whatever is in them. */

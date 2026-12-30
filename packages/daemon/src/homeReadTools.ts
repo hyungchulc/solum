@@ -1,5 +1,5 @@
 import {
-  type ChatMemorySnapshot, type ChatRecordReceipt, type Destination, type MemoryHub, type MemoryLayer, type OneDb, type RecordSearchFilters,
+  liveSteps,liveThrough,type AnswerLive,type ChatMemorySnapshot, type ChatRecordReceipt, type Destination, type MemoryHub, type MemoryLayer, type OneDb, type RecordSearchFilters,
   type EarlierMessage, type HomeContinuity, type ToolStep, type ProjectDecision, LOCAL_MODEL, ModelError, runRouted, fitHistory, modelWindow, tokensOf, classifyTask, roleOf,needOf,told,type Effort,type Routing,type AssistantReply, type LiveDashboardSpec, type OwnJobSettings, buildDashboard, HOME_CHANGE_TEXTS, SentLog,
 } from "@solum/core";
 import { LOCATION_RULES,type AskWhere,type WhereGiven } from "./homeLocation.js";
@@ -74,6 +74,14 @@ export function parseHomeAnswer(text:string):string|undefined {
     if(typeof answer==="string"&&answer.trim()&&answer.length<=100_000)return answer;
   }catch{/* old/invalid planner output uses the existing final answer path */}
 }
+/** What there is of `{"answer":"…"}` while it is written. Undefined for anything else, which is no answer. */
+export function homeAnswerSoFar(text:string):string|undefined {
+  const start=/^\s*\{\s*"answer"\s*:\s*"/.exec(text)?.[0];
+  if(start===undefined)return;
+  // Up to the end of the answer, and without an escape that is only half there.
+  const said=/^(?:[^"\\]|\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt]))*/.exec(text.slice(start.length))![0].replace(/\\u[dD][89abAB][0-9a-fA-F]{2}$/,"");
+  try{return JSON.parse('"'+said.replace(/[\x00-\x1f]/g,character=>"\\u"+character.charCodeAt(0).toString(16).padStart(4,"0"))+'"') as string;}catch{return;}
+}
 const considers=(text:string,tool:string):boolean=>{
   try{
     const value:unknown=JSON.parse(text.trim());
@@ -102,7 +110,7 @@ export interface HomeReadResult {
 }
 /** Same runRouted/send boundary as ToolRun, but distinct, strictly read-only local
  * tools. No MCP connector receives search results, a memory plugin is asked only when the user has allowed that one, and only what may go to this chat is taken. */
-export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;/** For a saved case, which goes the same way and is no chat of the user. */usedFor?:"answer_eval";saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere},signal:AbortSignal,
+export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;jobOffer?:()=>HomeJobOffer|undefined;directReply?:boolean;/** For a saved case, which goes the same way and is no chat of the user. */usedFor?:"answer_eval";saveNote?:boolean;/** Said to the model for a chat outside Home, which only reads. */situation?:string;/** “Today” in the message is then not the present day. `situation` says which one it is. */fromEarlierDay?:boolean;/** Which records may go there at all. One that may not is not counted either. */allow?:SourceFilter;/** The answer of this model is a request of its own, because only that one may use the tools of its program. */answerApart?:(modelId:string)=>boolean;/** Only when the user has switched that on. */askWhere?:AskWhere;live?:AnswerLive},signal:AbortSignal,
   guard:()=>void,check?:(text:string[],to:Destination)=>void):Promise<HomeReadResult> {
   let modelId=question.modelId,onDevice=question.onDevice,destination:string|undefined,actualDestination:Destination|undefined,pinnedName:string|null|undefined,selectedEffort:Effort|undefined,initialRouting:Routing|undefined;
   const task=classifyTask(question.message),role=roleOf(question.message,task),need=needOf(question.message,role);
@@ -256,9 +264,11 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       run:async(id,standing,send)=>{
         if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
         const system=standing.system?[standing.system,rules,facts].join("\n\n"):`${rules}\n\n${facts}`;
+        // What it says is the answer only when it comes in that form, and when no other request writes it.
+        const live=question.live&&(allowsDirect&&!question.answerApart?.(id)?liveThrough(question.live,said=>homeAnswerSoFar(said)??""):liveSteps(question.live));
         // Only now is it certain who gets it. A smaller window takes fewer of the earlier messages.
         const fitted=fitHistory(earlier,await windowOf(id),tokensOf(system+promptOf([])));
-        const {text,usage}=await send({system,prompt:promptOf(fitted),effort:question.directReply?standing.effort:"low"},{signal,began:id=>{entry=id;},check:to=>preflight([question.message,...earlierText,...snippets],to)});
+        const {text,usage}=await send({system,prompt:promptOf(fitted),effort:question.directReply?standing.effort:"low"},{signal,live,began:id=>{entry=id;},check:to=>preflight([question.message,...earlierText,...snippets],to)});
         commitRoute();
         return {reply:text,modelUsed:id,...(usage&&{usage})};
       }});
@@ -332,7 +342,9 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
       if(dashboard)steps.push({server:"Solum",tool:"create_dashboard",input:{},outcome:"answered",text:"Prepared a workspace dashboard."});
       break;
     }
+    const taken=()=>records.length+memories.reduce((sum,{hits})=>sum+hits.length,0),before=taken();
     await sources.run(call);
+    if(taken()>before)question.live?.doing({kind:"reading",count:taken()});
   }
   if(!directReply)history=fitHistory(history,await windowOf(modelId),tokensOf(question.message+snippets.join(""))+OTHER_TOKENS);
   assert();
