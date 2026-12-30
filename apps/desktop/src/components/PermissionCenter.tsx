@@ -9,6 +9,7 @@ import { speech } from '../speech'
 import { useApi } from '../workspace'
 import { AGENT_WAYS, agentWords } from './AgentAsks'
 import { RIGHTS } from './PairedDevices'
+import { orderedName } from '../modelChoice'
 import { useComputer } from '../computer'
 import { Disclosure, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
 
@@ -50,7 +51,7 @@ const TOLD: readonly Kind[] = ['cli', 'folder', 'plugin', 'forest', 'models', 'a
 const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 
 function useTexts(data: ViewProps['data']) {
-  const { t, locale } = useI18n(), { capture } = useComputer(), model = (id: string) => everyModel(data).find(known => known.id === id)?.name ?? id
+  const { t, locale } = useI18n(), { capture } = useComputer(), model = (id: string) => everyModel(data).find(known => known.id === id)?.name ?? orderedName(data.models, id, t)
   /** Of a change that an agent over MCP asked for. The log has a job by its id. */
   const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target
   const title = (item: Pick<Item, 'kind' | 'name'>) => TITLES[item.kind] ? t(TITLES[item.kind]!) : item.name
