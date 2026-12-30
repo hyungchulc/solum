@@ -94,6 +94,7 @@ it("says that nothing was sent only when that is certain", async () => {
   vi.stubGlobal("fetch", async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } }); });
   await expect(ask({ modelId: "ollama/small" })).rejects.toThrow("not running");
   expect(entries().map(({ name, status }) => [name, status])).toEqual([["codex", "unsent"], ["ollama/small", "unsent"], ["ollama/small", "error"]]);
+  expect(entries().map(({ outcome }) => outcome)).toEqual(["not_sent", "not_sent", "not_known"]);
   expect(log.list({ left: true }).entries.map(({ status }) => status)).toEqual(["error"]);
 });
 
@@ -149,11 +150,11 @@ it("finds, pages, exports and forgets them", () => {
   const first = at.list({}, { limit: 3 }), second = at.list({}, { limit: 3, before: first.next });
   expect([names(first), names(second), second.next, first.names]).toEqual([["claude", "codex", "Mail: find"], ["claude"], undefined, ["Mail: find", "claude", "codex"]]);
 
-  expect((JSON.parse(at.export("json")) as object[])[1]).toEqual({ id: expect.any(String), at: "2026-12-29T00:01:00.000Z", usedFor: "tool", name: "Mail: find", place: { at: "program", name: "npx" }, parts: [{ kind: "memory", names: ["=cmd()", 'a "b"'] }], characters: 7, web: false, status: "ok" });
+  expect((JSON.parse(at.export("json")) as object[])[1]).toEqual({ id: expect.any(String), at: "2026-12-29T00:01:00.000Z", usedFor: "tool", name: "Mail: find", place: { at: "program", name: "npx" }, parts: [{ kind: "memory", names: ["=cmd()", 'a "b"'] }], characters: 7, web: false, status: "ok", outcome: "sent" });
   expect((JSON.parse(at.export("json", { usedFor: "chat", name: "codex" })) as object[])).toHaveLength(1);
   const [head, , tool] = at.export("csv").split("\r\n");
   expect(head).toMatch(/^\ufeffat,used_for,name,place/);
-  expect(tool).toBe('2026-12-29T00:01:00.000Z,tool,Mail: find,program: npx,,,ok,7,,,,no,,"memory: =cmd(); a ""b""",');
+  expect(tool).toBe('2026-12-29T00:01:00.000Z,tool,Mail: find,program: npx,,,ok,sent,7,,,,no,,"memory: =cmd(); a ""b""",');
   db.sqlite.exec("UPDATE sent_requests SET name = '=1+1'"); expect(at.export("csv")).toContain(",'=1+1,");
   expect([at.clear(), at.list().entries, at.clear()]).toEqual([4, [], 0]);
 });
