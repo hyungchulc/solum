@@ -45,6 +45,7 @@ describe('tray labels', () => {
       statusOffline: '연결되지 않음',
       open: 'Solum 열기',
       timeline: '타임라인 열기',
+      note: '메모나 할 일 쓰기',
       pause: '캡처 일시 정지',
       resume: '캡처 재개',
       quit: 'Solum 종료',

@@ -145,6 +145,7 @@ describe('Settings window integration',()=>{
     expect(api.updateSettings).not.toHaveBeenCalled()
   })
   it('opens and toggles with Cmd+, closes with Escape and exposes one Settings button',async()=>{
+    vi.spyOn(navigator,'platform','get').mockReturnValue('MacIntel')
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     expect(screen.getAllByRole('button',{name:/^Settings/})).toHaveLength(1)
     fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
@@ -157,7 +158,7 @@ describe('Settings window integration',()=>{
   })
   it('saves a personal assistant identity explicitly and uses the same local icon and name across Home and header',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     const dialog=within(screen.getByRole('dialog',{name:'Settings'}))
     const name=dialog.getByRole('textbox',{name:'Assistant name'})
     fireEvent.change(name,{target:{value:'x'.repeat(41)}})
@@ -174,7 +175,7 @@ describe('Settings window integration',()=>{
     expect(nav.querySelector('[data-assistant-icon="orbit"]')).not.toBeNull()
     expect(heading.querySelector('[data-assistant-icon="orbit"]')).not.toBeNull()
     expect(screen.getByRole('textbox',{name:'Message 아리아'})).toBeTruthy()
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     const again=within(screen.getByRole('dialog',{name:'Settings'}))
     fireEvent.change(again.getByRole('textbox',{name:'Assistant name'}),{target:{value:''}})
     fireEvent.click(again.getByRole('button',{name:'Solum icon'}))
@@ -327,7 +328,7 @@ describe('Settings window integration',()=>{
   })
   it('switches English, Korean and Japanese live across settings and navigation',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    fireEvent.keyDown(window,{key:',',metaKey:true});select('Language','ko')
+    fireEvent.keyDown(window,{key:',',ctrlKey:true});select('Language','ko')
     expect(document.documentElement.lang).toBe('ko');expect(document.documentElement.dir).toBe('ltr')
     await saved();expect(screen.getByRole('tab',{name:'일반'})).toBeTruthy()
     expect(within(screen.getByRole('navigation')).getByRole('button',{name:'홈'})).toBeTruthy()
@@ -340,7 +341,7 @@ describe('Settings window integration',()=>{
     LOCALES.de={...german,messages:undefined,load:async()=>({Home:'Start',General:'Allgemein',Language:'Sprache'})}
     try{
       render(<App/>);await screen.findByRole('heading',{name:'Home'})
-      fireEvent.keyDown(window,{key:',',metaKey:true})
+      fireEvent.keyDown(window,{key:',',ctrlKey:true})
       const names=[...(screen.getByRole('combobox',{name:'Language'}) as HTMLSelectElement).options].map(option=>option.textContent)
       expect(names).toEqual(['System language','English','한국어','日本語','简体中文','繁體中文','Español','Português (Brasil)','Français','Deutsch'])
       select('Language','de');await saved()

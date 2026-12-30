@@ -76,10 +76,14 @@ export function shortcutsClash(a: string, b: string): boolean {
 
 /** What the app itself listens to, and what people press all day while they write. */
 const TAKEN = [
-  ..."KP".split("").map((key) => `CommandOrControl+${key}`), "Command+Comma", "Command+Alt+S", "Command+Alt+I",
+  ..."KP".split("").map((key) => `CommandOrControl+${key}`), "CommandOrControl+Comma", "Command+Alt+S", "Command+Alt+I",
   ..."ACVXZYSWQNTR".split("").map((key) => `CommandOrControl+${key}`), "CommandOrControl+Shift+Z", "CommandOrControl+Enter",
 ];
-export const isTakenShortcut = (shortcut: string) => TAKEN.some((taken) => shortcutsClash(taken, shortcut));
+/** The sidebar and the inspector outside of a Mac. */
+const TAKEN_ELSEWHERE = ["Control+Shift+S", "Control+Shift+I"];
+/** For a shortcut that stays on the Mac where it was chosen. */
+export const isTakenOnMac = (shortcut: string) => TAKEN.some((taken) => shortcutsClash(taken, shortcut));
+export const isTakenShortcut = (shortcut: string) => isTakenOnMac(shortcut) || TAKEN_ELSEWHERE.some((taken) => shortcutsClash(taken, shortcut));
 
 export type ShortcutKeyboardEvent = Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & Partial<Pick<KeyboardEvent, "code" | "repeat" | "isComposing" | "getModifierState">>;
 
@@ -150,4 +154,13 @@ export function formatShortcut(shortcut: string, mac: boolean): string {
   };
   const names = parsed.modifiers.map((modifier) => labels[modifier]![mac ? 0 : 1]);
   return [...names, PRINTED[parsed.key] ?? parsed.key].join(mac ? "" : "+");
+}
+
+/** How a screen reader is told of it, as `aria-keyshortcuts` wants it: Meta+Alt+S on a Mac, Control+Shift+S elsewhere. */
+export function ariaShortcut(shortcut: string, mac: boolean): string {
+  const parsed = parseKeys(shortcut);
+  if (!parsed) return shortcut;
+  const names: Record<string, string> = { CommandOrControl: mac ? "Meta" : "Control", Command: "Meta", Super: "Meta" }, printed = PRINTED[parsed.key];
+  const key = printed && /^[!-~]$/.test(printed) ? printed : /^(Up|Down|Left|Right)$/.test(parsed.key) ? "Arrow" + parsed.key : parsed.key;
+  return [...parsed.modifiers.map((modifier) => names[modifier] ?? modifier), key].join("+");
 }

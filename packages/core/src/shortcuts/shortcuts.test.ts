@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatShortcut, isValidShortcut, matchesKeys, matchesShortcut } from "./shortcuts.js";
+import { ariaShortcut, formatShortcut, isValidShortcut, matchesKeys, matchesShortcut } from "./shortcuts.js";
 
 const press = (more: object) => ({ key: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...more });
 
@@ -45,6 +45,12 @@ describe("the keys of the app itself", () => {
   it("are written as they are printed", () => {
     for (const [keys, mac, other] of [["Command+Comma", "⌘,", "Win+,"], ["CommandOrControl+Alt+Slash", "⌘⌥/", "Ctrl+Alt+/"], ["Shift+Left", "⇧←", "Shift+←"], ["Escape", "Esc", "Esc"], ["?", "?", "?"]]) {
       expect([formatShortcut(keys!, true), formatShortcut(keys!, false)]).toEqual([mac, other]);
+    }
+  });
+
+  it("are told to a screen reader by the names it knows", () => {
+    for (const [keys, mac, other] of [["CommandOrControl+Comma", "Meta+,", "Control+,"], ["Command+Alt+S", "Meta+Alt+S", "Meta+Alt+S"], ["Control+Shift+I", "Control+Shift+I", "Control+Shift+I"], ["Shift+Left", "Shift+ArrowLeft", "Shift+ArrowLeft"], ["Escape", "Escape", "Escape"]]) {
+      expect([ariaShortcut(keys!, true), ariaShortcut(keys!, false)]).toEqual([mac, other]);
     }
   });
 
