@@ -10,7 +10,7 @@ import { pageIndex, resolveLinks } from "../memory/pages.js";
 import type { OneDbRecord } from "../types.js";
 import { exportNotes, writeFolder } from "./exportNotes.js";
 import { importNotes, previewImport, StaleImportError, type ImportOptions } from "./importNotes.js";
-import { finder, freeName, safeName } from "./names.js";
+import { finder, freeFile, freeName, safeName } from "./names.js";
 import { dateOf, parseCsv, type ImportSource } from "./notes.js";
 import { frontText, scalar, splitFront } from "./yaml.js";
 import { readZip, safeRelativePath, TRANSFER_LIMITS, writeZip } from "./zip.js";
@@ -170,6 +170,18 @@ describe("names and dates", () => {
     expect([safeName('a/b:c*"?'), safeName("  ..  "), safeName("CON"), safeName("nul.txt"), safeName("e\u0301. "), safeName("x".repeat(300)).length]).toEqual(["a-b-c---", "Untitled", "_CON", "_nul.txt", "é", 120]);
     const taken = new Set<string>();
     expect(["Same", "same", "SAME"].map((name) => freeName(name, ".txt", taken))).toEqual(["Same.txt", "same (2).txt", "SAME (3).txt"]);
+  });
+
+  it("keep the ending of a file, also when a long name loses its end", () => {
+    const taken = new Set<string>(), long = "분기 실적 보고서 ".repeat(20);
+    const [first, second] = [freeFile(`${long}.pdf`, taken), freeFile(`${long}초안.pdf`, taken)];
+    expect(first).toMatch(/^분기 실적 .*[^ ]\.pdf$/);
+    expect(second).toBe(first!.replace(/\.pdf$/, " (2).pdf"));
+    expect(Buffer.byteLength(first!)).toBeLessThanOrEqual(120);
+    expect(["photo.JPG", "archive.tar.gz", ".env", "no ending", "con.txt", "a:b.md ", "Vol. 1 of a very long story", "분기.한글문서"].map((name) => freeFile(name, new Set())))
+      .toEqual(["photo.JPG", "archive.tar.gz", "env", "no ending", "_con.txt", "a-b.md", "Vol. 1 of a very long story", "분기.한글문서"]);
+    // The same letters, written as one character or as a letter with its accent.
+    expect(["é.md", "e\u0301.md"].map((name) => freeName(name.slice(0, -3), ".md", taken))).toEqual(["é.md", "e\u0301 (2).md"]);
   });
 
   it("are days of the user, and only real ones", () => {

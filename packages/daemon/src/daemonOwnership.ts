@@ -2,7 +2,10 @@ import { constants, closeSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
-import { beginRun, endRun } from "@solum/core";
+import { beginRun, endRun, keepAlive } from "@solum/core";
+
+/** How exactly the next start can tell when this run was ended by force. */
+const ALIVE_MS = 60_000;
 
 /**
  * The daemon (not each CLI reader) owns one workspace at a time. The persistent
@@ -44,10 +47,13 @@ export async function acquireDaemonWorkspace(workspace: string): Promise<() => v
     db.close();
     throw error;
   }
+  const alive = setInterval(() => keepAlive(root), ALIVE_MS);
+  alive.unref();
   let closed = false;
   return () => {
     if (closed) return;
     closed = true;
+    clearInterval(alive);
     endRun(root, process.pid);
     db.close();
   };

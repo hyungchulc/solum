@@ -6,6 +6,8 @@ import { networkInterfaces } from "node:os";
 import { roomOf } from "../models/choice.js";
 import { LimitLog, type ModelLimit } from "../models/limits.js";
 import { canAsk } from "../models/providers.js";
+import { ledgerOf } from "../models/namedChoices.js";
+import { atAccount } from "../models/aiAccounts.js";
 import { budgetStatus, countsForCap } from "../models/usage.js";
 import { privateMode } from "../privacy/privateMode.js";
 import { DEFAULT_RESERVE, getSettings } from "../settings/settings.js";
@@ -156,7 +158,7 @@ function storedLimits(db: OneDb, now: Date): ModelLimit[] {
 
 /** The providers that could answer for cloud work: the user's own list, minus local ones and ones Solum cannot ask. */
 function cloudProvidersOf(settings: SolumSettings): string[] {
-  return settings.models.providerPriority.filter((id) => canAsk(id) && countsForCap(id));
+  return [...new Set(settings.models.providerPriority.filter((id) => canAsk(id) && countsForCap(id)).map((id) => ledgerOf(atAccount(id))))];
 }
 
 /** Whether a cloud agent can take a task now: agents allowed, the inbox door open, and an agent with a live token. */

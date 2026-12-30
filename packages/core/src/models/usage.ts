@@ -5,6 +5,7 @@ import { getSettings } from "../settings/settings.js";
 import type { ModelRoutingMode } from "../types.js";
 import type { SolumText } from "../texts.js";
 import type { HitLimit } from "./limits.js";
+import { accountChangedAt } from "./accountIds.js";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS model_usage (
@@ -171,7 +172,7 @@ export class UsageLog {
   /** The last time a model answered or said that its limit is used up. `named` says that Solum had told the program which of its models to use. */
   lastOutcome(model: string): Pick<ModelCall, "at" | "status" | "limit"> & { named: boolean } | undefined {
     const row = this.db.sqlite
-      .prepare("SELECT at, status, hit_limit, why FROM model_usage WHERE model = ? AND status IN ('ok', 'limit') ORDER BY rowid DESC LIMIT 1").get(model);
+      .prepare("SELECT at, status, hit_limit, why FROM model_usage WHERE model = ? AND at >= ? AND status IN ('ok', 'limit') ORDER BY rowid DESC LIMIT 1").get(model, accountChangedAt(model));
     return row && {
       at: row.at as string, status: row.status as ModelCall["status"], ...hit(row.hit_limit),
       named: row.why !== null && (JSON.parse(row.why as string) as SolumText[]).some(({ key }) => key === "Model: {model}."),

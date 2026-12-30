@@ -7,7 +7,7 @@ describe('locale layout preparation',()=>{
   it('retains Latin and Hangul bundled fonts and names regional CJK fallbacks',()=>{
     expect(css).toContain('InterVariable.woff2')
     expect(css).toContain('PretendardVariable.woff2')
-    for(const [lang,font] of [['ko','Apple SD Gothic Neo'],['ja','Hiragino Sans'],['zh-Hans','PingFang SC'],['zh-Hant','PingFang TC']]) {
+    for(const [lang,font] of [['ko','Apple SD Gothic Neo'],['ja','Hiragino Sans'],['zh-Hans','PingFang SC'],['zh-Hant','PingFang TC'],['zh-Hans','Microsoft YaHei UI'],['zh-Hans','Noto Sans CJK SC'],['zh-Hant','Microsoft JhengHei UI'],['zh-Hant','Noto Sans CJK TC'],['pt','Segoe UI']]) {
       expect(css).toMatch(new RegExp(':root:lang\\('+lang+'\\)[^{]*\\{[^}]*'+font))
     }
   })

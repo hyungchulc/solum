@@ -16,6 +16,8 @@ export interface TaskPlannerScope {
   allowCreate: boolean;
   localOnly: boolean;
   main: {destination:Destination;budget:TaskBudget};
+  /** What `main` may use to put the results of several workers together. The model decides nothing about this step. */
+  answer?: {budget:TaskBudget;deadlineMs:number};
   /** Opaque selectable ids mapped to already allowed worker destinations. */
   recipients: {id:string;destination:Destination;budget:TaskBudget;maxWorkers:number}[];
   maxWorkers: number;
@@ -51,6 +53,7 @@ function checkedScope(raw:TaskPlannerScope,current:CurrentPlannerScope):TaskPlan
   smallText(scope.workspace,200);smallText(scope.conversationId,200);smallText(scope.turnId,200);smallText(scope.directMessage,8000);
   integer(scope.maxWorkers,4,1);integer(scope.maxConcurrent,4,1);
   budgetOf(scope.main.budget);budgetOf(scope.budget);
+  if(scope.answer){budgetOf(scope.answer.budget);integer(scope.answer.deadlineMs,3_600_000,1);}
   if(!Array.isArray(scope.recipients)||!scope.recipients.length||scope.recipients.length>16)throw new TypeError("No approved Task recipient.");
   const ids=new Set<string>(),destinations=new Set<string>();
   for(const recipient of scope.recipients) {
@@ -71,7 +74,7 @@ export function taskPlannerOffer(scope:TaskPlannerScope,current:CurrentPlannerSc
     tool:"plan_task",description:"Create a local inert Task proposal for work the user asks to delegate. Select only listed recipients. This does not run workers or send data. Do not claim work has started.",
     input:{tool:"plan_task",title:"nonempty title",maxConcurrent:"integer",workers:[{id:"unique worker id",recipient:"one allowed recipient id",role:"role",instruction:"bounded task instructions based only on current direct request",dependsOn:["worker id"],deadlineMs:"integer",budget:{maxTokens:"integer",maxCostMicros:"integer"}}]},
     recipients:valid.recipients.map(({id,destination,budget,maxWorkers})=>({id,destination,budget,maxWorkers})),
-    maxWorkers:valid.maxWorkers,maxConcurrent:valid.maxConcurrent,budget:valid.budget,mainBudget:valid.main.budget,
+    maxWorkers:valid.maxWorkers,maxConcurrent:valid.maxConcurrent,budget:valid.budget,mainBudget:valid.answer?.budget??valid.main.budget,
   } as const;
 }
 
@@ -83,7 +86,9 @@ export function taskPlannerProposal(raw:unknown,rawScope:TaskPlannerScope,curren
   if(row.tool!=="plan_task"||!Array.isArray(row.workers)||!row.workers.length||row.workers.length>scope.maxWorkers)throw new TypeError("Invalid Task planner decision.");
   const submissionId="planner:"+hash(JSON.stringify([scope.workspace,scope.conversationId,scope.turnId]));
   const ref={kind:"direct_request" as const,id:submissionId,digest:hash(scope.directMessage)};
-  const main:TaskModelPlan={destination:scope.main.destination,budget:scope.main.budget,fallback:[],inputs:[ref]};
+  // One worker leaves nothing to put together.
+  const answer=row.workers.length>1?scope.answer:undefined;
+  const main:TaskModelPlan={destination:scope.main.destination,budget:answer?.budget??scope.main.budget,fallback:[],inputs:[ref]};
   let total=main.budget;
   const counts=new Map<string,number>(),providers=new Map<string,number>();
   const workers=row.workers.map(raw=>{
@@ -102,5 +107,5 @@ export function taskPlannerProposal(raw:unknown,rawScope:TaskPlannerScope,curren
   });
   if(!within(total,scope.budget))throw new TypeError("Task planner exceeded approved aggregate budget.");
   return taskAdmissionProposal({submissionId,conversationId:scope.conversationId,title:row.title,request:scope.directMessage,
-    plan:{main,workers,maxConcurrent:integer(row.maxConcurrent,scope.maxConcurrent,1),budget:total,localOnly:scope.localOnly}});
+    plan:{main,workers,maxConcurrent:integer(row.maxConcurrent,scope.maxConcurrent,1),budget:total,localOnly:scope.localOnly,...(answer&&{answer:{deadlineMs:answer.deadlineMs}})}});
 }

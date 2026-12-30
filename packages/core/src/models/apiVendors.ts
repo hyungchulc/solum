@@ -21,11 +21,27 @@ export const API_BILLING_TERMS = "2026-12-30";
 /** What a company calls a model. Those with more in it, such as a path, are not offered. */
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,149}$/;
 
-/** "openai-api/<its own name of the model>". A key alone says nothing about the model, so the company by itself is none. */
-export function apiChoice(id: string): { vendor: ApiVendorId; model: string } | undefined {
-  const at = id.indexOf("/"), vendor = id.slice(0, at), model = id.slice(at + 1);
-  return at > 0 && isApiVendor(vendor) && MODEL.test(model) ? { vendor, model } : undefined;
+const SLOT = /^([a-z-]+)(@[0-9a-f]{8})?$/;
+/**
+ * The company of a key: "openai-api" is the first one there, and "openai-api@1a2b3c4d" one that was added beside it. The first keeps
+ * the plain name, so nothing changes for somebody with one key.
+ */
+export function vendorOf(slot: string): ApiVendorId | undefined {
+  const vendor = SLOT.exec(slot)?.[1];
+  return vendor && isApiVendor(vendor) ? vendor : undefined;
 }
+
+/** "openai-api/<its own name of the model>", or with a key that was added "openai-api@1a2b3c4d/<...>". A key alone says nothing about the model, so it is none by itself. */
+export function apiChoice(id: string): { vendor: ApiVendorId; slot: string; model: string } | undefined {
+  const at = id.indexOf("/"), slot = id.slice(0, at), model = id.slice(at + 1), vendor = at > 0 ? vendorOf(slot) : undefined;
+  return vendor && MODEL.test(model) ? { vendor, slot, model } : undefined;
+}
+/** The same model whichever key asks for it. */
+export const withoutKey = (id: string): string => { const found = apiChoice(id); return found ? `${found.vendor}/${found.model}` : id; };
+
+export const API_KEY_NAME_MAX = 40;
+/** The company, with the name that the user gave to a key that was added: "OpenAI API (Work)". */
+export const apiKeyLabel = ({ vendor, name }: { vendor: ApiVendorId; name?: string }): string => name === undefined ? API_VENDORS[vendor].name : `${API_VENDORS[vendor].name} (${name})`;
 
 /** One model as the company lists it for this key. */
 export interface ApiModel {
@@ -37,9 +53,13 @@ export interface ApiModel {
   maxTokens?: number;
 }
 
-/** What the settings show of one company. Never the key or a part of it. */
+/** What the settings show of one key, or of a company without one. Never the key or a part of it. */
 export interface ApiKeyInfo {
   vendor: ApiVendorId;
+  /** What the key goes by, see `vendorOf`. */
+  slot: string;
+  /** The user's name for it. Only one that was added beside the first has one. */
+  name?: string;
   /** There is a key, and the user has agreed to the bill as it is described now. */
   ready: boolean;
   /** There is one, but the words about the bill have changed since. */

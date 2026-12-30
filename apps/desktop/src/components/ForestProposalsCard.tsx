@@ -13,6 +13,7 @@ import { EmptyState, StatusPill } from './ui'
  *   GET  /api/forest-proposals?status=pending     -> ForestProposalPage
  *   POST /api/forest-proposals/:id/approve         { reviewedDigest } -> { proposal, revisionId }
  *   POST /api/forest-proposals/:id/reject          -> { proposal }
+ *   (both POSTs need the header X-Solum-Request: 1)
  *
  * The component owns no network call and no `api.ts` method (that file is a hot file other lanes edit), so the screen
  * that places it passes a typed client:

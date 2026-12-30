@@ -1,6 +1,7 @@
 import { EFFORTS, isChoosing } from '../../../packages/core/src/settings/settings'
 import type { Bootstrap, Effort, ModelRole, ModelRoutingMode, SolumSettings, Tier } from './api'
 import type { MessageKey } from './i18n'
+import { accountIn, OWN_LOGIN, withoutAccount } from '../../../packages/core/src/models/accountIds'
 import type { Preset } from '../../../packages/core/src/settings/presets'
 
 export const MODE_NAMES: Record<ModelRoutingMode, MessageKey> = { manual: 'Manual', auto: 'Auto', quota: 'Quota', auto_quota: 'Auto + Quota' }
@@ -35,12 +36,31 @@ export function effortsToSet(models: Bootstrap['models'], picked: string, set: s
 /** With the exact versions and Fast, which only Home, Timeline and the default in Settings can choose. A default can be one of them everywhere. */
 export const everyModel = (data: Pick<Bootstrap, 'models' | 'homeModels'>) => data.homeModels ?? data.models
 
-export const modelName = (models: Bootstrap['models'], id: string) => models.find(model => model.id === id)?.name ?? id
+/** Whether it is one of Ollama, or Ollama as such. */
+export const isOllama = (id: string) => id === 'ollama' || id.startsWith('ollama/')
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
+type Named = readonly Pick<Bootstrap['models'][number], 'id' | 'name' | 'account'>[]
+/** With the account behind it, where the id names one: "Claude (Work)". What an account was called is known only as long as it is there. */
+export function modelName(models: Named, id: string, t: T): string {
+  const at = accountIn(id), named = (of: string) => models.find(model => model.id === of)?.name ?? of
+  if (!at) return named(id)
+  const name = at.account === OWN_LOGIN ? t('login of this computer') : models.find(({ account }) => account?.program === at.program && account.account === at.account)?.account?.name ?? t('removed account')
+  return `${named(withoutAccount(id))} (${name})`
+}
+const hasAccounts = (models: Named, id: string) => models.some(({ account }) => account?.program === id)
+/** For what is counted by account. There, the plain name of a program is the login of this computer, whoever answers now. */
+export const countedName = (models: Named, id: string, t: T): string => modelName(models, hasAccounts(models, id) ? `${id}@${OWN_LOGIN}` : id, t)
+/** For the order of Auto. There, the plain name is the account that is chosen for the program. */
+export const orderedName = (models: Named, id: string, t: T): string => hasAccounts(models, id) ? t('{name} (chosen account)', { name: modelName(models, id, t) }) : modelName(models, id, t)
+/** One account of a program is no model that can be picked: which one answers is chosen once, beside the program. */
+export const pickable = (models: Bootstrap['models']) => models.filter(({ account }) => !account)
+/** The programs and their added accounts, each of which has limits of its own. */
+export const counted = (models: Bootstrap['models']) => models.filter(({ account }) => account?.account !== OWN_LOGIN)
+
 /** One line for each setting that a preset changes: its name, how it is and how it will be. Undefined for one that needs no line of its own. */
 export function changeText(t: T, models: Bootstrap['models'], key: keyof SolumSettings['models'], value: unknown): { name: string; value: string } {
-  const name = (id: string) => modelName(models, id), list = (parts: string[]) => parts.join(', ') || t('None')
+  const name = (id: string) => orderedName(models, id, t), list = (parts: string[]) => parts.join(', ') || t('None')
   switch (key) {
     case 'routingMode': return { name: t('Routing mode'), value: t(MODE_NAMES[value as ModelRoutingMode]) }
     case 'reasoningEffort': return { name: t('Reasoning effort'), value: value === 'auto' ? t('Automatic') : t(EFFORT_NAMES[value as Effort]) }

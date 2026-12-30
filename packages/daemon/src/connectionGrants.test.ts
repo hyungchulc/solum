@@ -400,7 +400,7 @@ describe("the connection broker on the agent inbox port (#521)", () => {
 
     // A stranger's token gets nothing; the same tool is not on the app's own MCP server.
     expect((await agentCall("GET", "/v1/connections", "not-a-real-token-1234567890")).status).toBe(401);
-    const app = await fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    const app = await fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
     expect(JSON.stringify(await app.json())).not.toMatch(/connections_list|connections_call|connectionGrants/);
   });
 

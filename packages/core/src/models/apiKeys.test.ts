@@ -8,7 +8,8 @@ import { updateSettings } from "../settings/settings.js";
 import type { Effort } from "../types.js";
 import { API_KEYS_FOLDER, ApiKeys, clearRestoredApiKeys } from "./apiKeys.js";
 import { ANSWERS, ModelCompanies, OFFICIAL, refusing, streamed, TEST_KEYS, TEST_MODELS, type TestVendor } from "./apiKeys.testServer.js";
-import { API_BILLING_TERMS, apiChoice } from "./apiVendors.js";
+import { API_BILLING_TERMS, apiChoice, vendorOf } from "./apiVendors.js";
+import { Harness } from "./harness.js";
 import { canAsk, ModelError, placeOf } from "./providers.js";
 import { answerChat, type ChatRequest } from "./routing.js";
 import { SentLog } from "./sentLog.js";
@@ -324,5 +325,83 @@ describe("where the key is", () => {
     utimesSync(join(folder, file!), old, old);
     keys.tidy();
     expect(readdirSync(folder)).toEqual([]);
+  });
+});
+
+describe("more than one key of a company", () => {
+  const WORK_KEY = "sk-proj-Openai0Work1Key2Value3", MODEL = TEST_MODELS["openai-api"], FIRST = idOf("openai-api");
+  async function work() {
+    const slot = keys.add("openai-api", "  Work\n", WORK_KEY, API_BILLING_TERMS);
+    await keys.check(slot);
+    keys.choose(slot, [MODEL]);
+    return { slot, id: `${slot}/${MODEL}` };
+  }
+  const usedKeys = () => companies.asks().map(({ headers }) => headers.authorization);
+
+  it("leaves the first one as it was, and asks, counts and limits each by its own", async () => {
+    await ready("openai-api");
+    const before = keys.models(), { slot, id } = await work();
+    expect(slot).toMatch(/^openai-api@[0-9a-f]{8}$/);
+    expect(keys.models()[0]).toEqual(before[0]);
+    expect(keys.models().map((model) => [model.id, model.name])).toEqual([[FIRST, `${MODEL} (OpenAI API)`], [id, `${MODEL} (OpenAI API, Work)`]]);
+    expect((await chat({ modelId: FIRST })).modelUsed).toBe(FIRST);
+    expect((await chat({ modelId: id })).modelUsed).toBe(id);
+    expect(usedKeys()).toEqual([`Bearer ${TEST_KEYS["openai-api"]}`, `Bearer ${WORK_KEY}`]);
+    expect(new UsageLog(db).list().map(({ model }) => model).sort()).toEqual([FIRST, id].sort());
+    expect(new SentLog(db).list().entries.map(({ name }) => name).sort()).toEqual([FIRST, id].sort());
+    expect([canAsk(id), await placeOf(id)]).toEqual([true, { at: "provider", name: "OpenAI API" }]);
+    // A limit of one says nothing about the other. Auto goes on to it only because it is in the list.
+    updateSettings(db, { models: { providerPriority: [FIRST, id], tokenLimits: { [FIRST]: 1 } } });
+    expect((await chat()).modelUsed).toBe(id);
+    updateSettings(db, { models: { providerPriority: [FIRST] } });
+    expect((await failure(chat())).message).toContain("Your limit for Auto of 1 tokens");
+    expect(companies.asks()).toHaveLength(3);
+  });
+
+  it("follows the rules that were written for the model, whichever key asks", async () => {
+    const { id } = await work();
+    new Harness(db).save(FIRST, "Answer in one line.");
+    expect(new Harness(db).compose(id).prompt).toContain("Answer in one line.");
+  });
+
+  it("is replaced, stopped and removed alone", async () => {
+    await ready("openai-api");
+    const { slot, id } = await work();
+    let first!: Promise<unknown>;
+    const arrived = new Promise<void>((resolve) => { companies.onAsk = (res) => { streamed(res, ANSWERS["openai-api"].slice(0, 2)); resolve(); }; });
+    first = failure(chat({ modelId: id }));
+    await arrived;
+    keys.remove("openai-api");
+    companies.onAsk = undefined;
+    // The one that runs with the other key goes on until that one is changed.
+    keys.save(slot, "sk-proj-Openai0Next1Key2Value3", API_BILLING_TERMS);
+    expect((await first as ModelError).message).toContain("OpenAI API (Work)");
+    expect(keys.list().slice(0, 2)).toMatchObject([{ slot: "openai-api", hasKey: false }, { slot, name: "Work", hasKey: true, chosen: [] }]);
+    keys.remove(slot);
+    expect(keys.list().map((info) => info.slot)).toEqual(VENDORS);
+    expect(() => keys.save(slot, WORK_KEY, API_BILLING_TERMS)).toThrow("Stale choice");
+    expect(await failure(chat({ modelId: id }))).toMatchObject({ message: expect.stringContaining("There is no key for OpenAI API") });
+  });
+
+  it("needs a name of its own, its own yes, and is not the same key again", async () => {
+    await ready("openai-api");
+    await work();
+    for (const [name, key, agreed, why] of [[" ", "sk-proj-Third0Key1Value2Long3", API_BILLING_TERMS, "at most 40 characters"], ["work", "sk-proj-Third0Key1Value2Long3", API_BILLING_TERMS, "has this name already"],
+      ["Mine", WORK_KEY, API_BILLING_TERMS, "already, as OpenAI API (Work)"], ["Mine", TEST_KEYS["openai-api"], API_BILLING_TERMS, "already, as OpenAI API."], ["Mine", "sk-proj-Third0Key1Value2Long3", "yes", "Agree first"]] as const) {
+      expect(() => keys.add("openai-api", name, key, agreed)).toThrow(why);
+    }
+    expect(keys.list().filter(({ hasKey }) => hasKey)).toHaveLength(2);
+    expect(["openai-api", "openai-api@1a2b3c4d", "openai-api@x", "claude@1a2b3c4d", "constructor"].map(vendorOf)).toEqual(["openai-api", "openai-api", undefined, undefined, undefined]);
+  });
+
+  it("finds the key of an older Solum where it was, and neither comes back with a restore", async () => {
+    await ready("openai-api");
+    db.sqlite.exec("ALTER TABLE model_api_keys DROP COLUMN name");
+    keys = new ApiKeys(db);
+    expect(keys.list()[0]).toMatchObject({ slot: "openai-api", hasKey: true, chosen: [MODEL] });
+    expect(keys.list()[0]).not.toHaveProperty("name");
+    await work();
+    clearRestoredApiKeys(db.sqlite);
+    expect(keys.models()).toEqual([]);
   });
 });
