@@ -39,6 +39,7 @@ import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCa
 import { LocalModels } from './LocalModels'
 import { AiAccounts } from './AiAccounts'
 import { ModelKeys } from './ModelKeys'
+import { ModelPrograms } from './ModelPrograms'
 import { apiChoice } from '../../../../packages/core/src/models/apiVendors'
 import { ModelSuggestions } from './ModelSuggestions'
 import { StoragePanel } from './StoragePanel'
@@ -203,9 +204,9 @@ function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: str
   </Row>
 }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, initialTab = 'general', initialPlace, incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
 
-  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; /** The id of what the focus goes to at the start, instead of the tab. */ initialPlace?: string; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
   openSent?: () => void
@@ -252,7 +253,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     const element = dialog.current!, previous = document.activeElement as HTMLElement | null
     element.showModal()
     const request=()=>requestClose.current();element.addEventListener('solum:settings-close-request',request)
-    element.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus()
+    ;((initialPlace && document.getElementById(initialPlace)) || element.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]'))?.focus()
     return () => { element.removeEventListener('solum:settings-close-request',request);element.close(); previous?.focus() }
   }, [])
   useEffect(() => { setSettings(data.settings) }, [data.settings])
@@ -453,6 +454,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
           {pickable(data.models).filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
+        <ModelPrograms key={'programs:'+data.workspaceKey} changed={onData} unnamed={data.models.some(({id,name,installed})=>id==='cursor-agent'&&installed&&name===id)}/>
         <AiAccounts key={'accounts:'+data.workspaceKey} changed={onData}/>
         <ModelKeys key={'keys:'+data.workspaceKey} changed={onData}/>
         <Group title={t('Model discovery')}>
@@ -509,6 +511,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Search')} hint={t('A weight of 0 leaves that signal out.')}>
           {field('memory','retrievalMode','Search method',options([['hybrid','Combined'],['keyword','Words'],['vector','Meaning'],['hierarchy','Memory layers']]))}
           {field('memory','embeddingModel','Embedding model in Ollama',undefined,'Finds pages by meaning, on this computer. Empty turns it off.')}
+          <Row label={t('Local models in Ollama')} hint={t('See which ones are here, and get one that is missing.')}><button type="button" className="btn" onClick={()=>goTo('models','local-models')}>{t('Open')}</button></Row>
           {field('memory','keywordWeight','Weight of words')}{field('memory','vectorWeight','Weight of meaning')}{field('memory','hierarchyWeight','Weight of memory layers')}
           {field('memory','rerank','Rank the best hits again')}{field('memory','defaultSearchLimit','Default search limit')}
         </Group>

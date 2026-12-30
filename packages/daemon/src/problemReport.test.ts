@@ -84,6 +84,7 @@ const ALLOWED = [
   /^(Versions and system|Setup health, as solum doctor gives it|Counts|Settings|Failed jobs, by kind|Stops and errors of Solum itself)$/,
   /^(Solum|Node\.js|SQLite): \d+(\.\d+)*$/, /^System: [a-z0-9]+ [\d.]+, [a-z0-9]+$/,
   /^(PASS|WARN|FAIL) +(node|workspace|database|port|scheduler|embedding|memory|config|cli)(\.(permissions|integrity|filesystem|runtime|active|memory-forest|llm-wiki|plugin\.\d+|codex|claude|grok|agy|cursor-agent|opencode|general\.defaultLandingView))?: [A-Z][\w ,.;'()/-]+$/,
+  /^ {5}cli\.(codex|claude|grok|agy|cursor-agent|opencode): (the chosen program is gone from|(used|chosen|another one), (an unknown program|Claude Code|Codex|Grok Build|Antigravity CLI|Cursor CLI|OpenCode)( [\d.]+(-(alpha|beta|rc)(\.\d+)?)?)?, in) (~\/(\.local|\.grok|\.cargo|\.bun|\.volta)\/bin|\/opt\/homebrew\/bin|\/usr\/local\/bin|another folder)$/,
   /^Records, (task|event|note|project|artifact|capture|dashboard): \d+$/, /^[A-Z][A-Za-z ]+: \d+$/, /^Size of the database: \d+ MB$/,
   /^[a-z]+\.[A-Za-z]+: (true|false|\(default\)|\(changed\)|\(not set\)|[A-Za-z][A-Za-z -]*)$/,
   /^(brief|nightly_maintenance|retrieval_eval|answer_eval|benchmark_eval|backup|reprise_sync|custom): \d+ of the last \d+ runs failed, and the last one (failed too|worked)$/,
@@ -136,15 +137,29 @@ describe("the report about a problem", () => {
 
   it("has only the parts that were chosen, and names the others", async () => {
     const started = path.join(root, "started");
-    await writeFile(path.join(root, "bin", "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+    await writeFile(path.join(root, "bin", "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, process.argv.slice(2).join(" ") + "\\n");`, { mode: 0o755 });
     const text = await report("It stopped.", ["counts"]);
     expect(text).toMatch(/^Solum problem report, made on [\dT:Z-]+\n\nWhat happened\nIt stopped\.\n\nCounts\nRecords, task: \d+\n/);
     expect(text).toMatch(/\n\nLeft out by the user\nVersions and system\nSetup health, as solum doctor gives it\nSettings\nFailed jobs, by kind\nStops and errors of Solum itself\n$/);
     expect(text).not.toMatch(/Node\.js|general\.language|PASS/);
-    // Without the setup, no program is asked anything.
+    // Without the setup, no program is asked anything. With it, only for its version and its account.
     expect(await readFile(started, "utf8").catch(() => "")).toBe("");
     await report("", ["setup"]);
-    expect(await readFile(started, "utf8")).toBe("x");
+    expect((await readFile(started, "utf8")).trim().split("\n")).toEqual(["--version", "login status"]);
+  });
+
+  it("says where programs are only as far as every computer has that folder, and no name in a version", async () => {
+    const home = path.join(root, "home", MARK), put = async (folder: string, says: string) => { await mkdir(folder, { recursive: true }); await writeFile(path.join(folder, "codex"), `#!/bin/sh\necho "${says}"\n`, { mode: 0o755 }); return folder; };
+    vi.spyOn(os, "homedir").mockReturnValue(home); vi.stubEnv("HOME", home);
+    try {
+      vi.stubEnv("PATH", [await put(path.join(home, ".local/bin"), "codex-cli 0.163.0-beta.2"), await put(path.join(home, MARK, "bin"), `codex-cli 0.150.0-${MARK}`), await put(path.join(root, "other"), `${MARK} 1`)].join(path.delimiter));
+      const text = await report("", ["setup"]);
+      expect(text.split("\n").filter((line) => line.startsWith("     "))).toEqual([
+        "     cli.codex: used, Codex 0.163.0-beta.2, in ~/.local/bin", "     cli.codex: another one, Codex 0.150.0, in another folder", "     cli.codex: another one, an unknown program, in another folder",
+      ]);
+      expect(text).not.toContain(MARK);
+      expect(text).not.toContain(home);
+    } finally { vi.restoreAllMocks(); }
   });
 
   it("holds the words of the user as they are, and a text that a file can hold", async () => {

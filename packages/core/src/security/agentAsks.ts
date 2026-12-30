@@ -115,6 +115,11 @@ export class AgentAsks {
     return this.db.sqlite.prepare("SELECT * FROM agent_asks WHERE state = 'unclear' AND until > ? ORDER BY at, rowid").all(this.now()).map(toRow);
   }
 
+  /** What was done for agents and is still kept, newest first. */
+  done(tool: string): AgentAskRow[] {
+    return this.db.sqlite.prepare("SELECT * FROM agent_asks WHERE state = 'done' AND tool = ? AND until > ? ORDER BY until DESC, rowid DESC").all(tool, this.now()).map(toRow);
+  }
+
   /** From here on it is decided. False when it does not wait any more, and then nothing may be done. */
   take(id: string): boolean {
     return this.db.sqlite.prepare("UPDATE agent_asks SET state = 'doing' WHERE id = ?1 AND state = 'waiting' AND at <= ?2 AND until > ?2").run(id, this.now()).changes === 1;

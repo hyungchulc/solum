@@ -1,0 +1,201 @@
+import { randomUUID } from "node:crypto";
+import {
+  Conversations, TaskWorkerNotSent, askTaskAnswer, getSettings, isIncognito, taskAnswerPayload, taskOutcome, workerModel, workspaceKey,
+  type AssistantReply, type Routing, type TaskAdmission, type TaskAdmissions, type TaskAnswerReceipt, type TaskAnswerWhy, type TaskDispatch, type TaskOutcome, type OneDb,
+} from "@solum/core";
+import { countTurnOfSolum } from "./homeConversation.js";
+
+type Answered = AssistantReply & { routing?: Routing };
+export type TaskAnswerState = "due" | "sending" | "model" | "plain" | "none";
+interface StartRow { state: string; started_at: string; answer_state: TaskAnswerState; answer_digest: string | null; answer_owner: string | null }
+export interface TaskAnswerHost {
+  /** Whether the settings and the privacy of the moment are still the ones that the run was approved under. */
+  current(run: TaskAdmission): boolean;
+  running(runId: string): boolean;
+  closing(): boolean;
+}
+
+/** The parts of a result that a chat shows when no model wrote the answer. The whole of it stays in the Task. */
+const PLAIN_CHARS = 2_000;
+/** No run can take that long, so its owner is gone, whoever has its process number now. */
+const LONGEST_MS = 12 * 3_600_000;
+const owners = new Set<string>();
+function alive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
+/**
+ * Tells in the chat that began a Task how it ended, once. When the user approved that step with the plan, the model that they
+ * talk to puts the results together, in one request. That it goes is written down right before, so a crash, a second window or a
+ * restart can never send another one. In every other case Solum says itself what the workers returned, and asks nobody.
+ */
+export class TaskAnswers {
+  private readonly owner = `${process.pid}:${randomUUID()}`;
+  private readonly open = new Map<string, { controller: AbortController; done: Promise<void> }>();
+  constructor(private readonly db: OneDb, private readonly admissions: TaskAdmissions, private readonly dispatch: TaskDispatch, private readonly host: TaskAnswerHost) {
+    owners.add(this.owner);
+  }
+
+  /** In the transaction that starts the run. Without a digest the user approved the workers only. */
+  expect(runId: string, digest: string | undefined): void {
+    this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = 'due', answer_digest = ?, answer_owner = ? WHERE run_id = ?").run(digest ?? null, this.owner, runId);
+  }
+
+  asking(runId: string): boolean { return this.open.has(runId) && this.row(runId)?.answer_state === "sending"; }
+  stop(runId: string): void { this.open.get(runId)?.controller.abort(); }
+  async close(): Promise<void> {
+    for (const { controller } of this.open.values()) controller.abort();
+    await Promise.allSettled([...this.open.values()].map(({ done }) => done));
+    owners.delete(this.owner);
+  }
+
+  /** The workers are done. The caller does not wait. */
+  tell(runId: string): void {
+    if (this.open.has(runId)) return;
+    const controller = new AbortController();
+    const done = this.db.writing(() => this.run(runId, controller.signal))
+      .catch((error: Error) => console.error(`The results of a Task: ${error.message}`)).finally(() => { this.open.delete(runId); });
+    this.open.set(runId, { controller, done });
+  }
+
+  /** What a crash or an incognito session left open. Nobody is asked any more: Solum says what it knows. */
+  settle(): void {
+    if (isIncognito(this.db)) return;
+    const rows = this.db.sqlite.prepare("SELECT run_id, started_at, answer_state, answer_owner FROM task_api_starts WHERE workspace = ? AND answer_state IN ('due', 'sending')").all(workspaceKey(this.db));
+    for (const { run_id, started_at, answer_state, answer_owner } of rows) {
+      const runId = String(run_id), mine = answer_owner === this.owner;
+      if (mine ? this.host.running(runId) || this.open.has(runId) : !this.gone(String(answer_owner), String(started_at))) continue;
+      this.write(runId, { why: answer_state === "sending" ? "no_answer" : "interrupted" });
+    }
+  }
+  private gone(owner: string, startedAt: string): boolean {
+    const pid = Number(owner.split(":")[0]);
+    return !owners.has(owner) && (pid === process.pid || !Number.isSafeInteger(pid) || pid <= 0 || !alive(pid)) || Date.now() - Date.parse(startedAt) > LONGEST_MS;
+  }
+
+  private row(runId: string): StartRow | undefined {
+    return this.db.sqlite.prepare("SELECT state, started_at, answer_state, answer_digest, answer_owner FROM task_api_starts WHERE run_id = ? AND workspace = ?").get(runId, workspaceKey(this.db)) as unknown as StartRow | undefined;
+  }
+
+  private async run(runId: string, signal: AbortSignal): Promise<void> {
+    // Nothing is written in a session. What is due is said when it is over.
+    if (isIncognito(this.db) || this.row(runId)?.answer_state !== "due") return;
+    let why = this.refusal(runId), reply: Answered | undefined;
+    if (!why) {
+      try { reply = await this.ask(runId, signal); }
+      catch (error) { why = error instanceof TaskWorkerNotSent ? this.refusal(runId) ?? "not_sent" : "no_answer"; }
+    }
+    this.write(runId, reply ?? { why });
+  }
+
+  private async ask(runId: string, signal: AbortSignal): Promise<Answered> {
+    const run = this.admissions.peek(runId), payload = run && taskAnswerPayload(this.db, run);
+    if (!run?.plan || !payload) throw new TaskWorkerNotSent();
+    return askTaskAnswer(this.db, payload, run.plan, this.dispatch.snapshot(runId).workers, { signal, admit: () => {
+      const goes = this.db.transaction(() => !signal.aborted && !isIncognito(this.db) && !this.refusal(runId) && !!run.conversationId && !!new Conversations(this.db).get(run.conversationId) &&
+        this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = 'sending' WHERE run_id = ? AND workspace = ? AND state IN ('finished', 'uncertain') AND answer_state = 'due' AND answer_owner = ? AND answer_digest = ?")
+          .run(runId, workspaceKey(this.db), this.owner, payload.digest).changes === 1);
+      if (!goes) throw new TaskWorkerNotSent();
+    } });
+  }
+
+  /** Why no model may be asked, as things are now. It changes nothing. */
+  private refusal(runId: string): TaskAnswerWhy | undefined {
+    const run = this.admissions.peek(runId), workers = this.dispatch.snapshot(runId).workers;
+    if (this.host.closing()) return "interrupted";
+    if (run?.state === "cancelled") return "cancelled";
+    if (!workers.some(({ state }) => state === "succeeded")) return "no_results";
+    const digest = this.row(runId)?.answer_digest;
+    if (!digest) return "not_approved";
+    if (workers.some(({ overBudget }) => overBudget)) return "budget";
+    if (run?.state !== "admitted" || !this.host.current(run) || taskAnswerPayload(this.db, run)?.digest !== digest) return "changed";
+  }
+
+  /** The answer and the note that it was given, together or not at all. Whoever comes second finds nothing open. */
+  private write(runId: string, said: Answered | { why?: TaskAnswerWhy }): void {
+    this.db.transaction(() => {
+      if (isIncognito(this.db)) return;
+      const open = this.row(runId);
+      if (open?.answer_state !== "due" && open?.answer_state !== "sending") return;
+      const run = this.admissions.peek(runId), record = run && this.db.getRecord(run.recordId), conversations = new Conversations(this.db);
+      const reply = "reply" in said ? said : undefined;
+      // One worker leaves nothing to put together, so that nobody did needs no reason.
+      const why = "why" in said && !(said.why === "not_approved" && run?.plan?.workers.length === 1) ? said.why : undefined;
+      let state: TaskAnswerState = "none";
+      if (run?.plan && record?.type === "task" && run.conversationId && conversations.get(run.conversationId)) {
+        const snapshot = new Map(this.dispatch.snapshot(runId).workers.map((worker) => [worker.workerId, worker]));
+        const parts = run.plan.workers.map((worker, index) => {
+          const receipt = snapshot.get(worker.id), outcome: TaskOutcome = receipt ? taskOutcome(receipt) : "not_run";
+          return { number: index + 1, role: worker.role, by: workerModel(worker), outcome, destination: worker.destination, ...(outcome === "done" && { result: receipt!.result ?? "" }) };
+        });
+        // A Task that the user stopped before anything came is not news to them.
+        if (reply || why !== "cancelled" || parts.some(({ outcome }) => outcome === "done")) {
+          const receipt: TaskAnswerReceipt = {
+            runId, recordId: run.recordId, title: record.title, ...(reply && { model: reply.modelUsed }), ...(why && { why }),
+            workers: parts.map(({ role, outcome, destination: { model, place } }) => ({ role, model, place: "name" in place ? place.name : place.at, state: outcome })),
+          };
+          conversations.addInTransaction(run.conversationId, {
+            message: "", reply: reply?.reply ?? plainAnswer(this.db, record.title, parts, why), modelUsed: reply?.modelUsed ?? "solum-local", onDevice: false, context: [], files: [],
+            ...(reply?.routing && { routing: reply.routing }), ...(reply?.usageId && { usageId: reply.usageId }),
+            tools: [{ server: "Solum", tool: "task_results", input: { title: record.title }, outcome: "answered", text: "", taskAnswer: receipt }],
+          }, () => true);
+          countTurnOfSolum(this.db, run.conversationId);
+          state = reply ? "model" : "plain";
+        }
+      }
+      const usage = reply?.usage;
+      this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = ?, answer_why = ?, answer_tokens = ?, answer_cost_micros = ? WHERE run_id = ?")
+        .run(state, why ?? null, usage ? usage.inputTokens + usage.outputTokens : null, usage?.costUsd === undefined ? null : Math.ceil(usage.costUsd * 1_000_000), runId);
+    });
+  }
+}
+
+interface Part { number: number; role: string; by: string; outcome: TaskOutcome; result?: string }
+type Words = { head: (title: string, done: number, all: number) => string; none: string; why: Record<TaskAnswerWhy, string>; outcome: Record<TaskOutcome, string>; cut: string; rest: string };
+const WORDS: Record<"en" | "ko" | "ja", Words> = {
+  en: {
+    head: (title, done, all) => `The Task “${title}” has ended. Workers that returned a result: ${done} of ${all}.`,
+    none: "No model has put the results together or compared them.",
+    why: {
+      not_approved: "You approved the workers, but not that step.", changed: "The settings or the Task changed after you approved it.", cancelled: "The Task was stopped.", budget: "A worker used more than was planned.",
+      no_results: "No worker returned a result.", not_sent: "The model could not be asked.", no_answer: "The model was asked, but no answer arrived. Solum does not ask twice.", interrupted: "Solum was closed or incognito when the workers were done.",
+    },
+    outcome: { done: "Done", failed: "Failed", unclear: "Unclear. It may have received its part, and is not asked again.", not_run: "Did not run", cancelled: "Cancelled" },
+    cut: "(shortened)", rest: "The full results are in the Task.",
+  },
+  ko: {
+    head: (title, done, all) => `작업 “${title}”이(가) 끝났습니다. 결과를 낸 작업자: ${all}명 중 ${done}명.`,
+    none: "결과를 하나로 정리하거나 서로 비교한 모델은 없습니다.",
+    why: {
+      not_approved: "작업자만 승인하시고 이 단계는 승인하지 않으셨습니다.", changed: "승인하신 뒤에 설정이나 작업이 바뀌었습니다.", cancelled: "작업이 중지되었습니다.", budget: "한 작업자가 계획보다 많이 사용했습니다.",
+      no_results: "결과를 낸 작업자가 없습니다.", not_sent: "모델에 요청할 수 없었습니다.", no_answer: "모델에 요청했지만 답이 오지 않았습니다. Solum은 두 번 요청하지 않습니다.", interrupted: "작업자가 끝났을 때 Solum이 꺼져 있었거나 시크릿 상태였습니다.",
+    },
+    outcome: { done: "완료", failed: "실패", unclear: "불확실합니다. 요청을 받았을 수 있으며 다시 요청하지 않습니다.", not_run: "실행되지 않음", cancelled: "취소됨" },
+    cut: "(줄임)", rest: "전체 결과는 작업에 있습니다.",
+  },
+  ja: {
+    head: (title, done, all) => `タスク「${title}」が終了しました。結果を返したワーカー: ${all}人中${done}人。`,
+    none: "結果をまとめたり比較したりしたモデルはありません。",
+    why: {
+      not_approved: "ワーカーだけが承認され、この手順は承認されていません。", changed: "承認の後に設定またはタスクが変わりました。", cancelled: "タスクは停止されました。", budget: "計画より多く使用したワーカーがあります。",
+      no_results: "結果を返したワーカーはありません。", not_sent: "モデルに依頼できませんでした。", no_answer: "モデルに依頼しましたが、回答は届きませんでした。Solum は二度依頼しません。", interrupted: "ワーカーが終わったとき、Solum が終了していたか、シークレット中でした。",
+    },
+    outcome: { done: "完了", failed: "失敗", unclear: "不明です。依頼を受け取った可能性があり、再度は依頼しません。", not_run: "実行されませんでした", cancelled: "キャンセル済み" },
+    cut: "(省略)", rest: "結果の全文はタスクにあります。",
+  },
+};
+
+/** One answer that no model wrote. What a worker returned stands as a quotation, so it never looks like words of Solum. */
+function plainAnswer(db: OneDb, title: string, parts: readonly Part[], why: TaskAnswerWhy | undefined): string {
+  const { language } = getSettings(db).general, locale = language === "system" ? new Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0] : language;
+  const words = locale === "ko" || locale === "ja" ? WORDS[locale] : WORDS.en, done = parts.filter(({ outcome }) => outcome === "done").length;
+  const line = (text: string) => text.replace(/\s+/g, " ").trim();
+  return [
+    words.head(line(title), done, parts.length) + (why ? ` ${words.none} ${words.why[why]}` : ""),
+    ...parts.map(({ number, role, by, outcome, result }) => {
+      const cut = result !== undefined && result.length > PLAIN_CHARS;
+      return `**${number}. ${line(role)}** · ${by} · ${words.outcome[outcome]}${cut ? ` ${words.cut}` : ""}${result === undefined ? "" : "\n\n" + (cut ? result.slice(0, PLAIN_CHARS).replace(/[\uD800-\uDBFF]$/, "") + "…" : result).split(/\r?\n/).map((text) => `> ${text}`).join("\n")}`;
+    }),
+    words.rest,
+  ].join("\n\n");
+}
