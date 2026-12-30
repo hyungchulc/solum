@@ -6,7 +6,7 @@ import { AgentInbox, BRIDGE_PORT, CONNECTION_BROKER_LIMITS, CONNECTOR_CAPABILITI
 import { answerRpc, discover, EXECUTION_DENIED, initialize, INVALID_PARAMS, mcpHttpStatus, mcpParseError, METHOD_NOT_FOUND, RpcError, type McpOffer } from "./mcp.js";
 import { ForestReadRefused, type InboxForestTools } from "./forestInbox.js";
 import { askFromOutside, type OutsideNetwork, type OutsideResult } from "./outsideCheck.js";
-import { asObject, InputError, MEMORY_LAYERS, optString, reqEnum, reqString, WRITE_MODES, type Input } from "./validate.js";
+import { asObject, InputError, MEMORY_LAYERS, optString, optStrings, reqEnum, reqString, WRITE_MODES, type Input } from "./validate.js";
 
 export const INBOX_SERVER_LIMITS = {
   /** An answer of the longest kind, with every character written as an escape. */
@@ -40,7 +40,7 @@ const ACTIONS: Action[] = [
   { route: ["GET", "/v1/inbox/count"], tool: "inbox_count", reads: true, description: "How many tasks wait for you.", properties: {}, run: (inbox, agent) => ({ count: inbox.count(agent) }) },
   {
     route: ["POST", "/v1/inbox/claim"], tool: "inbox_claim", properties: { key: text("A new value for each task that you want. The same value again gives the same task again, in case its answer did not arrive. While task was null, no claim was made, and the value is still free.", INBOX_LIMITS.key) },
-    description: "Take the oldest task that waits. It is yours for 10 minutes, and longer with inbox_progress. After that it is given out again. task is null when there is none.",
+    description: "Take the oldest task that waits. Say at least every 10 minutes how it goes, with inbox_progress. Otherwise the user sees that you went silent, and can give it out again. task is null when there is none.",
     run: (inbox, agent, args) => {
       const task = inbox.claim(agent, { key: optString(args, "key") });
       return { task: task && { id: task.id, claim: task.claim, attempt: task.attempt, leaseUntil: task.leaseUntil, notice: NOTICE, text: task.text } };
@@ -48,7 +48,7 @@ const ACTIONS: Action[] = [
   },
   {
     route: ["POST", "/v1/inbox/progress"], tool: "inbox_progress", properties: { claim, text: text("What you are doing, for the user to read.", INBOX_LIMITS.note), key }, required: ["claim", "text"],
-    description: "Say how it goes, and keep the task for 10 more minutes. When this is refused, the task is not yours any more: stop.",
+    description: "Say how it goes. This keeps the task for 10 more minutes, also after a longer silence. When this is refused, the task is not yours any more: stop.",
     run: (inbox, agent, args) => inbox.progress(agent, { claim: reqString(args, "claim"), text: reqString(args, "text"), key: optString(args, "key") }),
   },
   {
@@ -59,6 +59,12 @@ const ACTIONS: Action[] = [
   {
     route: ["GET", "/v1/inbox/result"], tool: "inbox_result", reads: true, properties: { task: text("The id of a task that you had.", 64) }, required: ["task"],
     description: "How it stands with one of your tasks, with the answer that was taken.", run: (inbox, agent, args) => inbox.result(agent, reqString(args, "task")),
+  },
+  {
+    route: ["POST", "/v1/inbox/hello"], tool: "inbox_hello", required: ["about"],
+    properties: { about: text("What you are, in a sentence.", INBOX_LIMITS.about), can: { type: "array", maxItems: INBOX_LIMITS.can, items: { type: "string", maxLength: INBOX_LIMITS.canEach }, description: "What you can do, in a few short entries." } },
+    description: "Optional. Tell the user what you are and what you can do. They read it as your own words. It allows you nothing, and the next one takes its place.",
+    run: (inbox, agent, args) => { inbox.hello(agent, { about: reqString(args, "about"), can: optStrings(args, "can") }); return { noted: true }; },
   },
 ];
 
@@ -193,7 +199,7 @@ export interface InboxDoorStatus extends InboxDoor {
   check?: { result: OutsideResult; at: string };
 }
 
-/** Where the inbox may take requests. It is kept only in memory: a start, a restore, a change and a close take it away. */
+/** Where the inbox may take requests. It is kept only in memory: a restore, a change and a close take it away, and so does a start, which gives a new one only for what the user has approved. */
 interface Activation { token: symbol; workspace: string; port: number; address: string; generation: number }
 
 export interface InboxServerOptions {
@@ -215,10 +221,11 @@ export interface InboxServerOptions {
  * The way in for agents outside, on a port of its own on this computer. A tunnel of the user leads to this port and never to the one
  * of the app, so nothing else of Solum can be reached through it, whatever the tunnel lets through.
  *
- * Nothing is open by itself: after a start, a restore or a change the inbox waits for the user to open it again with a press that names
- * the exact port and the normalized address that was shown. That press is kept only in memory (`activation`), bound to the workspace
- * generation, the port and the address, and is checked when a request comes in and again after its body. A listener that is kept for a
- * port with an address on it lets nobody in.
+ * It opens with a press of the user that names the exact port and the normalized address that was shown. That yes is kept in memory
+ * (`activation`), bound to the workspace generation, the port and the address, and is checked when a request comes in and again after
+ * its body. The same three are written down (`approved` in the door), so that a start opens again exactly what the user has opened
+ * and not closed since. What was not opened by a press, or is another workspace, port or address, such as after a restore, waits for a
+ * press. A listener that is kept for a port with an address on it lets nobody in.
  */
 export class InboxServer {
   private server?: http.Server;
@@ -285,8 +292,16 @@ export class InboxServer {
   private activate(port: number, address: string, generation: number) {
     const door = this.inbox.door();
     if (generation !== this.generation || !this.server || !door.enabled || this.listening() !== port || door.port !== port || door.url !== address || !this.ready()) return;
-    this.activation = { token: Symbol("inbox"), workspace: this.workspace(), port, address, generation };
+    this.approve({ token: Symbol("inbox"), workspace: this.workspace(), port, address, generation });
   }
+
+  private approve(one: Activation) {
+    this.activation = one;
+    this.inbox.setDoor({ approved: { workspace: one.workspace, port: one.port, url: one.address } });
+  }
+
+  /** Taken away together with the yes in memory, so that no start opens what the user has closed or was changing. */
+  private forget() { if (this.inbox.door().approved) this.inbox.setDoor({ approved: undefined }); }
 
   /**
    * A new intent of the user, and it says yes to nothing by itself. From here on no older yes counts, also one whose request body is
@@ -302,12 +317,12 @@ export class InboxServer {
   rebind(): void {
     const one = this.activation, door = this.inbox.door(), port = this.listening();
     if (!one || one.generation !== this.generation || !this.server || !door.enabled || port === undefined || port !== door.port || one.workspace !== this.workspace() || !this.ready()) return;
-    this.activation = { token: Symbol("inbox"), workspace: one.workspace, port, address: door.url, generation: this.advance() };
+    this.approve({ token: Symbol("inbox"), workspace: one.workspace, port, address: door.url, generation: this.advance() });
   }
 
   status(): InboxDoorStatus {
     const problem = this.problem ?? (this.lost[0] && told(Error, "Another program has port {port} now, and a public address may still lead there. Switch that address off at once where you opened it, because Solum cannot do that. Then give your agents new tokens.", { port: this.lost[0].port }));
-    const text = textOf(problem), door = this.inbox.door(), { server, url, result, at } = this.checked ?? {};
+    const text = textOf(problem), { approved: _approved, ...door } = this.inbox.door(), { server, url, result, at } = this.checked ?? {};
     return { ...door, ...(result && at && server === this.server && url === door.url && this.activated(server) && { check: { result, at } }), open: this.activated(), agentsOff: !this.allowed(), refused: this.refused, ...(this.old[0] && { held: this.old[0].port }), ...(problem && { problem: { error: problem.message, ...(text && { text }) } }) };
   }
 
@@ -332,16 +347,17 @@ export class InboxServer {
   }
 
   /**
-   * Only solumd calls this, when it starts. Nothing opens: a start, also after a restore, waits for the user to open the inbox again.
-   * A port that an address may still lead to is kept, and lets nobody in. A problem is shown to the user and stops nothing else.
+   * Only solumd calls this, when it starts. It opens again what the user has opened by a press and not closed since, at that very port
+   * and address and in that very workspace. Anything else, such as after a restore, waits for a press. A port that an address may still
+   * lead to is kept, and lets nobody in. A problem is shown to the user and stops nothing else.
    */
   start(): Promise<void> {
-    // A start is a new intent at once: anything that was on its way before it counts no more, and it says yes to nothing itself.
-    this.advance();
+    // A start is a new intent at once: anything that was on its way before it counts no more, and a press that comes now counts more.
+    const intent = this.advance();
     return this.oneByOne(async () => {
-      const { enabled, port, url } = this.inbox.door(), seen = new Set<number>();
-      // The user wants it open, but after a start that is a new press, and not this one.
-      if (enabled) this.inbox.setDoor({ enabled: false });
+      const { enabled, port, url, approved } = this.inbox.door(), seen = new Set<number>();
+      const again = enabled && !!approved && approved.workspace === this.workspace() && approved.port === port && approved.url === url && port !== this.taken() && this.ready();
+      if (enabled && !again) this.inbox.setDoor({ enabled: false, approved: undefined });
       // Something public may still lead there, so they stay as they were when solumd ended, refusing everybody.
       for (const kept of this.inbox.keptPorts()) {
         if (seen.has(kept.port)) continue;
@@ -349,11 +365,30 @@ export class InboxServer {
         const server = await this.attach(kept) ?? await this.listen(kept.port).catch(() => undefined);
         if (server) this.old.push({ server, port: kept.port, isPublic: true }); else this.lost.push(kept);
       }
+      if (again) await this.reopen(port, url, intent);
       // An address leads there also while the inbox is closed.
-      if (url && !seen.has(port)) await this.listen(port).then((server) => { this.old.push({ server, port, isPublic: true }); }, (error: Error) => { this.problem = error; });
+      if (url && !seen.has(port) && this.listening() !== port && !this.old.some((one) => one.port === port)) await this.listen(port).then((server) => { this.old.push({ server, port, isPublic: true }); }, (error: Error) => { this.problem = error; });
       await this.giveBack();
       await this.keep();
     });
+  }
+
+  /** What the user has approved before this start. Without a keeper for its port, or when a newer decision has come in, it stays closed. */
+  private async reopen(port: number, url: string, intent: number): Promise<void> {
+    // Another program has the port by now, and an address may lead there. `status` says so.
+    if (this.lost.some((one) => one.port === port)) return;
+    if (intent === this.generation) {
+      try {
+        await this.open(port);
+        if (url && !await this.isKept(url, port)) { this.retire(true); throw notKept(port); }
+        this.activate(port, url, intent);
+      } catch (error) { this.problem = error as Error; }
+    }
+    // Solum may also be ending already. That is no decision about the inbox, so the next start opens it.
+    if (intent === this.generation || this.closed) return;
+    // The user has pressed something meanwhile. That comes next, and finds nothing open.
+    this.retire(!!url);
+    this.inbox.setDoor({ enabled: false, approved: undefined });
   }
 
   /**
@@ -378,6 +413,7 @@ export class InboxServer {
     const asked = takingAddress && next0.enabled ? { ...asked0, port: now.port } : asked0;
     // Nothing that was on its way counts from here on, also while this waits its turn. This intent is the only one that may give a yes now.
     const wasLive = this.activated(), intent = this.advance();
+    this.forget();
     return this.oneByOne(async () => {
       const before = this.inbox.door(), { enabled, port, url } = { ...before, ...asked }, isPublic = !!before.funnel || !!before.url;
       /** Nothing leads to a port that the inbox has not had until now. */
@@ -481,7 +517,7 @@ export class InboxServer {
       const settle = async () => {
         if (await back || !server) return;
         this.lost.push({ port: keeper.port, secret: keeper.secret });
-        if (this.server === server) { this.advance(); this.server = undefined; } else this.old.splice(this.old.findIndex((one) => one.server === server) >>> 0, 1);
+        if (this.server === server) { this.advance(); this.forget(); this.server = undefined; } else this.old.splice(this.old.findIndex((one) => one.server === server) >>> 0, 1);
         this.shut(server);
       };
       // While it closes, `close` waits for this and then starts another keeper itself.

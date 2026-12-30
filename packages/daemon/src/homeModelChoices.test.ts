@@ -3,7 +3,7 @@ import http,{type Server} from "node:http";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {afterEach,expect,it,vi} from "vitest";
-import {updateSettings} from "@solum/core";
+import {allowLearnOnce,OPENCODE_TERMS_VERSION,updateSettings} from "@solum/core";
 import {createSolumContext,createSolumServer,type SolumContext} from "./app.js";
 let dir:string|undefined,ctx:SolumContext|undefined,server:Server|undefined,ollama:Server|undefined;
 afterEach(async()=>{
@@ -76,4 +76,23 @@ const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"]
  expect(discoveries).toBe(initial+4);
  expect(existsSync(invoked)).toBe(false);
  expect((await call("GET","/api/home/conversation")).data).toMatchObject({conversation:null,draft:{value:"draft text only",modelId:"claude",effort:"low"}});
+},20_000);
+
+it("marks a model that may learn for the window that cannot ask about it, only while there is no yes",async()=>{
+ dir=mkdtempSync(join(tmpdir(),"solum-home-model-learns-"));
+ vi.stubEnv("HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("SOLUM_CREDENTIALS","file");vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
+ writeFileSync(join(dir,"opencode"),"#!/bin/sh\nexit 1\n",{mode:0o755});
+ ctx=await createSolumContext({workspaceDir:join(dir,"workspace"),port:0,finishRestore:true});
+ server=createSolumServer(ctx);await new Promise<void>(resolve=>server!.listen(0,"127.0.0.1",resolve));
+ const address=server.address() as {port:number};
+ const row=async(id:string)=>{
+   const response=await fetch(`http://127.0.0.1:${address.port}/api/home/models`,{headers:{"X-Solum-Request":"1","X-Solum-Workspace":ctx!.workspaceKey}});
+   return ((await response.json()) as {models:Array<Record<string,unknown>>}).models.find(model=>model.id===id);
+ };
+ expect(await row("opencode/big-pickle")).toMatchObject({available:true,learns:true,note:""});
+ allowLearnOnce(ctx.db,"opencode/big-pickle");
+ expect(await row("opencode/big-pickle")).not.toHaveProperty("learns");
+ expect(await row("opencode/iceman-free")).toMatchObject({learns:true});
+ updateSettings(ctx.db,{models:{learnsConsent:{"opencode/iceman-free":OPENCODE_TERMS_VERSION}}});
+ expect(await row("opencode/iceman-free")).not.toHaveProperty("learns");
 },20_000);

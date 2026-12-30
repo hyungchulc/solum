@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Conversations } from "../db/conversations.js";
+import { installHomeConversationSchema } from "../db/homeConversationSchema.js";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
 import { RecordTrash } from "../db/recordTrash.js";
@@ -583,6 +584,109 @@ describe("leaving", () => {
     a.keep("theirs");
     await a.join(); await settle(a, b);
     expect([a.body("one"), b.body("one"), b.status.conflictCount]).toEqual(["b", "b", 0]);
+  });
+});
+
+describe("private turns and local receipts", () => {
+  const privateTurn = (message: string) => ({ message, reply: `Private reply to ${message}`, modelUsed: "solum-local", onDevice: true, context: [], files: [] });
+
+  it("never sends a private turn, and keeps it when the shared chat goes on elsewhere", async () => {
+    const [a, b] = await two(), chat = a.say(undefined, "Shared one");
+    a.say(chat, "Shared two");
+    await settle(a, b);
+    a.chats.add(chat, privateTurn("PRIVATE TURN FIXTURE"));
+    b.say(chat, "From desktop");
+    await settle(a, b);
+    expect(b.chats.turns(chat).map(({ message }) => message)).toEqual(["Shared one", "Shared two", "From desktop"]);
+    expect(a.chats.turns(chat).map(({ message, onDevice }) => [message, onDevice])).toEqual([
+      ["Shared one", false], ["Shared two", false], ["PRIVATE TURN FIXTURE", true], ["From desktop", false],
+    ]);
+    expect(a.all()).toEqual(b.all());
+    // A chat that has only private turns stays here, with its name (taken from the private message).
+    const secret = a.chats.add(undefined, privateTurn("PRIVATE ONLY FIXTURE"))!.id;
+    await settle(a, b);
+    expect(b.chats.get(secret)).toBeNull();
+    expect(b.chats.list().some(({ title }) => title.includes("PRIVATE"))).toBe(false);
+    expect(new SyncContents(a.db).read("chat", secret)).toBeUndefined();
+  });
+
+  it("does not send a chat name taken from a private first message, and sends it once the user names the chat", async () => {
+    const [a, b] = await two();
+    const chat = a.chats.add(undefined, privateTurn("SECRET TITLE FIXTURE\nsecond line"))!.id;
+    a.say(chat, "Shared message");
+    await settle(a, b);
+    expect(b.chats.get(chat)!.title).toBe("Shared message");
+    expect(JSON.stringify(new SyncContents(a.db).read("chat", chat))).not.toContain("SECRET TITLE");
+    expect(b.chats.turns(chat).map(({ message }) => message)).toEqual(["Shared message"]);
+    a.chats.update(chat, { title: "Named by hand" });
+    await settle(a, b);
+    expect(b.chats.get(chat)!.title).toBe("Named by hand");
+    expect(a.all()).toEqual(b.all());
+  });
+
+  it("keeps the private turns of a chat another device deletes, and sends the shared part that comes back", async () => {
+    const [a, b] = await two(), chat = a.say(undefined, "Shared one");
+    await settle(a, b);
+    a.chats.add(chat, privateTurn("PRIVATE TURN FIXTURE"));
+    b.chats.delete(chat);
+    await settle(a, b);
+    expect(a.chats.turns(chat).map(({ message }) => message)).toEqual(["PRIVATE TURN FIXTURE"]);
+    expect([b.chats.get(chat), a.status.problem, a.status.waiting]).toEqual([null, undefined, []]);
+    a.say(chat, "Shared again");
+    await settle(a, b);
+    expect(a.chats.turns(chat).map(({ message }) => message)).toEqual(["PRIVATE TURN FIXTURE", "Shared again"]);
+    expect(b.chats.turns(chat).map(({ message }) => message)).toEqual(["Shared again"]);
+    expect(a.all()).toEqual(b.all());
+  });
+
+  it("never sends the receipts of local tools, and never stores one that comes in", async () => {
+    const [a, b] = await two();
+    const steps = [
+      { server: "Solum", tool: "save_note", input: { title: "buy milk" }, outcome: "answered" as const, text: "", savedNote: { recordId: "note-1", title: "buy milk", receiptId: "receipt-1" } },
+      { server: "Solum", tool: "plan_task", input: { title: "work" }, outcome: "answered" as const, text: "Plan", taskProposal: { runId: "run-1", recordId: "task-1", title: "work", workers: 1, state: "admitted" as const, start: "not_started" as const } },
+      { server: "mcp", tool: "search", input: { q: "x" }, outcome: "answered" as const, text: "Found" },
+    ];
+    const shared = steps.map(({ savedNote: _savedNote, taskProposal: _taskProposal, ...step }) => step);
+    const chat = a.chats.add(undefined, { message: "Make a note", reply: "Saved", modelUsed: "claude", onDevice: false, context: [], files: [], tools: steps })!.id;
+    await settle(a, b);
+    expect(b.chats.turns(chat)[0]!.tools).toEqual(shared);
+    expect(JSON.stringify(new SyncContents(a.db).read("chat", chat))).not.toMatch(/receipt-1|run-1|task-1|note-1/);
+    // This device keeps its own receipt.
+    expect(a.chats.turns(chat)[0]!.tools![0]!.savedNote).toEqual({ recordId: "note-1", title: "buy milk", receiptId: "receipt-1" });
+    // A document that comes in carrying a receipt is cut the same way.
+    const doc = new SyncContents(a.db).read("chat", chat)!;
+    new SyncContents(b.db).write("chat", "crafted", { ...doc, row: { ...doc.row, id: "crafted" }, turns: [{ ...doc.turns![0]!, tools: JSON.stringify(steps) }] });
+    expect(b.chats.turns("crafted")[0]!.tools).toEqual(shared);
+  });
+
+  it("keeps the turn a saved-note receipt is bound to when the other version of the chat takes its place", async () => {
+    const [a, b] = await two(), chat = a.say(undefined, "Start");
+    installHomeConversationSchema(a.db);
+    a.db.sqlite.prepare("UPDATE home_conversation SET conversation_id = ?, initialized = 1 WHERE singleton = 1").run(chat);
+    a.db.createRecord({ id: "note-saved", type: "note", title: "buy milk", body: "buy milk", provenance: "user_direct" });
+    await settle(a, b);
+    a.chats.add(chat, { message: "Make a note: buy milk", reply: "Saved", modelUsed: "claude", onDevice: false, context: [], files: [],
+      tools: [{ server: "Solum", tool: "save_note", input: { title: "buy milk" }, outcome: "answered", text: "", savedNote: { recordId: "note-saved", title: "buy milk", receiptId: "receipt-1" } }] });
+    a.db.transaction(() => a.trash.registerSavedNote("note-saved", "receipt-1", chat));
+    a.say(chat, "On laptop");
+    b.say(chat, "On desktop");
+    await settle(a, b);
+    expect(a.conflict("chat").differences).toEqual([{ field: "turns",
+      mine: [{ message: "Make a note: buy milk", reply: "Saved" }, { message: "On laptop", reply: "Reply to On laptop" }],
+      theirs: [{ message: "On desktop", reply: "Reply to On desktop" }] }]);
+    a.keep("theirs", "chat");
+    expect(a.chats.turns(chat).map(({ message }) => message)).toEqual(["Start", "Make a note: buy milk", "On desktop"]);
+    expect(a.trash.untouched("note-saved", "receipt-1")).toEqual({ state: "new", title: "buy milk" });
+    expect(a.db.sqlite.prepare("SELECT count(*) AS n FROM chat_note_origins").get()!.n).toBe(1);
+    await settle(a, b);
+    expect(b.chats.turns(chat).map(({ message }) => message)).toEqual(["Start", "Make a note: buy milk", "On desktop"]);
+    expect([a.status.conflictCount, b.status.conflictCount, a.all()]).toEqual([0, 0, b.all()]);
+    // A turn that comes after it from the other device does not make a second copy of the kept turn.
+    b.say(chat, "After");
+    await settle(a, b);
+    expect(a.chats.turns(chat).map(({ message }) => message)).toEqual(["Start", "Make a note: buy milk", "On desktop", "After"]);
+    expect(a.trash.untouched("note-saved", "receipt-1")).toEqual({ state: "new", title: "buy milk" });
+    expect(a.all()).toEqual(b.all());
   });
 });
 

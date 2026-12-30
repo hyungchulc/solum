@@ -15,7 +15,7 @@ Directly, between the agent and Solum on your computer. Nothing lies in a shared
 
 ## What you do once
 
-1. **Open the inbox.** Solum then listens on a second port of this computer, 47823 unless you choose another one. It is off until you do that, and nobody on the internet gets there yet. Nothing opens by itself: after each start of Solum, and after a restore, you open it again with the button. What you were shown then is the port and the address; Solum takes agents only at exactly that port and address in this workspace.
+1. **Open the inbox.** Solum then listens on a second port of this computer, 47823 unless you choose another one. It is off until you do that, and nobody on the internet gets there yet. What you were shown then is the port and the address; Solum takes agents only at exactly that port and address in this workspace. From then on it opens again whenever Solum starts, until you close it. After a restore you open it again with the button.
 2. **Give it an address.** Pickle and Muse run in the cloud, so the inbox needs a public https address. "Get an address with Tailscale" does that with [Tailscale Funnel](#the-public-address). You need Tailscale on this computer and an account there.
 3. **Connect the agent.** Solum shows its token once. Copy the text into the chat of the agent, and put the token into Pickle's secret card or Muse's secure prompt when it asks. The token is not in the text.
 
@@ -25,13 +25,37 @@ Directly, between the agent and Solum on your computer. Nothing lies in a shared
 | Muse | A custom connector for the MCP address, with a schedule every 5 minutes | A schedule that asks over HTTPS |
 | Another agent | HTTPS or MCP | |
 
+### An agent of your own
+
+**Connect another agent** gives any agent that can use HTTPS or MCP a place of its own, with a name and a token (#487). It comes to the inbox like Pickle and Muse, with the same tasks and the same rules. Solum never calls it: there is no field for an address of the agent, and an address in its name or in what it says about itself is only text.
+
+The card of each agent, also of Pickle and Muse, says how far it has got. That comes only from what the agent has done with the token it has now:
+
+| Known so far | What it takes | What to do next |
+| --- | --- | --- |
+| Only the token is made | | Set the agent up with the text |
+| It came in | One request with its token | Send the test task |
+| It took a task | A claim | Look at the task |
+| It took a task and sent an answer | An answer that says `done` and counted. The time is that of the last one | |
+
+- A new token begins again at the top. Deleting a task takes nothing away.
+- When it has come before, but not for more than 15 minutes, the card says so, and where to look.
+- None of these says that the agent is connected at this moment, or who is behind the token.
+- A token has no end date. It ends when you make a new one, revoke it, remove the agent or restore a backup. Tasks that a revoke has cancelled stay cancelled, and one that the agent had already is not given out again by itself.
+
+**Send the test task** leaves an ordinary task with a fixed text that you see beside the button: the agent is to answer with one word and do nothing else. It goes only when you press, stands in the list under Usage like any other, and only one is open at a time. When an answer comes, both ways work.
+
+**What it says about itself.** An agent can send `hello`: a sentence on what it is, and a list of what it can do. That is optional, and agents from before it was there go on as they are. The card shows it as the words of the agent. Nobody checks it, it opens nothing, and it is gone with the token.
+
+**Your own note.** In the card you can write down what you want to give this agent. It stands beside the field for a new task. It is only for you: no agent gets it, and Solum does not compare tasks with it.
+
 ## The public address
 
 The button first only looks (`tailscale status --json`, `tailscale funnel status --json`), also in the Mac app of Tailscale, whose command is not on the `PATH`. Then Solum shows the address and asks. After your yes it runs `tailscale funnel --https=<port> <local port>` as a program of its own, never with `--bg`. That local port belongs to a small guard program of Solum, which passes requests on to the inbox port while solumd runs.
 
 - **The first time**, Tailscale wants your approval on a page of its own. Solum shows the link, but only one that begins with `https://login.tailscale.com/`, and stops the waiting program. Allow Funnel there and go on in Solum.
 - **What else you serve with Tailscale stays as it is.** Funnel has three public ports: 443, 8443 and 10000. Solum takes the first one where nothing is, looks again right before it does so, and opens nothing when all are taken. With 8443 or 10000 the port is part of the address. When that would be another address than the one you said yes to, Solum asks again.
-- **It is there only while Solum runs.** Tailscale ends an address that was opened like this when the program ends, and keeps nothing of it in its settings ([their words](https://tailscale.com/blog/reintroducing-serve-funnel)). When solumd stops or is killed, or `tailscale` ends by itself, the guard program at once lets nobody in (401). It waits until `tailscale` has really ended, and keeps its local port and refuses everybody there until Tailscale no longer says that a public address leads to it. So another program cannot take that port when solumd ends, however it ends. That holds for as long as the guard itself runs, see "What Solum cannot keep" below. When Solum starts again, it opens nothing by itself: the inbox stays closed until you open it again, and the address too stays closed until you press Open it again. Then it opens the same address again, and only that one. If this computer has another name in Tailscale by then, or something else has the public port, Solum asks you again.
+- **It is there only while Solum runs.** Tailscale ends an address that was opened like this when the program ends, and keeps nothing of it in its settings ([their words](https://tailscale.com/blog/reintroducing-serve-funnel)). When solumd stops or is killed, or `tailscale` ends by itself, the guard program at once lets nobody in (401). It waits until `tailscale` has really ended, and keeps its local port and refuses everybody there until Tailscale no longer says that a public address leads to it. So another program cannot take that port when solumd ends, however it ends. That holds for as long as the guard itself runs, see "What Solum cannot keep" below. When Solum starts again, it opens the inbox and the same address again, and only that one, unless you have closed the inbox or switched the address off. When Tailscale is not ready yet at that moment, it tries again as below. If this computer has another name in Tailscale by then, or something else has the public port, Solum asks you again.
 - **When Tailscale closes it** while the inbox is open, such as for an update, Solum tries again by itself, first after 15 seconds and then less and less often, up to every 5 minutes.
 - **Closing the inbox** shuts out every agent at once, then ends the address. Solum gives the port back only when Tailscale says that nothing public leads there any more. Until then it keeps the port and refuses everybody there (401), and the card says so. The same holds for the old port when you choose another one, and for a revoke in the list of what you have allowed.
 - **One that you opened yourself** is never taken over. Solum shows it, and the command to switch it off, and opens nothing of its own while that public port is in use. It never switches it off. While it still leads to the inbox, closing the inbox keeps the port, as above, also after Solum has ended normally. Switch off such an address yourself, or give it under **Another way** as your own tunnel: only then is the port kept when Solum is killed, too.
@@ -73,14 +97,20 @@ Meta has a [Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk) (Apache-2.
 
 ```
 waiting ──claim──▶ claimed ──reply──▶ done | failed
-   ▲                  │
-   └── the lease ends ┘        cancelled: by you at any time, by a revoke, or by a restore
+   ▲                │   ▲
+   │         no word│   │progress       cancelled: by you at any time, by a revoke, or by a restore
+   │                ▼   │
+   └── only you ── silent ──reply──▶ done | failed
 ```
 
 - A claim holds for 10 minutes. Each note of progress gives 10 more.
-- When it runs out, the task is offered again, 3 times in all. Then it is `failed`. A task that nobody takes for 7 days is `failed` too.
-- Each claim has an id, and progress and reply need it. When the time of a claim is over:
-  - The last claim can still answer while nobody has got the task again. The work is done, so the answer counts.
+- When it runs out, the task is `silent`. The agent can have stopped, or can be slow and still at work, and Solum cannot tell which. So the task is **not** offered again by itself, because it would then be done twice:
+  - Solum shows you that there was no word, and since when. It also counts under live activity as something to look at.
+  - The next progress or answer of that agent counts as before, however late it is.
+  - **Give it out again** is yours to press. Look first at what is done already. If the agent is heard of before the next run takes the task, it keeps it.
+- A task that nobody takes for 7 days is `failed`, and so is one with no word for 7 days. An answer after that still counts.
+- Each claim has an id, and progress and reply need it. After you have given a task out again:
+  - The claim before can still answer while nobody has got the task again. The work is done, so the answer counts.
   - Any other late answer (another claim has the task or has answered it, or you have cancelled it) gets 409. Solum keeps it and shows it to you as late, because the agent may have done something twice or after the cancel.
 - A cancel or a revoke cannot stop an agent that has begun. It hears of a cancel with its next request.
 
@@ -95,11 +125,12 @@ Every request needs `Authorization: Bearer <token>`. A POST has a JSON body. Tim
 | `POST /v1/inbox/progress` | `{"claim", "text", "key"?}` | `{"leaseUntil", "replayed"}` |
 | `POST /v1/inbox/reply` | `{"claim", "text", "status": "done" \| "failed"}` | `{"task", "state", "replayed"}` |
 | `GET /v1/inbox/result?task=<id>` | | `{"task", "state", "reason"?, "attempts", "answer"?}`, without the text of the task |
+| `POST /v1/inbox/hello` | `{"about", "can"?}`, `can` is a list of short texts | `{"noted": true}`. Optional, see [An agent of your own](#an-agent-of-your-own). The next one takes its place |
 | `POST /v1/memory/search` | `{"query", "limit"?, "layer"?}` | `{"hits"}`: Memory Forest pages the agent of the token may read, and only those |
 | `POST /v1/memory/read` | `{"path", "lineStart"?, "lineEnd"?}` | `{"path", "content", "totalLines", "revision"}` |
 | `POST /v1/memory/timeline` | `{"since"?, "until"?, "subject"?, "limit"?}` | `{"entries"}` within the grant |
 | `POST /v1/memory/propose` | `{"path", "layer", "content", "mode"?, "authorModel"?, "session"?, "evidenceRefs"?}` | `{"proposal"}`: a pending proposal; nothing is written until you approve it |
-| `POST /mcp` | JSON-RPC | The same five as MCP tools: `inbox_count`, `inbox_claim`, `inbox_progress`, `inbox_reply`, `inbox_result` — and `memory_search`, `memory_read`, `memory_timeline`, `memory_propose_write` |
+| `POST /mcp` | JSON-RPC | The same as MCP tools: `inbox_count`, `inbox_claim`, `inbox_progress`, `inbox_reply`, `inbox_result`, `inbox_hello` — and `memory_search`, `memory_read`, `memory_timeline`, `memory_propose_write` |
 
 The memory tools are the Memory Forest permission of #524: closed until you allow Memory Forest access for that inbox agent
 (the agent asks once, and the request appears in `GET /api/forest-grants`), with the same `all` / `folders` / `tags`
@@ -137,6 +168,7 @@ Errors are `{"error": "…", "code": "…"}`. Over MCP a refused call has `isErr
 | | |
 | --- | --- |
 | Task, note, answer | 8,000, 2,000 and 20,000 characters |
+| Hello: `about`, entries of `can`, each entry | 300 characters, 12, 80 characters |
 | Agents, open tasks of one agent, notes of one task | 20, 20, 100 |
 | Body, headers | 128 KB, 16 KB |
 | Time for the headers, the request, a connection | 5, 15 and 30 seconds. One request for each connection |
@@ -150,7 +182,7 @@ Errors are `{"error": "…", "code": "…"}`. Over MCP a refused call has `isErr
 - **What an agent writes** is data (`agent_service`). It is shown as text, marked when it reads like orders to an AI, and starts nothing. It goes into no record, no memory and no model by itself.
 - **What leaves your computer** is in the list under Usage: each time a task is given out, before it goes. It counts as arrived once the agent uses its claim. What an agent asks with `count` or `result` is not in the list, because that gives out no text of yours.
 - **Only you, in the app,** can connect an agent, make a token, leave a task or open the inbox. No tool of Solum's MCP server can. Each of these is in the audit log, without the token and the text.
-- **Nothing opens by itself.** After a start, a restore, another workspace or any change, a listener that an address may still lead to answers everybody with 401. The inbox takes agents only after a press in the app of this exact workspace, after Setup, that names the exact port and address that were shown. That yes is kept only in memory, bound to the workspace generation, the port and the address, and is checked at the start of a request and again after its body. Closing the inbox, switching its address off and revoking a token always work.
+- **Only what you have opened is open.** It takes a press in the app of this exact workspace, after Setup, that names the exact port and address that were shown. That yes is bound to the workspace generation, the port and the address, and is checked at the start of a request and again after its body. It is also written down, so that a start of Solum opens exactly that again and nothing else. Closing the inbox takes it away first, and so does each change until it has worked. After a restore, in a copy of the workspace, or when another program has the port, nothing opens before a new press, and a listener that an address may still lead to answers everybody with 401. Closing the inbox, switching its address off and revoking a token always work.
 - **Trying the address is its own press.** The check asks the public name servers and connects to the address only when you press its button. Making the address public does not start it.
 - **After a restore** the inbox is closed, nothing opens by itself, no token from the backup is good, and tasks that were open in it are cancelled, because they can have been done since.
 - Others have found that calls of a Muse connector show no approval card. So the text tells Muse to ask you in the chat before it pays, sends or deletes anything. Solum cannot make sure that an agent does.
