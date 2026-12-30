@@ -21,7 +21,7 @@ import { chatOrigins } from './ChatImport'
 import {ChatAnswer,isNoAi} from './ChatAnswer'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import { TaskReceiptList } from './TaskReceipt'
-import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
+import { AllowCall, homeDecision, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { isImeEvent } from '../commandPalette'
 import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
@@ -147,7 +147,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   async function decide(decision:Decision) {
     if(!asking||submitInFlight.current)return
     submitInFlight.current=true;setBusy(true);setError('')
-    try{await api.decideHomeCall(asking.id,decision!==false,...alwaysOf(asking,decision));if(decision==='always')mine.look()}
+    try{await api.decideHomeCall(...homeDecision(asking,decision));if(decision==='always')mine.look()}
     catch(failure){setError(errorMessage(failure))}
     finally{await canonical.refresh();submitInFlight.current=false;setBusy(false)}
   }
@@ -213,7 +213,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           </section>}
           {active&&<div className="message-user">{active.message}</div>}
           {!!active?.tools?.length&&<><TaskReceiptList steps={active.tools.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/><ToolsUsed steps={active.tools}/></>}
-          {asking&&<AllowCall call={asking} model={nameOf(active?.modelId??'auto')} busy={busy} decide={decision=>void decide(decision)}/>}
+          {asking&&<AllowCall call={asking} model={nameOf(asking.position?.model??active?.modelId??'auto')} busy={busy} decide={decision=>void decide(decision)}/>}
           {asking&&active&&<button type='button' className='btn' onClick={()=>void cancel()}>{t('Cancel')}</button>}
           {active&&!asking&&<div className="muted flex gap-2 items-center">{active.phase==='interrupted'?t('Interrupted'):<><LoaderCircle className="animate-spin"/>{t('Thinking…')}</>}<button type="button" className="btn" onClick={()=>void cancel()}>{t('Cancel')}</button></div>}
         </div>

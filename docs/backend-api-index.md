@@ -349,7 +349,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/forest-proposals/:id/approve` | — | write | — | **#524** · #564 | The user's yes: the body carries `reviewedDigest` (SHA-256 hex of the exact reviewed change — `forestProposalReviewDigest`; missing/malformed is 400); the Memory Forest is read at the commit boundary — queued row vs pending adapter proposal mismatch (409 `queue mismatch`), digest mismatch (409 `review mismatch`), stale (409) / already decided (409) / no longer pending (409); claim `pending → approved`, the agent's grant is re-checked as the last authorization boundary (active, `propose`, page in scope → 403, claim put back); the adapter verifies the same digest again inside its commit lock (`MarkdownAdapter.commitWrite(..., review)`) before gate/page write and commits to the Memory Forest (409 + claim put back + no success audit on mismatch); returns `{ proposal, revisionId }`. The `memory_commit_upper` audit entry is written only on success. If the commit fails the claim is put back |
 | POST | `/api/forest-proposals/:id/reject` | — | write | — | **#524** · #564 | The user's no: `pending → rejected` atomically, the Memory Forest forgets the proposal; 404 unknown, 409 already decided |
 
-### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, MCP servers, extensions & skills (30, and 8 of #491, 5 of #490 and 8 of #489 that came after the count above)
+### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, Location, MCP servers, extensions & skills (30, and 8 of #491, 7 of #490 and 8 of #489 that came after the count above)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -380,6 +380,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/apple-mail/open` | yes | starts | mail text | #489 | The text of one mail (`id`) that the last search has shown, and the names of its attachments. Stored and logged nowhere |
 | POST | `/api/apple-mail/draft` | yes | starts | addresses, text | #489 | Opens a draft in Mail with `to` (1–20, one address each), `subject` and `text`, and says whether Mail has exactly that. Sends nothing |
 | POST | `/api/apple-mail/stop` | yes | — | — | #489 | Ends what is being asked |
+| GET | `/api/apple-location` | — | read | — | #490 | Whether a model in Home may ask where this Mac is: `supported`, `on`, `exact`. Never a position, and never asks macOS |
+| PUT | `/api/apple-location` | yes | write | — | #490 | Switches that on or off (`on`, `exact`). Off, it also forgets `exact` |
 | GET | `/api/mcp/servers` | — | read | no secrets | — | Lists MCP servers (secrets as **names** only) and current grants |
 | POST | `/api/mcp/servers` | yes | write | — | — | Adds an MCP server (starts/asks it once) |
 | POST | `/api/mcp/servers/:id/refresh` | yes | write | — | — | Refreshes an MCP server's tools |

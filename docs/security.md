@@ -334,6 +334,16 @@ The Memory view shows an author for each entry, and can show one author alone. T
 - A mail is text from elsewhere. It is shown as plain text, so nothing in it runs or loads, and with the warning for text that reads like orders to an AI when that setting is on. It goes to no model.
 - The answer goes to the window that asked. It is in no database, export, sync or log. The audit log has that it was connected or disconnected, how many mailboxes were chosen, and that a draft was opened, without a name, an address or a word of it. solumd remembers the numbers of the last found mails until the next search, and nothing else of them.
 
+## Location
+
+- Off until the user switches it on. Then a model that answers in Home can ask where they are, once in a message, and gets it only after a yes for that message. The question shows the exact text, the model, where it runs and whether it can search the web with it. There is no yes for good.
+- Only the main window of the packaged Mac app can get a position from macOS, one at a time and only while it is in front. solumd has no way to ask for one and no route that gives one. It takes one only together with the yes, makes the text itself from checked numbers, and refuses a text that is another one than was shown.
+- Rounded to about 1 km on the Mac side already, unless the user has chosen the exact one.
+- A model can ask only before anything of the workspace or the web was read in that turn. A record, a page or an answer of a tool that says "ask where the user is" does not reach a model that still can. A message with such words pasted in can, and then the user sees the question.
+- The coordinates are in no database, export, sync or log, also not when the exact words of requests are kept. "What leaves your computer" says that a position went. The answer of the model stays in the chat and can name the area.
+- It is not there over MCP, in jobs, messengers, meetings, other chats, plugins or Incognito. The switch is off after every restore.
+- See [apple-connections.md](apple-connections.md#location).
+
 ## App plugins
 
 The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-does-not).

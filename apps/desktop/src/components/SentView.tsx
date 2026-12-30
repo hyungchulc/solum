@@ -16,7 +16,7 @@ const USES: Record<SentEntry['usedFor'], MessageKey> = {
 }
 const PARTS: Record<SentEntry['parts'][number]['kind'], MessageKey> = {
   message: 'Your message', earlier: 'Earlier messages', files: 'Files', memory: 'Memory pages', records: 'Records', said: 'What was said', transcript: 'Transcript of a meeting',
-  tool_list: 'The list of your tools', tool_answers: 'What tools have answered', web: 'What the web said', input: 'The input of the call', task: 'The task', answer: 'The answer', hidden: 'Taken out by private mode', crop: 'Capture of the screen',
+  tool_list: 'The list of your tools', tool_answers: 'What tools have answered', web: 'What the web said', input: 'The input of the call', task: 'The task', answer: 'The answer', hidden: 'Taken out by private mode', crop: 'Capture of the screen', position: 'Where you were',
 }
 const OUTCOMES: Record<SentEntry['status'], { label: MessageKey; tone: StatusTone }> = {
   running: { label: 'No answer yet, or Solum was stopped', tone: 'neutral' }, ok: { label: 'Answered', tone: 'success' }, limit: { label: 'Limit reached', tone: 'warning' },

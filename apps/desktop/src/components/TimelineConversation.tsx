@@ -11,7 +11,7 @@ import {useOverlayExchange} from '../useOverlayExchange'
 import {noteOverlayAsk} from '../overlayPlace'
 import {useI18n} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
-import {AllowCall,alwaysOf,ToolsUsed,type Decision} from './ChatTools'
+import {AllowCall,homeDecision,ToolsUsed,type Decision} from './ChatTools'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
 import {ChatAnswer} from './ChatAnswer'
 import {TaskReceiptList} from './TaskReceipt'
@@ -124,7 +124,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const waiting=snapshot?.active?.phase==='waiting'?snapshot.active.waiting:undefined
   const decide=(choice:Decision)=>{
     if(!waiting)return
-    void action(()=>api.decideHomeCall(waiting.id,choice!==false,...alwaysOf(waiting,choice)))
+    void action(()=>api.decideHomeCall(...homeDecision(waiting,choice)))
   }
   const exchange=<div className="timeline-conversation-log" role="log" aria-label={t('Home')}>
       {!ready&&<p role="status">{t('Loading…')}</p>}
@@ -135,7 +135,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
       {snapshot?.active&&<div><p className="message-user whitespace-pre-wrap">{snapshot.active.message}</p><p role="status">{t(snapshot.active.phase==='waiting'?'Waiting for your approval':snapshot.active.phase==='interrupted'?'Interrupted':snapshot.active.phase==='cancelling'?'Stopping…':'Running…')}</p>
         {!!snapshot.active.tools?.length&&<><TaskReceiptList steps={snapshot.active.tools} onReviewHome={expand}/><ToolsUsed steps={snapshot.active.tools}/></>}
-        {waiting&&<AllowCall call={waiting} model={snapshot.active.modelId?friendly(snapshot.active.modelId):snapshot.conversation?.modelId?friendly(snapshot.conversation.modelId):t('Home')} busy={pending} decide={decide}/>}
+        {waiting&&<AllowCall call={waiting} model={waiting.position?friendly(waiting.position.model):snapshot.active.modelId?friendly(snapshot.active.modelId):snapshot.conversation?.modelId?friendly(snapshot.conversation.modelId):t('Home')} busy={pending} decide={decide}/>}
         {snapshot.active.phase!=='interrupted'&&<button type="button" className="btn" disabled={pending||snapshot.active.phase==='cancelling'} onClick={()=>void action(()=>api.cancelHome(snapshot.active!.id))}>{t(waiting?'Cancel':'Stop')}</button>}
       </div>}
     </div>

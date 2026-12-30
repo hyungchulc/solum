@@ -72,6 +72,7 @@ beforeEach(() => {
       tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
   })
   vi.spyOn(api, 'calendars').mockResolvedValue({ accounts: [] })
+  vi.spyOn(api, 'appleLocation').mockResolvedValue({ status: { supported: true, on: true, exact: false } })
   vi.spyOn(api, 'appleContacts').mockResolvedValue({ status: { supported: true, state: 'allowed', at: '2026-12-30T10:00:00Z', on: true, running: false } })
   vi.spyOn(api, 'appleMail').mockResolvedValue({ status: { supported: true, state: 'allowed', at: '2026-12-30T10:00:00Z', on: true, chosen: [{ id: 'm', name: 'INBOX', account: 'iCloud', within: [] }], running: false } })
   vi.spyOn(api, 'appleNotes').mockResolvedValue({ status: { supported: true, state: 'allowed', at: '2026-12-30T10:00:00Z', chosen: [{ id: 'f', name: 'Work', account: 'iCloud', within: [] }], running: false } })
