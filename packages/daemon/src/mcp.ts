@@ -394,9 +394,10 @@ const TOOLS: Record<string, Tool> = {
   scheduler_list: {
     description: "List scheduled jobs and recent runs.",
     properties: {},
+    // Agents have no way to app plugins, and what one says about its run is no text for a model.
     run: async (_args, ctx) => ({
-      jobs: await ctx.scheduler.listJobs(),
-      runs: await ctx.scheduler.listRuns(20),
+      jobs: (await ctx.scheduler.listJobs()).filter(({ type }) => type !== "app_plugin"),
+      runs: (await ctx.scheduler.listRuns()).filter(({ jobType }) => jobType !== "app_plugin").slice(0, 20),
     }),
   },
   scheduler_run: {
