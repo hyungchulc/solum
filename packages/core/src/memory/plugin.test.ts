@@ -379,6 +379,9 @@ describe("what a memory says before it is chosen", () => {
     expect(await hub.getAdapter("llm-wiki").exportEntries()).toEqual(there);
     const now = await hub.previewMigration("memory-forest", "llm-wiki");
     expect(await hub.migrate("memory-forest", "llm-wiki", "user", now.digest)).toMatchObject({ migrated: now.pages - now.same });
+    // A folder that is out of reach has another one in its place meanwhile, and that says nothing of it.
+    await hub.markUnavailable("llm-wiki", "/away");
+    await expect(hub.previewMigration("memory-forest", "llm-wiki")).rejects.toThrow("cannot be reached");
     // The memory that it came from is as it was, and still in use.
     expect([hub.activeKind, (await hub.read("03-mtm/b.md")).content]).toEqual(["memory-forest", "B"]);
   });
