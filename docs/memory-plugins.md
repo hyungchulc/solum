@@ -10,7 +10,11 @@ A memory plugin lets Solum keep its memory somewhere else, such as in a database
 
 Copy [`examples/memory-plugin`](../examples/memory-plugin), a complete plugin in one short file. A plugin is a folder with two things:
 
-1. `solum-memory.json` with an `id` (lowercase letters, digits and hyphens), a `name` and `main`, the JavaScript module to load.
+1. `solum-memory.json` with an `id` (lowercase letters, digits and hyphens), a `name` and `main`, the JavaScript module to load. Two more fields tell the user what to expect, in up to 300 characters each:
+   - `keeps`: how long something stays there, such as `"On your server, until you delete it."`
+   - `outside`: what leaves this computer and where it goes, or `false` when nothing does.
+
+   Solum shows both before it runs the plugin, says that they are the plugin's own words, and cannot check them. Without them it says that this is not known.
 2. That module. Its default export gets `{ dataDir }`, an empty folder in the workspace for this plugin alone, and returns a store.
 
 | Method | What it does |
@@ -65,9 +69,10 @@ Adding or reloading a plugin runs its code. Send the `X-Solum-Request: 1` header
 
 | Request | What it does |
 |---|---|
+| `POST /api/memory/plugins/look` with `{ "dirPath": "/path/to/your/plugin" }` | Answers with what the plugin says of itself, and a `digest` of its description and main file. Runs nothing. With that `digest`, the request below refuses when either has changed since. Files that the main file loads are not in it |
 | `POST /api/memory/plugins` with `{ "dirPath": "/path/to/your/plugin" }` | Adds it. Send it again after you change the main file, and restart agents that are connected. With `"reload": "custom:your-id"` it only loads that plugin again, and refuses if it now comes from another folder |
 | `POST /api/memory/switch` with `{ "kind": "custom:your-id" }` | Makes it the active memory |
-| `POST /api/memory/migrate` with `{ "from": "memory-forest", "to": "custom:your-id" }` | Copies pages into it |
+| `POST /api/memory/migrate` with `{ "from": "memory-forest", "to": "custom:your-id" }` | Copies pages into it. `POST /api/memory/migrate/preview` with the same body says what that would do and gives a `digest`, with which only exactly that is copied |
 | `DELETE /api/memory/plugins/your-id` | Removes it from Solum. Its data stays |
 
 Solum loads added plugins again when it starts. If one cannot be loaded, Solum says so in the memory status and writes nothing until it works again. It does not fall back to another memory by itself.
