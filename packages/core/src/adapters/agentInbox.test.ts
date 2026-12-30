@@ -359,8 +359,9 @@ describe("the text for the agent", () => {
       expect(text).toContain(kind === "muse" ? `${address}/mcp` : `${address}/v1/inbox/count`);
       expect(text).not.toMatch(/undefined|solum_inbox_/);
       if (kind !== "muse") expect(text).toContain(INBOX_SECRET);
-      expect(text, `${kind} ${language}`).toMatch({ en: /wait for my yes/, ko: /내 승인을 기다려/, ja: /承認を待/ }[language]);
-      expect(text).toMatch({ en: /never in the chat/, ko: /채팅으로 묻지 말고/, ja: /チャットで聞かず/ }[language]);
+      if (kind === "pickle") expect(text).toContain(checkScript(address));
+      expect(text, `${kind} ${language}`).toMatch({ en: /wait for my yes/, ko: /내 승인을 기다려/, ja: /承認を待/, "zh-Hans": /等我同意/, "zh-Hant": /等我同意/, es: /espera mi sí/, "pt-BR": /espere o meu sim/, fr: /attends mon accord/, de: /warte auf mein Ja/ }[language]);
+      expect(text).toMatch({ en: /never in the chat/, ko: /채팅으로 묻지 말고/, ja: /チャットで聞かず/, "zh-Hans": /不要在聊天里要/, "zh-Hant": /不要在聊天裡要/, es: /nunca en el chat/, "pt-BR": /nunca no chat/, fr: /jamais dans le chat/, de: /nie im Chat/ }[language]);
     }
     expect(setupText("pickle", "ko", address)).toContain(checkScript(address));
     expect(tunnelCommands(47823, "").cloudflared).toContain("inbox.example.com");

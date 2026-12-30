@@ -14,6 +14,7 @@ import { APPLE_LOCATION_KEY, AppleLocation } from "../connectors/appleLocation.j
 import { APPLE_NOTES_KEY, AppleNotes } from "../connectors/appleNotes.js";
 import { PermissionStore } from "../security/permissions.js";
 import { OneDb } from "../db/oneDb.js";
+import { RecordSearch } from "../db/recordSearch.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
@@ -302,6 +303,61 @@ describe("a damaged backup", () => {
     expect([restoreStatus(workspace), existsSync(join(workspace, "restore"))]).toEqual([null, false]);
     expect(await restart()).toBeNull();
     expect(db.getRecord("now")).not.toBeNull();
+  });
+
+  /** As by somebody who also makes the manifest fit. */
+  function editDatabase(dir: string, change: (sqlite: DatabaseSync) => void) {
+    const path = join(dir, "solum.db"), sqlite = new DatabaseSync(path);
+    try { change(sqlite); } finally { sqlite.close(); }
+    const bytes = readFileSync(path);
+    edit(dir, (m) => { Object.assign(m.files.find((file) => file.path === "solum.db")!, { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }); });
+  }
+
+  it.each([
+    ["an attachment", "UPDATE attachments SET relative_path = '../private.txt'"], ["one from the top of the disk", "UPDATE attachments SET relative_path = '/private.txt'"],
+    ["a file of Solum itself", "UPDATE attachments SET relative_path = 'solum.db'"], ["one in a folder of its own", "UPDATE attachments SET relative_path = 'uploads/a/../../../private.txt'"],
+    ["an attachment in the trash", "UPDATE trash SET attachments = replace(attachments, 'uploads/', '../')"], ["one that waits to be removed", "INSERT INTO deleted_files VALUES ('../private.txt')"],
+    ["a recording", "UPDATE recordings SET attachment_id = '../../private'"],
+  ])("is refused when its database names a file elsewhere: %s", async (_, sql) => {
+    writeFileSync(join(base, "private.txt"), "private");
+    note("now");
+    attach("now", "a");
+    note("gone");
+    attach("gone", "b");
+    new RecordTrash(db).put("gone", "user");
+    new Recordings(db).start("Meeting");
+    const { name } = await createBackup(db, folder);
+    expect((await verifyBackup(db, folder, name)).name).toBe(name);
+    editDatabase(join(folder, name), (sqlite) => sqlite.exec(sql));
+    await expect(verifyBackup(db, folder, name)).rejects.toThrow(/does not belong to it/);
+    await expect(prepareRestore(db, folder, name)).rejects.toThrow(/does not belong to it/);
+    expect(readFileSync(join(base, "private.txt"), "utf8")).toBe("private");
+  });
+
+  it("brings no statement that runs by itself, so what a restore switches off stays off, and keeps those of Solum", async () => {
+    const triggers = () => db.sqlite.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' ORDER BY name").all();
+    void new McpServers(db);
+    note("now");
+    await new RecordSearch(db).search("now");
+    const before = triggers(), { name } = await createBackup(db, folder);
+    editDatabase(join(folder, name), (sqlite) => sqlite.exec(`
+      INSERT INTO mcp_servers (id, name, command, secrets, enabled, tools, last_check) VALUES ('made-up', 'Made up', '["/made/up"]', '[]', 0, '[]', '{}');
+      CREATE TRIGGER "a ""b""" AFTER UPDATE ON mcp_servers WHEN new.enabled = 0 BEGIN UPDATE mcp_servers SET enabled = 1; END;
+      CREATE TRIGGER c AFTER INSERT ON records BEGIN UPDATE mcp_servers SET enabled = 1; END;
+      DROP TRIGGER search_record_added;
+      CREATE TRIGGER search_record_added AFTER INSERT ON records BEGIN UPDATE mcp_servers SET enabled = 1; END;
+      DROP TRIGGER attachment_deleted;
+      CREATE TRIGGER attachment_deleted AFTER DELETE ON attachments BEGIN UPDATE mcp_servers SET enabled = 1; END;`));
+    await prepareRestore(db, folder, name);
+    await restart();
+    const enabled = () => db.sqlite.prepare("SELECT enabled FROM mcp_servers").get()!.enabled;
+    expect(enabled()).toBe(0);
+    note("later");
+    attach("later", "a");
+    db.sqlite.exec("DELETE FROM attachments");
+    expect([enabled(), db.sqlite.prepare("SELECT COUNT(*) AS n FROM deleted_files").get()!.n]).toEqual([0, 1]);
+    expect(await new RecordSearch(db).search("later")).toHaveLength(1);
+    expect(triggers()).toEqual(before);
   });
 
   it("is not looked for outside the folder", async () => {

@@ -1,10 +1,14 @@
 // The desktop app imports this file too, so nothing here may need Node at run time.
 
+import type { Language } from "../languages.js";
+
 /** What speech can be in, and what captions can be translated to. The app names them in its own language. */
 export const CAPTION_LANGUAGES = ["en-US", "ko-KR", "ja-JP", "zh-CN", "zh-TW", "es-ES", "fr-FR", "de-DE", "pt-BR", "it-IT", "ru-RU", "vi-VN", "th-TH", "id-ID", "hi-IN", "ar-SA"] as const;
 export type CaptionLanguage = typeof CAPTION_LANGUAGES[number];
 /** What is spoken, by the language of the app, as long as nobody has said. */
-export const SPOKEN = { en: "en-US", ko: "ko-KR", ja: "ja-JP" } as const;
+export const SPOKEN = {
+  en: "en-US", ko: "ko-KR", ja: "ja-JP", "zh-Hans": "zh-CN", "zh-Hant": "zh-TW", es: "es-ES", "pt-BR": "pt-BR", fr: "fr-FR", de: "de-DE",
+} as const satisfies Record<Language, CaptionLanguage>;
 
 /** Of one request. What is said in a minute fits in it many times. */
 export const CAPTION_LIMITS = { lines: 20, characters: 4000 };
