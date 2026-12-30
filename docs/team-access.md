@@ -2,9 +2,9 @@
 
 A first part of [#159](https://github.com/hyungchulc/solum/issues/159): the access control for a company that runs one central
 Solum, as [decided on 2026-12-29](https://github.com/hyungchulc/solum/issues/159#issuecomment-8171899142). It is code in
-`packages/core/src/team/` with tests. **Nothing in the app asks questions through it yet**: solumd exposes the stored policy and keys
-as admin routes (`/api/team/rbac`, Slice 4), but no chat reaches `team.ask`, so there is no server for a team to use yet, and
-today's routes still let any local caller read everything.
+`packages/core/src/team/` with tests. **No chat reaches it yet**: solumd exposes the stored policy and keys as admin routes
+(`/api/team/rbac`, Slice 4) and a team search through the real question (`POST /api/team/search`, Slice 7), but no chat
+reaches `team.ask`, so there is no server for a team to use yet, and the other routes still let any local caller read everything.
 
 A personal workspace has none of this. The tables are made by `Team.setUp` (and an older team is given the tables and columns added since when
 `Team.of` opens it) and by nothing else, `Team.of` answers null without them, and no other code asks for them, except for a restore and an
@@ -32,7 +32,7 @@ A deleted record keeps its list, so it does not come back with other rights. The
 - `search`, `read`, `count`, `tools` and `mayUse` are what a model may call meanwhile. `mayWrite` says whether somebody may change an entry.
 - `stillAllowed()` is for the moment before a request is sent. It does not wait for anything.
 - `answer(reply, prompt, model)` marks the citations. It gives null when a right to anything that was given out is gone by then.
-- `remember` proposes a memory page, `team.log` is the log.
+- `remember` proposes a memory page, `team.log` is the log, and `logId` is the question's own `team_log` row.
 
 **Before ranking, counting and cutting.** The rights are a condition in the SQL of each query (`readable` in `team.ts`), so they are
 those of that moment, and nothing keeps a copy. Beyond that:
@@ -120,6 +120,17 @@ The daemon serves the stored policy and keys to the app over `/api/team/rbac` (S
   items is 400; item metadata the filter refuses, an empty principal, a person without stored keys (or switched off) and a stored
   policy that cannot be read back are fail-closed denials. An unknown `personId` is 404; a workspace with no team answers 409 for
   `personId` but still evaluates a provided policy and principal without creating any team table.
+- `POST /api/team/search` is the first route that reads through the real `team.ask(caller)` question (Slice 7): body
+  `{ personId, query, limit? }` (`limit` default 10, clamped to 1–50) with the header `X-Solum-Request: 1` (403 without
+  it) answers `{ hits, heldCount, policyId, policyRevision }`. The question is opened as one of the person's verified
+  channel identities (the first by channel and id), so `team.ask` itself loads the stored policy and the person's keys,
+  applies the lists and the policy gate before any ranking and leaves its own `team_log` row — the route copies no filter,
+  calls no model and writes no audit entry. `hits` are `team.ask`'s hits bounded to `limit` in all (memory pages first,
+  then records). `heldCount`, `policyId` and `policyRevision` are read from that question's log row, and no id, title,
+  path or text of what was kept back appears in the answer. A personal workspace (no team) is 409, an unknown `personId`
+  is 404 and a malformed body or limit is 400. A switched-off person, one with no linked identity and, under an active
+  policy, one with no role or group key reads as nobody and gets 0 hits (fail-closed); a stored policy that cannot be
+  read back keeps everything back as everywhere else. With no policy in effect `policyId` and `policyRevision` are null.
 
 ## Memory from an answer
 
@@ -155,7 +166,7 @@ An unknown caller has a row without a person. A page id has its path, which can 
 ## What it does not do yet
 
 - No sign-in, Slack, Teams, company directory, admin screen, roles or quotas. `Team` itself trusts its caller: who may change lists is not checked, and such changes are not in a log.
-- **Only this entrance filters.** Chat, the MCP server, jobs, exports and all routes of solumd still read everything. A server for a team must not offer them.
+- **Only this entrance filters.** Chat, the MCP server, jobs, exports and the other routes of solumd still read everything; only `team.ask` and `POST /api/team/search` filter. A server for a team must not offer them.
 - The front end has to verify who writes, and must show an answer only to the asker. Everybody in a shared channel would read it, and that is not checked here.
 - No earlier messages of a chat go into a request, and nothing keeps answers. Whoever adds that has to check their sources again.
 - `answer` and `stillAllowed` can only keep back what has not left yet. What a model or a person has read stays read.

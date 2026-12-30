@@ -52,6 +52,9 @@ export class Asking {
 
   private constructor(private readonly team: Team, private readonly caller: Caller, private readonly person: string, private readonly explicitRbac?: RetrievalRbac) {}
 
+  /** The id of this question's row in `team_log`: the row that holds the number kept back and the stored policy that applied. */
+  get logId(): string { return this.id; }
+
   static async open(team: Team, { channel, id, agent }: Caller, rbac?: RetrievalRbac): Promise<Asking> {
     const { sqlite } = team.db;
     const row = sqlite.prepare("SELECT p.id FROM team_identities i JOIN team_people p ON p.id = i.person_id WHERE i.channel = ? AND i.external_id = ? AND p.active = 1").get(channel, id);

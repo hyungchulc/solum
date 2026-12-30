@@ -2,11 +2,11 @@ import {
   assertExecutionAllowed, canRetrieveItem, cleanRetrievalMemberships, RETRIEVAL_RBAC_LIMITS, RETRIEVAL_RBAC_REASONS, Team,
   validateRetrievalItemMeta, validateRetrievalPolicy,
   type MembershipKeys, type RetrievalAccessPolicy, type RetrievalDecision, type RetrievalItemMeta, type RetrievalPrincipal,
-  type StoredMembership, type StoredRetrievalPolicy,
+  type StoredMembership, type StoredRetrievalPolicy, type TeamHit,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
-import { InputError, optBoolean, optStrings, reqString, type Input } from "./validate.js";
+import { InputError, optBoolean, optCount, optStrings, reqString, type Input } from "./validate.js";
 
 /**
  * The daemon's part of the team retrieval policy and each person's role and group keys of #159 (Slice 4). The store
@@ -38,6 +38,14 @@ import { InputError, optBoolean, optStrings, reqString, type Input } from "./val
  *   the caller passes in each item. Needs the header. `policy` left out uses the active stored policy (`policySource`
  *   `"provided"`, `"stored"`, or `"none"` when no policy is in effect); `principal` or `personId` names who is asking
  *   (`personId` reads that person's stored role and group keys, as a question does).
+ * - `POST /api/team/search` — a team search through the real `team.ask(caller)` search path (Slice 7): body
+ *   `{ personId, query, limit? }` (`limit` default 10, clamped to 1–50) answers `{ hits, heldCount, policyId,
+ *   policyRevision }`. Needs the header (403 without it); a personal workspace is 409 and an unknown `personId` is 404.
+ *   The question is opened as one of the person's verified channel identities, so `team.ask` itself loads the stored
+ *   policy and the person's keys, gates every candidate before any ranking and leaves its own `team_log` row — no
+ *   model is called and no filter is copied here. `hits` and the held count never name, title, path or quote what was
+ *   kept back; a switched-off or unlinked person gets nothing (fail-closed). No audit entry is written: the question's
+ *   `team_log` row is the record.
  *
  * Every write needs a team in this workspace: in a personal workspace the reads answer `teamEnabled: false` and the
  * writes are 409. The local request boundary (another site's `Origin` 403, another workspace's `X-Solum-Workspace`
@@ -336,4 +344,54 @@ export function evaluateTeamRbac({ ctx, body, asked }: TeamRbacCall): TeamRbacEv
   });
   const allowedCount = results.filter((result) => result.allowed).length;
   return { results, allowedCount, deniedCount: results.length - allowedCount, policySource };
+}
+
+/** The default and the upper bound of `limit` on a team search. A larger value is clamped to the bound. */
+const SEARCH_LIMIT_DEFAULT = 10, SEARCH_LIMIT_MAX = 50;
+
+/** What `POST /api/team/search` answers: the hits of the question, and as a number and ids only what it kept back and the stored policy that applied. */
+export interface TeamSearchResult {
+  /** What `team.ask` found for the query, best first (memory pages in front, then records); nothing it kept back is in here. */
+  hits: TeamHit[];
+  /** How many entries the question kept back, from its own `team_log` row. Only the number. */
+  heldCount: number;
+  /** The id of the stored company retrieval policy that was in effect for the question, or null when none was. */
+  policyId: string | null;
+  /** The revision of that stored policy, or null when none was in effect. */
+  policyRevision: number | null;
+}
+
+/**
+ * `POST /api/team/search`: one question of a person through the real `team.ask(caller)` search path (#159, Slice 7).
+ * The caller is one of the person's verified channel identities (the first by channel and id), so the stored active
+ * policy and the stored role and group keys of that person gate every candidate inside `team.ask` before anything is
+ * ranked or counted, with no model call and no second filter here. A switched-off or unlinked person reads as nobody
+ * and gets nothing (fail-closed). The answer carries the hits and, from the question's own `team_log` row, the held
+ * count and the stored policy id and revision — never an id, title, path or text of what was kept back. Needs the
+ * header `X-Solum-Request: 1` (403 without it); a personal workspace is 409 and an unknown person is 404.
+ */
+export async function searchTeam({ ctx, body, asked }: TeamRbacCall): Promise<TeamSearchResult> {
+  requireAsked(asked, "A team search");
+  onlyKeys(body, ["personId", "query", "limit"], "A team search");
+  const personId = reqString(body, "personId"), query = reqString(body, "query");
+  const limit = Math.min(SEARCH_LIMIT_MAX, Math.max(1, optCount(body, "limit") ?? SEARCH_LIMIT_DEFAULT));
+  const team = teamOf(ctx);
+  if (!team) throw new HttpError(409, "This workspace has no team, so a team search cannot be run.");
+  if (!personExists(team, personId)) throw new HttpError(404, "There is no such person.");
+
+  // One of the identities a front end has verified for this person. A person with none linked cannot be opened as
+  // anybody, so the question reads as a stranger's and finds nothing, as a question without a verified identity does.
+  const identity = team.db.sqlite.prepare(
+    "SELECT channel, external_id FROM team_identities WHERE person_id = ? ORDER BY channel, external_id LIMIT 1",
+  ).get(personId) as { channel: string; external_id: string } | undefined;
+  const asking = await team.ask(identity ? { channel: identity.channel, id: identity.external_id } : { channel: "", id: "" });
+  // The search of the real question, bounded to `limit` hits in all (memory pages first, then records, as team.ask orders them).
+  const hits = (await asking.search(query, { limit })).slice(0, limit);
+  // The values team.ask itself left in the question's row: how many it kept back, and the stored policy that applied.
+  const row = team.db.sqlite.prepare("SELECT held, policy_id, policy_revision FROM team_log WHERE id = ?").get(asking.logId) as
+    { held: number; policy_id: string | null; policy_revision: number | null } | undefined;
+  return {
+    hits, heldCount: row?.held ?? 0,
+    policyId: row?.policy_id ?? null, policyRevision: row?.policy_revision ?? null,
+  };
 }
