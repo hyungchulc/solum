@@ -54,7 +54,7 @@ beforeEach(async () => {
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on('data', part => { log += part })
   await vi.waitFor(() => { if (!log.includes('listening on')) throw new Error('solumd is not ready: ' + log) }, { timeout: 15_000, interval: 50 })
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => network(`http://127.0.0.1:${port}${path}`, { ...init, signal: undefined }))
-  await solumd('settings', 'PATCH', { general: { language: 'en', onboardingCompleted: true }, models: { routingMode: 'manual', defaultProvider: 'claude' } })
+  await solumd('settings', 'PATCH', { general: { language: 'en', onboardingCompleted: true, defaultLandingView: 'Home' }, models: { routingMode: 'manual', defaultProvider: 'claude' } })
   key = (await solumd<Bootstrap>('bootstrap')).workspaceKey
   act(() => initializeI18n().setPreference('en'))
 }, 20_000)
