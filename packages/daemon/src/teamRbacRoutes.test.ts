@@ -1,11 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { RETRIEVAL_RBAC_REASONS, Team, type RetrievalAccessPolicy, type RetrievalPrincipal, type StoredRetrievalPolicy } from "@solum/core";
+import { RETRIEVAL_RBAC_REASONS, Team, type Access, type RetrievalAccessPolicy, type RetrievalPrincipal, type StoredRetrievalPolicy } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
-import type { TeamRbacEvaluation, TeamRbacStatus } from "./teamRbacRoutes.js";
+import type { TeamRbacEvaluation, TeamRbacStatus, TeamSearchResult } from "./teamRbacRoutes.js";
 
 let workspaceDir: string;
 let ctx: SolumContext;
@@ -824,5 +824,324 @@ describe("team RBAC dry-run evaluation (POST /api/team/rbac/evaluate)", () => {
       ctx.recoveryOnly = false;
     }
     expect(allAudit()).toHaveLength(audits);
+  });
+});
+
+describe("team search API (POST /api/team/search)", () => {
+  const SEARCH = "/api/team/search";
+  /** Every document is listed for everybody: only the company policy of the question has anything else to say here. */
+  const EVERYONE: Access[] = [{ who: "everyone" }];
+  const folderPolicy: RetrievalAccessPolicy = {
+    roleHierarchy: ["guest", "member", "manager", "director", "ceo"],
+    allow: [
+      { minRole: "ceo" },
+      { allowedGroups: ["marketing"], folders: ["02-ltm/marketing"] },
+      { folders: ["02-ltm/public"] },
+    ],
+    explicitDeny: [
+      { folders: ["02-ltm/finance/payroll", "02-ltm/hr/salaries"], allowedRoles: ["marketing_intern"] },
+      { folders: ["02-ltm/finance/payroll", "02-ltm/hr/salaries"], allowedGroups: ["marketing"] },
+    ],
+  };
+  const tagPolicy: RetrievalAccessPolicy = {
+    roleHierarchy: ["guest", "member", "manager", "director", "ceo"],
+    allow: [
+      { allowedRoles: ["ceo"] },
+      { allowedGroups: ["marketing"], tags: ["marketing"] },
+      { tags: ["public"] },
+    ],
+    explicitDeny: [
+      { tags: ["payroll", "salary", "hr-confidential"], allowedRoles: ["marketing_intern"] },
+      { tags: ["payroll", "salary", "hr-confidential"], allowedGroups: ["marketing"] },
+    ],
+  };
+  const RECORDS = {
+    payroll: { title: "2026 salary table", body: "The salary plan for 2026, SALARY-SECRET-A.", tags: ["payroll", "salary", "confidential"] },
+    budget: { title: "FY26 budget", body: "The budget plan for the year, FINANCE-B.", tags: ["finance"] },
+    campaign: { title: "Q1 campaign", body: "The campaign plan for the quarter, CAMPAIGN-C.", tags: ["marketing"] },
+    faq: { title: "Public FAQ", body: "The plan to answer questions publicly, PUBLIC-D.", tags: ["public"] },
+  } as const;
+  /** Memory pages with front-matter tags, so a tag policy can decide them as well as a folder policy. */
+  const PAGES = {
+    payroll: { path: "02-ltm/finance/payroll/2026.md", body: "---\ntags: [payroll, salary]\n---\n# 2026 salary table\n\nThe salary plan for 2026, SALARY-SECRET-P1.\n" },
+    severance: { path: "02-ltm/hr/salaries/severance.md", body: "---\ntags: [hr-confidential]\n---\n# Severance policy\n\nThe severance plan for leaving, HR-SECRET-P2.\n" },
+    campaign: { path: "02-ltm/marketing/campaigns/q1.md", body: "---\ntags: [marketing]\n---\n# Q1 campaign\n\nThe campaign plan for the quarter, CAMPAIGN-P3.\n" },
+    launch: { path: "02-ltm/public/launch.md", body: "---\ntags: [public]\n---\n# Launch note\n\nThe launch plan for everyone, PUBLIC-P4.\n" },
+  } as const;
+  /** Words of the documents the intern may not see; none of them may appear in the intern's answer or log row. */
+  const SECRET_WORDS = ["SALARY", "HR-SECRET", "payroll", "severance", "02-ltm/finance", "02-ltm/hr"];
+
+  async function searchOk(body: unknown, headers: Record<string, string> = ASKED): Promise<TeamSearchResult> {
+    const { status, data } = await call("POST", SEARCH, body, headers);
+    expect(status, JSON.stringify(data)).toBe(200);
+    return data as TeamSearchResult;
+  }
+  /** A team with the CEO and the marketing intern, each with a verified Slack identity. */
+  function teamWithPeople() {
+    const people = setUpTeam();
+    team.link(people.ceo, { channel: "slack", id: "ceo" });
+    team.link(people.intern, { channel: "slack", id: "intern" });
+    return people;
+  }
+  /** Four records and four memory pages, each readable by everybody: only the policy of the question says more. */
+  async function seedDocuments() {
+    for (const [id, entry] of Object.entries(RECORDS)) {
+      ctx.db.createRecord({ id, type: "note", title: entry.title, body: entry.body, tags: [...entry.tags], startAt: "2030-01-01T09:00:00.000Z", provenance: "user_direct" });
+      team.file(`record:${id}`, { access: EVERYONE });
+    }
+    for (const entry of Object.values(PAGES)) {
+      const file = path.join(ctx.memoryHub.rootDir, entry.path);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, entry.body);
+      team.file(team.pageId(entry.path), { access: EVERYONE });
+    }
+  }
+  const ids = (items: readonly { id: string }[]) => items.map(({ id }) => id).sort();
+  const pageIds = (...names: (keyof typeof PAGES)[]) => names.map((name) => team.pageId(PAGES[name].path));
+
+  it("needs X-Solum-Request: 1 (403), answers 409 in a personal workspace, 404 for an unknown person and 400 for a malformed body, opening no question", async () => {
+    const body = { personId: "someone", query: "plan" };
+    // A personal workspace has no team: 409, and no team table is made.
+    expect((await call("POST", SEARCH, body)).status).toBe(403);
+    expect((await call("POST", SEARCH, body, ASKED)).status).toBe(409);
+    expect(teamTables()).toEqual([]);
+
+    const { ceo } = teamWithPeople();
+    const wrongHeaders: Record<string, string>[] = [{}, { "X-Solum-Request": "0" }, { "X-Solum-Request": "true" }];
+    for (const headers of wrongHeaders) {
+      const { status, data } = await call("POST", SEARCH, { personId: ceo, query: "plan" }, headers);
+      expect(status).toBe(403);
+      expect(data.error).toContain("X-Solum-Request: 1");
+    }
+    // A person the team does not know: 404, and no question is opened for them.
+    expect((await call("POST", SEARCH, { personId: "no-such-person", query: "plan" }, ASKED)).status).toBe(404);
+
+    const badBodies: [string, unknown][] = [
+      ["no personId", { query: "plan" }],
+      ["a blank personId", { personId: "  ", query: "plan" }],
+      ["a non-text personId", { personId: 7, query: "plan" }],
+      ["no query", { personId: ceo }],
+      ["a blank query", { personId: ceo, query: "   " }],
+      ["a non-text query", { personId: ceo, query: ["plan"] }],
+      ["a negative limit", { personId: ceo, query: "plan", limit: -1 }],
+      ["a fractional limit", { personId: ceo, query: "plan", limit: 1.5 }],
+      ["a non-numeric limit", { personId: ceo, query: "plan", limit: "many" }],
+      ["an unknown body field", { personId: ceo, query: "plan", extra: true }],
+    ];
+    for (const [label, bad] of badBodies) {
+      const { status, data } = await call("POST", SEARCH, bad, ASKED);
+      expect(status, label).toBe(400);
+      expect(typeof data.error, label).toBe("string");
+    }
+    expect(ctx.db.sqlite.prepare("SELECT COUNT(*) AS n FROM team_log").get()).toEqual({ n: 0 });
+    expect(allAudit()).toEqual([]);
+  });
+
+  it("searches as the CEO and the marketing intern through the real team.ask gate with the stored tag policy: salary and HR documents never enter the intern's hits", async () => {
+    const { ceo, intern } = teamWithPeople();
+    await seedDocuments();
+    team.saveRetrievalPolicy("company-tags", tagPolicy);
+    team.setMemberships(ceo, { roles: ["ceo"], groups: ["executive"] });
+    team.setMemberships(intern, { roles: ["marketing_intern"], groups: ["marketing"] });
+    const audits = allAudit().length;
+
+    // The same question straight through team.ask: the route answers with exactly those hits.
+    const direct = await (await team.ask({ channel: "slack", id: "intern" })).search("plan", { limit: 10 });
+
+    const ceoRun = await searchOk({ personId: ceo, query: "plan" });
+    expect(ids(ceoRun.hits)).toEqual(ids([
+      ...Object.keys(RECORDS).map((id) => ({ id: `record:${id}` })),
+      ...pageIds("payroll", "severance", "campaign", "launch").map((id) => ({ id })),
+    ]));
+    expect(ceoRun).toMatchObject({ heldCount: 2, policyId: "company-tags", policyRevision: 1 });
+
+    const internRun = await searchOk({ personId: intern, query: "plan" });
+    expect(ids(internRun.hits)).toEqual(ids([
+      { id: "record:campaign" }, { id: "record:faq" },
+      ...pageIds("campaign", "launch").map((id) => ({ id })),
+    ]));
+    expect(ids(internRun.hits)).toEqual(ids(direct));
+    expect(internRun).toMatchObject({ heldCount: 6, policyId: "company-tags", policyRevision: 1 });
+    // Each hit carries only what team.ask gives out, and nothing of the held documents is named, titled, quoted or pathed.
+    for (const hit of internRun.hits) {
+      expect(Object.keys(hit).every((key) => ["at", "excerpt", "id", "title", "type"].includes(key))).toBe(true);
+      expect(hit).toMatchObject({ id: expect.any(String), title: expect.any(String), type: expect.any(String), excerpt: expect.any(String) });
+    }
+    const answer = JSON.stringify(internRun);
+    for (const word of SECRET_WORDS) expect(answer).not.toContain(word);
+    expect(answer).toContain("Q1 campaign");
+    expect(answer).toContain("Public FAQ");
+
+    // The question left its own team_log row: the number kept back, the stored policy, and only what was given out.
+    const [row] = team.log({ limit: 1 });
+    expect(row).toMatchObject({ personId: intern, channel: "slack", held: 6, policyId: "company-tags", policyRevision: 1, agent: "team_search_preview" });
+    expect([...row!.given].sort()).toEqual(ids(internRun.hits));
+    const logged = JSON.stringify(row);
+    for (const word of SECRET_WORDS) expect(logged).not.toContain(word);
+    // One question per search (the direct question, the CEO's and the intern's) and no audit entry: team.ask's row is the record.
+    expect(team.log({ limit: 100 })).toHaveLength(3);
+    expect(allAudit()).toHaveLength(audits);
+  });
+
+  it("with the stored folder policy the intern's hits leave out the payroll and HR pages while the CEO's include them, with exact held count and policy id/revision", async () => {
+    const { ceo, intern } = teamWithPeople();
+    await seedDocuments();
+    team.saveRetrievalPolicy("company-2026", folderPolicy);
+    team.setMemberships(ceo, { roles: ["ceo"], groups: ["executive"] });
+    team.setMemberships(intern, { roles: ["marketing_intern"], groups: ["marketing"] });
+
+    const ceoRun = await searchOk({ personId: ceo, query: "plan" });
+    expect(ids(ceoRun.hits)).toEqual(ids(pageIds("payroll", "severance", "campaign", "launch").map((id) => ({ id }))));
+    // A policy that names folders keeps every record back (a record has no path), so the CEO's four records are held too.
+    expect(ceoRun).toMatchObject({ heldCount: 6, policyId: "company-2026", policyRevision: 1 });
+
+    const internRun = await searchOk({ personId: intern, query: "plan" });
+    expect(ids(internRun.hits)).toEqual(ids(pageIds("campaign", "launch").map((id) => ({ id }))));
+    // The four records and the two payroll/HR pages were kept back: the number only, never an id, title, path or text.
+    expect(internRun).toMatchObject({ heldCount: 8, policyId: "company-2026", policyRevision: 1 });
+    const answer = JSON.stringify(internRun);
+    for (const word of SECRET_WORDS) expect(answer).not.toContain(word);
+
+    const [row] = team.log({ limit: 1 });
+    expect(row).toMatchObject({ personId: intern, channel: "slack", held: 8, policyId: "company-2026", policyRevision: 1 });
+    expect([...row!.given].sort()).toEqual(ids(internRun.hits));
+    expect(JSON.stringify(row)).not.toContain("SALARY");
+
+    // A later save of the same id raises the revision that the answer and the log name.
+    team.saveRetrievalPolicy("company-2026", folderPolicy);
+    const again = await searchOk({ personId: intern, query: "plan" });
+    expect(again).toMatchObject({ heldCount: 8, policyId: "company-2026", policyRevision: 2 });
+    expect(team.log({ limit: 1 })[0]).toMatchObject({ policyId: "company-2026", policyRevision: 2 });
+  });
+
+  it("fails closed with no hits for a switched-off person, a person with no role or group keys and an unlinked person under an active policy", async () => {
+    const { ceo, intern } = teamWithPeople();
+    await seedDocuments();
+    team.saveRetrievalPolicy("company-tags", tagPolicy);
+    team.setMemberships(ceo, { roles: ["ceo"], groups: ["executive"] });
+    team.setMemberships(intern, { roles: ["marketing_intern"], groups: ["marketing"] });
+    const guest = team.addPerson("Guest");
+    team.link(guest, { channel: "slack", id: "guest" });
+    team.setActive(intern, false);
+    const unlinked = team.addPerson("Unlinked");
+    team.setMemberships(unlinked, { roles: ["ceo"], groups: [] });
+
+    for (const personId of [intern, guest, unlinked]) {
+      const run = await searchOk({ personId, query: "plan" });
+      expect(run.hits, personId).toEqual([]);
+      expect(run.heldCount, personId).toBe(10);
+      expect(run).toMatchObject({ policyId: "company-tags", policyRevision: 1 });
+      expect(team.log({ limit: 1 })[0], personId).toMatchObject({ held: 10, policyId: "company-tags", policyRevision: 1 });
+    }
+    // The last was the unlinked person: their row names no person, as a question they could not open does.
+    expect(team.log({ limit: 1 })[0]!.personId).toBeUndefined();
+
+    // With no policy in effect keys are not needed: the guest reads what the team lists for everybody (everything here).
+    team.setRetrievalPolicyActive("company-tags", false);
+    const open = await searchOk({ personId: guest, query: "plan" });
+    expect(open.hits).toHaveLength(8);
+    expect(open).toMatchObject({ heldCount: 2, policyId: null, policyRevision: null });
+  });
+
+  it("reads the team lists when no policy is in effect and answers null policy fields with team_log's own held count", async () => {
+    const { intern } = teamWithPeople();
+    await seedDocuments();
+    const run = await searchOk({ personId: intern, query: "plan" });
+    expect(run.hits).toHaveLength(8);
+    expect(run).toMatchObject({ heldCount: 2, policyId: null, policyRevision: null });
+    const [row] = team.log({ limit: 1 });
+    expect(row).toMatchObject({ personId: intern, channel: "slack", held: 2 });
+    expect(row!.policyId).toBeUndefined();
+    expect(row!.policyRevision).toBeUndefined();
+  });
+
+  it("bounds limit: 10 by default, clamped to 50, and refuses a limit that is not a count", async () => {
+    const { intern } = teamWithPeople();
+    await seedDocuments();
+    for (let n = 0; n < 60; n++) {
+      ctx.db.createRecord({ id: `extra-${n}`, type: "note", title: `Extra plan ${n}`, body: `The extra plan ${n}.`, tags: ["public"], startAt: "2030-01-01T09:00:00.000Z", provenance: "user_direct" });
+      team.file(`record:extra-${n}`, { access: EVERYONE });
+    }
+
+    const byDefault = await searchOk({ personId: intern, query: "plan" });
+    expect(byDefault.hits).toHaveLength(10);
+    // What the log lists as given out is exactly what was answered, even when the limit cuts between the lanes.
+    expect([...team.log({ limit: 1 })[0]!.given].sort()).toEqual(ids(byDefault.hits));
+    const three = await searchOk({ personId: intern, query: "plan", limit: 3 });
+    expect(three.hits).toHaveLength(3);
+    expect(ids(three.hits)).toEqual(ids(byDefault.hits.slice(0, 3)));
+    expect([...team.log({ limit: 1 })[0]!.given].sort()).toEqual(ids(three.hits));
+    const fifty = await searchOk({ personId: intern, query: "plan", limit: 50 });
+    expect(fifty.hits).toHaveLength(50);
+    // A larger limit is clamped to the bound, never answered with more.
+    const huge = await searchOk({ personId: intern, query: "plan", limit: 500 });
+    expect(huge.hits).toHaveLength(50);
+    expect(ids(huge.hits)).toEqual(ids(fifty.hits));
+    // limit: null counts as left out, as on the daemon's other routes.
+    expect((await searchOk({ personId: intern, query: "plan", limit: null })).hits).toHaveLength(10);
+
+    for (const limit of [-1, 1.5, "many", true]) {
+      expect((await call("POST", SEARCH, { personId: intern, query: "plan", limit }, ASKED)).status, String(limit)).toBe(400);
+    }
+  });
+
+  it("returns no hits when the policy or the person's keys change while the memory search is awaited", async () => {
+    const { ceo, intern } = teamWithPeople();
+    await seedDocuments();
+    team.saveRetrievalPolicy("company-tags", tagPolicy);
+    team.setMemberships(ceo, { roles: ["ceo"], groups: ["executive"] });
+    team.setMemberships(intern, { roles: ["marketing_intern"], groups: ["marketing"] });
+    const original = ctx.memoryHub.search.bind(ctx.memoryHub);
+    let during: (() => void) | undefined;
+    ctx.memoryHub.search = async (...args) => {
+      const change = during;
+      during = undefined;
+      change?.();
+      return original(...args);
+    };
+    try {
+      // The intern's question opens under the tag policy; it is saved as CEO-only while the memory is searched.
+      during = () => team.saveRetrievalPolicy("company-tags", ceoOnly);
+      const revoked = await searchOk({ personId: intern, query: "plan" });
+      expect(revoked.hits).toEqual([]);
+      expect(revoked.policyId).toBe("company-tags");
+      for (const word of SECRET_WORDS) expect(JSON.stringify(revoked)).not.toContain(word);
+      // Taking the person's keys away while the memory is searched keeps that search's hits back too.
+      team.saveRetrievalPolicy("company-tags", tagPolicy);
+      during = () => team.clearMemberships(intern);
+      expect((await searchOk({ personId: intern, query: "plan" })).hits).toEqual([]);
+      // Given back, the next search reads again.
+      team.setMemberships(intern, { roles: ["marketing_intern"], groups: ["marketing"] });
+      expect((await searchOk({ personId: intern, query: "plan" })).hits).toHaveLength(4);
+    } finally {
+      ctx.memoryHub.search = original;
+    }
+  });
+
+  it("sits behind the same local boundary as every other route and answers only POST", async () => {
+    const { ceo } = teamWithPeople();
+    await seedDocuments();
+    team.saveRetrievalPolicy("company-tags", tagPolicy);
+    team.setMemberships(ceo, { roles: ["ceo"], groups: ["executive"] });
+    const body = { personId: ceo, query: "plan" };
+    const evil = { Origin: "https://evil.example" }, elsewhere = { "X-Solum-Workspace": "another-workspace" };
+    expect((await call("POST", SEARCH, body, { ...ASKED, ...evil })).status).toBe(403);
+    expect((await call("POST", SEARCH, body, { ...ASKED, ...elsewhere })).status).toBe(409);
+    for (const method of ["GET", "PUT", "PATCH", "DELETE"]) {
+      expect((await call(method, SEARCH, method === "GET" || method === "DELETE" ? undefined : body, ASKED)).status, method).toBe(405);
+    }
+    // This app's own origin with this workspace goes through.
+    const own = { Origin: "tauri://localhost", "X-Solum-Workspace": ctx.workspaceKey };
+    expect((await searchOk(body, { ...ASKED, ...own })).hits).toHaveLength(8);
+
+    // While the workspace waits for a recovery choice, no search runs and no question is opened.
+    const questions = ctx.db.sqlite.prepare("SELECT COUNT(*) AS n FROM team_log").get();
+    ctx.recoveryOnly = true;
+    try {
+      expect((await call("POST", SEARCH, body, ASKED)).status).toBe(503);
+    } finally {
+      ctx.recoveryOnly = false;
+    }
+    expect(ctx.db.sqlite.prepare("SELECT COUNT(*) AS n FROM team_log").get()).toEqual(questions);
   });
 });

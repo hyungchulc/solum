@@ -350,4 +350,35 @@ describe("a stored company policy and the role keys of each person", () => {
     team.clearMemberships(internPerson);
     expect(team.listMemberships()).toEqual([]);
   });
+
+  it("keeps a search's hits back when the policy or the person's keys change while the searches are awaited", async () => {
+    team.saveRetrievalPolicy("company-tags", tagPolicy);
+    const original = hub.search.bind(hub);
+    let during: (() => void) | undefined;
+    hub.search = async (...args) => {
+      const change = during;
+      during = undefined;
+      change?.();
+      return original(...args);
+    };
+    try {
+      const intern = await team.ask(from("intern"));
+      // The question opened under the tag policy; it is saved as CEO-only while the memory is searched.
+      during = () => team.saveRetrievalPolicy("company-tags", ceoOnly);
+      expect(await intern.search("plan")).toEqual([]);
+      // Saved back, the same open question reads again under the wider policy.
+      team.saveRetrievalPolicy("company-tags", tagPolicy);
+      expect(ids(await intern.search("plan"))).toEqual(["record:campaign", "record:faq"]);
+      // Taking the person's keys away while the memory is searched keeps that search's hits back too.
+      during = () => team.clearMemberships(internPerson);
+      expect(await intern.search("plan")).toEqual([]);
+      // With the keys given back the question reads again, and the log lists no id that was kept back.
+      team.setMemberships(internPerson, { roles: ["marketing_intern"], groups: ["marketing"] });
+      expect(ids(await intern.search("plan"))).toEqual(["record:campaign", "record:faq"]);
+      const [row] = team.log({ person: internPerson });
+      for (const id of row!.given) expect(["record:campaign", "record:faq", team.pageId(PAGES.campaign.path), team.pageId(PAGES.launch.path)]).toContain(id);
+    } finally {
+      hub.search = original;
+    }
+  });
 });

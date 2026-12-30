@@ -67,7 +67,7 @@ import { googleStatus } from "./googleStatus.js";
 import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting, summarizeTaskRouting } from "./taskRouting.js";
 import { exportWorkspaceLayout, getDashboardLayout, getSidebarLayout, importWorkspaceLayout, listLayoutPresets, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetLayoutPreset, resetSidebarLayout } from "./layoutRoutes.js";
 import { dashboardSummary } from "./dashboardSummary.js";
-import { deleteTeamRbacMemberships, deleteTeamRbacPolicy, evaluateTeamRbac, getTeamRbac, saveTeamRbacMemberships, saveTeamRbacPolicy, setTeamRbacPolicyActive } from "./teamRbacRoutes.js";
+import { deleteTeamRbacMemberships, deleteTeamRbacPolicy, evaluateTeamRbac, getTeamRbac, saveTeamRbacMemberships, saveTeamRbacPolicy, searchTeam, setTeamRbacPolicyActive } from "./teamRbacRoutes.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
@@ -2968,6 +2968,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/team/rbac/policy/active", setTeamRbacPolicyActive), route("DELETE", "/api/team/rbac/policy/:id", deleteTeamRbacPolicy),
   route("PUT", "/api/team/rbac/memberships/:personId", saveTeamRbacMemberships), route("DELETE", "/api/team/rbac/memberships/:personId", deleteTeamRbacMemberships),
   route("POST", "/api/team/rbac/evaluate", evaluateTeamRbac),
+  route("POST", "/api/team/search", searchTeam),
 ];
 
 /**
