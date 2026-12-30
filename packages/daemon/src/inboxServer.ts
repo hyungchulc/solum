@@ -193,7 +193,7 @@ export interface InboxDoorStatus extends InboxDoor {
   check?: { result: OutsideResult; at: string };
 }
 
-/** Where the inbox may take requests. It is kept only in memory: a start, a restore, a change and a close take it away. */
+/** Where the inbox may take requests. It is kept only in memory: a restore, a change and a close take it away, and so does a start, which gives a new one only for what the user has approved. */
 interface Activation { token: symbol; workspace: string; port: number; address: string; generation: number }
 
 export interface InboxServerOptions {
@@ -215,10 +215,11 @@ export interface InboxServerOptions {
  * The way in for agents outside, on a port of its own on this computer. A tunnel of the user leads to this port and never to the one
  * of the app, so nothing else of Solum can be reached through it, whatever the tunnel lets through.
  *
- * Nothing is open by itself: after a start, a restore or a change the inbox waits for the user to open it again with a press that names
- * the exact port and the normalized address that was shown. That press is kept only in memory (`activation`), bound to the workspace
- * generation, the port and the address, and is checked when a request comes in and again after its body. A listener that is kept for a
- * port with an address on it lets nobody in.
+ * It opens with a press of the user that names the exact port and the normalized address that was shown. That yes is kept in memory
+ * (`activation`), bound to the workspace generation, the port and the address, and is checked when a request comes in and again after
+ * its body. The same three are written down (`approved` in the door), so that a start opens again exactly what the user has opened
+ * and not closed since. What was not opened by a press, or is another workspace, port or address, such as after a restore, waits for a
+ * press. A listener that is kept for a port with an address on it lets nobody in.
  */
 export class InboxServer {
   private server?: http.Server;
@@ -285,8 +286,16 @@ export class InboxServer {
   private activate(port: number, address: string, generation: number) {
     const door = this.inbox.door();
     if (generation !== this.generation || !this.server || !door.enabled || this.listening() !== port || door.port !== port || door.url !== address || !this.ready()) return;
-    this.activation = { token: Symbol("inbox"), workspace: this.workspace(), port, address, generation };
+    this.approve({ token: Symbol("inbox"), workspace: this.workspace(), port, address, generation });
   }
+
+  private approve(one: Activation) {
+    this.activation = one;
+    this.inbox.setDoor({ approved: { workspace: one.workspace, port: one.port, url: one.address } });
+  }
+
+  /** Taken away together with the yes in memory, so that no start opens what the user has closed or was changing. */
+  private forget() { if (this.inbox.door().approved) this.inbox.setDoor({ approved: undefined }); }
 
   /**
    * A new intent of the user, and it says yes to nothing by itself. From here on no older yes counts, also one whose request body is
@@ -302,12 +311,12 @@ export class InboxServer {
   rebind(): void {
     const one = this.activation, door = this.inbox.door(), port = this.listening();
     if (!one || one.generation !== this.generation || !this.server || !door.enabled || port === undefined || port !== door.port || one.workspace !== this.workspace() || !this.ready()) return;
-    this.activation = { token: Symbol("inbox"), workspace: one.workspace, port, address: door.url, generation: this.advance() };
+    this.approve({ token: Symbol("inbox"), workspace: one.workspace, port, address: door.url, generation: this.advance() });
   }
 
   status(): InboxDoorStatus {
     const problem = this.problem ?? (this.lost[0] && told(Error, "Another program has port {port} now, and a public address may still lead there. Switch that address off at once where you opened it, because Solum cannot do that. Then give your agents new tokens.", { port: this.lost[0].port }));
-    const text = textOf(problem), door = this.inbox.door(), { server, url, result, at } = this.checked ?? {};
+    const text = textOf(problem), { approved: _approved, ...door } = this.inbox.door(), { server, url, result, at } = this.checked ?? {};
     return { ...door, ...(result && at && server === this.server && url === door.url && this.activated(server) && { check: { result, at } }), open: this.activated(), agentsOff: !this.allowed(), refused: this.refused, ...(this.old[0] && { held: this.old[0].port }), ...(problem && { problem: { error: problem.message, ...(text && { text }) } }) };
   }
 
@@ -332,16 +341,17 @@ export class InboxServer {
   }
 
   /**
-   * Only solumd calls this, when it starts. Nothing opens: a start, also after a restore, waits for the user to open the inbox again.
-   * A port that an address may still lead to is kept, and lets nobody in. A problem is shown to the user and stops nothing else.
+   * Only solumd calls this, when it starts. It opens again what the user has opened by a press and not closed since, at that very port
+   * and address and in that very workspace. Anything else, such as after a restore, waits for a press. A port that an address may still
+   * lead to is kept, and lets nobody in. A problem is shown to the user and stops nothing else.
    */
   start(): Promise<void> {
-    // A start is a new intent at once: anything that was on its way before it counts no more, and it says yes to nothing itself.
-    this.advance();
+    // A start is a new intent at once: anything that was on its way before it counts no more, and a press that comes now counts more.
+    const intent = this.advance();
     return this.oneByOne(async () => {
-      const { enabled, port, url } = this.inbox.door(), seen = new Set<number>();
-      // The user wants it open, but after a start that is a new press, and not this one.
-      if (enabled) this.inbox.setDoor({ enabled: false });
+      const { enabled, port, url, approved } = this.inbox.door(), seen = new Set<number>();
+      const again = enabled && !!approved && approved.workspace === this.workspace() && approved.port === port && approved.url === url && port !== this.taken() && this.ready();
+      if (enabled && !again) this.inbox.setDoor({ enabled: false, approved: undefined });
       // Something public may still lead there, so they stay as they were when solumd ended, refusing everybody.
       for (const kept of this.inbox.keptPorts()) {
         if (seen.has(kept.port)) continue;
@@ -349,11 +359,30 @@ export class InboxServer {
         const server = await this.attach(kept) ?? await this.listen(kept.port).catch(() => undefined);
         if (server) this.old.push({ server, port: kept.port, isPublic: true }); else this.lost.push(kept);
       }
+      if (again) await this.reopen(port, url, intent);
       // An address leads there also while the inbox is closed.
-      if (url && !seen.has(port)) await this.listen(port).then((server) => { this.old.push({ server, port, isPublic: true }); }, (error: Error) => { this.problem = error; });
+      if (url && !seen.has(port) && this.listening() !== port && !this.old.some((one) => one.port === port)) await this.listen(port).then((server) => { this.old.push({ server, port, isPublic: true }); }, (error: Error) => { this.problem = error; });
       await this.giveBack();
       await this.keep();
     });
+  }
+
+  /** What the user has approved before this start. Without a keeper for its port, or when a newer decision has come in, it stays closed. */
+  private async reopen(port: number, url: string, intent: number): Promise<void> {
+    // Another program has the port by now, and an address may lead there. `status` says so.
+    if (this.lost.some((one) => one.port === port)) return;
+    if (intent === this.generation) {
+      try {
+        await this.open(port);
+        if (url && !await this.isKept(url, port)) { this.retire(true); throw notKept(port); }
+        this.activate(port, url, intent);
+      } catch (error) { this.problem = error as Error; }
+    }
+    // Solum may also be ending already. That is no decision about the inbox, so the next start opens it.
+    if (intent === this.generation || this.closed) return;
+    // The user has pressed something meanwhile. That comes next, and finds nothing open.
+    this.retire(!!url);
+    this.inbox.setDoor({ enabled: false, approved: undefined });
   }
 
   /**
@@ -378,6 +407,7 @@ export class InboxServer {
     const asked = takingAddress && next0.enabled ? { ...asked0, port: now.port } : asked0;
     // Nothing that was on its way counts from here on, also while this waits its turn. This intent is the only one that may give a yes now.
     const wasLive = this.activated(), intent = this.advance();
+    this.forget();
     return this.oneByOne(async () => {
       const before = this.inbox.door(), { enabled, port, url } = { ...before, ...asked }, isPublic = !!before.funnel || !!before.url;
       /** Nothing leads to a port that the inbox has not had until now. */
@@ -481,7 +511,7 @@ export class InboxServer {
       const settle = async () => {
         if (await back || !server) return;
         this.lost.push({ port: keeper.port, secret: keeper.secret });
-        if (this.server === server) { this.advance(); this.server = undefined; } else this.old.splice(this.old.findIndex((one) => one.server === server) >>> 0, 1);
+        if (this.server === server) { this.advance(); this.forget(); this.server = undefined; } else this.old.splice(this.old.findIndex((one) => one.server === server) >>> 0, 1);
         this.shut(server);
       };
       // While it closes, `close` waits for this and then starts another keeper itself.
