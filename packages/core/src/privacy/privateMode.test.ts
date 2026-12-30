@@ -91,6 +91,14 @@ describe("a request in private mode", () => {
     expect(reply).toBe(`Mail ${MAIL}, call +82 10-9876-5432.`);
   });
 
+  it("finds it in JSON within JSON too, as tools answer, and a name in a path of Windows", () => {
+    const cover = new PrivateCover([NAME, "Nick"]), inner = JSON.stringify({ note: `Call\n${NAME}\n${MAIL}\n+82 10-9876-5432`, home: "C:\\Users\\nick\\notes" });
+    const sent = cover.hide(JSON.stringify([{ text: JSON.stringify([inner]) }, { text: inner }]));
+    for (const value of [NAME, "minsu", "9876", "nick"]) expect(sent).not.toContain(value);
+    expect(JSON.parse(JSON.parse(sent)[1].text)).toEqual({ note: "Call\n[PERSON_1]\n[EMAIL_1]\n[PHONE_1]", home: "C:\\Users\\[PERSON_2]\\notes" });
+    expect(cover.show("[EMAIL_1]")).toBe(MAIL);
+  });
+
   it("finds a name as it stands in the name of a file", async () => {
     on(); updateSettings(db, { privacy: { privateNames: [NAME, "Alex Reed", "José Núñez"] } });
     // The Mac gives the names of files with each letter taken apart.
