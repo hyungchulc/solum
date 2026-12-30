@@ -7,6 +7,8 @@ import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import type { KeptProject } from "../db/projects.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
+import type { TaskAnswerWhy } from "../scheduler/taskAnswer.js";
+import type { TaskOutcome } from "../scheduler/taskResults.js";
 import type { OwnJobSettings } from "../scheduler/ownJobs.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
@@ -48,6 +50,14 @@ export function exactCallTarget(tool: { name?: string; digest: string }, input: 
 /** What the chat says when its tools did something and then nobody could write the answer. */
 const UNTOLD = "Tools were used, but no answer could be written. What they did is listed here.";
 
+export interface TaskAnswerReceipt {
+  runId: string; recordId: string; title: string;
+  /** The model that put the results together. Missing when none did, and then `why` says why not. */
+  model?: string;
+  why?: TaskAnswerWhy;
+  workers: { role: string; model: string; place: string; state: TaskOutcome }[];
+}
+
 /** What became of a call. */
 export interface ToolStep {
   server: string;
@@ -59,6 +69,8 @@ export interface ToolStep {
   text: string;
   /** Durable local Task receipt, not permission to start a worker. */
   taskProposal?: {runId:string;recordId:string;title:string;workers:number;state:"admitted";start:"not_started"};
+  /** What became of a Task that this chat began. It is written by Solum, not by a model. */
+  taskAnswer?: TaskAnswerReceipt;
   /** A job at set times that the user asked for. It is nothing but this text until they say yes to it, see `SchedulerEngine.createOwnJob`. */
   jobProposal?: {id:string;job:OwnJobSettings};
   /** The note that a message of the user asked for. It was saved together with this turn. */
