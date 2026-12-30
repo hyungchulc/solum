@@ -13,7 +13,9 @@ import {useOverlayExchange} from '../useOverlayExchange'
 import {noteOverlayAsk} from '../overlayPlace'
 import {useI18n} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
-import {AllowCall,alwaysOf,ToolsUsed,type Decision} from './ChatTools'
+import {AllowCall,alwaysOf,ToolsUsed,useMyTools,type Decision} from './ChatTools'
+import {helpOf,offersTools,searchesWeb} from '../homeHelp'
+import type {SourceDoor} from './ContextSources'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
 import {ChatAnswer} from './ChatAnswer'
 import {TaskReceiptList} from './TaskReceipt'
@@ -59,6 +61,9 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const needsYes=!!model&&unasked(model)
   const allowedModels=(models??[]).filter(item=>!localOnly||isLocal(item.id)).map(item=>unasked(item.id)?{...item,available:false,name:item.name+' · '+t('May learn from what you send')}:item)
   const friendly=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):models?.find(item=>item.id===id)?.name??({claude:'Claude',codex:'Codex',agy:'Gemini',grok:'Grok','cursor-agent':'Cursor',opencode:'OpenCode','solum-local':'Solum Local'} as Record<string,string>)[id]??(id.startsWith('ollama/')?id.slice(7)+' (Ollama)':id)
+  // The same help as on Home. solumd leaves the web out when that is off in the settings.
+  const mine=useMyTools('chat',true,true)
+  const web=!localOnly&&!!model&&searchesWeb(models??[],model),tools=!localOnly&&!!model&&offersTools(model,mine)
   const [pending,setPending]=useState(false),[sending,setSending]=useState(false),[failure,setFailure]=useState('')
   const operating=useRef(false),submitting=useRef(false),alive=useRef(true)
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
@@ -121,8 +126,9 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       // Before the request, because the window can be gone when it is answered.
       const now=latest.current.snapshot
       noteOverlayAsk(workspaceKey,now?.conversation?.id??null,now?.turns.length??0)
-      await api.askHome({message:accepted.value,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision})
-    }catch(problem){if(alive.current)setFailure(errorMessage(problem))}
+      await api.askHome({message:accepted.value,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision,
+        ...(model&&helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined))})
+    }catch(problem){if(alive.current)setFailure(errorMessage(problem));mine.look()}
     finally{if(alive.current){await refresh();if(alive.current)setSending(false)}submitting.current=false}
   }
   // Only a press takes a moment along, and only the one that is on the screen then. It is a file of the draft from there on.
@@ -158,7 +164,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {!ready&&<p role="status">{t('Loading…')}</p>}
       {!snapshot?.active&&currentExchange&&<div key={currentExchange.createdAt+':'+snapshot?.turns.length} className="timeline-conversation-turn">
         <div className="message-user whitespace-pre-wrap">{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}</div>
-        <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand}/>
+        <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}}/>
       </div>}
       {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
       {snapshot?.active&&<div><p className="message-user whitespace-pre-wrap">{snapshot.active.message}</p><p role="status">{t(snapshot.active.phase==='waiting'?'Waiting for your approval':snapshot.active.phase==='interrupted'?'Interrupted':snapshot.active.phase==='cancelling'?'Stopping…':'Running…')}</p>
@@ -182,6 +188,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       </div>
       {models&&model&&!available&&<p className="muted" role="status">{t(model==='solum-local'?'Connect a language model to ask your assistant. See Help under “Connect a model”.':!draft.modelId&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</p>}
       {model&&available&&needsYes&&<p className="muted" role="status">{t('{model} may learn from what you send. Choose it in Home first, where you can agree to that. What you wrote stays.',{model:friendly(model)})}</p>}
+      {(web||tools)&&<p className="muted">{t('As on Home, the model may also look on the web and use your tools, as far as your settings allow.')}</p>}
       {modelError&&<p role="alert">{modelError}</p>}
       {saving&&<span role="status" className="muted">{t('Saving…')}</span>}
       {(failure||error)&&<p role="alert">{failure||error}</p>}
