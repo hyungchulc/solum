@@ -7,6 +7,7 @@ import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import type { KeptProject } from "../db/projects.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
+import type { OwnJobSettings } from "../scheduler/ownJobs.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import type { ChatWeb } from "./chatSources.js";
@@ -56,6 +57,8 @@ export interface ToolStep {
   text: string;
   /** Durable local Task receipt, not permission to start a worker. */
   taskProposal?: {runId:string;recordId:string;title:string;workers:number;state:"admitted";start:"not_started"};
+  /** A job at set times that the user asked for. It is nothing but this text until they say yes to it, see `SchedulerEngine.createOwnJob`. */
+  jobProposal?: {id:string;job:OwnJobSettings};
   /** The note that a message of the user asked for. It was saved together with this turn. */
   savedNote?: {recordId:string;title:string;receiptId:string};
   /** Where this message belongs. It is written again when the user moves it. */
@@ -64,7 +67,12 @@ export interface ToolStep {
   withheld?: true;
   /** The user took the permission back while it ran, so Solum stopped it. */
   takenBack?: true;
+  /** Where Solum itself looked for an answer, with how much it found. Null when it could not look there, which is not the same as nothing. */
+  looked?: { place: LookPlace; found: number | null }[];
+  /** What was found and kept back because of the apps and words that the user excludes now. No model is told. */
+  keptBack?: number;
 }
+export type LookPlace = "records" | "captures" | "meetings" | "memory";
 
 /** What was said in a meeting, as JSON, and what else may go out with it. See saidForTools. */
 export interface SaidForTools {

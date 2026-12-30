@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { showWorkspace } from './api'
 import { createTranslator } from './captions'
+import type { microphone } from './microphone'
 import { createSpeech, type RecognitionEngine } from './speech'
 
 /** A browser engine that hears only what a test says. */
@@ -11,7 +12,7 @@ class Engine {
   lang = ''; processLocally = false
   onstart: (() => void) | null = null; onend: (() => void) | null = null
   onresult: ((event: unknown) => void) | null = null; onerror: ((event: { error: string }) => void) | null = null
-  start = vi.fn(); abort = vi.fn()
+  start = vi.fn(); stop = vi.fn(); abort = vi.fn()
   constructor() { Engine.made.push(this) }
   say(...said: [text: string, final: boolean][]) { this.onresult?.({ resultIndex: 0, results: said.map(([transcript, isFinal]) => Object.assign([{ transcript }], { isFinal })) }) }
 }
@@ -56,6 +57,33 @@ describe('the one that listens', () => {
     // Also between two rounds.
     speech.start('key', 'en-US', false); newest().onend!(); speech.stop(); await pass(60_000)
     expect(Engine.made).toHaveLength(2)
+  })
+
+  it('closes the microphone when it is told to finish, and still takes the last words, but waits for them only a moment', async () => {
+    const released = vi.fn(), owner = { hold: vi.fn(() => ({ stream: vi.fn(), release: released })), beside: vi.fn(() => 'recording') } as unknown as typeof microphone
+    const voice = createSpeech(engine, owner, 'voice'), seen: string[][] = []
+    voice.watch(() => { if (voice.get().step === 'listening') seen.push([...voice.get().lines.map(({ text }) => text), voice.get().interim]) })
+    voice.start('key', 'ko-KR', false); newest().onstart!(); newest().say(['세 시', false])
+    expect(owner.hold).toHaveBeenCalledWith('voice', true, expect.any(Function))
+    const over = vi.fn(); void voice.finish().then(over); await pass(0)
+    expect([newest().stop.mock.calls.length, newest().abort.mock.calls.length, released.mock.calls.length, over.mock.calls.length]).toEqual([1, 0, 1, 0])
+    // The microphone that was closed is no fault of the engine any more.
+    newest().onerror!({ error: 'audio-capture' }); newest().say(['세 시에 만나요', true]); newest().onend!(); await pass(0)
+    expect([seen.at(-1), over.mock.calls.length, voice.get().step, voice.get().problem]).toEqual([['세 시에 만나요', ''], 1, 'off', undefined])
+    // One that never answers.
+    voice.start('key', 'ko-KR', false); newest().onstart!(); void voice.finish().then(over); await pass(1900); expect(over).toHaveBeenCalledTimes(1)
+    await pass(200); expect([over.mock.calls.length, voice.get().step]).toEqual([2, 'off'])
+    // One that did not listen yet, and none at all.
+    voice.start('key', 'ko-KR', false); void voice.finish().then(over); await pass(0); expect([over.mock.calls.length, newest().abort.mock.calls.length]).toEqual([3, 1])
+    void voice.finish().then(over); await pass(0); expect(over).toHaveBeenCalledTimes(4)
+  })
+
+  it('leaves nothing out of what is spoken for a message when the engine ends after a silence', async () => {
+    const voice = createSpeech(engine, undefined, 'voice')
+    voice.start('key', 'en-US', false); newest().onstart!(); newest().say(['one two', false]); newest().onend!()
+    expect([voice.get().lines.map(({ text }) => text), voice.get().interim]).toEqual([['one two'], ''])
+    await pass(1000); newest().onstart!(); newest().say(['x'.repeat(2500), true]); expect(voice.get().lines.map(({ text }) => text.length)).toEqual([7, 2500])
+    voice.stop()
   })
 
   it('refuses to listen here when the engine cannot promise it any more', async () => {

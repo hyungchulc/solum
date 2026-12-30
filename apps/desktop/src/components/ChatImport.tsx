@@ -78,6 +78,6 @@ export function ChatImport({ workspace, done, close }: { workspace: string; done
       <div className="actions"><button className="btn" disabled={!!busy} onClick={() => { setPreview(undefined); setAsked(undefined) }}>{t('Cancel')}</button>
         <button className="btn primary" disabled={!!busy || !writes} onClick={bring}>{t('Import {count}', count(writes))}</button></div>
     </section>}
-    {result && <p role="status">{t('Imported. New chats: {created}. Chats with new messages: {grown}. You find them under Chats, by the date they had there.', { created: formatNumber(locale, result.created), grown: formatNumber(locale, result.grown) })}</p>}
+    {result && <p role="status">{t('Imported. New chats: {created}. Chats with new messages: {grown}. You find them in Settings, Advanced, under Older chats, by the date they had there.', { created: formatNumber(locale, result.created), grown: formatNumber(locale, result.grown) })}</p>}
   </div></Modal>
 }

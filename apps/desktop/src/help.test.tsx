@@ -60,7 +60,7 @@ const keysOf = (does: string) => [...inHelp().getByRole('rowheader', { name: new
 
 describe('the topics of Help', () => {
   it('are one for every view and every tab of Settings', () => {
-    expect(helpTopics.filter(({ id }) => id.startsWith('view:')).map(({ id }) => id)).toEqual(navigation.map(({ label }) => 'view:' + label))
+    expect(helpTopics.filter(({ id }) => id.startsWith('view:')).map(({ id }) => id)).toEqual([...navigation.map(({ label }) => 'view:' + label), 'view:Dashboard'])
     expect(helpTopics.filter(({ id }) => id.startsWith('settings:')).map(({ id, title }) => [id, title])).toEqual(settingsTabs.map(({ id, title }) => ['settings:' + id, title]))
   })
   it('are short, in every language, and call what is on the screen as it is called there', () => {
@@ -81,7 +81,7 @@ describe('the topics of Help', () => {
 describe('the Help window', () => {
   it('opens on the topic of each view, closes with Escape and gives the focus back', async () => {
     await open()
-    for (const { label } of navigation) {
+    for (const { label } of [...navigation, { label: 'Dashboard' }]) {
       fireEvent.click(label === 'Usage' ? screen.getByRole('button', { name: /Open usage dashboard/ }) : within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: label }))
       const opener = button('Help: ' + label)
       opener.focus(); fireEvent.click(opener)

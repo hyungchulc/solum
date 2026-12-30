@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
+import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { setSafeMode } from "../recovery/recovery.js";
 import { textOf } from "../texts.js";
 import { AppPlugins, StaleAppPluginError } from "./appPlugins.js";
@@ -89,8 +90,8 @@ describe("the folder of a plugin", () => {
   });
 
   it.each([
-    [{ apiVersion: 3, whatever: 1 }, "This plugin needs a newer Solum. It is made for version {version} of the plugin SDK, and this Solum knows the versions up to {own}."],
-    [{ apiVersion: "1" }, '"apiVersion" must be a whole number from 1 to 2.'],
+    [{ apiVersion: 4, whatever: 1 }, "This plugin needs a newer Solum. It is made for version {version} of the plugin SDK, and this Solum knows the versions up to {own}."],
+    [{ apiVersion: "1" }, '"apiVersion" must be a whole number from 1 to 3.'],
     [{ jobs: [] }, 'it has "jobs"'],
     [{ contributes: { views: [] } }, '"contributes" has "views"'],
     [{ id: "../x" }, '"id" must be'],
@@ -276,7 +277,10 @@ describe("the yes of the user", () => {
     await yes();
     cpSync(dir, join(root, "copy"), { recursive: true });
     expect(textOf(await problem(plugins.preview(join(root, "copy"))))?.params).toEqual({ id: "test" });
-    const copy = { dir: join(root, "copy"), digest: (await readPlugin(dir)).digest };
+    // Also when the first one was added after the look at the other.
+    plugins.remove("test");
+    const copy = await plugins.preview(join(root, "copy"));
+    db.sqlite.prepare("INSERT INTO app_plugins (id, dir, digest, manifest, granted, enabled) VALUES ('test', ?, ?, ?, '[]', 1)").run(dir, copy.digest, JSON.stringify(manifest()));
     expect(textOf(await problem(plugins.add(copy)))?.params).toEqual({ id: "test" });
   });
 
@@ -373,6 +377,33 @@ it("does not run in safe mode", async () => {
   expect((await problem(plugins.runCommand("test", "go"))).message).toBe("Plugins do not run in safe mode.");
   setSafeMode(db.workspaceDir, false);
   expect(await plugins.runCommand("test", "go")).toEqual({ outcome: null });
+});
+
+it("keeps nothing for a plugin while Solum is incognito, not even what it says when it fails", async () => {
+  await run(`if (await solum.storage.get("k") === null) { await solum.storage.set("k", "old"); return null; }
+    const said = [];
+    for (const write of [() => solum.records.create({ type: "note", title: "x" }), () => solum.storage.set("k", "new"), () => solum.storage.delete("k")]) await write().catch((error) => said.push(error.code + ": " + error.message));
+    return { message: [...said, "It has " + await solum.storage.get("k")].join("\\n") };`);
+  beginIncognito(db, true);
+  const refused = "not_allowed: Solum takes no changes from plugins at the moment. Try again later.";
+  expect((await plugins.runCommand("test", "go"))?.outcome).toEqual({ message: [refused, refused, refused, "It has old"].join("\n") });
+  expect(db.listRecords({ type: "note" })).toEqual([]);
+  endIncognito(db);
+  expect((await plugins.runCommand("test", "go"))?.outcome).toEqual({ message: "It has null" });
+  expect(db.listRecords({ type: "note" })).toHaveLength(1);
+});
+
+it("notes no fault of a plugin while Solum is incognito, because it can repeat what the user wrote", async () => {
+  write("process.stderr.write('zanzibar'); process.exit(3);");
+  await yes();
+  beginIncognito(db, true);
+  await problem(plugins.runCommand("test", "go"));
+  await new Promise((done) => setTimeout(done, 50));
+  const rows = () => JSON.stringify([db.sqlite.prepare("SELECT * FROM app_plugins").all(), db.sqlite.prepare("SELECT * FROM security_audit").all()]);
+  expect(rows()).not.toContain("zanzibar");
+  endIncognito(db);
+  await problem(plugins.runCommand("test", "go"));
+  await expect.poll(rows).toContain("zanzibar");
 });
 
 describe("what a plugin wants to show", () => {

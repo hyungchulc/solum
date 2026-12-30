@@ -8,6 +8,7 @@ import { nativeTimelineWindow,timelineInsets } from '../nativeTimelineWindow'
 import { Timeline } from './Timeline'
 import {QuickAskOverlay} from './QuickAskOverlay'
 import {isNativeQuickAskWindow} from '../nativeQuickAsk'
+import { isImeEvent } from '../commandPalette'
 import { errorMessage } from './ui'
 
 /** Native-only history reader. Never bootstrap the full workspace or register shortcuts here. */
@@ -50,7 +51,7 @@ export function NativeTimelineWindow(){
     void nativeTimelineWindow.ready(initializeTheme().getSnapshot().resolved).catch(()=>close())
   },[context,error,closing])
   useEffect(()=>{
-    const key=(event:KeyboardEvent)=>{if(!context&&event.key==='Escape'&&!event.isComposing){event.preventDefault();close()}}
+    const key=(event:KeyboardEvent)=>{if(!context&&event.key==='Escape'&&!isImeEvent(event)){event.preventDefault();close()}}
     window.addEventListener('keydown',key)
     return()=>window.removeEventListener('keydown',key)
   },[context])

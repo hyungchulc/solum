@@ -6,7 +6,10 @@ import { api, type Bootstrap, type Rated, type RatedAnswer, type SavedEvalCase }
 import { AnswerRating } from './components/AnswerRating'
 import { RatedAnswers } from './components/RatedAnswers'
 import { SavedCases } from './components/SavedCases'
+import { refreshManagedDaemon, resetManagedDaemon } from './daemonConnection'
 import { initializeI18n } from './i18n'
+const invoke = vi.hoisted(() => vi.fn())
+vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 
 const models = [
   { id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true }, { id: 'claude', name: 'Claude', kind: 'cli', available: true }, { id: 'grok', name: 'Grok', kind: 'cli', available: false },
@@ -83,9 +86,31 @@ it('lists what was rated down with what it was made from, and saves the file onl
   expect(screen.getByText('It flies on Friday.')).toBeTruthy(); expect(screen.getByText('03-mtm/heron.md')).toBeTruthy()
   expect(file).not.toHaveBeenCalled()
   await press('Save as JSONL for other tools')
-  expect(file).toHaveBeenCalledExactlyOnceWith(['r']); expect(names[0]).toMatch(/^solum-rated-answers-.*\.jsonl$/)
+  expect(file).toHaveBeenCalledExactlyOnceWith(['r']); expect(names[0]).toMatch(/^solum-rated-answers-\d{4}-\d{2}-\d{2}\.jsonl$/)
+  expect(await screen.findByText(`${names[0]} should be in your downloads now.`)).toBeTruthy()
   await press('Open the chat “Birds”')
   expect(open).toHaveBeenCalledExactlyOnceWith('c'); expect(close).toHaveBeenCalled()
+})
+
+it('opens the answers rated down from the saved cases, and in the packaged app leaves the file to its own command', async () => {
+  vi.spyOn(api, 'evalCases').mockResolvedValue({ cases: [] })
+  const list = vi.spyOn(api, 'ratedAnswers').mockResolvedValue({ answers: [{ id: 'r', conversationId: 'c', turnId: 7, rating: 'down', model: 'claude', createdAt: '2026-12-29T01:00:00Z', updatedAt: '2026-12-29T01:00:00Z', chat: 'Birds', question: 'When does it fly?', answer: 'On Monday.', context: [], pages: [], onDevice: false }] })
+  vi.spyOn(api, 'exportRated').mockResolvedValue({ jsonl: '{}\n' })
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {}), native = vi.spyOn(api, 'saveDesktopFile')
+  render(<SavedCases models={models}/>)
+  expect(list).not.toHaveBeenCalled()
+  await press('Answers rated down')
+  expect(await screen.findByText('When does it fly?')).toBeTruthy()
+  // There is one chat, and no other to open from here.
+  expect(screen.queryByRole('button', { name: /^Open the chat/ })).toBeNull()
+  vi.stubEnv('DEV', false); vi.stubGlobal('__TAURI_INTERNALS__', {})
+  try {
+    invoke.mockResolvedValue({ state: 'ready' }); await refreshManagedDaemon()
+    // This press is not one of a person, so nothing is saved, and nothing says so.
+    await press('Save as JSONL for other tools')
+    expect(click).not.toHaveBeenCalled(); expect(native).not.toHaveBeenCalled()
+    expect(screen.queryByText(/should be in your downloads/)).toBeNull()
+  } finally { resetManagedDaemon(); vi.unstubAllGlobals(); vi.unstubAllEnvs() }
 })
 
 it('shows how each saved case went, in the language of the app, and changes and deletes one', async () => {

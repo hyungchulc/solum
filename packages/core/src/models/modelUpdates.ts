@@ -62,6 +62,8 @@ export interface ProviderCatalog {
   kind: ModelCatalogKind;
   name?: string;
   models: readonly CatalogModel[];
+  /** What is listed when this provider is met for the first time is no news, such as a whole account of an AI that was just connected. */
+  silentAtFirst?: true;
 }
 
 /** Verified facts about one model. `null` means the provider did not say, never false or zero. */
@@ -388,6 +390,7 @@ export function diffModelCatalogs({ catalogs, snapshot = null, state = null, now
     if (checked.has(catalog.provider)) continue;
     checked.add(catalog.provider);
     const previous = next.providers[catalog.provider];
+    const firstLook = baseline || (catalog.silentAtFirst === true && previous === undefined);
     const models: Record<string, SeenModelRecord> = { ...(previous?.models ?? {}) };
     const seenIds = new Set<string>();
     for (const raw of catalog.models) {
@@ -402,7 +405,7 @@ export function diffModelCatalogs({ catalogs, snapshot = null, state = null, now
         models[modelId] = { ...known, lastSeenAt: nowIso, facts: cloneFacts(facts) };
         continue;
       }
-      if (baseline) {
+      if (firstLook) {
         models[modelId] = recordSeen(known, fingerprint, facts, nowIso);
         continue;
       }
@@ -753,6 +756,32 @@ export interface ModelUpdatesStore {
    * seen, so re-opening Settings or restarting the daemon cannot swallow an undecided notice.
    */
   pending: ModelUpdateSuggestion[];
+  /** The last recorded check, with what stood then for the installed AI programs. A look in the background goes by it. */
+  look?: { at: string; programs: string };
+}
+
+/** Models that the user can use and has not heard of, together with what the same check found. */
+export interface FoundModels {
+  at: string;
+  models: { provider: string; name: string }[];
+}
+
+/**
+ * What the bell says about new models, newest first: one entry for each check that found some, so that a decision about one of them
+ * makes no new notice of the others. It goes by the file alone and checks nothing. Only a model counts that the last check has
+ * still seen and that the settings of now allow, and one that is there for the first time. Another version of a known one is
+ * shown in Settings only.
+ */
+export function foundModels({ snapshot, state, pending, look }: ModelUpdatesStore, policy: ModelUpdatePolicy = {}, now: Date = new Date()): FoundModels[] {
+  const found = new Map<string, FoundModels>();
+  for (const { provider, providerKind, modelId, facts, discoveredAt, previousFingerprint } of mergePendingModelSuggestions(pending, [], state, now)) {
+    const seen = snapshot.providers[provider]?.models[modelId]?.lastSeenAt;
+    if (previousFingerprint || !look || seen !== look.at || !canDetectProvider(providerKind, policy)) continue;
+    const entry = found.get(discoveredAt) ?? { at: discoveredAt, models: [] };
+    entry.models.push({ provider, name: facts.name ?? modelId });
+    found.set(discoveredAt, entry);
+  }
+  return [...found.values()].sort((a, b) => b.at.localeCompare(a.at));
 }
 
 export function emptyModelUpdatesStore(): ModelUpdatesStore {
@@ -1057,7 +1086,11 @@ export function readModelUpdatesFile(path: string): ModelUpdatesStore {
     if (!info.isFile() || info.isSymbolicLink()) return emptyModelUpdatesStore();
     const parsed = object(JSON.parse(readFileSync(path, "utf8")));
     if (!parsed) return emptyModelUpdatesStore();
-    return { snapshot: parseSnapshot(parsed.snapshot), state: parseState(parsed.state), pending: parsePending(parsed.pending) };
+    const look = object(parsed.look), at = validDate(look?.at);
+    return {
+      snapshot: parseSnapshot(parsed.snapshot), state: parseState(parsed.state), pending: parsePending(parsed.pending),
+      ...(at && typeof look?.programs === "string" ? { look: { at, programs: look.programs } } : {}),
+    };
   } catch {
     return emptyModelUpdatesStore();
   }
