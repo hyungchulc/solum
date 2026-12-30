@@ -1,4 +1,5 @@
 import { useSubscriptionQuotas } from './useSubscriptionQuotas'
+import type { AnswerPlace } from './answerSources'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Captions as CaptionsIcon, BarChart3, CalendarClock, ChevronDown, ChevronRight, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
 import { api, apiOf, endpoint, RecoveryNeeded, showWorkspace, WorkspaceGone, type WaitingRecovery, type Bootstrap, type IncognitoEnded, type IncognitoState, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
@@ -120,7 +121,9 @@ export default function App() {
   /** The heading of the view on the screen. Choosing a view moves focus here, so the next Tab starts in the new view. */
   const heading = useRef<HTMLHeadingElement>(null)
   const [oneDbIntent,setOneDbIntent] = useState<OneDbIntent>()
-  const [memoryPage,setMemoryPage] = useState<{path:string;instance?:string}>()
+  const [memoryPage,setMemoryPage] = useState<{path:string;instance?:string;line?:number}>()
+  /** Where a source of an answer leads, a new object each time. */
+  const [meetingPlace,setMeetingPlace] = useState<{id:string;ms:number}>(), [timelineStart,setTimelineStart] = useState<{id:string;at:number}>()
   const paletteReturn = useRef<HTMLElement|null>(null)
   const paletteNow = useRef<PaletteMode>(undefined)
   /** How often quick capture was asked for since it was closed. The keyboard handler reads the ref. */
@@ -438,7 +441,7 @@ export default function App() {
     if(open && usesManagedDaemon() && isApplePlatform()){
       void nativeTimelineWindow.open().catch(failure=>setCommandError(errorMessage(failure)));return
     }
-    timelineNow.current = open;setTimeline(open)
+    timelineNow.current = open;setTimeline(open);setTimelineStart(undefined)
   }
   const closeCapture = () => { captureNow.current = 0;setCapture(0) }
   function openPalette(mode: PaletteMode) {
@@ -603,6 +606,18 @@ export default function App() {
       if (workspace.current===workspaceKey) setKept(record.title)
     },data.settings.appearance.captionSpoken||SPOKEN[locale])
   }
+  /** What it opens takes the focus to the exact place itself. Always in this window: the timeline over the other apps cannot be told where to begin. */
+  const openSource = async (place: AnswerPlace) => {
+    setCommandError('');timelineNow.current = place.kind==='capture';setTimeline(place.kind==='capture')
+    try {
+      if (place.kind==='capture') setTimelineStart({id:place.id,at:place.at})
+      else if (place.kind==='meeting' && data.records.some(({id})=>id===place.id)) { setMeeting(place.id);setMeetingPlace({id:place.id,ms:place.ms});showView('Meetings') }
+      else if (place.kind==='memory') {
+        if (data.memoryStatuses.find(({kind})=>kind===data.activeMemorySystem)?.instance!==place.instance) throw new Error(t('This page is in another memory. Switch to that memory to open it.'))
+        showView('Memory');setMemoryPage({path:place.path,instance:place.instance,line:place.line})
+      } else await paletteActions.openRecord(place.id)
+    } catch (failure) { setCommandError(errorMessage(failure)) }
+  }
   toggleMeeting.current = () => {
     const {step} = recorder.get()
     if (step==='recording' || step==='paused') recorder.stop()
@@ -766,7 +781,7 @@ export default function App() {
           {beside&&<header className="chat-beside-heading"><AssistantAvatar icon={identity.assistantIcon} size={18}/><strong className="truncate" dir="auto">{homeName}</strong>
             <button type="button" className="icon" aria-label={t('Open the whole chat')} title={t('Open the whole chat')} onClick={()=>{setChatBeside(false);showView('Home',true)}}><Maximize2/></button>
             <button type="button" className="icon" aria-label={t('Close the chat')} title={t('Close the chat')} onClick={closeBeside}><X/></button></header>}
-          <HomeView {...props} onSend={()=>{if(beside){setChatBeside(false);showView('Home');toComposer()}}} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openModelSettings={()=>setSettingsTab('models')} openSetup={()=>setSetup('connect')}/>
+          <HomeView {...props} onSend={()=>{if(beside){setChatBeside(false);showView('Home');toComposer()}}} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openSetup={()=>setSetup('connect')}/>
           </div>
           {page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')}
             go={(next,recordId)=>{if(next==='Models'){setSettingsTab('models');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
@@ -775,7 +790,7 @@ export default function App() {
           <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)} openHome={focusComposer}/>}
           {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch} openSettings={()=>setSettingsTab('memory')}/>}
-          <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={setMeeting} start={recordMeeting}/>
+          <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={id=>{setMeetingPlace(undefined);setMeeting(id)}} start={recordMeeting} place={meetingPlace}/>
           {View && <View {...props}/>}
           {page==='Usage' && <><div className="usage-tabs"><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/></div>
             <div key={usageTab} className="page usage-page" role="region" aria-label={t(usageTab==='usage'?'Usage overview':'What leaves your computer')} tabIndex={0}>
@@ -812,7 +827,7 @@ export default function App() {
     {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} overApps={nativeCaptions.enabled} save={saveAppearance}
       savePause={ms=>void here.updateSettings({general:{answerPauseMs:ms}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))} close={()=>setCaptions(false)}
       openRecord={id=>{ setCommandError(''); void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure))) }}/>}
-    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} openRecord={id=>{
+    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} start={timelineStart} openSource={openSource} openRecord={id=>{
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}
