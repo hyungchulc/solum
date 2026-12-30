@@ -46,6 +46,35 @@ it('checks a local model reference through the workspace-bound daemon route, wit
   expect(send).toHaveBeenCalledTimes(1)
 })
 
+it('sends task routing only for the caller workspace and with the reviewed selector',async()=>{
+  const send=sends(()=>new Response('{"routing":{}}'));showWorkspace('one');const one=apiOf('one')
+  await one.taskRouting('task/one');await one.saveTaskRouting('task/one',{target:'local'},null);await one.saveTaskRouting('task/one',null,{target:'local'})
+  expect(send.mock.calls).toEqual([
+    ['/api/tasks/task%2Fone/routing',expect.objectContaining({method:'GET',headers:{'X-Solum-Workspace':'one'}})],
+    ['/api/tasks/task%2Fone/routing',expect.objectContaining({method:'PUT',headers:{'X-Solum-Workspace':'one','X-Solum-Request':'1','Content-Type':'application/json'},body:JSON.stringify({target:'local',expectedRouting:null})})],
+    ['/api/tasks/task%2Fone/routing',expect.objectContaining({method:'DELETE',headers:{'X-Solum-Workspace':'one','X-Solum-Request':'1','Content-Type':'application/json'},body:JSON.stringify({expectedRouting:{target:'local'}})})],
+  ])
+  showWorkspace('two');await expect(one.saveTaskRouting('task/one',{target:'cloud'},null)).rejects.toBeInstanceOf(WorkspaceGone);expect(send).toHaveBeenCalledTimes(3)
+})
+
+it('reads CLI probe history and sends an explicitly requested per-CLI probe in the correct workspace',async()=>{
+  const send=sends(()=>new Response('{}'));showWorkspace('one');const one=apiOf('one');const controller=new AbortController()
+  await one.cliProbeHistory(controller.signal);await one.probeCliCapability('claude',controller.signal)
+  expect(send.mock.calls).toEqual([
+    ['/api/cli-permissions/probes',expect.objectContaining({method:'GET',signal:controller.signal,headers:{'X-Solum-Workspace':'one'}})],
+    ['/api/cli-permissions/probe',expect.objectContaining({method:'POST',signal:controller.signal,headers:{'X-Solum-Workspace':'one','X-Solum-Request':'1','Content-Type':'application/json'},body:JSON.stringify({agentId:'claude'})})],
+  ])
+  showWorkspace('two');await expect(one.probeCliCapability('codex')).rejects.toBeInstanceOf(WorkspaceGone);expect(send).toHaveBeenCalledTimes(2)
+})
+
+it('uses the correct scoped read-only Google connection routes and drops account extras from setup',async()=>{
+  const send=sends(url=>new Response(url.includes('/status')?'{}':url.endsWith('/google/connect')?'{"signIn":{"scopes":[]}}':JSON.stringify({connectors:[{id:'google',client:{configured:true,hasClientSecret:true},services:[{serviceId:'gmail',name:'Gmail',state:'connected',available:['read'],enabled:{read:true},capabilityScopes:{read:[{scope:'read'}]}}],account:{state:'connected',account:'fixture@example.com',token:'not-shown'}}]})))
+  showWorkspace('one');const one=apiOf('one');await one.googleStatus();const setup=await one.googleSetup();expect(JSON.stringify(setup)).not.toMatch(/fixture@example|not-shown/)
+  await one.saveInitialGoogleClient('fixture','secret');await one.connectGoogleRead('gmail');await one.disableGoogleRead('gmail');await one.disconnectGoogle()
+  expect(send.mock.calls[2]).toEqual(['/api/connectors/google/client',expect.objectContaining({method:'PUT',headers:{'X-Solum-Workspace':'one','X-Solum-Request':'1','Content-Type':'application/json'},body:JSON.stringify({clientId:'fixture',clientSecret:'secret',initialOnly:true})})])
+  expect(send.mock.calls[3][1].body).toBe(JSON.stringify({serviceId:'gmail',capabilities:['read']}));showWorkspace('two');await expect(one.connectGoogleRead('gmail')).rejects.toBeInstanceOf(WorkspaceGone)
+})
+
 it('sends the request guard when adding or reloading a memory plugin', async () => {
   const send = sends()
   showWorkspace('one')

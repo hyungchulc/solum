@@ -1,5 +1,5 @@
 import {
-  detectAvailableModels, parseTaskExecutionTarget, planTaskRouting as buildTaskRoutingPlan, privateMode,
+  detectAvailableModels, parseTaskExecutionTarget, readTaskExecutionTarget, workspaceKey, planTaskRouting as buildTaskRoutingPlan, privateMode,
   resolveRecordTaskRouting, taskRoutingEnvironmentOf, taskRoutingEnvironmentSnapshot, taskRoutingSummaryOf, TaskRoutingStore,
   type OneDb, type OneDbRecord, type QuotaHeadroomSignal, type RecordStatus, type RecordTaskRoutingDecision,
   type TaskRoutingAuditPage, type TaskRoutingAuditRecord, type TaskRoutingEnvironment, type TaskRoutingEnvironmentSnapshot, type TaskRoutingNeeds,
@@ -34,6 +34,8 @@ interface TaskCall {
   params: string[];
   query: Input;
   body: Input;
+  workspaceSeen?: string;
+  signal?: AbortSignal;
 }
 
 /** One store per workspace database: it creates `task_routing_audit` the first time the database needs it. */
@@ -147,18 +149,41 @@ export async function readTaskRouting({ ctx, params, query }: TaskCall): Promise
   return { routing };
 }
 
+/** Desktop writers preserve the exact selector they reviewed, including the absence of a selector. */
+function taskWriteCheck(call: TaskCall, record: OneDbRecord) {
+  const { ctx, body } = call;
+  const key = workspaceKey(ctx.db);
+  const observed = JSON.stringify(record.properties.taskExecutionTarget);
+  if (Object.hasOwn(body, "expectedRouting")) {
+    const expected = body.expectedRouting === null ? null : parseTaskExecutionTarget(body.expectedRouting);
+    if (JSON.stringify(expected) !== JSON.stringify(readTaskExecutionTarget(record))) throw new HttpError(409, "The task execution target changed. Refresh it before changing it again.");
+  }
+  const check = () => {
+    call.signal?.throwIfAborted();
+    if (ctx.recoveryOnly || ctx.workspaceKey !== key || workspaceKey(ctx.db) !== key || (call.workspaceSeen !== undefined && call.workspaceSeen !== key))
+      throw new HttpError(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
+    if (JSON.stringify(taskOf(ctx, record.id).properties.taskExecutionTarget) !== observed)
+      throw new HttpError(409, "The task execution target changed. Refresh it before changing it again.");
+  };
+  check();
+  return check;
+}
+
 /**
  * The user's choice of who runs a task: `{ target: "delegate", assignee }`, `{ target: "auto" }`, `local` or `cloud`.
- * The body is the selector itself; anything else in it is refused. The selector is kept on the record as the desktop
+ * The body is the selector plus an optional `expectedRouting` reviewed by the desktop (null for no stored selector);
+ * unknown selector fields are refused. The selector is kept on the record as the desktop
  * UI's change, and the decision it makes now is kept in the routing audit log.
  */
-export async function setTaskRouting({ ctx, params, body }: TaskCall): Promise<{ routing: RecordTaskRoutingDecision; audit: TaskRoutingAuditRecord }> {
-  const id = params[0]!;
-  taskOf(ctx, id);
-  const spec = parseTaskExecutionTarget(body);
+export async function setTaskRouting(call: TaskCall): Promise<{ routing: RecordTaskRoutingDecision; audit: TaskRoutingAuditRecord }> {
+  const { ctx, params, body } = call, id = params[0]!;
+  const { expectedRouting: _expected, ...selector } = body;
+  const spec = parseTaskExecutionTarget(selector);
+  const check = taskWriteCheck(call, taskOf(ctx, id));
   const store = taskRoutingOf(ctx.db);
   const environment = await routingEnvironment(ctx, {});
   return ctx.db.transaction(() => {
+    check();
     const updated = store.set(id, spec, { actor: UI_ACTOR });
     if (!updated) throw new HttpError(404, "Task not found.");
     const routing = resolveRecordTaskRouting(updated, environment);
@@ -168,12 +193,13 @@ export async function setTaskRouting({ ctx, params, body }: TaskCall): Promise<{
 }
 
 /** Clears the task's selector so it routes as Auto again, and keeps that decision in the routing audit log. */
-export async function clearTaskRouting({ ctx, params }: TaskCall): Promise<{ routing: RecordTaskRoutingDecision; audit: TaskRoutingAuditRecord }> {
-  const id = params[0]!;
-  taskOf(ctx, id);
+export async function clearTaskRouting(call: TaskCall): Promise<{ routing: RecordTaskRoutingDecision; audit: TaskRoutingAuditRecord }> {
+  const { ctx, params } = call, id = params[0]!;
+  const check = taskWriteCheck(call, taskOf(ctx, id));
   const store = taskRoutingOf(ctx.db);
   const environment = await routingEnvironment(ctx, {});
   return ctx.db.transaction(() => {
+    check();
     const updated = store.clear(id, { actor: UI_ACTOR });
     if (!updated) throw new HttpError(404, "Task not found.");
     const routing = resolveRecordTaskRouting(updated, environment);

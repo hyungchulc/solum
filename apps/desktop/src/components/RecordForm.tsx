@@ -7,6 +7,10 @@ import { fields, RecordHistory, useFieldText } from './RecordHistory'
 import { DirectiveWarning } from './DirectiveWarning'
 import { RecordLinks } from './RecordLinks'
 import { RecordProperties } from './RecordProperties'
+import { TaskRoutingControl } from './TaskRoutingControl'
+import type { TaskExecutionTargetSpec } from '../../../../packages/core/src/db/taskRouting'
+import type { RecordTaskRoutingDecision } from '../../../../packages/core/src/db/taskRoutingStore'
+import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/taskRouting'
 import { NotesEditor } from './NotesEditor'
 import { Markdown } from './Markdown'
 import { setTask } from '../markdown/editing'
@@ -103,6 +107,19 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
   }
   function stay() {setLeaving(undefined);if(before.current instanceof HTMLElement) before.current.focus()}
   const revert=(id:number)=>leave(async()=>{setLeaving(undefined);if(await run('revert',()=>api.revertRecord(record!.id,id))) close()})
+  async function saveRouting(target:TaskExecutionTargetSpec|null,expected:TaskExecutionTargetSpec|null){
+    if(!record||record.type!=='task'||type!=='task'||changed||!seen.current)return undefined
+    let result:RecordTaskRoutingDecision|undefined
+    const ok=await run('routing',async()=>{
+      const saved=await api.saveTaskRouting(record.id,target,expected)
+      const routingProperty=(values:Record<string,unknown>)=>{
+        const next={...values};if(saved.defaulted)delete next.taskExecutionTarget;else next.taskExecutionTarget=serializeTaskExecutionTarget(saved.spec);return next
+      }
+      if(seen.current)seen.current={...seen.current,properties:routingProperty(seen.current.properties)}
+      setProperties(routingProperty);result=saved
+    })
+    return ok?result:undefined
+  }
   const initial=record?.type==='event'?record.startAt:record?.dueAt
   const initialDay=initial?dayKey(dateOf(initial)):''
   async function save(form:FormData) {
@@ -154,7 +171,8 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
           :<div className="card !p-3 max-h-80 overflow-y-auto"><Markdown text={body} note={{records,open:changed?undefined:open,tick:busy?undefined:(line,done)=>void tick(line,done)}}/></div>}</div>
       {flagDirectives&&record&&record.provenance!=='user_direct'&&<DirectiveWarning text={record.title+'\n'+body}/>}
       {record?.type==='capture'&&typeof properties.secretsRemoved==='number'&&<p className="muted">{t('Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.',{count:new Intl.NumberFormat(locale).format(properties.secretsRemoved)})}</p>}
-      <RecordProperties values={properties} change={values=>{setProperties(values);change()}} records={records} fixed={record?.type==='capture'}/>
+      {record?.type==='task'&&type==='task'&&<TaskRoutingControl recordId={record.id} blocked={changed||!!conflict} busy={!!busy} save={saveRouting}/> }
+      <RecordProperties values={type==='task'?Object.fromEntries(Object.entries(properties).filter(([key])=>key!=='taskExecutionTarget')):properties} change={values=>{setProperties(type==='task'&&Object.hasOwn(properties,'taskExecutionTarget')?{...values,taskExecutionTarget:properties.taskExecutionTarget}:values);change()}} records={records} fixed={record?.type==='capture'} reserved={type==='task'?['taskExecutionTarget']:[]}/>
       {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
       {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={changed?undefined:open}/>}
       {conflict&&<div className="card !p-3 space-y-2"><p role="alert">{t('This record was changed elsewhere while it was open here. Nothing was saved. This is what is stored now:')}</p>

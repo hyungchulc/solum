@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, bypassCapabilityFingerprint, cliPermissionMapping, CLI_BYPASS_AUDIT_LIMITS,
+  assertExecutionAllowed, bypassCapabilityFingerprint, workspaceKey, cliPermissionMapping, CLI_BYPASS_AUDIT_LIMITS,
   CLI_BYPASS_AUDIT_PRUNE_LIMITS, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_PROBES_LIMITS,
   CLI_PERMISSION_PROBES_PRUNE_LIMITS, CliPermissionStore, isCliPermissionCli, listProbeHistory, probeCliCapabilities,
   type BypassConsentRecord, type BypassInvalidationReason, type CliBypassAuditEntry, type CliPermissionCli,
@@ -38,6 +38,7 @@ interface CliCall {
   asked: boolean;
   /** Aborts when the client goes away. */
   signal?: AbortSignal;
+  workspaceSeen?: string;
 }
 
 /** One store per workspace database. The store keeps no cache: every check reads the row as it is now. */
@@ -332,18 +333,32 @@ export interface CliProbeAnswer {
  * `status` (`missing` / `probe_failed`) instead of 500. The answer carries only the parsed version and
  * capabilities; the probe's raw output, stderr, environment and any token are never returned or written to a log.
  */
-export async function probeCliPermissions({ ctx, body, signal }: CliCall): Promise<CliProbeAnswer> {
+const probeRounds = new WeakMap<OneDb, Map<CliPermissionCli, number>>();
+
+export async function probeCliPermissions({ ctx, body, signal, workspaceSeen }: CliCall): Promise<CliProbeAnswer> {
   const requested = body.agentId;
   let clis: CliPermissionCli[];
   if (requested === undefined || requested === null) clis = [...CLI_PERMISSION_CLIS];
   else if (typeof requested === "string" && isCliPermissionCli(requested.trim())) clis = [requested.trim() as CliPermissionCli];
   else throw new InputError(`agentId must be one of: ${CLI_PERMISSION_CLIS.join(", ")}.`);
 
-  const store = cliPermissionsOf(ctx.db);
+  const db = ctx.db, workspace = workspaceKey(db);
+  const scope = () => {
+    signal?.throwIfAborted();
+    if (ctx.db !== db || ctx.recoveryOnly || ctx.workspaceKey !== workspace || workspaceKey(db) !== workspace || (workspaceSeen !== undefined && workspaceSeen !== workspace))
+      throw new HttpError(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
+  };
+  scope();
+  let rounds = probeRounds.get(db);
+  if (!rounds) { rounds = new Map(); probeRounds.set(db, rounds); }
+  const observed = new Map(clis.map(cli => { const next=(rounds!.get(cli)??0)+1; rounds!.set(cli,next); return [cli,next] as const; }));
   const run: CliProbeRunner = ctx.cliProbe ?? ((cli) => probeCliCapabilities(cli, { place: ctx.cliPlace, ...(signal && { signal }) }));
   const failed = (cli: CliPermissionCli): CliProbeOutcome => ({ cli, status: "probe_failed", capabilities: { version: null, flags: [], accepts: [] } });
   const outcomes = await Promise.all(clis.map((cli) => Promise.resolve().then(() => run(cli)).catch(() => failed(cli))));
-  const results = outcomes.map((outcome, index): CliProbeAnswerEntry => {
+  scope();
+  if (clis.some(cli => rounds!.get(cli) !== observed.get(cli))) throw new HttpError(409, "Another CLI capability check has superseded this one. Refresh to see it.");
+  const store = cliPermissionsOf(db);
+  const results = db.transaction(() => outcomes.map((outcome, index): CliProbeAnswerEntry => {
     const cli = clis[index]!;
     // A runner that answers for another CLI is not trusted for this one: fail closed.
     const measured = outcome && outcome.cli === cli ? outcome : failed(cli);
@@ -353,6 +368,6 @@ export async function probeCliPermissions({ ctx, body, signal }: CliCall): Promi
       invalidated: applied.invalidated, previousMode: applied.previousMode, currentMode: applied.currentMode,
       ...(applied.reason && { reason: applied.reason }),
     };
-  });
+  }));
   return { results };
 }
