@@ -198,6 +198,8 @@ export const RESTORED: {
     extensions: "narrower", extension_places: "narrower", skill_files: "narrower",
     // A step is on only if it was on here, and only if it can do no more, see `restoredPipelines`. A run in the middle of the backup is over. What each step did comes back.
     scheduler_jobs: "narrower", scheduler_pipelines: "narrower", scheduler_open_runs: "narrower", scheduler_run_steps: "back",
+    // What the user's own jobs are comes back. All of them are off, see `restore.ts`.
+    scheduler_own_jobs: "back",
     // Each is bound to the workspace before the restore, by its generation, so none holds.
     task_admissions: "back",
     // The model of a chat, and whether it stays on this computer.

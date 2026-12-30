@@ -335,6 +335,8 @@ export type SchedulerJobType =
   | "benchmark_eval"
   | "backup"
   | "reprise_sync"
+  /** A prompt of the user at set times. See scheduler/ownJobs.ts. */
+  | "own"
   | "custom";
 
 export type SchedulerOwner = "solum_daemon" | "external_mcp" | "disabled";

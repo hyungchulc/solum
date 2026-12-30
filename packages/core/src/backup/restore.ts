@@ -416,7 +416,7 @@ const textIn = (sqlite: DatabaseSync, key: string) => sqlite.prepare("SELECT val
 /** Nothing for one that cannot be read. */
 const setting = (sqlite: DatabaseSync, key: string): unknown => { try { return JSON.parse(textIn(sqlite, key) ?? "null"); } catch { return null; } };
 const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
-const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
+const jobsOn = (sqlite: DatabaseSync, which = "1") => sqlite.prepare(`SELECT id FROM scheduler_jobs WHERE enabled = 1 AND ${which}`).all().map((row) => row.id as string);
 
 /**
  * What reaches beyond a workspace, decides about its backups, was refused in it, or lets somebody else in. A value that cannot be read
@@ -475,7 +475,7 @@ function readable(sqlite: DatabaseSync, before: string): string {
  * No device of the user is paired.
  * App plugins are off until the user has looked at each of them again.
  * What reaches beyond the workspace is on only if this workspace already had it on: plugins, which are programs, and memory
- * folders, each from the same place, and jobs with their steps, which may reach no further than before. So a backup from
+ * folders, each from the same place, and jobs with their steps, which may reach no further than before. The jobs that the user made are all off. So a backup from
  * elsewhere starts nothing and opens nothing by itself. The folder for backups stays the one of now, and so do how many stay in
  * it and their encryption. Only a workspace that never had an answer to that last one takes that of an encrypted backup, if it is
  * locked with the very key that the user has just opened. Otherwise it would go on without encryption, and nobody would have said so.
@@ -515,7 +515,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       return { kept: Object.fromEntries(all.filter(([id, dir]) => known[id] === dir)), out: all.filter(([id, dir]) => known[id] !== dir) };
     };
     const plugins = split(PLUGIN_DIRS_KEY, now.plugins), folders = split(CONNECTED_DIRS_KEY, now.folders);
-    const jobs = jobsOn(sqlite).filter((id) => !now.jobs.includes(id));
+    // One that the user made can have another prompt, model or reach than it has here now, so each waits for them to switch it on.
+    const jobs = jobsOn(sqlite, "type = 'own'").concat(jobsOn(sqlite, "type <> 'own'").filter((id) => !now.jobs.includes(id)));
     const pipelines = restoredPipelines(sqlite, now.pipelines);
     state.pluginsLeftOut = add(state.pluginsLeftOut, plugins.out.map(([id]) => id));
     state.foldersLeftOut = add(state.foldersLeftOut, folders.out.map(([, dir]) => dir));
