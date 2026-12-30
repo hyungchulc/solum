@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { languageFor, type Language } from '../../../../packages/core/src/languages'
 import { useI18n, type MessageKey } from '../i18n'
 import { openMicrophone, RecorderProblem } from '../recorder'
 import { pickVoice, speaker, SPEEDS } from '../speaker'
@@ -36,14 +37,17 @@ export function MicrophoneTest() {
 }
 
 /** What a voice says to be chosen by. */
-const SAMPLE = { en: 'This is how I sound.', ko: '제 목소리는 이렇습니다.', ja: '私の声はこのように聞こえます。' }
+const SAMPLE: Record<Language, string> = {
+  en: 'This is how I sound.', ko: '제 목소리는 이렇습니다.', ja: '私の声はこのように聞こえます。', 'zh-Hans': '我的声音听起来是这样的。', 'zh-Hant': '我的聲音聽起來是這樣的。',
+  es: 'Así suena mi voz.', 'pt-BR': 'É assim que eu falo.', fr: 'Voici à quoi ressemble ma voix.', de: 'So klingt meine Stimme.',
+}
 
 /** Whether there is a voice for answers in the language that is spoken, and how it sounds. */
 export function SpokenAnswerVoice({ language, voice, speed }: { language: string; voice: string; speed: keyof typeof SPEEDS }) {
   const { t, locale } = useI18n(), { voices, reading } = useSyncExternalStore(speaker.watch, speaker.get)
-  const own = pickVoice(voices, language), chosen = voices.find(item => item.voiceURI === voice && item.localService === true), found = chosen ?? own, spoken = found?.lang.slice(0, 2).toLowerCase() ?? ''
+  const own = pickVoice(voices, language), chosen = voices.find(item => item.voiceURI === voice && item.localService === true), found = chosen ?? own, spoken = found && languageFor(found.lang.replace('_', '-'))
   useEffect(() => () => speaker.stop(), [])
-  const sample = SAMPLE[spoken as keyof typeof SAMPLE] ?? (chosen ? SAMPLE.en : SAMPLE[locale])
+  const sample = SAMPLE[spoken ?? (chosen ? 'en' : locale)]
   return <div className="px-4 pb-3">
     {found && <button type="button" className="btn" onClick={() => { if (reading) speaker.stop(); else void speaker.read({ sentences: [sample], language: found.lang, voice: found.voiceURI, speed: SPEEDS[speed] }) }}>{t(reading ? 'Stop' : 'Hear the voice')}</button>}
     <p className="settings-hint" role="status">{t(own ? 'Only voices on this computer are used, so no text is sent away for this.' : 'This computer has no voice of its own for this language, so answers in it are not read aloud. Add one in the settings of your computer.')}</p>

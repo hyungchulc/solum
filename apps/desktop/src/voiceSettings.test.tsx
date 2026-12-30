@@ -49,3 +49,13 @@ it('lets the voice for answers be heard, and says when there is none on this com
   page.rerender(<SpokenAnswerVoice language="ja-JP" voice="far" speed="normal"/>); expect([said()!.startsWith('This computer has no voice of its own for this language'), screen.queryByRole('button', { name: 'Hear the voice' })]).toEqual([true, null])
   await act(async () => synth.speak.mock.calls.at(-1)![0].onend()); await pass(0)
 })
+
+it('lets a voice of each language of the app speak its own', async () => {
+  for (const [lang, text] of [['de-AT', 'So klingt meine Stimme.'], ['zh-TW', '我的聲音聽起來是這樣的。'], ['zh_CN', '我的声音听起来是这样的。'], ['pt-PT', 'É assim que eu falo.']] as const) {
+    synth.voices = [{ voiceURI: lang, name: lang, lang, localService: true }]; synth.dispatchEvent(new Event('voiceschanged'))
+    render(<SpokenAnswerVoice language={lang.replace('_', '-')} voice="" speed="normal"/>)
+    fireEvent.click(screen.getByRole('button', { name: 'Hear the voice' })); await pass(0)
+    expect(synth.speak.mock.calls.at(-1)![0].text).toBe(text)
+    await act(async () => synth.speak.mock.calls.at(-1)![0].onend()); await pass(0); cleanup()
+  }
+})
