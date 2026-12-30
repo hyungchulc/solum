@@ -34,8 +34,14 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     defaultLandingView: "Dashboard", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
+    dueReminders: true, dueDayHour: 9, dueTaskLeadMin: 0, dueEventLeadMin: 10,
     // The sound leaves this computer, and a message goes without being read first, only once the user says so.
     voiceLanguage: "", voiceSendOnRelease: false, voiceElsewhere: false,
+    // An answer is private until the user wants everybody in the room to hear it.
+    voiceAnswers: false, voiceAnswerVoice: "", voiceAnswerSpeed: "normal",
+    // Nothing is heard, read or inserted in another app before the user turns it on, and no text of a model lands there unseen.
+    quickWrite: false, quickWriteDictateShortcut: "Control+Shift+D", quickWriteAskShortcut: "Control+Shift+W", quickWriteTypeShortcut: "Control+Shift+T",
+    quickWriteCleanUp: false, quickWriteContext: true, quickWritePreview: "always", quickWriteHistory: true,
     onboardingCompleted: false, defaultRecordView: "Table",
   },
   appearance: {
@@ -109,6 +115,8 @@ const CHOICES: Record<string, readonly string[]> = {
   "general.defaultRecordView": [...VIEW_MODES, "last"],
   "general.language": ["system", ...LANGUAGES],
   "general.voiceLanguage": ["", ...CAPTION_LANGUAGES],
+  "general.voiceAnswerSpeed": ["slow", "normal", "fast", "faster"],
+  "general.quickWritePreview": ["always", "long"],
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],
@@ -139,12 +147,18 @@ const SHORTCUTS = {
   "general.meetingShortcut": { name: "meetingShortcut", taken: "This is the shortcut of recording a meeting. Choose another one." },
   "general.captionsShortcut": { name: "captionsShortcut", taken: "This is the shortcut of the captions. Choose another one." },
   "general.answerShortcut": { name: "answerShortcut", taken: "This is the shortcut of the answers in a meeting. Choose another one." },
+  "general.quickWriteDictateShortcut": { name: "quickWriteDictateShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
+  "general.quickWriteAskShortcut": { name: "quickWriteAskShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
+  "general.quickWriteTypeShortcut": { name: "quickWriteTypeShortcut", taken: "This is a shortcut of Quick write. Choose another one." },
 } as const;
 
 /** Inclusive. All are whole numbers except the budget. */
 export const SETTING_RANGES: Record<string, readonly [min: number, max: number]> = {
   "models.monthlyBudgetUsd": [0, 1_000_000],
   "general.answerPauseMs": [500, 15_000],
+  "general.dueDayHour": [0, 23],
+  "general.dueTaskLeadMin": [0, 1440],
+  "general.dueEventLeadMin": [0, 1440],
   "appearance.captionSize": [12, 96],
   "appearance.captionBackdrop": [0, 100],
   "appearance.captionLines": [1, 6],
@@ -254,11 +268,12 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
         throw told(TypeError, "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.", { setting: path });
       }
     }
+    // Only this window knows which voices there are.
+    if (path === "general.voiceAnswerVoice" && (value.length > 300 || /\p{Cc}/u.test(value))) throw new TypeError(`${path} must be the address of a voice.`);
     // An empty text is only an answer where the default is empty too.
     if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
     if (Object.hasOwn(SHORTCUTS, path)) {
       if (!isValidShortcut(value)) throw told(TypeError, "{setting} must be a shortcut with Command, Control or Alt, such as CommandOrControl+Shift+C.", { setting: path });
-      if (isTakenShortcut(value)) throw told(TypeError, "Solum or your other apps already use this shortcut. Choose another one.");
       return normalizeShortcut(value)!;
     }
     return value.trim();
@@ -278,7 +293,12 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
 export function validateSettingsPatch(raw: unknown): SettingsPatch {
   return Object.fromEntries(entries(raw, "Settings").map(([section, fields]) => {
     if (!Object.hasOwn(DEFAULT_SOLUM_SETTINGS, section)) throw new TypeError(`Unknown setting: ${section}.`);
-    return [section, parse(section, fields, DEFAULT_SOLUM_SETTINGS[section as SettingsSection])];
+    const checked = parse(section, fields, DEFAULT_SOLUM_SETTINGS[section as SettingsSection]) as Record<string, unknown>;
+    // Only for a new choice. One that is stored stays when Solum takes its keys later, and then goes before what Solum does with them.
+    for (const [field, value] of Object.entries(checked)) {
+      if (Object.hasOwn(SHORTCUTS, `${section}.${field}`) && isTakenShortcut(value as string)) throw told(TypeError, "Solum or your other apps already use this shortcut. Choose another one.");
+    }
+    return [section, checked];
   }));
 }
 

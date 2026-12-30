@@ -764,7 +764,7 @@ fn start_for_handle(app: &tauri::AppHandle) {
 pub(crate) fn trusted_window(window: &WebviewWindow) -> bool {
     if !matches!(
         window.label(),
-        "main" | "quick-capture" | crate::native_timeline::LABEL
+        "main" | "quick-capture" | crate::native_timeline::LABEL | crate::quick_write::LABEL
     ) || tauri::is_dev()
     {
         return false;
@@ -1276,6 +1276,8 @@ pub async fn managed_daemon_request(
                 crate::native_timeline::preparing(&window),
                 crate::native_timeline::closing(&window),
             ) || !timeline_request(&request)))
+        || (window.label() == crate::quick_write::LABEL
+            && !crate::quick_write::allows(&request.method, &request.path))
     {
         return Err("Invalid native caller or request.".into());
     }
@@ -1328,7 +1330,9 @@ pub async fn managed_daemon_media_ready(
     attachment: String,
     workspace: String,
 ) -> Result<MediaReady, String> {
-    if !trusted_window(&window) || window.label() == crate::native_timeline::LABEL {
+    if !trusted_window(&window)
+        || matches!(window.label(), crate::native_timeline::LABEL | crate::quick_write::LABEL)
+    {
         return Err("Invalid native caller.".into());
     }
     let _lease = host.requests.media().map_err(str::to_owned)?;
@@ -1392,7 +1396,7 @@ pub fn media_protocol(
     let label = ctx.webview_label().to_owned();
     if !app
         .get_webview_window(&label)
-        .is_some_and(|w| trusted_window(&w) && w.label() != crate::native_timeline::LABEL)
+        .is_some_and(|w| trusted_window(&w) && !matches!(w.label(), crate::native_timeline::LABEL | crate::quick_write::LABEL))
         || request.method() != tauri::http::Method::GET
         || !request.body().is_empty()
     {

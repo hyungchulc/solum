@@ -2,7 +2,7 @@ import {useRef,useState,type ReactNode} from 'react'
 import {ChevronRight,RotateCcw} from 'lucide-react'
 import type {Bootstrap,ConversationTurn} from '../api'
 import type {LookPlace,ToolStep} from '../../../../packages/core/src/models/chatTools'
-import {useI18n,type MessageKey} from '../i18n'
+import {useI18n,type SupportedLocale,type MessageKey} from '../i18n'
 import {saidFirst,whyText} from '../i18n/said'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
@@ -35,6 +35,12 @@ const homeText=({reply,tools}:Pick<ConversationTurn,'reply'|'tools'>)=>{
   const change=tools?.find(step=>step.change)?.change
   return change?HOME_CHANGE_TEXTS[change.made==='create'?'created':'edited']:tools?.some(step=>step.tool==='change_record')||reply===HOME_CHANGE_TEXTS.notHere?Object.values(HOME_CHANGE_TEXTS).slice(2).find(text=>text===reply):undefined
 }
+/** What of an answer is shown, and read aloud. */
+export const answerText=(answer:Pick<ConversationTurn,'reply'|'modelUsed'|'tools'>,t:(key:MessageKey)=>string,locale:SupportedLocale):string=>{
+  const own=homeText(answer)
+  return own?t(own):answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='This is the job as Solum would save it. Nothing is saved before your yes.'?t('This is the job as Solum would save it. Nothing is saved before your yes.')
+  :answer.reply==='No job was proposed. Say in one message what should happen and when.'?t('No job was proposed. Say in one message what should happen and when.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
+}
 function AnswerHeader({identity,model,children}:{identity?:Identity;model?:string;children?:ReactNode}) {
   return <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong>{model&&<span aria-hidden="true">·</span>}</>}{model&&<span dir="auto">{model}</span>}{children}</div>
 }
@@ -66,8 +72,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   /** Only for an answer that is saved. */
   rating?:ReactNode}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null),[shown,setShown]=useState(false)
-  const own=homeText(answer),text=own?t(own):answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='This is the job as Solum would save it. Nothing is saved before your yes.'?t('This is the job as Solum would save it. Nothing is saved before your yes.')
-    :answer.reply==='No job was proposed. Say in one message what should happen and when.'?t('No job was proposed. Say in one message what should happen and when.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
+  const text=answerText(answer,t,locale)
   // An account can stand behind a model, and such a pair has no row of its own.
   const nameOf=(id:string)=>accountIn(id)?nameOfModel(models,id,t):modelName(id)
   const instead=insteadText(locale,answer.routing,answer.modelUsed,nameOf)

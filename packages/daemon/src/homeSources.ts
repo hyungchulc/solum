@@ -65,6 +65,9 @@ export function sourceRules({ snippets, steps }: { snippets: readonly string[]; 
   ].join("\n") || undefined;
 }
 
+/** What may go to where the answer is read, on top of what the user excludes everywhere. */
+export type SourceFilter = (title: string, text: string) => boolean;
+
 const placeOf = ({ type, meeting }: { type: string; meeting: boolean }): LookPlace => type === "capture" ? "captures" : meeting ? "meetings" : "records";
 
 /** One source of the memory. The place in the list is its label, `[M1]` for the first. Each has a snapshot of its own with only that source. */
@@ -94,8 +97,8 @@ export class HomeSources {
   readonly steps: ToolStep[] = [];
   private readonly recordTexts: string[] = [];
 
-  /** `local` is for a question that has to stay on this computer. */
-  constructor(private readonly db: OneDb, private readonly hub: MemoryHub, private readonly assert: () => void, private readonly stopped: () => Error, private readonly local = false) {}
+  /** `local` is for a question that has to stay on this computer. `allow` says what may go to where the answer is read. */
+  constructor(private readonly db: OneDb, private readonly hub: MemoryHub, private readonly assert: () => void, private readonly stopped: () => Error, private readonly local = false, private readonly allow?: SourceFilter) {}
 
   readonly current = () => this.records.every((source) => source.current()) && this.memories.every((source) => source.current());
 
@@ -143,6 +146,7 @@ export class HomeSources {
       // Its program is started only for what the model has read on. What the search showed stays as it was found.
       const again = held.reading && await this.within(held.readSource(source));
       if (held.reading && !again) leave();
+      else if (again && this.allow && !this.allow(source.title, again.text)) leave();
       else if (again && !held.fresh && JSON.stringify(again) !== JSON.stringify(held.reading)) Object.assign(held, { reading: again, fresh: true });
       return;
     }
@@ -152,7 +156,9 @@ export class HomeSources {
     if (held.seen === mark || held.fresh) return;
     const next = await this.within(held.again(source, held.query));
     if (!next) return leave();
-    const reading = held.reading && await this.within(held.readSource(next.citation));
+    if (this.allow && !this.allow(next.citation.title, next.hit.excerpt)) return leave();
+    const read = held.reading && await this.within(held.readSource(next.citation));
+    const reading = read && !(this.allow && !this.allow(next.citation.title, read.text)) ? read : undefined;
     Object.assign(held, { hits: [next.hit], citations: [next.citation], seen: mark, fresh: true, ...(held.reading && { reading }) });
   }
 
@@ -227,6 +233,8 @@ export class HomeSources {
           const row = this.db.getRecord(hit.recordId);
           if (!row) continue;
           if (!mayAnswerFrom(this.db, row)) { keptBack++; continue; }
+          // Before it is counted, because the number would tell of it too.
+          if (this.allow && !this.allow(row.title, recordReceipt(this.db, hit)?.text ?? "")) { keptBack++; continue; }
           if (this.has(hit)) continue;
           if (this.records.length >= MAX_RECORD_SOURCES || !this.take(hit)) { full = true; break; }
           taken++;
@@ -256,7 +264,7 @@ export class HomeSources {
 
   private take(hit: Parameters<typeof recordReceipt>[1], size?: Parameters<typeof recordReceipt>[2]): boolean {
     const receipt = recordReceipt(this.db, hit, size);
-    if (!receipt) return true; // It changed since it was found. The others still count.
+    if (!receipt || this.allow && !this.allow(receipt.source.title, receipt.text)) return true; // It changed since it was found. The others still count.
     const { source, text, startLine, endLine, totalLines } = receipt, app = this.db.getRecord(source.recordId)?.properties.appName;
     const about = [source.type, source.at, ...(typeof app === "string" ? [`app: ${app}`] : []), ...(source.updatedAt !== source.at && source.type !== "capture" ? [`last changed ${source.updatedAt}`] : []),
       ...(source.ms !== undefined ? [`matched at ${clockOf(source.ms)} of the recording`] : []), `lines ${startLine}-${endLine} of ${totalLines}`];
@@ -323,9 +331,11 @@ export class HomeSources {
       could = true;
       for (const [rank, citation] of snapshot.citations.entries()) {
         if (day && !citation.path.includes(day)) continue;
+        const hit = snapshot.hits[rank]!;
+        if (this.allow && !this.allow(citation.title, hit.excerpt)) continue;
         const key = keyOf(citation), known = found.get(key), value = (known?.value ?? 0) + 1 / (rank + 10);
         if (known) Object.assign(known, { value, rank: Math.min(known.rank, rank) });
-        else found.set(key, { ...snapshot, hits: [snapshot.hits[rank]!], citations: [citation], query, rank, value });
+        else found.set(key, { ...snapshot, hits: [hit], citations: [citation], query, rank, value });
       }
     }
     const old = new Set(this.memories.map(({ citations }) => keyOf(citations[0]!)));
@@ -381,6 +391,7 @@ export class HomeSources {
     }
     this.assert();
     if (!reading?.text.trim()) return unused("No readable context near that memory hit.");
+    if (this.allow && !this.allow(held.citations[0]!.title, reading.text)) return unused("No readable context near that memory hit.");
     if (!this.fits(reading.text.length)) return unused("This turn can take no more text.");
     held.reading = reading;
     this.write();
