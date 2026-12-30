@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isHere, McpError, namedAddress, reach, type Reached } from "../adapters/mcpReach.js";
 import { told } from "../texts.js";
+import type { Feed } from "./feed.js";
 
 /** A calendar server or address that did not do its part. The message is for the user. */
 export class CalendarError extends McpError {
@@ -23,6 +24,8 @@ export interface FoundCalendar {
 }
 export type Change =
   | { href: string; etag: string | null; text: string }
+  /** A whole subscription, read already while it came. */
+  | { href: string; etag: string | null; feed: Feed }
   /** It is not there any more. */
   | { href: string; gone: true }
   /** The server has named it, and then did not give it. */
@@ -43,8 +46,8 @@ export interface CalendarProvider {
 /** To see that something has changed without keeping what it was. */
 export const digest = (value: string | null | undefined) => createHash("sha256").update(value ?? "\0").digest("base64url").slice(0, 16);
 
-/** Of a feed, as much as the parser takes. Of an account it is many events at once, and each can have a file in it. */
-const MOST_FEED = 5 * 1024 * 1024, MOST_ANSWER = 48 * 1024 * 1024, WITHIN_MS = 60_000;
+/** Of an account, which gives many events at once, and each can have a file in it. What a subscription can take is in `FEED_LIMITS`. */
+const MOST_ANSWER = 48 * 1024 * 1024, WITHIN_MS = 60_000;
 
 /** What the user wrote, as an address. `webcal:` is what calendar pages use for a link to subscribe. */
 export function typedAddress(text: string): URL {
@@ -71,10 +74,11 @@ export function nextAddress(raw: string, base: URL, typed: URL, secret: boolean)
 }
 
 /** One question, on the way that the server sends it. `typed` is what the user wrote, which can be in their own network. */
-export async function ask(start: URL, typed: URL, options: Pick<Parameters<typeof reach>[1], "method" | "xml" | "text" | "headers"> & { signal: AbortSignal; secret: boolean }): Promise<Reached & { url: URL }> {
-  const { secret, ...request } = options;
+export async function ask(start: URL, typed: URL, options: Pick<Parameters<typeof reach>[1], "method" | "xml" | "text" | "headers" | "most" | "within" | "take" | "large" | "late"> & { signal: AbortSignal; secret: boolean }): Promise<Reached & { url: URL }> {
+  // All the ways that it is sent on take their time from the same clock.
+  const { secret, within = WITHIN_MS, ...request } = options, until = Date.now() + within;
   for (let url = start, turn = 0; turn < 6; turn++) {
-    const answer = await reach(url, { ...request, local: url.origin === typed.origin || isHere(typed), most: secret ? MOST_ANSWER : MOST_FEED, within: WITHIN_MS });
+    const answer = await reach(url, { most: MOST_ANSWER, ...request, within: Math.max(1, until - Date.now()), local: url.origin === typed.origin || isHere(typed) });
     if (![301, 302, 303, 307, 308].includes(answer.status) || !answer.headers.location) return { ...answer, url };
     url = nextAddress(answer.headers.location, url, typed, secret);
   }
@@ -92,26 +96,4 @@ export function problemOf({ status, headers, url }: Pick<Reached, "status" | "he
   const after = headers["retry-after"], wait = after === undefined ? NaN : /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
   if (wait > 0) error.waitMs = Math.min(wait, 86_400_000);
   return error;
-}
-
-/** An address that gives a whole calendar as one file. Such an address is often its own key, so no text here names more of it than its host. */
-export class IcsFeed implements CalendarProvider {
-  readonly dropsPast = true;
-  constructor(private readonly address: URL) {}
-
-  async read(signal: AbortSignal, etag?: string | null) {
-    const answer = await ask(this.address, this.address, { signal, secret: false, headers: { Accept: "text/calendar, text/plain;q=0.5, */*;q=0.1", ...(etag && { "If-None-Match": etag }) } });
-    if (answer.status === 304 && etag) return undefined;
-    const problem = problemOf(answer);
-    if (problem) throw problem;
-    return { etag: answer.headers.etag ?? null, text: answer.text };
-  }
-
-  async calendars(): Promise<FoundCalendar[]> { return [{ href: "", name: "" }]; }
-
-  async *changes(_: unknown, known: KnownFiles, signal: AbortSignal): AsyncGenerator<Change> {
-    const last = known.get(""), now = await this.read(signal, last?.stale ? null : last?.etag);
-    if (now) yield { href: "", ...now };
-    yield { token: null };
-  }
 }
