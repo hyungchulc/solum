@@ -58,7 +58,7 @@ const CHANGES: Record<string, Change> = {
     action: "run_job", keepMs: HOUR, target: ({ jobId }: { jobId: string }) => `run_job:${jobId}`,
     shown: ({ scheduler }, { jobId }: { jobId: string }) => {
       const now = scheduler.jobNow(jobId);
-      if (!now) throw new Error("Unknown scheduler job: " + jobId);
+      if (!now || now.job.type === "app_plugin") throw new Error("Unknown scheduler job: " + jobId);
       const { job: { id, type, name, description, enabled, owner }, version } = now;
       if (!enabled || owner !== "solum_daemon") throw told(Error, "Job is disabled or has an external owner");
       return { kind: "job", job: { id, type, name, description }, ...(version !== undefined && { version }) };
