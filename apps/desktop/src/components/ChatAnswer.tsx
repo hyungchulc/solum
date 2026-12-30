@@ -13,6 +13,7 @@ import {AnswerSources} from './TurnHelp'
 import {NoteReceipts} from './NoteReceipt'
 import {ProjectReceipts} from './ProjectReceipt'
 import {TaskReceiptList} from './TaskReceipt'
+import {JobProposals} from './OwnJobs'
 import {ToolsUsed} from './ChatTools'
 import {RulesUsed} from './RulesUsed'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
@@ -24,7 +25,8 @@ const OLD_NO_AI='No language model was used. Solum Local cannot choose search to
 export const isNoAi=({reply,modelUsed}:{reply:string;modelUsed?:string})=>modelUsed==='solum-local'&&(reply===OLD_NO_AI||(Object.values(NO_AI_TEXTS) as string[]).includes(reply))
 
 /** What of an answer is shown, and read aloud. */
-export const answerText=(answer:Pick<ConversationTurn,'reply'|'modelUsed'|'tools'>,t:(key:MessageKey)=>string,locale:SupportedLocale):string=>answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
+export const answerText=(answer:Pick<ConversationTurn,'reply'|'modelUsed'|'tools'>,t:(key:MessageKey)=>string,locale:SupportedLocale):string=>answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='This is the job as Solum would save it. Nothing is saved before your yes.'?t('This is the job as Solum would save it. Nothing is saved before your yes.')
+  :answer.reply==='No job was proposed. Say in one message what should happen and when.'?t('No job was proposed. Say in one message what should happen and when.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
 
 type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'>
 export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,memoryStatuses,visible,onOpenRecord,onReviewHome,onOpenModelSettings,onConnect,rating}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];memoryStatuses?:Bootstrap['memoryStatuses'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
@@ -49,7 +51,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   answer.recordContext?.sources.forEach((_,index)=>add('[R'+(index+1)+']'))
   answer.memoryContext?.sources.forEach((_,index)=>add('[M'+(index+1)+']'))
   answer.web?.pages.filter(page=>page.cited).forEach(page=>add('['+page.number+']'))
-  const tools=answer.tools?.filter(step=>!step.savedNote&&!step.project)
+  const tools=answer.tools?.filter(step=>!step.savedNote&&!step.jobProposal&&!step.project)
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
@@ -59,6 +61,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
     {/* Live approval and durable Task controls remain outside the disclosure. */}
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}
+    <JobProposals steps={answer.tools} models={models} visible={visible} onReviewHome={onReviewHome}/>
     <ProjectReceipts steps={answer.tools} records={records} visible={visible} onOpenRecord={onOpenRecord}/>
     {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}
     {!!answer.web?.searched.length&&!answer.web.pages.length&&<p className="chat-answer-warning">{t('The search named no page, so check this answer yourself.')}</p>}
