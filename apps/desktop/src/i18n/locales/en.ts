@@ -1775,6 +1775,8 @@ export const en = {
   "one capture": "one capture",
   "30 seconds": "30 seconds",
   "Nothing was captured on that day. This is the nearest moment.": "Nothing was captured on that day. This is the nearest moment.",
+  "This is the moment you were at. “Newest” goes to the latest capture.": "This is the moment you were at. “Newest” goes to the latest capture.",
+  "Nothing was captured here: Solum or its screen capture was off, nothing changed on the screen, or it was left out by your privacy rules.": "Nothing was captured here: Solum or its screen capture was off, nothing changed on the screen, or it was left out by your privacy rules.",
   "This record is no longer there.": "This record is no longer there.",
   "Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.": "Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.",
   "What was said could not be loaded.": "What was said could not be loaded.",

@@ -84,7 +84,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Summaries.** Summarize a meeting into decisions, to-dos and points, on this computer by default or with a model you pick.
 - **Live captions.** Captions in the app from the microphone, or from a meeting recording that has a transcript, with translation when you ask for it.
 - **Meeting assistant.** In the captions view, ask for an answer to what was said last, or have Solum look for one after every pause. Answers can use your records and memory, and the web through Claude or Codex, and show their sources.
-- **Timeline.** Captured moments in time order, with 30-second steps, a jump to a day, bookmarks and what was said. It opens with a shortcut while Solum is in front (default `Cmd/Ctrl+Shift+Space`).
+- **Timeline.** Captured moments in time order, with 30-second steps, a jump to a day, bookmarks and what was said. For half an hour after you close it, it opens again at the moment you had gone back to. It opens with a shortcut while Solum is in front (default `Cmd/Ctrl+Shift+Space`).
 - **Reprise import.** In **Settings → Advanced**, import a Reprise library, including one encrypted by Reprise 0.6 or later with its recovery key, or a JSONL export. Screen pictures and meeting recordings can come along. The import runs in the background with progress and can be stopped.
 
 Solum does not record the screen itself yet (see [Status](#status)). The timeline shows captures imported from Reprise.
