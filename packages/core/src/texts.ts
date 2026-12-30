@@ -1029,6 +1029,19 @@ export const ERROR_TEXTS = [
   "Only one of the two can stay, because the other one is deleted.",
   "This device is not in the sync folder.",
   "Not everything of this device was read yet, so its files stay.",
+  // Notes of the Notes app on a Mac. See connectors/appleNotes.ts.
+  "Apple Notes can only be read on a Mac.",
+  "Solum is still waiting for Apple Notes. Wait for it, or stop it first.",
+  "Reading Apple Notes was stopped.",
+  "macOS does not let Solum use Apple Notes. Open System Settings, Privacy & Security, Automation, allow Notes for Solum, and try again.",
+  "Apple Notes did not answer. Open it, see whether it or macOS waits for you, and try again.",
+  "Apple Notes sent more than Solum takes at once. Choose fewer notes or folders.",
+  "Apple Notes answered with the error {code}.",
+  "Apple Notes could not be read. Try again.",
+  "Look at the folders of Apple Notes again before you choose.",
+  "Choose at most {count} folders of Apple Notes.",
+  "Choose a folder of Apple Notes first.",
+  "Choose between 1 and {count} notes.",
 ] as const;
 
 /** Categories overlap (a note may also be a typed error). The vocabulary enumerates each key once. */

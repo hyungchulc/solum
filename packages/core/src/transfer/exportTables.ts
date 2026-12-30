@@ -186,6 +186,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY,
   // Which CLIs extensions are written to, and the open doors for agents and for devices: state of Solum's own files and server, not a setting.
   "extensions.choices", "agentInbox.door", "agentInbox.keptPorts", "devices.door",
+  // Which folders of Apple Notes Solum may read on this Mac: a yes that counts only here.
+  "appleNotes.choice",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.
   MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.

@@ -32,6 +32,7 @@ import { INCOGNITO_KEY } from "../incognito/session.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { endRestoredDevices } from "../adapters/devices.js";
 import { restoreRights, rightsIn } from "../team/restore.js";
+import { APPLE_NOTES_KEY } from "../connectors/appleNotes.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 import { DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, settingsIn } from "../settings/settings.js";
@@ -552,6 +553,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     restoreRights(sqlite, now.rights);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
+    // Nothing of Apple Notes is read again before the user has connected it and chosen folders.
+    sqlite.prepare("DELETE FROM settings WHERE key = ?").run(APPLE_NOTES_KEY);
     // Automatic meeting completion needs a fresh local opt-in after every restore.
     // Explicit Off is essential now that a new workspace defaults to local completion.
     sqlite.prepare("INSERT INTO settings (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
