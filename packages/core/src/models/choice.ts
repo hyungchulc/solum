@@ -13,14 +13,23 @@ export interface Need {
   why: "quick" | "care" | "long" | "task";
 }
 
-const CAREFUL = /\b(careful(ly)?|thorough(ly)?|in depth|step[- ]by[- ]step|think hard|rigorous(ly)?)\b|꼼꼼|신중|철저|단계별|깊이 있게|慎重に|丁寧に|じっくり|徹底的|段階的に/i;
-const QUICK = /\b(quick(ly)?|brief(ly)?|in short|short answer|one word|tl;?dr)\b|빨리|간단히|짧게|대충|한 ?줄로|ざっと|手短に|簡単に|一言で/i;
+const CAREFUL = /\b(careful(ly)?|thorough(ly)?|in depth|step[- ]by[- ]step|think hard|rigorous(ly)?)\b|꼼꼼|신중|철저|단계별|깊이 있게|차근차근|잘 생각해|깊이 생각해|엄밀하게|慎重に|丁寧に|じっくり|徹底的|段階的に|ステップ・?バイ・?ステップ|一歩ずつ|よく考えて|厳密に(?!言)/i;
+const QUICK = /\b(quick(ly)?|brief(ly)?|in short|short answer|one word|tl;?dr)\b|빨리|빠르게|간단히|간단하게|간략|짧게|대충|한 ?줄로|한마디로|ざっと|手短に|簡単に|簡潔に|短く(?=答|教|説明|まとめ|返)|一言で|素早く/i;
 const LONG = 600;
+
+const WIDE = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]/gu, wideIn = (text: string) => text.match(WIDE)?.length ?? 0;
+/**
+ * How long a message is, in letters of English: a syllable of Korean or a letter of Chinese or Japanese says what two and a half of them do.
+ * That is what the same questions come to in `sameNeed.test.ts` (2.6 for both languages), a little less so that a short one stays short.
+ */
+export const lengthOf = (text: string): number => text.length + 1.5 * wideIn(text);
+/** About how many tokens a text was, for a program that does not tell it: four letters each, and one for each letter of Korean, Chinese or Japanese. */
+export const tokensUsed = (text: string, letters = text.length): number => Math.ceil(letters / 4 + 0.75 * wideIn(text));
 const NEEDS: readonly Pick<Need, "tier" | "effort">[] = [{ tier: "light", effort: "low" }, { tier: "standard", effort: "medium" }, { tier: "top", effort: "high" }];
 
 /** `more`: it comes with files, with findings or with answers of tools. */
 export function needOf(message: string, role: ModelRole, more = false): Need {
-  const usual = role === "quick_lookup" ? 0 : 1, long = more || message.length > LONG;
+  const usual = role === "quick_lookup" ? 0 : 1, long = more || lengthOf(message) > LONG;
   const care = CAREFUL.test(message), quick = !care && QUICK.test(message);
   const hard = Math.max(0, Math.min(2, usual + Number(long) + Number(care) - Number(quick)));
   return { ...NEEDS[hard]!, why: care ? "care" : quick ? "quick" : long ? "long" : "task" };

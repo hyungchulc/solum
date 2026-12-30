@@ -9,7 +9,8 @@ The future launcher must:
 1. Generate a new `LaunchChallenge` for each launch (OS randomness, failure
    stops that launch). Start only its own child with `SOLUM_MANAGED_LAUNCH=1`,
    redirected stdin/stdout, and the intended port. Send `challenge.frame()`
-   and close stdin, as required by the daemon's five-second challenge deadline.
+   within the daemon's five-second challenge deadline, and keep stdin open with
+   `SOLUM_MANAGED_LIFELINE=1` for as long as the owner lives.
 2. Consume the challenge with `expect_receipt(child.id(), requested_port)`.
    Feed only that child's stdout bytes to the matcher, and report EOF via
    `end()`. The parser limits pre-match output to 64 KiB and each line
@@ -17,8 +18,8 @@ The future launcher must:
    newline-terminated v1 receipt against the SHA-256 of the 64 ASCII
    hexadecimal bytes (not the newline), child PID and port. Invalid
    receipts are terminal; regular stdout lines are not proof of readiness.
-3. Separately enforce a startup deadline (the matcher intentionally owns
-   no clock or I/O), and verify that the very same child handle is still
+3. Separately enforce a deadline on silence (the matcher intentionally owns
+   no clock or I/O; `take_progress` gives what is new), and verify that the very same child handle is still
    running before accepting `Matched`. Continue draining stdout/stderr
    even after matching. EOF, early child exit, pipe error, timeout or a
    matcher error means failure, and cleanup may terminate only the owned
@@ -41,7 +42,7 @@ The separate `start_owned(&mut Command, port, timeout)` helper is available on
 Unix (intended for macOS; no Windows implementation). The caller supplies an
 already selected, verified executable, arguments, environment, workspace and
 port. The helper overwrites its three standard streams and the managed-launch
-environment flag, sends a fresh challenge then closes stdin, matches the
+environment flags, sends a fresh challenge, keeps stdin open, matches the
 receipt before the deadline, and checks the owned child handle. It does not
 probe an existing listener. It discards stderr (at most 64 KiB observed before
 matching), and the matcher bounds stdout. Nonblocking pipe reads allow the
@@ -68,9 +69,32 @@ the owner always attempts force cleanup and stops the readers, including on
 startup failure. No process-group/descendant cleanup is implemented. OS
 spawn/kill/wait themselves do not provide hard real-time timing guarantees.
 
-Actual daemon integration (including daemon shutdown readiness and ownership),
-Tauri wiring, crash supervision, parent death, authentication and installation
-remain separate work.
+## When the owner dies, and long starts
+
+The write end of the child's stdin stays open in the owner and carries nothing
+after the challenge. When the owner is gone, for whatever reason, the kernel
+closes it, and the child ends by itself. Only the owner has the write end (it is
+close-on-exec), so nothing that the child starts can keep it open.
+
+`timeout` bounds silence, not the whole start. Each line `SOLUM_MANAGED_PROGRESS`
+of this launch that says something new begins it again, and such lines do not
+count as output. A line that repeats the one before counts and is no news. A step
+can ask for a longer silence, at most 30 minutes.
+
+## An earlier service
+
+`earlier_service(workspace, node, entry)` reads `recovery/run.json` and tells the
+process that it names. It may be ended (`can_end`) only when all of this fits: the
+number, a start within two minutes before the time in the marker, the program
+file, the script as first argument, the effective user, and a parent that is
+gone (PID 1). `end` proves it again right before SIGTERM and before SIGKILL. macOS
+has no handle for a process that is not a child, so between the proof and the
+signal there are some microseconds that nothing can close. On other systems than
+macOS and Linux nothing is ever proved or ended.
+
+`waiting_restore(workspace)` tells a restore that has moved nothing yet.
+
+Authentication and installation remain separate work.
 
 The tests use the test executable itself as a disposable fake child, no actual
 daemon or external process/service, and verify startup receipt, timeout and
