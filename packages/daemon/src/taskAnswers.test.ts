@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb, updateSettings, workspaceKey } from "@solum/core";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
+import { signal as send, stoppable } from "../../../scripts/testing/stoppable.mjs";
 
 /** What a stand-in program does with its part. It waits for `after`, a file in the test folder. */
 interface Act { says?: string; after?: string; fails?: true; tokens?: number }
@@ -49,9 +51,9 @@ async function start() {
   token = createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
   log = "";
   port = await new Promise<number>((resolve) => { const free = createServer().listen(0, "127.0.0.1", () => { const { port } = free.address() as { port: number }; free.close(() => resolve(port)); }); });
-  solumd = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/server.ts"], {
-    cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "pipe"],
-    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, CODEX_HOME: join(dir, "codex-home"), SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), SOLUM_MANAGED_LAUNCH: "1", OLLAMA_HOST: "127.0.0.1:1" },
+  solumd = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", "tsx", "src/server.ts"], {
+    cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "pipe", ...stoppable.stdio],
+    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, CODEX_HOME: join(dir, "codex-home"), SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), SOLUM_MANAGED_LAUNCH: "1", OLLAMA_HOST: "127.0.0.1:1" },
   });
   for (const stream of [solumd.stdout!, solumd.stderr!]) stream.on("data", (part) => { log += part; });
   solumd.stdin!.end(challenge + "\n");
@@ -61,7 +63,7 @@ async function stop(signal: NodeJS.Signals = "SIGTERM") {
   const one = solumd;
   solumd = undefined;
   if (!one || one.exitCode !== null || one.signalCode !== null) return;
-  await new Promise((resolve) => { one.once("close", resolve); one.kill(signal); });
+  await new Promise((resolve) => { one.once("close", resolve); send(one, signal); });
 }
 async function call(method: string, path: string, body?: unknown) {
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
@@ -105,14 +107,14 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "solum-task-answers-"));
   bin = join(dir, "bin"); workspace = join(dir, "workspace");
   mkdirSync(bin); mkdirSync(join(dir, "codex-home"));
-  for (const name of ["claude", "codex"]) { writeFileSync(join(bin, name), PROGRAM(name)); chmodSync(join(bin, name), 0o755); }
+  for (const name of ["claude", "codex"]) { writeFileSync(join(bin, name), PROGRAM(name)); runnable(join(bin, name)); }
   const db = new OneDb({ workspaceDir: workspace });
   updateSettings(db, { models: { providerPriority: ["claude", "codex"] }, general: { language: "ko" } });
   key = workspaceKey(db);
   db.close();
   await start();
 });
-afterEach(async () => { await stop("SIGKILL"); rmSync(dir, { recursive: true, force: true }); });
+afterEach(async () => { await stop("SIGKILL"); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 it("puts the results of two providers together once, in the chat that began the Task, with what was approved and nothing else", async () => {
   set({
@@ -303,7 +305,7 @@ it("does not call a Task unclear when a part could not start because the one bef
   set({ b: { says: "Result B" }, answer: { says: "Only part b." } }, [{ id: "a", by: "claude/sonnet" }, { id: "b", by: "codex" }, { id: "c", by: "codex", dependsOn: ["a"] }]);
   const { runId, approve } = await propose();
   // The model of part a is gone by the time it is asked, so it is certain that nobody got it.
-  writeFileSync(join(bin, "claude"), readFileSync(join(bin, "claude"), "utf8").replace("Model alias 'sonnet'", "Model alias 'haiku'"));
+  runnable(join(bin, "claude"), readFileSync(join(bin, "claude"), "utf8").replace("Model alias 'sonnet'", "Model alias 'haiku'"));
   const done = (await approve()).data;
   expect(done.dispatch.workers.map(({ state, reason }: { state: string; reason?: string }) => [state, reason])).toEqual([["held", "unsent"], ["succeeded", undefined], ["held", "dependency_failed"]]);
   expect(done.start).toBe("finished");

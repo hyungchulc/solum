@@ -113,7 +113,8 @@ it("secure or excluded sources and revoked owned host never store",async()=>{
   const third=fixture();const p=await ready(third.client),g=await third.client.grant(p);third.revoke();
   expect(await third.client.commit(g!)).toBeUndefined();expect(db.listRecords()).toEqual([]);
 });
-it("actual isolated child inherited fd3 stores one synthetic record and no replay",async()=>{
+// Only the app on a Mac hands such a pipe over.
+it.skipIf(process.platform==="win32")("actual isolated child inherited fd3 stores one synthetic record and no replay",async()=>{
   // No actual app, helper or personal workspace. The root launch challenge is
   // written to the child's owned stdin and the private fd3 is an anonymous pipe.
   const script=`import {Socket} from 'node:net'; import {createHash} from 'node:crypto';

@@ -16,6 +16,7 @@ import { ForestPasses, yesTo, type PassCall } from "./forestPasses.js";
 import { runForest } from "./agentForest.js";
 import { openMcp } from "../adapters/mcpSession.js";
 import { ForestTools, serveTools, type ForestPass } from "./forestTools.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 const python = process.platform === "win32" ? "" : execFileSync("sh", ["-c", "command -v python3 || true"], { encoding: "utf8" }).trim();
 const NODE = `#!${process.execPath}\n`;
@@ -23,7 +24,7 @@ const NODE = `#!${process.execPath}\n`;
 /** Puts a stand-in on the PATH. */
 function install(name: string, fixture: string) {
   writeFileSync(join(bin, name), NODE + readFileSync(join(import.meta.dirname, "../../fixtures", fixture), "utf8"));
-  chmodSync(join(bin, name), 0o755);
+  runnable(join(bin, name));
 }
 
 let dir: string, bin: string, root: string, db: OneDb, passes: ForestPasses;
@@ -55,7 +56,7 @@ beforeEach(async () => {
   await agent.keep((await agent.previewKeeper()).digest);
   passes = new ForestPasses(db, undefined, { lockSeconds: 0.2 });
 });
-afterEach(() => { db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const leftovers = () => (existsSync(join(dir, "workspace/forest")) ? readdirSync(join(dir, "workspace/forest")) : []);
 
@@ -409,7 +410,7 @@ describe.skipIf(!python)("the yes and the budget", () => {
   });
 
   it("says who can do a pass and why others cannot", async () => {
-    writeFileSync(join(bin, "grok"), NODE); chmodSync(join(bin, "grok"), 0o755);
+    writeFileSync(join(bin, "grok"), NODE); runnable(join(bin, "grok"));
     const offer = await passes.offer();
     expect(offer).toMatchObject({ forest: { dir: root, agent: "Solum" }, keeper: { name: "Solum", self: true }, yes: { daily: { claude: yesTo(info(), "daily", "claude"), codex: expect.any(String) } } });
     expect(offer.models.filter(({ why }) => why).map(({ id, why }) => [id, why!.key.split(" ")[0]])).toEqual([["grok", "Nobody"], ["agy", "Nobody"], ["cursor-agent", "Nobody"], ["opencode", "Nobody"], ["ollama", "Ollama"]]);

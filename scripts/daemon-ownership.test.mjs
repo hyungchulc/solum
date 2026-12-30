@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { signal as send, stoppable } from './testing/stoppable.mjs';
 
 const entry = fileURLToPath(new URL('../packages/daemon/dist/server.js', import.meta.url));
 const core = await import('../packages/core/dist/index.js');
@@ -21,9 +22,9 @@ async function reserve() {
 }
 async function port() { const listener = await reserve(); await listener.close(); return listener.port; }
 function start(workspace, home, port) {
-  const child = spawn(process.execPath, [entry], {
+  const child = spawn(process.execPath, [...stoppable.args, entry], {
     cwd: home, env: {PATH:'', HOME:home, USERPROFILE:home, SOLUM_WORKSPACE_DIR:workspace, SOLUM_PORT:String(port), OLLAMA_HOST:'127.0.0.1:1'},
-    stdio:['ignore','pipe','pipe'],
+    stdio:['ignore','pipe','pipe',...stoppable.stdio],
   });
   const exit = once(child, 'exit');
   let log = '';
@@ -41,7 +42,7 @@ function start(workspace, home, port) {
       assert.equal((await result.json()).ok,true);
     },
     async stop(signal='SIGTERM') {
-      if (child.exitCode===null && child.signalCode===null) child.kill(signal);
+      if (child.exitCode===null && child.signalCode===null) send(child, signal);
       const timer=setTimeout(()=>child.kill('SIGKILL'),5000);
       try{return await exit}finally{clearTimeout(timer)}
     }
@@ -50,7 +51,7 @@ function start(workspace, home, port) {
 async function withRoot(action){
   const root=await mkdtemp(join(tmpdir(),'solum-ownership-'));
   const home=join(root,'home');await mkdir(home);
-  try{await action(root,home)}finally{await rm(root,{recursive:true,force:true})}
+  try{await action(root,home)}finally{await rm(root,{recursive:true,force:true, maxRetries: 10})}
 }
 
 test('an occupied port fails before even creating the workspace', {timeout:20_000}, async()=>withRoot(async(root,home)=>{

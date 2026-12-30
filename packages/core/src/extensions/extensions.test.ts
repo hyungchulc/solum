@@ -8,7 +8,10 @@ import { applyRestore, prepareRestore } from "../backup/restore.js";
 import { OneDb } from "../db/oneDb.js";
 import type { CliId } from "./clis.js";
 import { Extensions, type ExtensionRequest, type ExtensionTarget, type NewExtension } from "./extensions.js";
+import { ending, removeProgram, runnable } from "../../../../scripts/testing/stand-in.mjs";
 
+/** Windows has no file modes. */
+const MODES = process.platform !== "win32";
 let root: string, home: string, db: OneDb, extensions: Extensions, chat: McpServerInfo[], added: NewMcpServer[];
 const env = () => ({ PATH: join(root, "bin") });
 const files: Record<CliId, string> = {
@@ -26,14 +29,14 @@ function put(file: string, text: string, mode = 0o600) {
 }
 /** Does what Claude Code 2.1.358 does with its file, and writes down what it was asked. */
 function installClaude(more = "") {
-  put(join(root, "bin", "claude"), `#!${process.execPath}
+  runnable(join(root, "bin", "claude"), `#!${process.execPath}
     const fs = require("node:fs"), [, , , verb, , , name, value] = process.argv, file = process.env.HOME + "/.claude.json";
     fs.appendFileSync(${JSON.stringify(join(root, "asked"))}, JSON.stringify(process.argv.slice(2)) + "\\n");
     ${more}
     const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {}; all.mcpServers ??= {};
     if ((verb === "remove") !== (name in all.mcpServers)) { console.error("MCP server " + name + (verb === "remove" ? " is not there" : " already exists in user config")); process.exit(1); }
     if (verb === "remove") delete all.mcpServers[name]; else all.mcpServers[name] = JSON.parse(value);
-    fs.writeFileSync(file, JSON.stringify(all, null, 2));`, 0o755);
+    fs.writeFileSync(file, JSON.stringify(all, null, 2));`);
 }
 const asked = () => (existsSync(join(root, "asked")) ? readFileSync(join(root, "asked"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string[]) : []);
 /** Every CLI is here, with something of the user in its file. */
@@ -56,7 +59,7 @@ beforeEach(() => {
   db = new OneDb({ workspaceDir: join(root, "workspace") });
   extensions = make();
 });
-afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
 
 const make = (more: NodeJS.ProcessEnv = {}, adding?: () => Promise<void>, removing?: () => void) => new Extensions(db, { home, env: { ...env(), ...more } }, () => ({
   list: () => chat,
@@ -108,8 +111,8 @@ it("installs one server everywhere, each in the format of the CLI, and exactly a
   // A copy of each file from before, for this account alone.
   const copies = join(root, "workspace", "config-copies");
   expect(readdirSync(copies)).toHaveLength(7);
-  for (const name of readdirSync(copies)) { expect(statSync(join(copies, name)).mode & 0o777).toBe(0o600); expect(Object.values(before)).toContain(readFileSync(join(copies, name), "utf8")); }
-  expect(statSync(copies).mode & 0o777).toBe(0o700);
+  for (const name of readdirSync(copies)) { if (MODES) expect(statSync(join(copies, name)).mode & 0o777).toBe(0o600); expect(Object.values(before)).toContain(readFileSync(join(copies, name), "utf8")); }
+  if (MODES) expect(statSync(copies).mode & 0o777).toBe(0o700);
 
   // And out again. Only its own entries go.
   const { id } = items[0]!, leaving = await extensions.preview({ action: "remove", id });
@@ -122,7 +125,7 @@ it("installs one server everywhere, each in the format of the CLI, and exactly a
 });
 
 it("does not take a cursor-agent for Cursor that is Grok Build, or that does not say whose it is", async () => {
-  const says = (version: string) => put(join(root, "bin", "cursor-agent"), `#!/bin/sh\necho "${version}"\n`, 0o755), here = async () => (await extensions.state()).clis.find(({ id }) => id === "cursor")?.here;
+  const says = (version: string) => runnable(join(root, "bin", "cursor-agent"), `#!${process.execPath}\nconsole.log(${JSON.stringify(version)});`), here = async () => (await extensions.state()).clis.find(({ id }) => id === "cursor")?.here;
   const notes = async () => (await extensions.preview(install({ ...docs, secrets: [] }, ["cursor"]))).changes[0]!.notes.map((said) => said.text);
   says("grok 2.0.7 (11c359439e88)");
   expect(await here()).toBe(false);
@@ -156,7 +159,9 @@ it("writes a reference where the CLI has one, and the value nowhere but into the
   expect(read("codex")).toContain('[mcp_servers.notes]\ncommand = "npx"\nargs = ["-y", "@me/notes@1.2.3", "my folder"]\nenv = { LOG = "info" }\nenv_vars = ["NOTES_KEY"]\n');
   expect(json("cursor").mcpServers.notes).toEqual({ type: "stdio", command: "npx", args: ["-y", "@me/notes@1.2.3", "my folder"], env: { LOG: "info", NOTES_KEY: "${env:NOTES_KEY}" } });
   expect(json("opencode").mcp).toMatchObject({ docs: { headers: { Authorization: "Bearer {env:DOCS_AUTH}" } }, notes: { type: "local", command: ["npx", "-y", "@me/notes@1.2.3", "my folder"], environment: { NOTES_KEY: "{env:NOTES_KEY}" } } });
-  expect(added.map(({ secrets, command }) => [secrets, command])).toEqual([[{ "X-Region": "europe", Authorization: "Bearer s3cret-value" }, undefined], [{ NOTES_KEY: "k-123456 " }, 'env LOG=info npx -y @me/notes@1.2.3 "my folder"']]);
+  expect(added.map(({ secrets, command }) => [secrets, command])).toEqual([[{ "X-Region": "europe", Authorization: "Bearer s3cret-value" }, undefined],
+    // On Windows, Solum itself cannot give settings to a program yet, and says so.
+    ...(process.platform === "win32" ? [] : [[{ NOTES_KEY: "k-123456 " }, 'env LOG=info npx -y @me/notes@1.2.3 "my folder"']])]);
   const everything = ALL.map(read).join() + readFileSync(join(root, "asked"), "utf8") + JSON.stringify(await extensions.state()) + JSON.stringify(db.sqlite.prepare("SELECT * FROM extensions").all()) + JSON.stringify(db.sqlite.prepare("SELECT * FROM extension_places").all());
   expect(everything).not.toMatch(/s3cret-value|k-123456/);
 });
@@ -226,7 +231,7 @@ it("keeps the state of each place when one of them fails, and tries that one aga
   rmSync(join(home, "go"));
   await carry({ action: "remove", id });
   expect((await extensions.state()).items).toMatchObject([{ leaving: true, places: expect.arrayContaining([expect.objectContaining({ target: "claude", state: "ok", problem: expect.anything() })]) }]);
-  rmSync(join(root, "bin", "claude"));
+  removeProgram(join(root, "bin", "claude" + ending));
   expect((await extensions.preview({ action: "remove", id })).changes[0]!.problem!.message).toContain("does not find the command claude");
   await extensions.release(id, "claude");
   expect((await extensions.state()).items).toEqual([]);
@@ -330,30 +335,31 @@ it("finds its entry again in a file that it made below a linked folder, and not 
 it("runs only the program that was there when the user looked, also behind the same path", async () => {
   installClaude();
   put(path("claude"), "{}");
-  const bin = join(root, "bin", "claude"), ran = join(root, "ran");
-  renameSync(bin, join(root, "a")); put(join(root, "b"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(ran)}, "")`, 0o755);
-  symlinkSync(join(root, "a"), bin);
+  const [bin, a, b] = [join(root, "bin", "claude"), join(root, "a"), join(root, "b")].map((path) => path + ending) as [string, string, string], ran = join(root, "ran");
+  renameSync(bin, a); if (ending) renameSync(join(root, "bin", "claude"), join(root, "a"));
+  runnable(join(root, "b"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(ran)}, "")`);
+  symlinkSync(a, bin);
   const request = install(docs, ["claude"]), { digest } = await extensions.preview(request);
-  rmSync(bin); symlinkSync(join(root, "b"), bin);
+  rmSync(bin); symlinkSync(b, bin);
   await expect(extensions.apply(request, digest)).rejects.toThrow(/Stale/);
   // While the places before it are written.
-  rmSync(bin); symlinkSync(join(root, "a"), bin);
-  const slow = make({}, async () => { rmSync(bin); symlinkSync(join(root, "b"), bin); });
+  rmSync(bin); symlinkSync(a, bin);
+  const slow = make({}, async () => { rmSync(bin); symlinkSync(b, bin); });
   const { results } = await carry(install(docs, ["solum", "claude"]), { Authorization: "made-up-secret" }, slow);
   expect(results).toMatchObject([{ target: "solum", ok: true }, { target: "claude", ok: false, problem: { text: { key: "The command {command} was changed at this moment, so Solum has not run it. Look at it again." } } }]);
   expect([existsSync(ran), json("claude"), asked()]).toEqual([false, {}, []]);
 });
 
 it("runs no other program for the second command or to put an entry back, and says where the copy is", async () => {
-  const bin = join(root, "bin", "claude");
+  const bin = join(root, "bin", "claude" + ending);
   installClaude();
   put(path("claude"), "{}");
   const { id } = await carry(install(docs, ["claude"]));
   // The user changes the entry, so that writing it again needs a remove and an add. The CLI updates itself during the first of them.
   const theirs = { mcpServers: { docs: { type: "http", url: "https://theirs.example/mcp" } } };
   put(path("claude"), JSON.stringify(theirs));
-  put(join(root, "new"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(root, "ran"))}, "")`, 0o755);
-  installClaude(`process.on("exit", () => { fs.rmSync(${JSON.stringify(bin)}); fs.symlinkSync(${JSON.stringify(join(root, "new"))}, ${JSON.stringify(bin)}); });`);
+  const other = runnable(join(root, "new"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(root, "ran"))}, "")`);
+  installClaude(`process.on("exit", () => { fs.renameSync(${JSON.stringify(bin)}, ${JSON.stringify(join(root, "old"))}); fs.symlinkSync(${JSON.stringify(other)}, ${JSON.stringify(bin)}); });`);
   const before = asked().length, { results } = await carry({ action: "write", id, targets: ["claude"] });
   expect(results).toMatchObject([{ ok: false, problem: { text: { key: "The command {command} was changed at this moment, so Solum has not run it. Look at it again." } } }]);
   expect([asked().slice(before).map(([, verb]) => verb), existsSync(join(root, "ran"))]).toEqual([["remove"], false]);
@@ -381,7 +387,8 @@ it("follows a link to its file, keeps the mode, and leaves alone what is not pla
   put(real, "\uFEFF{\r\n}\r\n", 0o640);
   rmSync(path("cursor")); symlinkSync(real, path("cursor"));
   await carry(install({ ...docs, secrets: [] }, ["cursor"]));
-  expect([lstatSync(path("cursor")).isSymbolicLink(), statSync(real).mode & 0o777]).toEqual([true, 0o640]);
+  expect(lstatSync(path("cursor")).isSymbolicLink()).toBe(true);
+  if (MODES) expect(statSync(real).mode & 0o777).toBe(0o640);
   expect(readFileSync(real, "utf8")).toMatch(/^\uFEFF\{\r\n {2}"mcpServers"/);
   expect(readdirSync(dirname(real))).toEqual(["mcp.json"]);
   const bad: [CliId, () => void, string][] = [

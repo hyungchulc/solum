@@ -45,7 +45,7 @@ beforeEach(async () => {
   await new Promise<void>((resolve) => ollama.listen(0, "127.0.0.1", resolve));
   vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(ollama.address() as AddressInfo).port}`);
   vi.stubEnv("OLLAMA_MODELS", "");
-  vi.stubEnv("HOME", home);
+  vi.stubEnv("HOME", home); vi.stubEnv("USERPROFILE", home);
   vi.stubEnv("PATH", home);
   await mkdir(path.join(home, ".ollama/models"), { recursive: true });
   ctx = await createSolumContext({ workspaceDir: path.join(home, "workspace"), port: 0 });

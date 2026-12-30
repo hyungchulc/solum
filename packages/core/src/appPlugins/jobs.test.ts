@@ -21,7 +21,7 @@ beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "solum-plugin-jobs-")));
   dir = join(root, "plugin");
   mkdirSync(dir);
-  vi.stubEnv("TMPDIR", join(root, "tmp"));
+  vi.stubEnv("TMPDIR", join(root, "tmp")); vi.stubEnv("TEMP", join(root, "tmp"));
   mkdirSync(join(root, "tmp"));
   db = new OneDb({ workspaceDir: join(root, "workspace") });
   hub = new MemoryHub(join(root, "workspace"));

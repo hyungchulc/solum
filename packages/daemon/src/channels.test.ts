@@ -110,8 +110,10 @@ describe("iMessage", () => {
     expect((await connect({ chat: "iMessage;+;chat1" })).data.error).toContain("have changed");
     expect(await connect()).toMatchObject({ status: 200, data: { channel: { configured: true, enabled: true, chat: { name: OWNER, people: [OWNER], names: [] } } } });
     const [name] = await passwords();
-    expect((await stat(path.join(workspaceDir, "credentials"))).mode & 0o777).toBe(0o700);
-    expect((await stat(path.join(workspaceDir, "credentials", name!))).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect((await stat(path.join(workspaceDir, "credentials"))).mode & 0o777).toBe(0o700);
+      expect((await stat(path.join(workspaceDir, "credentials", name!))).mode & 0o777).toBe(0o600);
+    }
     expect(await readFile(path.join(workspaceDir, "credentials", name!), "utf8")).toBe(PASSWORD);
     for (const route of ["/api/bootstrap", "/api/settings", "/api/security"]) expect(JSON.stringify((await call("GET", route)).data)).not.toContain(PASSWORD);
     expect(ctx.db.sqlite.prepare("SELECT value FROM settings").all().some(({ value }) => String(value).includes(PASSWORD))).toBe(false);

@@ -10,6 +10,7 @@ import { createSolumContext, createSolumServer, type SolumContext } from "./app.
 import { forestGrantsOf } from "./forestGrants.js";
 import { handleMcpRequest } from "./mcp.js";
 import {createLocalSearch,getLocalSearch,resolveComposerSearch} from "./searchSession.js";
+import { ending, runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let workspaceDir: string;
 let testHome: string;
@@ -53,8 +54,9 @@ afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
   vi.unstubAllEnvs();vi.unstubAllGlobals();
-  await rm(workspaceDir, { recursive: true, force: true });
-  await rm(testHome, { recursive: true, force: true });
+  // A memory plugin has no way to close what it keeps open, and Windows deletes no such file before the tests have ended.
+  await rm(workspaceDir, { recursive: true, force: true, maxRetries: 10 }).catch((error) => { if (process.platform !== "win32") throw error; });
+  await rm(testHome, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -342,7 +344,7 @@ describe("server basics", () => {
   it("returns only locally stored quota and historical answer evidence in bootstrap, without executing a provider", async () => {
     const bin = path.join(workspaceDir, "quota-fixture-bin"); await mkdir(bin);
     const started = path.join(workspaceDir, "quota-provider-started");
-    for (const model of ["codex", "claude", "grok"]) await writeFile(path.join(bin, model), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+    for (const model of ["codex", "claude", "grok"]) runnable(path.join(bin, model), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`);
     vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
     try {
       const now = new Date(), at = now.toISOString();
@@ -362,9 +364,9 @@ describe("server basics", () => {
   it("guards explicit subscription quota checks before launching a CLI", async () => {
     const bin=path.join(workspaceDir,"quota-status-bin"); await mkdir(bin);
     const started=path.join(workspaceDir,"quota-status-started");
-    await writeFile(path.join(bin,"claude"), `#!${process.execPath}
+    runnable(path.join(bin,"claude"), `#!${process.execPath}
 require("node:fs").appendFileSync(${JSON.stringify(started)},process.argv.slice(2).join(" "));
-if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755});
+if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`);
     vi.stubEnv("PATH",bin);
     try {
       expect((await call("POST","/api/usage/subscription-quotas",{})).status).toBe(403);
@@ -405,7 +407,7 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755
     try {
       const before = ctx.db.listRecords().length;
       const started = path.join(workspaceDir, "doctor-started");
-      await writeFile(path.join(bin, "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+      runnable(path.join(bin, "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`);
       const asked = ASKED;
       expect((await call("GET", "/api/doctor")).status).toBe(403);
       expect((await call("GET", "/api/doctor", undefined, { Origin: "https://untrusted.example", ...asked })).status).toBe(403);
@@ -416,7 +418,7 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755
       expect(await readFile(started, "utf8")).toBe("xx");
       const report = response.data.report;
       expect(report.programs).toMatchObject([{ command: "codex", found: [{ path: "another folder", is: "unknown" }] }]);
-      expect(response.data.programs).toMatchObject([{ command: "codex", found: [{ path: path.join(bin, "codex") }] }]);
+      expect(response.data.programs).toMatchObject([{ command: "codex", found: [{ path: path.join(bin, "codex" + ending) }] }]);
       expect(report.version).toBe(1);
       expect(report.checks.find((check: {id:string})=>check.id==="port")).toMatchObject({status:"pass",message:"This Solum daemon is responding on the loopback port."});
       expect(report.checks.find((check: {id:string})=>check.id==="memory.runtime")).toMatchObject({status:"pass"});
@@ -436,7 +438,7 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755
   it("starts a program for a GET only when the request says so itself, and refuses other websites without an Origin", async () => {
     const bin = path.join(workspaceDir, "fixture-bin"), started = path.join(workspaceDir, "started");
     await mkdir(bin);
-    await writeFile(path.join(bin, "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+    runnable(path.join(bin, "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`);
     vi.stubEnv("PATH", bin);
     // `fetch` does not let a program set these headers.
     const get = (route: string, headers: http.OutgoingHttpHeaders) => new Promise((resolve, reject) => {
@@ -503,7 +505,7 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755
   it.skipIf(process.platform === "win32")("keeps the default workspace from other accounts, and leaves the rights of a chosen folder", async () => {
     const home = await mkdtemp(path.join(os.tmpdir(), "solum-home-"));
     const rights = async (dir: string) => (await stat(dir)).mode & 0o777;
-    vi.stubEnv("HOME", home);
+    vi.stubEnv("HOME", home); vi.stubEnv("USERPROFILE", home);
     vi.stubEnv("SOLUM_WORKSPACE_DIR", "");
     try {
       const workspace = path.join(home, ".solum");
@@ -521,7 +523,7 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755
       expect(await rights(path.join(chosen, "solum.db"))).toBe(0o600);
     } finally {
       vi.unstubAllEnvs();
-      await rm(home, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 
@@ -808,11 +810,11 @@ describe("records, uploads and dashboards", () => {
   async function fakeHomeModel(replies:string[]) {
     const bin=path.join(workspaceDir,"fake-home-bin"), called=path.join(workspaceDir,"fake-home-prompts");
     await mkdir(bin);
-    await writeFile(path.join(bin,"claude"),`#!${process.execPath}
+    runnable(path.join(bin,"claude"),`#!${process.execPath}
 const fs=require("node:fs"), path=${JSON.stringify(called)};
 const previous=fs.existsSync(path)?JSON.parse(fs.readFileSync(path,"utf8")):[];
 const prompt=fs.readFileSync(0,"utf8"); previous.push(prompt); fs.writeFileSync(path,JSON.stringify(previous));
-const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"result",result:replies[previous.length-1]??"unexpected extra dispatch"}));`,{mode:0o755});
+const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"result",result:replies[previous.length-1]??"unexpected extra dispatch"}));`);
     vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
     return async()=>JSON.parse(await readFile(called,"utf8").catch(()=>"[]")) as string[];
   }
@@ -895,7 +897,7 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
     it("does not offer or commit a searchable note from a private on-device turn",async()=>{
       const privateText="PRIVATE_NOTE_SCOPE_FIXTURE";
       const bin=path.join(workspaceDir,"local-note-bin");await mkdir(bin);
-      await writeFile(path.join(bin,"ollama"),`#!${process.execPath}\nconsole.log("synthetic local Ollama");`,{mode:0o755});
+      runnable(path.join(bin,"ollama"),`#!${process.execPath}\nconsole.log("synthetic local Ollama");`);
       const calls:string[]=[];
       const local=http.createServer(async(req,res)=>{
         let body="";for await(const chunk of req)body+=chunk;
@@ -976,11 +978,11 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
     for(let i=0;i<16;i++)id=conversations.add(id,{message:`Old decision ${i} ${"x".repeat(1100)}`,reply:`Prior answer ${i} ${"y".repeat(1100)} tail-${i}`,modelUsed:"claude",onDevice:false,files:[],context:[]})!.id;
     conversations.add(id,{message:"LOCAL ONLY SECRET FIXTURE",reply:"LOCAL ONLY REPLY",modelUsed:"ollama/local",onDevice:true,files:[],context:[]});
     const bin=path.join(workspaceDir,"continuity-bin"),called=path.join(workspaceDir,"continuity-prompts");await mkdir(bin);
-    await writeFile(path.join(bin,"codex"),`#!${process.execPath}
+    runnable(path.join(bin,"codex"),`#!${process.execPath}
 const fs=require("node:fs"),file=${JSON.stringify(called)},old=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,"utf8")):[];
 old.push(fs.readFileSync(0,"utf8"));fs.writeFileSync(file,JSON.stringify(old));
 const text=${JSON.stringify(["Retained early decision",JSON.stringify({answer:"Continued on the new model"})])}[old.length-1]||"unexpected";
-console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text}}));console.log(JSON.stringify({type:"turn.completed"}));`,{mode:0o755});
+console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text}}));console.log(JSON.stringify({type:"turn.completed"}));`);
     vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
     try{
       const a=await canonicalAsk("Continue that","codex");
@@ -1131,7 +1133,7 @@ describe("a library of Reprise", () => {
       other.db.close();
       await rm(dir, { recursive: true, force: true });
     } finally {
-      await rm(folder, { recursive: true, force: true });
+      await rm(folder, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 
@@ -1161,7 +1163,7 @@ describe("a library of Reprise", () => {
       (await start(true)).close();
       expect(await readdir(workspaceDir)).not.toContain(".reprise-import");
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 });
@@ -1350,7 +1352,7 @@ describe("memory", () => {
       expect(reopened.memoryHub.rootDir).toBe(dirPath);
       reopened.db.close();
     } finally {
-      await rm(dirPath, { recursive: true, force: true });
+      await rm(dirPath, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 });
@@ -1594,7 +1596,7 @@ describe("security and Reprise", () => {
       expect((await ask(`/api/memory/search?q=${secrets[1]}`)).hits.filter(({ excerpt = "" }: { excerpt?: string }) => excerpt.includes(secrets[1]!))).toEqual([]);
     } finally {
       for (const spy of spoken) spy.mockRestore();
-      await rm(folder, { recursive: true, force: true });
+      await rm(folder, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 
@@ -1607,7 +1609,7 @@ describe("security and Reprise", () => {
       other.db.close();
       expect((await readdir(dir)).filter((name) => name.startsWith(".reprise-sample"))).toEqual([names[1]]);
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 
@@ -1722,7 +1724,7 @@ describe("settings", () => {
       });
     } finally {
       other.db.close();
-      await rm(dirPath, { recursive: true, force: true });
+      await rm(dirPath, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 
@@ -1839,7 +1841,7 @@ describe("settings", () => {
     } finally {
       log.mockRestore();
       other.db.close();
-      for (const dir of [dirPath, moved]) await rm(dir, { recursive: true, force: true });
+      for (const dir of [dirPath, moved]) await rm(dir, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 
@@ -1894,7 +1896,7 @@ describe("settings", () => {
     } finally {
       log.mockRestore();
       started.db.close();
-      await rm(parent, { recursive: true, force: true });
+      await rm(parent, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 
@@ -2023,7 +2025,7 @@ describe("models", () => {
 describe("Quota", () => {
   it("chooses by what was reported, says so with the answer and in the usage, and takes a level for one message", async () => {
     const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
-    const install = (command: string, line: string) => writeFile(path.join(bin, command), `#!${process.execPath}\nrequire("node:fs").readFileSync(0); const args = process.argv.slice(2).join(" ");\n${line}`, { mode: 0o755 });
+    const install = (command: string, line: string) => runnable(path.join(bin, command), `#!${process.execPath}\nrequire("node:fs").readFileSync(0); const args = process.argv.slice(2).join(" ");\n${line}`);
     const resetsAt = Math.floor(Date.now() / 1000) + 9 * 3600;
     await install("claude", `for (const line of [{ type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "seven_day", utilization: 0.38, resetsAt: ${resetsAt} } }, { type: "result", is_error: false, result: args }]) console.log(JSON.stringify(line));`);
     await install("codex", 'for (const line of [{ type: "item.completed", item: { type: "agent_message", text: args } }, { type: "turn.completed" }]) console.log(JSON.stringify(line));');
@@ -2058,7 +2060,7 @@ describe("Quota", () => {
       expect([asked.status, asked.data.error]).toEqual([409, expect.stringContaining("is now \"quota\"")]);
     } finally {
       vi.unstubAllEnvs();
-      await rm(bin, { recursive: true, force: true });
+      await rm(bin, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 });
@@ -2066,8 +2068,8 @@ describe("Quota", () => {
 describe("limits", () => {
   it("keeps with the answer which limit was hit and who answered, shows and warns of it once, also after a restart", async () => {
     const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
-    const install = (command: string, lines: object[], exit = 0) => writeFile(path.join(bin, command),
-      `#!${process.execPath}\nrequire("node:fs").readFileSync(0); console.log(${JSON.stringify(lines.map((line) => JSON.stringify(line)).join("\n"))}); process.exitCode = ${exit};`, { mode: 0o755 });
+    const install = (command: string, lines: object[], exit = 0) => runnable(path.join(bin, command),
+      `#!${process.execPath}\nrequire("node:fs").readFileSync(0); console.log(${JSON.stringify(lines.map((line) => JSON.stringify(line)).join("\n"))}); process.exitCode = ${exit};`);
     const reset = Math.floor(Date.now() / 1000) + 7200, resetsAt = new Date(reset * 1000).toISOString(), limit = { window: "five_hour", resetsAt };
     const rejected = { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: reset, rateLimitType: "five_hour", overageStatus: "rejected", account: "john@example.com" } };
     await install("claude", [rejected, { type: "result", is_error: true, result: "You've hit your session limit · resets 3pm (UTC)" }], 1);
@@ -2101,7 +2103,7 @@ describe("limits", () => {
       expect(JSON.stringify(usage) + JSON.stringify(ctx.db.sqlite.prepare("SELECT * FROM model_limits").all())).not.toMatch(/john@|overage|hit your/);
     } finally {
       vi.unstubAllEnvs();
-      await rm(bin, { recursive: true, force: true });
+      await rm(bin, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 });
@@ -2111,7 +2113,7 @@ describe("chats", () => {
     // Both give back everything that they were asked.
     const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
     const script = `#!${process.execPath}\nconsole.log(JSON.stringify({ type: "result", is_error: false, result: require("node:fs").readFileSync(0, "utf8") }));`;
-    for (const command of ["claude", "ollama"]) await writeFile(path.join(bin, command), script, { mode: 0o755 });
+    for (const command of ["claude", "ollama"]) runnable(path.join(bin, command), script);
     const ollama = http.createServer(async (req, res) => {
       let body = "";
       for await (const chunk of req) body += chunk;
@@ -2149,10 +2151,10 @@ describe("chats", () => {
       // Deleted in another window while the actual fake CLI is replying.
       // No dependency on an eager private-memory lookup (now intentionally absent).
       const started=path.join(bin,"held-started"),release=path.join(bin,"held-release");
-      await writeFile(path.join(bin,"claude"),`#!${process.execPath}
+      runnable(path.join(bin,"claude"),`#!${process.execPath}
 const fs=require("node:fs");fs.readFileSync(0,"utf8");fs.writeFileSync(${JSON.stringify(started)},"started");
 const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)})){clearInterval(timer);console.log(JSON.stringify({type:"result",result:"Late fixture reply"}));}},10);
-setTimeout(()=>{clearInterval(timer);process.exit(9);},2500).unref();`,{mode:0o755});
+setTimeout(()=>{clearInterval(timer);process.exit(9);},2500).unref();`);
       const pending=call("POST", "/api/chat", { message: "Late", modelId: "claude", conversationId: id });
       try {
         for(let i=0;i<100&&!await readFile(started,"utf8").catch(()=>"");i++)await new Promise(resolve=>setTimeout(resolve,10));
@@ -2166,7 +2168,7 @@ setTimeout(()=>{clearInterval(timer);process.exit(9);},2500).unref();`,{mode:0o7
       vi.unstubAllEnvs();
       ollama.closeAllConnections();
       ollama.close();
-      await rm(bin, { recursive: true, force: true });
+      await rm(bin, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 });
@@ -2241,7 +2243,7 @@ describe("backups", () => {
     } finally {
       for (const spy of logged) spy.mockRestore();
       await ok("PATCH", "/api/settings", { advanced: { backupDir: "" } });
-      await rm(folder, { recursive: true, force: true });
+      await rm(folder, { recursive: true, force: true, maxRetries: 10 });
     }
   }, 30_000);
 
@@ -2318,7 +2320,7 @@ describe("backups", () => {
         await send(`${on}/api/settings`, "PATCH", { connections: { mcpServerEnabled: true } });
         expect((await agent(on)).data.result).toBeTruthy();
       });
-    } finally { await rm(base, { recursive: true, force: true }); }
+    } finally { await rm(base, { recursive: true, force: true, maxRetries: 10 }); }
   });
 });
 
@@ -2407,10 +2409,10 @@ describe("harness", () => {
     // A canonical model decision uses the current standing rules and records
     // their versions. It is never permitted to invoke a real provider here.
     const bin=path.join(workspaceDir,"harness-bin"),sent=path.join(workspaceDir,"harness-prompt");await mkdir(bin);
-    await writeFile(path.join(bin,"claude"),`#!${process.execPath}
+    runnable(path.join(bin,"claude"),`#!${process.execPath}
 const fs=require("node:fs"),args=process.argv.slice(2);const file=args[args.indexOf("--system-prompt-file")+1];
 fs.writeFileSync(${JSON.stringify(sent)},fs.readFileSync(file,"utf8")+String.fromCharCode(10)+fs.readFileSync(0,"utf8"));
-console.log(JSON.stringify({type:"result",result:JSON.stringify({answer:"Fixture coded response."})}));`,{mode:0o755});
+console.log(JSON.stringify({type:"result",result:JSON.stringify({answer:"Fixture coded response."})}));`);
     vi.stubEnv("PATH",bin);
     const answered=await canonicalAsk("Write Python code for this fixture","claude");
     expect(answered.modelUsed).toBe("claude");expect(answered.reply).toBe("Fixture coded response.");

@@ -105,7 +105,8 @@ describe("MemoryForestAdapter", () => {
     expect(readdirSync(join(dir, "seoul", "05-daily"))).toEqual(["2026-12-30.md"]);
   });
 
-  it("goes on without a page or folder whose name it does not take, such as 10/3 in the Finder", async () => {
+  // Windows has no such names.
+  it.skipIf(process.platform === "win32")("goes on without a page or folder whose name it does not take, such as 10/3 in the Finder", async () => {
     writeFileSync(file("04-stm/plan.md"), "# Plan\nheron\n");
     writeFileSync(file("04-stm/회의 10:3.md"), "# 회의\nheron\n");
     mkdirSync(file("04-stm/etc."));

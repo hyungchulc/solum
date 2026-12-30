@@ -55,7 +55,7 @@ const ticks = async (count: number) => { for (let tick = 0; tick < count; tick++
 
 /** The real program, as an agent starts it. */
 async function stdio(name?: string) {
-  const program = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/mcpStdio.ts"], { cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "ignore"], env: { PATH: dir, HOME: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: workspace() } });
+  const program = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/mcpStdio.ts"], { cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "ignore"], env: { PATH: dir, HOME: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: workspace() } });
   programs.push(program);
   const lines = createInterface({ input: program.stdout! })[Symbol.asyncIterator]();
   const say = async (message: object) => { program.stdin!.write(JSON.stringify(message) + "\n"); return JSON.parse((await lines.next()).value as string); };

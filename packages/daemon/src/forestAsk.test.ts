@@ -59,7 +59,7 @@ const folder = { scope: { kind: "folders", folders: ["02-ltm"] }, mode: "read-on
 
 /** The real program, as an agent on this computer starts it. */
 async function stdio(name: string) {
-  const program = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/mcpStdio.ts"], { cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "ignore"], env: { PATH: dir, HOME: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: workspace() } });
+  const program = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/mcpStdio.ts"], { cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "ignore"], env: { PATH: dir, HOME: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: workspace() } });
   programs.push(program);
   const lines = createInterface({ input: program.stdout! })[Symbol.asyncIterator]();
   const say = async (message: object) => { program.stdin!.write(JSON.stringify(message) + "\n"); return JSON.parse((await lines.next()).value as string); };

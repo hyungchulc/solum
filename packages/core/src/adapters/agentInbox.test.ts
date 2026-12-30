@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,7 @@ import { updateSettings } from "../settings/settings.js";
 import { AgentInbox, INBOX_KINDS, INBOX_LIMITS, InboxRefusal, publicAddress } from "./agentInbox.js";
 import { checkScript, INBOX_SECRET, setupText, TEST_TASK, tunnelCommands } from "./agentInboxSetup.js";
 import { checkTunnels, TAILSCALE_APP } from "./tunnels.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, db: OneDb, inbox: AgentInbox, clock: number;
 const LEASE = INBOX_LIMITS.leaseMs;
@@ -21,7 +22,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum 작업함 ")); clock = Date.parse("2030-01-02T03:04:05Z");
   db = new OneDb({ workspaceDir: join(dir, "workspace") }); inbox = new AgentInbox(db, () => clock);
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const add = (name = "Pickle") => { const { agent, token } = inbox.add("pickle", name); return { id: agent.id, token }; };
 const post = (agent: string, text = "Book a table", key: string = crypto.randomUUID()) => inbox.post(agent, { text, key })!;
@@ -401,7 +402,7 @@ describe("the text for the agent", () => {
 
 it("says whether the tunnel programs are there and signed in, and only asks them", async () => {
   const bin = join(dir, "bin"), ran = join(dir, "ran");
-  const install = (name: string, then: string) => { writeFileSync(join(bin, name), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(ran)}, process.argv.slice(2).join(" ") + "\\n");${then}`); chmodSync(join(bin, name), 0o755); };
+  const install = (name: string, then: string) => { writeFileSync(join(bin, name), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(ran)}, process.argv.slice(2).join(" ") + "\\n");${then}`); runnable(join(bin, name)); };
   mkdirSync(bin);
   vi.stubEnv("PATH", bin); TAILSCALE_APP.path = join(dir, "none");
   expect(await checkTunnels()).toEqual([{ program: "tailscale", state: "missing" }, { program: "cloudflared", state: "missing" }]);

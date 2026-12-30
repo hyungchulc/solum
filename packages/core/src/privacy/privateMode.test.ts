@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,6 +11,7 @@ import { answerChat, type ChatRequest } from "../models/routing.js";
 import { SentLog } from "../models/sentLog.js";
 import { updateSettings } from "../settings/settings.js";
 import { PrivateCover, tryPrivateMode } from "./privateMode.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 const MAIL = "minsu.kim@example.com", PHONE = "010-1234-5678", CARD = "4111 1111 1111 1111", NAME = "김민수";
 
@@ -52,7 +53,7 @@ describe("a request in private mode", () => {
     writeFileSync(join(dir, name), `#!${process.execPath}
       const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"); fs.appendFileSync(${JSON.stringify(join(dir, "got"))}, JSON.stringify([process.argv.slice(2), input]) + "\\n");
       console.log(JSON.stringify({ type: "result", is_error: false, result: process.argv.includes("WebSearch") ? '{"answer":"Ask [EMAIL_1]","pages":[]}' : ${JSON.stringify(answer)}, usage: { input_tokens: 7, output_tokens: 3 } }));`);
-    chmodSync(join(dir, name), 0o755);
+    runnable(join(dir, name));
   }
   const got = () => { try { return readFileSync(join(dir, "got"), "utf8"); } catch { return ""; } };
   const ask = (extra: Partial<ChatRequest> = {}) => answerChat(db, { message: `Write to ${NAME} at ${MAIL}`, modelId: "claude", contextSnippets: [`${NAME}: ${PHONE}`], recordStats: stats, history: [{ from: "user", text: `My card is ${CARD}` }], ...extra });
@@ -62,7 +63,7 @@ describe("a request in private mode", () => {
     dir = mkdtempSync(join(tmpdir(), "solum-private-")); db = new OneDb({ workspaceDir: join(dir, "workspace") }); log = new SentLog(db); heard = "";
     vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9"); install("claude", "Dear [PERSON_1], mail [EMAIL_1] or call [PHONE_1].");
   });
-  afterEach(async () => { vi.unstubAllEnvs(); if (ollama) { ollama.closeAllConnections(); await new Promise((done) => ollama!.close(done)); ollama = undefined; } db.close(); rmSync(dir, { recursive: true, force: true }); });
+  afterEach(async () => { vi.unstubAllEnvs(); if (ollama) { ollama.closeAllConnections(); await new Promise((done) => ollama!.close(done)); ollama = undefined; } db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
   it("changes nothing while it is off", async () => {
     expect((await ask()).reply).toContain("[PERSON_1]"); for (const value of [MAIL, PHONE, CARD, NAME]) expect(got()).toContain(value);

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { updateSettings } from "../settings/settings.js";
 import { EVERY_MODEL, Harness } from "./harness.js";
 import { answerChat, classifyTask, type ChatRequest } from "./routing.js";
 import { budgetStatus, UsageLog } from "./usage.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
 let db: OneDb;
@@ -36,12 +37,12 @@ afterEach(() => {
   ollama.closeAllConnections();
   ollama.close();
   db.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 function install(command: string, script: string) {
   writeFileSync(join(dir, command), `#!${process.execPath}\nrequire("node:fs").readFileSync(0);\n${script}`);
-  chmodSync(join(dir, command), 0o755);
+  runnable(join(dir, command));
 }
 const claude = (result: object) => install("claude", `console.log(${JSON.stringify(JSON.stringify({ type: "result", is_error: false, ...result }))});`);
 const codex = (...events: object[]) => install("codex", `console.log(${JSON.stringify(events.map((event) => JSON.stringify(event)).join("\n"))});`);

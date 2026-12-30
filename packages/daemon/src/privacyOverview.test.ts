@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +6,7 @@ import { Conversations, encryptBackups, privacySummaryLine, privacySummaryMarkdo
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { backupPlace } from "./privacyOverview.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 /** In every made-up name, path, address and text, so that one of them in the summary is found however it got there. */
 const MARK = "zqxsecret";
@@ -15,7 +16,7 @@ beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), `solum-${MARK}-`));
   const bin = path.join(root, "bin");
   await mkdir(bin);
-  await writeFile(path.join(bin, "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  runnable(path.join(bin, "claude"), `#!${process.execPath}\nprocess.exit(1)\n`);
   vi.stubEnv("PATH", bin);
   vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   ctx = await createSolumContext({ workspaceDir: path.join(root, "workspace"), port: 0 });
@@ -27,7 +28,7 @@ afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
   vi.unstubAllEnvs();
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const ask = (headers: Record<string, string> = { "X-Solum-Request": "1" }) => fetch(`http://127.0.0.1:${ctx.port}/api/privacy-overview`, { headers });
@@ -48,7 +49,8 @@ describe("the privacy overview", () => {
     expect(line(before, "local.records")!.params).toEqual({ count: ctx.db.sqlite.prepare("SELECT COUNT(*) AS n FROM records").get()!.n });
     expect(line(before, "local.memory-pages")!.params!.count).toBeGreaterThanOrEqual(0);
     expect(line(before, "local.database.size")!.params!.megabytes).toBeGreaterThan(0);
-    expect(line(before, "local.database.plain")!.key).toBe("local.database.not-encrypted-private");
+    // Solum cannot tell on Windows who may read a file, and says the worse of the two.
+    expect(line(before, "local.database.plain")!.key).toBe(`local.database.not-encrypted-${process.platform === "win32" ? "shared" : "private"}`);
     expect(line(before, "can-leave.provider.claude")!.params).toEqual({ used: 0 });
     expect(line(before, "can-leave.provider.codex")).toBeUndefined();
     expect(line(before, "can-leave.ollama")).toBeUndefined();

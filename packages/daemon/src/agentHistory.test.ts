@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HistoryRun } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string, ctx: SolumContext, server: http.Server;
 const open = async () => {
@@ -29,7 +30,7 @@ beforeEach(async () => {
   writeFileSync(path.join(folder, "b.jsonl"), say("b", "api", "Build the api"));
   await open();
 });
-afterEach(async () => { await close(); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { await close(); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 async function call(method: string, what = "", body?: object, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}/api/agent-history${what}`, { method, headers: { "Content-Type": "application/json", ...headers }, ...(body && { body: JSON.stringify(body) }) });
@@ -43,7 +44,7 @@ const until = (state: string) => vi.waitFor(async () => { const { data } = await
 /** A stand-in for Claude that never answers, or answers with nothing to keep. */
 const claude = (answers: boolean) => {
   writeFileSync(path.join(dir, "claude"), `#!${process.execPath}\n${answers ? `require("node:fs").readFileSync(0); console.log(JSON.stringify({ type: "result", is_error: false, result: '{"items":[]}', usage: { input_tokens: 5, output_tokens: 1 } }));` : "setInterval(() => {}, 1000);"}`);
-  chmodSync(path.join(dir, "claude"), 0o755);
+  runnable(path.join(dir, "claude"));
 };
 
 it("looks, shows and makes only what was shown, and the user approves each page as any other", async () => {

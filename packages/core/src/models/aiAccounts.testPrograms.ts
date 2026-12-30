@@ -1,5 +1,6 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 /**
  * Stand-ins for `claude`, `codex` and, with `more`, `grok`. Who is signed in is in a file of the folder that they are told to use, as `who.json`, and every
@@ -63,5 +64,5 @@ else if (said === "login") fs.writeFileSync(path.join(home, "who.json"), fs.read
 else if (said === "logout") fs.rmSync(path.join(home, "who.json"), { force: true });
 else process.exit(2);
 `;
-  for (const [name, body] of Object.entries({ claude, codex, ...(more.grok && { grok }) })) { writeFileSync(join(dir, name), body); chmodSync(join(dir, name), 0o755); }
+  for (const [name, body] of Object.entries({ claude, codex, ...(more.grok && { grok }) })) runnable(join(dir, name), body);
 }

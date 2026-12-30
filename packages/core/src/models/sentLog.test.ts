@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import { answerChatFromWeb } from "./chatSources.js";
 import { answerFromRecords } from "./recordAnswers.js";
 import { answerChat, type ChatRequest } from "./routing.js";
 import { SentLog, type SentEntry } from "./sentLog.js";
+import { ending, removeProgram, runnable, unstartable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, db: OneDb, log: SentLog;
 const stats = { total: 0, tasks: 0, projects: 0, events: 0 };
@@ -21,14 +22,14 @@ function install(name: string, answer: string, then = "") {
     const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"), web = process.argv.includes("WebSearch"); fs.appendFileSync(${JSON.stringify(join(dir, "ran"))}, ${JSON.stringify(name)} + "\\n"); ${then}
     if (web) console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query: "heron flight" } }] } }));
     console.log(JSON.stringify({ type: "result", is_error: false, result: web ? '{"answer":"On Friday","pages":[{"title":"Birds","url":"https://birds.example/heron"}]}' : ${JSON.stringify(answer)}, usage: { input_tokens: 7, output_tokens: 3 } }));`);
-  chmodSync(join(dir, name), 0o755);
+  runnable(join(dir, name));
 }
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-sent-")); db = new OneDb({ workspaceDir: join(dir, "workspace") }); log = new SentLog(db);
   vi.stubEnv("PATH", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9");
   install("claude", "Fine");
 });
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 const entries = () => log.list().entries.reverse(), of = ({ usedFor, parts }: SentEntry) => [usedFor, parts.map(({ kind, count, names }) => [kind, count ?? null, names ?? null])];
 const ask = (extra: Partial<ChatRequest> = {}) => answerChat(db, { message: "SECRET QUESTION", modelId: "claude", contextSnippets: [], recordStats: stats, ...extra });
 
@@ -83,13 +84,13 @@ it("has it before the answer is there, and also what failed, was stopped or neve
   await vi.waitFor(() => expect(entries()).toHaveLength(3)); gone.abort(); await expect(waits).rejects.toThrow("stopped");
   expect(entries().map(({ status }) => status)).toEqual(["ok", "error", "stopped"]);
   // Nothing went anywhere, so there is nothing to tell.
-  rmSync(join(dir, "claude")); await expect(ask()).rejects.toThrow("not found"); await ask({ modelId: "solum-local" });
+  removeProgram(join(dir, "claude" + ending)); await expect(ask()).rejects.toThrow("not found"); await ask({ modelId: "solum-local" });
   expect(entries()).toHaveLength(3);
 });
 
 it("says that nothing was sent only when that is certain", async () => {
   updateSettings(db, { privacy: { keepSentText: true } });
-  writeFileSync(join(dir, "codex"), "#!/nowhere/interpreter\n"); chmodSync(join(dir, "codex"), 0o755);
+  unstartable(join(dir, "codex"));
   await expect(ask({ modelId: "codex" })).rejects.toThrow("could not start");
   // Nobody listens at this port any more. The second time, somebody takes the request and hangs up.
   const taken = createServer(); await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
@@ -110,7 +111,7 @@ it("sends nothing that it cannot write down", async () => {
 
 it("has every try of Auto", async () => {
   install("claude", "", "console.error('Broken'); process.exit(1);");
-  writeFileSync(join(dir, "codex"), `#!${process.execPath}\nconsole.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Yes" } })); console.log(JSON.stringify({ type: "turn.completed" }));`); chmodSync(join(dir, "codex"), 0o755);
+  writeFileSync(join(dir, "codex"), `#!${process.execPath}\nconsole.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Yes" } })); console.log(JSON.stringify({ type: "turn.completed" }));`); runnable(join(dir, "codex"));
   updateSettings(db, { models: { providerPriority: ["claude", "codex"] } });
   await ask({ modelId: "auto" });
   expect(entries().map(({ name, status, place }) => [name, status, place])).toEqual([["claude", "error", { at: "provider", name: "Claude" }], ["codex", "ok", { at: "provider", name: "Codex" }]]);

@@ -143,7 +143,7 @@ describe("old capture pictures", () => {
     const newPath = join(dir, after!.relativePath);
     expect(existsSync(newPath)).toBe(true);
     // The new file is this run's own file: private permissions, one link, and no temporary folder left behind.
-    expect(statSync(newPath).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(newPath).mode & 0o777).toBe(0o600); // Windows has no file modes.
     expect(statSync(newPath).nlink).toBe(1);
     expect(readdirSync(join(dir, "uploads"))).toEqual([basename(after!.relativePath)]);
     expect(pendingCount()).toBe(0);

@@ -1,6 +1,6 @@
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { beginIncognito } from "../incognito/session.js";
@@ -10,6 +10,7 @@ import { updateSettings } from "../settings/settings.js";
 import { isOtherPersons } from "./bootstrap.js";
 import { goOnWithHistoryPages, historyRuns, makeHistoryPages, pauseHistoryPages, previewHistoryPages, startHistoryPages, takeBackHistoryPages, type HistoryAsk, type HistoryMaker } from "./pages.js";
 import { sourceIdOf } from "./sources.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, home: string, db: OneDb, hub: MemoryHub, computer: { home: string; env: {}; platform: "linux" };
 beforeEach(async () => {
@@ -22,7 +23,7 @@ beforeEach(async () => {
   vi.stubEnv("PATH", dir);
   histories();
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 const app = () => join(home, "work", "app"), api = () => join(home, "work", "api");
 const session = (folder: string, id: string) => join(home, ".claude", "projects", folder, `${id}.jsonl`);
@@ -66,7 +67,7 @@ function claude(...replies: string[]) {
     const asked = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
     fs.writeFileSync(file, JSON.stringify([...asked, fs.readFileSync(0, "utf8")]));
     console.log(JSON.stringify({ type: "result", is_error: false, result: JSON.parse(fs.readFileSync(${JSON.stringify(join(dir, "replies.json"))}, "utf8"))[asked.length] ?? "?", usage: { input_tokens: 5, output_tokens: 1 } }));`);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
 }
 const asked = () => (existsSync(join(dir, "asked.json")) ? JSON.parse(readFileSync(join(dir, "asked.json"), "utf8")) as string[] : []);
 const items = (...list: [string, string, unknown][]) => JSON.stringify({ items: list.map(([kind, text, from]) => ({ kind, text, from })) });
@@ -100,7 +101,7 @@ it("makes a page for each folder without any model, and the memory holds none be
 
 Made by Solum from earlier conversations with Claude Code, Codex on this computer. No model was used: this is only what was worked on, and when.
 
-- Folder: ~/work/app
+- Folder: ~${sep}work${sep}app
 - First conversation: 2026-10-01
 - Last conversation: 2026-12-01
 

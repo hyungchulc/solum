@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { liveActivity } from "./activity.js";
 import { INBOX_SERVER_LIMITS } from "./inboxServer.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let workspaceDir: string, ctx: SolumContext, server: http.Server, port: number;
 const freePort = () => new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
@@ -25,7 +26,7 @@ afterEach(async () => {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
-  await rm(workspaceDir, { recursive: true, force: true });
+  await rm(workspaceDir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 /** The app. */
@@ -495,7 +496,7 @@ describe("the inbox for agents outside", () => {
     const bin = path.join(workspaceDir, "bin"), ran = path.join(workspaceDir, "ran");
     await mkdir(bin);
     await writeFile(path.join(bin, "tailscale"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(ran)}, process.argv.slice(2).join(" "));console.log('{"BackendState":"NeedsLogin"}')`);
-    await chmod(path.join(bin, "tailscale"), 0o755);
+    runnable(path.join(bin, "tailscale"));
     vi.stubEnv("PATH", bin); TAILSCALE_APP.path = path.join(bin, "none");
     await ok("GET", "");
     for (const [method, route] of [["GET", "/tunnels"], ["GET", "/funnel"], ["POST", "/funnel"], ["DELETE", "/funnel"], ["POST", "/check"], ["PATCH", ""]] as const) expect((await app(method, route, method === "GET" ? undefined : {}, { "X-Solum-Request": "" })).status, method + route).toBe(403);
@@ -574,7 +575,7 @@ describe("the inbox for agents outside", () => {
         expect([(await outside("GET", "/v1/inbox/count", { token })).status, (await outside("POST", "/v1/inbox/claim", { token, body: {} })).status]).toEqual([401, 401]);
         port = here;
         expect([(await outside("GET", "/v1/inbox/count", { token: other.token })).status, (await claim(token)).id]).toEqual([401, task.id]);
-      } finally { port = here; await next.inboxServer.close(); next.db.close(); await rm(dir, { recursive: true, force: true }); }
+      } finally { port = here; await next.inboxServer.close(); next.db.close(); await rm(dir, { recursive: true, force: true, maxRetries: 10 }); }
       expect((await app("POST", `/agents/${id}/tasks`, { text: "x", key: "k" }, { "X-Solum-Workspace": "another" })).status).toBe(409); expect((await mine(id)).tasks).toHaveLength(1);
     });
 

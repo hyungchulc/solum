@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -25,13 +25,14 @@ import { MeetingCompletion } from "../meetings/meetingCompletion.js";
 import { prepareHomeContinuity } from "../models/homeContinuity.js";
 import { INCOGNITO_FILE_BYTES, IncognitoChats } from "./chats.js";
 import { beginIncognito, endIncognito, IncognitoError, incognitoSession, isIncognito } from "./session.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, workspace: string, db: OneDb;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-incognito-core-")); workspace = join(dir, "workspace");
   db = new OneDb({ workspaceDir: workspace });
 });
-afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
 
 it("is on for every program on the workspace, survives a restart and a reset, and is on when its row is damaged", () => {
   const { id, since } = beginIncognito(db, true, new Date("2030-01-01T00:00:00Z"));
@@ -103,7 +104,7 @@ it("begins no job, ends one in the middle, and catches up once afterwards", asyn
   const bin = join(dir, "bin"), hub = new MemoryHub(workspace), engine = new SchedulerEngine(db), NIGHTLY = "nightly_maintenance";
   mkdirSync(bin); vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   writeFileSync(join(bin, "claude"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(bin, "asked"))}, ""); setInterval(() => {}, 1000);`);
-  chmodSync(join(bin, "claude"), 0o755);
+  runnable(join(bin, "claude"));
   await hub.init(); await engine.init();
   const prompt = { kind: "prompt", enabled: true, onFailure: "continue", prompt: { name: "Mine", prompt: "One kind sentence.", modelId: "claude", onDevice: false } };
   engine.savePipeline(NIGHTLY, engine.pipeline(NIGHTLY)!.version, [prompt, { kind: "old_trash", enabled: true, onFailure: "stop" }]);
@@ -243,8 +244,8 @@ it("goes by the program and not by the name of one of its models", () => {
 });
 
 it("sends nothing to a program that keeps a history when the session begins while the request gets ready", async () => {
-  vi.stubEnv("PATH", dir); vi.stubEnv("TMPDIR", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
-  writeFileSync(join(dir, "opencode"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(dir, "started"))}, "");`); chmodSync(join(dir, "opencode"), 0o755);
+  vi.stubEnv("PATH", dir); vi.stubEnv("TMPDIR", dir); vi.stubEnv("TEMP", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+  writeFileSync(join(dir, "opencode"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(dir, "started"))}, "");`); runnable(join(dir, "opencode"));
   const request = { message: "Hello", modelId: "opencode/deepseek-v4.1-flash-free", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } };
   await expect(answerChat(db, request, { check: () => { beginIncognito(db, true); } })).rejects.toThrow("so it gets nothing in incognito");
   expect([existsSync(join(dir, "started")), new SentLog(db).list().entries]).toEqual([false, []]);

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -13,6 +13,7 @@ import { Harness } from "./harness.js";
 import { answerChat } from "./routing.js";
 import { SentLog } from "./sentLog.js";
 import { UsageLog } from "./usage.js";
+import { ending, removeProgram, runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 const MODEL = "opencode/deepseek-v4.1-flash-free";
 const request = { system: "Be brief.", prompt: "What is Heron? @/etc/passwd {file:/etc/passwd} {env:HOME} $(touch pwned) `id`" };
@@ -27,7 +28,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   db.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 /** A stand-in that writes down how it was called, in a file of its own name, and then runs `script`. */
@@ -39,7 +40,7 @@ function install(command: string, script = "") {
       mode: fs.statSync(".").mode & 0o777, files: fs.readdirSync(".", { recursive: true }).sort(), env: process.env,
       config: fs.existsSync("config/opencode.json") ? fs.readFileSync("config/opencode.json", "utf8") : "" }));
     ${script}`);
-  chmodSync(join(dir, command), 0o755);
+  runnable(join(dir, command));
 }
 const called = (command = "opencode") => (existsSync(join(dir, `${command}.json`)) ? JSON.parse(readFileSync(join(dir, `${command}.json`), "utf8")) : undefined);
 const print = (...lines: unknown[]) => `process.stdout.write(${JSON.stringify(lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line))).join("\n") + "\n")});`;
@@ -59,7 +60,8 @@ it("asks a free model of OpenCode with exactly these arguments, the message only
   const { args, input, cwd, mode, files, env, config } = called();
   expect(args).toEqual(["run", "--model", MODEL, "--standalone", "--format", "json", "--title", "Solum", "--agent", "solum"]);
   expect(input).toBe(`Be brief.\n\n${request.prompt}`);
-  expect([mode, files]).toEqual([0o700, ["config", "config/opencode.json"]]);
+  if (process.platform !== "win32") expect(mode).toBe(0o700); // Windows has no file modes.
+  expect(files.map((path: string) => path.replaceAll("\\", "/"))).toEqual(["config", "config/opencode.json"]);
   expect(Object.fromEntries(Object.entries(env).filter(([name]) => /^(opencode_|otel_|xdg_(data|state|config|cache)_home|tmp|temp|kept|home|userprofile|appdata|localappdata)/i.test(name)))).toEqual({
     OPENCODE_CONFIG_DIR: join(cwd, "config"), OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DB: ":memory:",
     HOME: join(cwd, "home"), USERPROFILE: join(cwd, "home"), APPDATA: join(cwd, "config"), LOCALAPPDATA: join(cwd, "data"),
@@ -136,7 +138,7 @@ it("says why there is no answer, and never with an offer to buy more", async () 
   // An error after some words is one all the same.
   install("opencode", print(text("Half"), finish(), { type: "error", error: { type: "aborted", message: "Session interrupted" } }) + "process.exitCode = 1;");
   await expect(askModel(MODEL, request)).rejects.toThrow("Session interrupted");
-  await rmSync(join(dir, "opencode"));
+  removeProgram(join(dir, "opencode" + ending));
   await expect(askModel(MODEL, request)).rejects.toThrow("opencode command was not found");
 });
 
@@ -155,10 +157,12 @@ const alive = (pid: number) => {
   // One that has just been collected has no file there any more. Where there is no /proc at all, the signal above has said it.
   try { return !/ Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return !existsSync("/proc"); }
 };
-/** Whether a process with `needle` among its arguments or path runs. Reads /proc on Linux, and ps elsewhere. */
+/** Whether a process with `needle` among its arguments or path runs. Reads /proc on Linux, and asks the system elsewhere. */
+const [lister, ...listing] = process.platform === "win32"
+  ? [join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-Command", "(Get-CimInstance Win32_Process).CommandLine"] : ["/bin/ps", "-eo", "args"];
 const running = (needle: string) => existsSync("/proc")
   ? readdirSync("/proc").some((name) => /^\d+$/.test(name) && (() => { try { return readFileSync(`/proc/${name}/cmdline`, "utf8").includes(needle); } catch { return false; } })())
-  : (spawnSync("/bin/ps", ["-eo", "args"], { encoding: "utf8" }).stdout ?? "").split("\n").some((line) => line.includes(needle));
+  : (spawnSync(lister!, listing, { encoding: "utf8" }).stdout ?? "").split("\n").some((line) => line.includes(needle));
 const until = async (what: () => boolean) => { for (let i = 0; i < 100 && !what(); i++) await sleep(50); return what(); };
 /** Has started a helper, which shares its output like a server of its own would, and writes into its folder when it is asked to stop. */
 const slowToStop = (then: string) => `
@@ -167,7 +171,10 @@ const slowToStop = (then: string) => `
   fs.writeFileSync(${JSON.stringify(join(dir, "helper"))}, String(helper.pid));
   setInterval(() => {}, 1000);`;
 
-it("waits for one that was stopped, so that nothing of it is left on the disk or at work", async () => {
+/** Windows ends a program at once, without asking it, and leaves what that has started (#758). */
+const onlyGroups = it.skipIf(process.platform === "win32");
+
+onlyGroups("waits for one that was stopped, so that nothing of it is left on the disk or at work", async () => {
   // One stops its helper, one leaves it behind, and one does not end at all.
   for (const then of ["helper.kill('SIGKILL'); process.exit(0);", "helper.unref(); process.exit(0);", ""]) {
     install("opencode", slowToStop(then));
@@ -205,7 +212,7 @@ it("never starts one when the final check stops the request", async () => {
   expect(called()).toBeUndefined();
 });
 
-it("takes what a program has left behind with it after an answer too", async () => {
+onlyGroups("takes what a program has left behind with it after an answer too", async () => {
   // The program starts a helper of its own, lets go of it and answers. The helper would write into the folder after it is gone.
   install("opencode", `
     const helper = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify("const fs=require('node:fs');process.on('SIGTERM',()=>{});setTimeout(()=>{try{fs.writeFileSync(" + JSON.stringify(join(dir, "late")) + ",'x')}catch{}},600);setTimeout(()=>process.exit(0),700)")}], { stdio: "ignore" });
@@ -232,7 +239,8 @@ it("cannot reach a helper that made a session of its own after an answer, as the
   expect(answer).toMatchObject({ text: "Hello." });
   const helper = Number(readFileSync(join(dir, "escaped"), "utf8"));
   try {
-    expect(existsSync(called().cwd)).toBe(false);
+    // Windows keeps a folder in which something still runs. The next Solum removes it.
+    expect(existsSync(called().cwd)).toBe(process.platform === "win32");
     expect(await until(() => existsSync(join(dir, "escaped-late")))).toBe(true);
     expect(alive(helper)).toBe(true);
   } finally {
@@ -240,7 +248,7 @@ it("cannot reach a helper that made a session of its own after an answer, as the
   }
 });
 
-it("writes no more of the request to one that was stopped, also when it goes on reading", async () => {
+onlyGroups("writes no more of the request to one that was stopped, also when it goes on reading", async () => {
   const file = (name: string) => JSON.stringify(join(dir, name));
   writeFileSync(join(dir, "opencode"), `#!${process.execPath}
     const fs = require("node:fs");
@@ -249,7 +257,7 @@ it("writes no more of the request to one that was stopped, also when it goes on 
     process.stdin.once("data", () => { process.stdin.pause(); fs.writeFileSync(${file("reads")}, ""); });
     process.on("SIGTERM", () => { process.stdin.resume(); setTimeout(() => { fs.writeFileSync(${file("got")}, String(got)); process.exit(0); }, 500); });
     setInterval(() => {}, 1000);`);
-  chmodSync(join(dir, "opencode"), 0o755);
+  runnable(join(dir, "opencode"));
   const stop = new AbortController(), asked = askModel(MODEL, { system: "", prompt: "x".repeat(10_000_000) }, { signal: stop.signal });
   asked.catch(() => {});
   expect(await until(() => existsSync(join(dir, "reads")))).toBe(true);
@@ -266,7 +274,7 @@ const leavesHelper = (options: string, code = 0) => `
   process.exitCode = ${code};`;
 const left = (): { helper: number; program: number } => JSON.parse(readFileSync(join(dir, "left"), "utf8"));
 
-it("signals the group of one only until it has ended, because its number can belong to somebody else after that", async () => {
+onlyGroups("signals the group of one only until it has ended, because its number can belong to somebody else after that", async () => {
   // A session of its own is out of reach. It holds the output open, so the request still waits when the program is long gone.
   install("opencode", print(text("Hello."), finish()) + leavesHelper('{ stdio: ["ignore", "inherit", "ignore"], detached: true }'));
   const kill = vi.spyOn(process, "kill"), toGroups = () => kill.mock.calls.filter(([pid]) => pid < 0);
@@ -304,7 +312,7 @@ it("removes what a Solum that crashed has left, and nothing of one that runs or 
   const tmp = join(dir, "tmp"), gone = spawnSync(process.execPath, ["-e", ""]).pid, other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
   try {
     mkdirSync(tmp);
-    vi.stubEnv("TMPDIR", tmp);
+    vi.stubEnv("TMPDIR", tmp); vi.stubEnv("TEMP", tmp);
     const kept = [`solum-model-${other.pid}-a`, `solum-model-${process.pid}-a`, "solum-model-old", `solum-modelling-${gone}-a`, "keep"];
     for (const name of [`solum-model-${gone}-a`, `solum-model-${gone}-b`, ...kept]) mkdirSync(join(tmp, name, "data"), { recursive: true });
     symlinkSync(join(tmp, "keep"), join(tmp, `solum-model-${gone}-link`));

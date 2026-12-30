@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBackup, prepareRestore, startChatQueue } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { runnable, unstartable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string, ctx: SolumContext, server: http.Server, ollama: http.Server, local: { name: string; remote_host?: string; says?: string; fails?: string }[], asked: string[];
 
@@ -49,13 +50,13 @@ beforeEach(async () => {
 afterEach(async () => {
   await stop();
   ollama.closeAllConnections(); ollama.close();
-  vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true });
+  vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 function program(name: string, script: string) {
   // A question about the sign-in ("claude auth status", "codex login status") asks nobody anything.
   writeFileSync(join(dir, name), `#!${process.execPath}\nconst aboutSignIn = ["auth", "login"].includes(process.argv[2]); if (aboutSignIn) process.exit(0);\n${script}`);
-  chmodSync(join(dir, name), 0o755);
+  runnable(join(dir, name));
 }
 const connection = (now: "on" | "off" | string) => writeFileSync(join(dir, "connection"), now === "on" ? "" : now === "off" ? "API Error: Unable to connect to API (ENOTFOUND)" : now);
 const got = () => (existsSync(join(dir, "got")) ? readFileSync(join(dir, "got"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string) : []);
@@ -343,7 +344,7 @@ async function withServices(work: (services: { set(ways: Partial<Record<"claude"
     // The words sound like no connection at all, but the service has it.
     else if (claude) deliver("claude", [{ type: "result", is_error: claude === "broken", result: claude === "broken" ? "API Error: Connection error." : "Answer" }]);
     // Codex proves it only by not starting.
-    if (codex === "refused") writeFileSync(join(dir, "codex"), "#!/nowhere/node\n");
+    if (codex === "refused") unstartable(join(dir, "codex"));
     else if (codex) {
       deliver("codex", [{ type: "thread.started" }, { type: "turn.started" }, ...(codex === "broken" ? [{ type: "turn.failed", error: { message: "error sending request for url (https://chatgpt.com/x)" } }]
         : [{ type: "item.completed", item: { type: "agent_message", text: "Answer" } }, { type: "turn.completed" }])]);
@@ -441,8 +442,9 @@ it("does not send again what was answered when Solum was killed before it kept t
         if (reply === "Answer") process.kill(process.pid, "SIGKILL");
       }, Date.now, () => "10.0.0.2").run(new AbortController().signal);`);
     // Not in this process, whose server has to answer.
-    const signal = await new Promise((resolve) => spawn(process.execPath, ["--no-warnings", script], { stdio: "inherit" }).on("close", (_, by) => resolve(by)));
-    expect([signal, arrived]).toEqual(["SIGKILL", ["claude"]]);
+    const end = await new Promise((resolve) => spawn(process.execPath, ["--no-warnings", script], { stdio: "inherit" }).on("close", (code, by) => resolve(by ?? code)));
+    // A program of Windows that ends itself like this has a number for it and no signal.
+    expect([end, arrived]).toEqual([process.platform === "win32" ? 1 : "SIGKILL", ["claude"]]);
     await start();
     await run(); await run();
     expect([arrived, await queueOf(id)]).toEqual([["claude"], [["Once", "held", "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself."]]]);
@@ -691,7 +693,7 @@ it("canonical named selection never uses Auto or offline-local after a certified
 
 it("canonical Auto falls through a first process that never starts, but respects revoked candidate scope",async()=>{
   await models({providerPriority:["codex","claude"],autoDifficulty:false});
-  writeFileSync(join(dir,"codex"),"#!/solum-candidate-not-installed/node\n");
+  unstartable(join(dir,"codex"));
   const second=join(dir,"claude-after-no-start");
   fakeDirect("claude",JSON.stringify({answer:"Allowed after no process"}),second);
   expect(await canonicalSend("First binary cannot launch")).toMatchObject({status:200,data:{reply:"Allowed after no process",modelUsed:"claude"}});

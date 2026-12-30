@@ -1,10 +1,11 @@
-import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { detectOnboardingConnections } from "./connections.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
 
@@ -16,12 +17,12 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 function install(command: string, script: string) {
   writeFileSync(join(dir, command), `#!${process.execPath}\n${script}`);
-  chmodSync(join(dir, command), 0o755);
+  runnable(join(dir, command));
 }
 
 describe("detectOnboardingConnections", () => {

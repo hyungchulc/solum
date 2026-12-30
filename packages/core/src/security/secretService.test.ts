@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it as each } from "vitest";
 import { Credentials, systemVault } from "./credentials.js";
 import { KeychainVault, keychainAccount } from "./keychain.js";
 import { SecretServiceVault, hasKeyringIndex, secretServiceAvailable, type SecretToolRun } from "./secretService.js";
 
+/** Only a Linux desktop has this keyring, and the folder beside it is checked by file modes, which Windows does not have. */
+const it = each.skipIf(process.platform === "win32") as typeof each;
 const SERVICE = "com.solum.credentials";
 
 function fakeSecretTool() {

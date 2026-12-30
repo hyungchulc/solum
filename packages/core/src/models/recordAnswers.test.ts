@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { RecordSearch } from "../db/recordSearch.js";
 import { updateSettings } from "../settings/settings.js";
 import { answerFromRecords, type RecordQuestion } from "./recordAnswers.js";
 import { UsageLog } from "./usage.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
 let db: OneDb;
@@ -25,7 +26,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   db.close();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 /** A stand-in for Claude that gives these replies in turn and keeps what it was asked. */
@@ -37,7 +38,7 @@ function claude(...replies: string[]) {
     const result = ${JSON.stringify(replies)}[asked.length];
     fs.writeFileSync(file, JSON.stringify([...asked, fs.readFileSync(0, "utf8")]));
     console.log(JSON.stringify({ type: "result", is_error: result === undefined, result: result ?? "No more replies.", usage: { input_tokens: 5, output_tokens: 1 } }));`);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
 }
 const asked = () => JSON.parse(readFileSync(join(dir, "asked.json"), "utf8")) as string[];
 const ask = (question: Partial<RecordQuestion> = {}) =>

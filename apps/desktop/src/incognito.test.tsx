@@ -2,7 +2,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +12,7 @@ import App from './App'
 import { CHAT_DRAFT_KEY } from './chatDraft'
 import { initializeI18n } from './i18n'
 import { microphone } from './microphone'
+import { runnable } from '../../../scripts/testing/stand-in.mjs'
 
 // The whole app against the real solumd, with a program that stands in for a model.
 // Looking through the whole app by role is slow, and each answer comes from another process.
@@ -41,7 +42,7 @@ beforeEach(async () => {
     // The decision whether to look on the web is asked with WebSearch as its only tool, and wants JSON. Nothing has to be looked up here.
     const result = process.argv.includes("WebSearch") ? JSON.stringify({ answer: "", pages: [] }) : "Heard you.";
     console.log(JSON.stringify({ type: "result", is_error: false, result }));`)
-  chmodSync(join(bin, 'claude'), 0o755)
+  runnable(join(bin, 'claude'))
   const free = createServer().listen(0, '127.0.0.1')
   await once(free, 'listening')
   const { port } = free.address() as AddressInfo
@@ -49,7 +50,7 @@ beforeEach(async () => {
   let log = ''
   daemon = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', 'src/server.ts'], {
     cwd: join(import.meta.dirname, '../../../packages/daemon'), stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
+    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
   })
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on('data', part => { log += part })
   await vi.waitFor(() => { if (!log.includes('listening on')) throw new Error('solumd is not ready: ' + log) }, { timeout: 15_000, interval: 50 })

@@ -310,7 +310,7 @@ describe("where the key is", () => {
     await createBackup(db, join(dir, "backups"));
     const has = filesIn(dir).filter((path) => Object.values(TEST_KEYS).some((key) => readFileSync(path).includes(key)));
     expect(has).toHaveLength(4);
-    for (const path of has) { expect(path).toContain(join("workspace", API_KEYS_FOLDER)); expect(statSync(path).mode & 0o077).toBe(0); }
+    for (const path of has) { expect(path).toContain(join("workspace", API_KEYS_FOLDER)); if (process.platform !== "win32") expect(statSync(path).mode & 0o077).toBe(0); }
     expect(JSON.stringify([keys.list(), keys.models(), vi.mocked(console.error).mock.calls, vi.mocked(console.log).mock.calls])).not.toMatch(/sk-|xai-Grok|AIza/);
   });
 

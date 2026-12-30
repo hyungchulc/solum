@@ -113,7 +113,7 @@ async function start(workspaceDir, home) {
   const port = await freePort(), began = performance.now();
   const child = spawn(process.execPath, [path.join(repo, "packages/daemon/dist/server.js")], {
     // Only what Node needs. No CLI of the user is found, so none is asked.
-    env: { PATH: path.dirname(process.execPath), HOME: home, SOLUM_WORKSPACE_DIR: workspaceDir, SOLUM_PORT: String(port) }, stdio: ["ignore", "ignore", "pipe"],
+    env: { PATH: path.dirname(process.execPath), HOME: home, USERPROFILE: home, SOLUM_WORKSPACE_DIR: workspaceDir, SOLUM_PORT: String(port) }, stdio: ["ignore", "ignore", "pipe"],
   });
   let problem = "";
   child.stderr.on("data", (part) => { problem = (problem + part).slice(-2_000); });
@@ -196,7 +196,7 @@ export async function measure(size, { rounds, idleMs }) {
     return { size, ...SIZES[size], idleMs, idleKeptRecords, results };
   } finally {
     await stop(child);
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 10 });
   }
 }
 

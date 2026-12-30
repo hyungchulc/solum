@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, normalize, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBackup } from "../backup/backup.js";
 import { encryptBackups, stopEncryptingBackups } from "../backup/encryption.js";
@@ -9,6 +9,7 @@ import { OneDb } from "../db/oneDb.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
 import { updateSettings } from "../settings/settings.js";
 import { APP_NAMES, appFolders, findPlaces, planRemoval, trashCommand, type Computer, type PlaceKind } from "./places.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let base: string, home: string, workspace: string, db: OneDb, computer: Computer;
 beforeEach(() => {
@@ -21,7 +22,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   try { db.close(); } catch { /* Closed by the test. */ }
-  rmSync(base, { recursive: true, force: true });
+  rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const put = (path: string, content = "x") => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, content); };
@@ -107,7 +108,7 @@ describe("the places of Solum", () => {
 
   it("know a workspace behind a link, and another one in the usual place", async () => {
     db.close();
-    symlinkSync(join(base, "disk"), join(base, "link"));
+    symlinkSync(join(base, "disk"), join(base, "link"), "dir");
     mkdirSync(join(base, "disk"));
     db = new OneDb({ workspaceDir: join(base, "link") });
     const { places } = await look();
@@ -228,7 +229,7 @@ describe("the places of Solum", () => {
   it("have what the system keeps for the app, but nothing of others", async () => {
     put(join(home, "Library/WebKit/dev.solum.app/LocalStorage/x"), "12345"); put(join(home, "Library/Preferences/dev.solum.app.plist")); put(join(home, "Library/Caches/solum-desktop/x"));
     put(join(home, "Library/WebKit/dev.solum.application/x")); put(join(home, "Library/Caches/com.example/x"));
-    expect((await of("app_data")).map(({ path, bytes }) => [path, bytes])).toEqual([
+    expect((await of("app_data")).map(({ path, bytes }) => [normalize(path), bytes])).toEqual([
       [join(home, "Library/WebKit/dev.solum.app"), 5], [join(home, "Library/Preferences/dev.solum.app.plist"), 1], [join(home, "Library/Caches/solum-desktop"), 1],
     ]);
   });
@@ -260,7 +261,7 @@ describe("what the user has connected", () => {
     for (const dir of [inside, cache(), `${inside}/`, `${cache()}/x/../wiki`, join(base, "link"), join(base, "lib/Caches/dev.solum.app/wiki"), join(home, "library/CACHES/Dev.Solum.App/wiki"), join(cache(), "not there now"), join(home, "Library")]) {
       memory(dir);
       const list = await look(), found = list.places.find(({ kind }) => kind === "app_data")!;
-      expect([dir, found.items, found.stays]).toEqual([dir, [], [dir.replace(/\/$/, "").replace("x/../", "")]]);
+      expect([dir, found.items, found.stays]).toEqual([dir, [], [resolve(dir)]]);
       expect(() => planRemoval(list, list.digest, [found.id])).toThrow("not Solum's");
     }
     // One with nearly the same name is another.
@@ -358,7 +359,10 @@ describe("the plan", () => {
     put(join(home, "Library/Caches/dev.solum.app/x")); put(join(workspace, "my.txt"));
     const list = await look(), [mine, cache] = list.places;
     const [one, two] = planRemoval(list, list.digest, [cache!.id, mine!.id]);
-    expect(one).toEqual({ kind: "app_data", folders: [{ from: join(home, "Library/Caches"), names: ["dev.solum.app"] }], commands: [`mv -n '${cache!.path}' ~/.Trash/'dev.solum.app (Caches)'`] });
+    expect(one).toEqual({ kind: "app_data", folders: [{ from: expect.any(String), names: ["dev.solum.app"] }],
+      // A path of Windows is none for a Mac, so it gets no command there.
+      ...(process.platform !== "win32" && { commands: [`mv -n '${cache!.path}' ~/.Trash/'dev.solum.app (Caches)'`] }) });
+    expect(normalize(one!.folders[0]!.from)).toBe(join(home, "Library/Caches"));
     // The workspace has the work of the user, so there is no command for it.
     expect(two).toEqual({ kind: "workspace", folders: [{ from: workspace, names: ["solum.db", "solum.db-shm", "solum.db-wal"] }], stays: ["my.txt"] });
     expect(planRemoval(list, list.digest, [])).toEqual([]);
@@ -376,7 +380,7 @@ describe("the plan", () => {
     const bin = join(base, "bin"), trash = join(base, "fake/.Trash");
     mkdirSync(bin); mkdirSync(trash, { recursive: true });
     // Stands in for the program of the system, and says exactly what it was given.
-    writeFileSync(join(bin, "gio"), `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv.slice(2)))\n`, { mode: 0o755 });
+    runnable(join(bin, "gio"), `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv.slice(2)))\n`);
     const names = ["-rf", "--", "two  words", "$(touch pwned)", "`touch pwned`", "$HOME", "~", "*", "a;touch pwned", "a&&touch pwned|x", "''", "'; touch pwned; '", '"', "#", "한글 é 日本", "%PATH%", "{a,b}", "🌲"];
     for (const [index, name] of names.entries()) {
       const path = join(base, `in${index}`, name), env = { ...process.env, HOME: join(base, "fake"), PATH: `${bin}:${process.env.PATH}` };
@@ -397,7 +401,7 @@ describe("the plan", () => {
   });
 
   it("gives commands that a shell reads as exactly one path, and changes nothing itself", async () => {
-    const odd = join(base, `it's $(touch pwned) "x" \`y\` ; rm`), trash = join(base, "fake/.Trash");
+    const odd = join(base, `it's $(touch pwned) ${process.platform === "win32" ? "x" : '"x"'} \`y\` ; rm`), trash = join(base, "fake/.Trash");
     put(join(odd, "x")); mkdirSync(trash, { recursive: true });
     const before = files(base), command = trashCommand({ path: odd, folder: true }, "darwin")!;
     expect(files(base)).toEqual(before);

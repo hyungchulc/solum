@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { Conversations } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
@@ -337,7 +337,7 @@ it("keeps excluded, private and secret content out of staging and the handover p
   // Tool calls and output are staged as data and are never in the transcript as something the owner said.
   const toolRows = stagedRows().filter((row) => row.role === "tool");
   expect(toolRows.length).toBeGreaterThan(0);
-  expect(toolRows.some((row) => String(row.text).includes(`[tool_use Bash]`) && String(row.text).includes(marker))).toBe(true);
+  expect(toolRows.some((row) => String(row.text).includes(`[tool_use Bash]`) && String(row.text).includes(JSON.stringify(marker).slice(1, -1)))).toBe(true);
   const spoken = seen.calls.flatMap(linesOf);
   expect(spoken.every((line) => line.role === "owner" || line.role === "agent")).toBe(true);
   expect(spoken.every((line) => !line.text.includes(marker) && !line.text.includes("[tool_use") && !line.text.includes("[tool_result"))).toBe(true);
@@ -373,7 +373,8 @@ it("hands the batch to the Memory Forest with forest intake, verifies the forest
   const run = async (args: string[]) => {
     calls.push(args);
     const transcript = args.find((arg) => arg.startsWith("--transcript="))!.slice("--transcript=".length);
-    expect(statSync(transcript).mode & 0o777).toBe(0o600);
+    // Windows has no file modes.
+    if (process.platform !== "win32") expect(statSync(transcript).mode & 0o777).toBe(0o600);
     const lines = readFileSync(transcript, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { id: string; role: string; text: string; session: string; at: string });
     expect(lines.length).toBe(6);
     expect(lines.every((line) => line.role === "owner" || line.role === "agent")).toBe(true);
@@ -388,7 +389,7 @@ it("hands the batch to the Memory Forest with forest intake, verifies the forest
     "intake", "--from=jsonl", "--as=solum", expect.stringMatching(/^--transcript=.+handover-solum-[0-9a-f]{12}\.jsonl$/), "--once", `--root=${preview.forest.real}`, "--json",
   ]);
   const handoverFile = args[3]!.slice("--transcript=".length);
-  expect(handoverFile.startsWith(join(db.workspaceDir, "forest") + "/")).toBe(true);
+  expect(handoverFile.startsWith(join(db.workspaceDir, "forest") + sep)).toBe(true);
   expect(existsSync(handoverFile)).toBe(false);
   expect(readdirSync(join(db.workspaceDir, "forest"))).toEqual([]);
 });

@@ -191,7 +191,7 @@ it("ends with a solumd that is killed: what keeps the processor busy goes when t
   /** The real solumd. */
   const solumd = async () => {
     const child = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/server.ts"], {
-      cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "pipe", "pipe"], env: { PATH: tmp, HOME: root, USERPROFILE: root, TMPDIR: tmp, SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" },
+      cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "pipe", "pipe"], env: { PATH: tmp, HOME: root, USERPROFILE: root, TMPDIR: tmp, TEMP: tmp, SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1" },
     });
     let log = "";
     for (const stream of [child.stdout, child.stderr]) stream.on("data", (part) => { log += part; });

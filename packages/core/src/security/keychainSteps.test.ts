@@ -4,8 +4,11 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it as each, vi } from "vitest";
 import { KeychainVault, keychainAccount, type SecurityRun } from "./keychain.js";
+
+/** Only a Mac has this keychain, and the folder beside it is checked by file modes, which Windows does not have. */
+const it = each.skipIf(process.platform === "win32");
 
 /** Every step that changes something asks here first, so that a test can stop the vault in front of it or right after it. */
 const steps = vi.hoisted(() => ({ at: 0, stopAt: 0, after: false, dead: false, crash: false, on: false, read: 0 }));

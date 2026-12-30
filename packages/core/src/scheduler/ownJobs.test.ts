@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
 import { updateSettings } from "../settings/settings.js";
 import { SchedulerEngine } from "./scheduler.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string, bin: string, db: OneDb, engine: SchedulerEngine, hub: MemoryHub;
 
@@ -31,7 +32,7 @@ const fs = require("node:fs"), text = fs.readFileSync(0, "utf8");
 fs.appendFileSync(${JSON.stringify(join(bin, "asked"))}, text + "\\0");
 if (fs.existsSync(${JSON.stringify(join(bin, "fail"))})) { console.log(JSON.stringify({ type: "result", is_error: true, result: "It is broken." })); process.exit(1); }
 console.log(JSON.stringify({ type: "result", is_error: false, result: "THE ANSWER" }));`);
-  chmodSync(join(bin, "claude"), 0o755);
+  runnable(join(bin, "claude"));
   vi.stubEnv("PATH", bin);
   vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   db = new OneDb({ workspaceDir: join(dir, "workspace") });
@@ -45,7 +46,7 @@ afterEach(() => {
   db.close();
   vi.useRealTimers();
   vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 describe("the yes", () => {

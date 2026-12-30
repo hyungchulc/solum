@@ -11,7 +11,10 @@ import { aboutSkill, checkedPaths, diffLines, readFront } from "./skill.js";
 import { foldersFor, type SkillFolderId } from "./skillFolders.js";
 import { Skills, type SkillRequest, type SkillsState } from "./skills.js";
 import { SkillSources } from "./skillSources.js";
+import { ending } from "../../../../scripts/testing/stand-in.mjs";
 
+/** Windows has no file modes, and no mark for what can be started. */
+const MODES = process.platform !== "win32";
 let root: string, home: string, db: OneDb, env: NodeJS.ProcessEnv, skills: Skills;
 const traces: Record<CliId, string> = { claude: "", codex: ".codex/x", cursor: ".cursor/x", grok: ".grok/x", gemini: ".gemini/settings.json", antigravity: ".gemini/config/x", opencode: ".config/opencode/x" };
 function put(file: string, text: string | Buffer, mode = 0o600) {
@@ -20,7 +23,7 @@ function put(file: string, text: string | Buffer, mode = 0o600) {
   chmodSync(file, mode);
 }
 function install(...clis: CliId[]) {
-  for (const cli of clis) if (cli === "claude") put(join(root, "bin", "claude"), "", 0o755); else put(join(home, traces[cli]), "");
+  for (const cli of clis) if (cli === "claude") put(join(root, "bin", "claude" + ending), "", 0o755); else put(join(home, traces[cli]), "");
 }
 const md = (name: string, more = "Do it well.\n", description = "Makes notes. Use it for notes.") => `---\nname: ${name}\ndescription: ${description}\n---\n${more}`;
 /** A skill of the user, outside of every CLI. */
@@ -47,7 +50,7 @@ beforeEach(() => {
   db = new OneDb({ workspaceDir: join(root, "workspace") });
   skills = make(); skill();
 });
-afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); });
 
 it("reaches every CLI with the fewest folders, and says which CLIs read each", async () => {
   const place = { home, env };
@@ -117,7 +120,7 @@ it("does not discover a folder whose main file is only lowercase skill.md", asyn
 it("shows all of a skill, writes nothing before the yes, and then exactly that", async () => {
   install("claude", "codex", "cursor");
   const key = await look(), request: SkillRequest = { action: "install", skill: key, folders: ["agents", "claude"] }, preview = await skills.preview(request);
-  expect(preview.about).toMatchObject({ name: "notes", description: "Makes notes. Use it for notes.", text: md("notes"), files: [{ path: "SKILL.md", executable: false, program: false }, { path: "scripts/go.sh", executable: true, program: true, text: "#!/bin/sh\necho hi\n" }] });
+  expect(preview.about).toMatchObject({ name: "notes", description: "Makes notes. Use it for notes.", text: md("notes"), files: [{ path: "SKILL.md", executable: false, program: false }, { path: "scripts/go.sh", executable: MODES, program: true, text: "#!/bin/sh\necho hi\n" }] });
   expect(preview.changes).toMatchObject([{ folder: "agents", path: at("agents", "notes"), clis: ["Codex", "Cursor"], change: "add" }, { folder: "claude", clis: ["Claude Code", "Cursor"], change: "add" }]);
   // Only Cursor does not say what it does with two of the same name.
   expect(preview.notes.map(({ text }) => text?.params?.cli)).toEqual(["Cursor"]);
@@ -129,7 +132,8 @@ it("shows all of a skill, writes nothing before the yes, and then exactly that",
   expect(results).toEqual([{ folder: "agents", path: at("agents", "notes"), ok: true }, { folder: "claude", path: at("claude", "notes"), ok: true }]);
   for (const folder of ["agents", "claude"] as const) {
     expect(read(at(folder, "notes", "SKILL.md"))).toBe(md("notes"));
-    expect([statSync(at(folder, "notes", "scripts", "go.sh")).mode & 0o777, statSync(at(folder, "notes", "SKILL.md")).mode & 0o777, readdirSync(at(folder))]).toEqual([0o700, 0o600, ["notes"]]);
+    if (MODES) expect([statSync(at(folder, "notes", "scripts", "go.sh")).mode & 0o777, statSync(at(folder, "notes", "SKILL.md")).mode & 0o777]).toEqual([0o700, 0o600]);
+    expect(readdirSync(at(folder))).toEqual(["notes"]);
   }
   expect(states(await skills.state())).toEqual({ agents: "ok", claude: "ok" });
   // The key is used up, and the name is taken.
@@ -142,7 +146,7 @@ it("never writes over what somebody else has made or changed, unless that is all
   put(at("agents", "notes", "SKILL.md"), md("notes", "Mine.\n")); put(at("agents", "notes", "own.txt"), "own");
   const request: SkillRequest = { action: "install", skill: await look(), folders: ["agents", "claude"] }, { preview, results } = await apply(request);
   expect(preview.changes[0]).toMatchObject({ change: "none", canAllow: true, problem: { message: "There is another skill with this name, and not from Solum." } });
-  expect(preview.changes[0]!.differences).toEqual([{ path: "SKILL.md", change: "changed", lines: [null, [" ", "description: Makes notes. Use it for notes."], [" ", "---"], ["-", "Mine."], ["+", "Do it well."], [" ", ""]] }, { path: "own.txt", change: "removed", lines: [["-", "own"]] }, { path: "scripts/go.sh", change: "added", lines: expect.anything(), executable: true }]);
+  expect(preview.changes[0]!.differences).toEqual([{ path: "SKILL.md", change: "changed", lines: [null, [" ", "description: Makes notes. Use it for notes."], [" ", "---"], ["-", "Mine."], ["+", "Do it well."], [" ", ""]] }, { path: "own.txt", change: "removed", lines: [["-", "own"]] }, { path: "scripts/go.sh", change: "added", lines: expect.anything(), ...(MODES && { executable: true }) }]);
   expect(results.map(({ folder }) => folder)).toEqual(["claude"]);
   expect(read(at("agents", "notes", "own.txt"))).toBe("own");
   const { id } = (await skills.state()).items[0]!;
@@ -230,7 +234,7 @@ it("keeps the copy that it has just made, also when the clock went back", async 
   now = new Date("2020-01-01T00:00:00Z");
   const copy = await again("Last.\n");
   expect([read(join(copy, "SKILL.md")), copies().length]).toEqual([md("notes", "Last.\n"), 10]);
-  expect([statSync(copy).mode & 0o777, statSync(join(copy, "SKILL.md")).mode & 0o777, statSync(dirname(copy)).mode & 0o777]).toEqual([0o700, 0o600, 0o700]);
+  if (MODES) expect([statSync(copy).mode & 0o777, statSync(join(copy, "SKILL.md")).mode & 0o777, statSync(dirname(copy)).mode & 0o777]).toEqual([0o700, 0o600, 0o700]);
 });
 
 it("can replace and remove a skill with read-only folders in it", async () => {
@@ -238,7 +242,8 @@ it("can replace and remove a skill with read-only folders in it", async () => {
   const id = await addTo(["claude"]), scripts = at("claude", "notes", "scripts");
   chmodSync(scripts, 0o500); put(source("notes", "SKILL.md"), md("notes", "Newer.\n"));
   const { results } = await apply({ action: "update", id, skill: (await skills.check(id))! });
-  expect([results[0]!.ok, statSync(scripts).mode & 0o777, readdirSync(at("claude"))]).toEqual([true, 0o700, ["notes"]]);
+  expect([results[0]!.ok, readdirSync(at("claude"))]).toEqual([true, ["notes"]]);
+  if (MODES) expect(statSync(scripts).mode & 0o777).toBe(0o700);
   chmodSync(scripts, 0o500); await apply({ action: "remove", id });
   expect(readdirSync(at("claude"))).toEqual([]);
 });

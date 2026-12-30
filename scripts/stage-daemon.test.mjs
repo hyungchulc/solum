@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { signal as send, stoppable } from './testing/stoppable.mjs';
 
 const script = fileURLToPath(new URL('./stage-daemon.mjs', import.meta.url));
 const repo = resolve(dirname(script), '..');
@@ -34,9 +35,9 @@ async function freePort() {
 
 async function withDaemon(resource, workspace, isolatedHome, action) {
   const port = await freePort();
-  const child = spawn(process.execPath, [join(resource, 'daemon', 'dist', 'server.js')],
+  const child = spawn(process.execPath, [...stoppable.args, join(resource, 'daemon', 'dist', 'server.js')],
     { cwd: isolatedHome, env: { PATH: '', HOME: isolatedHome, USERPROFILE: isolatedHome,
-        SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' }, stdio: ['ignore','pipe','pipe'] });
+        SOLUM_WORKSPACE_DIR: workspace, SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' }, stdio: ['ignore','pipe','pipe',...stoppable.stdio] });
   let log = '';
   child.stdout.on('data', chunk => { log += chunk; });
   child.stderr.on('data', chunk => { log += chunk; });
@@ -54,7 +55,7 @@ async function withDaemon(resource, workspace, isolatedHome, action) {
     assert.equal(health.ok, true);
     await action(url);
   } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    if (child.exitCode === null && child.signalCode === null) send(child, 'SIGTERM');
     const timer = globalThis.setTimeout(() => child.kill('SIGKILL'), 5000);
     try {
       const [code, signal] = await exit;
@@ -91,7 +92,7 @@ test('staged daemon relocates, runs without pnpm or developer dependencies, and 
       assert.equal(records.find(r=>r.id===id)?.body,'Only disposable content');
     });
     assert.deepEqual(await readdir(home), []);
-  } finally { await rm(root,{recursive:true,force:true}); }
+  } finally { await rm(root,{recursive:true,force:true, maxRetries: 10}); }
 });
 
 test('refuses existing output without changing it', async ()=>{
@@ -103,7 +104,7 @@ test('refuses existing output without changing it', async ()=>{
     assert.match(result.stderr,/already exists/i);
     assert.deepEqual(await readdir(root),['keep.txt']);
     assert.equal(await readFile(join(root,'keep.txt'),'utf8'),'keep');
-  } finally { await rm(root,{recursive:true,force:true}); }
+  } finally { await rm(root,{recursive:true,force:true, maxRetries: 10}); }
 });
 
 test('missing compiled module fails before creating the output directory', async ()=>{
@@ -123,5 +124,5 @@ test('missing compiled module fails before creating the output directory', async
     assert.notEqual(result.status,0);
     assert.match(result.stderr,/Missing or non-regular compiled module/);
     await assert.rejects(lstat(output),{code:'ENOENT'});
-  } finally { await rm(root,{recursive:true,force:true}); }
+  } finally { await rm(root,{recursive:true,force:true, maxRetries: 10}); }
 });

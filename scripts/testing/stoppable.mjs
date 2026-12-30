@@ -1,0 +1,18 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+/**
+ * For tests. On macOS and Linux a program is asked to end with SIGTERM. Windows has no such thing: there the same call ends the program in
+ * the middle of what it does. So a test gives solumd a channel for the wish, and `stoppable.child.mjs`, loaded in solumd, hands it on as the
+ * signal. What follows is the same code of solumd on every system.
+ */
+const windows = process.platform === "win32";
+/** What a test adds to the arguments of Node and to `stdio`, to be able to ask. Nothing where the system can do it. */
+export const stoppable = windows ? { args: ["--import", pathToFileURL(join(import.meta.dirname, "stoppable.child.mjs")).href], stdio: ["ipc"] } : { args: [], stdio: [] };
+
+/** Sends a signal, and SIGTERM as a wish to end also on Windows. */
+export function signal(child, name) {
+  // The channel closes with the program, which can have ended by itself in the meantime.
+  if (windows && name === "SIGTERM" && child.connected) child.send(name, () => {});
+  else child.kill(name);
+}

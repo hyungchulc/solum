@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { signal as send, stoppable } from './testing/stoppable.mjs';
 
 const entry = fileURLToPath(new URL('../packages/daemon/dist/server.js', import.meta.url));
 const marker = 'SOLUM_MANAGED_READY ';
@@ -64,16 +65,16 @@ async function withRoot(action) {
   const root = await mkdtemp(join(tmpdir(), 'solum-managed-'));
   const home = join(root, 'home'), workspace = join(root, 'workspace');
   await mkdir(home);
-  try { await action(workspace, home); } finally { await rm(root, { recursive: true, force: true }); }
+  try { await action(workspace, home); } finally { await rm(root, { recursive: true, force: true, maxRetries: 10 }); }
 }
 
 function launch(workspace, home, port, managed = true, stdin = 'pipe') {
-  const child = spawn(process.execPath, [entry], {
+  const child = spawn(process.execPath, [...stoppable.args, entry], {
     cwd: home,
     env: { PATH: '', HOME: home, USERPROFILE: home, SOLUM_WORKSPACE_DIR: workspace,
       SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1', SOLUM_CREDENTIALS: 'file',
       ...(managed ? { SOLUM_MANAGED_LAUNCH: '1' } : {}) },
-    stdio: [stdin, 'pipe', 'pipe'],
+    stdio: [stdin, 'pipe', 'pipe', ...stoppable.stdio],
   });
   const exit = once(child, 'close');
   let stdout = '', stderr = '';
@@ -95,7 +96,7 @@ function launch(workspace, home, port, managed = true, stdin = 'pipe') {
       }
     },
     async stop() {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+      if (child.exitCode === null && child.signalCode === null) send(child, 'SIGTERM');
       const timer = setTimeout(() => child.kill('SIGKILL'), 9_000);
       try { return await exit; } finally { clearTimeout(timer); }
     },

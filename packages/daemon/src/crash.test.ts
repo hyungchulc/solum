@@ -1,12 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
+import { signal as send, stoppable } from "../../../scripts/testing/stoppable.mjs";
 
 /** The real solumd as the app starts it, so that it can be ended in every way (#724). */
 vi.setConfig({ hookTimeout: 30_000, testTimeout: 90_000 });
@@ -18,9 +20,9 @@ async function start() {
   log = "";
   const challenge = randomBytes(32).toString("hex");
   token = createHash("sha256").update("solum-managed-http-v1\0").update(challenge, "ascii").digest("hex");
-  daemon = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/server.ts"], {
-    cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "pipe"],
-    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: join(dir, "workspace"), SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1", SOLUM_MANAGED_LAUNCH: "1", SOLUM_CREDENTIALS: "file" },
+  daemon = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", "tsx", "src/server.ts"], {
+    cwd: join(import.meta.dirname, ".."), stdio: ["pipe", "pipe", "pipe", ...stoppable.stdio],
+    env: { PATH: bin, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: join(dir, "workspace"), SOLUM_PORT: String(port), OLLAMA_HOST: "127.0.0.1:1", SOLUM_MANAGED_LAUNCH: "1", SOLUM_CREDENTIALS: "file" },
   });
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on("data", (part) => { log += part; });
   daemon.stdin!.on("error", () => {});
@@ -35,7 +37,7 @@ const over = () => !daemon || daemon.exitCode !== null || daemon.signalCode !== 
 async function end(signal: NodeJS.Signals) {
   if (over()) return;
   const gone = once(daemon!, "exit");
-  daemon!.kill(signal);
+  send(daemon!, signal);
   await gone;
 }
 beforeEach(async () => {
@@ -49,7 +51,7 @@ beforeEach(async () => {
       if (process.argv.some((word) => /^(--help|--version|auth|login)$/.test(word))) { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }
       fs.appendFileSync(${JSON.stringify(join(bin, "asked"))}, fs.readFileSync(0, "utf8").replaceAll("\\n", " ") + "\\n");
       setTimeout(() => {}, 60_000);`);
-    chmodSync(join(bin, name), 0o755);
+    runnable(join(bin, name));
   }
   const free = createServer().listen(0, "127.0.0.1");
   await once(free, "listening");
@@ -169,7 +171,7 @@ describe("after solumd was killed", () => {
     expect((await recovery()).stop).toBeUndefined();
     expect(await bell()).toEqual([]);
     // Asked to end, and killed right after by an app that does not wait.
-    daemon!.kill("SIGTERM");
+    send(daemon!, "SIGTERM");
     await vi.waitFor(() => expect(over() || files().includes('"quit":true')).toBe(true), { interval: 1 });
     await end("SIGKILL");
     await start();

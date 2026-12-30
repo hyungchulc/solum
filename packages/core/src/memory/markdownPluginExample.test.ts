@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checkStore, openStore, readManifest, type MemoryStore } from "./plugin.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 const example = resolve(import.meta.dirname, "../../../../examples/memory-plugin-markdown");
 
@@ -22,7 +23,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function store(): Promise<{ store: MemoryStore; mainPath: string }> {
@@ -265,7 +266,7 @@ describe("Markdown folder memory plugin example (#71)", () => {
     await mkdir(bin);
     await writeFile(join(notes, "a.md"), "old");
     // Stands in for a file system with access rules, which a test computer may not have.
-    await writeFile(join(bin, "ls"), `#!/bin/sh\ncat "$2" >> '${join(dir, "seen")}'\necho '-rw-r--r--+ 1 me me 3 Jan 1 00:00 a.md'\n`, { mode: 0o755 });
+    runnable(join(bin, "ls"), `#!/bin/sh\ncat "$2" >> '${join(dir, "seen")}'\necho '-rw-r--r--+ 1 me me 3 Jan 1 00:00 a.md'\n`);
     await useNotesFolder(notes);
     const { store: opened } = await store();
     process.env.PATH = bin + ":" + before;

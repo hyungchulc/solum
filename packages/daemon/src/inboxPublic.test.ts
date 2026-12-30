@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -9,6 +9,7 @@ import path from "node:path";
 import { applyRestore, createBackup, prepareRestore, TAILSCALE_APP } from "@solum/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { ending, runnable } from "../../../scripts/testing/stand-in.mjs";
 
 // Each look starts a program, and a busy computer needs its time for that.
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
@@ -44,7 +45,7 @@ else {
 type Config = { TCP?: object; Web?: Record<string, unknown>; AllowFunnel?: Record<string, boolean>; Foreground?: Record<string, Config> };
 const set = (state: { backend?: string; name?: string; mode?: string; link?: string; slow?: number; config?: Config | null }) => writeFileSync(path.join(bin, "state.json"), JSON.stringify({ ...existsSync(path.join(bin, "state.json")) && JSON.parse(readFileSync(path.join(bin, "state.json"), "utf8")), ...state }));
 /** As Tailscale says it. */
-const config = (): Config => JSON.parse(execFileSync(path.join(bin, "tailscale"), ["funnel", "status", "--json"], { encoding: "utf8" })) ?? {};
+const config = (): Config => JSON.parse(execFileSync(path.join(bin, "tailscale" + ending), ["funnel", "status", "--json"], { encoding: "utf8" })) ?? {};
 /** What programs that still run have opened. */
 const opened = () => Object.values(config().Foreground ?? {});
 /** The local port that Solum's guard listens on for the public address, or undefined when nothing leads there. */
@@ -70,7 +71,7 @@ const holders = () => process.platform === "win32" ? [] : execFileSync("/bin/ps"
 beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), "solum-public-")); bin = path.join(dir, "bin");
   await mkdir(bin);
-  writeFileSync(path.join(bin, "tailscale"), `#!${process.execPath}\n${PROGRAM}`); await chmod(path.join(bin, "tailscale"), 0o755);
+  writeFileSync(path.join(bin, "tailscale"), `#!${process.execPath}\n${PROGRAM}`); runnable(path.join(bin, "tailscale"));
   set({});
   vi.stubEnv("PATH", bin); TAILSCALE_APP.path = path.join(dir, "Tailscale.app");
   ctx = await createSolumContext({ workspaceDir: path.join(dir, "workspace"), port: 0 });
@@ -87,7 +88,7 @@ afterEach(async () => {
   // What holds a port asks the made-up program until the address is gone, so that has to stay until then.
   await vi.waitFor(() => expect(holders()).toEqual([]), { timeout: 20_000, interval: 200 });
   vi.unstubAllEnvs();
-  ctx.db.close(); await rm(dir, { recursive: true, force: true });
+  ctx.db.close(); await rm(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function app(method: string, route: string, body?: unknown) {
@@ -155,7 +156,7 @@ describe("a public address with Tailscale Funnel", () => {
     expect(JSON.stringify([denied, lied])).not.toContain("evil.example"); expect(lied.door.url).toBe("");
     vi.stubEnv("PATH", dir); expect((await publish()).tailscale).toMatchObject({ state: "missing" });
     // The one in the Mac app is on no PATH.
-    TAILSCALE_APP.path = path.join(bin, "tailscale"); set({ mode: "ok" });
+    TAILSCALE_APP.path = path.join(bin, "tailscale" + ending); set({ mode: "ok" });
     expect((await publish()).tailscale).toMatchObject({ state: "open" });
   });
 
@@ -560,7 +561,7 @@ describe("a public address with Tailscale Funnel", () => {
   it.skipIf(process.platform === "win32")("does not end while the program that keeps the port has not said yet that it has it", async () => {
     await open(); await ok("PATCH", "", { url: OWN }); expect(ctx.inboxServer.mustStay).toBe(false);
     // One that starts and never answers. It is given up after five seconds, and solumd would be gone after three.
-    const mute = path.join(dir, "mute"), { execPath } = process; writeFileSync(mute, "#!/bin/sh\nexec /bin/sleep 60\n"); await chmod(mute, 0o755);
+    const mute = path.join(dir, "mute"), { execPath } = process; writeFileSync(mute, "#!/bin/sh\nexec /bin/sleep 60\n"); runnable(mute);
     let closing!: Promise<void>; const seen: boolean[] = [];
     try {
       process.execPath = mute; process.kill(Number(holders()[0]), "SIGKILL"); await vi.waitFor(() => expect(holders()).toEqual([]));
@@ -664,7 +665,7 @@ describe("whether the address reaches this computer", () => {
     execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", "c", "-keyout", "key", "-out", "cert"], { cwd: keys, stdio: "ignore" });
     ca = readFileSync(path.join(keys, "cert"), "utf8");
   });
-  afterAll(() => rm(keys, { recursive: true, force: true }));
+  afterAll(() => rm(keys, { recursive: true, force: true, maxRetries: 10 }));
   beforeEach(async () => {
     asked = [];
     // Passes everything on to the inbox, as a tunnel does.
