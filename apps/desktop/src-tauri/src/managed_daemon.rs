@@ -3,9 +3,13 @@ use crate::managed_transport::{self as transport, ApiRequest, Connection};
 use futures_util::future::{AbortHandle, AbortRegistration, Abortable};
 use serde::{Deserialize, Serialize};
 use solum_managed_launch::{
-    start_owned_authenticated_cancellable, start_owned_authenticated_with_writer_channel,
-    ManagedHttpToken, OwnedCaptureWriterChannel, OwnedChild, ShutdownError, ShutdownOutcome,
-    StartupError,
+    start_owned_authenticated_cancellable, ManagedHttpToken, OwnedChild, ShutdownError,
+    ShutdownOutcome, StartupError,
+};
+// Capture is only on a Mac, and with it everything here that a capture build needs.
+#[cfg(target_os = "macos")]
+use solum_managed_launch::{
+    start_owned_authenticated_with_writer_channel, OwnedCaptureWriterChannel,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::{
@@ -28,6 +32,7 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_REQUESTS: usize = 16;
 const MAX_CANCELLED: usize = 64;
 const MAX_MEDIA: usize = 4;
+#[cfg(target_os = "macos")]
 const CAPTURE_REVIEW_WINDOW: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -212,6 +217,7 @@ impl CaptureGeneration {
 /// The dedicated native menu event creates the intent; a native modal must
 /// still explicitly confirm it. Tray preference toggle, settings, renderer and wire values
 /// cannot construct it. Consumed on the first extraction attempt, even denied.
+#[cfg(target_os = "macos")]
 #[allow(dead_code)]
 pub(super) struct NativeCaptureGestureIntent {
     generation: CaptureGeneration,
@@ -219,6 +225,7 @@ pub(super) struct NativeCaptureGestureIntent {
     revoked: Arc<AtomicBool>,
     launch_binding: Option<String>,
 }
+#[cfg(target_os = "macos")]
 impl NativeCaptureGestureIntent {
     fn current_for(&self, generation: &CaptureGeneration) -> bool {
         self.generation.same(generation)
@@ -246,7 +253,9 @@ pub(crate) struct ManagedDaemonHost {
     slot: Mutex<Slot>,
     finished: Condvar,
     cancelled: AtomicBool,
+    #[cfg(target_os = "macos")]
     capture_identity_checking: AtomicBool,
+    #[cfg(target_os = "macos")]
     capture_once_busy: AtomicBool,
     requests: Arc<Requests>,
 }
@@ -336,6 +345,7 @@ impl ManagedDaemonHost {
     /// generation/liveness and consumed private intent checked under slot lock.
     /// No renderer endpoint. Dedicated native menu intent only. Extraction
     /// yields a private writer *offer* only; it cannot authorize capture.
+    #[cfg(target_os = "macos")]
     #[allow(dead_code)]
     fn take_verified_capture_channel(
         &self,
@@ -347,6 +357,7 @@ impl ManagedDaemonHost {
             package.daemon_verified(pid)
         })
     }
+    #[cfg(target_os = "macos")]
     fn take_capture_channel_after_verification(
         &self,
         generation: &CaptureGeneration,
@@ -527,6 +538,8 @@ fn managed_cli_path(home: &Path) -> Option<std::ffi::OsString> {
         PathBuf::from("/usr/sbin"),
         PathBuf::from("/sbin"),
     ];
+    #[cfg(target_os = "linux")]
+    path.push(PathBuf::from("/snap/bin"));
     path.push(home.join(".local/bin"));
     path.push(home.join(".grok/bin"));
     path.push(home.join(".cargo/bin"));
@@ -612,7 +625,14 @@ fn launch(
     let username = effective_username();
     configure_daemon_env(&mut command, home, &work, port, username.as_deref())
         .ok_or(Reason::StartupFailed)?;
+    #[cfg(target_os = "linux")]
+    crate::linux_session::pass_on(&mut command);
     configure_bundled_speech(&mut command, root);
+    #[cfg(not(target_os = "macos"))]
+    let (child, token) =
+        start_owned_authenticated_cancellable(&mut command, port, STARTUP_TIMEOUT, cancelled)
+            .map_err(launch_reason)?;
+    #[cfg(target_os = "macos")]
     let (child, token) = if crate::native_capture_identity::capture_profile_configured() {
         start_owned_authenticated_with_writer_channel(command, port, STARTUP_TIMEOUT, cancelled)
     } else {
@@ -654,6 +674,7 @@ fn health_reason(error: transport::StartupHealthError) -> Reason {
 /// A native menu action, not a Tauri command. It is separate from the
 /// persisted Pause/Resume preference. One use per managed launch; refusal,
 /// dismissal, timeout or ambiguous commit never replays/restarts automatically.
+#[cfg(target_os = "macos")]
 pub(crate) fn capture_once_from_tray(app: &tauri::AppHandle, workspace: String, language: String) {
     use tauri::Emitter;
     if tauri::is_dev() || !crate::native_capture_identity::capture_profile_configured() {
@@ -1035,10 +1056,12 @@ fn timeline_phase_allows(
         true
     }
 }
+#[cfg(target_os = "macos")]
 pub fn timeline_ready(app: &tauri::AppHandle) -> bool {
     app.try_state::<ManagedDaemonHost>()
         .is_some_and(|host| host.connection().is_ok())
 }
+#[cfg(target_os = "macos")]
 pub async fn verify_timeline_workspace(app: &tauri::AppHandle, expected: &str) -> bool {
     if !transport::valid_workspace(expected) {
         return false;
@@ -1074,6 +1097,7 @@ pub async fn verify_timeline_workspace(app: &tauri::AppHandle, expected: &str) -
             .as_deref()
             == Some(expected)
 }
+#[cfg(target_os = "macos")]
 pub fn cancel_timeline(app: &tauri::AppHandle) {
     if let Some(host) = app.try_state::<ManagedDaemonHost>() {
         let active = host
@@ -1160,6 +1184,7 @@ fn last_error(work: &Path) -> Option<serde_json::Value> {
 /// Diagnostic only, no capture grant/launch/TCC prompt. The verified receipt's
 /// owned-child generation must still be the same before and after the static
 /// and dynamic code-signing checks. No renderer path, PID, token or team.
+#[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn native_capture_host_identity_status(
     app: tauri::AppHandle,
@@ -1181,6 +1206,7 @@ pub async fn native_capture_host_identity_status(
     .await
     .unwrap_or(State::NoManagedChild)
 }
+#[cfg(target_os = "macos")]
 fn capture_identity_for_owned_child(
     host: &ManagedDaemonHost,
     inspect: impl FnOnce(u32) -> crate::native_capture_identity::CaptureHostIdentity,
@@ -1712,6 +1738,7 @@ mod tests {
         assert_eq!(host.slot.lock().unwrap().child.as_ref().unwrap().id(), pid);
         assert!(host.close().is_some());
     }
+    #[cfg(target_os = "macos")]
     #[test]
     fn native_capture_generation_gates_one_extraction_and_revokes_moved_channel() {
         fn ready_writer() -> ManagedDaemonHost {
@@ -1833,6 +1860,7 @@ mod tests {
             })
             .is_none());
     }
+    #[cfg(target_os = "macos")]
     #[test]
     fn capture_identity_preflight_never_uses_unowned_pid_or_survives_close() {
         use crate::native_capture_identity::CaptureHostIdentity as State;

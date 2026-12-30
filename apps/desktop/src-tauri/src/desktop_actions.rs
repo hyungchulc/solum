@@ -7,10 +7,13 @@ use std::{
     os::unix::ffi::OsStrExt,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
 };
+#[cfg(target_os = "macos")]
+use std::time::{Duration, Instant};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use tauri::WebviewWindow;
+#[cfg(target_os = "linux")]
+pub use crate::linux_dialog::{open, review};
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_URL: usize = 1600;
@@ -92,11 +95,13 @@ pub fn decode(name:&str,base64:&str)->Option<Vec<u8>>{
     (decoded.len()<=MAX_BYTES && STANDARD.encode(&decoded)==base64).then_some(decoded)
 }
 extern "C" {
+    #[cfg(target_os = "macos")]
     fn solum_capture_confirm_text_only(title:*const c_char,message:*const c_char,cancel:*const c_char,confirm:*const c_char)->bool;
+    #[cfg(target_os = "macos")]
     fn solum_open_desktop_url(url:*const c_char)->bool;
     fn solum_write_download(folder:*const c_char,name:*const c_char,bytes:*const u8,len:usize,out:*mut c_char,outlen:usize)->i32;
 }
-fn review_copy(language:&str,save:bool)->(&'static str,&'static str,&'static str){
+pub(crate) fn review_copy(language:&str,save:bool)->(&'static str,&'static str,&'static str){
     match (language,save){
         ("ko",true)=>("다운로드 폴더에 파일을 저장할까요?","취소","저장"),
         ("ko",false)=>("이 링크를 시스템 앱에서 열까요?","취소","열기"),
@@ -118,6 +123,7 @@ fn review_copy(language:&str,save:bool)->(&'static str,&'static str,&'static str
         _=>("Open this link in another app?","Cancel","Open"),
     }
 }
+#[cfg(target_os = "macos")]
 pub async fn review(window:&WebviewWindow,detail:String,save:bool,language:&str)->Result<bool,String>{
     let (title,cancel,confirm)=review_copy(language,save);
     let string=|s:&str|CString::new(s).map_err(|_|"Invalid desktop action.".to_owned());
@@ -133,6 +139,7 @@ pub async fn review(window:&WebviewWindow,detail:String,save:bool,language:&str)
         .await.map_err(|_|"Desktop action unavailable.".to_owned())?
         .map_err(|_|"Desktop action unavailable.".to_owned())
 }
+#[cfg(target_os = "macos")]
 pub async fn open(window:&WebviewWindow,url:String,current:impl FnOnce()->bool+Send+'static)->Result<(),String>{
     let address=CString::new(url).map_err(|_|"Invalid desktop link.")?;
     let caller=window.clone();
