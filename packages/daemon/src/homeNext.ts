@@ -7,7 +7,7 @@ export interface NextHelp { web?: string; tools?: string; toolsGrant?: string }
 /** A message with all of its own choices, as it was sent. */
 export interface NewNext {
   message: string; onDevice: boolean; modelId?: string; effort?: Effort; files: { id: string; name: string }[]; help: NextHelp;
-  /** Who that was when it was sent, also when the user picked nobody. */
+  /** Who that was when it was sent, also when the user picked nobody, and with which account. */
   chosen: string;
   /** It was sent from the app itself. */
   authorized: boolean;
@@ -109,12 +109,12 @@ Reply with JSON only: {"adds_to": <number of the earlier message>} or {"adds_to"
  * Asks the model that the message is for whether it adds to one of these, and nothing else: no history, no records and no rules of the
  * user. It gets one short request for each message that is sent during an answer. Undefined when it adds to none, or did not say.
  */
-export async function addsToWhich(db: OneDb, next: NextRow, earlier: { id: string; message: string }[], signal: AbortSignal, check: () => void): Promise<string | undefined> {
+export async function addsToWhich(db: OneDb, next: NextRow, modelId: string, earlier: { id: string; message: string }[], signal: AbortSignal, check: () => void): Promise<string | undefined> {
   // A yes to use a model once is for the message, and not for a question about it.
-  if (!earlier.length || next.chosen === LOCAL_MODEL || hasLearnOnceLeft(db)) return undefined;
+  if (!earlier.length || modelId === LOCAL_MODEL || hasLearnOnceLeft(db)) return undefined;
   const prompt = JSON.stringify({ earlier: earlier.map(({ message }, index) => ({ number: index + 1, message })), last: next.message });
   const { reply } = await runRouted(db, {
-    usedFor: "addition", about: [{ kind: "message" }, { kind: "earlier", count: earlier.length }], modelId: next.chosen, onDevice: next.onDevice, task: "quick_lookup", textLength: RULES.length + prompt.length, bare: true, certifiedUnsentOnly: true,
+    usedFor: "addition", about: [{ kind: "message" }, { kind: "earlier", count: earlier.length }], modelId, onDevice: next.onDevice, task: "quick_lookup", textLength: RULES.length + prompt.length, bare: true, certifiedUnsentOnly: true,
     run: async (id, _, send) => {
       if (id === LOCAL_MODEL) return { reply: "", modelUsed: id };
       const { text, usage } = await send({ system: RULES, prompt, effort: "low" }, { signal, timeoutMs: 60_000, check });

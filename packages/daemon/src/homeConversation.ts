@@ -1,5 +1,5 @@
 import { createHash,randomUUID } from "node:crypto";
-import { AnswerFeedbackStore,ModelError,reasonOf,textOf,Conversations,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText } from "@solum/core";
+import { AnswerFeedbackStore,ModelError,reasonOf,textOf,Conversations,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 import { TurnLive } from "./homeLive.js";
@@ -216,22 +216,27 @@ export class HomeConversationStore {
  resetPreview(){
   const row=this.row();
   if(activeBusy(row))throw conflict("Stop the active turn before clearing chat history.");
-  const chat=this.db.sqlite.prepare("SELECT id,updated_at FROM conversations ORDER BY id").all();
+  const chat=this.db.sqlite.prepare("SELECT id,updated_at,imported_from FROM conversations ORDER BY id").all();
   const turns=this.db.sqlite.prepare("SELECT conversation_id,count(*) AS n,max(id) AS last FROM conversation_turns GROUP BY conversation_id ORDER BY conversation_id").all();
   const queue=this.db.sqlite.prepare("SELECT id,conversation_id,state FROM chat_queue ORDER BY id").all();
   const next=this.next.list();
   if(queue.some(x=>x.state==="sending"))throw conflict("Wait for the queued chat attempt to finish before clearing history.");
-  const digest=createHash("sha256").update(JSON.stringify([this.workspaceKey,row.revision,chat,turns,queue,next.map(({id,revision,state})=>[id,revision,state])])).digest("hex");
-  return{digest,conversations:chat.length,turns:turns.reduce((n,x)=>n+Number(x.n),0),queued:queue.length+next.length};
+  const files=this.db.sqlite.prepare("SELECT id FROM attachments WHERE record_id IS NULL ORDER BY id").all();
+  const digest=createHash("sha256").update(JSON.stringify([this.workspaceKey,row.revision,chat,turns,queue,files,next.map(({id,revision,state})=>[id,revision,state])])).digest("hex");
+  return{digest,conversations:chat.length,imported:chat.filter(x=>x.imported_from!==null).length,turns:turns.reduce((n,x)=>n+Number(x.n),0),queued:queue.length+next.length,files:files.length};
  }
  reset(expectedDigest:string):void{
   this.db.transaction(()=>{
    if(this.resetPreview().digest!==expectedDigest)throw conflict("Chat history changed. Review the clear count again.");
-   // Only chat tables cascade. Attachments, records, captures, memory and other workspace data are untouched.
+   // Only chat tables cascade. Records with their files, captures, memory and other workspace data are untouched.
    this.db.sqlite.exec("DELETE FROM chat_queue; DELETE FROM home_next; DELETE FROM conversation_turns; DELETE FROM conversations;");
+   // What was put into a chat has no other place where anybody could find or remove it.
+   dropAllChatFiles(this.db);
    this.db.sqlite.exec("UPDATE home_conversation SET initialized=1,legacy_history=0,conversation_id=NULL,draft='',draft_private=0,draft_files='[]',draft_model=NULL,draft_effort=NULL,revision=revision+1,"+clearActive+" WHERE singleton=1");
    this.db.markScrubNeeded();
   });
+  this.db.removeDeletedFiles({scrub:false});
+  this.db.flushScrub();
  }
 }
 
