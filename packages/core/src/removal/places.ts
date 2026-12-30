@@ -88,7 +88,8 @@ const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;
 // A run of a model has the id of the Solum that made it after "model", so that a crash can leave its folder to that Solum.
 const TEMPORARY = /^solum-(?:model(?:-\d+)?|model-catalog|plugin|memory-check|retrieval-eval|answer-adapter|quota|speech|install)-[A-Za-z0-9]{6}$/;
 const LEGACY_SPEECH = /^solum-speech-[A-Za-z0-9]{6}$/;
-const WORKSPACE_SPEECH = /^\.solum-speech-[A-Za-z0-9]{6}$/;
+// Of a recording, or of a message that was spoken. solumd removes the second kind itself when it starts, if there is only its own in it.
+const WORKSPACE_SPEECH = /^\.solum-(?:speech|voice)-[A-Za-z0-9]{6}$/;
 const UNFINISHED_BACKUP = /^\.solum-(?:backup|export)-\d{8}-\d{6}(?:-\d{1,3})?-[0-9a-f]{8}\.partial$/;
 /** The files of this device in the sync folder, also half written or only in iCloud. */
 const SYNCED_FILE = /^(?:\d{6,12}\.age|\.\d{6,12}\.age\.icloud|\.solum-[0-9a-f-]{36}\.tmp)$/;
