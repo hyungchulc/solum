@@ -22,6 +22,7 @@ import {ChatAnswer,isNoAi} from './ChatAnswer'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import { TaskReceiptList } from './TaskReceipt'
 import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
+import { isImeEvent } from '../commandPalette'
 import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
 import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
@@ -233,7 +234,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           </div>}
           <textarea ref={composer} data-home-composer rows={3} disabled={preparing} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
-              if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
+              if(!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();void send(draft)}
             }}/>
           <div className="flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
@@ -367,7 +368,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           </div>}
           <textarea ref={composer} data-home-composer rows={3} disabled={busy} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
-              if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
+              if(!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();void send(draft)}
             }}/>
           <div className="flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
