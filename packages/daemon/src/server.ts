@@ -8,6 +8,7 @@ import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
 import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
+import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
 import { bindAiInstallerShutdown } from "./aiInstallerShutdown.js";
 
@@ -63,6 +64,7 @@ function shutdown() {
   managed?.captureWriter?.close(); // revoke before any database shutdown
   ctx?.closing?.abort();
   const installerStopped = stopAiInstaller();
+  const googleStopped=ctx&&!ctx.recoveryOnly?closeGoogleConnections(ctx.db):Promise.resolve();
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
@@ -73,7 +75,7 @@ function shutdown() {
   deadline.unref();
   server.close(async () => {
     try {
-      await Promise.all([stopped, installerStopped]);
+      await Promise.all([stopped, installerStopped, googleStopped]);
       // A request that has ended since then can have asked for a new token, and the old one is used up.
       await ctx?.mcpServers.close();
       ctx?.db.close();
@@ -170,8 +172,12 @@ try {
   console.error(`Solum daemon could not start: ${(error as Error).message}`);
   ctx?.closing?.abort();
   let installerDeadline: ReturnType<typeof setTimeout> | undefined;
-  try { await Promise.race([stopAiInstaller(), new Promise<void>(resolve => { installerDeadline = setTimeout(resolve, 2000); })]); }
-  catch { /* The daemon exits with failure; close already stopped its owned installer. */ }
+  try {
+    await Promise.all([
+      Promise.race([stopAiInstaller(), new Promise<void>(resolve => { installerDeadline = setTimeout(resolve, 2000); })]),
+      ctx && !ctx.recoveryOnly ? Promise.race([closeGoogleConnections(ctx.db), new Promise<void>(resolve => setTimeout(resolve, 1000))]) : Promise.resolve(),
+    ]);
+  } catch { /* The daemon exits with failure; close already stopped its owned installer. */ }
   finally { clearTimeout(installerDeadline); }
   ctx?.db.close();
   if (server.listening) {

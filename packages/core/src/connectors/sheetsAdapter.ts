@@ -49,6 +49,8 @@ function optionalRenderOption(value: unknown): SheetValueRenderOption | undefine
 
 export class SheetsReadOnlyAdapter implements ConnectionAdapter {
   readonly connectorId = "google";
+  get accountId(): string { return this.reader.accountId; }
+  get accountBinding(): symbol { return this.reader.accountBinding; }
   readonly serviceId = "sheets";
   readonly capabilities: readonly ConnectorCapability[] = ["read"];
 

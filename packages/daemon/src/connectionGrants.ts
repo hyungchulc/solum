@@ -1,11 +1,12 @@
 import {
+  LEGACY_CONNECTOR_ACCOUNT_ID, PickedDriveFiles, isIncognito,
   assertExecutionAllowed, CalendarAdapterError, CalendarReadOnlyAdapter, CalendarReader, cleanConnectionAgentId, CONNECTION_BROKER_LIMITS, CONNECTION_GRANT_LIMITS, CONNECTOR_CAPABILITIES, connectorDefinition,
   ConnectionBroker, connectionGrantStatus, ConnectorStore, connectorService, ContactsAdapterError, ContactsReadOnlyAdapter, ContactsReader, DocsAdapterError, DocsReadOnlyAdapter, DocsReader, DriveAdapterError, DriveReadOnlyAdapter, DriveReader, FormsAdapterError, FormsReadOnlyAdapter, FormsReader, GmailAdapterError, GmailReadOnlyAdapter, GmailReader, isCapabilityAvailable, MeetAdapterError, MeetReadOnlyAdapter, MeetReader,
-  scopeWordsFor, serviceScopeStrings, SheetsAdapterError, SheetsReadOnlyAdapter, SheetsReader, SlidesAdapterError, SlidesReadOnlyAdapter, SlidesReader, TasksAdapterError, TasksReadOnlyAdapter, TasksReader, workspaceKey,
+  scopeStringsFor, scopeWordsFor, serviceScopeStrings, SheetsAdapterError, SheetsReadOnlyAdapter, SheetsReader, SlidesAdapterError, SlidesReadOnlyAdapter, SlidesReader, TasksAdapterError, TasksReadOnlyAdapter, TasksReader, workspaceKey,
   type ConnectionGrant, type ConnectionGrantInput, type ConnectionGrantStatus, type ConnectionRequestInput, type ConnectorCapability, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { googleConnectionOf } from "./connectors.js";
+import { googleConnectionOf, requireAccountOwner, type GoogleAccountCall } from "./connectors.js";
 import { pickedDriveFilesOf } from "./drivePicker.js";
 import type { InboxConnectionTools } from "./inboxServer.js";
 import { HttpError } from "./refuse.js";
@@ -35,17 +36,19 @@ interface GrantCall {
 }
 
 /** One broker per workspace database: the grants in One DB, the connector state, and the Gmail read-only adapter. */
-const brokers = new WeakMap<OneDb, ConnectionBroker>();
+const brokers = new WeakMap<OneDb,Map<string,ConnectionBroker>>();
+const brokerMap=(db:OneDb)=>{let entries=brokers.get(db);if(!entries)brokers.set(db,entries=new Map());return entries;};
 
 /** The broker of one workspace database. Built on first use and kept for the life of that database. */
-export function connectionBrokerOf(db: OneDb): ConnectionBroker {
-  let broker = brokers.get(db);
+export function connectionBrokerOf(db: OneDb, accountId=LEGACY_CONNECTOR_ACCOUNT_ID): ConnectionBroker {
+  const google = googleConnectionOf(db,accountId);
+  const entries=brokerMap(db);let broker=entries.get(accountId);
   if (!broker) {
     // The same Google connection the connector routes use, so a sign-in started there is the one Gmail reads with.
-    const google = googleConnectionOf(db);
     broker = new ConnectionBroker({
       db,
       connectors: google.store,
+      google,
       adapters: [
         new GmailReadOnlyAdapter(new GmailReader(google)),
         new ContactsReadOnlyAdapter(new ContactsReader(google)),
@@ -53,7 +56,7 @@ export function connectionBrokerOf(db: OneDb): ConnectionBroker {
         // Slice 4c: with `drive.file` only, reads are limited to the files in `drive_picked_files` (fail-closed);
         // the advanced `drive.readonly` scope, when Google granted it, lifts the allowlist.
         new DriveReadOnlyAdapter(new DriveReader(google), {
-          pickedFiles: pickedDriveFilesOf(db),
+          pickedFiles: accountId===LEGACY_CONNECTOR_ACCOUNT_ID?pickedDriveFilesOf(db):new PickedDriveFiles(db,Date.now,accountId),
           grantedScopes: () => google.currentService("drive")?.scopes ?? [],
         }),
         new DocsReadOnlyAdapter(new DocsReader(google)),
@@ -64,14 +67,15 @@ export function connectionBrokerOf(db: OneDb): ConnectionBroker {
         new MeetReadOnlyAdapter(new MeetReader(google)),
       ],
     });
-    brokers.set(db, broker);
+    entries.set(accountId,broker);
   }
   return broker;
 }
 
 /** Uses this broker for the workspace instead of the one built here: a test points it at a fake Google server. */
 export function useConnectionBroker(db: OneDb, broker: ConnectionBroker): void {
-  brokers.set(db, broker);
+  if(!broker.belongsTo(db))throw new TypeError("Connection broker belongs to another workspace.");
+  brokerMap(db).set(broker.accountId,broker);
 }
 
 export interface ConnectionGrantView {
@@ -82,6 +86,8 @@ export interface ConnectionGrantView {
   connectorName: string;
   serviceId: string;
   serviceName: string;
+  /** Explicit local instance, present for the account-scoped owner surface. */
+  accountId?: string;
   /** The account at the provider, for the user's own list. An agent only ever sees it masked. */
   account?: string;
   capabilities: ConnectorCapability[];
@@ -237,6 +243,8 @@ function normalizeKey(value: string, field: string): string {
  * given (or 24 hours by default, at most 7 days). A new yes replaces the earlier grant of that agent and service.
  */
 export function grantConnection({ ctx, body }: GrantCall) {
+  if (Object.hasOwn(body, "accountId") || (body.connectorId === "google" && new ConnectorStore(ctx.db).accounts("google").some(row => row.accountId !== LEGACY_CONNECTOR_ACCOUNT_ID)))
+    throw new InputError("Choose the account-specific connection permission route.");
   const { serviceName, ...input } = connectionGrantInputOf(body, new Date());
   authorize(ctx, `let the agent ${labelOf(input.agentName, input.agentId)} ${input.capabilities.join(" and ")} ${serviceName} until ${input.expiresAt}`);
   const grant = connectionBrokerOf(ctx.db).grantConnection(input);
@@ -280,6 +288,72 @@ export function revokeAllConnectionGrants({ ctx }: GrantCall) {
   return { revoked: connectionBrokerOf(ctx.db).grants.revokeAll(), ...connectionGrantsStatus({ ctx }) };
 }
 
+/** Account-specific owner endpoints, bound to the same managed transport as the Google account panel. */
+function googleGrantScope(call: GoogleAccountCall) {
+  requireAccountOwner(call);
+  const accountId = call.params[0];
+  if (!accountId) throw new InputError("Choose a Google account connection.");
+  const google = googleConnectionOf(call.ctx.db, accountId);
+  const broker = connectionBrokerOf(call.ctx.db, accountId);
+  const current = workspaceKey(call.ctx.db);
+  const view = (grant: ConnectionGrant): ConnectionGrantView => ({
+    ...viewOf(google.store, grant, new Date(), current), accountId,
+  });
+  const list = () => ({ grants: broker.grants.list().filter(grant => grant.connectorId === "google").map(view) });
+  const byId = (id: string | undefined) => {
+    const grant = broker.grants.list().find(g => g.connectorId === "google" && g.id === id);
+    if (!grant) throw new HttpError(404, "Connection permission not found in this account.");
+    return grant;
+  };
+  const requireService = (input: ConnectionGrantInput) => {
+    if (input.connectorId !== "google") throw new InputError("Choose a Google Workspace service for this account.");
+    const evidence = google.accountEvidence(), service = google.currentService(input.serviceId, evidence);
+    const scopes = input.scopes ?? input.capabilities.flatMap(capability => scopeStringsFor("google", input.serviceId, capability));
+    if (!evidence.bound || !service || !["authenticated", "connected", "error"].includes(service.state)
+      || !input.capabilities.every(capability => service.enabled[capability])
+      || !scopes.every(scope => service.scopes.includes(scope)))
+      throw new HttpError(409, "Connect the chosen Google account and enable the reviewed service scopes first.");
+    const agent = call.ctx.inbox.agent(input.agentId);
+    if (!agent || agent.token !== "active") throw new HttpError(409, "Choose a connected inbox agent with an active token.");
+    return agent;
+  };
+  return { accountId, broker, current, view, list, byId, requireService };
+}
+
+export function googleAccountGrantsStatus(call: GoogleAccountCall) {
+  return googleGrantScope(call).list();
+}
+
+export function grantGoogleAccountConnection(call: GoogleAccountCall) {
+  const scope = googleGrantScope(call);
+  // The owner-selected instance lives only in the path. Do not accept aliases or silently ignore a second account ID.
+  const allowed = ["agentId", "connectorId", "serviceId", "capabilities", "scopes", "expiresAt", "ttlMs"];
+  if (Object.keys(call.body).some(key => !allowed.includes(key))) throw new InputError("Unexpected account permission field.");
+  const { serviceName, ...input } = connectionGrantInputOf(call.body, new Date());
+  const agent = scope.requireService(input);
+  authorize(call.ctx, `let inbox agent ${labelOf(agent.name, agent.id)} ${input.capabilities.join(" and ")} ${serviceName} on Google account ${scope.accountId} until ${input.expiresAt}`);
+  const grant = scope.broker.grantConnection({ ...input, agentName: agent.name });
+  return { grant: scope.view(grant), ...scope.list() };
+}
+
+export function updateGoogleAccountGrant(call: GoogleAccountCall) {
+  const scope = googleGrantScope(call), grant = scope.byId(call.params[1]);
+  if (Object.keys(call.body).length !== 1 || typeof call.body.action !== "string" || !["enable", "disable", "revoke"].includes(call.body.action))
+    throw new InputError("Choose enable, disable or revoke for this permission.");
+  const action = call.body.action;
+  if (action === "enable") {
+    const status = connectionGrantStatus(grant, new Date(), scope.current);
+    if (!["active", "disabled"].includes(status)) throw new HttpError(409, "A new explicit permission grant is required.");
+    scope.requireService(grant);
+  }
+  authorize(call.ctx, `${action} Google account ${scope.accountId} permission for inbox agent ${labelOf(grant.agentName, grant.agentId)} and ${serviceNameOf(grant)}`);
+  const operation = action === "enable" ? scope.broker.grants.enable.bind(scope.broker.grants)
+    : action === "disable" ? scope.broker.grants.disable.bind(scope.broker.grants)
+      : scope.broker.grants.revoke.bind(scope.broker.grants);
+  const changed = operation(grant.agentId, grant.connectorId, grant.serviceId);
+  return { changed, ...scope.list() };
+}
+
 export type InboxAgentRevokeReason = "token_revoked" | "removed" | "permission_taken_back";
 
 const INBOX_REVOKE_WORDS: Record<InboxAgentRevokeReason, string> = {
@@ -313,6 +387,7 @@ export function connectionToolsOf(db: OneDb): InboxConnectionTools {
 }
 
 function connectionRequestOf(agent: string, args: Input): ConnectionRequestInput {
+  if (Object.hasOwn(args, "accountId")) throw new InputError("Account selection requires the explicit account-scoped connection tools.");
   const connectorId = reqString(args, "connectorId"), serviceId = reqString(args, "serviceId");
   const capabilities = args.capabilities;
   if (!Array.isArray(capabilities)) throw new InputError(`capabilities must be a list of: ${CONNECTOR_CAPABILITIES.join(", ")}.`);
@@ -325,7 +400,8 @@ function connectionRequestOf(agent: string, args: Input): ConnectionRequestInput
   };
 }
 
-async function callConnection(db: OneDb, agent: string, args: Input) {
+async function callConnection(db: OneDb, agent: string, args: Input, broker = connectionBrokerOf(db), current:()=>boolean = ()=>true) {
+  if (Object.hasOwn(args, "accountId")) throw new InputError("Account selection requires the explicit account-scoped connection tools.");
   const connectorId = reqString(args, "connectorId"), serviceId = reqString(args, "serviceId"), action = reqString(args, "action");
   const capability = optString(args, "capability");
   const input = args.input;
@@ -333,11 +409,11 @@ async function callConnection(db: OneDb, agent: string, args: Input) {
     throw new InputError("input must be an object with the fields of the action.");
   }
   try {
-    return await connectionBrokerOf(db).connectionsCall({
+    return await broker.connectionsCall({
       agentId: agent, connectorId, serviceId, action,
       ...(capability !== undefined && { capability: capability as ConnectorCapability }),
       ...(input !== undefined && { input }),
-    });
+    }, current);
   } catch (error) {
     // A field of the action that Gmail or the adapter refuses is the caller's input, not a broken connection.
     if (error instanceof GmailAdapterError || error instanceof ContactsAdapterError || error instanceof CalendarAdapterError || error instanceof DriveAdapterError || error instanceof DocsAdapterError || error instanceof SheetsAdapterError || error instanceof SlidesAdapterError || error instanceof TasksAdapterError || error instanceof FormsAdapterError || error instanceof MeetAdapterError || error instanceof TypeError || error instanceof RangeError) throw new InputError(error.message);
@@ -348,4 +424,75 @@ async function callConnection(db: OneDb, agent: string, args: Input) {
       agentId: agent, connectorId, serviceId, action,
     };
   }
+}
+
+/** Scoped inbox adapter for HTTP/MCP, including a fixed legacy-only compatibility path.
+ * The host supplies the token's agent ID. The agent cannot enumerate unrelated account IDs or choose an ambient account.
+ */
+export function accountScopedConnectionToolsOf(db: OneDb, host?: SolumContext | (()=>SolumContext), legacyProtocol=false): InboxConnectionTools {
+  const privateSession = () => isIncognito(db);
+  const hostCurrent = (agent: string, doorCurrent:()=>boolean = ()=>true) => {
+    const ctx=typeof host==="function"?host():host;
+    const key=ctx?.workspaceKey, dir=ctx?.workspaceDir, version=ctx?.incognito.version;
+    return () => {
+      try { return doorCurrent()&&!privateSession()&&(!ctx||ctx.db===db&&ctx.workspaceKey===key&&ctx.workspaceDir===dir&&workspaceKey(db)===key&&!ctx.recoveryOnly&&!ctx.closing?.signal.aborted&&ctx.incognito.version===version&&ctx.inbox.agent(agent)?.token==="active"); }
+      catch { return false; }
+    };
+  };
+  const unavailable = () => ({ allowed: false, decision: "denied", denial: "no_grant",
+    reason: "Choose a connection account granted to this agent by the owner." });
+  function selected(agent: string, args: Input) {
+    if (privateSession()) return undefined;
+    const connectorId = reqString(args, "connectorId"), serviceId = reqString(args, "serviceId");
+    const explicit=Object.hasOwn(args,"accountId");
+    const accountId = explicit ? optString(args, "accountId") : legacyProtocol?LEGACY_CONNECTOR_ACCOUNT_ID:undefined;
+    // An older request without an account ID can only address its original fixed legacy instance.
+    // Never select a newly linked account by omission, position or provider name.
+    if (accountId === undefined || !accountId || (connectorId !== "google" && accountId !== LEGACY_CONNECTOR_ACCOUNT_ID)) return undefined;
+    try {
+      const broker = connectionBrokerOf(db, accountId);
+      if (explicit && connectorId === "google" && !googleConnectionOf(db, accountId).accountEvidence().bound) return undefined;
+      if (accountId !== LEGACY_CONNECTOR_ACCOUNT_ID && !broker.grants.get(agent, connectorId, serviceId)) return undefined;
+      const { accountId: _accountId, ...rest } = args;
+      return { broker, accountId, rest };
+    } catch { return undefined; }
+  }
+  return {
+    list: agent => {
+      if (!hostCurrent(agent)()) return { agentId: agent, connections: [], available: [] };
+      const legacy = connectionBrokerOf(db), view = legacy.connectionsList(agent);
+      const legacyBound = googleConnectionOf(db).accountEvidence().bound;
+      const connections = view.connections.map(row => ({
+        ...row, ...(row.connectorId === "google" && !legacyBound && { account: undefined, active: false, state: "needs_reauth" as const }),
+        accountId: LEGACY_CONNECTOR_ACCOUNT_ID,
+      }));
+      const available = view.available.filter(row => row.connectorId !== "google" || legacyBound)
+        .map(row => ({ ...row, accountId: LEGACY_CONNECTOR_ACCOUNT_ID }));
+      for (const row of new ConnectorStore(db).accounts("google")) {
+        if (row.accountId === LEGACY_CONNECTOR_ACCOUNT_ID) continue;
+        const broker = connectionBrokerOf(db, row.accountId);
+        if (!broker.grants.listForAgent(agent).length) continue;
+        const scoped = broker.connectionsList(agent);
+        // The owner grants an account and service first; do not advertise its other connected services.
+        connections.push(...scoped.connections.map(grant => ({
+          ...grant, ...(grant.active ? {} : { account: undefined }), accountId: row.accountId,
+        })));
+      }
+      return { agentId: view.agentId, connections, available };
+    },
+    request: (agent, args) => {
+      if(!hostCurrent(agent)())return unavailable();
+      const scope = selected(agent, args);
+      if (!scope) return unavailable();
+      return { ...scope.broker.connectionsRequest(connectionRequestOf(agent, scope.rest)), accountId: scope.accountId };
+    },
+    call: async (agent, args, doorCurrent) => {
+      const current=hostCurrent(agent,doorCurrent);
+      if(!current())return unavailable();
+      const scope = selected(agent, args);
+      if (!scope) return unavailable();
+      const result=await callConnection(db, agent, scope.rest, scope.broker,current);
+      return current()?{...result,accountId:scope.accountId}:unavailable();
+    },
+  };
 }

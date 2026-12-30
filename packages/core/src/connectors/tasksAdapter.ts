@@ -47,6 +47,8 @@ function optionalString(value: unknown, field: string): string | undefined {
 
 export class TasksReadOnlyAdapter implements ConnectionAdapter {
   readonly connectorId = "google";
+  get accountId(): string { return this.reader.accountId; }
+  get accountBinding(): symbol { return this.reader.accountBinding; }
   readonly serviceId = "tasks";
   readonly capabilities: readonly ConnectorCapability[] = ["read"];
 

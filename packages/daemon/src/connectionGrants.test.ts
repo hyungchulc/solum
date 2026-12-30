@@ -297,7 +297,7 @@ describe("the connection broker on the agent inbox port (#521)", () => {
     expect((await agentCall("GET", "/v1/connections", agent.token)).data).toEqual({
       agentId: agent.id, connections: [],
       available: [{
-        connectorId: "google", connectorName: "Google Workspace", serviceId: "gmail", serviceName: "Gmail", account: "o***@example.com",
+        accountId: "legacy", connectorId: "google", connectorName: "Google Workspace", serviceId: "gmail", serviceName: "Gmail", account: "o***@example.com",
         state: "connected", capabilities: ["read"], scopes: [READ_SCOPE], scopesInWords: ["Search your mail and read messages and threads."],
       }],
     });

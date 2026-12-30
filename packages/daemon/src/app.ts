@@ -60,12 +60,13 @@ import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
 import { inboxForestToolsOf } from "./forestInbox.js";
-import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant, revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
+import { connectionGrantsStatus, accountScopedConnectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant, revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
 import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, cliProbeHistory, probeCliPermissions, pruneCliPermissionAudit, pruneCliPermissionProbes, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
-import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
+import { bindGoogleWorkspaceLifetime, connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
 import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles, pickDriveFile } from "./drivePicker.js";
 import { readDrivePickerConfig, removeDrivePickerConfig, saveDrivePickerConfig } from "./pickerConfig.js";
 import { googleStatus } from "./googleStatus.js";
+import { GOOGLE_ACCOUNT_ROUTES } from "./googleAccountRoutes.js";
 import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting, summarizeTaskRouting } from "./taskRouting.js";
 import { exportWorkspaceLayout, getDashboardLayout, getSidebarLayout, importWorkspaceLayout, listLayoutPresets, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetLayoutPreset, resetSidebarLayout } from "./layoutRoutes.js";
 import { dashboardSummary } from "./dashboardSummary.js";
@@ -375,7 +376,7 @@ export async function createSolumContext(
     const inboxServer = new InboxServer(inbox, () => ctx.port, () => setupReady() && getSettings(db).connections.mcpServerEnabled, {
       leave: (port, isPublic) => ctx.funnel.leave(port, isPublic), workspace: () => workspaceKey(db), ready: setupReady,
       resting: () => isIncognito(db),
-      connectionTools: connectionToolsOf(db), forestTools: () => inboxForestToolsOf(ctx),
+      connectionTools: accountScopedConnectionToolsOf(db,()=>ctx,true), forestTools: () => inboxForestToolsOf(ctx),
     });
     const funnel = new InboxFunnel(inbox, () => inboxServer.listening());
     const ctx: SolumContext = {
@@ -386,6 +387,7 @@ export async function createSolumContext(
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
+    bindGoogleWorkspaceLifetime(ctx);
     ctx.modelDeletionGuard = installModelDeletionGuard(ctx);
     // What came in last may have been left when solumd stopped.
     if(options.finishRestore){
@@ -3221,6 +3223,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/cli-permissions/:cli/accept-bypass", acceptCliBypass),
   route("POST", "/api/cli-permissions/:cli/revoke-bypass", revokeCliBypass),
   // Connector accounts (#521): the catalog and the state of the Google connection, the user's own OAuth client, and sign-in.
+  ...GOOGLE_ACCOUNT_ROUTES.map(([method,path,handler])=>route(method,path,handler)),
   route("GET", "/api/connectors", listConnectors),
   route("PUT", "/api/connectors/google/client", saveGoogleClient),
   route("POST", "/api/connectors/google/connect", connectGoogleService),
@@ -3451,7 +3454,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
       return await match.handler({ ctx, params, query, body, signal, asked: req.headers["x-solum-request"] === "1", workspaceSeen: typeof seen === "string" ? seen : undefined, waiting, home, taskAuthorized, managed, managedAuthenticated });
     } finally {
       // A look at a server can end what was allowed before, and that is not the user's doing.
-      if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
+      if (req.method !== "GET" && ALLOWS.test(url.pathname) && !/^\/api\/connectors\/google\/accounts(?:\/|$)/.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
     }
   };
   await send(res, 200, await (ctx.recoveryOnly || req.method === "GET" && ONLY_READS.test(url.pathname) ? answer() : ctx.db.writing(answer)));

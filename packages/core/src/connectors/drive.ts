@@ -1,3 +1,4 @@
+import type { PickedDriveFiles } from './pickedDriveFiles.js';
 import type { Reached } from "../adapters/mcpReach.js";
 import { GoogleError, type GoogleConnection } from "./google.js";
 
@@ -253,6 +254,10 @@ export interface DriveOptions {
 
 export class DriveReader {
   private readonly now: () => number;
+  get accountId(): string { return this.connection.accountId; }
+  get accountBinding(): symbol { return this.connection.accountBinding; }
+  ownsSelections(store:PickedDriveFiles):boolean {return this.connection.ownsSelections(store);}
+  grantedScopes(): readonly string[] { return this.connection.currentService("drive")?.scopes ?? []; }
 
   constructor(private readonly connection: GoogleConnection, private readonly options: DriveOptions = {}) {
     this.now = options.now ?? Date.now;

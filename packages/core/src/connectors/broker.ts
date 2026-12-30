@@ -2,7 +2,8 @@ import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { ConnectionAudit, type ConnectionAuditDecision, type ConnectionAuditEvent } from "./brokerAudit.js";
 import { cleanConnectionAgentId, ConnectionGrants, connectionGrantStatus, type ConnectionGrant, type ConnectionGrantInput } from "./connectionGrants.js";
-import type { ConnectorStore } from "./connectorStore.js";
+import { LEGACY_CONNECTOR_ACCOUNT_ID, type ConnectorStore } from "./connectorStore.js";
+import type { GoogleConnection } from "./google.js";
 import {
   CONNECTOR_CAPABILITIES, CONNECTOR_CATALOG, connectorDefinition, connectorService, isCapabilityAvailable,
   scopeStringsFor, type ConnectorCapability, type ConnectorState,
@@ -53,6 +54,9 @@ export interface ConnectionAdapterDenial {
 export interface ConnectionAdapter {
   readonly connectorId: string;
   readonly serviceId: string;
+  /** Host-bound instance and connection identity. Scope-less adapters are legacy-only. */
+  readonly accountId?: string;
+  readonly accountBinding?: symbol;
   readonly capabilities: readonly ConnectorCapability[];
   actionsFor(capability: ConnectorCapability): readonly string[];
   /**
@@ -192,6 +196,8 @@ export interface ConnectionsListResult {
 export interface ConnectionBrokerInit {
   db: OneDb;
   connectors: ConnectorStore;
+  /** The actual Google connection providing current bound-token evidence for this broker. */
+  google?: GoogleConnection;
   adapters?: readonly ConnectionAdapter[];
   grants?: ConnectionGrants;
   audit?: ConnectionAudit;
@@ -268,18 +274,38 @@ export class ConnectionBroker {
   private readonly adapters = new Map<string, ConnectionAdapter>();
   readonly audit: ConnectionAudit;
   readonly grants: ConnectionGrants;
+  private readonly google?: GoogleConnection;
+  readonly accountId:string;
 
   constructor(init: ConnectionBrokerInit) {
     this.db = init.db;
     this.connectors = init.connectors;
+    this.accountId = init.connectors.accountId;
+    this.google = init.google;
+    if (!this.connectors.belongsTo(this.db)) throw new TypeError("Connector state belongs to another workspace.");
+    if (this.google && this.google.store !== this.connectors) throw new TypeError("Google evidence belongs to another connection.");
+    if (this.accountId !== LEGACY_CONNECTOR_ACCOUNT_ID && !this.google) throw new TypeError("An account-specific Google connection is required.");
     this.now = init.now ?? (() => new Date());
     this.audit = init.audit ?? new ConnectionAudit(this.db);
-    this.grants = init.grants ?? new ConnectionGrants(this.db, this.now, this.audit);
+    this.grants = init.grants ?? new ConnectionGrants(this.db, this.now, this.audit, this.accountId);
+    if (this.grants.accountId !== this.accountId || !this.grants.belongsTo(this.db)) throw new TypeError("Connection grants belong to another account or workspace.");
     for (const adapter of init.adapters ?? []) {
+      if ((adapter.accountId ?? LEGACY_CONNECTOR_ACCOUNT_ID) !== this.accountId) throw new TypeError("Adapter belongs to another network account.");
+      if (this.google && adapter.connectorId === "google" && adapter.accountBinding !== this.google.accountBinding) throw new TypeError("Adapter belongs to another Google connection.");
+      if (this.accountId !== LEGACY_CONNECTOR_ACCOUNT_ID && adapter.connectorId !== "google") throw new TypeError("This account-specific broker supports Google only.");
       const key = `${adapter.connectorId}/${adapter.serviceId}`;
       if (this.adapters.has(key)) throw new TypeError(`There is more than one connection adapter for ${key}.`);
       this.adapters.set(key, adapter);
     }
+  }
+
+  belongsTo(db:OneDb):boolean {return this.db===db;}
+
+  private account(connectorId:string) {
+    return connectorId === "google" && this.google ? this.google.currentAccount() : this.connectors.account(connectorId);
+  }
+  private service(connectorId:string, serviceId:string) {
+    return connectorId === "google" && this.google ? this.google.currentService(serviceId) : this.connectors.service(connectorId,serviceId);
   }
 
   /**
@@ -293,8 +319,8 @@ export class ConnectionBroker {
     const connections = this.grants.listForAgent(id).map((grant): ListedConnectionGrant => {
       const connector = connectorDefinition(grant.connectorId);
       const service = connectorService(grant.connectorId, grant.serviceId);
-      const state = this.connectors.service(grant.connectorId, grant.serviceId);
-      const account = this.connectors.account(grant.connectorId)?.account;
+      const state = this.service(grant.connectorId, grant.serviceId);
+      const account = this.account(grant.connectorId)?.account;
       const status = connectionGrantStatus(grant, now, currentWorkspace);
       return {
         grantId: grant.id,
@@ -322,9 +348,9 @@ export class ConnectionBroker {
     const available: AvailableConnection[] = [];
     for (const connector of CONNECTOR_CATALOG) {
       if (connector.share !== "broker") continue;
-      const account = this.connectors.account(connector.id)?.account;
+      const account = this.account(connector.id)?.account;
       for (const service of connector.services) {
-        const state = this.connectors.service(connector.id, service.id);
+        const state = this.service(connector.id, service.id);
         if (!state || !ACTIVE_STATES.includes(state.state)) continue;
         const capabilities = service.available.filter((capability) => {
           if (!isCapabilityAvailable(connector.id, service.id, capability) || !state.enabled[capability]) return false;
@@ -405,7 +431,7 @@ export class ConnectionBroker {
       ...(agentName !== undefined && { agentName }),
     };
 
-    const state = this.connectors.service(connectorId, serviceId);
+    const state = this.service(connectorId, serviceId);
     if (!state || !ACTIVE_STATES.includes(state.state)) {
       return { allowed: false, decision: "needs_connection", reason: `Connect ${service.name} in Solum first.`, ...details };
     }
@@ -491,7 +517,7 @@ export class ConnectionBroker {
       return { ...deniedCall("action_not_allowed", `${service.name} does not allow ${action} for ${capability}.`), ...withCapability };
     }
 
-    const state = this.connectors.service(connectorId, serviceId);
+    const state = this.service(connectorId, serviceId);
     if (!state || !ACTIVE_STATES.includes(state.state)) {
       const denial: ConnectionDenialCode = state?.state === "needs_reauth" ? "needs_reauth" : "not_connected";
       return { ...deniedCall(denial, `${service.name} is not connected in Solum.`), ...withCapability };
@@ -505,7 +531,7 @@ export class ConnectionBroker {
     }
 
     const grant = this.grants.get(agentId, connectorId, serviceId);
-    if (!grant) return { ...deniedCall("no_grant", `Agent ${agentId} has no grant for ${service.name}.`), ...withCapability };
+    if (!grant || (grant.accountId??LEGACY_CONNECTOR_ACCOUNT_ID)!==this.accountId) return { ...deniedCall("no_grant", `Agent ${agentId} has no grant for ${service.name}.`), ...withCapability };
     const status = connectionGrantStatus(grant, this.now(), workspaceKey(this.db));
     if (status === "revoked") return { ...deniedCall("grant_revoked", `The grant for ${service.name} was revoked.`), ...withCapability, grantId: grant.id };
     if (status === "disabled") return { ...deniedCall("grant_disabled", `The grant for ${service.name} is switched off.`), ...withCapability, grantId: grant.id };
@@ -533,8 +559,17 @@ export class ConnectionBroker {
    * returns: a revoke, switch-off or expiry while the provider call was waiting discards the result. Only the name,
    * action and verdict go to the audit log, never the input, result, mail body, token or secret.
    */
-  async connectionsCall(input: ConnectionCallInput): Promise<ConnectionCallResult> {
-    const check = this.authorizeConnectionCall(input);
+  async connectionsCall(input: ConnectionCallInput, hostCurrent: () => boolean = () => true): Promise<ConnectionCallResult> {
+    // The host owns this predicate (not the agent's request). A privacy/workspace/transport boundary must
+    // suppress both the result and subsequent audit writes, even when an adapter was already waiting.
+    const hostDenied = () => deniedCall("workspace_changed", "The connection is not available at the moment.");
+    const currentHost = () => { try { return hostCurrent(); } catch { return false; } };
+    if (!currentHost()) return hostDenied();
+    // The same validated data must be inspected on every pre/post-call check even if a caller mutates its object.
+    let snapshot:ConnectionCallInput;
+    try { snapshot={...input,...(input.input!==undefined&&{input:structuredClone(input.input)})}; }
+    catch { return deniedCall("invalid","The connection input cannot be copied."); }
+    const check = this.authorizeConnectionCall(snapshot);
     if (!check.allowed) {
       if (check.agentId && check.connectorId && check.serviceId) {
         this.note(check.agentId, check.connectorId, check.serviceId, check.action ?? "invalid", "denied", "deny", check.grantId);
@@ -543,20 +578,44 @@ export class ConnectionBroker {
     }
     const connectorId = check.connectorId!, serviceId = check.serviceId!, agentId = check.agentId!, action = check.action!, capability = check.capability!;
     const adapter = this.adapters.get(`${connectorId}/${serviceId}`)!;
-    const normalized: ConnectionCallInput = { agentId, connectorId, serviceId, action, capability };
+    const lease = this.google?.lease();
+    const signal = lease?.signal ? (snapshot.signal ? AbortSignal.any([snapshot.signal, lease.signal]) : lease.signal) : snapshot.signal;
+    const normalized: ConnectionCallInput = { agentId, connectorId, serviceId, action, capability, ...(snapshot.input !== undefined && {input:snapshot.input}), ...(signal && {signal}) };
+    const grant = this.grants.get(agentId,connectorId,serviceId);
+    if (!grant || grant.id!==check.grantId) return {...check,...deniedCall("grant_revoked","The reviewed grant changed.")};
+    const grantSnapshot = JSON.stringify(grant);
+    const assertCurrent=()=>{
+      if (!currentHost()) throw new Error("The connection host changed.");
+      signal?.throwIfAborted();
+      if (grantSnapshot!==JSON.stringify(this.grants.get(agentId,connectorId,serviceId)) || !this.authorizeConnectionCall(normalized).allowed)
+        throw new Error("The connection grant changed.");
+    };
     this.note(agentId, connectorId, serviceId, action, "used", "allow", check.grantId);
-    const result = await adapter.call({
-      capability,
-      action,
-      ...(input.input !== undefined && { input: input.input }),
-      ...(input.signal !== undefined && { signal: input.signal }),
-    });
+    let result:unknown;
+    try {
+      assertCurrent();
+      const call=()=>adapter.call({capability, action, ...(normalized.input !== undefined && {input:normalized.input}), ...(signal && {signal})});
+      result = this.google && signal ? await this.google.withLease(signal,assertCurrent,call) : await call();
+    } catch(error) {
+      if (!currentHost()) return hostDenied();
+      const current=this.authorizeConnectionCall(normalized);
+      const changed=grantSnapshot!==JSON.stringify(this.grants.get(agentId,connectorId,serviceId));
+      if (!lease?.signal.aborted && !changed && current.allowed) throw error;
+      this.note(agentId,connectorId,serviceId,action,"denied","deny",check.grantId);
+      if (!current.allowed) return {...current,allowed:false,decision:"denied"};
+      return {...check,...deniedCall(changed?"grant_revoked":"needs_reauth","The connection or reviewed grant changed. Nothing from that request is returned.")};
+    }
+    if (!currentHost()) return hostDenied();
     const again = this.authorizeConnectionCall(normalized);
     if (!again.allowed) {
       if (again.agentId && again.connectorId && again.serviceId) {
         this.note(again.agentId, again.connectorId, again.serviceId, again.action ?? action, "denied", "deny", again.grantId ?? check.grantId);
       }
       return { ...again, allowed: false, decision: "denied" };
+    }
+    if (lease?.signal.aborted || signal?.aborted || grantSnapshot !== JSON.stringify(this.grants.get(agentId,connectorId,serviceId))) {
+      this.note(agentId,connectorId,serviceId,action,"denied","deny",check.grantId);
+      return {...check,...deniedCall("grant_revoked","The connection or reviewed grant changed. Nothing from that request is returned.")};
     }
     return { ...check, allowed: true, decision: "allowed", result };
   }
@@ -571,6 +630,7 @@ export class ConnectionBroker {
       event,
       agentId,
       connectorId: safeAuditId(connectorId),
+      accountId: this.accountId,
       serviceId: safeAuditId(serviceId),
       action: safeAuditAction(action),
       decision,
