@@ -2,6 +2,7 @@ import { CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY } from "../backup/backup.js";
 import { ENCRYPTION_KEY } from "../backup/encryption.js";
 import { SECURE_SKIPS_KEY } from "../reprise/nativeCaptureWriter.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { PROGRAMS_KEY } from "../models/programChoice.js";
 import { INCOGNITO_KEY } from "../incognito/session.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
@@ -73,7 +74,8 @@ export const EXPORTED: Record<string, Kept> = {
     file: "attachments", plain: "id record_id name mime_type size_bytes kind uploaded_at",
     as: { relative_path: ["file", (path, file) => file(String(path)) ?? null] },
   },
-  record_changes: { file: "record-history", plain: "id record_id at actor action", as: { before: ["before", (value, file) => exported("records", parsed(value) as Row, file)] } },
+  // The receipt is what Undo goes by, and that counts only in this workspace.
+  record_changes: { file: "record-history", plain: "id record_id at actor action", as: { before: ["before", (value, file) => exported("records", parsed(value) as Row, file)] }, not: "receipt" },
   trash: {
     file: "trash", plain: "id bookmarked_at deleted_at deleted_by",
     as: {
@@ -197,6 +199,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "appleContacts.connection",
   // Which mailboxes of Apple Mail Solum may look in on this Mac: the same.
   "appleMail.connection",
+  // That a model may ask where the user is: the same.
+  "appleLocation.connection",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.
   MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.
@@ -211,6 +215,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "memory.forestPassSeen",
   // That the one-time cleanup of models whose terms say they may learn has been done: a note of Solum about its own work.
   "models.learnsCleared",
+  // Which file on this computer is used for each AI program. It says nothing on another one.
+  PROGRAMS_KEY,
 ]);
 
 /**
@@ -224,7 +230,7 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "agent_asks",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
   "extension_places",
-  // What was last read of each file of a calendar: marks of its server, without a word of an event.
+  // What was last read of each file of a calendar: marks of its server, and the titles of a few events that could not be read.
   "calendar_files",
   // What is still to go to a calendar, and answers about deleted events: about this computer and its server.
   "calendar_event_writes",

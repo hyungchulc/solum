@@ -512,6 +512,7 @@ beforeEach(() => {
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'calendars').mockResolvedValue({accounts:[]})
+  vi.spyOn(api, 'appleLocation').mockResolvedValue({status:{supported:false,on:false,exact:false}})
   vi.spyOn(api, 'appleContacts').mockResolvedValue({status:{supported:false,state:'not-asked',on:false,running:false}})
   vi.spyOn(api, 'appleMail').mockResolvedValue({status:{supported:false,state:'not-asked',on:false,chosen:[],running:false}})
   vi.spyOn(api, 'appleNotes').mockResolvedValue({status:{supported:false,state:'not-asked',chosen:[],running:false}})
@@ -581,7 +582,7 @@ describe('desktop workflow preservation', () => {
     expect(document.activeElement).toBe(dialog().getByRole('heading',{name:'Local models in Ollama'}))
     fireEvent.keyDown(window,{key:'Escape'})
     await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull())
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     expect(document.activeElement).toBe(dialog().getByRole('tab',{name:'General'}))
     // Settings, Memory, leads there too, beside the name of the model for the search by meaning.
     fireEvent.click(dialog().getByRole('tab',{name:'Memory'}))
@@ -597,7 +598,7 @@ describe('desktop workflow preservation', () => {
     const {unmount}=render(h(App)); await screen.findByRole('heading',{name:'Home'})
     const names=()=>within(screen.getByRole('navigation',{name:'Workspace navigation'})).getAllByRole('button').filter(b=>!b.closest('h2')).map(b=>b.textContent)
     expect(names()).toContain('One DB');expect(names()).not.toContain('Search');expect(names()).not.toContain('Usage')
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
     await screen.findByText('Current sidebar layout: Default')
     fireEvent.change(screen.getByRole('combobox',{name:'Sidebar layout presets'}),{target:{value:'minimal'}})
@@ -611,7 +612,7 @@ describe('desktop workflow preservation', () => {
     expect(document.querySelector('.sidebar-footer .settings-entry')).toBeTruthy()
     unmount();render(h(App));await screen.findByRole('heading',{name:'Home'})
     await waitFor(()=>expect(names()).toEqual(['Dashboard','Home','Connections','Security']))
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true});fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true});fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
     await screen.findByText('Current sidebar layout: Minimal sidebar')
     fireEvent.change(screen.getByRole('combobox',{name:'Sidebar layout presets'}),{target:{value:'default'}})
     fireEvent.click(screen.getByRole('button',{name:'Apply sidebar layout'}));fireEvent.click(screen.getByRole('button',{name:'Confirm sidebar layout'}))
@@ -649,6 +650,7 @@ describe('desktop workflow preservation', () => {
   })
 
   it('navigates the six views, persists appearance only in Settings, and toggles panes with physical macOS shortcuts', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
     let settings = fixture().settings
     vi.spyOn(api, 'bootstrap').mockImplementation(async () => ({...fixture(), settings: structuredClone(settings)}))
     vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { settings = mergeSettings(settings, patch); return {settings: structuredClone(settings)} })
@@ -1321,7 +1323,7 @@ describe('desktop workflow preservation', () => {
     render(h(App))
     await screen.findByRole('dialog',{name:'Setup Wizard'})
     expect(screen.queryByRole('navigation')).toBeNull()
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
     fireEvent.click(screen.getByRole('button',{name:'Next'}))
     expect(screen.getByRole('button',{name:'Finish setup'}).closest('.setup-footer')).toBeTruthy()
