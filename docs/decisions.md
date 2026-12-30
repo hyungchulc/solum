@@ -41,7 +41,7 @@ What was decided while building it: a workspace that had Auto before keeps it as
 | Decision | Impact on Solum |
 |---|---|
 | **The board is not the first view for everybody** | A table comes first, for the reasons below. |
-| **"Made by" is worked out, not stored** | `madeBy` in `recordViews.ts` reads the provenance first, which nobody can change later, and then what each source writes into its records. It is a filter, an order and, while asked for, a column. |
+| **"Made by" is worked out, not stored** | `madeBy` in `recordViews.ts` reads the provenance first, which nobody can choose later, and then what each source writes into its records. It is a filter, an order and, while asked for, a column. |
 | **No second switch for a source** | **Settings → Connections → What adds records by itself** says how each source stands and leads to its own switch. |
 
 Why the board is not the default for everybody:
@@ -58,14 +58,14 @@ What makes records without a press for each one:
 
 | Source | What the record says | A second run | The switch |
 |---|---|---|---|
-| Calendars | Provenance `web`, `calendar`, `calendarEvent` and `link` | The same event stays one record | Each account and calendar, in Connections |
+| Calendars and task lists | Provenance `web`, `calendar`, `calendarEvent` or `calendarTask`, and `link` | The same event or task stays one record | Each account, calendar and list, in Connections |
 | Paired devices | `device` with its name; the id begins with `device-` | The same note under the same key is saved once | The door, and the right of each device, in Connections |
 | App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them. A plugin can search before it adds, and adds only when one of its commands or panels runs | The plugin and its permission to add records, in Connections |
 | Agents over MCP | Provenance `agent_service`, and since this change `agent` with the name it gave itself | Each one waits for a yes. The same call within a day does nothing again | The gate, or the MCP server, in Settings |
 | Tasks proposed in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Automatically propose Tasks |
 | Capture of the screen | Provenance `ocr`, `source`, `appName`, `capturedAt` | One picture is taken in once | Settings → Advanced. This version captures nothing yet |
 
-Not in this list: messengers and scheduled jobs make no records. No meeting is recorded by itself. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
+Not in this list: messengers and the scheduled jobs of Solum itself make no records. A record of the user takes the provenance `web` once its words were changed at a calendar server, and then counts as "Another source". No meeting is recorded by itself. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
 
 ## Architecture Decision Records (ADRs)
 
@@ -92,6 +92,8 @@ Not in this list: messengers and scheduled jobs make no records. No meeting is r
 - **MCP servers are not model providers:** a server that the user adds can ask for an OAuth sign-in, and Solum does that itself (#164). See [Security](security.md).
 - **Hard boundary:** Solum must never implement custom OAuth flows for model providers, never read/harvest/reuse CLI credential files or tokens, and never call provider HTTP APIs directly with harvested credentials.
 - **Single exception (GPT / OpenAI only):** In Settings > Models, GPT/OpenAI alone offers a product option between **Codex CLI (default)** and **ChatGPT-account OAuth sign-in**. This is a product option, not an established provider capability: tie it to an officially supported integration for Solum and fail closed when unavailable; never reuse another client's OAuth client or CLI credentials; Codex CLI stays the working default. No other provider exposes an OAuth option.
+- **API keys of the user's own (owner, 2026-12-30, #516):** The CLIs stay the default. Beside them, Solum may call the official HTTP API of OpenAI, Anthropic, xAI and Gemini with a key that the user has typed in for that. This does not loosen the boundary above: no key or token of a CLI is read or used, and a sign-in of a program that is pasted as a key is refused.
+- **Taken while building #516, not yet confirmed by the owner:** The yes to the bill is bound to the exact words and to the key. Nothing of the API is in Auto until the user puts it there. The user chooses which models of a company show up in Solum, because OpenAI alone lists dozens. Solum has no price list, so the monthly budget in dollars counts only what a company reports (xAI does), and the limits in tokens are there for the others. A request that breaks off after it went out is not given to another model.
 - **Taken while building #132 (2026-12-29), not yet confirmed by the owner:** A program is asked only when its documentation or source shows that text in a request cannot make it use a tool or read a file. Until then Solum shows it as found, with the reason. A new program is never added to the default list of Auto. Names of programs that Solum could never ask were on that list from the start. They are taken off once, also in a restored backup, so that a later version starts none of them by itself. Of the programs in #132, OpenCode passes, where no administrator has set something that ranks above Solum's configuration; Grok and Gemini (`agy`) were added later through their own issue (#338) with their own switches, and Cursor does not pass yet. See [research/cli-programs.md](research/cli-programs.md).
 - **Detection contract:** Provider availability is determined strictly by checking whether the CLI binary exists on `PATH` and querying its own login/status command.
 

@@ -22,10 +22,12 @@ import {ChatAnswer,isNoAi} from './ChatAnswer'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import { TaskReceiptList } from './TaskReceipt'
 import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
+import { isImeEvent } from '../commandPalette'
 import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
 import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
 import { useCanonicalHome } from '../useCanonicalHome'
+import { useChatScroll } from '../useChatScroll'
 import { FORGETTING_CLIS } from '../../../../packages/core/src/incognito/clis'
 
 const prompts = [
@@ -98,7 +100,6 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   })
   const files=canonical.draft.attachmentIds.map(id=>[...(canonical.draft.attachments??[]),...localFiles].find(item=>item.id===id)??{id,name:t('Attachment'),kind:'file' as const})
   const fileInput=useRef<HTMLInputElement>(null)
-  const chat=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
   const preparing=busy&&(!active||active.phase==='interrupted')
   const modelAvailable=availabilityOfChoice(models,model)
@@ -110,9 +111,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const boards=data.evaluatedDashboards
   const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
 
-  useEffect(()=>{
-    if(visible&&chat.current) chat.current.scrollTop=chat.current.scrollHeight
-  },[canonical.snapshot?.conversation?.updatedAt,active?.id,active?.phase,queue.length,visible])
+  const scroll=useChatScroll(visible,active?.id,[conversation?.updatedAt,active?.phase,queue.length].join(' '))
 
   async function send(text:string) {
     const message=text.trim()
@@ -173,6 +172,12 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
     catch(failure){setError(errorMessage(failure))}
     finally{cancelInFlight.current=false}
   }
+  /** Only puts the last question back into the box. The user looks at it, can choose another model, and sends it. */
+  const asked=canonical.snapshot?.turns.at(-1)
+  const askAgain=asked?.message&&!draft.trim()&&!files.length&&canonical.ready&&!canonical.conflict&&!busy?()=>{
+    canonical.editDraft(current=>({value:asked.message,attachmentIds:asked.files.map(file=>file.id),onDevice:current.onDevice||onDevice||asked.onDevice}))
+    composer.current?.focus()
+  }:undefined
   const legacyHistory=canonical.snapshot?.legacyHistory===true
   const empty=!messages.length&&!queue.length&&!active&&!legacyHistory
   const modelName=(id:string)=>models.find(o=>o.id===id)?.name??id
@@ -184,11 +189,11 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const last=messages.at(-1)
   const withheld=!onDevice&&messages.some(m=>m.onDevice)
   return <div className="home-view" hidden={!visible}>
-      {!empty && <div ref={chat} role="log" className="chat-thread">
+      {!empty && <div {...scroll} role="log" className="chat-thread">
         <div className="chat-thread-inner">
           {conversation?.importedFrom&&<p className="muted">{t('Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.',{app:chatOrigins[conversation.importedFrom]})}</p>}
           {messages.map((m,i)=>{
-            return m.model?<ChatAnswer key={i} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined}/>:<div key={i} className="message-user">
+            return m.model?<ChatAnswer key={i} identity={identity} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined}/>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
           {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
@@ -229,7 +234,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           </div>}
           <textarea ref={composer} data-home-composer rows={3} disabled={preparing} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
-              if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
+              if(!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();void send(draft)}
             }}/>
           <div className="flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
@@ -257,9 +262,9 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</>,inspector)}
+    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</>,inspector)}
     {visible&&!hasInspector&&<HomeDashboardFallback workspaceKey={data.workspaceKey}>
-      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/>
       <DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>
     </HomeDashboardFallback>}
   </div>
@@ -298,7 +303,6 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const keeps=!isChoosing(model)&&models.some(item=>item.id===provider&&item.kind==='cli')&&!FORGETTING_CLIS.includes(provider)
   const uploads=useUploads(file=>setFiles(list=>[...list,file]),undefined,true)
   const fileInput=useRef<HTMLInputElement>(null)
-  const chat=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
   const locked=busy||!!uploads.pending||!modelAvailable||keeps
   const messages:Message[]=turns.flatMap(turn=>[
@@ -307,9 +311,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   ])
   const modelName=(id:string)=>models.find(o=>o.id===id)?.name??id
   const empty=!messages.length&&!busy
-  useEffect(()=>{
-    if(visible&&chat.current) chat.current.scrollTop=chat.current.scrollHeight
-  },[turns.length,busy,visible])
+  const scroll=useChatScroll(visible,busy?'asked '+turns.length:undefined,turns.length+' '+busy)
   // Another window may have begun this session's chat already; solumd holds it in memory only.
   const newest=data.incognito?.chats?.[0]?.id
   useEffect(()=>{
@@ -342,10 +344,10 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
     } finally {setBusy(false)}
   }
   return <div className="home-view" hidden={!visible}>
-      {!empty && <div ref={chat} role="log" className="chat-thread">
+      {!empty && <div {...scroll} role="log" className="chat-thread">
         <div className="chat-thread-inner">
           {messages.map((m,i)=>{
-            return m.model?<ChatAnswer key={i} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>:<div key={i} className="message-user">
+            return m.model?<ChatAnswer key={i} identity={identity} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
           {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t('Thinking…')}</div>}
@@ -366,7 +368,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           </div>}
           <textarea ref={composer} data-home-composer rows={3} disabled={busy} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
-              if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
+              if(!isImeEvent(e)&&pressed(e,'send')) {e.preventDefault();void send(draft)}
             }}/>
           <div className="flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
@@ -389,9 +391,9 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {prompts.filter(({label})=>label!=='Build a live dashboard').map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/></>,inspector)}
+    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/></>,inspector)}
     {visible&&!hasInspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
-      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/>
     </Disclosure></div>}
   </div>
 }

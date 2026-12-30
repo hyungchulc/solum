@@ -133,6 +133,18 @@ fn generation(window: &WebviewWindow) -> Option<u64> {
 pub fn owns(window: &WebviewWindow) -> bool {
     window.label() == LABEL && generation(window).is_some_and(|g| PRESENTATION.owns(g))
 }
+/// On the screen for the person now, and not opening or closing.
+pub fn presented(window: &WebviewWindow) -> bool {
+    owns(window) && !preparing(window) && !closing(window) && window.is_visible().unwrap_or(false)
+}
+/// Main thread, right before a native question about something in this window.
+/// The question takes the focus, and losing it would close the window behind
+/// it. Whatever takes the focus after the question closes it as usual.
+pub fn keep_open_for_review(window: &WebviewWindow) {
+    if window.label() == LABEL {
+        FOCUSED.with(|v| v.set(false));
+    }
+}
 pub fn quick_ask_generation(window: &WebviewWindow) -> Option<u64> {
     let g = generation(window)?;
     (owns(window)

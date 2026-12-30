@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { reasonOf, told } from "../texts.js";
 import type { PluginCopy } from "./folder.js";
 import { RUNNER } from "./runner.js";
-import { PLUGIN_API_VERSION, PLUGIN_LIMITS, type PluginRefusal } from "./sdk.js";
+import { PLUGIN_LIMITS, type PluginRefusal } from "./sdk.js";
 
 /** A plugin that did not do its part, or that was stopped. The message is for the user. */
 export class AppPluginError extends Error {}
@@ -31,10 +31,10 @@ const supported = (flag: string) => (process.allowedNodeEnvironmentFlags.has(fla
  * The permission model of Node lets the process read its own copy and write its temporary folder, and start no programs, workers or
  * native add-ons. SQLite is left out, because it opens files without asking that model. It does not hold back the network or signals.
  */
-export const pluginArguments = (code: string, data: string, entry: string) => [
+export const pluginArguments = (code: string, data: string, entry: string, apiVersion: number) => [
   "--permission", `--allow-fs-read=${code}`, `--allow-fs-read=${data}`, `--allow-fs-write=${data}`,
   "--no-experimental-sqlite", ...supported("--disable-sigusr1"), "--no-addons", `--max-old-space-size=${PLUGIN_LIMITS.heapMb}`,
-  "--input-type=module", "--eval", RUNNER, "--", pathToFileURL(join(code, entry)).href, data, String(PLUGIN_API_VERSION),
+  "--input-type=module", "--eval", RUNNER, "--", pathToFileURL(join(code, entry)).href, data, String(apiVersion),
 ];
 
 interface Waiting { resolve(value: unknown): void; reject(error: Error): void }
@@ -55,7 +55,7 @@ export class PluginProcess {
   private buffered = 0;
   private complaint = "";
   private idle?: NodeJS.Timeout;
-  /** Records made for what the user has asked for now. */
+  /** Records made for what it is at work on now. */
   created = 0;
   private readonly killNow = () => { this.child?.kill("SIGKILL"); this.tidy(); };
 
@@ -80,7 +80,7 @@ export class PluginProcess {
     }
     const windows = process.platform === "win32" && { SYSTEMROOT: process.env.SYSTEMROOT };
     // Nothing of what solumd was started with, such as keys of other services or NODE_OPTIONS.
-    this.child = spawn(process.execPath, pluginArguments(code, data, this.plugin.manifest.entry), {
+    this.child = spawn(process.execPath, pluginArguments(code, data, this.plugin.manifest.entry, this.plugin.manifest.apiVersion), {
       cwd: data, env: { ...windows, HOME: data, USERPROFILE: data, TMPDIR: data, TEMP: data, TMP: data }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
     });
     const { stdin, stdout, stderr } = this.child;
@@ -97,7 +97,7 @@ export class PluginProcess {
     this.rest();
   }
 
-  /** Asks the plugin for something that the user wants from it. */
+  /** Asks the plugin for something that the user wants from it, or has allowed it to do by itself. */
   async call(method: string, params: unknown): Promise<unknown> {
     if (this.ended) throw this.ended;
     if (this.waiting.size >= PLUGIN_LIMITS.calls) throw told(AppPluginError, "{name} is still busy. Try again when it has answered.", { name: this.name });

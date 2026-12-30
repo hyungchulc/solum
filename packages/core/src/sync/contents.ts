@@ -62,6 +62,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "forest_proposals",
   // CLI permission presets, Bypass consents, the Bypass audit log and the last verified CLI probe: a choice and a yes count only on the device where they were given (#525).
   "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes",
+  // The user's own keys for model companies, by name only: a key and the yes to its bill count only on the device where they were given (#516).
+  "model_api_keys",
   // The sidebar and landing dashboard layouts are this computer's view (#518, #519), like settings and dashboards.
   "workspace_layouts",
   // Connector states: a sign-in and a granted scope count only on the device where the user gave them (#521).
@@ -76,6 +78,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "devices",
   // Calendars read from their servers on this computer, with the sign-in of this device and the marks of what was read.
   "calendar_accounts", "calendars", "calendar_events", "calendar_files",
+  // The same for lists of tasks. That Solum may write to one is a yes for this device.
+  "calendar_task_lists", "calendar_tasks",
   // Of a workspace that a company shares: who is in it, who may read what, and the log. These belong to the one database of the team, not to the devices of one person.
   "team_people", "team_identities", "team_groups", "team_members", "team_sources", "team_entries", "team_made_from", "team_access", "team_log", "team_log_given", "team_checks",
   // The role and group keys of a person and the company retrieval policy: gates of a question on the one server of the team (#159).

@@ -27,3 +27,7 @@ export * from "./slidesAdapter.js";
 export * from "./tasksAdapter.js";
 export * from "./formsAdapter.js";
 export * from "./meetAdapter.js";
+export * from "./appleNotes.js";
+export * from "./appleContacts.js";
+export * from "./appleMail.js";
+export * from "./appleMailDraft.js";

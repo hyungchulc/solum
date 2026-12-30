@@ -25,12 +25,13 @@ export interface CliProbeArgs {
 }
 
 /**
- * OpenCode's run flags (`--auto`) live on its `run` subcommand; its top-level help only lists subcommands. The other
- * four CLIs document their flags at the top level.
+ * The help of what Solum starts. For Codex that is `codex exec`, whose options differ from those of the program itself. OpenCode's
+ * run flags (`--auto`) live on its `run` subcommand; its top-level help only lists subcommands. The other three CLIs document their
+ * flags at the top level.
  */
 const PROBE_ARGS: Record<CliPermissionCli, CliProbeArgs> = {
   claude: { version: ["--version"], help: ["--help"] },
-  codex: { version: ["--version"], help: ["--help"] },
+  codex: { version: ["--version"], help: ["exec", "--help"] },
   grok: { version: ["--version"], help: ["--help"] },
   agy: { version: ["--version"], help: ["--help"] },
   opencode: { version: ["--version"], help: ["run", "--help"] },

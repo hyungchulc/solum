@@ -3,6 +3,8 @@ mod apple_connections;
 #[cfg(target_os = "macos")]
 mod desktop_actions;
 #[cfg(target_os = "macos")]
+mod login_item;
+#[cfg(target_os = "macos")]
 mod managed_daemon;
 #[cfg(target_os = "macos")]
 mod managed_transport;
@@ -182,6 +184,10 @@ pub fn run() {
             apple_connections::open_apple_permission_settings,
             #[cfg(target_os = "macos")]
             apple_connections::verify_apple_connection_access,
+            #[cfg(target_os = "macos")]
+            login_item::login_item_status,
+            #[cfg(target_os = "macos")]
+            login_item::set_login_item,
             get_runtime_info,
             default_workspace_dir,
             show_generic_notice,
