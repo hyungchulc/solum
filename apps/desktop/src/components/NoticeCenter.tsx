@@ -73,6 +73,12 @@ function useWords(memory:MemorySystemKind) {
   }
 }
 
+/** Says to the view that a notice leads to which card it is about. */
+export function pointAt(notice:Notice) {
+  if (notice.kind==='forest_ask') openedAsk.set(notice.agentId)
+  if (notice.kind==='connection_stopped') openedConnection.set({source:notice.source,account:notice.account})
+}
+
 /** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again. */
 export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(page:NoticePage,recordId?:string)=>void}) {
   const api = useApi()
@@ -203,8 +209,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     return ()=>{ watch?.disconnect(); window.removeEventListener('resize',place) }
   },[open])
   function follow(notice:Notice) {
-    if (notice.kind==='forest_ask') openedAsk.set(notice.agentId)
-    if (notice.kind==='connection_stopped') openedConnection.set({source:notice.source,account:notice.account})
+    pointAt(notice)
     setOpen(false); setPopup([]); if(notice.kind==='meeting_summary'||notice.kind==='task_ended')go(pages[notice.kind],notice.recordId);else go(pages[notice.kind])
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])

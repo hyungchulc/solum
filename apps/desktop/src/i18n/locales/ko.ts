@@ -3500,7 +3500,6 @@ export const ko = {
   "“{name}” comes in through the inbox, with the token that you gave it.": "작업함을 통해 들어온 에이전트 “{name}”입니다. 직접 준 토큰을 썼습니다.",
   "It calls itself “{name}”, and Solum cannot check that.": "스스로 밝힌 이름은 “{name}”이며, Solum이 확인할 수 없습니다.",
   "It reads nothing until you allow it, and then only the pages that you choose.": "허락하기 전에는 아무것도 읽지 못하고, 허락한 뒤에도 고른 페이지만 읽습니다.",
-  "Open Connections": "연결 열기",
   "{name} no longer lets Solum in": "{name}에 더 이상 로그인할 수 없습니다",
   "{name} is not working": "{name} 연결이 끊겼습니다",
   "Since {time}. Only you can fix this.": "{time}부터입니다. 직접 해결해 주셔야 다시 연결됩니다.",

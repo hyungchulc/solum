@@ -3498,7 +3498,6 @@ export const en = {
   "“{name}” comes in through the inbox, with the token that you gave it.": "“{name}” comes in through the inbox, with the token that you gave it.",
   "It calls itself “{name}”, and Solum cannot check that.": "It calls itself “{name}”, and Solum cannot check that.",
   "It reads nothing until you allow it, and then only the pages that you choose.": "It reads nothing until you allow it, and then only the pages that you choose.",
-  "Open Connections": "Open Connections",
   "{name} no longer lets Solum in": "{name} no longer lets Solum in",
   "{name} is not working": "{name} is not working",
   "Since {time}. Only you can fix this.": "Since {time}. Only you can fix this.",

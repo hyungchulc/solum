@@ -3500,7 +3500,6 @@ export const ja = {
   "“{name}” comes in through the inbox, with the token that you gave it.": "「{name}」は、渡したトークンを使い、受信箱から入ってきます。",
   "It calls itself “{name}”, and Solum cannot check that.": "「{name}」と名乗っていますが、Solum では確認できません。",
   "It reads nothing until you allow it, and then only the pages that you choose.": "許可するまで何も読めず、許可したあとも選んだページだけを読みます。",
-  "Open Connections": "接続を開く",
   "{name} no longer lets Solum in": "{name} にサインインできなくなりました",
   "{name} is not working": "{name} につながらなくなりました",
   "Since {time}. Only you can fix this.": "{time} からです。直せるのはあなただけです。",
