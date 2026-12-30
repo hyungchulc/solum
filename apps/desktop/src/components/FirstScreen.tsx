@@ -10,7 +10,8 @@ import { useApi } from '../workspace'
 import { CompactUsage } from './CompactUsage'
 import { DashboardPicker } from './Dashboard'
 import { LiveActivity, type LiveActivityData } from './LiveActivity'
-import { useWords, noticePage, type NoticePage } from './NoticeCenter'
+import { pointAt, useWords, noticePage, type NoticePage } from './NoticeCenter'
+import { StoppedCalendars } from './StoppedCalendars'
 import { dateOf, shortDate, StatusDot } from './ui'
 
 const names = {
@@ -67,6 +68,7 @@ function Today({ data, now, open, go }: { data: Bootstrap; now: number; open: (i
   return <>
     <p className="first-clock"><span>{new Date(now).toLocaleDateString(intlLocale(locale), { weekday: 'long', month: 'long', day: 'numeric' })}</span><time>{new Date(now).toLocaleTimeString(intlLocale(locale))}</time></p>
     {next && <p className="muted">{t('Next: {what}, {when}', { what: next.title, when: timeLeft(next.at! - now, locale, t) })}</p>}
+    <StoppedCalendars records={data.records} always fresh={data}/>
     {!entries.length && <p className="muted">{t('Nothing is planned for today.')}</p>}
     <ul className="first-list">{listed.map((entry, i) => <li key={entry.id} data-over={over(entry) || undefined} data-now={i === mark || undefined}>
       <button type="button" onClick={() => entry.record ? open(entry.id) : go('Scheduler')}>
@@ -100,7 +102,7 @@ function Notices({ data, open, go }: { data: Bootstrap; open: (recordId: string)
   }, [api, data])
   if (!notices) return null
   if (!notices.length) return <p className="muted">{t('No notices.')}</p>
-  return <ul className="first-list">{notices.slice(0, NOTES).map(notice => <li key={notice.id}><button type="button" onClick={() => notice.kind === 'due' && notice.records.length === 1 ? open(notice.records[0]!.id) : go(noticePage(notice), 'recordId' in notice ? notice.recordId as string : undefined)}>
+  return <ul className="first-list">{notices.slice(0, NOTES).map(notice => <li key={notice.id}><button type="button" onClick={() => { pointAt(notice); if (notice.kind === 'due' && notice.records.length === 1) open(notice.records[0]!.id); else go(noticePage(notice), 'recordId' in notice ? notice.recordId as string : undefined) }}>
     {!notice.seen && <StatusDot tone="info" label={t('Not seen yet')}/>}<span className="min-w-0" dir="auto">{words(notice).title}</span></button></li>)}</ul>
 }
 
