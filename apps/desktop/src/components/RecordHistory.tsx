@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { type OneDbRecord, type RecordChange, type RecordField, type RecordStatus, type RecordType } from '../api'
+import { type OneDbRecord, type RecordChange, type RecordField, type RecordStatus, type RecordType, type TaskRepeat } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
+import { repeatText } from './Repeats'
 import { errorMessage, longDate, priorities, recordTypes, shortDate, stamp, statuses } from './ui'
 
-export const fields={title:'Title',body:'Notes',type:'Type',status:'Status',priority:'Priority',dueAt:'Due date',startAt:'Event date',endAt:'Event end',tags:'Tags',properties:'Other details'} satisfies Record<RecordField,MessageKey>
+export const fields={title:'Title',body:'Notes',type:'Type',status:'Status',priority:'Priority',dueAt:'Due date',startAt:'Event date',endAt:'Event end',repeat:'Repeats',tags:'Tags',properties:'Other details'} satisfies Record<RecordField,MessageKey>
 const actions={edit:'Changed',revert:'Went back to an earlier version',bookmark:'Bookmarked',unbookmark:'Bookmark removed',trash:'Deleted',restore:'Restored from the trash'} satisfies Record<RecordChange['action'],MessageKey>
 const SHOWN=240
 
@@ -16,6 +17,7 @@ export function useFieldText(whole=false) {
     if(field==='status') return t(statuses[value as RecordStatus])
     if(field==='type') return t(recordTypes[value as RecordType])
     if(field==='priority') return t(priorities[value as OneDbRecord['priority']])
+    if(field==='repeat') return repeatText(value as TaskRepeat,t,locale)
     if(field==='dueAt'||field==='startAt'||field==='endAt') return whole?longDate(value as string,locale):shortDate(value as string,locale)
     const text=Array.isArray(value)?value.join(', '):typeof value==='string'?value:JSON.stringify(value,null,whole?2:undefined)
     return !whole&&text.length>SHOWN?text.slice(0,SHOWN)+'…':text

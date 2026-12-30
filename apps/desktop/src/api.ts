@@ -27,6 +27,7 @@ import type {
 } from '../../../packages/core/src/types'
 import type { RecordTaskRoutingDecision } from '../../../packages/core/src/db/taskRoutingStore'
 import type { TaskExecutionTargetSpec } from '../../../packages/core/src/db/taskRouting'
+import type { RepeatScope, TaskRepeat } from '../../../packages/core/src/calendar/repeat'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { UntouchedRecord as SavedNoteState, PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
@@ -179,7 +180,7 @@ export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { AgentAsk, BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
-export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput, RepeatScope, TaskRepeat }
 export type { ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
 
 /** A new-model suggestion with its verified comparison against the current default model (#527, Slice 4). */
@@ -870,7 +871,9 @@ export const api = {
   recordsOf: (ids:string[]) => request<{records:OneDbRecord[]}>('records?'+new URLSearchParams({ids:JSON.stringify(ids)})),
   create: (input:CreateRecordInput,workspace?:string) => post<{record:OneDbRecord}>('records',{...input,...(workspace!==undefined&&{workspace})}),
   /** With `seen`, what the changed fields were for the user. solumd saves nothing (409) when one is something else by now. */
-  update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen})}),
+  update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput,scope?:RepeatScope) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen}),...(scope&&{scope})}),
+  /** Leaves this one time of a task out. `next` is the one after it, when there is one. */
+  skipTask: (key:string) => post<{record:OneDbRecord;next:OneDbRecord|null}>('records/'+id(key)+'/skip'),
   /** `part` is or is no longer part of `whole`. */
   taskRouting: async (key:string, signal?:AbortSignal) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing','GET',undefined,signal)).routing,
   saveTaskRouting: async (key:string, target:TaskExecutionTargetSpec|null, expectedRouting:TaskExecutionTargetSpec|null) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing',target?'PUT':'DELETE',{...target,expectedRouting},undefined,ASKED)).routing,

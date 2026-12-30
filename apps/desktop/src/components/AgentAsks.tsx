@@ -4,8 +4,10 @@ import type { AgentAsk, UnclearAsk } from '../api'
 import { formatMoment, useI18n, type MessageKey } from '../i18n'
 import { jobDescription, jobName } from '../i18n/jobLabels'
 import { useApi } from '../workspace'
+import { comingUp } from '../../../../packages/core/src/calendar/repeat'
 import { DirectiveWarning } from './DirectiveWarning'
-import { errorMessage, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
+import { repeatText, zoneHere } from './Repeats'
+import { errorMessage, priorities, recordTypes, shortDate, statuses, useAction, type ViewProps } from './ui'
 
 const TITLES = { record: 'Add a record', job: 'Run a job now', settings: 'Change how Solum looks' } as const satisfies Record<AgentAsk['change']['kind'], MessageKey>
 /** The way in is what Solum knows. The name is only what comes with it. */
@@ -30,10 +32,10 @@ function What({ ask: { change }, flag }: { ask: AgentAsk; flag: boolean }) {
     const { id, type, name, description } = change.job
     return <dl className="space-y-2">{line(t('Job'), jobName(id, type, name, t))}{description && line(t('What it does'), jobDescription(id, type, description, t))}</dl>
   }
-  const { type, title, body, status = 'inbox', priority = 'medium', dueAt, tags } = change.record
+  const { type, title, body, status = 'inbox', priority = 'medium', dueAt, repeat, tags } = change.record
   return <><dl className="space-y-2">
     {line(t('Type'), t(recordTypes[type]))}{line(t('Title'), title)}{body && line(t('Text'), body)}{line(t('Status'), t(statuses[status]))}{line(t('Priority'), t(priorities[priority]))}
-    {dueAt && line(t('Due date'), formatMoment(locale, dueAt))}{!!tags?.length && line(t('Tags'), tags.join(', '))}
+    {dueAt && line(t('Due date'), formatMoment(locale, dueAt))}{repeat && 'at' in repeat && line(t('Repeats'), `${repeatText(repeat, t, locale)}. ${t('Next: {dates}', { dates: comingUp(repeat, 3, Date.now(), zoneHere()).map(date => shortDate(date.slice(0, 10), locale)).join(' · ') })}`)}{!!tags?.length && line(t('Tags'), tags.join(', '))}
   </dl>{flag && <DirectiveWarning text={[title, body, ...tags ?? []].join('\n')}/>}</>
 }
 
