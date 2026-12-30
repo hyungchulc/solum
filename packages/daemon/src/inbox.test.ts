@@ -210,7 +210,8 @@ describe("the inbox for agents outside", () => {
     expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(401);
     expect((await ok("PATCH", "", { url: "" })).door).toMatchObject({ url: "" });
     await ok("GET", "/funnel");
-    await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED/);
+    // It is closing just now, so one that has got as far as the queue of the port is cut off instead of refused. Nobody gets an answer either way.
+    await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED|ECONNRESET/);
     await new Promise((resolve) => taken.close(resolve));
   });
 
