@@ -231,9 +231,6 @@ bool solum_qw_lend(const char *value) {
         return true;
     }
 }
-void solum_qw_forget(void) {
-    if ([NSThread isMainThread]) lent = nil;
-}
 /// As if the user had copied it, so nothing waits to be put back after it.
 bool solum_qw_copy(const char *value) {
     if (![NSThread isMainThread] || !value) return false;
@@ -241,9 +238,11 @@ bool solum_qw_copy(const char *value) {
         NSString *text = [NSString stringWithUTF8String:value];
         if (text.length == 0) return false;
         NSPasteboard *board = [NSPasteboard generalPasteboard];
-        lent = nil;
         [board clearContents];
-        return [board setString:text forType:NSPasteboardTypeString];
+        BOOL done = [board setString:text forType:NSPasteboardTypeString];
+        if (!done && lent) put_back(board, lent);
+        lent = nil;
+        return done;
     }
 }
 

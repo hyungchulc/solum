@@ -80,8 +80,8 @@ trait Desk {
     fn lend(&self, text: &str) -> bool;
     /// Puts it back, however late, unless somebody has copied something since: that is newer. One step, so nobody comes in between.
     fn give_back(&self);
-    fn forget(&self);
     fn paste(&self) -> bool;
+    /// Takes the place of all that was there, also of what is aside.
     fn copy(&self, text: &str) -> bool;
     fn wait(&self, ms: u64);
 }
@@ -135,6 +135,9 @@ pub struct Outcome {
 }
 fn copied(desk: &impl Desk, text: &str, why: Why) -> Outcome {
     let copied = desk.copy(text);
+    if !copied {
+        desk.give_back();
+    }
     Outcome {
         inserted: false,
         copied,
@@ -172,11 +175,9 @@ fn insert(desk: &impl Desk, target: &Front, text: &str) -> Outcome {
     }
     // A large pasteboard takes a while, so once more, with nothing in between.
     if let Some(why) = refusal(desk, target) {
-        desk.forget();
         return copied(desk, text, why);
     }
     if !desk.paste() {
-        desk.forget();
         return copied(desk, text, Why::Failed);
     }
     desk.wait(TAKES_MS);
@@ -332,7 +333,6 @@ mod mac {
         fn solum_qw_window(pid: i32, most: c_long) -> *mut c_char;
         fn solum_qw_lend(text: *const c_char) -> bool;
         fn solum_qw_give_back();
-        fn solum_qw_forget();
         fn solum_qw_copy(text: *const c_char) -> bool;
         fn solum_qw_paste() -> bool;
     }
@@ -417,9 +417,6 @@ mod mac {
             let _ = self
                 .0
                 .run_on_main_thread(|| unsafe { solum_qw_give_back() });
-        }
-        fn forget(&self) {
-            on_main(&self.0, || unsafe { solum_qw_forget() });
         }
         fn paste(&self) -> bool {
             on_main(&self.0, || unsafe { solum_qw_paste() }) == Some(true)
@@ -579,7 +576,6 @@ mod mac {
             false
         }
         fn give_back(&self) {}
-        fn forget(&self) {}
         fn paste(&self) -> bool {
             false
         }
@@ -906,6 +902,7 @@ mod tests {
         lent: RefCell<Option<(i64, Vec<String>)>>,
         typed: RefCell<Vec<(i32, String)>>,
         works: Cell<bool>,
+        copies: Cell<bool>,
         later: RefCell<Vec<(&'static str, fn(&Fake))>>,
     }
     impl Fake {
@@ -921,6 +918,7 @@ mod tests {
                 lent: RefCell::new(None),
                 typed: RefCell::new(Vec::new()),
                 works: Cell::new(true),
+                copies: Cell::new(true),
                 later: RefCell::new(Vec::new()),
             }
         }
@@ -985,13 +983,12 @@ mod tests {
             true
         }
         fn give_back(&self) {
-            let (count, items) = self.lent.borrow_mut().take().unwrap();
+            let Some((count, items)) = self.lent.borrow_mut().take() else {
+                return;
+            };
             if self.count.get() == count {
                 self.write(items);
             }
-        }
-        fn forget(&self) {
-            self.lent.borrow_mut().take();
         }
         fn paste(&self) -> bool {
             let text = self.board.borrow().join("");
@@ -1001,6 +998,10 @@ mod tests {
             true
         }
         fn copy(&self, text: &str) -> bool {
+            if !self.copies.get() {
+                return false;
+            }
+            self.lent.borrow_mut().take();
             self.write(vec![text.into()]);
             true
         }
@@ -1050,6 +1051,21 @@ mod tests {
         }));
         assert_eq!(insert(&mac, &app(7), "Hello"), INSERTED);
         assert_eq!(mac.left().1, vec!["newer".to_owned()]);
+    }
+    #[test]
+    fn puts_everything_back_when_the_text_cannot_even_be_copied() {
+        let mac = Fake::new();
+        mac.copies.set(false);
+        mac.later
+            .borrow_mut()
+            .push(("lend", |mac| *mac.front.borrow_mut() = app(8)));
+        let nowhere = Outcome {
+            inserted: false,
+            copied: false,
+            why: Some(Why::Failed),
+        };
+        assert_eq!(insert(&mac, &app(7), "Hello"), nowhere);
+        assert_eq!(mac.left(), (vec![], before()));
     }
     #[test]
     fn copies_and_types_nothing_where_it_may_not() {
