@@ -289,6 +289,16 @@ describe("importing into One DB", () => {
     expect(await readFile(path.join(db.workspaceDir, titled("Note").attachments[0]!.relativePath), "utf8")).toBe("1");
   });
 
+  it("finds a file or a note with brackets in its name, as a second download has them", async () => {
+    const { seen } = await bring(await put("brackets", {
+      "Trip.md": '![](photo(1).png) ![b](img%20(2).png "Second") ![](<my scan (3).png>)\n\n[Plan](note%20(1).md#When) `![](photo(1).png)` [web](https://example.com/A_(b))',
+      "photo(1).png": PNG, "img (2).png": PNG, "my scan (3).png": PNG, "note (1).md": "The plan",
+    }));
+    expect(seen.notes.find(({ title }) => title === "Trip")).toMatchObject({ files: 3, missing: [], links: 1 });
+    expect(titled("Trip").attachments.map(({ name }) => name).sort()).toEqual(["img (2).png", "my scan (3).png", "photo(1).png"]);
+    expect(titled("Trip").body.split("\n\n")[1]).toBe(`[Plan](solum://record/${titled("note (1)").id}) \`![](photo(1).png)\` [web](https://example.com/A_(b))`);
+  });
+
   it("follows no links out of the folder, and names what it cannot read", async () => {
     const root = await put("links", { "ok.md": "ok", "korean.md": Buffer.from([0xb0, 0xa1, 0xb3, 0xaa]) });
     await writeFile(path.join(dir, "secret.md"), "secret");
