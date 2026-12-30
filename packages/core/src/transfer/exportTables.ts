@@ -66,7 +66,7 @@ function accountOf(value: unknown): unknown {
  * about stays behind, the manifest names it, and a test fails.
  */
 export const EXPORTED: Record<string, Kept> = {
-  records: { file: "records", plain: "id type title body status priority due_at start_at end_at provenance created_at updated_at", json: "tags properties" },
+  records: { file: "records", plain: "id type title body status priority due_at start_at end_at provenance created_at updated_at", json: "repeats tags properties" },
   record_links: { file: "record-links", plain: "part_id whole_id created_at" },
   bookmarks: { file: "bookmarks", plain: "record_id created_at" },
   attachments: {

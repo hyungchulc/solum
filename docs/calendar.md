@@ -136,6 +136,9 @@ keeps which task is which record and carries the plan out.
   or the user says what to do.
 - **Only read**: a list for which the server gives no right to write (asked before each pass), and a task that repeats, has a `DURATION` in place of
   `DUE`, or has a text at the limit of the parser. What the user changes in such a task stays here until that field changes there.
+- **Repeating there**: the task shows the rule of the list exactly as it is, and Solum changes nothing about it and makes no next one. When it was done here and the list goes on to the next date, it is open again. Once Solum does not read the
+  list any more, or the account is removed and its tasks stay, Solum goes on with the rule itself.
+- **Repeating in Solum**: the list gets the open one as a task without a rule, or two programs would each make the next one. When it is ticked off there, Solum makes the next and puts it into the same list, as long as that list takes new tasks.
 - **Refused by the server**: that change stays here and is counted in the card. It is not sent again before the task changes, and the others go on.
 - **The exclusion rules** count as for events. A task whose notes they keep out is not written to.
 - **Incognito**: no task comes in and none goes out. The next pass catches up.

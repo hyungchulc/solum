@@ -160,7 +160,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/records` | — | read | — | — | Lists records (`ids`, `type`, `status`, `tag`, `q`, `bookmarked`) |
 | POST | `/api/records` | — | write | — | — | Creates a record |
-| PATCH | `/api/records/:id` | — | write | — | — | Updates a record |
+| PATCH | `/api/records/:id` | — | write | — | — | Updates a record. `scope` (`one`, `series`) says whom a change of a task that repeats is for |
+| POST | `/api/records/:id/skip` | — | write | — | — | Leaves this one time of a task that repeats out, and makes the next one |
 | DELETE | `/api/records/:id` | — | write | — | — | Moves a record to the trash |
 | POST | `/api/records/:id/summary` | — | write | — | — | Summarizes a meeting record (model call) |
 | POST | `/api/records/:id/todos` | — | write | — | — | Makes tasks of chosen to-dos in the summary of a meeting, each once |

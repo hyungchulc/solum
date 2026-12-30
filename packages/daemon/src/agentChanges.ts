@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  AGENT_ASK_LIMITS, AgentAsks, assertExecutionAllowed, getSettings, PermissionStore, putSettings, recoveryStatus, settingPaths, told,
+  AGENT_ASK_LIMITS, AgentAsks, assertExecutionAllowed, getSettings, PermissionStore, putSettings, recoveryStatus, repeatFor, settingPaths, told,
   type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type CreateRecordInput, type OneDbRecord, type ProtectedActionType, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -43,7 +43,8 @@ const settingAt = (settings: object, path: string) => path.split(".").reduce<unk
 const CHANGES: Record<string, Change> = {
   db_create_record: {
     action: "create_record", keepMs: DAY, target: () => "create_record",
-    shown: (_ctx, record: Omit<CreateRecordInput, "provenance">) => ({ kind: "record", record }),
+    // How it repeats is shown as Solum would keep it, or refused here.
+    shown: (_ctx, record: Omit<CreateRecordInput, "provenance">) => ({ kind: "record", record: { ...record, ...(record.repeat && { repeat: repeatFor("", record.dueAt, record.repeat) }) } }),
     // With the name that the agent gave itself, as the user has seen it in the question. What it asks for can hold no properties of its own.
     make: ({ db }, record: Omit<CreateRecordInput, "provenance">, agent) => ({ record: db.createRecord({ ...record, provenance: "agent_service", ...(agent && { properties: { agent } }) }) }),
     idOf: ({ record }: { record: OneDbRecord }) => record.id,

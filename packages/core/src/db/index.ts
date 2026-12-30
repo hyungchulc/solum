@@ -3,6 +3,7 @@ export * from "./oneDb.js";
 export { SCRUB_WAITS } from "./scrub.js";
 export * from "./recordSearch.js";
 export * from "./recordTrash.js";
+export { repeatFor, skipRepeat } from "./repeats.js";
 export * from "./storage.js";
 export * from "./integrity.js";
 export * from "./recovery.js";

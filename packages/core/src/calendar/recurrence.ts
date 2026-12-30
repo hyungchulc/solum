@@ -135,6 +135,19 @@ function* startsOf(rule: Rule, start: number, since: number, last: number): Gene
   }
 }
 
+/**
+ * When something repeats that is no event, as times on the wall, from `start` on, which is the first. It ends with the rule, or at `last`.
+ * Nothing for a rule that Solum does not know.
+ */
+export function* startsFrom(text: string, start: number, last: number, here: string): Generator<number> {
+  const rule = readRule(text);
+  if (!rule) return;
+  for (const wall of startsOf(rule, start, start, last)) {
+    if (rule.until && (rule.until.utc ? momentOf(wall, here) : wall) > rule.until.at) return;
+    yield wall;
+  }
+}
+
 export interface Occurrence {
   event: IcsEvent;
   /** Its day in the zone of the event, as the rule meant it. Empty for an event that does not repeat. It stays when the time of the whole row changes. */

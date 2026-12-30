@@ -1,3 +1,4 @@
+import type { TaskRepeat } from "./calendar/repeat.js";
 import type { CaptionLanguage } from "./captions/captions.js";
 import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
@@ -115,6 +116,8 @@ export interface OneDbRecord {
   dueAt?: string;
   startAt?: string;
   endAt?: string;
+  /** Of a task that repeats: how, and which one of the series this is. */
+  repeat?: TaskRepeat;
   /** Set while the record is bookmarked. */
   bookmarkedAt?: string;
   /** Ids of the records it is part of, such as the project of a task. Left out when there are none. */

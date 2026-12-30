@@ -295,6 +295,7 @@ export class Calendars {
       // An event that was made here has the id of its record as its UID. It did not come from there, and stays.
       const records = this.db.sqlite.prepare("SELECT DISTINCT record_id FROM calendar_events e JOIN calendars c ON c.id = e.calendar_id WHERE c.account_id = ? AND e.uid <> e.record_id").all(id) as Row[];
       if (!keep) for (const record of [...records.map(({ record_id: event }) => event as string), ...this.taskLists.cameFrom(id)]) this.trash.put(record, "desktop_ui");
+      this.taskLists.releaseAccount(id);
       this.db.sqlite.prepare("DELETE FROM calendar_accounts WHERE id = ?").run(id);
     });
     this.credentials.delete(row.secret_file as string);

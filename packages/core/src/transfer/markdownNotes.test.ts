@@ -497,6 +497,30 @@ describe("exporting", () => {
     }
   });
 
+  it("takes along how a task repeats, and lets a copy here be a series of its own", async () => {
+    const first = db.createRecord({ type: "task", title: "Rent", provenance: "user_direct", dueAt: "2030-01-05", repeat: { rule: "FREQ=MONTHLY" }, properties: { repeat: "by hand" } });
+    db.updateRecord(first.id, { title: "Rent and repair" }, "desktop_ui", "one");
+    db.updateRecord(first.id, { status: "done" }, "desktop_ui");
+    const { files } = await exportNotes(db, { records: true }), zip = { files: [{ path: "solum.zip", contentBase64: writeZip(files).toString("base64") }] };
+    expect(files.map(({ bytes }) => text(bytes)).join()).toContain('repeat: {"rule":"FREQ=MONTHLY;BYMONTHDAY=5","at":"2030-02-05"');
+    const tasks = (from: OneDb) => from.listRecords({ type: "task" }).sort((a, b) => a.dueAt!.localeCompare(b.dueAt!)), other = new OneDb({ workspaceDir: path.join(dir, "other") });
+    try {
+      await bring(zip, RECORDS, other);
+      const [done, next] = tasks(other);
+      expect([done, next]).toMatchObject([{ status: "done", properties: { repeat: "by hand" }, repeat: { keep: { title: "Rent" }, next: next!.id, closed: expect.any(String) } }, { title: "Rent", status: "todo", repeat: { rule: "FREQ=MONTHLY;BYMONTHDAY=5", at: "2030-02-05" } }]);
+      other.updateRecord(next!.id, { status: "done" }, "desktop_ui");
+      expect(tasks(other).map(({ dueAt, status }) => [dueAt, status])).toEqual([["2030-01-05", "done"], ["2030-02-05", "done"], ["2030-03-05", "todo"]]);
+    } finally {
+      other.close();
+    }
+    await bring(zip, { ...RECORDS, conflicts: "copy" });
+    expect([tasks(db).length, new Set(tasks(db).map(({ repeat }) => repeat!.series)).size]).toEqual([4, 2]);
+    // What somebody else calls so is a property.
+    await bring(await put("others", { "Plan.md": "---\nrepeat: weekly\n---\nText\n" }));
+    expect(titled("Plan")).toMatchObject({ properties: { repeat: "weekly" } });
+    expect(titled("Plan").repeat).toBeUndefined();
+  });
+
   it("takes only the chosen records, and says which attachments are not in it", async () => {
     const record = db.createRecord({ type: "note", title: "One", provenance: "user_direct" });
     db.createRecord({ type: "note", title: "Two", provenance: "user_direct" });

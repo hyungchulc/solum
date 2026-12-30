@@ -12,7 +12,7 @@ import {
 import type { McpOut } from "./mcpListen.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
-  asObject, InputError, MEMORY_LAYERS, optCount, optDate, optEnum, optString, optStrings, PRIORITIES,
+  asObject, InputError, MEMORY_LAYERS, optCount, optDate, optEnum, optRepeat, optString, optStrings, PRIORITIES,
   RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 
@@ -352,12 +352,17 @@ const TOOLS: Record<string, Tool> = {
       status: oneOf(RECORD_STATUSES),
       priority: oneOf(PRIORITIES),
       dueAt: text("ISO date"),
+      repeat: {
+        type: "object", description: "Only for a task with a due date, which is its first time. The next one comes when this one is done", required: ["rule"], additionalProperties: false,
+        properties: { rule: text("An RRULE with FREQ=DAILY, WEEKLY, MONTHLY or YEARLY, such as FREQ=WEEKLY;INTERVAL=2;BYDAY=FR or FREQ=MONTHLY;BYDAY=2TU, with INTERVAL, COUNT or UNTIL where needed"), fromDone: { type: "boolean", description: "Count from the day on which it was done. The rule has only FREQ, INTERVAL and an end then" } },
+      },
       tags: strings("Tags"),
       agent: AGENT,
     },
     required: ["type", "title"],
     run: async (args, ctx, actor, caller) => {
       assertStandard(ctx, "create_record", actor, reqString(args, "title"), "db_create_record");
+      if (args.repeat !== undefined && args.type !== "task") throw new InputError("Only a task can repeat.");
       return changeFor(ctx, "db_create_record", {
         type: reqEnum(args, "type", RECORD_TYPES),
         title: reqString(args, "title"),
@@ -365,6 +370,7 @@ const TOOLS: Record<string, Tool> = {
         status: optEnum(args, "status", RECORD_STATUSES),
         priority: optEnum(args, "priority", PRIORITIES),
         dueAt: optDate(args, "dueAt"),
+        repeat: optRepeat(args, "repeat"),
         tags: optStrings(args, "tags"),
       }, actor, caller.name ?? optLabel(args, "agent"));
     },

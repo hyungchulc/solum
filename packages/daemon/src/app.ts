@@ -20,7 +20,7 @@ import {
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
@@ -80,7 +80,7 @@ import { dashboardSummary } from "./dashboardSummary.js";
 import { deleteTeamRbacMemberships, deleteTeamRbacPolicy, evaluateTeamRbac, getTeamRbac, saveTeamRbacMemberships, saveTeamRbacPolicy, searchTeam, setTeamRbacPolicyActive } from "./teamRbacRoutes.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
-  asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
+  asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optRepeat, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
@@ -1051,6 +1051,7 @@ function createRecord({ ctx, body }: RouteCall) {
       dueAt: optDate(body, "dueAt"),
       startAt: optDate(body, "startAt"),
       endAt: optDate(body, "endAt"),
+      repeat: optRepeat(body, "repeat"),
       provenance: "user_direct",
     }),
   };
@@ -1065,19 +1066,31 @@ function recordPatch(body: Input): UpdateRecordInput {
     dueAt: date("dueAt"),
     startAt: date("startAt"),
     endAt: date("endAt"),
+    repeat: body.repeat === null ? null : optRepeat(body, "repeat"),
   };
 }
 
-/** `seen` holds what the changed fields were for the user. When one is something else by now, nothing is saved. */
+/**
+ * `seen` holds what the changed fields were for the user. When one is something else by now, nothing is saved. `scope` says whom a change of
+ * a task that repeats is for: only this one, or all from here on.
+ */
 function updateRecord({ ctx, params, body }: RouteCall) {
-  const { seen, ...changes } = body;
+  const { seen, scope: _, ...changes } = body, scope = optEnum(body, "scope", ["one", "series"] as const);
   if (changes.title !== undefined) reqString(changes, "title");
   const patch = recordPatch(changes);
+  const was = (raw: Input): UpdateRecordInput => {
+    const { repeat, ...others } = raw;
+    // As it was given out, to compare it.
+    return { ...recordPatch(others), ...(repeat !== undefined && { repeat: repeat === null ? null : asObject(repeat, "seen.repeat") as unknown as TaskRepeat }) };
+  };
   return {
-    record: found(seen === undefined ? ctx.db.updateRecord(params[0]!, patch, UI_ACTOR)
-      : ctx.db.updateRecordIf(params[0]!, recordPatch(asObject(seen, "seen")), patch, UI_ACTOR), "Record"),
+    record: found(seen === undefined ? ctx.db.updateRecord(params[0]!, patch, UI_ACTOR, scope)
+      : ctx.db.updateRecordIf(params[0]!, was(asObject(seen, "seen")), patch, UI_ACTOR, scope), "Record"),
   };
 }
+
+/** Leaves this one time of a task out. The next one is there then. */
+const skipTask: Handler = ({ ctx, params }) => found(skipRepeat(ctx.db, params[0]!, UI_ACTOR), "Record");
 
 function deleteRecord({ ctx, params }: RouteCall) {
   const id = params[0]!;
@@ -2968,6 +2981,7 @@ const ROUTES: Route[] = [
   })),
   route("POST", "/api/records", createRecord),
   route("PATCH", "/api/records/:id", updateRecord),
+  route("POST", "/api/records/:id/skip", skipTask),
   route("DELETE", "/api/records/:id", deleteRecord),
   route("POST", "/api/records/:id/summary", summarize),
   route("POST", "/api/records/:id/todos", meetingTasks),

@@ -29,7 +29,7 @@ const words = (text = "") => text.split(" ").filter(Boolean);
  * that nobody has decided about. `not` stays on the device.
  */
 export const SYNCED: Record<string, { sent: string; not?: string }> = {
-  records: { sent: "id type title body status priority due_at start_at end_at tags properties provenance created_at updated_at" },
+  records: { sent: "id type title body status priority due_at start_at end_at repeats tags properties provenance created_at updated_at" },
   bookmarks: { sent: "record_id created_at" },
   record_links: { sent: "part_id whole_id created_at" },
   // The files of attachments do not go, so a record says nothing about them elsewhere. The history is of what was done here.
@@ -96,7 +96,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
 const RECORD = words(SYNCED.records!.sent), TURN = words(SYNCED.conversation_turns!.sent), CHAT = words(SYNCED.conversations!.sent);
 /** They say when, and never what. Two devices that did the same thing have done the same. */
 const TIMES = new Set(["id", "created_at", "updated_at"]);
-const RECORD_SAYS = RECORD.filter((name) => !TIMES.has(name)), CHAT_SAYS = CHAT.filter((name) => !TIMES.has(name));
+const RECORD_SAYS = RECORD.filter((name) => !TIMES.has(name) && name !== "repeats"), CHAT_SAYS = CHAT.filter((name) => !TIMES.has(name));
 
 /** Links that wait here: the whole is not on this device, or two devices have made a circle together. And what has changed since the last look. */
 const SCHEMA = `
@@ -219,7 +219,8 @@ export class SyncContents {
       sqlite.prepare("DELETE FROM sync_links WHERE ?1 IN (part_id, whole_id)").run(id);
       return;
     }
-    const set = RECORD.filter((name) => name !== "id").map((name): [string, SQLInputValue] => [name, doc.row[name] ?? null]), names = set.map(([name]) => name), values = set.map(([, value]) => value);
+    // A device with an earlier version does not know how a task repeats, and so says nothing about it.
+    const set = RECORD.filter((name) => name !== "id" && (name !== "repeats" || Object.hasOwn(doc.row, name))).map((name): [string, SQLInputValue] => [name, doc.row[name] ?? null]), names = set.map(([name]) => name), values = set.map(([, value]) => value);
     if (!sqlite.prepare("SELECT 1 FROM records WHERE id = ?").get(id)) {
       const trashed = this.inTrash(id);
       if (trashed) this.trash.restore(trashed.id as number, "sync");
@@ -335,9 +336,18 @@ const turnSays = (turn: Row) => JSON.stringify(TURN.map((name) => name === "file
 /** Every new workspace makes the same ones. They come along once the user has changed them. */
 const isUntouchedSample = (row: Row) => row.created_at === row.updated_at && (JSON.parse(row.properties as string) as { demo?: unknown }).demo === true;
 
+/** How a task repeats, without the moment at which it was done: on two devices, that is another one for the same thing. */
+function repeatSays(repeats: SQLInputValue | undefined): string | null {
+  if (typeof repeats !== "string") return null;
+  const { closed: _, ...says } = JSON.parse(repeats) as { closed?: string };
+  return JSON.stringify(says);
+}
+
 /** Stands for what it says. Two that are equal need no choice. */
 export function hashOf({ row, bookmarked, partOf = [], trashed, turns }: SyncDoc): string {
-  const says = turns ? [CHAT_SAYS.map((name) => row[name] ?? null), turns.map(turnSays)] : [RECORD_SAYS.map((name) => row[name] ?? null), !!bookmarked, partOf.map(([whole]) => whole).sort(), !!trashed];
+  // Only where a task repeats, so that everything else stands for the same as before there was that.
+  const repeats = turns ? null : repeatSays(row.repeats);
+  const says = turns ? [CHAT_SAYS.map((name) => row[name] ?? null), turns.map(turnSays)] : [[...RECORD_SAYS.map((name) => row[name] ?? null), ...(repeats ? [repeats] : [])], !!bookmarked, partOf.map(([whole]) => whole).sort(), !!trashed];
   return createHash("sha256").update(JSON.stringify(says)).digest("hex");
 }
 
@@ -357,6 +367,7 @@ export function differences(mine: SyncDoc, theirs: SyncDoc): Difference[] {
   const found: Difference[] = [], put = (field: string, a: unknown, b: unknown) => { if (JSON.stringify(a) !== JSON.stringify(b)) found.push({ field, mine: a, theirs: b }); };
   const value = (name: string, { row }: SyncDoc) => name === "tags" || name === "properties" ? JSON.parse(row[name] as string) as unknown : row[name] ?? null;
   for (const name of mine.turns ? CHAT_SAYS : RECORD_SAYS) put(name, value(name, mine), value(name, theirs));
+  if (!mine.turns && repeatSays(mine.row.repeats) !== repeatSays(theirs.row.repeats)) put("repeats", ...([mine, theirs].map(({ row }) => (typeof row.repeats === "string" ? JSON.parse(row.repeats) as unknown : null)) as [unknown, unknown]));
   put("bookmarked", !!mine.bookmarked, !!theirs.bookmarked);
   put("partOf", mine.partOf?.map(([whole]) => whole), theirs.partOf?.map(([whole]) => whole));
   put("trashed", !!mine.trashed, !!theirs.trashed);

@@ -251,6 +251,22 @@ describe("changes on both sides", () => {
     expect([a.status.conflictCount, b.status.conflictCount, a.all()]).toEqual([0, 0, b.all()]);
   });
 
+  it("make one next task of one that repeats when it was done on both, and keep how it repeats", async () => {
+    const [a, b] = await two();
+    a.note("rent", "", { type: "task", dueAt: "2030-01-05", repeat: { rule: "FREQ=MONTHLY" } });
+    await settle(a, b);
+    expect(b.db.getRecord("rent")!.repeat).toEqual({ rule: "FREQ=MONTHLY;BYMONTHDAY=5", at: "2030-01-05", series: "rent" });
+    a.db.updateRecord("rent", { status: "done" }, "desktop_ui"); await wait(); b.db.updateRecord("rent", { status: "done" }, "desktop_ui");
+    await settle(a, b);
+    for (const { db, status } of [a, b]) expect([status.conflictCount, db.listRecords({ type: "task" }).map(({ dueAt }) => dueAt).sort()]).toEqual([0, ["2030-01-05", "2030-02-05"]]);
+    expect(a.all()).toEqual(b.all());
+    // Another rule is something to say about it.
+    const next = a.db.listRecords({ status: "todo" })[0]!.id;
+    a.db.updateRecord(next, { repeat: { rule: "FREQ=DAILY" } }, "desktop_ui"); b.db.updateRecord(next, { repeat: { rule: "FREQ=WEEKLY" } }, "desktop_ui");
+    await settle(a, b);
+    expect(a.conflict().differences.map(({ field }) => field)).toEqual(["repeats"]);
+  });
+
   it("are a conflict when the one is deleted, in the trash or for good", async () => {
     const [a, b] = await two(), ids = ["trashed", "gone", "back"];
     for (const id of ids) a.note(id);
