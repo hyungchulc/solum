@@ -89,6 +89,7 @@ export interface Conversation {
 export interface ConversationTurn {
   /** Missing before it is kept. */
   id?: number;
+  /** Empty in one that Solum adds by itself, such as the results of a Task. */
   message: string;
   reply: string;
   modelUsed: string;
@@ -309,7 +310,7 @@ export function historyOf(all: readonly ConversationTurn[], onDevice: boolean): 
     left -= size;
   }
   return kept.reverse().flatMap(({ message, reply, imported }) => ([{ from: "user", text: message }, { from: "assistant", text: reply }] as const)
-    .flatMap((said): EarlierMessage[] => (imported ? said.text ? [{ ...said, imported }] : [] : [said])));
+    .flatMap((said): EarlierMessage[] => (imported ? said.text ? [{ ...said, imported }] : [] : said.from === "user" && !said.text ? [] : [said])));
 }
 
 /** The first line of what began it. */

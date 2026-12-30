@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
-import { CLI_IDS, CLIS, commandOf, type CliId, type CliPlace } from "./clis.js";
+import { CLI_IDS, CLIS, isUsedHere, type CliId, type CliPlace } from "./clis.js";
 import { EXTENSION_TABLES, note, saidOf, type Added, type ExtensionChoices, type Said, type TakenEntry } from "./extensions.js";
 import { aboutSkill, checkedPaths, differences, digestOf, isSkillName, readFront, SKILL_FILE, SKILL_LIMITS, textOfFile, visible, type FileDifference, type SkillAbout, type SkillFile } from "./skill.js";
 import { failed, folderPath, foldersFor, foldersOf, hasOwnGeminiHome, isSameFolder, keepSkill, lookAt, putSkill, readSkill, realOf, recoverSkill, SKILL_FOLDERS, skillsIn, spotOf, standingKey, takesOne, type Owner, type SkillFolderId, type Standing } from "./skillFolders.js";
@@ -289,7 +289,7 @@ export class Skills {
   }
 
   private async here(): Promise<CliId[]> {
-    const all = await Promise.all(CLI_IDS.map(async (id) => { const trace = CLIS[id].trace?.(this.place); return !!(await commandOf(CLIS[id], this.place)) || (trace !== undefined && existsSync(trace)); }));
+    const all = await Promise.all(CLI_IDS.map((id) => isUsedHere(CLIS[id], this.place)));
     return CLI_IDS.filter((_, index) => all[index]);
   }
 
