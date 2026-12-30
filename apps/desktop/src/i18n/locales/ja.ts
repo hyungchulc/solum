@@ -1520,6 +1520,8 @@ export const ja = {
   "Runs on {host}, not on this computer.": "このコンピュータではなく、{host} で動きます。",
   "{name} is signed in.": "{name} はサインイン済みです。",
   "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.": "{name} はサインインしていません。ターミナルで「{command}」を実行してサインインしてください。",
+  "Private mode is on. Press to see what it does.": "プライベートモードがオンです。押すと、その内容を確認できます。",
+  "Calendars wait too, unless you read one by hand. Plugins run, but they save nothing until you leave.": "カレンダーも、手動で読み込まないかぎり待ちます。プラグインは動きますが、終了するまで何も保存しません。",
   "{name} did not say whether an account is signed in. An older version may not be able to.": "{name} がサインイン済みかどうか確認できませんでした。古いバージョンでは確認できないことがあります。",
   "Pickle supports scheduling; Solum provides a scoped inbox setup guide, not a verified provider API.": "Pickle は予約タスクに対応しています。Solum は範囲を限定した受信箱の設定手順を提供しますが、検証済みのサービス API ではありません。",
   "Muse supports user-created connectors; Solum provides a scoped inbox setup guide, not a verified provider API.": "Muse はユーザー作成のコネクタに対応しています。Solum は範囲を限定した受信箱の設定手順を提供しますが、検証済みのサービス API ではありません。",

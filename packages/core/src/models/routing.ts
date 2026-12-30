@@ -387,6 +387,8 @@ export async function runRouted(
         const refused = refusedNow?.();
         if (refused) throw new PassedOver(refused);
         if (mode === "manual" && atAccount(given) !== modelId) throw Object.assign(told(ModelError, "Another account was chosen for {name} just now, so nothing was sent. Try it again.", { name: providerOfChoice(given) }), { unsent: true as const });
+        // A session can have begun while the request got ready.
+        if (isIncognito(db) && !forgets(modelId)) throw told(ModelError, "{name}: {reason}", { name: modelId, reason: KEEPS });
         const latest = privateMode(db);
         if (!localOnly && (latest.localOnly || latest.on && !cover)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
         if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
