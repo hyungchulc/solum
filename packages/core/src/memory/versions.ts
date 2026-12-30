@@ -106,7 +106,6 @@ export interface Revision {
   beforeHash: string;
   afterHash: string;
   title?: string;
-  bytes: number;
 }
 
 /** Finder and Explorer take "Plan.md" and "plan.md" for one file, and a Mac writes "é" and "한" in parts. */

@@ -638,10 +638,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return readdir(await this.local(folder)).catch((error: unknown) => { if (missing(error)) return []; throw error; });
   }
 
-  private async fileOf(path: string) {
-    const { size, mtime } = await stat(await this.local(path));
-    return { bytes: size, mtime: mtime.toISOString() };
-  }
+  /** Of a file of Solum's own, also in a memory whose pages are somewhere else. */
+  private async writtenAt(path: string) { return (await stat(await this.local(path))).mtime.toISOString(); }
 
   /** Oldest first. `damaged` are files that say nothing any more, so nobody can put anything back with them. */
   private async history(state: State): Promise<{ revisions: Revision[]; damaged: string[] }> {
@@ -655,9 +653,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (data === null) return;
         const { path, before, afterHash, actor = "", provenance = "agent_service", parent = "", at, action } = parsed<Snapshot>(data) ?? {};
         if (typeof path !== "string" || before === undefined || typeof afterHash !== "string") return void damaged.push(id);
-        const { bytes, mtime } = await this.fileOf(revisionFile(id));
         this.revisions.set(id, {
-          id, path, at: at ?? committed.get(id)?.committedAt ?? mtime, parent, actor, provenance, bytes, beforeHash: hash(before), afterHash, title: before === null ? undefined : titleOf(path, before),
+          id, path, at: at ?? committed.get(id)?.committedAt ?? await this.writtenAt(revisionFile(id)), parent, actor, provenance, beforeHash: hash(before), afterHash, title: before === null ? undefined : titleOf(path, before),
           action: action ?? (actor === "reprise_migration" ? "imported" : "changed"),
         });
       }));
@@ -711,7 +708,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   private async deletedPages(): Promise<DeletedPage[]> {
     return this.exclusive(async () => {
       const state = await this.state(), gone = await this.inTrash((await this.history(state)).revisions);
-      return [...gone.values()].map((item) => ({ path: item.path, title: item.title!, revision: item.id, at: item.at, ...versionAuthor(item) })).reverse();
+      return byTime([...gone.values()], state.revision).map((item) => ({ path: item.path, title: item.title!, revision: item.id, at: item.at, ...versionAuthor(item) })).reverse();
     });
   }
 
@@ -777,7 +774,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   /** Files of a save that was cut off. They have the text of a page, and nothing ever reads them. */
   private async unfinished(): Promise<string[]> {
-    const found: string[] = [], over = async (path: string) => Date.now() - Date.parse((await this.fileOf(path)).mtime) > UNFINISHED_MS;
+    const found: string[] = [], over = async (path: string) => Date.now() - Date.parse(await this.writtenAt(path)) > UNFINISHED_MS;
     const walk = async (parent: string) => {
       for (const item of await readdir(await this.local(parent), { withFileTypes: true }).catch(() => [])) {
         const path = `${parent}/${item.name}`;
@@ -821,7 +818,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       const versions = revisions.filter((item) => gone.has(pageKey(item.path)) || item.at < old && trash.get(pageKey(item.path)) !== item);
       const { going, orphans } = await this.settled(state, (proposal) => gone.has(pageKey(proposal.path)) || decidedAt(proposal) < old);
       const files: string[] = [];
-      for (const path of old ? [...damaged.map(revisionFile), ...orphans, ...(await this.namesIn(meta)).filter((name) => damagedState.test(name)).map((name) => `${meta}/${name}`)] : []) if ((await this.fileOf(path)).mtime < old) files.push(path);
+      for (const path of old ? [...damaged.map(revisionFile), ...orphans, ...(await this.namesIn(meta)).filter((name) => damagedState.test(name)).map((name) => `${meta}/${name}`)] : []) if (await this.writtenAt(path) < old) files.push(path);
       if (old) files.push(...await this.unfinished());
       const dropped = await this.drop(state, { versions, going, files });
       return { ...dropped, versions: versions.filter((item) => !gone.has(pageKey(item.path))).length, pages: gone.size };

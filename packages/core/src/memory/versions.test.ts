@@ -144,6 +144,13 @@ describe("a deleted page", () => {
     expect(await versions().deleted()).toEqual([]);
   });
 
+  it("is listed with the last deleted one first", async () => {
+    for (const name of ["a", "b", "c"]) await write(`02-ltm/${name}.md`, name, mine);
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    for (const name of ["b", "c", "a"]) { vi.advanceTimersByTime(1000); await versions().deletePage(`02-ltm/${name}.md`, pageHash(name), "desktop_ui"); }
+    expect((await versions().deleted()).map(({ path }) => path)).toEqual(["02-ltm/a.md", "02-ltm/c.md", "02-ltm/b.md"]);
+  });
+
   it("leaves the index of a wiki, and the pages that Solum writes itself cannot go", async () => {
     await hub.switchSystem("llm-wiki");
     const path = "topics/plan.md";

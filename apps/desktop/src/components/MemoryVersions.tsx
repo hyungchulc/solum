@@ -116,7 +116,7 @@ export function PageVersions({instance,path,reading,seen,comparing,putBack,refre
 }
 
 /** Says what goes and what Solum cannot reach before anything is removed. Without `path`, it is about all pages of this memory. */
-function Forget({instance,path,refresh,label}:{instance:string;path?:string;refresh:Refresh;label?:MessageKey}) {
+function Forget({instance,path,refresh,button='Remove earlier versions for good'}:{instance:string;path?:string;refresh:Refresh;button?:MessageKey}) {
   const api = useApi(), {t,locale} = useI18n()
   const [plan,setPlan] = useState<MemoryForgetPlan>(), [done,setDone] = useState('')
   const {busy,error,run} = useAction()
@@ -127,7 +127,7 @@ function Forget({instance,path,refresh,label}:{instance:string;path?:string;refr
   return <div className="space-y-2">
     {error&&<p role="alert">{error}</p>}
     {done&&<p role="status">{done}</p>}
-    {!plan?<button type="button" className="btn danger" disabled={!!busy} onClick={()=>void run('plan',async()=>{setDone('');setPlan(await api.planForget(instance,path))})}><Trash2/>{t(label??'Remove earlier versions for good')}</button>
+    {!plan?<button type="button" className="btn danger" disabled={!!busy} onClick={()=>void run('plan',async()=>{setDone('');setPlan(await api.planForget(instance,path))})}><Trash2/>{t(button)}</button>
       :<div role="group" aria-label={t('Remove for good')} className="card space-y-3">
         <p>{!any?t('There is nothing to remove.'):path===undefined?t('Remove the earlier versions of all pages of this memory for good?'):t('Remove the earlier versions of {path} for good?',{path})}</p>
         {any&&<><ul className="list-disc ps-5 space-y-1">
@@ -189,9 +189,9 @@ export function KeptPages({instance,reading,busy:locked,putBack,refresh}:Reading
           <div className="flex flex-wrap items-center gap-2"><div className="flex-1 min-w-40 break-words"><p className="font-medium">{page.title}</p>
             <p className="muted break-all">{page.path} · {t('Deleted {date}',{date:stamp(page.at,locale)})} · {who(page)}</p></div>
             <button type="button" className="btn" disabled={!!busy||locked} aria-label={t('Restore {title}',{title:page.title})} onClick={()=>void run('restore',async()=>{ await putBack({path:page.path,revision:page.revision}); await load() })}>{t('Restore')}</button></div>
-          <Forget instance={instance} path={page.path} refresh={after} label="Delete for good"/>
+          <Forget instance={instance} path={page.path} refresh={after} button="Delete for good"/>
         </li>)}</ul>}
-      {pages&&<Forget instance={instance} refresh={after} label="Remove earlier versions of all pages for good"/>}
+      {pages&&<Forget instance={instance} refresh={after} button="Remove earlier versions of all pages for good"/>}
     </div>
   </Disclosure>
 }
