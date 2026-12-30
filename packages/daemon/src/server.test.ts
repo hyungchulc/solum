@@ -412,8 +412,11 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755
       expect(await readFile(started, "utf8").catch(() => "")).toBe("");
       const response = await call("GET", "/api/doctor?full=true", undefined, asked);
       expect(response.status).toBe(200);
-      expect(await readFile(started, "utf8")).toBe("x");
+      // Once for its version, and once for its account.
+      expect(await readFile(started, "utf8")).toBe("xx");
       const report = response.data.report;
+      expect(report.programs).toMatchObject([{ command: "codex", found: [{ path: "another folder", is: "unknown" }] }]);
+      expect(response.data.programs).toMatchObject([{ command: "codex", found: [{ path: path.join(bin, "codex") }] }]);
       expect(report.version).toBe(1);
       expect(report.checks.find((check: {id:string})=>check.id==="port")).toMatchObject({status:"pass",message:"This Solum daemon is responding on the loopback port."});
       expect(report.checks.find((check: {id:string})=>check.id==="memory.runtime")).toMatchObject({status:"pass"});

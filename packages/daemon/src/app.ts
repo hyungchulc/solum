@@ -40,7 +40,7 @@ import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
 import { SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
 import { removeCutOff, unknownUnfinished } from "@solum/core";
-import { diagnose } from "./doctor.js";
+import { diagnose, sharedReport } from "./doctor.js";
 import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
@@ -3432,7 +3432,11 @@ const ROUTES: Route[] = [
   route("GET", "/api/harness/versions", harnessVersions),
   route("POST", "/api/harness/versions/:id/restore", restoreHarness),
   route("POST", "/api/harness/preview", previewHarness),
-  route("GET", "/api/doctor", startsPrograms(async ({ ctx, signal }) => ({ report: await checkSetup(ctx, signal) }))),
+  route("GET", "/api/doctor", startsPrograms(async ({ ctx, signal }) => {
+    // The report itself can be passed on. Whole paths are only for the app, beside it.
+    const report = await checkSetup(ctx, signal);
+    return { report: sharedReport(report), programs: report.programs };
+  })),
   route("POST", "/api/problem-report", startsPrograms(async ({ ctx, body, signal }) => ({
     report: await problemReport({
       db: ctx.db, version: VERSION, description: optString(body, "description") ?? "", parts: reportParts(body), doctor: () => checkSetup(ctx, signal),

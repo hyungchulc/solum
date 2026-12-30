@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ProgramView } from '../../../../packages/core/src/models/programs'
 import { type DoctorReport } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
@@ -11,6 +12,7 @@ export function DoctorPanel() {
   const api=useApi()
   const {t}=useI18n()
   const [report,setReport]=useState<DoctorReport>()
+  const [programs,setPrograms]=useState<ProgramView[]>()
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState(false)
   const pending=useRef<AbortController|undefined>(undefined)
@@ -23,12 +25,12 @@ export function DoctorPanel() {
       const result=await api.doctor(controller.signal)
       if(!controller.signal.aborted) {
         if(result.report.version!==1 || !Array.isArray(result.report.checks)) throw Error('Unknown report')
-        setReport(result.report)
+        setReport(result.report);setPrograms(result.programs)
       }
     } catch {if(!controller.signal.aborted)setError(true)}
     finally {if(pending.current===controller){pending.current=undefined;setBusy(false)}}
   }
-  const program=(id:string)=>id.startsWith('cli.')?report?.programs?.find(one=>one.command===id.slice(4)):undefined
+  const program=(id:string)=>id.startsWith('cli.')?programs?.find(one=>one.command===id.slice(4)):undefined
   const label=(id:string)=>id==='cli.cursor-agent'&&program(id)?`CLI: ${programLabel(program(id)!)}`:id.startsWith('cli.')?`CLI: ${cliNames[id.slice(4)]??id.slice(4)}`:id.startsWith('memory.plugin.')?t('Plugin {count}',{count:id.slice(14)}):id.startsWith('config.')?`${t('Stored settings')}: ${id.slice(7)}`:id==='memory.memory-forest'?'Memory Forest':id==='memory.llm-wiki'?'LLM Wiki':t(labels[id]??'Diagnostic check')
   const count=(status:'pass'|'warn'|'fail')=>report?.checks.filter(check=>check.status===status).length??0
   return <section className="space-y-3" aria-label={t('Setup health')}>

@@ -609,7 +609,7 @@ export const api = {
   restoreBackup: ({workspace,folder}:Backups,{name,digest}:BackupSummary,passphrase?:string) => post<{restore:RestoreStatus}>('backups/restore',{workspace,folder,name,digest,passphrase,confirm:true}),
   /** Also forgets the note about the last one. */
   cancelRestore: (restore:string) => request<{restore:null}>('backups/restore/'+id(restore),'DELETE'),
-  doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
+  doctor: (signal?:AbortSignal) => request<{report:DoctorReport;programs?:ProgramView[]}>('doctor','GET',undefined,signal,ASKED),
   /** What is on this computer and what can leave it, in counts and switches. It looks for the commands of models. */
   privacyOverview: (signal?:AbortSignal) => request<{summary:PrivacySummary}>('privacy-overview','GET',undefined,signal,ASKED),
   /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */

@@ -57,8 +57,8 @@ it.each([['cursor','2026.10.21-3f7a9c1','Cursor CLI','Cursor CLI 2026.10.21-3f7a
 })
 
 it('shows them in the setup check too',async()=>{
-  const report:DoctorReport = {version:1,checks:[{id:'cli.codex',status:'pass',message:'CLI reported a signed-in account.'},{id:'cli.cursor-agent',status:'warn',message:'CLI is unavailable or not supported. Install a supported CLI if you intend to use it.'}],programs:[codex(),agent('grok','2.0.7')]}
-  api.doctor.mockResolvedValue({report})
+  const report:DoctorReport = {version:1,checks:[{id:'cli.codex',status:'pass',message:'CLI reported a signed-in account.'},{id:'cli.cursor-agent',status:'warn',message:'CLI is unavailable or not supported. Install a supported CLI if you intend to use it.'}]}
+  api.doctor.mockResolvedValue({report,programs:[codex(),agent('grok','2.0.7')]})
   render(<WorkspaceApi value={api as unknown as Api}><DoctorPanel/></WorkspaceApi>)
   await act(async()=>{ fireEvent.click(screen.getByRole('button',{name:'Check setup'})) })
   screen.getByText(`Codex 0.150.0 · ${brew}`)

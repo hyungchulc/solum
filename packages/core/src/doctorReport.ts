@@ -64,5 +64,5 @@ export const DOCTOR_MESSAGES = [
 ] as const;
 export type DoctorMessage = typeof DOCTOR_MESSAGES[number];
 export interface DoctorCheck { id: string; status: "pass" | "warn" | "fail"; message: DoctorMessage }
-/** `programs` has whole paths for the app. A text of the report says them only as `doctor.ts` allows. */
+/** `programs` has whole paths only until `sharedReport` in `doctor.ts` has made a report of it that can be passed on. */
 export interface DoctorReport { version: 1; checks: DoctorCheck[]; workspace?: string; programs?: ProgramView[] }
