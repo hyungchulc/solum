@@ -230,6 +230,64 @@ describe("MCP Memory Forest reads with a grant (#524)", () => {
     expect(listed.result.resources.map(({ uri }: { uri: string }) => uri)).toEqual([uriOf(TAG_PAGE)]);
   });
 
+  /** Pages that say more about the question than the tagged one, or later than it, and that the agent may not know of. */
+  const crowd = async (count: number, text: (index: number) => string, folder = "02-ltm/HIDDEN") => {
+    await mkdir(path.join(ctx.memoryHub.active.rootDir, folder), { recursive: true });
+    await Promise.all(Array.from({ length: count }, (_, index) => writeFile(path.join(ctx.memoryHub.active.rootDir, folder, `other-${String(index).padStart(3, "0")}.md`), text(index))));
+  };
+  const day = (index: number) => new Date(Date.UTC(2026, 0, 1 + index)).toISOString().slice(0, 10);
+
+  it("finds all that a tags scope covers behind 50 better hits, and says nothing of those", async () => {
+    await crowd(50, () => "# Zebra\n\nzebra zebra zebra\n");
+    await crowd(6, (index) => `---\ntags: [solum]\n---\n# Zoo ${index}\n\nOnce there was a zebra ${"and a lot of other things ".repeat(20)}\n`, "02-ltm/zoo");
+    await grant("pickle", { kind: "tags", tags: ["solum"] });
+    const search = async (limit: number) => (await tool("pickle", "memory_search", { query: "zebra", limit })).result.structuredContent;
+    expect((await search(5)).hits.map(({ path: hit }: { path: string }) => hit.slice(0, 11))).toEqual(Array(5).fill("02-ltm/zoo/"));
+    const all = await search(100);
+    expect(all.hits).toHaveLength(6);
+    expect(Object.keys(all)).toEqual(["hits"]);
+    expect(JSON.stringify(all)).not.toMatch(/HIDDEN|\b50\b|\b56\b/);
+    expect(await search(0)).toEqual({ hits: [] });
+  });
+
+  it("gives the newest entries with a limit, of what the agent may see, in the order of time, and says that there are older ones", async () => {
+    await crowd(200, (index) => `# Log\n\n${day(index)} open entry ${index}\n`, "02-ltm/open");
+    await crowd(200, (index) => `# Log\n\n${day(index + 300)} later entry\n`);
+    await grant("pickle", { kind: "folders", folders: ["02-ltm/open"] });
+    const list = async (args: object) => (await tool("pickle", "memory_timeline", { limit: 20, ...args })).result.structuredContent, dates = ({ entries }: { entries: { date: string }[] }) => entries.map(({ date }) => date);
+    const newest = await list({});
+    expect(dates(newest)).toEqual(Array.from({ length: 20 }, (_, index) => day(180 + index)));
+    expect(newest.note).toMatch(/^These are the newest entries, 20 at most\. There are older ones/);
+    const oldest = await list({ keep: "oldest" });
+    expect(dates(oldest)).toEqual(Array.from({ length: 20 }, (_, index) => day(index)));
+    expect(oldest.note).toContain("There are newer ones");
+    expect(await list({ since: day(185) })).toEqual({ entries: expect.any(Array) });
+    expect(JSON.stringify([newest, oldest])).not.toMatch(/HIDDEN|later entry|\b200\b|\b400\b/);
+
+    await grant("pickle", { kind: "all" });
+    expect(dates(await list({}))).toEqual(Array.from({ length: 20 }, (_, index) => day(480 + index)));
+    expect((await tool("pickle", "memory_timeline", { keep: "all" })).error?.code).toBe(-32602);
+    await crowd(30, (index) => `---\ntags: [solum]\n---\n# Log\n\n${day(index)} tagged entry\n`, "02-ltm/tagged");
+    await grant("pickle", { kind: "tags", tags: ["solum"] });
+    const tagged = await list({ until: "2026-06-01" });
+    expect(dates(tagged)).toEqual(Array.from({ length: 20 }, (_, index) => day(10 + index)));
+    expect(tagged.note).toContain("older ones");
+  });
+
+  it("says that a connected forest cannot be searched with some folders only, and never gives an empty list", async () => {
+    const { AgentForestAdapter } = await import("@solum/core");
+    const asked: string[][] = [];
+    ctx.memoryHub.registerAdapter(new AgentForestAdapter(workspaceDir, { run: async (args) => { asked.push(args); return args[0] === "agents" ? { agents: [] } : { results: [{ path: "02 ltm/HIDDEN.md", sections: [{ text: "heron" }] }] }; } }));
+    await grant("pickle", { kind: "folders", folders: ["02 ltm/open"] });
+    const { result, error } = await tool("pickle", "memory_search", { query: "heron" });
+    expect(result).toBeUndefined();
+    expect(error).toMatchObject({ code: -32001, message: expect.stringMatching(/cannot be searched with access to some folders only.*Read a page by its path.*ask the user/) });
+    expect(error!.message).not.toContain("HIDDEN");
+    expect(asked).toEqual([]);
+    await grant("pickle", { kind: "all" });
+    expect((await tool("pickle", "memory_search", { query: "heron" })).result.structuredContent.hits).toHaveLength(1);
+  });
+
   it("names a legacy client by its agent argument when it sends no clientInfo", async () => {
     await grant("muse", { kind: "all" });
     expect((await tool(undefined, "memory_read", { path: INDEX, agent: "muse" })).result.structuredContent).toMatchObject({ path: INDEX });

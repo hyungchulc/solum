@@ -40,7 +40,10 @@ export const mayWriteIn: Record<ForestPass, (path: string) => boolean> = {
   daily: (path) => DAY_PAGE.test(path), filing: isSubject, upkeep: isSubject,
 };
 
-const MAX_ANSWER = 20_000, MAX_PAGE = 300_000, MAX_CALLS = 500, MAX_BODY = 1_000_000;
+const MAX_ANSWER = 20_000, MAX_PAGE = 300_000, MAX_BODY = 1_000_000;
+/** All calls of one pass. From NOTED on, the model is told how many are left. After the last one it can only say what is done, and that not for ever. */
+export const MAX_CALLS = 500;
+const NOTED = 20, LAST_WORDS = 10;
 /** Every drive takes these, also below the folder of the forest. */
 const MAX_NAME = 200, MAX_PATH = 700;
 export const KEPT_BACK = "[kept back by Solum]";
@@ -57,6 +60,7 @@ const TOOLS = [
   tool("read", "Reads a page, or the raw turns of a day, as it is in the file.", { path: PATH, from: number("The first line"), lines: number("How many lines") }, ["path"], true),
   tool("write", "Writes a whole page, a new one or one that is there.", { path: PATH, text: text("Everything that stands in the page") }, ["path", "text"], false),
   tool("edit", "Replaces one part of a page. The part has to be in the page exactly once.", { path: PATH, old: text("The part, exactly as it is"), new: text("What comes in its place") }, ["path", "old", "new"], false),
+  tool("done", "Says that what you have written so far is whole: a day, or a group of pages. Only that is kept when you run out of calls or time.", { day: text("The day that is finished, such as 2042-05-13. Leave it out when you were given no days.") }, [], false),
 ];
 
 /** For the model. It can do something about it. */
@@ -77,6 +81,13 @@ export interface ToolsOptions {
   cover?(): Pick<PrivateCover, "hide" | "showIn"> | undefined;
   /** Called before each call. When it throws, the pass is over. */
   check(): void;
+  /** How many calls there are, and until when, in milliseconds. After that nothing is taken but the word that something is done. */
+  calls?: number;
+  until?: number;
+  /** The days that it was given. */
+  days?: readonly string[];
+  /** Everything up to now is whole. */
+  finished?(day?: string): Promise<void>;
   /** Ends the pass. */
   stop(error: unknown): void;
 }
@@ -90,7 +101,9 @@ const say = (error: unknown) => (error instanceof Error ? error.message : String
 export class ForestTools {
   /** One at a time, because a model can ask for several at once. */
   private last: Promise<unknown> = Promise.resolve();
-  private calls = 0;
+  calls = 0;
+  /** It has asked for more than there was. What it had not called done can be half of something. */
+  ranOut = false;
   private closed = false;
   private readonly over = new AbortController();
   /** Whether the program of the model has asked what there is. */
@@ -117,8 +130,13 @@ export class ForestTools {
     let answer: { about: string; text: string; failed?: boolean };
     try {
       if (this.closed || this.over.signal.aborted) throw new Refused("This pass is over.");
-      if (++this.calls > MAX_CALLS) throw told(ForestError, "The pass did not come to an end after {count} calls.", { count: MAX_CALLS });
+      const { calls: most = MAX_CALLS, until = Infinity } = this.options;
+      if (++this.calls > most + LAST_WORDS) throw told(ForestError, "The pass did not come to an end after {count} calls.", { count: most });
       this.options.check();
+      if ((this.calls > most || Date.now() > until) && name !== "done") {
+        this.ranOut = true;
+        throw new Refused(`There ${this.calls > most ? "are no calls" : "is no time"} left. If what you wrote is whole, call done. Then end.`);
+      }
       answer = await this.run(name, (this.options.cover?.()?.showIn(input) ?? input) as Record<string, unknown>);
       // The command may have waited. Who keeps the forest, the yes and the budget are looked at again right here, after the wait and
       // before any of the answer is given to the model: when the pass is no longer the one it was, nothing of it goes out.
@@ -128,6 +146,8 @@ export class ForestTools {
       if (!(error instanceof Refused)) this.options.stop(error);
       answer = { about: name, text: say(error), failed: true };
     }
+    const left = (this.options.calls ?? MAX_CALLS) - this.calls;
+    if (this.options.calls !== undefined && left >= 0 && left < NOTED && !this.ranOut) answer.text += `\n[${left} calls left. Finish what you are at, call done, and end. The rest goes on another time.]`;
     try {
       answer.text = this.options.cover?.()?.hide(answer.text) ?? answer.text;
       this.options.going(answer.about, answer.text);
@@ -155,8 +175,16 @@ export class ForestTools {
       case "read": return this.read(given("path"), count("from"), count("lines"));
       case "write": return this.write(given("path"), given("text"));
       case "edit": return this.edit(given("path"), given("old"), given("new"));
+      case "done": return this.done(input.day === undefined || input.day === "" ? undefined : given("day"));
       default: throw new Refused(`There is no tool ${JSON.stringify(name).slice(0, 80)}.`);
     }
+  }
+
+  private async done(day?: string) {
+    const { days, finished } = this.options;
+    if (days && !(day && days.includes(day))) throw new Refused(`Say which day is finished. You were given ${days.join(", ")}.`);
+    await finished?.(days && day);
+    return { about: "done", text: "Taken note of." };
   }
 
   /** The place in the copy. Nothing in there is a link, and none of the tools makes one. It is looked at all the same. */

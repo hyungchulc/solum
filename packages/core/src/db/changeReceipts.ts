@@ -4,8 +4,8 @@ import type { OneDb, UpdateRecordInput } from "./oneDb.js";
 import { followRepeat } from "./repeats.js";
 import { RECORD_COLUMNS, fieldsOf, HANGS_ON, noteChange, noteEdit, RecordTrash, type RecordField } from "./recordTrash.js";
 
-/** Who made a change that can be taken back: the assistant, for the message of the user in this turn, or an agent over MCP after a yes. */
-export type ChangeSource = { by: "home"; turn?: number } | { by: "agent"; way: string; name?: string };
+/** Who made a change that can be taken back: the assistant, for the message of the user in this turn, an agent over MCP after a yes, or a paired device of the user. */
+export type ChangeSource = { by: "home"; turn?: number } | { by: "agent"; way: string; name?: string } | { by: "device"; name: string };
 
 /** In `record_changes.receipt`, next to what the changed columns were before. */
 interface Stored {

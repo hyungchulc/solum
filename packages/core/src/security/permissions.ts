@@ -29,8 +29,11 @@ export const PERMISSION_CAPABILITIES = [
   "outside_action",
 ] as const;
 export type PermissionCapability = typeof PERMISSION_CAPABILITIES[number];
-/** Of an agent over MCP: one change in this workspace, `create_record`, `settings_change` or `run_job:<job>`. It is only in the log, and no rule allows it. */
-export type LoggedCapability = PermissionCapability | "change_solum";
+/**
+ * Only in the log, and no rule allows them. `change_solum`, of an agent over MCP: one change in this workspace, `create_record`,
+ * `settings_change` or `run_job:<job>`. `device_right`, of a paired device: one right that the user gave it later or took away.
+ */
+export type LoggedCapability = PermissionCapability | "change_solum" | "device_right";
 
 /**
  * Capabilities that act outside Solum (send a message, post, delete, pay). They always ask, unless the person made a
@@ -595,6 +598,11 @@ export class PermissionStore {
     this.recordAudit({ event: yes ? "granted" : "denied", subject: { kind: "agent", id: agent }, capability: "change_solum", target, ...(yes && { mode: "once" }), decision: yes ? "allow" : "deny", reason: `${yes ? "Allowed" : "Refused"} agent ${agent} ${target} once.`, actor: "user" });
   }
 
+  /** One right of a paired device, after its pairing. It has no capability of a rule, so `follow` leaves it alone. */
+  noteDeviceRight(on: boolean, { id, name }: { id: string; name: string }, right: string): void {
+    this.recordAudit({ event: on ? "granted" : "revoked", subject: { kind: "device", id }, capability: "device_right", target: name, scope: right, decision: on ? "allow" : "deny", reason: `The right ${right} of a device is ${on ? "on" : "off"}.`, actor: "user" });
+  }
+
   /**
    * A brokered connection decision (#521): only the agent, connector, service, action and verdict. The connector
    * broker builds the draft with `buildConnectionAuditEntry`; nothing here accepts a message body, a token or a secret.
@@ -695,8 +703,8 @@ export class PermissionStore {
     const entries = rows.slice(0, limit).map((row): PermissionLogEntry => {
       const { at, event, subject, capability, target, scope, mode, actor } = auditFromRow(row);
       return {
-        number: row.number as number, at, event, subject: subject ? idOf(subject.kind, subject.id) : "", name: (capability ? subject?.id : target) ?? "",
-        ...(mode && { level: mode }), ...(capability && { capability, target: target ?? scope }), ...(actor && { by: actor }),
+        number: row.number as number, at, event, subject: subject ? idOf(subject.kind, subject.id) : "", name: (capability && capability !== "device_right" ? subject?.id : target) ?? "",
+        ...(mode && { level: mode }), ...(capability && { capability, target: capability === "device_right" ? scope : target ?? scope }), ...(actor && { by: actor }),
       };
     });
     return { entries, ...(rows.length > limit && { next: entries.at(-1)!.number }) };

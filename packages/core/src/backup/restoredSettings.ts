@@ -248,11 +248,11 @@ export const RESTORED: {
     // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, runs on Solum Local.
     answer_eval_cases: "narrower",
     channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
-    sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back",
+    sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back", highlight_lines: "back",
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",
     // A phone or another device is let in again by hand, see `endRestoredDevices`.
-    devices: "narrower",
+    devices: "narrower", device_requests: "narrower",
     // App plugins are all off until the user has looked at each of them again. What they have stored comes back.
     app_plugins: "narrower", app_plugin_storage: "back",
     // A note beside the workspace about a backup that was cut off. It is about this very disk.
