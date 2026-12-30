@@ -4,7 +4,7 @@ import {constants,lstatSync,realpathSync,openSync,readSync,closeSync,fstatSync,t
 import {open,mkdtemp,chmod,unlink,rmdir,type FileHandle} from "node:fs/promises";
 import {dirname,join,resolve,sep,isAbsolute} from "node:path";
 import type {Readable,Writable} from "node:stream";
-import {AUDIO,RECORDING_LIMITS,wavHeader,TRANSCRIPT_LIMITS,getSettings,MeetingCompletion,NativeSpeechCompletion,SPEECH_FAILURES,workspaceKey,type OneDb,type NativeSpeechOwner,type OwnedSpeechInput,type MeetingTranscriptSource,type MeetingTranscriptClaim,type MeetingCompletionStatus} from "@solum/core";
+import {AUDIO,RECORDING_LIMITS,wavHeader,TRANSCRIPT_LIMITS,getSettings,MeetingCompletion,NativeSpeechCompletion,SPEECH_FAILURES,SPOKEN,workspaceKey,type OneDb,type NativeSpeechOwner,type OwnedSpeechInput,type MeetingTranscriptSource,type MeetingTranscriptClaim,type MeetingCompletionStatus} from "@solum/core";
 
 const HEADER=44,MAX_AUDIO=HEADER+RECORDING_LIMITS.seconds*AUDIO.bytesPerSecond,MAX_REPLY=2*1024*1024,MAX_REQUEST=8*1024;
 const FRAME=AUDIO.bytesPerSecond/10,LEAST=200,MOST=600,PAUSE=5;
@@ -93,9 +93,7 @@ export function speechTerminal(raw:Buffer):unknown{
 function locale(db:OneDb):string{
   const settings=getSettings(db),selected=settings.general.language;
   if(/^[a-z]{2,3}-[A-Z]{2}$/.test(settings.appearance.captionSpoken))return settings.appearance.captionSpoken;
-  if(selected==="ko")return "ko-KR";
-  if(selected==="ja")return "ja-JP";
-  if(selected==="en")return "en-US";
+  if(selected!=="system")return SPOKEN[selected];
   const current=Intl.DateTimeFormat().resolvedOptions().locale;
   return /^[A-Za-z0-9-]{2,64}$/.test(current)?current:"en-US";
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FileText, Mic, Pencil, Play, SquarePen, Users } from 'lucide-react'
 import type { RecordingState } from '../../../../packages/core/src/meetings/recordings'
-import { clockOf, readTranscript, renameSpeaker, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, transcriptOf, withTranscript, type SpokenLine } from '../../../../packages/core/src/meetings/transcript'
+import { clockOf, MISSING_PARTS, readTranscript, renameSpeaker, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, transcriptOf, withTranscript, type SpokenLine } from '../../../../packages/core/src/meetings/transcript'
 import type { OneDbRecord } from '../api'
 import { formatDate, formatNumber, useI18n } from '../i18n'
 import { nowPlaying } from '../captions'
@@ -16,7 +16,7 @@ import { useRecorder } from './RecordingBar'
 import { dateOf, EmptyState, errorMessage, useAction, type ViewProps } from './ui'
 
 const isMeeting = (record: OneDbRecord) => record.type === 'event' && record.properties.kind === 'meeting'
-const speechGaps=new Set(['(This part could not be transcribed.)','(이 부분은 받아쓰지 못했습니다.)','（この部分は文字に起こせませんでした。）'])
+const speechGaps=new Set(Object.values(MISSING_PARTS))
 const megabytes = (bytes: number) => Math.max(1, Math.round(bytes / 1024 / 1024))
 
 /** Meetings are records in One DB. This page plays their recording beside their transcript. It stays mounted, so a summary is still there after a look at another page. */

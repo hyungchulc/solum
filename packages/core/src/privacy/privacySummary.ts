@@ -6,6 +6,7 @@
 
 import type { Language } from "../languages.js";
 import type { SolumSettings } from "../types.js";
+import { MORE_SUMMARY_TEXTS } from "./summaryTexts/index.js";
 
 export type PrivacyLocale = Language;
 
@@ -16,7 +17,7 @@ export type PrivacyTag = "local" | "leaves" | "optional";
 export type PrivacyScreen = "privacy" | "models" | "connections" | "memory" | "storage" | "whatLeaves";
 
 /**
- * Fixed sentences of the summary, in every language of the app. Nothing from the user's workspace is ever put
+ * Fixed sentences of the summary. Those of the other languages are in summaryTexts. Nothing from the user's workspace is ever put
  * into one: placeholders take whole numbers only (counts, sizes, days).
  */
 export const PRIVACY_SUMMARY_TEXTS = {
@@ -288,9 +289,13 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "문제 보고서는 요청할 때만 만들어지고, 어디에도 저장하거나 보내지 않습니다.",
     ja: "問題レポートは頼んだときだけ作られ、どこにも保存せず、どこへも送りません。",
   },
-} as const satisfies Record<string, Record<PrivacyLocale, string>>;
+} as const satisfies Record<string, Record<"en" | "ko" | "ja", string>>;
 
 export type PrivacyTextKey = keyof typeof PRIVACY_SUMMARY_TEXTS;
+
+export function privacySummaryText(key: PrivacyTextKey, locale: PrivacyLocale): string {
+  return locale === "en" || locale === "ko" || locale === "ja" ? PRIVACY_SUMMARY_TEXTS[key][locale] : MORE_SUMMARY_TEXTS[locale][key] ?? PRIVACY_SUMMARY_TEXTS[key].en;
+}
 
 /** A whole number from a count, size or switch. Anything else becomes 0, so no text of the user can come in here. */
 const whole = (value: unknown, max = Number.MAX_SAFE_INTEGER): number => {
@@ -512,13 +517,13 @@ function fill(template: string, params: Record<string, number> = {}): string {
 
 /** One line of the summary in the user's language. Only numbers from `item.params` go into the sentence. */
 export function privacySummaryLine(item: PrivacySummaryItem, locale: PrivacyLocale = "en"): string {
-  return fill(PRIVACY_SUMMARY_TEXTS[item.key][locale], item.params);
+  return fill(privacySummaryText(item.key, locale), item.params);
 }
 
 /** The setting beside the line, in the user's language. A setting path is fixed schema text, never user data. */
 export function privacySummarySetting(item: Pick<PrivacySummaryItem, "setting">, locale: PrivacyLocale = "en"): string | undefined {
   if (!item.setting) return undefined;
-  return fill(PRIVACY_SUMMARY_TEXTS["line.setting"][locale], {}).replace("{setting}", item.setting);
+  return fill(privacySummaryText("line.setting", locale), {}).replace("{setting}", item.setting);
 }
 
 const GROUP_ORDER: PrivacyGroup[] = ["on-this-computer", "can-leave", "kept-for", "never-sent"];
@@ -531,19 +536,19 @@ const SECTION_KEY: Record<PrivacyGroup, PrivacyTextKey> = {
  * sentences, counts, switches, fixed choices, the app version and the date — no title, message, path or name.
  */
 export function privacySummaryMarkdown(summary: PrivacySummary, locale: PrivacyLocale = "en"): string {
-  const title = PRIVACY_SUMMARY_TEXTS["summary.title"][locale];
+  const title = privacySummaryText("summary.title", locale);
   const date = new Date(summary.generatedAt);
-  const byline = fill(PRIVACY_SUMMARY_TEXTS["summary.byline"][locale], {})
+  const byline = fill(privacySummaryText("summary.byline", locale), {})
     .replace("{version}", VERSION.test(summary.appVersion) ? summary.appVersion : "0.0.0")
     .replace("{date}", Number.isNaN(date.getTime()) ? "unknown" : date.toISOString().slice(0, 10));
   const lines = [`# ${title}`, "", byline];
   for (const group of GROUP_ORDER) {
     const items = summary.items.filter((item) => item.group === group);
     if (!items.length) continue;
-    lines.push("", `## ${PRIVACY_SUMMARY_TEXTS[SECTION_KEY[group]][locale]}`, "");
+    lines.push("", `## ${privacySummaryText(SECTION_KEY[group], locale)}`, "");
     for (const item of items) {
       const setting = privacySummarySetting(item, locale);
-      lines.push(`- **${PRIVACY_SUMMARY_TEXTS[`tag.${item.tag}`][locale]}** — ${privacySummaryLine(item, locale)}${setting ? ` ${setting}` : ""}`);
+      lines.push(`- **${privacySummaryText(`tag.${item.tag}`, locale)}** — ${privacySummaryLine(item, locale)}${setting ? ` ${setting}` : ""}`);
     }
   }
   return lines.join("\n") + "\n";
