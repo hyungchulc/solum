@@ -12,9 +12,10 @@ import type { MemoryHub } from "../memory/memoryHub.js";
 import { trustedWrite } from "../memory/memoryForest.js";
 import { runEvalCases } from "../models/answerEvalCases.js";
 import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
-import { canAsk, canUseTools, ModelError, placeOf } from "../models/providers.js";
+import { canAsk, canUseTools, ModelError, placeOf, type Destination } from "../models/providers.js";
 import { classifyTask, roleOf, runRouted } from "../models/routing.js";
 import { accountLabel } from "../models/aiAccounts.js";
+import type { SentPart } from "../models/sentLog.js";
 import { budgetStatus } from "../models/usage.js";
 import { getSettings, isChoosing } from "../settings/settings.js";
 import { told, type RUN_TEXTS, type SolumText, type STEP_TEXTS } from "../texts.js";
@@ -71,6 +72,8 @@ export interface StepCall {
   signal?: AbortSignal;
   /** Whether the job, or the step of a job, is still switched on. For work that is thrown away when it is not. */
   isOn(): boolean;
+  /** What a job of the user does in place of asking the prompt alone. */
+  own?: (call: StepCall) => Promise<StepResult>;
   /** The step in its run, and what writes its end down before `run` returns. */
   run?: { runId: string; position: number };
   done?: (result: StepResult) => void;
@@ -222,7 +225,7 @@ export const defaultSteps = (): PipelineStep[] =>
 export const MAX_PROMPT_LENGTH = 20_000;
 const MAX_STEPS = 50;
 
-function readPrompt(value: unknown): PromptSettings {
+export function readPrompt(value: unknown): PromptSettings {
   const { name, prompt, modelId, onDevice = false } = (value ?? {}) as Record<string, unknown>;
   if (typeof name !== "string" || typeof prompt !== "string" || typeof modelId !== "string" || typeof onDevice !== "boolean") throw new TypeError("A prompt needs a name, a prompt and a modelId.");
   if (!name.trim() || name.trim().length > 80) throw told(TypeError, "Give it a name with 80 characters at most.");
@@ -484,22 +487,36 @@ async function checkForest(db: OneDb): Promise<StepResult | null> {
 const PROMPT_RULES = `You answer a prompt that the user has saved in Solum, their own workspace app. It runs on a schedule, so nobody can answer a question.
 Reply in the language of the prompt. You have no tools and see nothing of the workspace, so do not claim otherwise.`;
 
-/** Nothing but the prompt goes out, not even the user's rules. */
-async function ask({ db, prompt: settings, signal }: StepCall): Promise<StepResult> {
-  const { prompt, modelId, onDevice } = settings!;
-  const { reply, modelUsed } = await runRouted(db, {
-    usedFor: "scheduled_prompt", about: [{ kind: "message" }], modelId, onDevice, task: classifyTask(prompt), role: roleOf(prompt, classifyTask(prompt)), paced: true, textLength: PROMPT_RULES.length + prompt.length, bare: true,
+export interface LoneRequest {
+  system: string;
+  prompt: string;
+  about: SentPart[];
+  /** Right before it goes out, also to the next model of the list. */
+  check?: (to: Destination) => void;
+}
+
+/** One request for which nobody is there to choose or to answer: within the budget, and without what the user keeps of a limit. */
+export async function askAlone(db: OneDb, { prompt: wish, modelId, onDevice }: PromptSettings, { system, prompt, about, check }: LoneRequest, signal?: AbortSignal) {
+  return runRouted(db, {
+    usedFor: "scheduled_prompt", about, modelId, onDevice, task: classifyTask(wish), role: roleOf(wish, classifyTask(wish)), paced: true, textLength: system.length + prompt.length, bare: true,
     run: async (id, _, send) => {
       // Auto can come to it, and goes on to the next then.
       if (id === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot answer this. Choose another model.");
       const here = (await placeOf(id)).at === "here";
-      const { text, usage } = await send({ system: PROMPT_RULES, prompt }, { signal, check: () => {
+      const { text, usage } = await send({ system, prompt }, { signal, check: (to) => {
         // In a chat, the user can pick a model in spite of the budget. Here nobody is there to do that.
         const { usedUp, limitUsd } = budgetStatus(db);
         if (usedUp && !here) throw told(ModelError, "This month's budget of ${limit} is used up.", { limit: limitUsd });
+        check?.(to);
       } });
       return { reply: text, modelUsed: id, ...(usage && { usage }) };
     },
   });
+}
+
+/** Nothing but the prompt goes out, not even the user's rules. */
+async function ask(call: StepCall): Promise<StepResult> {
+  if (call.own) return call.own(call);
+  const { reply, modelUsed } = await askAlone(call.db, call.prompt!, { system: PROMPT_RULES, prompt: call.prompt!.prompt, about: [{ kind: "message" }] }, call.signal);
   return { summary: `${accountLabel(modelUsed)} answered with ${reply.length} characters.`, metrics: { answerCharacters: reply.length }, log: reply };
 }

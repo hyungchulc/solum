@@ -33,6 +33,9 @@ export function effortsToSet(models: Bootstrap['models'], picked: string, set: s
   return EFFORTS.filter(level => has.includes(level) || level === set)
 }
 
+/** With the exact versions and Fast, which only Home, Timeline and the default in Settings can choose. A default can be one of them everywhere. */
+export const everyModel = (data: Pick<Bootstrap, 'models' | 'homeModels'>) => data.homeModels ?? data.models
+
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
 type Named = readonly Pick<Bootstrap['models'][number], 'id' | 'name' | 'account'>[]
 /** With the account behind it, where the id names one: "Claude (Work)". What an account was called is known only as long as it is there. */
