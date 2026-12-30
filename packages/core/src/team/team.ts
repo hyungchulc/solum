@@ -63,6 +63,8 @@ export interface SourceSystem { system: string; place: string }
 export interface MembershipKeys { roles: string[]; groups: string[] }
 /** A stored company retrieval policy with its id and revision (#159). */
 export interface StoredRetrievalPolicy { id: string; revision: number; active: boolean; policy: RetrievalAccessPolicy; updatedAt: string }
+/** The stored role and group keys of one person, with when they were last saved (#159). */
+export interface StoredMembership extends MembershipKeys { personId: string; updatedAt: string }
 
 /**
  * Asks the system that a source is from whether somebody may read there now. Only `true` is a yes: a failure, or no answer in time, is a no.
@@ -233,6 +235,20 @@ export class Team {
   }
   /** Takes away the role and group keys of one person. With an active policy the person then retrieves nothing. */
   clearMemberships(personId: string): void { this.run("DELETE FROM team_rbac_people WHERE person_id = ?", personId); }
+  /** Every person's stored role and group keys, ordered by person id (#159). A row that cannot be read back is left out,
+   * so a damaged row is never shown as keys. */
+  listMemberships(): StoredMembership[] {
+    const rows = this.db.sqlite.prepare("SELECT person_id, roles, groups, updated_at FROM team_rbac_people ORDER BY person_id").all();
+    const out: StoredMembership[] = [];
+    for (const row of rows) {
+      try {
+        const roles: unknown = JSON.parse(row.roles as string), groups: unknown = JSON.parse(row.groups as string);
+        if (!Array.isArray(roles) || !Array.isArray(groups)) continue;
+        out.push({ personId: row.person_id as string, roles: roles as string[], groups: groups as string[], updatedAt: row.updated_at as string });
+      } catch { /* A damaged row gives no keys. */ }
+    }
+    return out;
+  }
 
   /**
    * Saves a company retrieval policy under an id and makes it the active one (#159). The revision goes up with every save of
@@ -261,6 +277,16 @@ export class Team {
     let policy: RetrievalAccessPolicy | null;
     try { policy = JSON.parse(row.policy as string) as RetrievalAccessPolicy; } catch { policy = null; }
     return { id: row.id as string, revision: row.revision as number, active: true, policy: policy as RetrievalAccessPolicy, updatedAt: row.updated_at as string };
+  }
+  /** Every stored policy, active or switched off, ordered by id (#159). As in `retrievalPolicy()`, a row whose policy cannot
+   * be read back is given with a null policy, which the filter denies everything for. */
+  listRetrievalPolicies(): StoredRetrievalPolicy[] {
+    return this.db.sqlite.prepare("SELECT id, revision, active, policy, updated_at FROM team_rbac_policies ORDER BY id").all()
+      .map((row) => {
+        let policy: RetrievalAccessPolicy | null;
+        try { policy = JSON.parse(row.policy as string) as RetrievalAccessPolicy; } catch { policy = null; }
+        return { id: row.id as string, revision: row.revision as number, active: row.active === 1, policy: policy as RetrievalAccessPolicy, updatedAt: row.updated_at as string };
+      });
   }
   /** Switches a stored policy on or off. Switching one on switches the others off, so one policy is active at a time. */
   setRetrievalPolicyActive(id: string, active: boolean): void {
