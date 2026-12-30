@@ -14,7 +14,7 @@ const sends = (answer: (url: string) => Response | Promise<Response> = () => new
 }
 
 it('sends the workspace of the caller with every request, and only asks which one is open without it', async () => {
-  const send = sends(), headers = () => send.mock.lastCall![1].headers
+  const send = sends(url=>new Response(url==='/api/bootstrap'?JSON.stringify({workspaceKey:'one',records:[],captures:{total:0,listed:0}}):'{}')), headers = () => send.mock.lastCall![1].headers
   await expect(api.usage()).rejects.toThrow('This request is for no workspace.')
   showWorkspace('one')
   await expect(api.usage()).rejects.toThrow('This request is for no workspace.')
@@ -32,6 +32,18 @@ it('sends the workspace of the caller with every request, and only asks which on
   showWorkspace('two')
   const [late, now] = await Promise.allSettled([one.usage(), apiOf('two').usage()])
   expect([late.status, now.status, headers()]).toEqual(['rejected', 'fulfilled', { 'X-Solum-Workspace': 'two' }])
+})
+
+it('checks a local model reference through the workspace-bound daemon route, with the model name encoded', async () => {
+  const refs = {model:'hf.co/team/model:latest', total:1, complete:true, counts:{tasks:1}}
+  const send = sends(() => new Response(JSON.stringify({references:refs})))
+  showWorkspace('one')
+  const one = apiOf('one')
+  await expect(one.localModelReferences(refs.model)).resolves.toEqual(refs)
+  expect(send).toHaveBeenCalledExactlyOnceWith('/api/models/local/hf.co%2Fteam%2Fmodel%3Alatest/references', expect.objectContaining({method:'GET', headers:{'X-Solum-Workspace':'one'}}))
+  showWorkspace('two')
+  await expect(one.localModelReferences(refs.model)).rejects.toBeInstanceOf(WorkspaceGone)
+  expect(send).toHaveBeenCalledTimes(1)
 })
 
 it('sends task routing only for the caller workspace and with the reviewed selector',async()=>{

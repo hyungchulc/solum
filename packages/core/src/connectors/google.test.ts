@@ -1,10 +1,12 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
 import { CONNECTOR_CREDENTIALS_FOLDER, GoogleConnection, GoogleError, GoogleSignInNeeded, scopesToAsk } from "./google.js";
+import { ConnectionGrants } from "./connectionGrants.js";
+import { PickedDriveFiles } from "./pickedDriveFiles.js";
 import { clearRestoredConnectors } from "./connectorStore.js";
 import { CLIENT_ID, CLIENT_SECRET, FakeGoogle, visitCallback } from "./google.testServer.js";
 
@@ -100,7 +102,7 @@ describe("the Google account: sign-in", () => {
     expect(params.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(params.get("state")).toMatch(/^[A-Za-z0-9_-]{40,}$/);
     expect(params.get("access_type")).toBe("offline");
-    expect(params.get("include_granted_scopes")).toBe("true");
+    expect(params.has("include_granted_scopes")).toBe(false);
     expect(params.get("prompt")).toBe("consent");
     // Never the broad scope that allows permanent deletion.
     expect(params.get("scope")).not.toContain("mail.google.com");
@@ -148,14 +150,15 @@ describe("the Google account: sign-in", () => {
     expect(google.store.service("google", "gmail")?.enabled.read).toBe(true);
   });
 
-  it("asks only for scopes that were not granted yet (incremental), keeping what was granted before", async () => {
+  it("requests the full same-account scope set for installed-app consent", async () => {
     // As if the account had signed in before with the identity scopes only.
-    credentials.add("google-tokens", JSON.stringify({ access: "ya29.earlier-access-token", refresh: "1//earlier-refresh-token", scopes: ["openid", "email"], expiresAt: clock + 3600_000, renewAt: clock + 3540_000 }));
+    credentials.add("google-tokens", JSON.stringify({ access: "ya29.earlier-access-token", refresh: "1//earlier-refresh-token", subject: "1000", scopes: ["openid", "email"], expiresAt: clock + 3600_000, renewAt: clock + 3540_000 }));
+    credentials.add("google-account-subject", "1000");
     expect(scopesToAsk(["openid", "email", GMAIL_READ], ["openid", "email"])).toEqual([GMAIL_READ]);
     const start = await google.beginSignIn({ serviceId: "gmail" });
     const address = new URL(start.address!);
-    expect(address.searchParams.get("scope")).toBe(GMAIL_READ);
-    expect(address.searchParams.get("include_granted_scopes")).toBe("true");
+    expect(address.searchParams.get("scope")).toBe(`openid email ${GMAIL_READ}`);
+    expect(address.searchParams.has("include_granted_scopes")).toBe(false);
     const { redirect, state, code } = await browserSignIn(start, ["openid", "email", GMAIL_READ]);
     expect((await visitCallback(redirect, { state, code })).status).toBe(200);
     await google.settled();
@@ -340,4 +343,185 @@ describe("the Google account: tokens, renewal and disconnect", () => {
     expect(google.store.service("google", "gmail")?.state).toBe("authenticated");
     expect(tokensOf()?.scopes).toContain(GMAIL_READ);
   });
+});
+
+it("does not carry a prior account's enabled service, scopes or picked files across another account's consent", async () => {
+  await google.saveClient(client);
+  await signIn();
+  const picked = new PickedDriveFiles(db);
+  picked.pick({fileId: "synthetic-a-file", name: "Synthetic A document"});
+  const before = tokensOf();
+  fake.email = "different@example.com";
+  fake.subject = "2000";
+  const start = await google.beginSignIn({serviceId: "calendar"});
+  const {redirect, state, code} = await browserSignIn(start);
+  const back = await visitCallback(redirect, {state, code});
+  expect(back.text).toContain("did not work");
+  await google.settled();
+  expect(google.store.account("google")?.account).toBe("owner@example.com");
+  expect(tokensOf()).toEqual(before);
+  expect(google.store.service("google", "gmail")?.enabled.read).toBe(true);
+  expect(google.store.service("google", "calendar")?.enabled.read).toBe(false);
+  expect(picked.count()).toBe(1);
+});
+
+it("does not use an old credential whose provider identity has never been bound", async () => {
+  await google.saveClient(client);
+  credentials.add("google-tokens", JSON.stringify({access: "ya29.legacy-token", scopes: [GMAIL_READ], expiresAt: clock + 3600000}));
+  await expect(google.accessToken()).rejects.toBeInstanceOf(GoogleSignInNeeded);
+  await expect(google.beginSignIn({serviceId: "gmail"})).rejects.toBeInstanceOf(GoogleSignInNeeded);
+  expect(tokensOf()).not.toBeNull();
+  await google.disconnect();
+  await signIn();
+});
+
+it("does not store a new token when the provider identity cannot be verified", async () => {
+  await google.saveClient(client);
+  fake.userinfoStatus = 401;
+  const start = await google.beginSignIn({serviceId: "gmail"});
+  const {redirect,state,code} = await browserSignIn(start);
+  expect((await visitCallback(redirect,{state,code})).text).toContain("did not work");
+  await google.settled();
+  expect(tokensOf()).toBeNull();
+});
+
+it("retains a verified identity when a token ends; re-consent cannot replace it", async () => {
+  await google.saveClient(client); await signIn();
+  fake.refreshFailure = "invalid_grant";
+  clock += 3600001;
+  await expect(google.accessToken()).rejects.toBeInstanceOf(GoogleSignInNeeded);
+  expect(tokensOf()).toBeNull();
+  fake.subject = "2000"; fake.email = "different@example.com";
+  const start = await google.beginSignIn({serviceId: "gmail"});
+  const {redirect,state,code} = await browserSignIn(start);
+  expect((await visitCallback(redirect,{state,code})).text).toContain("did not work");
+  await google.settled();
+  expect(tokensOf()).toBeNull();
+  expect(google.store.account("google")?.account).toBe("owner@example.com");
+  await google.disconnect();
+  await signIn();
+  expect(google.store.account("google")?.account).toBe("different@example.com");
+});
+
+it("binds by provider subject rather than a mutable email label", async () => {
+  await google.saveClient(client); await signIn();
+  fake.email = "renamed@example.com";
+  const start = await google.beginSignIn({serviceId: "calendar"});
+  const {redirect,state,code} = await browserSignIn(start);
+  expect((await visitCallback(redirect,{state,code})).text).toContain("You are signed in");
+  await google.settled();
+  expect(google.store.account("google")?.account).toBe("renamed@example.com");
+  const before = tokensOf();
+  fake.subject = "2000";
+  const other = await google.beginSignIn({serviceId: "drive"});
+  const callback = await browserSignIn(other);
+  expect((await visitCallback(callback.redirect,{state:callback.state,code:callback.code})).text).toContain("did not work");
+  await google.settled();
+  expect(tokensOf()).toEqual(before);
+});
+
+it("clears only the disconnected Google account's selections and grants before another identity can connect", async () => {
+  await google.saveClient(client); await signIn();
+  const picked=new PickedDriveFiles(db),grants=new ConnectionGrants(db);
+  picked.pick({fileId:"synthetic-a-file"});
+  grants.grant({agentId:"synthetic-agent",connectorId:"google",serviceId:"gmail",capabilities:["read"]});
+  await google.disconnect();
+  expect(picked.count()).toBe(0);
+  expect(grants.get("synthetic-agent","google","gmail")?.revokedAt).toBeTruthy();
+  expect(credentials.get("google-account-subject")).toBeUndefined();
+  fake.subject="2000";fake.email="different@example.com";
+  await signIn();
+  expect(google.store.account("google")?.account).toBe("different@example.com");
+});
+
+it("does not report a missing previously granted scope as present after fresh desktop consent", async () => {
+  await google.saveClient(client); await signIn();
+  const start = await google.beginSignIn({serviceId:"calendar"});
+  expect(start.scopes).toContain(GMAIL_READ);
+  const calendarScopes = start.scopes.filter(scope=>scope!==GMAIL_READ);
+  const {redirect,state,code} = await browserSignIn(start, calendarScopes);
+  expect((await visitCallback(redirect,{state,code})).text).toContain("You are signed in");
+  await google.settled();
+  expect(tokensOf()?.scopes).not.toContain(GMAIL_READ);
+  expect(google.store.service("google","gmail")?.state).toBe("needs_reauth");
+});
+
+it("discards a pending read when the associated Google connection is disconnected", async () => {
+  await google.saveClient(client); await signIn();
+  let entered!: ()=>void, release!: ()=>void;
+  const started=new Promise<void>(resolve=>{entered=resolve}), ready=new Promise<void>(resolve=>{release=resolve});
+  fake.on("/synthetic-delayed-read", async()=>{entered();await ready;return {body:{data:"synthetic-old-account"}}});
+  const read=google.apiGet(fake.origin+"/synthetic-delayed-read");
+  const rejected=expect(read).rejects.toBeInstanceOf(GoogleSignInNeeded);
+  await started;
+  await google.disconnect();
+  release();
+  await rejected;
+});
+
+it("requires completed local cleanup even when explicit disconnect was interrupted", async () => {
+  await google.saveClient(client); await signIn();
+  const picked=new PickedDriveFiles(db);picked.pick({fileId:"synthetic-picked"});
+  const clear=vi.spyOn(PickedDriveFiles.prototype,"clear").mockImplementationOnce(()=>{throw Error("synthetic storage failure")});
+  try { await expect(google.disconnect()).rejects.toThrow(/could not be cleared/); }
+  finally {clear.mockRestore();}
+  expect(tokensOf()).toBeNull();
+  expect(picked.count()).toBe(1);
+  expect(google.currentAccount()?.state).toBe("needs_reauth");
+  await google.saveClient(client); // re-saving the same client is not a completed disconnect
+  expect(google.currentAccount()?.state).toBe("needs_reauth");
+  await expect(google.beginSignIn({serviceId:"gmail"})).rejects.toBeInstanceOf(GoogleSignInNeeded);
+  await google.disconnect();
+  expect(picked.count()).toBe(0);
+  await signIn();
+});
+
+it("does not send a pending read when renewal no longer grants the previous scope", async () => {
+  await google.saveClient(client); await signIn();
+  const refreshed=fake.refreshTokens.get(tokensOf()!.refresh!)!;
+  refreshed.scopes=["openid","email"];
+  clock+=3600001;
+  fake.on("/synthetic-read",()=>({body:{data:"not requested"}}));
+  await expect(google.apiGet(fake.origin+"/synthetic-read")).rejects.toBeInstanceOf(GoogleSignInNeeded);
+  expect(fake.requests.some(req=>req.url.pathname==="/synthetic-read")).toBe(false);
+  expect(google.store.service("google","gmail")?.state).toBe("needs_reauth");
+});
+
+it("removes an optional advanced scope from every stored service when the provider no longer grants it", async () => {
+  await google.saveClient(client);
+  const driveFile="https://www.googleapis.com/auth/drive.file",driveAll="https://www.googleapis.com/auth/drive.readonly";
+  const first=await google.beginSignIn({serviceId:"drive"});
+  const callback=await browserSignIn(first,["openid","email",driveFile,driveAll]);
+  expect((await visitCallback(callback.redirect,{state:callback.state,code:callback.code})).text).toContain("You are signed in");
+  await google.settled();
+  expect(google.store.service("google","drive")?.scopes).toContain(driveAll);
+  const next=await google.beginSignIn({serviceId:"gmail"});
+  const again=await browserSignIn(next,["openid","email",driveFile,GMAIL_READ]);
+  expect((await visitCallback(again.redirect,{state:again.state,code:again.code})).text).toContain("You are signed in");
+  await google.settled();
+  expect(google.store.service("google","drive")?.scopes).toEqual([driveFile]);
+  expect(google.store.service("google","drive")?.enabled.read).toBe(true);
+});
+
+it("an unverified incremental consent does not revoke the existing shared Google grant",async()=>{
+  await google.saveClient(client);await signIn();
+  const before=tokensOf()!;fake.revokeSharedGrant=true;fake.userinfoStatus=401;
+  const revocations=vi.spyOn(google as unknown as {revokeRemote:(...args:unknown[])=>Promise<boolean>},"revokeRemote");
+  const next=await google.beginSignIn({serviceId:"calendar"});const {redirect,state,code}=await browserSignIn(next);
+  expect((await visitCallback(redirect,{state,code})).text).toContain("did not work");await google.settled();
+  await Promise.allSettled(revocations.mock.results.map(result=>result.value));
+  expect(tokensOf()).toEqual(before);expect(fake.revoked).toEqual([]);expect(fake.accessTokens.has(before.access)).toBe(true);expect(fake.refreshTokens.has(before.refresh!)).toBe(true);
+  fake.userinfoStatus=200;expect(await google.accessToken()).toBe(before.access);
+});
+
+it("cancelling consent after exchange discards it locally without revoking a previously bound grant",async()=>{
+  await google.saveClient(client);await signIn();
+  const before=tokensOf()!;fake.revokeSharedGrant=true;
+  const revocations=vi.spyOn(google as unknown as {revokeRemote:(...args:unknown[])=>Promise<boolean>},"revokeRemote");
+  let entered!:()=>void,release!:()=>void;const started=new Promise<void>(resolve=>{entered=resolve}),resume=new Promise<void>(resolve=>{release=resolve});
+  fake.beforeUserinfo=async()=>{entered();await resume;};
+  const next=await google.beginSignIn({serviceId:"calendar"});const {redirect,state,code}=await browserSignIn(next);
+  const callback=visitCallback(redirect,{state,code}).catch(()=>undefined);await started;google.cancel();release();await callback;await google.settled();
+  await Promise.allSettled(revocations.mock.results.map(result=>result.value));
+  expect(tokensOf()).toEqual(before);expect(fake.revoked).toEqual([]);expect(fake.accessTokens.has(before.access)).toBe(true);expect(fake.refreshTokens.has(before.refresh!)).toBe(true);
 });

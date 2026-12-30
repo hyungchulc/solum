@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { type SchedulerJob, type SchedulerRunRecord } from '../api'
+import { type Bootstrap, type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { saidLines } from '../i18n/said'
 import { RUN_TEXTS } from '../../../../packages/core/src/texts'
+import { SavedCases } from './SavedCases'
 import { ScoreTrendChart } from './charts/EvilCharts'
 import { Disclosure, errorMessage, SegmentedControl, stamp } from './ui'
 
@@ -11,7 +12,7 @@ const SHOWN = 20
 /** The first one is drawn. Percentages count only when there was something to test. The other numbers are shown whenever a run has them. */
 const evals = {
   retrieval_eval:{title:'Retrieval Eval',metrics:[['top1Pct','Top 1'],['top3Pct','Top 3'],['hit5Pct','Hit at 5'],['cases','Queries']]},
-  answer_eval:{title:'Answer Eval',metrics:[['groundedPct','Grounded answers'],['cases','Answers'],['untrustedRejected','Untrusted rejected'],['provenanceChecks','Provenance checks']]},
+  answer_eval:{title:'Answer Eval',metrics:[['groundedPct','Grounded answers'],['cases','Answers'],['untrustedRejected','Untrusted rejected'],['provenanceChecks','Provenance checks'],['savedPassed','Saved cases that passed'],['savedCases','Saved cases'],['savedNotRun','Saved cases without an answer']]},
 } as const satisfies Record<string,{title:MessageKey;metrics:readonly (readonly [string,MessageKey])[]}>
 type EvalType = keyof typeof evals
 
@@ -20,7 +21,7 @@ const scored = (run:SchedulerRunRecord,key:string) => run.status==='ok' && Numbe
 const outcome = (run:SchedulerRunRecord,key:string):MessageKey => run.status==='error'?'Failed':scored(run,key)?'Scored':run.metrics.cases===0?'Nothing to test':'Skipped'
 
 /** How the scores of the memory evals went over their last runs. `latest` changes when a run has finished. */
-export function EvalHistory({jobs,latest}:{jobs:SchedulerJob[];latest?:string}) {
+export function EvalHistory({jobs,models=[],latest}:{jobs:SchedulerJob[];models?:Bootstrap['models'];latest?:string}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const types = (Object.keys(evals) as EvalType[]).filter(type=>jobs.some(job=>job.type===type))
@@ -63,5 +64,6 @@ export function EvalHistory({jobs,latest}:{jobs:SchedulerJob[];latest?:string}) 
         </table></div>
       </Disclosure>
     </>}
+    {type==='answer_eval' && <SavedCases models={models} latest={latest}/>}
   </section>
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
+import type { ModelReferenceKind, ModelReferenceSummary } from '../../../../packages/core/src/models/modelDeletionGuard'
 import type { LocalModel, LocalModels as Inventory, ModelDownload } from '../../../../packages/core/src/models/localModels'
 import { OLLAMA_REGISTRY, parseModelName, sameModel, usesOfModel, type ModelUse } from '../../../../packages/core/src/models/modelName'
 import type { SettingsPatch, SolumSettings } from '../api'
@@ -16,6 +17,7 @@ const EXAMPLE = 'gemma3:4b'
 const USES = {
   default: 'Default provider', auto: 'The list of Auto', embedding: 'Search by meaning', chat: 'Chat', coding: 'Coding', analysis: 'Analysis', quick_lookup: 'Quick Lookup', local_private: 'Local & Private',
 } satisfies Record<ModelUse, MessageKey>
+const REFERENCE_LABELS = { settings: 'Settings', home_conversation: 'Home', conversations: 'Chats', waiting_messages: 'Waiting', scheduled_jobs: 'Scheduled jobs', tasks: 'Tasks' } satisfies Record<ModelReferenceKind, MessageKey>
 const CAPABILITIES: Record<string, MessageKey> = { completion: 'Answers', vision: 'Sees pictures', tools: 'Uses tools', thinking: 'Thinks first', embedding: 'Compares texts' }
 
 const useText = () => {
@@ -25,7 +27,29 @@ const useText = () => {
 
 function Model({ model, others, uses, busy, canDelete, remove }: { model: LocalModel; others: LocalModel[]; uses: ModelUse[]; busy: boolean; canDelete:boolean; remove: (model: LocalModel) => Promise<boolean> }) {
   const { t, locale, size, list } = useText()
+  const api = useApi()
   const [asked, setAsked] = useState(false)
+  const [references, setReferences] = useState<ModelReferenceSummary>()
+  const [checking, setChecking] = useState(false), [referenceUnavailable, setReferenceUnavailable] = useState(false)
+  const lookupRound = useRef(0)
+  // A changed workspace or unmounted inventory must never reuse the previous preflight.
+  const settingsUses = uses.join(',')
+  useEffect(() => { setAsked(false); setReferences(undefined); setChecking(false); setReferenceUnavailable(false); return () => { ++lookupRound.current } }, [api, canDelete, model.digest, model.sizeBytes, !!model.loaded, settingsUses])
+  const checkReferences = async (confirm: boolean) => {
+    const round = ++lookupRound.current
+    setChecking(true); setReferences(undefined); setReferenceUnavailable(false)
+    try {
+      const next = await api.localModelReferences(model.name)
+      if (round !== lookupRound.current) return
+      if (!sameModel(next.model, model.name)) { setReferenceUnavailable(true); return }
+      setReferences(next)
+      if (confirm && next.complete === true && next.total === 0) setAsked(true)
+    } catch {
+      if (round === lookupRound.current) setReferenceUnavailable(true)
+    } finally {
+      if (round === lookupRound.current) setChecking(false)
+    }
+  }
   const button = useRef<HTMLButtonElement>(null), no = useRef<HTMLButtonElement>(null), was = useRef(false)
   useEffect(() => {
     if (asked) no.current?.focus()
@@ -45,7 +69,7 @@ function Model({ model, others, uses, busy, canDelete, remove }: { model: LocalM
       {here ? <StatusPill>{t('On this computer')}</StatusPill>
         : <StatusPill tone="warning">{t(model.location === 'ollama-cloud' ? 'Ollama Cloud' : model.location === 'other-computer' ? 'On another computer' : 'Place not known')}</StatusPill>}
       {model.loaded && <StatusPill tone="info">{t('Loaded now')}</StatusPill>}
-      {here && <button ref={button} type="button" className="btn" disabled={busy || asked || uses.length > 0||!canDelete||!!model.loaded||!model.digest||model.sizeBytes===null} aria-label={t('Delete {item}', { item: model.name })} onClick={() => setAsked(true)}>{t('Delete')}</button>}
+      {here && <button ref={button} type="button" className="btn" disabled={busy || asked || checking || uses.length > 0||!canDelete||!!model.loaded||!model.digest||model.sizeBytes===null} aria-label={t('Delete {item}', { item: model.name })} onClick={() => void checkReferences(true)}>{t('Delete')}</button>}
     </div>
     <p className="muted">{facts.join(' · ')}</p>
     {!!model.capabilities?.length && <p className="muted">{model.capabilities.map(each => Object.hasOwn(CAPABILITIES, each) ? t(CAPABILITIES[each]) : each).join(' · ')}</p>}
@@ -53,15 +77,21 @@ function Model({ model, others, uses, busy, canDelete, remove }: { model: LocalM
       : model.loaded.gpuBytes ? t('Takes {size} of memory, {gpu} of it for the graphics processor.', { size: size(model.loaded.memoryBytes), gpu: size(model.loaded.gpuBytes) })
         : t('Takes {size} of memory.', { size: size(model.loaded.memoryBytes) })}</p>}
     {!!uses.length && <p>{t('Used by your settings: {uses}.', { uses: list(uses.map(use => t(USES[use]))) })}{here && ' ' + t('Choose another model there before you delete it.')}</p>}
+    {here && checking && <p role="status">{t('Checking…')}</p>}
+    {here && references && references.total > 0 && <p role="status">{t('In use')}: {Object.entries(REFERENCE_LABELS).flatMap(([kind, label]) => {
+      const count = references.counts[kind as ModelReferenceKind]
+      return count > 0 ? [`${t(label)}: ${formatNumber(locale, count)}`] : []
+    }).join(' · ')}</p>}
+    {here && (referenceUnavailable || (references && !references.complete)) && <p role="alert">{t('Deleting Ollama models is unavailable until Solum can verify active conversation and Task model use.')}</p>}
     {here && model.loaded && <p>{t('It is loaded now, so something may be using it. Ollama lets go of it some minutes after its last use. Refresh then to delete it.')}</p>}
     {here && !model.digest && <p>{t('Ollama does not say which version of this model it has, so Solum does not delete it.')}</p>}
-    {asked && canDelete && !model.loaded && !!model.digest && model.sizeBytes!==null && !uses.length && <div role="group" className="settings-confirm" aria-label={t('Delete {item}', { item: model.name })}>
+    {asked && references?.complete === true && references.total === 0 && canDelete && !model.loaded && !!model.digest && model.sizeBytes!==null && !uses.length && <div role="group" className="settings-confirm" aria-label={t('Delete {item}', { item: model.name })}>
       <p>{twin ? t('“{model}” will be deleted from Ollama. “{other}” is the same model under another name, so hardly any space becomes free.', { model: model.name, other: twin.name })
         : model.sizeBytes === null ? t('“{model}” will be deleted from Ollama. How much space that frees is not known.', { model: model.name })
           : t('“{model}” will be deleted from Ollama. That frees up to {size}, or less when other models share files with it.', { model: model.name, size: size(model.sizeBytes) })}
       {!twin && t('Other programs that use Ollama lose it too. To have it again, you have to download it.')}</p>
       <div><button ref={no} type="button" className="btn" disabled={busy} onClick={() => setAsked(false)}>{t('Cancel')}</button>
-        <button type="button" className="btn danger" disabled={busy} onClick={() => void remove(model).then(done => { if (!done) setAsked(false) })}>{t('Remove for good')}</button></div>
+        <button type="button" className="btn danger" disabled={busy} onClick={() => void remove(model).then(done => { if (!done) { setAsked(false); void checkReferences(false) } })}>{t('Remove for good')}</button></div>
     </div>}
   </li>
 }

@@ -2,8 +2,9 @@ import { join } from "node:path";
 import {
   assertExecutionAllowed, canDetectProvider, catalogsFromDetectedModels, catalogsFromLocalModels, clearModelDecision,
   compareWithDefaultModel, detectAvailableModels, diffModelCatalogs, dismissModel, dismissModels, forgetSeenModel,
-  getSettings, ignoreModel, listModelSuggestionState, MODEL_UPDATES_FILE, modelUpdatePolicy, muteProvider,
-  ollamaElsewhere, pruneExpiredSnoozes, readLocalModels, readModelUpdatesFile, reopenModelSuggestion, snoozeModel,
+  getSettings, ignoreModel, listModelSuggestionState, mergePendingModelSuggestions, MODEL_UPDATES_FILE, modelUpdatePolicy,
+  muteProvider, ollamaElsewhere, pruneExpiredSnoozes, readLocalModels, readModelUpdatesFile, reconcilePendingModelSuggestions,
+  reopenModelSuggestion, removePendingModelSuggestions, removePendingProviderSuggestions, snoozeModel,
   summarizeModelSuggestions, unmuteProvider, workspaceKey, writeModelUpdatesFile,
   type ModelDefaultComparison, type ModelProviderInfo, type ModelSuggestionStateView, type ModelUpdateState,
   type ModelUpdateSuggestion, type ModelUpdateSummary, type ModelUpdatesStore, type ProviderCatalog,
@@ -15,7 +16,7 @@ import { asObject, InputError, optString, reqString } from "./validate.js";
 /**
  * The daemon side of new model detection (#527, Slice 2; summary and batch dismiss in Slice 3; comparison against
  * the current default and the change reason in Slice 4; the decision list, expired-snooze cleanup and reopening one
- * model in Slice 5).
+ * model in Slice 5; durable pending suggestions in Slice FQ).
  *
  * A check reads free metadata only: which CLI programs are on PATH, OpenCode's compiled-in list, and the tags of the
  * configured Ollama. No model request is sent, nothing is bought, and nothing is switched here — a check only records
@@ -105,9 +106,14 @@ async function checkModelUpdates(ctx: SolumContext, signal: AbortSignal) {
 }
 
 /**
- * Checks the configured providers against the last snapshot and returns what is new. The returned snapshot holds the
- * announced models, so an unchanged catalog yields none on the next call. Only a client of this workspace records
- * what it saw: a call without the workspace key gets suggestions but cannot silence a notice for it.
+ * Checks the configured providers against the last snapshot and returns waiting suggestions: the newly announced
+ * ones plus the still-undecided `pending` ones stored in `model-updates.json` that are present in the eligible current
+ * catalogs (#527, Slice FQ). Only a client of this workspace records what it saw: a call without the workspace key
+ * gets suggestions but cannot persist or silence a notice for it. A pending suggestion stays actionable across
+ * re-open, unmount and daemon restart until ignore, dismiss, dismiss-all or snooze removes it; a newer provider +
+ * model version replaces the old pending entry. A pending entry whose provider/model is temporarily unavailable or
+ * excluded by offline/local-only policy is kept on disk but hidden from active suggestions and summary counts until
+ * it is eligible again.
  *
  * Each suggestion carries additive comparison metadata (#527, Slice 4): `comparison` with the current manual
  * default model, and — when the model was recorded before with other verified facts — `previousFingerprint` and
@@ -121,14 +127,16 @@ export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestion
       return { suggestions: [], baseline: false, checkedAt: now.toISOString(), enabled: false, stored: false, mutedProviders: store.state.mutedProviders };
     }
     const models = getSettings(ctx.db).models;
-    const suggestions: ComparedModelSuggestion[] = diff.suggestions.map((suggestion) => ({
+    const stored = !ctx.recoveryOnly && workspaceKey(ctx.db) === ctx.workspaceKey && workspaceSeen === ctx.workspaceKey;
+    // An expired snooze is announced again by this check; its left-over decision leaves in the same write (#527, Slice 5).
+    const { state } = stored ? pruneExpiredSnoozes(store.state, now) : { state: store.state };
+    const merged = mergePendingModelSuggestions(store.pending, diff.suggestions, state, now);
+    const reconciled = reconcilePendingModelSuggestions(merged, catalogs, state, now);
+    const suggestions: ComparedModelSuggestion[] = reconciled.suggestions.map((suggestion) => ({
       ...suggestion, comparison: compareWithDefaultModel(suggestion, models, catalogs),
     }));
-    const stored = !ctx.recoveryOnly && workspaceKey(ctx.db) === ctx.workspaceKey && workspaceSeen === ctx.workspaceKey;
     if (stored) {
-      // An expired snooze is announced again by this check; its left-over decision leaves in the same write (#527, Slice 5).
-      const { state } = pruneExpiredSnoozes(store.state, now);
-      writeModelUpdatesFile(storePath(ctx), { snapshot: diff.snapshot, state });
+      writeModelUpdatesFile(storePath(ctx), { snapshot: diff.snapshot, state, pending: reconciled.pending });
     }
     return {
       suggestions, baseline: diff.baseline, checkedAt: now.toISOString(), enabled: true, stored,
@@ -150,13 +158,16 @@ export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
  * A light count for a badge or a dashboard: how many new-model suggestions wait, by provider, and how many need the
  * #302 terms consent first. It runs the same read-only check as `GET /api/models/suggestions` but never records it,
  * so a badge that keeps asking cannot swallow a notice: the next `GET /api/models/suggestions` of this workspace
- * still announces what is new. No setting, default, role or Auto route is changed here either.
+ * still announces what is new. It also counts the persisted `pending` suggestions that are present in the eligible
+ * current catalogs (#527, Slice FQ) without changing them. No setting, default, role or Auto route is changed here either.
  */
 export async function modelSuggestionSummary({ ctx, signal }: Pick<ModelCall, "ctx" | "signal">): Promise<ModelSuggestionSummaryAnswer> {
   return serialized(ctx, async () => {
-    const { now, store, diff } = await checkModelUpdates(ctx, signal);
+    const { now, store, diff, catalogs } = await checkModelUpdates(ctx, signal);
+    const merged = diff ? mergePendingModelSuggestions(store.pending, diff.suggestions, store.state, now) : [];
+    const waiting = diff ? reconcilePendingModelSuggestions(merged, catalogs, store.state, now).suggestions : [];
     return {
-      ...summarizeModelSuggestions(diff?.suggestions ?? []), baseline: diff?.baseline ?? false,
+      ...summarizeModelSuggestions(waiting), baseline: diff?.baseline ?? false,
       checkedAt: now.toISOString(), enabled: diff !== null, mutedProviders: [...store.state.mutedProviders],
     };
   });
@@ -183,14 +194,22 @@ function decisionOf(body: Record<string, unknown>) {
 
 /** "Ignore this model": never ask about this provider + model + version/capability again. */
 export function ignoreSuggestion(call: ModelCall) {
-  const { provider, modelId, fingerprint } = decisionOf(call.body);
-  return changeState(call, (store, now) => ({ ...store, state: ignoreModel(store.state, { provider, modelId, fingerprint, now }) }));
+  const decision = decisionOf(call.body);
+  return changeState(call, (store, now) => ({
+    ...store,
+    state: ignoreModel(store.state, { ...decision, now }),
+    pending: removePendingModelSuggestions(store.pending, [decision]),
+  }));
 }
 
 /** Dismissed notices stay quiet for the same version/capability too. */
 export function dismissSuggestion(call: ModelCall) {
-  const { provider, modelId, fingerprint } = decisionOf(call.body);
-  return changeState(call, (store, now) => ({ ...store, state: dismissModel(store.state, { provider, modelId, fingerprint, now }) }));
+  const decision = decisionOf(call.body);
+  return changeState(call, (store, now) => ({
+    ...store,
+    state: dismissModel(store.state, { ...decision, now }),
+    pending: removePendingModelSuggestions(store.pending, [decision]),
+  }));
 }
 
 /** The most suggestions one dismiss-all call may name: a list the user reviewed, not a dump of everything. */
@@ -212,7 +231,8 @@ export function dismissAllSuggestions(call: ModelCall) {
   return serialized(call.ctx, () => {
     const path = storePath(call.ctx), store = readModelUpdatesFile(path), now = new Date();
     const state = dismissModels(store.state, items.map((item) => ({ ...item, now })));
-    writeModelUpdatesFile(path, { snapshot: store.snapshot, state });
+    const pending = removePendingModelSuggestions(store.pending, items);
+    writeModelUpdatesFile(path, { snapshot: store.snapshot, state, pending });
     return { dismissed: new Set(items.map((item) => `${item.provider}\u0000${item.modelId}`)).size, state };
   });
 }
@@ -233,7 +253,11 @@ export function snoozeSuggestion(call: ModelCall) {
       if (error instanceof RangeError) throw new InputError("until must be a time, such as 2027-01-06T00:00:00Z.");
       throw error;
     }
-    return { state, snapshot: forgetSeenModel(store.snapshot, provider, modelId) };
+    return {
+      state,
+      snapshot: forgetSeenModel(store.snapshot, provider, modelId),
+      pending: removePendingModelSuggestions(store.pending, [{ provider, modelId, fingerprint }]),
+    };
   });
 }
 
@@ -283,7 +307,7 @@ export function unignoreSuggestion(call: ModelCall) {
     const reopened = reopenModelSuggestion(store.state, store.snapshot, provider, modelId);
     if (!reopened.reopened) return { reopened: false, state: store.state };
     authorizeSuggestionChange(call.ctx, `show the new-model suggestion for ${provider}/${modelId} again`);
-    writeModelUpdatesFile(path, { snapshot: reopened.snapshot, state: reopened.state });
+    writeModelUpdatesFile(path, { snapshot: reopened.snapshot, state: reopened.state, pending: store.pending });
     return { reopened: true, state: reopened.state };
   });
 }
@@ -297,7 +321,11 @@ function providerOf(call: ModelCall): string {
 /** "Don't ask about this provider": what it lists is recorded silently. */
 export function muteModelProvider(call: ModelCall) {
   const provider = providerOf(call);
-  return changeState(call, (store) => ({ ...store, state: muteProvider(store.state, provider) }));
+  return changeState(call, (store) => ({
+    ...store,
+    state: muteProvider(store.state, provider),
+    pending: removePendingProviderSuggestions(store.pending, provider),
+  }));
 }
 
 /** Asks about the provider again; models already recorded silently stay quiet. */
