@@ -149,7 +149,8 @@ export async function openStaging(db: OneDb): Promise<Staging> {
   const dir = join(db.workspaceDir, FOLDER), id = randomUUID(), note = join(dir, id + MARK), part = `${join(dir, id)}.part`;
   await mkdir(dir, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
   const folder = await folderAt(dir).catch(() => undefined);
-  if (!folder || folder.mode & 0o077) throw told(Error, "Solum needs {path} for the import, but something else is there. Move it away and try again.", { path: dir });
+  // Windows has no such modes.
+  if (!folder || (process.platform !== "win32" && folder.mode & 0o077)) throw told(Error, "Solum needs {path} for the import, but something else is there. Move it away and try again.", { path: dir });
   const file = await open(note, "wx", 0o600);
   try {
     await file.sync();

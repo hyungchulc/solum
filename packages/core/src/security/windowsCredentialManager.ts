@@ -36,6 +36,8 @@ const TIMEOUT_MS = 30_000;
  */
 const SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
+  // Otherwise it can report on stderr how the loading of its own modules goes, and anything there counts as a failure.
+  "$ProgressPreference = 'SilentlyContinue'",
   "$utf8 = New-Object System.Text.UTF8Encoding($false)",
   "$outStream = [Console]::OpenStandardOutput()",
   "$writer = New-Object System.IO.StreamWriter($outStream, $utf8)",

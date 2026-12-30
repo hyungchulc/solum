@@ -771,8 +771,9 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     throw error;
   } finally {
     over?.();
-    // Windows keeps files locked for a moment after a program has ended.
-    await rm(cwd, { recursive: true, force: true, maxRetries: 5 });
+    // Windows keeps files locked for a moment after a program has ended, and a folder as long as something runs in it that the program has
+    // left behind. The answer counts all the same, and the next Solum removes the folder (`clearLeftovers`).
+    await rm(cwd, { recursive: true, force: true, maxRetries: 5 }).catch((error: unknown) => { if (GROUPS) throw error; });
   }
 }
 
