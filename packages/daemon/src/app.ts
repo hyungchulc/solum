@@ -41,7 +41,7 @@ import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, ta
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { privacyOverview } from "./privacyOverview.js";
 import { problemReport } from "./problemReport.js";
-import { canonicalWorkspaceFolder, checkAndRecoverDatabase, pinnedWorkspaceId, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, withRestoreLease, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
+import { canonicalWorkspaceFolder, checkAndRecoverDatabase, hasWorkspaceIdentityFile, pinnedWorkspaceId, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, withRestoreLease, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
 import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
 import { answerHere, queueBehind, sendQueued, unreachedChat, unreachedIncognito, writtenFor } from "./offline.js";
@@ -791,13 +791,24 @@ const backupDir = (ctx: SolumContext) => getSettings(ctx.db).advanced.backupDir;
 
 /** The backup folder in a recovery-only context comes from the recovery state or the pointer beside the workspace, never a database. */
 const recoveryBackupFolder = (ctx: SolumContext) => ctx.databaseRecovery?.folder ?? readBackupFolder(ctx.workspaceDir) ?? undefined;
-const recoveryJournalForChoice = (ctx: SolumContext) => ctx.recoveryJournal && ctx.recoveryWorkspaceIdentity && ctx.recoveryWorkspaceId &&
-  ctx.recoveryWorkspaceId === pinnedWorkspaceId(ctx.workspaceDir) && ctx.recoveryWorkspaceIdentity === recoveryWorkspaceIdentity(ctx.workspaceDir) &&
-  ctx.recoveryJournal === recoveryJournalFingerprint(ctx.workspaceDir) && waitingRecoveryChoice(ctx.workspaceDir)
-  ? ctx.recoveryJournal : undefined;
+/**
+ * The exact recovery journal this waiting daemon generation may act on. The pinned workspace identity must still be the
+ * current one and the workspace directory still the one this context was made for. A workspace that was never pinned (it
+ * never made a backup, so it has no workspace id yet) has nothing to compare: its no-backup waiting state is still bound
+ * by the exact journal and directory identity, so the owner can choose the empty workspace (#500). Any other unpinned or
+ * mismatched state stays status-only.
+ */
+const recoveryJournalForChoice = (ctx: SolumContext) => {
+  if (!ctx.recoveryJournal || !ctx.recoveryWorkspaceIdentity || ctx.recoveryWorkspaceIdentity !== recoveryWorkspaceIdentity(ctx.workspaceDir) ||
+      ctx.recoveryJournal !== recoveryJournalFingerprint(ctx.workspaceDir)) return undefined;
+  const waiting = waitingRecoveryChoice(ctx.workspaceDir);
+  if (!waiting) return undefined;
+  if (ctx.recoveryWorkspaceId && ctx.recoveryWorkspaceId === pinnedWorkspaceId(ctx.workspaceDir)) return ctx.recoveryJournal;
+  return !ctx.recoveryWorkspaceId && !hasWorkspaceIdentityFile(ctx.workspaceDir) && waiting.reason === "no-backup" ? ctx.recoveryJournal : undefined;
+};
 
 /** A confirmation is about this exact waiting state; validate and act within the same cross-process restore lease. */
-async function withRecoveryChoice<T>(ctx: SolumContext, body: Input, work: (journal: string, pending: ReturnType<typeof restoreStatus>, workspaceId: string) => Promise<T>): Promise<T> {
+async function withRecoveryChoice<T>(ctx: SolumContext, body: Input, work: (journal: string, pending: ReturnType<typeof restoreStatus>, workspaceId: string | undefined) => Promise<T>): Promise<T> {
   if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true for a recovery choice.");
   const journal = reqString(body, "recoveryJournal");
   const requireCurrent = () => {
@@ -807,7 +818,7 @@ async function withRecoveryChoice<T>(ctx: SolumContext, body: Input, work: (jour
   requireCurrent();
   return withRestoreLease(ctx.workspaceDir, () => new HttpError(409, "Another restore is being prepared or cancelled. Try again in a moment."), async () => {
     requireCurrent();
-    return work(journal, restoreStatus(ctx.workspaceDir), ctx.recoveryWorkspaceId!);
+    return work(journal, restoreStatus(ctx.workspaceDir), ctx.recoveryWorkspaceId);
   });
 }
 
@@ -858,6 +869,7 @@ async function restoreBackup({ ctx, body }: RouteCall) {
     if (pending && !pending.done) throw new HttpError(409, "A backup is already ready. Cancel that exact restore before making another recovery choice.");
     const folder = recoveryBackupFolder(ctx);
     if (!folder) throw new InputError("Choose a folder for backups first.");
+    if (!workspaceId) throw new HttpError(409, "This workspace has no pinned identity to restore a backup into. Choose an empty workspace instead.");
     return { restore: await prepareRestore({ workspaceDir: ctx.workspaceDir }, folder, name, seen, optString(body, "passphrase"), { confirmRecovery: { journal, workspaceId } }), restartRequired: true };
   });
   authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
@@ -872,7 +884,7 @@ async function continueEmpty({ ctx, body }: RouteCall) {
   return withRecoveryChoice(ctx, body, async (journal, pending, workspaceId) => {
     if (pending && !pending.done) throw new HttpError(409, "A backup is already ready. Cancel that exact restore before making another recovery choice.");
     try {
-      const recovery = await resolveRecoveryAsEmpty(ctx.workspaceDir, { expectedJournal: journal, expectedWorkspaceId: workspaceId });
+      const recovery = await resolveRecoveryAsEmpty(ctx.workspaceDir, { expectedJournal: journal, ...(workspaceId !== undefined && { expectedWorkspaceId: workspaceId }) });
       ctx.databaseRecovery = recovery;
       ctx.recoveryRestartRequired = true;
       return { recovery, restartRequired: true };
@@ -3419,11 +3431,18 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     throw new HttpError(403, "Authenticated workspace recovery request required.");
   }
 
-  if (req.method !== "GET" && /^\/api\/sync(?:\/|$)/.test(url.pathname)) throw new HttpError(403, "Device sync is not available in this build.");
   const taskRoute = url.pathname.startsWith("/api/task-runs");
-  const taskAuthorized=!ctx.recoveryOnly&&managedAuthenticated&&req.headers["x-solum-request"]==="1"&&
-    req.headers["x-solum-workspace"]===ctx.workspaceKey&&ctx.workspaceKey===workspaceKey(ctx.db);
-  if(taskRoute&&!taskAuthorized)throw new HttpError(403,"Authenticated workspace Task request required.");
+  // Only the managed app, with its own header, for the workspace that is open now, has the authority of `/api/task-runs` and of
+  // sync changes. A generic loopback header, or a query-string workspace, is not that authority.
+  const managedWorkspace = !ctx.recoveryOnly && managedAuthenticated && req.headers["x-solum-request"] === "1" &&
+    req.headers["x-solum-workspace"] === ctx.workspaceKey && ctx.workspaceKey === workspaceKey(ctx.db);
+  const taskAuthorized = managedWorkspace;
+  if (taskRoute && !taskAuthorized) throw new HttpError(403, "Authenticated workspace Task request required.");
+  if (req.method !== "GET" && /^\/api\/sync(?:\/|$)/.test(url.pathname)) {
+    if (!managedWorkspace) throw new HttpError(403, "Authenticated workspace sync request required.");
+    // The product gate: device sync is still staged off in this build (`FolderSync` is created disabled as well).
+    throw new HttpError(403, "Device sync is not available in this build.");
+  }
   // Recovery-only mode deliberately has no usable database. No chat/Task route is
   // allowed above, so fail closed while permitting the owner's recovery choices.
   const waiting = ctx.chatQueue.consent(), home = ctx.recoveryOnly ? { localOnly:true, web:false, version:"recovery-only" } : homePolicy(ctx.db);
