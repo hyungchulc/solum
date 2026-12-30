@@ -135,13 +135,20 @@ export class RecordSearch {
     const match = matching(wanted);
     const { clauses, params } = conditions(filters);
 
+    const most = Math.max(0, Math.floor(limit));
+    // A common word can be in nearly every record. Only those that score at least as well as the last one that fits are read and put in
+    // the order of their time, because reading all of them takes longer than the search itself.
+    const recordsOf = (doc: string) => `JOIN search_docs d ON d.doc = ${doc} JOIN records r ON r.id = d.record_id`;
     const found = this.db.sqlite
       .prepare(
-        `SELECT r.id, -bm25(search_index, ${TITLE_WEIGHT}, 1) AS score
-         FROM search_index JOIN search_docs d ON d.doc = search_index.rowid JOIN records r ON r.id = d.record_id
-         WHERE ${["search_index MATCH ?", ...clauses].join(" AND ")} ORDER BY score DESC, ${HAPPENED_MS} DESC, r.id LIMIT ?`,
+        `WITH matched AS MATERIALIZED (
+           SELECT f.rowid AS doc, -bm25(search_index, ${TITLE_WEIGHT}, 1) AS score FROM search_index f
+           ${clauses.length ? recordsOf("f.rowid") : ""} WHERE ${["search_index MATCH ?", ...clauses].join(" AND ")})
+         SELECT r.id, f.score FROM matched f ${recordsOf("f.doc")}
+         WHERE f.score >= COALESCE((SELECT score FROM matched ORDER BY score DESC LIMIT 1 OFFSET ?), f.score)
+         ORDER BY f.score DESC, ${HAPPENED_MS} DESC, r.id LIMIT ?`,
       )
-      .all(match, ...params, Math.max(0, Math.floor(limit)))
+      .all(match, ...params, most - 1, most)
       .map((row) => [row.id as string, row.score as number] as const);
     return this.describe(query, found);
   }
