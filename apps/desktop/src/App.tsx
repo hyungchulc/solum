@@ -44,6 +44,7 @@ import { answerDevice, captionsDevice, useDeviceShortcut } from './captionsOverl
 import { publishTrayLabels, trayLabels } from './nativeTray'
 import { Timeline } from './components/Timeline'
 import { nativeTimelineWindow } from './nativeTimelineWindow'
+import { useQuickWriteShortcuts } from './nativeQuickWrite'
 import {isNativeQuickAsk,nativeQuickAsk,quickAskPreference,quickAskShortcutPreference,validQuickAskShortcut} from './nativeQuickAsk'
 import { MeetingsView } from './components/MeetingsView'
 import { SPOKEN } from '../../../packages/core/src/captions/captions'
@@ -443,6 +444,7 @@ export default function App() {
     if(!isNativeQuickAsk())return
     void nativeQuickAsk.register(quickAskReady&&quickAskEnabled&&quickAskValid?quickAskShortcut:null,setQuickAskStatus)
   },[quickAskReady,quickAskEnabled,quickAskShortcut,quickAskValid])
+  const quickWriteStatus=useQuickWriteShortcuts(data?.settings.general,quickAskReady&&!waiting)
   useEffect(()=>{
     if(!isNativeQuickCapture())return
     void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
@@ -842,7 +844,7 @@ export default function App() {
     </div>
 
     <Dialogs>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} initialPlace={settingsPlace} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} quickWriteStatus={quickWriteStatus} initialTab={settingsTab} initialPlace={settingsPlace} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
 
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp}/>}

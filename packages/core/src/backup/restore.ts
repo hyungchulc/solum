@@ -112,7 +112,8 @@ const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
   ["models.autoFallbackOnRateLimit", false], ["models.whenOffline", "tell"],
   ["privacy.skipSecureFields", true], ["privacy.scrubCaptures", true], ["privacy.flagSuspiciousDirectives", true],
   ["privacy.meetingAutoSummary", "off"], ["privacy.keepSentText", false], ["privacy.telemetryShare", false], ["privacy.telemetryCollectionAuthorized", false],
-  ["general.voiceElsewhere", false], ["general.voiceSendOnRelease", false],
+  ["general.voiceElsewhere", false], ["general.voiceSendOnRelease", false], ["general.voiceAnswers", false],
+  ["general.quickWrite", false], ["general.quickWriteCleanUp", false],
 ];
 /** A damaged or absent current database provides no consent, even when the backed-up setting was once enabled.
  * Preserve ordinary records/appearance/history, but require new user action before outward or automatic work. */

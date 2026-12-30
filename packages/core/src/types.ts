@@ -602,6 +602,24 @@ export interface SolumSettings {
     voiceSendOnRelease: boolean;
     /** Voice input may use a speech recognition that cannot promise to keep the sound on this computer. */
     voiceElsewhere: boolean;
+    /** Answers to spoken messages are read aloud. */
+    voiceAnswers: boolean;
+    /** The voice of this computer for that, by its address there. Empty, or one that is not here, leaves it to the language of the answer. */
+    voiceAnswerVoice: string;
+    voiceAnswerSpeed: "slow" | "normal" | "fast" | "faster";
+    /** Quick write (#185): three shortcuts of the Mac app that put words at the cursor of another app. Off until the user turns it on. */
+    quickWrite: boolean;
+    quickWriteDictateShortcut: string;
+    quickWriteAskShortcut: string;
+    quickWriteTypeShortcut: string;
+    /** A model sets the punctuation of what was dictated. */
+    quickWriteCleanUp: boolean;
+    /** Besides the request and what is selected, the model gets the text of the window in front and notes from the memory. */
+    quickWriteContext: boolean;
+    /** Whether a short text of a model is shown before it is inserted, too. */
+    quickWritePreview: "always" | "long";
+    /** A short list of what was inserted, on this computer. */
+    quickWriteHistory: boolean;
     /** False until the user finishes the first-run Setup. A new workspace opens Setup by itself until then. */
     onboardingCompleted: boolean;
   };
