@@ -55,6 +55,35 @@ const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('comb
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
+  it('names each place that adds records by itself with the way to its switch',async()=>{
+    vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{enabled:true,calendars:[{chosen:true},{chosen:false},{chosen:true}]},{enabled:false,calendars:[{chosen:true}]}]} as never)
+    vi.spyOn(api,'devices').mockResolvedValue({door:{enabled:false},devices:[{may:['note']}]} as never)
+    const openConnections=vi.fn(),permissions=[{name:'records.create' as const,allowed:true}]
+    const appPlugins=[{enabled:true,permissions},{enabled:false,permissions},{enabled:true,permissions:[{name:'records.create',allowed:false}]}] as never
+    render(<SettingsModal data={{...fixture(),appPlugins}} close={vi.fn()} onSettings={vi.fn()} openConnections={openConnections}/>)
+    tab('Connections')
+    const row=(name:string)=>screen.getByText(name,{selector:'label'}).closest<HTMLElement>('.settings-row')!,state=(name:string)=>row(name).querySelector('.status-pill')!.textContent
+    await waitFor(()=>expect(state('Calendar')).toBe('On: 2'))
+    expect(['Your phone or another device','App plugin','Agent over MCP','Proposed in Home','Capture of the screen'].map(state)).toEqual(['Off','On: 1','On','On','Off'])
+    fireEvent.click(within(row('Calendar')).getByRole('button',{name:'Go there: Calendar'}));expect(openConnections).toHaveBeenCalledOnce()
+    // Each switch is where its feature has it, and what it is set to shows here.
+    fireEvent.click(screen.getByRole('button',{name:'Go there: Agent over MCP'}))
+    const gate=await screen.findByRole('combobox',{name:'Execution Gate strictness'});await waitFor(()=>expect(document.activeElement).toBe(gate))
+    fireEvent.change(gate,{target:{value:'strict'}});await waitFor(()=>expect(stored.privacy.gateStrictness).toBe('strict'))
+    await waitFor(()=>expect((screen.getByRole('tab',{name:'Connections'}).closest('fieldset') as HTMLFieldSetElement|null)?.disabled??false).toBe(false))
+    tab('Connections');await waitFor(()=>expect(state('Agent over MCP')).toBe('Off'))
+    for(const [name,id] of [['Proposed in Home','settings-models-autoTaskProposals'],['Capture of the screen','settings-connections-repriseCaptureEnabled']]) {
+      tab('Connections');fireEvent.click(await screen.findByRole('button',{name:'Go there: '+name}));await waitFor(()=>expect(document.activeElement?.id).toBe(id))
+    }
+  })
+
+  it('does not say that a source is off when solumd did not tell',async()=>{
+    vi.spyOn(api,'calendars').mockRejectedValue(new Error('gone'));vi.spyOn(api,'devices').mockRejectedValue(new Error('gone'))
+    modal('connections')
+    await waitFor(()=>expect(api.devices).toHaveBeenCalled())
+    expect(screen.getAllByText('Unknown',{selector:'.status-pill'})).toHaveLength(2)
+  })
+
   it('mounts the model suggestion review in Models and turns detection off explicitly',async()=>{
     const summary=vi.spyOn(api,'modelSuggestionsSummary').mockResolvedValue({ count:0, byProvider:{}, requiresConsent:0, baseline:false, checkedAt:'2026-12-30T03:00:00Z', enabled:true, mutedProviders:[] })
     vi.spyOn(api,'modelSuggestions').mockResolvedValue({suggestions:[],baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,stored:true,mutedProviders:[]})
@@ -205,6 +234,11 @@ describe('Settings window integration',()=>{
     expect(document.activeElement).toBe(screen.getByRole('tab',{name:'General'}))
     fireEvent.keyDown(document.activeElement!,{key:'ArrowDown'})
     expect(screen.getByRole('tab',{name:'Appearance'}).getAttribute('aria-selected')).toBe('true')
+  })
+  it('lets the user choose how One DB opens',async()=>{
+    modal();const field=screen.getByRole('combobox',{name:'First view of One DB'}) as HTMLSelectElement
+    expect([field.value,...[...field.options].map(({text})=>text)]).toEqual(['Table','Table','Board','Gallery','Calendar','The view used last'])
+    select('First view of One DB','Board');await saved();expect(stored.general.defaultRecordView).toBe('Board')
   })
   it('applies theme, accent, density and reduced motion immediately and persists each',async()=>{
     modal('appearance')
@@ -408,10 +442,10 @@ describe('Settings window integration',()=>{
       await open();stored.models.defaultProvider='codex'
       blocked()
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('Codex')
+      expect(shown()).toBe('Codex · Default')
       select('Chat model','ollama/small');stored.models.routingMode='auto'
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('Small');expect(await send()).toBe('ollama/small');select('Chat model','');expect(shown()).toBe('Auto');expect(await send()).toBeUndefined()
+      expect(shown()).toBe('Small');expect(await send()).toBe('ollama/small');select('Chat model','');expect(shown()).toBe('Auto · Default');expect(await send()).toBeUndefined()
     })
     it('never swaps a chosen model that is gone for another one',async()=>{
       await open();select('Chat model','ollama/small')
