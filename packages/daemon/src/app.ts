@@ -25,7 +25,7 @@ import {
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, providerOfChoice,
-  type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
+  type AppleContacts, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
@@ -57,6 +57,7 @@ import { askForDownload, forgetDownload, goOnWithDownload, localModels, localMod
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
 import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
+import { appleContactsStatus, connectAppleContacts, disconnectAppleContacts, searchAppleContacts, stopAppleContacts } from "./appleContacts.js";
 import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyAppleNotes, disconnectAppleNotes, previewAppleNotes, searchAppleNotes, stopAppleNotes } from "./appleNotes.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
@@ -123,6 +124,8 @@ export interface SolumContext {
   calendars: Calendars;
   /** Made with the first request for it. It asks Notes nothing before the user does. */
   appleNotes?: AppleNotes;
+  /** The same for Contacts. */
+  appleContacts?: AppleContacts;
   /** Agents that wait to hear of changes. */ mcpListeners: McpListeners;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
@@ -390,7 +393,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      appPlugins: new AppPlugins(db),
+      appPlugins: new AppPlugins(db, scheduler),
       workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
@@ -629,9 +632,12 @@ type Handler = (call: RouteCall) => unknown;
  * website, and is refused. A plain GET would get here without a question from a browser that names neither `Origin` nor site.
  */
 const startsPrograms = (handler: Handler): Handler => (call) => {
-  if (!call.asked) throw new HttpError(403, "This starts programs on this computer, so the request needs the header X-Solum-Request: 1.");
+  requireAsked(call);
   return handler(call);
 };
+function requireAsked({ asked }: Pick<RouteCall, "asked">) {
+  if (!asked) throw new HttpError(403, "This starts programs on this computer, so the request needs the header X-Solum-Request: 1.");
+}
 type Route = { method: string; pattern: RegExp; handler: Handler };
 
 /** The only routes that answer while the workspace waits for the owner's recovery choice. */
@@ -1964,6 +1970,8 @@ async function changeSettings({ ctx, body }: RouteCall) {
   const active = validateSettingsPatch(body).memory?.activeSystem;
   if (active) { requireKind(ctx, active); ctx.forest.begin(); }
   const settings = updateSettings(ctx.db, body);
+  // A job of Solum that runs goes on when the user pauses the scheduler. One of a plugin is a program of somebody else, so it does not.
+  if ((body.scheduler as Input | undefined)?.enabled === false) ctx.scheduler.stopPluginJobs(undefined, "user");
   forgetVectors(ctx, settings);
   // What it holds and how long is the user's to say, and that counts at once.
   new SentLog(ctx.db).tidy();
@@ -2254,9 +2262,9 @@ async function rejectMemory({ ctx, body }: RouteCall) {
   return { proposal: await ctx.memoryHub.rejectWrite(reqString(body, "proposalId"), "user_direct") };
 }
 
-async function runJob({ ctx, params }: RouteCall) {
-  const id = params[0]!;
-  found(await ctx.scheduler.getJob(id), "Job");
+async function runJob({ ctx, params, asked }: RouteCall) {
+  const id = params[0]!, { type } = found(await ctx.scheduler.getJob(id), "Job");
+  if (type === "app_plugin") requireAsked({ asked });
   const run = await ctx.scheduler.runJobNow(id, ctx.memoryHub);
   return { run, job: await ctx.scheduler.getJob(id) };
 }
@@ -2822,6 +2830,11 @@ const ROUTES: Route[] = [
   route("POST", "/api/apple-notes/preview", startsPrograms(previewAppleNotes)),
   route("POST", "/api/apple-notes/copy", startsPrograms(copyAppleNotes)),
   route("POST", "/api/apple-notes/stop", startsPrograms(stopAppleNotes)),
+  route("GET", "/api/apple-contacts", appleContactsStatus),
+  route("DELETE", "/api/apple-contacts", startsPrograms(disconnectAppleContacts)),
+  route("POST", "/api/apple-contacts/connect", startsPrograms(connectAppleContacts)),
+  route("POST", "/api/apple-contacts/search", startsPrograms(searchAppleContacts)),
+  route("POST", "/api/apple-contacts/stop", startsPrograms(stopAppleContacts)),
   route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
   route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await ctx.mcpServers.refresh(params[0]!, signal), "MCP server") }))),

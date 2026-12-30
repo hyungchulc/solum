@@ -4,11 +4,14 @@ import type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginP
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
+import { jobSchedule } from '../../../../packages/core/src/appPlugins/jobs'
+import { describeSchedule } from '../schedule'
 import { Disclosure, Modal, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
 const permissions:Record<PluginPermission,{title:MessageKey;text:MessageKey}> = {
   'records.search':{title:'Find records',text:'It gets the title, the date and a part of the text of tasks, notes, events with their meetings, projects and artifacts that fit its search. It never gets captures of the screen.'},
   'records.create':{title:'Make records',text:'It can make tasks and notes, at most 20 at a time. Each one says which plugin has made it.'},
+  'jobs.run':{title:'Run by itself',text:'Solum starts its jobs at their times, also when you do nothing. You can change the time of each one in the Scheduler, or switch it off there.'},
 }
 const titles = (list:{title:string}[]) => list.map(({title})=>title).join(', ')
 
@@ -20,15 +23,26 @@ function Adds({contributes:{commands,panels}}:Pick<AppPluginInfo,'contributes'>)
   </>
 }
 
+/** Each with when it runs, how the last run went, and why it failed. */
+function Jobs({plugin:{jobs,note}}:{plugin:AppPluginInfo}) {
+  const {t,locale} = useI18n()
+  if (!jobs.length) return null
+  return <ul className="space-y-1" aria-label={t('Run by itself')}>{jobs.map(({id,title,schedule,on,lastRunAt,lastStatus,lastSummary})=><li key={id} className="break-words">
+    {title}<span className="muted">{[describeSchedule(schedule,locale,t),...(on?[]:[t('Off')]),lastRunAt?t('Last run: {date}',{date:stamp(lastRunAt,locale)}):t('No runs yet')].map(part=>' · '+part)}</span>
+    {/* The note above says why in the language of the app, until the plugin has worked again. */}
+    {lastStatus==='error' && <p role="alert" className="whitespace-pre-wrap">{t('Last run failed.')} {lastSummary!==note?.error && lastSummary}</p>}</li>)}</ul>
+}
+
 /** What a yes would be for. The plugin has not run yet. */
 function Consent({preview,cancel,added}:{preview:AppPluginPreview;cancel:()=>void;added:(plugin:AppPluginInfo)=>void}) {
-  const api = useApi(), {t} = useI18n(), {busy,error,run} = useAction(), heading = useRef<HTMLHeadingElement>(null)
+  const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction(), heading = useRef<HTMLHeadingElement>(null), {jobs} = preview.contributes
   useEffect(()=>heading.current?.focus(),[])
   return <article className="card space-y-3" aria-label={t('Add {name}?',{name:preview.name})}>
     <h3 ref={heading} tabIndex={-1} className="outline-none break-words">{t('Add {name}?',{name:preview.name})}</h3>
     {preview.description && <p className="break-words">{preview.description}</p>}
     <p className="muted break-all">{preview.id} · {preview.version} · <code>{preview.dir}</code></p>
     <Adds {...preview}/>
+    {!!jobs.length && <p className="break-words">{t('By itself: {names}',{names:jobs.map(job=>`${job.title} (${describeSchedule(jobSchedule(job),locale,t)})`).join(', ')})}</p>}
     <h4>{t('What it may do in Solum')}</h4>
     {preview.permissions.length ? <ul className="space-y-2">{preview.permissions.map(name=><li key={name}><strong>{t(permissions[name].title)}</strong><p className="muted">{t(permissions[name].text)}</p></li>)}</ul>
       : <p className="muted">{t('It asks for no permission. Every plugin can keep a little of its own in Solum.')}</p>}
@@ -71,7 +85,7 @@ function PluginCard({plugin,safeMode,look,changed,removed,open}:{plugin:AppPlugi
     {plugin.description && <p className="break-words">{plugin.description}</p>}
     <p className="muted break-all">{id} · {plugin.version} · <code>{plugin.dir}</code></p>
     {note && <div className="warning rounded-lg p-3"><p className="break-words whitespace-pre-wrap">{errorText(note.error,note.text,locale)}</p><p className="muted">{stamp(note.at,locale)}</p></div>}
-    <Adds {...plugin}/>
+    <Adds {...plugin}/><Jobs plugin={plugin}/>
     {!!plugin.permissions.length && <ul className="space-y-2">{plugin.permissions.map(({name:permission,allowed})=><li key={permission} className="flex items-start gap-3">
       <div className="min-w-0 flex-1"><strong>{t(permissions[permission].title)}</strong><p className="muted">{t(permissions[permission].text)}</p></div>
       <Toggle label={t('{name}: {permission}',{name,permission:t(permissions[permission].title)})} checked={allowed} disabled={!!busy||unread} onChange={on=>void run('permission',async()=>changed((await api.allowAppPlugin(id,permission,on)).plugin))}/></li>)}</ul>}
