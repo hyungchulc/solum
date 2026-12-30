@@ -69,6 +69,15 @@ it('says what is gone when the list of a memory was damaged, and where the old o
   expect(screen.getByRole('listitem').textContent).toMatch(/^Solum began a new list of proposals for Memory Forest.*What waited for your approval there is not in the new list.*\/w\/state-damaged\.json/)
 })
 
+it('says that a chat of a messenger has paused, and leads to its card',async()=>{
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[{id:'c',at,seen:false,kind:'channel_paused',name:'Telegram'}],unchecked:[]}); vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 1 new'))
+  expect(screen.getByRole('listitem').textContent).toMatch(/^Solum has paused in Telegram.*writes there again after a minute/)
+  fireEvent.click(button('Open Connections')); await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Connections')
+})
+
 it('announces only what comes up while the app is open, once',async()=>{
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('a')],unchecked:[]})
   const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[failed('a',true),{...proposal,seen:true}],unchecked:[]})

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { getDefaultChannelAdapters } from "./adapters/channels.js";
 import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
@@ -45,6 +46,8 @@ export type Notice = {
   | { kind: "case_failed"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; failed: number; cases: number }
   | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
   | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true }
+  /** Solum has stopped answering in a connected chat, in case a program writes there. It ends when somebody goes on. */
+  | { kind: "channel_paused"; name: string }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
@@ -85,7 +88,7 @@ export class Notices {
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
     const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
     // A run that the stop has cut off is named there already.
-    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.newModels(now));
     const due = new DueReminders(this.db).look(now);
@@ -213,6 +216,13 @@ export class Notices {
     const inbox = new Set(sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_agents'").get() ? sqlite.prepare("SELECT id FROM inbox_agents").all().map(({ id }) => id as string) : []);
     // With the time, because one that asks again after its permission has expired is news again.
     return asks.map(({ agentId, agentName, askedAt }) => ({ id: `forest-ask:${agentId}:${askedAt}`, kind: "forest_ask", at: askedAt, agentId, agent: agentName ?? agentId, ...(inbox.has(agentId) && { viaInbox: true }) }));
+  }
+
+  /** Once for each pause, and only while the chat is switched on. */
+  private pausedChats(): Fresh[] {
+    return this.db.sqlite.prepare(
+      "SELECT c.channel, c.id, max(m.received_at) AS at FROM channel_connections c JOIN channel_messages m ON m.channel = c.channel AND m.state = 'halted' WHERE c.enabled = 1 GROUP BY c.channel",
+    ).all().map(({ channel, id, at }) => ({ id: `channel-pause:${id}:${at}`, kind: "channel_paused", at: at as string, name: getDefaultChannelAdapters().find((known) => known.id === channel)?.name ?? channel as string }));
   }
 
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */

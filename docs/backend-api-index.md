@@ -290,8 +290,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/conversations/:id` | — | write | — | #385 | Deletes a conversation (the first of two registrations — the guard — answers; the duplicate at line 2732 is dead) |
 | POST | `/api/models/learn-once` | — | write | — | — | "Use once" for a learn/train terms model — kept in memory for the next request only |
 | POST | `/api/channels/:id/chats` | — | read | — | — | Lists the confirmed chats of a channel (e.g. iMessage) |
-| POST | `/api/channels/:id` | — | write | — | — | Connects a channel |
-| PATCH | `/api/channels/:id` | — | write | — | — | Switches a channel's consent |
+| POST | `/api/channels/:id` | — | write | — | — | Connects a channel; `records: true` once the user was told that it reads records |
+| PATCH | `/api/channels/:id` | — | write | — | — | Switches a channel on or off (`enabled`), or whether answers there may come from records (`records`); one of them at a time |
 | DELETE | `/api/channels/:id` | — | write | — | — | Disconnects a channel |
 | POST | `/api/chats/preview` | — | read | — | — | Previews a ChatGPT/Claude export import |
 | POST | `/api/chats/import` | — | write | — | — | Imports chats from an export |
