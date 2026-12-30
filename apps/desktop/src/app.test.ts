@@ -484,6 +484,7 @@ beforeEach(() => {
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'calendars').mockResolvedValue({accounts:[]})
   vi.spyOn(api, 'appleContacts').mockResolvedValue({status:{supported:false,state:'not-asked',on:false,running:false}})
+  vi.spyOn(api, 'appleMail').mockResolvedValue({status:{supported:false,state:'not-asked',on:false,chosen:[],running:false}})
   vi.spyOn(api, 'appleNotes').mockResolvedValue({status:{supported:false,state:'not-asked',chosen:[],running:false}})
   vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})

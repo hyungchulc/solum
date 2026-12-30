@@ -18,7 +18,7 @@ export interface FakeEnd {
  * file. Every word to the app goes into another file, so a test sees what was asked and that nothing was written. It says how the script
  * behaves with these answers, and nothing about the real app.
  */
-export function fakeProgram<T extends FakeEnd>(dir: string, app: "Notes" | "Contacts", world: T, body: string) {
+export function fakeProgram<T extends FakeEnd>(dir: string, app: "Notes" | "Contacts" | "Mail", world: T, body: string) {
   const program = join(dir, `osascript-${app}`), data = join(dir, `${app}.json`), log = join(dir, `${app}.log`);
   writeFileSync(log, "");
   const set = (next: T) => writeFileSync(data, JSON.stringify(next));
@@ -36,10 +36,13 @@ else if (floods) process.stdout.write("x".repeat(floods))
 else {
   const failed = number => Object.assign(new Error("Error."), { errorNumber: number })
   const word = name => { fs.appendFileSync(${JSON.stringify(log)}, name + "\\n"); if (error) throw failed(error) }
+  // Something that is not there: every question to it, or to what would be in it, fails.
+  const nothing = name => new Proxy(() => {}, { get: (_, key) => nothing(name + "." + String(key)), apply: () => { word(name); throw failed(-1728) } })
   // A list of things in the app: called it gives each, and a property of it gives that of each.
   const many = (name, items, one, properties) => new Proxy(() => { word(name); return items().map(one) }, {
     get(_, key) {
-      if (key === "byId") return id => { const item = items().find(item => item.id === id); return item ? one(item) : new Proxy({}, { get: (_, key) => () => { word(name + "." + key); throw failed(-1728) } }) }
+      if (key === "byId") return id => { const item = items().find(item => item.id === id); return item ? one(item) : nothing(name) }
+      if (key === "at") return i => { const item = items()[i]; return item ? one(item) : nothing(name) }
       if (key === "length") { word(name + ".length"); return items().length }
       if (!(key in properties)) throw new Error("No such word: " + String(key))
       return () => { word(name + "." + key); return items().map(properties[key]) }
