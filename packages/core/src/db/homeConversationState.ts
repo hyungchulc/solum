@@ -4,6 +4,7 @@ import type { AttachmentMeta, Effort } from "../types.js";
 import type { QueuedMessage } from "../models/chatQueue.js";
 import type { ToolCall,ToolStep } from "../models/chatTools.js";
 import type { SolumText } from "../texts.js";
+import type { AnswerFeedback } from "../models/answerFeedback.js";
 
 export interface HomeDraft {value:string;onDevice:boolean;attachmentIds:string[];attachments:AttachmentMeta[];revision:number;modelId?:string;effort?:Effort}
 export interface HomeActive {
@@ -27,7 +28,7 @@ export interface HomeNext {
 /** The answer of a turn while it is written, always whole. `at` grows with each change. */
 export interface HomeLive {turn:string;at:number;partial:string;doing?:HomeDoing;ended:boolean}
 export interface HomeConversationState {
- workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:ConversationTurn[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive;
+ workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:(ConversationTurn&{/** What the user thinks of the answer. */rated?:Pick<AnswerFeedback,"id"|"rating"|"reason">})[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive;
  /** Messages that were sent while an answer was being made, in their order. */
  next?:HomeNext[]
 }

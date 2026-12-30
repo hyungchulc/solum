@@ -9,14 +9,17 @@ import { isNativeCaptureWindow,isNativeQuickCapture } from './nativeQuickCapture
 import { isNativeTimelineWindow,nativeTimelineWindow } from './nativeTimelineWindow'
 import { NativeTimelineWindow } from './components/NativeTimelineWindow'
 import {isNativeQuickAskWindow} from './nativeQuickAsk'
+import { isImeEvent } from './commandPalette'
 import { useI18n } from './i18n'
+import { isCaptionsOverlay } from './captionsOverlay'
+import { CaptionsOverlay } from './components/CaptionsOverlay'
 import { publishTrayLabels,trayLabels } from './nativeTray'
 
 function WorkspaceRoot() {return isNativeTimelineWindow()?<NativeTimelineWindow/>:isNativeCaptureWindow() ? <NativeQuickCaptureWindow/> : <App/>}
 function TimelinePending({starting}:{starting:boolean}) {
   const {t}=useI18n()
   const close=()=>void nativeTimelineWindow.close().catch(()=>{})
-  useEffect(()=>{const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!event.isComposing)close()};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[])
+  useEffect(()=>{const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!isImeEvent(event))close()};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[])
   return <main className="loading-screen"><p role="status">{t(starting?(isNativeQuickAskWindow()?'Loading Quick Ask…':'Loading the timeline…'):'Packaged workspace connection unavailable')}</p><button className="btn" onClick={close}>{t('Close')}</button></main>
 }
 function ManagedRoot() {
@@ -42,8 +45,10 @@ function ManagedRoot() {
 export function DesktopRoot() {
   const {t,locale}=useI18n()
   useEffect(()=>{
-    if (!isNativeQuickCapture() || isNativeCaptureWindow() || isNativeTimelineWindow()) return
+    if (!isNativeQuickCapture() || isNativeCaptureWindow() || isNativeTimelineWindow() || isCaptionsOverlay()) return
     void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
   },[locale,t])
+  // It has no connection of its own, so there is none to wait for.
+  if (isCaptionsOverlay()) return <CaptionsOverlay/>
   return usesManagedDaemon()?<ManagedRoot/>:<WorkspaceRoot/>
 }
