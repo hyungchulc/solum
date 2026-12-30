@@ -54,7 +54,10 @@ function useWords(memory:MemorySystemKind) {
       case 'memory_list': return {title:t('Solum began a new list of proposals for {memory}',{memory:memoryNames[notice.system]}),detail:t('The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}',{file:notice.file})}
       case 'proposal': return {title:t('A memory page waits for your approval'),detail:t('{page} in {memory}, proposed by {author}',{page:notice.title,memory:memoryNames[notice.system],author:notice.author})
         +(notice.system===memory?'':' '+t('Memory shows {current} now. Choose {other} there to decide.',{current:memoryNames[memory],other:memoryNames[notice.system]}))}
-      case 'agent_change': return {title:t(notice.unclear?'A job for an agent was cut off':'An agent wants to change something'),detail:(notice.agent?t('It calls itself “{name}”.',{name:notice.agent}):t('It has given no name.'))
+      case 'agent_change': if(notice.expired) return {title:t(notice.expired>1?'Questions of agents were not answered in time: {count}':'A question of an agent was not answered in time',{count:notice.expired}),
+        // Of several without one name, nothing is said about who they are by.
+        detail:(notice.agent?t('It calls itself “{name}”.',{name:notice.agent})+' ':notice.expired>1?'':t('It has given no name.')+' ')+t('Nothing was changed. In Security you can let the agent ask again.')}
+        return {title:t(notice.unclear?'A job for an agent was cut off':'An agent wants to change something'),detail:(notice.agent?t('It calls itself “{name}”.',{name:notice.agent}):t('It has given no name.'))
         +' '+t(notice.unclear?'Solum was stopped or could not go on while it did this, so it may have been done. Look before you allow it again.':'Nothing is changed before your yes.')}
       case 'forest_ask': return {title:t('An agent wants to read your memory'),detail:t(notice.viaInbox?'“{name}” comes in through the inbox, with the token that you gave it.':'It calls itself “{name}”, and Solum cannot check that.',{name:notice.agent})
         +' '+t('It reads nothing until you allow it, and then only the pages that you choose.')}
