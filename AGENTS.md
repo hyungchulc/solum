@@ -76,7 +76,14 @@ node scripts/hot-files.mjs --base main           # compare with another ref
 node scripts/hot-files.mjs --files a.ts,b.ts     # check paths you name
 node scripts/hot-files.mjs --template            # the lines to paste under "## Hot files"
 node scripts/hot-files.mjs --body pr-body.md     # check the PR body you wrote
+node scripts/hot-files.mjs --pr 583              # a PR's hot groups and body check (repeatable, comma-separated)
+node scripts/hot-files.mjs --open                # every open PR, grouped by hot group, overlaps flagged
 ```
+
+`--pr <number>` and `--open` read pull requests with your own `gh` login (read-only: `gh pr view` / `gh pr list`).
+Use them before you start a branch: `--open` shows which open pull requests already touch the group you are about
+to edit, and a group two of them touch is flagged `OVERLAP` — only its owner edits it, so coordinate before both
+are merged (section 1).
 
 The PR body carries one line per touched group under `## Hot files`:
 

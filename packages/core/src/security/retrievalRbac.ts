@@ -365,6 +365,22 @@ export function canRetrieveItem(principal: RetrievalPrincipal, itemMeta: Retriev
 }
 
 /**
+ * Checks a retrieval policy the way `canRetrieveItem` reads it and throws a TypeError when it could not be read, so that
+ * a company policy is refused when it is stored and not only when a question turns nothing up (#159). Nothing is changed.
+ */
+export function validateRetrievalPolicy(policy: unknown): void {
+  cleanPolicy(policy);
+}
+
+/**
+ * Checks and normalizes role or group keys the way `canRetrieveItem` reads them: NFC, trimmed, without case and without
+ * repeats. Throws a TypeError when the list or one of its keys is malformed (#159).
+ */
+export function cleanRetrievalMemberships(value: unknown, field = "The memberships"): string[] {
+  return cleanMemberships(value, field);
+}
+
+/**
  * Filters retrieval candidates for this asker before any context is assembled for a model. Returns a new array of the
  * original allowed items in their original order; the principal, items and policy are not modified. A missing
  * principal, malformed policy or non-array items yields an empty list, and each malformed item is dropped.
