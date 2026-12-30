@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Conversations, type NewTurn } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
+import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { updateSettings } from "../settings/settings.js";
 import { AnswerFeedbackStore, buildAnswerEvalCase, FEEDBACK_REASONS, type NewFeedback } from "./answerFeedback.js";
 import type { Routing } from "./routing.js";
@@ -31,6 +32,15 @@ beforeEach(() => {
 afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
 
 describe("answer feedback", () => {
+  it("is not taken while Solum is incognito", () => {
+    const { conversationId, turnId } = chat();
+    beginIncognito(db, true);
+    expect(() => store.rate({ conversationId, turnId, rating: "up" })).toThrow("Solum is incognito");
+    endIncognito(db);
+    expect(store.list()).toEqual([]);
+    expect(store.rate({ conversationId, turnId, rating: "up" }).rating).toBe("up");
+  });
+
   it("keeps a thumbs up or down on an answer and survives a restart", () => {
     const { conversationId, turnId } = chat();
     const up = store.rate({ conversationId, turnId, rating: "up" });

@@ -197,6 +197,7 @@ export class InboxServer {
     private readonly inbox: AgentInbox,
     /** The port of the app. */ private readonly taken: () => number,
     /** Whether the user lets agents in at all. */ private readonly allowed: () => boolean,
+    /** Solum is incognito, so nothing is given out or taken in. */ private readonly resting: () => boolean = () => false,
     /** The connection broker's tools; absent only when this build has no broker to give (tests without one). */
     private readonly connectionTools?: InboxConnectionTools,
     /** The Memory Forest read tools, for the agent of the token only; a function, because the workspace they read is the one that holds this server. */
@@ -330,6 +331,8 @@ export class InboxServer {
     if (this.server !== server) throw new Refused(503, "The inbox is closed.");
     if (this.inbox.whose(token!) !== agent) throw unknown();
     if (!this.allowed()) throw new Refused(403, "The user has switched off access for agents in Solum's settings.");
+    // It is none of the agent's business why.
+    if (this.resting()) throw new Refused(503, "The inbox takes and gives out nothing at the moment. Try again later.", { "Retry-After": "600" });
     this.inbox.seen(agent, (mcp ? "mcp" : "http") satisfies InboxRoute);
     if (mcp) return this.answerMcp(req, raw, agent);
     let args: Input = Object.fromEntries(url.searchParams);

@@ -2,6 +2,7 @@ import { CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY } from "../backup/backup.js";
 import { ENCRYPTION_KEY } from "../backup/encryption.js";
 import { SECURE_SKIPS_KEY } from "../reprise/nativeCaptureWriter.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { INCOGNITO_KEY } from "../incognito/session.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { SYNC_KEY } from "../sync/folderSync.js";
@@ -187,6 +188,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.
   SYNC_KEY,
+  // That Solum is incognito now. What it holds is only in memory, so no export has it.
+  INCOGNITO_KEY,
   // What the last startup database recovery did, shown once as a notice: Solum's own work, not a setting of the user.
   "database.recovery",
   // That programs that Solum could not run were taken once off the list of Auto: a note of Solum about a list it has cleaned, not a choice of the user.

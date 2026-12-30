@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import type { HiddenCounts } from "../privacy/privateMode.js";
 import { getSettings } from "../settings/settings.js";
+import { isIncognito } from "../incognito/session.js";
 import { UsageLog } from "./usage.js";
 
 const TABLE = `
@@ -31,7 +32,7 @@ CREATE INDEX IF NOT EXISTS idx_sent_requests_at ON sent_requests(at);`;
 /** Where a request went. A program on this computer can send on what it gets, and Solum cannot see that. */
 export type SentPlace = { at: "here" | "unknown" } | { at: "provider" | "host" | "program"; name: string };
 
-export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool" | "record_plan" | "record_answer" | "captions" | "meeting_answer" | "meeting_summary" | "scheduled_prompt" | "forest_pass" | "answer_eval" | "agent_task" | "annotation";
+export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool" | "record_plan" | "record_answer" | "captions" | "meeting_answer" | "meeting_summary" | "scheduled_prompt" | "forest_pass" | "answer_eval" | "agent_task" | "annotation" | /** All that the list says of it. */ "incognito";
 
 /** One thing that a request had in it. `names` are titles of pages and records, names of files, or addresses. */
 export interface SentPart {
@@ -82,6 +83,8 @@ export interface NewSent extends Pick<SentEntry, "usedFor" | "name" | "place" | 
   text?: Record<string, unknown>;
   /** How many characters were sent, when that is known apart from `text` (a numbers-only summary). Without it, the length of `text`. */
   characters?: number;
+  /** Nothing about what is in it is written down, neither how long it is nor whether it could search the web. */
+  incognito?: boolean;
 }
 
 export interface SentFilter {
@@ -93,7 +96,7 @@ export interface SentFilter {
   until?: string;
 }
 
-export const SENT_USES: readonly SentUse[] = ["chat", "channel", "web_search", "tool_choice", "tool", "record_plan", "record_answer", "captions", "meeting_answer", "meeting_summary", "scheduled_prompt", "forest_pass", "answer_eval", "agent_task", "annotation"];
+export const SENT_USES: readonly SentUse[] = ["chat", "channel", "web_search", "tool_choice", "tool", "record_plan", "record_answer", "captions", "meeting_answer", "meeting_summary", "scheduled_prompt", "forest_pass", "answer_eval", "agent_task", "annotation", "incognito"];
 const SELECT = `SELECT s.rowid AS number, s.id, s.at, s.used_for, s.name, s.place, s.task, s.reason, s.parts, s.characters, s.web, s.searched, s.status, s.text IS NOT NULL AS has_text,
   u.input_tokens, u.output_tokens, u.usage_source, u.rules FROM sent_requests s LEFT JOIN model_usage u ON u.id = s.usage_id`;
 const DAY = 86_400_000;
@@ -110,22 +113,23 @@ export class SentLog {
   }
 
   /** Called when nothing can stop the request any more. When this fails, it must not go out. */
-  begin({ usedFor, name, place, task, reason, parts, web = false, text, characters: given }: NewSent): string {
-    const id = randomUUID(), { keepSentText } = getSettings(this.db).privacy;
-    if (given !== undefined && (!Number.isSafeInteger(given) || given < 0)) throw new TypeError("characters must be a non-negative whole number.");
-    const characters = given ?? Object.values(text ?? {}).reduce<number>((sum, value) => sum + (typeof value === "string" ? value : JSON.stringify(value) ?? "").length, 0);
+  begin({ incognito = false, ...given }: NewSent): string {
+    const id = randomUUID(), { keepSentText } = getSettings(this.db).privacy, secret = incognito || isIncognito(this.db);
+    const { usedFor, name, place, task, reason, parts, web = false, text, characters: givenCharacters }: NewSent = secret ? { usedFor: "incognito", name: given.name, place: given.place, parts: [], text: {}, characters: 0 } : given;
+    if (givenCharacters !== undefined && (!Number.isSafeInteger(givenCharacters) || givenCharacters < 0)) throw new TypeError("characters must be a non-negative whole number.");
+    const characters = givenCharacters ?? Object.values(text ?? {}).reduce<number>((sum, value) => sum + (typeof value === "string" ? value : JSON.stringify(value) ?? "").length, 0);
     this.db.sqlite.prepare("INSERT INTO sent_requests (id, at, used_for, name, place, task, reason, parts, characters, web, status, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)")
       .run(id, this.now().toISOString(), usedFor, name, JSON.stringify(place), task ?? null, reason ?? null, JSON.stringify(parts.filter(({ count, names }) => count !== 0 && names?.length !== 0)),
-        characters, Number(web), keepSentText && text ? JSON.stringify(text) : null);
+        characters, Number(web), keepSentText && !secret && text ? JSON.stringify(text) : null);
     return id;
   }
 
   /** What a tool has answered while the request goes on, before the model gets it. When this fails, it must not get it. */
   more(id: string, name: string, text: string, hidden?: SentPart): void {
     this.db.transaction(() => {
-      const row = this.db.sqlite.prepare("SELECT parts, text FROM sent_requests WHERE id = ?").get(id);
-      // The user can empty the list meanwhile.
-      if (!row) return;
+      const row = this.db.sqlite.prepare("SELECT used_for, parts, text FROM sent_requests WHERE id = ?").get(id);
+      // The user can empty the list meanwhile. Of a request in incognito, it says nothing of what is in it.
+      if (!row || row.used_for === "incognito") return;
       const parts = JSON.parse(row.parts as string) as SentPart[], kept = row.text === null ? null : JSON.parse(row.text as string) as { tools?: string[] };
       const memory = parts.find(({ kind }) => kind === "memory") ?? parts[parts.push({ kind: "memory", names: [] }) - 1]!;
       memory.names = [...new Set([...memory.names!, name])];
@@ -136,7 +140,7 @@ export class SentLog {
   }
 
   end(id: string, status: Exclude<SentEntry["status"], "running">, { usageId, searched }: { usageId?: string; searched?: string[] } = {}): void {
-    this.db.sqlite.prepare("UPDATE sent_requests SET status = ?, usage_id = ?, searched = ? WHERE id = ?").run(status, usageId ?? null, searched ? JSON.stringify(searched) : null, id);
+    this.db.sqlite.prepare("UPDATE sent_requests SET status = ?, usage_id = ?, searched = iif(used_for = 'incognito', NULL, ?) WHERE id = ?").run(status, usageId ?? null, searched ? JSON.stringify(searched) : null, id);
   }
 
   /** Forgets what the user does not want kept any more. */

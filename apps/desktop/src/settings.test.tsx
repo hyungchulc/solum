@@ -27,7 +27,8 @@ function fixture(): Bootstrap {
     jobs:[],runs:[],overlaps:[],channels:[{id:'slack',name:'Slack',protocol:'api',available:false,configured:false,enabled:false,docsUrl:''}],agentServices:[],
     grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
     exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
-    repriseStatus:{enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:true,nativeBackendAvailable:false,requiredPermissions:[],note:'Staged',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
+    incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
+    repriseStatus: {enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:true,nativeBackendAvailable: false, incognito: false,requiredPermissions:[],note:'Staged',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
   }
 }
 beforeEach(() => {

@@ -63,6 +63,12 @@ export async function unreachedChat(parts: ChatParts, question: ChatQuestion, wr
   throw error;
 }
 
+/** The same choice for an incognito chat. Nothing of it can wait, because that would be kept. */
+export function unreachedIncognito(parts: ChatParts, question: ChatQuestion, error: unknown, signal: AbortSignal) {
+  if (unreached(error) && !question.onDevice && choice(parts.ctx) === "wait") throw told(ModelError, "{reason} It does not wait for a connection, because nothing of an incognito chat is kept.", { reason: reasonOf(error) });
+  return answerHere(parts, question, false, error, signal);
+}
+
 /**
  * Lets a model on this computer answer in place of a service that was not reached, when the user has chosen that. The next one is
  * asked when one cannot answer.

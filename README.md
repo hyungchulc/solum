@@ -137,6 +137,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **What you have allowed.** The Security view lists everything that may act or reach beyond the workspace: MCP servers and each of their tools, other agents over MCP, the inbox for agents in the cloud and each agent with a token, your paired devices, connected messengers, memory folders and plugins, a connected Memory Forest, the models that get your messages by default, screen capture, scheduled backups and system notifications. Each has what it may do in plain words, since when, and its last use where Solum records that. **Take back** counts at once, also for a tool call that is under way, and **Take everything back** shows the whole list first and takes back only what was on it with the revision that was shown; what changed since is named and left alone. A record says by name, without contents, what was allowed, refused, taken back and used. See [docs/permissions.md](docs/permissions.md).
 - **Provenance Execution Gate.** Only `user_direct` requests or target-bound `approved_plan` requests can authorize outbound or mutating actions. Content from `web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output` and external `agent_service` calls is untrusted data.
 - **Privacy exclusions.** `Exclude App` and `Exclude Notifications` rules filter sensitive content before it is stored.
+- **Incognito.** Switch it on for all of Solum in Settings → Privacy & Security or in the command palette. Chats and their files are only in the memory of `solumd` and are discarded when you leave, with a count of what went; the shared conversation stays as it was. In a session, capture and recordings are refused, and jobs, messengers, imports, changes by agents, Task proposals, meeting completion and home summaries wait. Grok, Gemini and other programs that can keep a history of their own get nothing. What you save yourself is kept, and so are the time, the model, the tokens and the cost of each request. Models can be kept away from your memory and records, too. See [docs/incognito.md](docs/incognito.md).
 - The daemon listens on loopback only, also for the inbox for agents and for your devices, refuses requests from other websites, and keeps the database private to your account. See [docs/security.md](docs/security.md).
 - **Keys and passwords in captures.** What looks like a key or a password is taken out of the text of a capture before it is stored, and each capture says how many there were. It is on by default, and Settings → Privacy & Security can switch it off. It knows common formats and labels such as `password:`, so it cannot find every secret, and it does not look at pictures. A second switch leaves out captures whole while a password field is active; it counts once Solum records the screen itself.
 
@@ -347,6 +348,7 @@ pnpm test
 - [Native Packaging](docs/daemon-packaging.md)
 - [Packaged App Verification](docs/packaged-verification.md)
 - [Security Boundaries](docs/security.md)
+- [Incognito](docs/incognito.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Release Checklist](docs/release-checklist.md)
 - [Contributing](CONTRIBUTING.md)

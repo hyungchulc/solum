@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
+import { beginIncognito } from "../incognito/session.js";
 import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
 import { updateSettings } from "../settings/settings.js";
@@ -241,6 +242,18 @@ describe.skipIf(!python)("a model that does what it should not", () => {
     });
     // Also what it has started itself.
     for (const pid of readFileSync(join(bin, "hangs"), "utf8").split(" ")) await vi.waitFor(() => { try { expect(readFileSync(`/proc/${pid}/stat`, "utf8")).toMatch(/\) Z/); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; expect(() => process.kill(Number(pid), 0)).toThrow(); } });
+  });
+
+  it("puts nothing there when Solum goes incognito meanwhile", async () => {
+    await unchanged(async () => {
+      act('await write("04 stm/new.md", "good"); while (!fs.existsSync(__dirname + "/go")) { fs.writeFileSync(__dirname + "/waits", ""); await new Promise((done) => setTimeout(done, 20)); } end("Fine.");');
+      const running = go().catch((error: unknown) => error);
+      await vi.waitFor(() => expect(existsSync(join(bin, "waits"))).toBe(true), { timeout: 5000 });
+      beginIncognito(db, true);
+      writeFileSync(join(bin, "go"), "");
+      expect(await running).toMatchObject({ kind: "stopped" });
+    });
+    await expect(go()).rejects.toMatchObject({ kind: "stopped" });
   });
 
   it("does not take the result when something has changed the copy behind the tools", async () => {

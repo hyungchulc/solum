@@ -12,7 +12,7 @@ import { quotaGroups,quotaPercent,quotaGroupName } from '../quotaPresentation'
 import { dateOf, dayKey, MetricWidget, SegmentedControl, StatusPill, errorMessage, type StatusTone, type ViewProps } from './ui'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './charts/EvilCharts'
 
-const taskNames: Record<string, MessageKey> = { chat: 'Chat', coding: 'Coding', analysis: 'Analysis', quick_lookup: 'Quick Lookup' }
+const taskNames: Record<string, MessageKey> = { chat: 'Chat', coding: 'Coding', analysis: 'Analysis', quick_lookup: 'Quick Lookup', incognito: 'Incognito' }
 const outcomes: Record<ModelCall['status'], { label: MessageKey; tone: StatusTone }> = {
   ok: { label: 'Answered', tone: 'success' }, limit: { label: 'Limit reached', tone: 'warning' },
   error: { label: 'Failed', tone: 'destructive' }, stopped: { label: 'Stopped', tone: 'neutral' },

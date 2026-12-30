@@ -3,6 +3,7 @@ import type { SQLInputValue } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 import { excerptAround, matchesPrefix, queryTerms, rankPages, scorePages } from "../memory/ranking.js";
 import type { RecordType } from "../types.js";
+import { isIncognito } from "../incognito/session.js";
 import { toMillis, type OneDb } from "./oneDb.js";
 import { indexed, SEARCH_INDEX_SQL as INDEX, searchIndexNeedsBuild, writeSearchIndexVersion } from "./searchIndex.js";
 
@@ -173,11 +174,12 @@ export class RecordSearch {
     return this.describe("", found.map((row) => [row.id as string, 0] as const));
   }
 
-  /** Keeps a search for later. The same search again replaces the earlier one. Only which records it found is stored, not their text. */
-  save(query: string, filters: RecordSearchFilters, hits: RecordSearchHit[]): SavedSearch {
+  /** Keeps a search for later. The same search again replaces the earlier one. Only which records it found is stored, not their text. Null while Solum is incognito. */
+  save(query: string, filters: RecordSearchFilters, hits: RecordSearchHit[]): SavedSearch | null {
     const kept = JSON.stringify(Object.fromEntries((["type", "app", "since", "until", "meeting"] as const).flatMap((key) =>
       filters[key] === undefined ? [] : [[key, filters[key]]])));
     return this.db.transaction(() => {
+      if (isIncognito(this.db)) return null;
       const { sqlite } = this.db;
       sqlite.prepare("DELETE FROM saved_searches WHERE query = ? AND filters = ?").run(query, kept);
       const id = randomUUID();

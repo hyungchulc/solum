@@ -171,11 +171,22 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - It is about models. Calls of tools, answers in a messenger and tasks for agents go to whom the user has connected, with what they need. A program that the user has connected can pass that on.
 - Restoring a backup never switches it off, and keeps the names of now.
 
+## Incognito
+
+What an incognito session or chat keeps, refuses and cannot promise is in [incognito.md](incognito.md).
+
+- `solumd` owns the session. Each write that Solum makes by itself or for somebody else looks at it at the moment of the write, in the same transaction. A permission for a capture that was given before is worth nothing in it, and one from inside of it nothing afterwards.
+- Chats and their files are in the memory of `solumd` and nowhere else. Programs of the user on this computer can ask for them through `/api`, like for everything. Agents have no tool for them.
+- Agents are not told that a session is on, only that no changes are taken at the moment.
+- Going incognito and leaving it are not in the audit log.
+- After a restore, a session is on when it was on right before, whatever the backup says.
+
 ## The list of what was sent
 
 - Every request to a model, every call of a tool of an MCP server, every answer that goes back through a connected messenger, and every task that an agent takes from the inbox gets an entry in One DB right before it goes out. When the entry cannot be written, nothing is sent. So one that Solum did not live to see answered is there too, as "running".
 - Only an answer shows that a request got there. After a failure or a stop, the list says that this is not known. When it is certain that nobody got it, because the program did not start or nobody took the connection, the entry stays as "Not sent".
 - An entry has the time, the purpose, the model or tool and why that model was asked, where it went, the kinds of content with counts and names (titles of pages and records, names of files, addresses of web pages), the size, the tokens, the words of web searches where the model reports them, and the versions of the rules.
+- A request of an incognito chat or session has an entry with the time, the model, where that runs, the tokens and how it ended, and nothing else of the above.
 - The text itself is kept only while `privacy.keepSentText` is on, for the requests from then on. It is then a second copy, which stays when the original is deleted. Switching it off removes the texts, and changing `privacy.sentRetentionDays` (30, 0 for no limit) removes older entries at once. Backups keep what they had.
 - "Left this computer" is what Solum can know: Claude, Codex, Grok and Gemini send to their providers, OpenCode to its servers and from there to the provider of the model, an Ollama model can be local, on another computer or on Ollama's servers, and a program on this computer that offers tools can send on what it gets. Solum does not see what such a program adds or does.
 - Not in it: the texts for the search by meaning, which only go to an Ollama model on this computer, and requests without content of the user, such as asking a server for its tools The audit log has the latter.

@@ -7,7 +7,7 @@ import {
   createSidebarPreset, DASHBOARD_ANCHOR_KIND, exportLayout, LAYOUT_EXPORT_FORMAT, LAYOUT_EXPORT_VERSION,
   LAYOUT_IMPORT_MAX_BYTES, LAYOUT_PRESET_IDS, layoutPresetCatalog, renameSidebarItem, serializeDashboardLayout,
   serializeSidebarLayout, setChatPanelMode, setChatPanelWidth, setDashboardCardHidden, setSidebarItemHidden,
-  setSidebarSectionCollapsed, SIDEBAR_PROTECTED_PAGES,
+  setSidebarSectionCollapsed, SIDEBAR_PROTECTED_PAGES, WorkspaceLayoutStore,
   type DashboardLayout, type SidebarLayout, type SidebarPage,
 } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -20,6 +20,9 @@ let server: http.Server;
 beforeEach(async () => {
   workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-layouts-api-"));
   ctx = await createSolumContext({ workspaceDir, port: 0 });
+  // The routes create the table only when the user saves a layout, so a read of a fresh workspace has the default one
+  // and no table. These tests read and write its rows directly, as a workspace that has saved one already.
+  void new WorkspaceLayoutStore(ctx.db);
   server = createSolumServer(ctx);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 });

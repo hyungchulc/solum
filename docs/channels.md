@@ -53,7 +53,7 @@ Slack can read what you write and what Solum answers, and that can come from you
 
 ## What Solum does with a message
 
-- It reads new messages of that chat every five seconds, and less often, up to a minute apart, while the service cannot be reached. No webhook is needed, and it looks for messages from while Solum was closed when it is back, for up to a day and as far as the messenger still has them.
+- It reads new messages of that chat every five seconds, and less often, up to a minute apart, while the service cannot be reached. No webhook is needed, and it looks for messages from while Solum was closed when it is back, for up to a day and as far as the messenger still has them. The same goes for messages from while Solum was [incognito](incognito.md).
 - The default model answers. It gets the message and the pages of your memory that fit it, as in the app. Earlier messages of the chat are not sent along.
 - A message is untrusted content. It can be answered, and it can start nothing else: no records, no dashboards, no settings, no other chat.
 - The answer goes to the one chat that you confirmed. Solum checks right before sending that the same people are in it, and stops when they are not. SMS is not answered, because anyone can fake its sender. Newer versions of macOS can keep iMessage and SMS of one person in one chat, so each message is checked.

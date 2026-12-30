@@ -88,6 +88,26 @@ it("only says so at first, and never takes another failure for a missing connect
   expect((await choose("maybe")).status).toBe(400);
 });
 
+it("lets nothing of an incognito chat wait, and nothing that waits go out in an incognito session", async () => {
+  const saved = () => ["conversations", "conversation_turns", "chat_queue"].map((table) => ctx.db.sqlite.prepare(`SELECT * FROM ${table}`).all());
+  await choose("wait");
+  const { data: { conversation: { id } } } = await say("One"), before = saved();
+  // Solum is incognito for all of it: Home is the chat that is only in the memory of solumd.
+  await call("PUT", "/api/incognito", { reads: true });
+  const alone = await say("heron");
+  expect([alone.status, alone.data.error]).toEqual([502, REACH + " It does not wait for a connection, because nothing of an incognito chat is kept."]);
+  connection("on");
+  await run();
+  expect([got(), await queueOf(id), saved()]).toEqual([[], [["One", "waiting"]], before]);
+  // A model on this computer answers, when the user has chosen that.
+  connection("off"); local = [{ name: "small", says: "Here" }];
+  await choose("local");
+  const { data: { reply, routing, conversation } } = await say("heron");
+  expect([reply, routing.reason]).toEqual(["Here", "Solum could not reach the service, so a model on this computer answered, as you chose in Settings."]);
+  expect(await read(conversation.id)).toMatchObject({ conversation: { incognito: true }, turns: [{ message: "heron" }], queue: [] });
+  expect(JSON.stringify([saved(), ctx.db.sqlite.prepare("SELECT * FROM sent_requests").all(), ctx.db.sqlite.prepare("SELECT * FROM model_usage").all()])).not.toMatch(/heron|a model on this computer answered/);
+});
+
 it("lets messages wait in their order, also over a restart, and sends each once when the service answers", async () => {
   await choose("wait");
   const { data: { queued, conversation: { id }, reply } } = await say("One");

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { FORGETTING_CLIS } from "../incognito/clis.js";
 import type { Effort, ModelProviderInfo, GrokCompatibility } from "../types.js";
 import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
@@ -242,6 +243,8 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
     // The default keeps retrying for minutes, also when the sign-in is wrong.
     env: { CLAUDE_CODE_MAX_RETRIES: "2" },
+    // The documented switches for keeping no transcript, no history of prompts and no memory of its own.
+    lockEnv: { CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
     once: {
       env: { CLAUDE_CODE_MAX_RETRIES: "0", CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1", CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES: "0", CLAUDE_CODE_RETRY_WATCHDOG: "" },
       // The result has to be all that it wrote. Events before it, such as those of a search of the web, may belong to an answer.
@@ -479,6 +482,8 @@ export interface CallOptions {
   timeoutMs?: number;
   /** Throws when the request may not go out any more. Asked right before that, after everything that takes time, with who gets it. */
   check?: (to: Destination) => void;
+  /** It belongs to an incognito chat, so the logs get only their minimum. See `IncognitoChats`. A session asks for that by itself. */
+  incognito?: boolean;
 }
 
 /** A model, and where a request to it goes. */
@@ -772,6 +777,9 @@ export const OLLAMA_PREFIX = "ollama/";
 /** Whether askModel knows how to run this model. It may still not be installed. "ollama" and "opencode" stand for all of their models. */
 export const canAsk = (modelId: string) =>
   runnerOf(modelId) !== undefined || Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
+
+/** Whether an incognito chat may go to this model. Ollama has no history of its API, only a log. */
+export const forgets = (modelId: string) => !Object.hasOwn(CLI_PROVIDERS, modelId) || FORGETTING_CLIS.includes(modelId);
 
 /** How long a model can be told to think. Empty for one that has no such choice. */
 export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]!.efforts ?? ["low", "medium", "high"] : [];
