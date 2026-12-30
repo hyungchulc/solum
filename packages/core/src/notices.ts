@@ -22,6 +22,7 @@ export type Notice = {
   | {kind:"meeting_summary"; recordId:string; title:string}
   | { kind: "job_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
   | { kind: "eval_low"; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
+  | { kind: "case_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; failed: number; cases: number }
   | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
@@ -104,7 +105,7 @@ export class Notices {
     const held = new Set<string>();
     const notices = rows.flatMap((row): Fresh[] => {
       if (!scheduler.enabled || row.enabled !== 1) {
-        held.add(`run:${row.run}`);
+        held.add(`run:${row.run}`).add(`cases:${row.run}`);
         return [];
       }
       const job = { id: row.id as string, name: row.name as string, type: row.type as SchedulerJob["type"] };
@@ -112,9 +113,13 @@ export class Notices {
       if (row.status === "error") return [{ id: `run:${row.run}`, kind: "job_failed", at, job, summary: row.summary as string }];
       const metrics = JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"];
       const score = metrics[SCORES[job.type] ?? ""];
+      const found: Fresh[] = [];
       // Without a page to test, the score is 0 and says nothing.
-      return typeof score === "number" && Number(metrics.cases) > 0 && score < scheduler.evalAlertPct
-        ? [{ id: `run:${row.run}`, kind: "eval_low", at, job, score, mark: scheduler.evalAlertPct }] : [];
+      if (typeof score === "number" && Number(metrics.cases) > 0 && score < scheduler.evalAlertPct) found.push({ id: `run:${row.run}`, kind: "eval_low", at, job, score, mark: scheduler.evalAlertPct });
+      // The user has saved these one by one, so each run that fails one is news. A case without an answer has not failed: whether it would is not known.
+      const cases = Number(metrics.savedCases ?? 0), failed = cases - Number(metrics.savedPassed ?? 0) - Number(metrics.savedNotRun ?? 0);
+      if (failed > 0) found.push({ id: `cases:${row.run}`, kind: "case_failed", at, job, failed, cases });
+      return found;
     });
     return { notices, held };
   }

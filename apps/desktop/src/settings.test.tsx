@@ -40,6 +40,7 @@ beforeEach(() => {
   home=mockHome()
   vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
   vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{stored=mergeSettings(stored,patch);return {settings:structuredClone(stored)}})
+  vi.spyOn(api,'modelSuggestionsSummary').mockResolvedValue({count:0,byProvider:{},requiresConsent:0,baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,mutedProviders:[]})
   vi.spyOn(api,'allowLearnOnce').mockImplementation(async()=>({allowed:true}))
   vi.spyOn(api,'resetSettings').mockImplementation(async section=>{
     stored=mergeSettings(stored,section ? {[section]:DEFAULT_SOLUM_SETTINGS[section]} : DEFAULT_SOLUM_SETTINGS)
@@ -53,6 +54,31 @@ const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('comb
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
+  it('mounts the model suggestion review in Models and turns detection off explicitly',async()=>{
+    const summary=vi.spyOn(api,'modelSuggestionsSummary').mockResolvedValue({ count:0, byProvider:{}, requiresConsent:0, baseline:false, checkedAt:'2026-12-30T03:00:00Z', enabled:true, mutedProviders:[] })
+    vi.spyOn(api,'modelSuggestions').mockResolvedValue({suggestions:[],baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,stored:true,mutedProviders:[]})
+    vi.spyOn(api,'modelSuggestionState').mockResolvedValue({entries:[],mutedProviders:[],counts:{ignored:0,dismissed:0,snoozed:0,expiredSnoozes:0}})
+    modal('models')
+    const control=screen.getByRole('switch',{name:'Tell me about new models'})
+    await screen.findByRole('heading',{name:'New models'})
+    await waitFor(()=>expect(summary).toHaveBeenCalled())
+    expect(api.modelSuggestions).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Check for new models'}))
+    await waitFor(()=>expect(api.modelSuggestions).toHaveBeenCalledTimes(1))
+    await screen.findByText('No new models right now.')
+    fireEvent.click(control);await saved()
+    expect(stored.models.newModelNotices).toBe(false)
+    expect(screen.queryByRole('heading',{name:'New models'})).toBeNull()
+    expect(api.updateSettings).toHaveBeenCalledWith({models:{newModelNotices:false}})
+  })
+
+  it.each([['ko','새 모델 알림','새 모델'],['ja','新しいモデルの通知','新しいモデル']] as const)('localizes the mounted model review in %s',async (locale,label,heading)=>{
+    act(()=>{initializeI18n().setPreference(locale)})
+    modal('models')
+    expect(screen.getByRole('switch',{name:label})).toBeTruthy()
+    expect(screen.getByRole('heading',{name:heading})).toBeTruthy()
+    await act(async()=>{await Promise.resolve()})
+  })
   it('offers a device-local Quick Ask shortcut opt-in and manual open without changing workspace settings',()=>{
     const open=vi.fn(),toggle=vi.fn(),changeShortcut=vi.fn(async()=>true)
     render(<SettingsModal data={fixture()} close={vi.fn()} onSettings={vi.fn()} quickAsk={{shortcut:'Alt+Space',enabled:false,status:'inactive',open,toggle,changeShortcut}}/>)

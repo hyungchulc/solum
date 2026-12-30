@@ -41,7 +41,7 @@ it('shows how things are, in the language of the app, and reads it again after a
   expect(await screen.findByText(/Execution gate: strict/)).toBeTruthy()
   expect(read.mock.calls.length).toBe(before + 1)
   act(() => initializeI18n().setPreference('ko'))
-  expect(screen.getByText('One DB 레코드: 7개')).toBeTruthy()
+  expect(screen.getByText('One DB 기록: 7개')).toBeTruthy()
 })
 
 it('leads each line to what controls it', async () => {
