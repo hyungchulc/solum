@@ -1,5 +1,5 @@
 import { createHash,randomUUID } from "node:crypto";
-import { Conversations,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort } from "@solum/core";
+import { AnswerFeedbackStore,Conversations,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 
@@ -14,8 +14,9 @@ function alive(pid:unknown) {
 }
 export class HomeConversationStore {
  private readonly conversations:Conversations;
+ private readonly ratings:AnswerFeedbackStore;
  constructor(private readonly db:OneDb,readonly workspaceKey:string){
-  this.conversations=new Conversations(db);installHomeConversationSchema(db);
+  this.conversations=new Conversations(db);this.ratings=new AnswerFeedbackStore(db);installHomeConversationSchema(db);
   this.db.transaction(()=>{
    const row=this.row();
    // Adopt at most one former ordinary conversation, never import/copy or silently delete old chats.
@@ -42,11 +43,15 @@ export class HomeConversationStore {
   const raw=this.rawDraft(row),byId=new Map((raw.attachmentIds.length?this.db.listAttachments():[]).map(item=>[item.id,item]));
   return {...raw,attachments:raw.attachmentIds.map(id=>byId.get(id)).filter((item):item is AttachmentMeta=>!!item)};
  }
+ private turns(conversationId:string):HomeConversationState["turns"]{
+  const rated=new Map(this.ratings.list({conversationId}).map(({turnId,id,rating,reason})=>[turnId,{id,rating,...(reason&&{reason})}]));
+  return this.conversations.turns(conversationId).map(turn=>({...turn,...(rated.has(turn.id!)&&{rated:rated.get(turn.id!)!})}));
+ }
  state(queue:(id:string)=>QueuedMessage[],waiting?:ToolCall,tools?:ToolStep[]):HomeConversationState{
   const row=this.row(), id=row.conversation_id as string|null,conversation=id?this.conversations.get(id):null;
   const active=typeof row.active_id==="string"?{id:row.active_id,message:String(row.active_message),onDevice:row.active_private===1,
    phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools})}:undefined;
-  return{workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.conversations.turns(conversation.id):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active};
+  return{workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.turns(conversation.id):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active};
  }
  saveDraft(value:string,onDevice:boolean,files:string[],expected:number,selection?:{modelId?:string;effort?:Effort}):HomeDraft{
   if(value.length>200_000||files.length>100||new Set(files).size!==files.length)throw new HttpError(400,"The home draft is too large or invalid.");
