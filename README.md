@@ -179,6 +179,16 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 The complete list is the pull request list on GitHub.
 
+**On a Mac only, today.** On Windows and Linux, Solum is run from its source, and these are not there:
+
+- The packaged app that starts its own `solumd`.
+- Speech recognized by the system itself, for transcripts of meeting recordings and for spoken messages. Spoken messages and captions there need the speech recognition of the app window or browser. It can be missing, or send the sound to its maker, and Solum asks before that.
+- Quick write, and the timeline above other apps.
+- Apple Notes, Contacts and Mail, and the location.
+- Launch at login, fetching the AI programs in Setup, and making old capture pictures smaller.
+
+Capture of the screen is on no system yet. It is being built for the Mac first. A recording uses only the microphone, and whether that works in the native window on Windows and Linux has not been tried.
+
 **Partly done.** These work inside the app, but the parts that live outside it are missing: a window over other apps, a global shortcut that works while another app is in front, system audio, or automatic meeting detection. The captions have such a window and shortcuts now, which are not yet tried on a Mac.
 
 - Timeline overlay ([#12](https://github.com/hyungchulc/solum/issues/12))
@@ -202,7 +212,7 @@ Other open issues have a first slice on `main`:
 - Update checks and automatic updates ([#134](https://github.com/hyungchulc/solum/issues/134))
 - Writing repeating events and events with guests back to a calendar, and Apple Calendar and Google Calendar as such ([#143](https://github.com/hyungchulc/solum/issues/143))
 - Tasks both ways with Apple Reminders, Google Tasks and Microsoft To Do ([#144](https://github.com/hyungchulc/solum/issues/144))
-- Windows and Linux desktop builds ([#156](https://github.com/hyungchulc/solum/issues/156))
+- Windows and Linux desktop builds ([#156](https://github.com/hyungchulc/solum/issues/156)). For capture, meetings and speech there, the [research](docs/research/windows-linux-capture.md) recommends all three for Windows 11, and meetings and speech without capture for Linux ([#763](https://github.com/hyungchulc/solum/issues/763))
 - Web app ([#157](https://github.com/hyungchulc/solum/issues/157))
 - iOS and Android apps. Solum can already pair devices for them, and the [research](docs/research/mobile.md) recommends one app with React Native and Expo ([#158](https://github.com/hyungchulc/solum/issues/158))
 - Team and enterprise use. The [research](docs/research/multi-user.md) recommends one central server for each company, with an access list on every entry ([#159](https://github.com/hyungchulc/solum/issues/159)). The [access control](docs/team-access.md) for that is in the core with tests, and nothing uses it yet
