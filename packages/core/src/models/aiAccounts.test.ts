@@ -9,6 +9,7 @@ import { accountIn, withoutAccount } from "./accountIds.js";
 import { accountById, accountHome, accountInUse, accounts, addAccount, atAccount, chooseAccount, chosenAccount, removeAccount, renameAccount, seeAccount, tidyAccounts, withAccounts, type AiAccount } from "./aiAccounts.js";
 import { installPrograms } from "./aiAccounts.testPrograms.js";
 import { accountStatus, signOutAccount } from "./accountStatus.js";
+import { isCliPermissionCli } from "./cliPermissions.js";
 import { LimitLog } from "./limits.js";
 import { ledgerOf } from "./namedChoices.js";
 import { askModel, checkSignIn, detectAvailableModels, placeOf } from "./providers.js";
@@ -246,6 +247,12 @@ describe("Auto and limits", () => {
     flag("codex-swap", false); flag("old-codex");
     expect((await read()).get("codex")).toEqual([true, [["codex", 5]]]);
     expect(JSON.stringify(await refreshQuotaStatus())).not.toContain("example.com");
+  });
+});
+
+describe("what a program may do beyond Manual", () => {
+  it("is allowed for the login of this computer, and an added account is no program that such a yes could be for", () => {
+    expect([isCliPermissionCli(ledgerOf("claude")), isCliPermissionCli(ledgerOf("claude@1a2b3c4d/opus"))]).toEqual([true, false]);
   });
 });
 

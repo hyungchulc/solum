@@ -164,6 +164,15 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - Deleting checks which settings, saved chats, waiting messages, scheduled runs and Tasks name the model, and says what uses it. A referenced model, or one whose stored references cannot be read, is not deleted. While a delete holds its exclusive section, no new Solum request begins with that model. The yes to it is for the address, the digest and the size that were shown, and they are looked at again right before. A model without a digest, one that is loaded, one that the settings of the workspace use, and any model of an Ollama that does not say what is loaded are not deleted. Another program can still begin to use a model in the moment between that look and the deletion.
 - What Ollama says is limited in size and time, a number that cannot be true counts as not known, and what stands behind a `?` in an address in its errors is left out, because it can be a key to a file.
 
+### Several accounts of Claude Code and Codex
+
+- An added account is a folder in `~/.solum-ai-accounts` (mode 700), which its program fills: `CLAUDE_CONFIG_DIR` or `CODEX_HOME` leads there. Solum makes the folder, starts the program's own sign-in, and never opens, copies or shows what the program keeps in it. It is a login of this computer, like the one in `~/.claude`: every workspace of this user has it, and no workspace, backup, export or sync does.
+- Beside each folder Solum writes the name that you gave, which account answers, and a mark of who was signed in last. The mark is made with a key of this computer and says only whether it is still the same one. The e-mail address and the plan that a program reports are shown in Settings and never written down.
+- The program gets no variable of its maker from the environment, so a key or token there cannot answer in the place of the account. A program that does not name the folder it uses, or a sign-in that its maker keeps outside of it, is refused before anything is sent. What is documented and what is not certain is in [ai-accounts.md](research/ai-accounts.md).
+- Which account answers is decided when a message, a job or a Task starts, and asked again right before it goes out. When the choice changed in between, cannot be read, or its account is gone, nothing is sent; the login of this computer never steps in by itself. A Task and a message that waits are for exactly the account that was shown.
+- When a program says that somebody else is signed in, or nobody, what it had reported about limits before no longer counts.
+- Only the app itself can add, choose, sign in to or remove an account, or ask who is signed in. Each is in the audit log. Removing has the program sign out, then deletes the folder. The app says when the sign-out was not confirmed.
+
 ## Private mode
 
 - It sits at the one place through which every request goes to a model (`runRouted`), so it holds for chats, answers from records and the web, tool choice, messengers, captions, meetings, scheduled runs and the passes of a Memory Forest alike. Only a model that is proven to run on this computer right before the call gets the words as they are.

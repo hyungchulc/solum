@@ -142,6 +142,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PUT | `/api/security/exclusions` | — | write | — | — | Replaces the exclusion rules |
 | POST | `/api/security/test-gate` | — | pure | — | — | Tests the execution gate for a request without running it |
 | GET | `/api/usage` | — | read | — | — | Usage and routing history |
+| GET | `/api/ai-accounts` | yes | read | app only | #629 | The accounts of Claude Code and Codex by name, and which one answers. Starts nothing |
+| POST | `/api/ai-accounts` | yes | write | app only | #629 | Adds one: `program`, `name` |
+| POST | `/api/ai-accounts/choice` | yes | write | app only | #629 | Which `account` answers from the next start on |
+| PATCH | `/api/ai-accounts/:id` | yes | write | app only | #629 | Its name |
+| DELETE | `/api/ai-accounts/:id` | yes | starts | app only | #629 | Has the program sign out, then deletes the folder. 409 while it works |
+| POST | `/api/ai-accounts/:id/status` | yes | starts | app only | #629 | Who is signed in, by the program's own word |
+| POST | `/api/ai-accounts/:id/sign-in` | yes | starts | app only | #629 | The program's own sign-in; its state is `/api/onboarding/install` |
 | POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes); `automatic: true` needs onboarding finished (409) |
 | GET | `/api/onboarding` | — | read | — | #341 | Detects installed CLIs/agents for Setup (no sign-in check) |
 | GET | `/api/onboarding/sign-in` | yes | starts | — | #341 | Asks each installed CLI whether it is signed in (starts programs) |
