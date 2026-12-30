@@ -576,7 +576,7 @@ describe('Settings window integration',()=>{
   it('shows waiting for a connection only to those who had chosen it, because no chat waits any more',async()=>{
     stored.models.whenOffline='wait';modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
     expect([choice.value,[...choice.options].map(option=>option.value)]).toEqual(['wait',['local','wait','tell']])
-    expect(screen.getByText(/^This choice counts only in incognito/)).toBeTruthy()
+    expect(screen.getByText(/Home does not wait for a connection: nothing is sent later by itself\.$/)).toBeTruthy()
     fireEvent.change(choice,{target:{value:'tell'}});await saved();expect([...choice.options].map(option=>option.value)).toEqual(['local','tell'])
   })
   it('confirms section and full resets, and cancels without mutating settings',async()=>{

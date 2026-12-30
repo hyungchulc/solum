@@ -205,6 +205,12 @@ describe('why a model was asked',()=>{
     expect(routing('claude')).toBe('claude: weekly Opus limit reached · reset time not known · another model of claude answered')
     expect(routing('codex')).toMatch(/codex answered instead$/)
   })
+  it('says above the details that a model on this computer stands in, and why',()=>{
+    const key='Solum could not reach the service, so a model on this computer answered without the web and without your tools, as you chose in Settings.' as const
+    const routing={task:'chat' as const,reason:key,why:[{key}],skipped:[{model:'claude',reason:'Unreached'}]}
+    expect(insteadText('en',routing,'ollama/small',id=>id)).toBe(key)
+    expect(insteadText('ko',routing,'ollama/small',id=>id)).toMatch(/이 컴퓨터의 모델이/)
+  })
   it('is said in the language of the app, also with a time and for what an earlier version has stored',()=>{
     const why: SolumText[]=[{key:'{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.',params:{left:62,window:{key:'weekly'},resetsAt:'2030-01-10T12:00:00.000Z'}},{key:'Thinking: {level}.',params:{level:{key:'Low'}}}]
     expect(whyText({why,reason:'x'},'ko')).toMatch(/^마지막으로 알려 준 값으로 주간 한도가 62% 남았고, .*에 초기화됩니다\. 생각 수준: 낮음\.$/)
