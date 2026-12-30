@@ -41,6 +41,9 @@ function ahead(zone: string, at: number): number {
   return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second)) - Math.floor(at / 1000) * 1000;
 }
 
+/** The time on the wall at a moment, counted as if it was UTC. */
+export const wallAt = (at: number, zone: string): number => at + ahead(zone, at);
+
 /** The moment of a time on the wall, which is counted as if it was UTC. One that comes twice is the first, and one that is skipped is as late after the change as it was meant (RFC 5545, 3.3.5). */
 export function momentOf(wall: number, zone: string): number {
   if (zone === "UTC") return wall;

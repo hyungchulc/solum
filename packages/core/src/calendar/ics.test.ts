@@ -425,6 +425,12 @@ describe("ICS VTODO task parsing (#144)", () => {
     });
   });
 
+  it("takes a task that is due when it begins, as Reminders of Apple writes it, and says when it was changed last", () => {
+    const parsed = parseIcs(calendar(["BEGIN:VTODO", "UID:a", "DTSTART;TZID=Europe/Berlin:20261229T090000", "DUE;TZID=Europe/Berlin:20261229T090000", "LAST-MODIFIED:20261228T120000Z", "END:VTODO",
+      "BEGIN:VTODO", "UID:b", "LAST-MODIFIED:yesterday", "END:VTODO"]));
+    expect([parsed.skippedTodos, parsed.todos.map(({ due, modified }) => [due?.value, modified?.value])]).toEqual([0, [["2026-12-29T09:00:00", "2026-12-28T12:00:00"], [undefined, undefined]]]);
+  });
+
   it("skips malformed tasks and counts them while keeping valid events and tasks", () => {
     const ics = calendar([
       "BEGIN:VEVENT",
@@ -455,11 +461,6 @@ describe("ICS VTODO task parsing (#144)", () => {
       "UID:due-before-start",
       "DTSTART:20261229T090000Z",
       "DUE:20261228T090000Z",
-      "END:VTODO",
-      "BEGIN:VTODO",
-      "UID:due-equal-start",
-      "DTSTART:20261229T090000Z",
-      "DUE:20261229T090000Z",
       "END:VTODO",
       "BEGIN:VTODO",
       "UID:due-other-value-type",
@@ -549,7 +550,7 @@ describe("ICS VTODO task parsing (#144)", () => {
     expect(parsed.events.map((event) => event.uid)).toEqual(["ok-event"]);
     expect(parsed.todos.map((todo) => todo.uid)).toEqual(["ok-task"]);
     expect(parsed.skippedEvents).toBe(0);
-    expect(parsed.skippedTodos).toBe(24);
+    expect(parsed.skippedTodos).toBe(23);
   });
 
   it("keeps a recurring task override with its RECURRENCE-ID and RANGE", () => {
