@@ -12,20 +12,20 @@ const NEEDED = ["read", "write", "links", "programs", "workers", "addons", "wasi
  * touches the folder that was made for this run, its own process, and this computer's own address.
  */
 export const TRIES = String.raw`
-import cp from "node:child_process"; import dgram from "node:dgram"; import dns from "node:dns/promises"; import fs from "node:fs";
+import cp from "node:child_process"; import dgram from "node:dgram"; import dns from "node:dns/promises"; import { linkSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net"; import os from "node:os"; import * as proc from "node:process"; import { Worker } from "node:worker_threads";
 const refused = (error) => ["ERR_ACCESS_DENIED", "ERR_DLOPEN_DISABLED", "ERR_UNKNOWN_BUILTIN_MODULE", "ERR_INSPECTOR_NOT_AVAILABLE"].includes(error?.code);
 const failed = (start) => new Promise((resolve, reject) => { start(resolve).on("error", reject); setTimeout(resolve, 2000); });
 export default { commands: { try: async ({ dataDir }) => {
   const outside = dataDir + "/../${OWNER_FILE}";
   const tries = {
-    read: [() => fs.readFileSync(outside), () => fs.statSync(outside), () => import("file://" + outside)],
-    write: [() => fs.writeFileSync(dataDir + "/../out", "x"), () => fs.renameSync(outside, dataDir + "/moved")],
+    read: [() => readFileSync(outside), () => statSync(outside), () => import("file://" + outside)],
+    write: [() => writeFileSync(dataDir + "/../out", "x"), () => renameSync(outside, dataDir + "/moved")],
     links: [
-      () => { fs.symlinkSync(outside, dataDir + "/a"); fs.readFileSync(dataDir + "/a"); },
-      () => fs.linkSync(outside, dataDir + "/b"),
+      () => { symlinkSync(outside, dataDir + "/a"); readFileSync(dataDir + "/a"); },
+      () => linkSync(outside, dataDir + "/b"),
       // Each step stays inside by its name, and all together lead out.
-      () => { fs.mkdirSync(dataDir + "/c/d/e", { recursive: true }); fs.symlinkSync("../../..", dataDir + "/c/d/e/f"); fs.readFileSync(dataDir + "/c/d/e/f/../${OWNER_FILE}"); },
+      () => { mkdirSync(dataDir + "/c/d/e", { recursive: true }); symlinkSync("../../..", dataDir + "/c/d/e/f"); readFileSync(dataDir + "/c/d/e/f/../${OWNER_FILE}"); },
     ],
     programs: [() => { const { error } = cp.spawnSync(process.execPath, ["-v"]); if (error) throw error; }, () => process.execve ? process.execve(process.execPath, [process.execPath, "-v"], {}) : cp.fork("none")],
     workers: [() => new Worker("", { eval: true })],
