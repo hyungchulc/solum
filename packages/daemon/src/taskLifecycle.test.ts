@@ -4,7 +4,7 @@ import { chmodSync, existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { OneDb,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
+import { OneDb,updateSettings,workspaceKey,Conversations,LiveBoard,setPartOf,assembleLiveActivity,beginIncognito,endIncognito,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { liveActivity } from "./activity.js";
 import { createSolumServer,type SolumContext } from "./app.js";
@@ -319,4 +319,63 @@ it("migrates an old start ledger without manufacturing a finish or an acknowledg
     expect(legacy.sqlite.prepare("SELECT state,reserved_cost,finished_at,reconciled_at,reconciliation_digest FROM task_api_starts WHERE run_id='legacy'").get()).toEqual({state:"uncertain",reserved_cost:3000,finished_at:null,reconciled_at:null,reconciliation_digest:null});
     expect(lifecycle.reconciliationBlockers().blockers[0]).toMatchObject({runId:"legacy",eligible:false,reason:"evidence_unavailable"});
   }finally{await lifecycle.close();legacy.close();}
+});
+
+it("takes no Task while Solum is incognito: no admission, no record and no start",async()=>{
+  install("claude",'console.log(JSON.stringify({type:"result",is_error:false,result:"A"}))');
+  install("codex",'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"B"}}));console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:3,output_tokens:1}}))');
+  const records=()=>Number(db.sqlite.prepare("SELECT COUNT(*) AS n FROM records WHERE type='task'").get()!.n);
+  const admissions=()=>Number(db.sqlite.prepare("SELECT COUNT(*) AS n FROM task_admissions").get()!.n);
+  beginIncognito(db,true);
+  expect(()=>api.admit(fixture("in-incognito"))).toThrow(/incognito/);
+  expect([records(),admissions()]).toEqual([0,0]);
+  expect(existsSync(join(dir,"claude.started"))).toBe(false);
+  endIncognito(db);
+  // Admitted before the session: it waits, and nothing of it is started, claimed or recorded while Solum is incognito.
+  const run=api.admit(fixture("before")),exact=approve(api,run.id);
+  beginIncognito(db,true);
+  await expect(api.start(run.id,exact,signal())).rejects.toThrow(/incognito/);
+  expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM task_api_starts").get()!.n).toBe(0);
+  expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM task_dispatch_workers").get()!.n).toBe(0);
+  expect(existsSync(join(dir,"claude.started"))).toBe(false);
+  // A session is still on after a restart: the same start is refused by a daemon that opens the workspace again.
+  const reopened=new TaskLifecycle(db);
+  try{await expect(reopened.start(run.id,approve(reopened,run.id),signal())).rejects.toThrow(/incognito/);}
+  finally{await reopened.close();}
+  expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM task_api_starts").get()!.n).toBe(0);
+  endIncognito(db);
+  // And then it can be started, with the approval of that moment.
+  expect((await api.start(run.id,approve(api,run.id),signal())).start).toBe("finished");
+  expect(existsSync(join(dir,"claude.started"))).toBe(true);
+});
+
+it("stops at the per-worker dispatch boundary when Solum goes incognito in the middle of a run",async()=>{
+  await api.close();
+  const sent:{runId:string;worker:string}[]=[];
+  let entered=false;
+  api=new TaskLifecycle(db,(_db,runId)=>({run:async(worker,{check})=>{
+    // The first worker really goes out; the session begins before its receipt is written.
+    check(worker.destination);sent.push({runId,worker:worker.id});
+    if(!entered){entered=true;beginIncognito(db,true);}
+    return {text:`done ${worker.id}`,status:"succeeded"};
+  }}));
+  const request="Synthetic direct task",ref={kind:"direct_request" as const,id:"dependent",digest:createHash("sha256").update(request).digest("hex")};
+  const route=(destination:Destination)=>({destination,fallback:[],inputs:[ref],budget:{maxTokens:100,maxCostMicros:1000}});
+  const dependent:TaskAdmissionRequest={submissionId:"dependent",title:"Dependent task",request,
+    plan:{main:route(claude),workers:[{id:"0",role:"first",instruction:"Synthetic instruction",dependsOn:[],deadlineMs:15_000,...route(claude)},
+      {id:"1",role:"second",instruction:"Synthetic instruction",dependsOn:["0"],deadlineMs:15_000,...route(codex)}],maxConcurrent:1,budget:{maxTokens:300,maxCostMicros:3000},localOnly:false}};
+  const run=api.admit(dependent),exact=approve(api,run.id);
+  const done=await api.start(run.id,exact,signal());
+  expect(entered).toBe(true);
+  // The worker that was already out reports honestly; the one that depended on it never goes out: the run reads it as
+  // held (not started), the durable row stays queued, and the run is uncertain rather than finished.
+  expect(sent.map(item=>item.worker)).toEqual(["0"]);
+  expect(done.dispatch.workers.map(worker=>[worker.workerId,worker.state,worker.sentAt===undefined])).toEqual([["0","succeeded",false],["1","held",true]]);
+  expect(done.dispatch.workers[1]!.reason).toBe("not_started");
+  expect(done.start).toBe("uncertain");
+  expect(db.sqlite.prepare("SELECT state,sent_at FROM task_dispatch_workers WHERE run_id=? AND worker_id='1'").get(run.id)).toEqual({state:"queued",sent_at:null});
+  endIncognito(db);
+  // Nothing is sent afterwards by itself: no replay, no retry of the worker that never went out.
+  expect(sent).toHaveLength(1);
+  expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM task_api_starts WHERE state='running'").get()!.n).toBe(0);
 });

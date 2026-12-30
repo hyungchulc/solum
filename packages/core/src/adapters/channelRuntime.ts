@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { OneDb } from "../db/oneDb.js";
+import { isIncognito } from "../incognito/session.js";
 import { SentLog } from "../models/sentLog.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
@@ -267,12 +268,14 @@ export class ChannelRuntime {
 
   /** Answers what is new in every connected chat. `byItself` is for the check that comes back again and again, and lets a messenger rest. */
   async run(signal: AbortSignal, { byItself = false }: { byItself?: boolean } = {}) {
+    // The messages wait at their service, like while Solum is closed.
+    if (isIncognito(this.db)) return;
     await this.db.scrubbing;
     // Also for chats that are off. A pause stays, however long ago it began.
     this.db.sqlite.prepare("DELETE FROM channel_messages WHERE received_at < ? AND state <> 'halted'").run(new Date(this.now() - KEPT_DAYS * 86_400_000).toISOString());
     this.db.sqlite.prepare("DELETE FROM channel_sent WHERE began_at < ?").run(this.now() - TOO_OLD_MS);
     for (const id of Object.keys(this.connectors) as ChannelId[]) {
-      if (signal.aborted) return;
+      if (signal.aborted || isIncognito(this.db)) return;
       if (!this.status(id).enabled) {
         // Another process may have switched it off.
         this.hangUp(id);
@@ -319,7 +322,7 @@ export class ChannelRuntime {
     const { messages, cursor } = await connector.receive(connection.chat.id, connection.cursor, since, signal);
     let failed: ChannelError | undefined;
     for (const message of messages) {
-      if (!this.isCurrent(id, connection)) return;
+      if (!this.isCurrent(id, connection) || isIncognito(this.db)) return;
       const text = calledText(message.text, connection.names);
       if (!text || message.sentAt <= since) continue;
       if (!connection.chat.people.some((address) => normal(address) === normal(message.sender))) continue;
@@ -332,6 +335,8 @@ export class ChannelRuntime {
         failed = error;
       }
     }
+    // Whatever was not answered comes again after the session, so the place stays where it is.
+    if (isIncognito(this.db)) return;
     this.db.sqlite.prepare("UPDATE channel_connections SET cursor = ? WHERE channel = ? AND consent = ?").run(cursor, id, connection.consent);
     if (failed) {
       this.problems.set(id, { error: failed, reply: failed });
@@ -422,7 +427,7 @@ export class ChannelRuntime {
     signal.throwIfAborted();
     // The answer can hold the user's notes, so who reads it is checked right before it goes out.
     await this.requireSamePeople(connection, connector, mark, signal);
-    if (!this.isCurrent(id, connection)) return;
+    if (!this.isCurrent(id, connection) || isIncognito(this.db)) return;
     const actor = `channel:${id}`;
     // The message itself allows nothing. What allows the answer is the user's choice of this one chat.
     assertExecutionAllowed({

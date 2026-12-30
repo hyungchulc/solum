@@ -3,6 +3,7 @@ import { posix } from "node:path";
 import type { AttachmentMeta, MemoryAdapter, OneDbRecord } from "../types.js";
 import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
 import { linkRecords } from "../db/recordLinks.js";
+import { assertNotIncognito } from "../incognito/session.js";
 import { mapLinks, type WrittenLink } from "../memory/links.js";
 import { pageHash, StalePageError } from "../memory/memoryForest.js";
 import { checkReaderPath, layerOfPath, newPageFolder } from "../memory/pages.js";
@@ -411,6 +412,7 @@ function writeRecords({ db }: ImportTarget, bundle: Bundle, plans: Plan[], check
       for (const { path, bytes } of filesOf(item)) files.push(db.storeFile({ name: posix.basename(path), mimeType: MIME[posix.extname(path).slice(1).toLowerCase()] ?? "application/octet-stream", bytes }));
     }
     db.transaction(() => {
+      assertNotIncognito(db);
       check(planRecords(db, bundle, plans.map(({ note }) => note), conflicts));
       const remember = db.sqlite.prepare("INSERT OR REPLACE INTO imported_notes (record_id, identity, source, hash, written) VALUES (?, ?, ?, ?, ?)");
       const note = (id: string, { note, target }: Plan, body: string) =>
@@ -459,6 +461,7 @@ export async function importNotes(target: ImportTarget, source: ImportSource, op
   const { memory } = target, result: ImportResult = { created: 0, updated: 0, proposed: 0, failed: [] };
   const { readOnly, currentRevision: baseRevision } = await memory.status();
   if (readOnly) throw told(TransferError, "This memory is read-only in Solum.");
+  assertNotIncognito(target.db);
   const written = plans.filter(isCreated);
   const results = await memory.proposeAll(written.map(({ note, target: path, text }) => ({
     path, layer: layerOfPath(memory.kind, path) ?? "wiki", content: text!, mode: "replace", baseRevision, authorModel: "markdown-import",

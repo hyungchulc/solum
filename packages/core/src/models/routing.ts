@@ -1,4 +1,5 @@
 import type { OneDb } from "../db/oneDb.js";
+import { isIncognito } from "../incognito/session.js";
 import { DEFAULT_RESERVE, defaultModelOf, getSettings, isChoosing } from "../settings/settings.js";
 import type { Effort, ModelProviderInfo, ModelRole, ModelRoutingMode, TaskCategory } from "../types.js";
 import { namedChoice, namedModelRows, providerOfChoice } from "./namedChoices.js";
@@ -7,7 +8,7 @@ import { Harness } from "./harness.js";
 import { generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { countsFor, hitLimit, LIMIT_NAMES, LimitLog, limitText, type HitLimit } from "./limits.js";
 import { privateMode, type PrivateCover } from "../privacy/privateMode.js";
-import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
+import { askModel, canAsk, checkSignIn, detectAvailableModels, effortsOf, forgets, ModelError, placeOf, takesModel, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
 import { hiddenPart, SentLog, type SentPart, type SentUse } from "./sentLog.js";
 import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
@@ -79,7 +80,7 @@ const WRITING = /\b(write|draft|rewrite|rephrase|proofread)\b|작성해|초안|�
 export const roleOf = (message: string, task: ModelTask): ModelRole => task === "coding" ? task : SUMMARY.test(message) ? "summary" : WRITING.test(message) ? "writing" : task;
 
 /** What decides about one request. `role` is missing where it is the task itself. */
-type Asked = Pick<RoutedCall, "task" | "role" | "onDevice" | "paced"> & { quota: boolean };
+type Asked = Pick<RoutedCall, "task" | "role" | "onDevice" | "paced"> & { quota: boolean; /** It is incognito. */ secret?: boolean };
 
 /** The user's names of the models of a program. None for one that Solum cannot tell which one to use. */
 const namesFor = (db: OneDb, id: string) => takesModel(id) ? getSettings(db).models.tierModels[id] ?? {} : {};
@@ -175,6 +176,7 @@ function overLimit(db: OneDb, id: string, here: boolean, now: Date): SolumText |
 function refusal(db: OneDb, { id, model, tier, out }: Attempt, asked: Asked, models: ModelProviderInfo[], now: Date, consumeOnce = false): Refusal | undefined {
   const { settings, chosen, order } = listed(db, asked, models), here = isOnDevice(id, models);
   if (!chosen.includes(id) && !order.includes(id)) return { reason: { key: "It is no longer in your list." } };
+  if (asked.secret && !forgets(id)) return { reason: KEEPS };
   if (asked.onDevice && !here) return { reason: { key: "It does not run on this computer." } };
   const available=models.find(one=>one.id===id);
   if(!available?.available)return {reason:{key:id==="grok"&&available?.compatibility?GROK_COMPATIBILITY_NOTES[available.compatibility]:"It is not available."}};
@@ -300,14 +302,18 @@ export interface RoutedCall {
   because?: string;
   /** Without the rules of the user, because the request can search the web and its words may leave this computer. */
   bare?: boolean;
+  /** It belongs to an incognito chat. */
+  incognito?: boolean;
   /** With the standing rules and the user's settings for that model. Nothing for a model that takes none. */
   run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">, send: Send): Promise<AssistantReply>;
 }
 
+const KEEPS: SolumText = { key: "Its program can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito." };
+
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: wanted, onDevice: onlyHere, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, run }: RoutedCall,
+  { usedFor, about, modelId: wanted, onDevice: onlyHere, task, role = task, need: known, effort: picked, pinnedName, captureRoute, certifiedUnsentOnly, paced, textLength, because, bare, incognito, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
@@ -315,7 +321,9 @@ export async function runRouted(
   const mode: ModelRoutingMode = isChoosing(wanted) ? wanted : "manual";
   // Private mode can keep every request here, as a message can ask for itself.
   const onDevice = privateMode(db).localOnly || onlyHere;
-  const asked: Asked = { task, role, onDevice, paced, quota: mode === "quota" || mode === "auto_quota" };
+  // One that begins incognito stays so in the logs, also when the session ends before it does. The other way round, the logs look themselves.
+  const secret = incognito || isIncognito(db);
+  const asked: Asked = { task, role, onDevice, paced, secret, quota: mode === "quota" || mode === "auto_quota" };
   // Quota alone never picks a weaker model because something looks easy.
   const need = () => !onDevice && mode !== "manual" && mode !== "quota" && getSettings(db).models.autoDifficulty ? known ?? needOf("", role) : undefined;
 
@@ -350,7 +358,7 @@ export async function runRouted(
       const once = certifiedUnsentOnly || usedFor === "agent_task" || (usedFor === "chat" && getSettings(db).models.whenOffline === "wait");
       // Durable agent tasks use one CLI invocation with retry disabled where the runner supports it.
       // Only a place that askModel proves to be this computer gets the words as they are.
-      const secret = privateMode(db), cover = secret.on && !localOnly ? secret.cover() : undefined;
+      const privateNow = privateMode(db), cover = privateNow.on && !localOnly ? privateNow.cover() : undefined;
       const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
       const answer = await withModelUse(db, modelId, () => askModel(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
         captureRoute?.({name:name??null,effort});
@@ -359,23 +367,23 @@ export async function runRouted(
         if (refused) throw new PassedOver(refused);
         const latest = privateMode(db);
         if (!localOnly && (latest.localOnly || latest.on && !cover)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system, prompt } });
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system, prompt }, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
       } })).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
-        if (error instanceof ModelError && error.limits) limits.save(accountingId, error.limits, { answered: false, now: now() });
+        if (error instanceof ModelError && error.limits && !secret) limits.save(accountingId, error.limits, { answered: false, now: now() });
         throw error;
       });
       sent.set(entry, answer.searched);
-      limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
+      if (!secret) limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
       return cover ? { ...answer, text: cover.show(answer.text) } : answer;
     };
     const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => {
       const { id: usageId } = usage.record({
         at: at.toISOString(), model: accountingId, task, reason, why, mode, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown",
         durationMs: Math.round(performance.now() - started), ...call,
-      });
+      }, secret || undefined);
       for (const [entry, searched] of sent) log.end(entry, unsent.has(entry) ? "unsent" : call.status, { usageId, searched });
       return usageId;
     };
@@ -404,6 +412,7 @@ export async function runRouted(
   };
 
   if (mode === "manual") {
+    if (secret && !forgets(wanted)) throw told(ModelError, "{name}: {reason}", { name: wanted, reason: KEEPS });
     const models = await detectAvailableModels();
     const exact=namedChoice(wanted);
     if(exact){
@@ -496,7 +505,7 @@ export async function answerChat(
   return runRouted(db, {
     usedFor, about: [{ kind: "message" }, { kind: "earlier", count: history.length }, ...about],
     modelId: request.modelId,
-    onDevice: request.onDevice, effort: request.effort, pinnedName:request.pinnedName, because: request.because, task, role,
+    onDevice: request.onDevice, effort: request.effort, pinnedName: request.pinnedName, because: request.because, task, role, incognito: options.incognito,
     need: needOf(request.message, role, !!findings || about.some(({ kind, names }) => kind === "files" && !!names?.length)),
     textLength: request.message.length + request.contextSnippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
     run: (modelId, standing, send) => generateAssistantReply({ ...request, ...standing, modelId }, (asked) => send(asked, options)),

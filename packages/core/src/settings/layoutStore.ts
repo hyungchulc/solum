@@ -95,6 +95,54 @@ interface StoredRow {
   updatedAt: string | null;
 }
 
+/** Whether this database has the layouts table at all. A read asks this first, so that reading creates nothing. */
+export function hasWorkspaceLayoutTable(db: OneDb): boolean {
+  return db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(WORKSPACE_LAYOUT_TABLE) !== undefined;
+}
+
+/** The one stored row of a key, or null when the workspace has no table or no row for it. Reads only. */
+function storedRow(db: OneDb, key: WorkspaceLayoutKey): StoredRow | null {
+  if (!hasWorkspaceLayoutTable(db)) return null;
+  const row = db.sqlite.prepare("SELECT layout, updated_at FROM workspace_layouts WHERE key = ?").get(key) as
+    { layout?: unknown; updated_at?: unknown } | undefined;
+  if (!row) return null;
+  return {
+    layout: typeof row.layout === "string" ? row.layout : "",
+    updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
+  };
+}
+
+/**
+ * The stored sidebar layout, restored safely, read without creating the table: a workspace that never saved one has
+ * the default layout, exactly as the store reads it. A read writes nothing — no table, no row, no migration.
+ */
+export function readStoredSidebarLayout(db: OneDb): WorkspaceLayoutEntry<SidebarLayout> {
+  const row = storedRow(db, "sidebar");
+  if (!row) return { layout: createDefaultSidebarLayout(), usedDefault: true, repaired: false, ignored: 0, updatedAt: null };
+  let value: unknown = null;
+  try {
+    value = JSON.parse(row.layout) as unknown;
+  } catch {
+    // Unreadable JSON restores as the default layout, with repaired: true.
+  }
+  const restored = restoreSidebarLayout(value);
+  return { layout: restored.layout, usedDefault: restored.usedDefault, repaired: restored.repaired, ignored: restored.ignored, updatedAt: row.updatedAt };
+}
+
+/** The same read for the landing dashboard layout. It creates nothing either. */
+export function readStoredDashboardLayout(db: OneDb): WorkspaceLayoutEntry<DashboardLayout> {
+  const row = storedRow(db, "dashboard");
+  if (!row) return { layout: createDefaultDashboardLayout(), usedDefault: true, repaired: false, ignored: 0, updatedAt: null };
+  let value: unknown = null;
+  try {
+    value = JSON.parse(row.layout) as unknown;
+  } catch {
+    // Unreadable JSON restores as the default layout, with repaired: true.
+  }
+  const restored = restoreDashboardLayout(value);
+  return { layout: restored.layout, usedDefault: restored.usedDefault, repaired: restored.repaired, ignored: restored.ignored, updatedAt: row.updatedAt };
+}
+
 /**
  * The workspace's stored layouts in One DB. One store per database creates the table the first time it is made; every
  * call reads or writes the row as it is now.
@@ -106,16 +154,7 @@ export class WorkspaceLayoutStore {
 
   /** The stored sidebar layout, restored safely. The default layout when nothing is stored or it cannot be read. */
   getSidebar(): WorkspaceLayoutEntry<SidebarLayout> {
-    const row = this.row("sidebar");
-    if (!row) return { layout: createDefaultSidebarLayout(), usedDefault: true, repaired: false, ignored: 0, updatedAt: null };
-    let value: unknown = null;
-    try {
-      value = JSON.parse(row.layout) as unknown;
-    } catch {
-      // Unreadable JSON restores as the default layout, with repaired: true.
-    }
-    const restored = restoreSidebarLayout(value);
-    return { layout: restored.layout, usedDefault: restored.usedDefault, repaired: restored.repaired, ignored: restored.ignored, updatedAt: row.updatedAt };
+    return readStoredSidebarLayout(this.db);
   }
 
   /**
@@ -145,16 +184,7 @@ export class WorkspaceLayoutStore {
 
   /** The stored dashboard layout, restored safely. The default layout when nothing is stored or it cannot be read. */
   getDashboard(): WorkspaceLayoutEntry<DashboardLayout> {
-    const row = this.row("dashboard");
-    if (!row) return { layout: createDefaultDashboardLayout(), usedDefault: true, repaired: false, ignored: 0, updatedAt: null };
-    let value: unknown = null;
-    try {
-      value = JSON.parse(row.layout) as unknown;
-    } catch {
-      // Unreadable JSON restores as the default layout, with repaired: true.
-    }
-    const restored = restoreDashboardLayout(value);
-    return { layout: restored.layout, usedDefault: restored.usedDefault, repaired: restored.repaired, ignored: restored.ignored, updatedAt: row.updatedAt };
+    return readStoredDashboardLayout(this.db);
   }
 
   /**
@@ -179,16 +209,6 @@ export class WorkspaceLayoutStore {
       this.db.sqlite.prepare("DELETE FROM workspace_layouts WHERE key = ?").run("dashboard");
       return this.getDashboard();
     });
-  }
-
-  private row(key: WorkspaceLayoutKey): StoredRow | null {
-    const row = this.db.sqlite.prepare("SELECT layout, updated_at FROM workspace_layouts WHERE key = ?").get(key) as
-      { layout?: unknown; updated_at?: unknown } | undefined;
-    if (!row) return null;
-    return {
-      layout: typeof row.layout === "string" ? row.layout : "",
-      updatedAt: typeof row.updated_at === "string" ? row.updated_at : null,
-    };
   }
 
   private write<L>(key: WorkspaceLayoutKey, text: string, layout: L, now: Date): WorkspaceLayoutEntry<L> {

@@ -21,7 +21,7 @@ function Row({ item, modelName, open }: {item:LiveWork;modelName:(id:string)=>st
   const uncertain=item.status==='uncertain'&&!!item.taskRunId
   return <li><button type="button" className="live-row live-row-button" aria-label={t(uncertain?'Review uncertain task: {task}':'Open activity: {task}',{task:item.task})} onClick={open}>
     <StatusDot tone={tones[item.status]} label={t(state)}/>
-    <span className="min-w-0 live-row-copy"><span className="live-row-title">{item.task}</span>
+    <span className="min-w-0 live-row-copy"><span className="live-row-title">{item.incognito ? t('Incognito') : item.task}</span>
       <span className="muted">{who} · {t(state)}{item.overBudget&&<> · {t("Exceeded task budget")}</>}</span>
     </span><ChevronRight aria-hidden="true"/>
   </button></li>
@@ -42,7 +42,8 @@ export function LiveActivity({activity,models,onOpenModelSettings}:{activity:Liv
   useLayoutEffect(()=>{if(!selection)return;const element=dialog.current;if(!element)return;element.showModal();dialogHeading.current?.focus();return()=>{if(element.open)element.close()}},[selection])
   const modelName=(id:string)=>id==='auto'?t('Auto'):models.find(model=>model.id===id)?.name??id
   // Also guard against foreground entries from an older daemon during an upgrade.
-  const background=(item:LiveWork)=>!['chat','tool','queue'].includes(item.kind)
+  // An incognito chat is shown only as "Incognito" with its model; other foreground chats belong to Home.
+  const background=(item:LiveWork)=>item.incognito===true||!['chat','tool','queue'].includes(item.kind)
   const groups=activity.groups.map(group=>({...group,items:group.items.filter(background)})).filter(group=>group.items.length)
   const recent=activity.recent.filter(item=>item.kind==='inbox'||item.kind==='job'||item.kind==='task_worker'&&item.actuallyStarted===true)
   const projects=activity.projects.filter(project=>activity.items.some(item=>item.projectId===project.id&&item.projectMatch==='link'&&item.status==='running'&&['task_worker','job','inbox'].includes(item.kind)))

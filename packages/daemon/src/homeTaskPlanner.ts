@@ -1,5 +1,5 @@
 import {
-  detectAvailableModels,namedModelRows,providerOfChoice,taskWorkerProvider,getSettings,isSafeMode,taskPlannerOffer,taskPlannerProposal,workspaceKey,
+  detectAvailableModels,namedModelRows,providerOfChoice,taskWorkerProvider,getSettings,isIncognito,isSafeMode,taskPlannerOffer,taskPlannerProposal,workspaceKey,
   type OneDb,type Destination,type TaskPlannerScope,type CurrentPlannerScope,
 } from "@solum/core";
 
@@ -27,7 +27,7 @@ export interface HomeTaskOffer {
 export async function homeTaskOffer(db:OneDb,identity:{workspace:string;conversationId:string;turnId:string;message:string;localOnly:boolean},
   currentTurn:()=>boolean,signal:AbortSignal):Promise<HomeTaskOffer|undefined> {
   const permitted=()=>!signal.aborted&&!identity.localOnly&&currentTurn()&&identity.workspace===workspaceKey(db)&&
-    getSettings(db).models.autoTaskProposals===true&&!isSafeMode(db.workspaceDir);
+    getSettings(db).models.autoTaskProposals===true&&!isSafeMode(db.workspaceDir)&&!isIncognito(db);
   if(identity.message.length>8000||!identity.message.trim()||!permitted())return;
   const revision=()=>db.sqlite.prepare("SELECT revision FROM task_api_policy WHERE singleton=1").get()?.revision;
   const initialRevision=revision();

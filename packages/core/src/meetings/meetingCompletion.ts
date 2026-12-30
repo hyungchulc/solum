@@ -3,6 +3,7 @@ import { constants, lstatSync, realpathSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
+import { isIncognito } from "../incognito/session.js";
 import { noteEdit } from "../db/recordTrash.js";
 import { GENERATION_KEY, keyOf, workspaceKey } from "../db/workspaceKey.js";
 import { isSafeMode } from "../recovery/recovery.js";
@@ -93,6 +94,8 @@ const labels={en:["Decisions","To do","Main points"],ko:["결정 사항","할 �
 
 /** Enroll only a successful, exact-lease finalization; called inside its DB transaction. No generic record update calls this. */
 export function enrollMeetingCompletion(db:OneDb,record:OneDbRecord,attachmentId:string,now:string,language?:string):void {
+  // Nothing is enrolled while Solum is incognito: a completion would transcribe and write the record by itself.
+  if(isIncognito(db)) return;
   const current=policy(db), owned=source(db,record,attachmentId);
   if(!current.allowed||!owned||transcriptOf(record.body).length||summaryOf(record.body)) return;
   db.sqlite.prepare(`INSERT OR IGNORE INTO meeting_completion (record_id, attachment_id, workspace_key, generation,
@@ -129,6 +132,7 @@ export class MeetingCompletion {
     return row.state==="transcribing"&&(!row.claim_at||!row.claim_expires_at||now.toISOString()<row.claim_at||now.toISOString()>=row.claim_expires_at);
   }
   status(id:string,now=new Date()):MeetingCompletionStatus|null {
+    if(isIncognito(this.db)) return null;
     return this.db.transaction(()=>{
       const row=this.row(id);
       if(!row) return null;
@@ -138,6 +142,7 @@ export class MeetingCompletion {
     });
   }
   cancel(id:string,now=new Date()):MeetingCompletionStatus|null {
+    if(isIncognito(this.db)) return null;
     return this.db.transaction(()=>{
       const row=this.row(id);
       return !row?null:this.pending(row)?this.finish(id,"cancelled",now.toISOString()):statusOf(row);
@@ -146,6 +151,7 @@ export class MeetingCompletion {
 
   /** A trusted owner may explain a failed preflight without claiming or reading the original audio. */
   failPending(id:string,reason:SpeechFailure,now=new Date()):MeetingCompletionStatus|null {
+    if(isIncognito(this.db)) return null;
     return this.db.transaction(()=>{
       const row=this.row(id);
       if(!row||row.state!=="waiting_transcript")return row?statusOf(row):null;
@@ -153,11 +159,13 @@ export class MeetingCompletion {
     });
   }
   canRetry(id:string):boolean{
+    if(isIncognito(this.db)) return false;
     return this.db.transaction(()=>{const row=this.row(id);return !!row&&["failed","cancelled","waiting_transcript"].includes(row.state)&&!!this.valid(row);});
   }
   /** Explicit owning UI retry only. No old claim, altered source or changed consent survives. */
   retry(id:string,language?:string):MeetingCompletionStatus|null{
     if(language!==undefined&&!LANGUAGE.test(language))throw new TypeError("language must be such as ko-KR.");
+    if(isIncognito(this.db)) return null;
     return this.db.transaction(()=>{
       const row=this.row(id);
       if(!row||!["failed","cancelled","waiting_transcript"].includes(row.state)||!this.valid(row))return null;
@@ -167,6 +175,7 @@ export class MeetingCompletion {
   }
   /** Current enrolled exact source, for a trusted native owner only, never HTTP/MCP. */
   pendingSource(id:string):MeetingTranscriptSource|null {
+    if(isIncognito(this.db)) return null;
     return this.db.transaction(()=>{
       const row=this.row(id);
       if(!row||row.state!=="waiting_transcript")return null;
@@ -178,7 +187,8 @@ export class MeetingCompletion {
 
   /** Only the trusted native transcription owner can call this, after independent local authorization and immutable copy verification. */
   async claim(id:string,sourceDigest:string,authorizedOnDevice:boolean,now=new Date(),signal?:AbortSignal):Promise<MeetingTranscriptClaim|null> {
-    if(authorizedOnDevice!==true||typeof sourceDigest!=="string"||!hex64.test(sourceDigest)||signal?.aborted) return null;
+    // A completion waits while Solum is incognito: it claims, transcribes and writes nothing then.
+    if(isIncognito(this.db)||authorizedOnDevice!==true||typeof sourceDigest!=="string"||!hex64.test(sourceDigest)||signal?.aborted) return null;
     const previous=this.row(id);
     const before=previous&&previous.state==="waiting_transcript"?this.valid(previous):undefined;
     if(!previous||!before) return null;
@@ -221,6 +231,7 @@ export class MeetingCompletion {
   }
   /** Renewable only for the same sealed file, workspace, consent generation, language and token; never revives an expired job. */
   renew(claim:MeetingTranscriptClaim,now=new Date()):boolean{
+    if(isIncognito(this.db)) return false;
     return this.db.transaction(()=>{
       const row=this.row(claim.recordId);
       if(!row||!this.matches(row,claim)||row.state!=="transcribing"||this.expired(row,now))return false;
@@ -233,6 +244,7 @@ export class MeetingCompletion {
   }
   /** Exact matching receipt only; duplicate/late/cancelled claims cannot publish a second summary or notice. */
   complete(claim:MeetingTranscriptClaim,terminal:unknown,stillAuthorizedOnDevice:boolean,now=new Date()):MeetingCompletionStatus|null {
+    if(isIncognito(this.db)) return null;
     return this.db.transaction(()=>{
       const row=this.row(claim.recordId);
       if(!row||!this.matches(row,claim)) return null;
@@ -307,6 +319,7 @@ export class MeetingCompletion {
   }
   /** At-most-once announcement across windows/restarts. The bell remains regardless of delivery. */
   claimNotice(id:string,now=new Date()):boolean {
+    if(isIncognito(this.db)) return false;
     return this.db.transaction(()=>{
       const row=this.row(id), record=row&&this.db.getRecord(id);
       if(!row||row.state!=="done"||row.workspace_key!==workspaceKey(this.db)||!record||!summaryOf(record.body)) return false;

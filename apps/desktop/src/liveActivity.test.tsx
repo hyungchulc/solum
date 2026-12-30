@@ -36,6 +36,11 @@ describe('Live activity', () => {
     expect(screen.getByRole('heading', { name: 'Not in a project' })).toBeTruthy()
   })
 
+  it('says of an incognito chat only that it is one', () => {
+    render(<LiveActivity models={models} activity={assembleLiveActivity([{ id: '1', kind: 'chat', agent: 'claude', model: 'claude', task: '', incognito: true, status: 'running', startedAt: '2026-12-29T00:00:00Z' }], [], [{ id: 'p1', title: 'Website refresh' }])}/>)
+    expect(screen.getByText('Incognito').parentElement!.textContent).toBe('IncognitoClaude · Running')
+  })
+
   it('puts a compact running count in the shell and opens the activity', () => {
     const open = vi.fn()
     const activity = assembleLiveActivity([
