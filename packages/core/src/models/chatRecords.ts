@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { LAST_READ_NOTE, Outages } from "../connectors/outages.js";
 import type { OneDb } from "../db/oneDb.js";
 import type { RecordSearchHit } from "../db/recordSearch.js";
 import type { RecordType } from "../types.js";
@@ -32,7 +33,8 @@ export function recordReceipt(db:OneDb,hit:RecordSearchHit):ChatRecordReceipt|un
   const source=checkedChatRecordContext({sources:[{recordId:row.id,type:row.type,title:row.title,at:hit.at,updatedAt:row.updatedAt,cited:false}]})?.sources[0];
   if(!source)return;
   const hash=()=>{const record=db.getRecord(row.id);return record&&createHash("sha256").update(JSON.stringify(record)).digest("hex");};
-  const before=hash(), text=passage(db,hit);
+  const lastRead=new Outages(db).lastReads([row.id]).get(row.id);
+  const before=hash(), text=(lastRead?`(lastRead: ${lastRead}. ${LAST_READ_NOTE})\n`:"")+passage(db,hit);
   if(!before||hash()!==before)return;
   return {source,text,current:()=>hash()===before};
 }
