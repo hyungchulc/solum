@@ -259,7 +259,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/chat/queue/:id` | — | write | — | — | Drops a queued chat request |
 | POST | `/api/conversations/:id/hold` | — | write | — | — | Marks a conversation changed and returns its queue |
 | POST | `/api/online` | — | pure | — | — | Hint that the app is online (nudges chat/channel queues) |
-| GET | `/api/conversations` | — | read | — | — | Lists conversations (`q`) |
+| GET | `/api/conversations` | — | read | — | — | Lists conversations (`q`). `shared` is the id of the one that Home shows |
 | GET | `/api/conversations/:id` | — | read | — | — | One conversation |
 | PATCH | `/api/conversations/:id` | — | write | — | — | Renames or changes a conversation |
 | DELETE | `/api/conversations/:id` | — | write | — | #385 | Deletes a conversation (the first of two registrations — the guard — answers; the duplicate at line 2732 is dead) |

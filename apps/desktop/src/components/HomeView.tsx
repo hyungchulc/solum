@@ -18,6 +18,7 @@ import { DashboardPicker } from './Dashboard'
 import { DashboardSummaryDisclosure, HomeDashboardFallback } from './DashboardSummaryDisclosure'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
+import { OlderChatsWindow } from './OlderChats'
 import {ChatAnswer,isNoAi} from './ChatAnswer'
 import {AnswerRating} from './AnswerRating'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
@@ -74,6 +75,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const [recentError,setError]=useState('')
   const [resetPreview,setResetPreview]=useState<Awaited<ReturnType<typeof api.previewHomeReset>>>()
   const [resetBusy,setResetBusy]=useState(false)
+  const [older,setOlder]=useState(false)
   const draft=canonical.draft.value
   const onDevice=!!data.settings?.privacy?.homeLocalOnly || canonical.draft.onDevice
   const setDraft=(value:string)=>canonical.editDraft(current=>({value,onDevice:current.onDevice||onDevice}))
@@ -213,7 +215,8 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {(!!queue.length||legacyHistory)&&<section className="refresh-notice space-y-2" aria-label={t('Review old conversation history')}>
             {resetPreview?<><p>{t('Clear {conversations} conversations, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.',{conversations:resetPreview.conversations,turns:resetPreview.turns,queued:resetPreview.queued})}</p>
               <button type="button" className="btn" disabled={resetBusy} onClick={()=>setResetPreview(undefined)}>{t('Cancel')}</button>
-              <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear conversation history')}</button></>:<button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old conversation history')}</button>}
+              <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear conversation history')}</button></>:<>{legacyHistory&&<button type="button" className="btn" onClick={()=>setOlder(true)}>{t('Show older chats')}</button>} <button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old conversation history')}</button></>}
+            {older&&<OlderChatsWindow data={data} incognito={false} close={()=>setOlder(false)}/>}
           </section>}
           {active&&<div className="message-user">{active.message}</div>}
           {!!active?.tools?.length&&<><TaskReceiptList steps={active.tools.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/><ToolsUsed steps={active.tools}/></>}
