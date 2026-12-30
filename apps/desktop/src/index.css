@@ -706,11 +706,11 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
 .routing-rationale { font: var(--type-caption); color: var(--label-secondary); background: var(--fill-subtle); border-radius: 6px; padding: 8px 10px; margin-block-start: 10px; }
 .routing-rationale span { font-weight: 600; }
 .usage-warning { color: var(--status-warning); font: var(--type-callout); }
-.usage-history > summary h3 { font: var(--type-title3); }
-.usage-history > .disclosure-content { display: flex; flex-direction: column; gap: 24px; }
 .compact-usage { display: block; text-align: start; inline-size: 100%; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-elevated); padding: 9px 10px; margin-block-end: 12px; }
 .compact-usage:hover, .compact-usage[aria-current="page"] { background: var(--fill-active); }
 .compact-usage-heading { display: flex; gap: 8px; align-items: center; font: var(--type-headline); }
+.usage-history > summary h3 { font: var(--type-title3); }
+.usage-history > .disclosure-content { display: flex; flex-direction: column; gap: 24px; }
 .compact-usage svg { inline-size: 14px; block-size: 14px; }
 .compact-usage small { display: block; margin-block-start: 4px; color: var(--label-secondary); font: var(--type-caption); }
 .compact-quota-list, .compact-quota-provider, .compact-quota-window { display: grid; gap: 4px; min-inline-size: 0; }
