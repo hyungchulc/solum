@@ -13,8 +13,7 @@ export function incognitoState({ db, incognito }: SolumContext): IncognitoState 
  * From the first line on, nothing new is written, because every write asks for the session itself. What was at work ends as if the user
  * had ended it: what a recording or an import has brought until then stays.
  */
-export async function enterIncognito({ ctx, body }: { ctx: SolumContext; body: Input }): Promise<{ incognito: IncognitoState; ended: IncognitoEnded }> {
-  const { db } = ctx, before = incognitoSession(db), reads = optBoolean(body, "reads") ?? before?.reads ?? true, ended: IncognitoEnded = { recording: false, import: false, jobs: 0, calls: 0 };
+export async function enterIncognito({ ctx, body }: { ctx: SolumContext; body: Input }): Promise<{ incognito: IncognitoState; ended: IncognitoEnded }> {  const { db } = ctx, before = incognitoSession(db), reads = optBoolean(body, "reads") ?? before?.reads ?? true, ended: IncognitoEnded = { recording: false, import: false, jobs: 0, calls: 0 };
   if (!before) {
     const recordings = new Recordings(db), running = recordings.state();
     try {
@@ -25,6 +24,10 @@ export async function enterIncognito({ ctx, body }: { ctx: SolumContext; body: I
     }
   }
   beginIncognito(db, reads);
+  // A Task approval is of the moment it was given: nothing approved before this session starts in it, and nothing
+  // approved inside it starts after, so moving the revision on is what makes "wait until you leave" also mean
+  // "ask again when you come back".
+  invalidateTaskApprovals(db);
   if (!before) {
     // A turn of the shared conversation that was on its way is stopped here. Nothing of the session goes into that conversation,
     // and its row is not written until the session is over.
@@ -53,6 +56,7 @@ export function leaveIncognito({ ctx, body }: { ctx: SolumContext; body: Input }
   // In this order, so that no answer on its way finds a workspace that takes it. After a stop in between, the session is still on.
   const discarded = ctx.incognito.discardAll();
   endIncognito(ctx.db);
+  invalidateTaskApprovals(ctx.db);
   settleHome(ctx);
   return { incognito: incognitoState(ctx), discarded };
 }
@@ -64,6 +68,15 @@ function settleHome(ctx: SolumContext): void {
   home.attempt = undefined;
   if (attempt.waiting) expireCall(ctx, attempt.waiting.id);
   home.store.finish(attempt.id, false);
+}
+
+/**
+ * Moves the Task policy revision on, which holds every Task admitted under the old one (`policy_changed`) and ends the
+ * approval of a running one at its next per-worker dispatch check. Only when the workspace has Task tables at all.
+ */
+function invalidateTaskApprovals(db: OneDb): void {
+  if (!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'task_api_policy'").get()) return;
+  db.sqlite.prepare("UPDATE task_api_policy SET revision = revision + 1 WHERE singleton = 1").run();
 }
 
 /** A file for an incognito chat. It is never on the disk. */

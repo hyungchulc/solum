@@ -11,6 +11,7 @@ import { createSolumContext, createSolumServer, type SolumContext } from "./app.
 import { forestGrantsOf } from "./forestGrants.js";
 import { managedHttpVerifier, MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
 import { handleMcpRequest } from "./mcp.js";
+import { TaskLifecycle } from "./taskLifecycle.js";
 
 /** Made up, and looked for everywhere afterwards. */
 const SECRET = "zanzibar-heron-4417";
@@ -495,5 +496,76 @@ describe("the shared Home conversation while Solum is incognito", () => {
     expect(ctx.incognito.counts().files).toBe(2);
     expect(await ok("DELETE", `/api/upload/${folder}`)).toEqual({ removed: true });
     expect(ctx.incognito.counts().files).toBe(0);
+  });
+});
+
+describe("what Home, Settings and the dashboard mount", () => {
+  /** A plain read of this workspace, as the app's own window sends it. */
+  const asApp = async (route: string) => {
+    const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { headers: { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey } });
+    const data = await response.json();
+    expect(response.status, JSON.stringify(data)).toBe(200);
+    return data;
+  };
+
+  it("creates no table, row or file during a session, and records again once it has ended", async () => {
+    await enter();
+    const before = everything();
+    // The landing dashboard: every section answers from what is there, and every one of them is honestly empty.
+    const summary = await asApp("/api/dashboard/summary");
+    expect(summary.layouts).toEqual({ available: true, sidebar: { usedDefault: true, updatedAt: null }, dashboard: { usedDefault: true, updatedAt: null } });
+    expect(summary.forestProposals).toEqual({ available: true, pending: 0, approved: 0, rejected: 0, stale: 0 });
+    expect(summary.taskRouting).toEqual({ available: true, audit: { total: 0, last24h: 0, last7d: 0, lastDecidedAt: null } });
+    expect(summary.connections).toEqual({
+      available: true, connectedServices: 0, activeGrants: 0,
+      google: { available: true, connected: false, readGrantedCount: 0, totalBuiltServices: expect.any(Number), attentionCount: 0, pickerConfigured: false, pickedCount: 0 },
+    });
+    // The layouts the sidebar and the landing dashboard read, and the settings panel's new-model notices.
+    expect(await asApp("/api/layouts/sidebar")).toMatchObject({ usedDefault: true, updatedAt: null });
+    expect(await asApp("/api/layouts/dashboard")).toMatchObject({ usedDefault: true, updatedAt: null });
+    expect(await asApp("/api/layouts/presets")).toMatchObject({ presets: { sidebar: expect.any(Array), dashboard: expect.any(Array) } });
+    expect(await asApp("/api/layouts/sidebar/export")).toMatchObject({ format: "solum-layout", formatVersion: 1, kind: "sidebar" });
+    expect(await asApp("/api/models/suggestions")).toMatchObject({ stored: false, baseline: true });
+    expect(await asApp("/api/models/suggestions/summary")).toMatchObject({ count: 0, baseline: true });
+    expect(await asApp("/api/models/suggestions/state")).toHaveProperty("mutedProviders");
+    expect(await asApp("/api/dashboards")).toHaveProperty("dashboards");
+    // Nothing that they read left anything behind: no table, no row, no file, and no model store to record a check.
+    const during = everything();
+    expect(difference(before.tables, during.tables)).toEqual({});
+    expect(during.files).toEqual(before.files);
+    expect(during.tables.workspace_layouts).toBeUndefined();
+    expect(existsSync(join(workspaceDir, "model-updates.json"))).toBe(false);
+    await leave();
+    // Outside the session the same reads record what they see, as they always did, and a save is the user's own.
+    expect(await asApp("/api/models/suggestions")).toMatchObject({ stored: true });
+    expect(existsSync(join(workspaceDir, "model-updates.json"))).toBe(true);
+    const saved = await ok("PUT", "/api/layouts/sidebar", (await asApp("/api/layouts/sidebar")).layout);
+    expect(saved.usedDefault).toBe(false);
+    expect(everything().tables.workspace_layouts).toHaveLength(1);
+  });
+
+  it("holds every Task of the workspace and takes no new one", async () => {
+    // A Task admitted before the session, and its exact approval as the chat boundary would have it.
+    const lifecycle = new TaskLifecycle(ctx.db);
+    try {
+      const request = "Synthetic direct task";
+      const ref = { kind: "direct_request" as const, id: "incognito", digest: createHash("sha256").update(request).digest("hex") };
+      const route = (model: string) => ({ destination: { model, place: { at: "provider" as const, name: model === "claude" ? "Claude" : "Codex" } }, fallback: [], inputs: [ref], budget: { maxTokens: 100, maxCostMicros: 1000 } });
+      const run = lifecycle.admit({ submissionId: "incognito", title: "Synthetic task", request,
+        plan: { main: route("claude"), workers: [{ id: "0", role: "one", instruction: "Synthetic instruction", dependsOn: [], deadlineMs: 15_000, ...route("claude") }], maxConcurrent: 1, budget: { maxTokens: 300, maxCostMicros: 3000 }, localOnly: false } });
+      const approval = () => ({ payloadDigests: lifecycle.inspect(run.id).payloads.map((payload) => payload.digest), acceptsSoftBudget: true });
+      await enter();
+      const before = everything();
+      await expect(lifecycle.start(run.id, approval(), new AbortController().signal)).rejects.toThrow(/incognito/);
+      expect(() => lifecycle.admit({ submissionId: "in-session", title: "Synthetic task", request, plan: { main: route("claude"), workers: [], maxConcurrent: 0, budget: { maxTokens: 300, maxCostMicros: 3000 }, localOnly: false } })).toThrow(/incognito/);
+      const during = everything();
+      expect(difference(before.tables, during.tables)).toEqual({});
+      expect(during.tables.task_api_starts).toBeUndefined();
+      expect(during.tables.task_dispatch_workers).toBeUndefined();
+      await leave();
+      // Leaving does not bring the old approval back: the Task needs a new proposal.
+      expect(lifecycle.inspect(run.id).startBlocker).toBe("policy_changed");
+      await expect(lifecycle.start(run.id, approval(), new AbortController().signal)).rejects.toThrow(/changed/);
+    } finally { await lifecycle.close(); }
   });
 });

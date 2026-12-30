@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, taskWorkerProvider,workspaceKey,
-  budgetStatus, getSettings, settingsIn, assertNotIncognito, isSafeMode, taskPlannerProposal,
+  budgetStatus, getSettings, settingsIn, assertNotIncognito, isIncognito, isSafeMode, taskPlannerProposal,
   type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
   type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,clipTask,projectOf,type LiveWork,type LiveProject,
 } from "@solum/core";
@@ -89,6 +89,8 @@ export class TaskLifecycle {
   }
   admit(raw:unknown) {
     this.requireOpen();
+    // A durable Task and its receipt are writes by themselves: none is taken while Solum is incognito.
+    assertNotIncognito(this.db);
     const proposal=taskAdmissionProposal(raw);
     allowed(proposal.plan);
     return this.admissions.admit(proposal,this.authority(proposal.plan));
@@ -97,6 +99,7 @@ export class TaskLifecycle {
    * this inert Task. The scope and current-turn check are host-owned, never copied from tool output. */
   admitPlanned(raw:unknown,scope:TaskPlannerScope,current:CurrentPlannerScope) {
     this.requireOpen();
+    assertNotIncognito(this.db);
     const bound=structuredClone(scope);
     if(bound.workspace!==workspaceKey(this.db))throw new HttpError(409,"Task planner workspace changed.");
     const proposal=taskPlannerProposal(raw,bound,current);
@@ -120,6 +123,9 @@ export class TaskLifecycle {
    * The same current approval is checked again at each actual pre-send callback. */
   async startPlanned(runId:string,scope:TaskPlannerScope,current:CurrentPlannerScope,grant:TaskModelApproval,signal:AbortSignal) {
     this.requireOpen();
+    // An approval is of the moment it was given: while Solum is incognito no Task is set going, and the approval cannot
+    // grow back when the session ends (entering and leaving each move the policy revision on).
+    assertNotIncognito(this.db);
     const bound=structuredClone(scope),run=this.inspect(runId);
     const submission="planner:"+createHash("sha256").update(JSON.stringify([bound.workspace,bound.conversationId,bound.turnId])).digest("hex");
     if(bound.source!=="direct_user_turn"||bound.allowCreate!==true||bound.localOnly!==false||bound.workspace!==workspaceKey(this.db)||!current(bound)||
@@ -270,6 +276,7 @@ export class TaskLifecycle {
   }
   async start(runId:string,raw:unknown,signal:AbortSignal,currentGrant?:(payload:TaskPayloadIdentity)=>boolean) {
     this.requireOpen();
+    assertNotIncognito(this.db);
     const body=object(raw,["payloadDigests","acceptsSoftBudget"]);
     if(body.acceptsSoftBudget!==true) throw new HttpError(400,"Explicit soft budget acceptance is required.");
     const digests=strings(body.payloadDigests);
@@ -284,6 +291,8 @@ export class TaskLifecycle {
     // Count every Task reservation in the monthly period plus recorded usage (deliberately conservative double count).
     // Independently dispatched Home/other work and provider fees cannot be made hard limits by CLI contracts.
     this.db.transaction(()=>{
+      // Asked again under the write lock: a session that began during the work above starts nothing.
+      assertNotIncognito(this.db);
       const current=authority(), now=new Date(), budget=budgetStatus(this.db,now);
       if(current.localOnly||current.workspace!==inspected.run.workspace||current.policyRevision!==inspected.run.policyRevision||
         current.policyRevision!==before.policyRevision||this.db.sqlite.prepare(`SELECT 1 FROM task_api_starts WHERE ${BLOCKS_START}`).get())
@@ -299,7 +308,7 @@ export class TaskLifecycle {
     });
     const exact=new Map(inspected.payloads.map(({runId,workerId,destination,digest})=>[workerId,hash({runId,workerId,destination,digest})]));
     const approval:TaskModelApproval={acceptsSoftBudget:true,permits:(payload:TaskPayloadIdentity)=>
-      !this.closing&&!signal.aborted&&exact.get(payload.workerId)===hash(payload)&&(!currentGrant||currentGrant(payload)===true)&&authority().policyRevision===before.policyRevision&&
+      !this.closing&&!signal.aborted&&!isIncognito(this.db)&&exact.get(payload.workerId)===hash(payload)&&(!currentGrant||currentGrant(payload)===true)&&authority().policyRevision===before.policyRevision&&
       !authority().localOnly&&authority().workspace===before.workspace};
     const cancel=()=>this.dispatch.cancel(runId);
     // An abort event cannot throw into Node's event loop; final permission already rejects an aborted signal.
@@ -309,7 +318,9 @@ export class TaskLifecycle {
       try{
         if(signal.aborted||this.closing)cancel();
         const snapshot=await this.dispatch.drive(runId,authority,this.adapter(this.db,runId,approval));
-        const uncertain=snapshot.workers.some(row=>row.uncertain||row.state==="claimed"||row.state==="sending");
+        // A worker still queued when the run ends never went out (a session or a budget stopped it): the run is not
+        // finished, it is uncertain, and nothing of it is replayed.
+        const uncertain=snapshot.workers.some(row=>row.uncertain||row.state==="claimed"||row.state==="sending"||row.state==="queued");
         this.db.sqlite.prepare("UPDATE task_api_starts SET state=?,finished_at=? WHERE run_id=? AND state='running'").run(uncertain?"uncertain":"finished",new Date().toISOString(),runId);
         return this.inspect(runId);
       }catch{

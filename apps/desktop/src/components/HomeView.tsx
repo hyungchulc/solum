@@ -49,7 +49,7 @@ export function HomeView(props: HomeProps) {
 }
 
 /** The one shared Home conversation, saved in One DB. */
-function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector,activity,openTaskRecord,openModelSettings,openSetup}:HomeProps) {
+function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openModelSettings,openSetup}:HomeProps) {
   const api = useApi()
   const hasInspector = !!inspector && inspectorOpen !== false
   const { t, locale } = useI18n()

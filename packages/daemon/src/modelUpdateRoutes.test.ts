@@ -12,6 +12,8 @@ interface Tag { name: string; digest: string; context: number }
 let workspaceDir: string, binDir: string, savedPath: string | undefined, savedHost: string | undefined;
 let ctx: SolumContext, server: http.Server;
 let ollama: http.Server, ollamaPort: number, ollamaHits = 0, tags: Tag[] = [];
+/** When set, the fake Ollama holds its list of tags until the test lets it go. */
+let gate: Promise<void> | undefined;
 const bodyOf = (suggestion: ModelUpdateSuggestion) => ({ provider: suggestion.provider, modelId: suggestion.modelId, fingerprint: suggestion.fingerprint });
 
 function sendJson(res: http.ServerResponse, value: unknown) {
@@ -25,7 +27,10 @@ function startOllama(): Promise<http.Server> {
     ollamaHits++;
     const { pathname } = new URL(req.url ?? "/", "http://127.0.0.1");
     if (pathname === "/api/tags") {
-      return sendJson(res, { models: tags.map((tag) => ({ name: tag.name, model: tag.name, size: 1000, digest: tag.digest, details: { family: "llama", parameter_size: "8B", quantization_level: "Q4_K_M" }, modified_at: "2026-12-29T00:00:00.000Z" })) });
+      const answer = () => sendJson(res, { models: tags.map((tag) => ({ name: tag.name, model: tag.name, size: 1000, digest: tag.digest, details: { family: "llama", parameter_size: "8B", quantization_level: "Q4_K_M" }, modified_at: "2026-12-29T00:00:00.000Z" })) });
+      // A check that is still reading the provider when the session begins.
+      if (gate) { void gate.then(answer); return; }
+      return answer();
     }
     if (pathname === "/api/version") return sendJson(res, { version: "0.9.0" });
     if (pathname === "/api/ps") return sendJson(res, { models: [] });
@@ -910,5 +915,45 @@ describe("pending suggestion durability across re-open and daemon restart (#527 
     await installOpenCode();
     const backAgain = (await suggestions()).suggestions.filter((s) => s.provider !== "ollama");
     expect(backAgain.map((s) => s.id).sort()).toEqual(open.map((s) => s.id).sort());
+  });
+});
+
+describe("a new-model check while Solum is incognito", () => {
+  const enter = async () => {
+    expect((await call("PUT", "/api/incognito", {})).status).toBe(200);
+    return (await call("GET", "/api/incognito")).data.incognito.mark as string;
+  };
+  const leave = async (mark: string) => expect((await call("DELETE", "/api/incognito", { mark })).status).toBe(200);
+
+  it("records no snapshot, decision or snooze, and records again once the session has ended", async () => {
+    expect(existsSync(storeFile())).toBe(false);
+    const mark = await enter();
+    const during = await suggestions();
+    // The answer still says what it would record; the workspace keeps nothing of it.
+    expect(during).toMatchObject({ stored: false, baseline: true, enabled: true });
+    expect(existsSync(storeFile())).toBe(false);
+    // A decision list and a summary read the same way, and record nothing either.
+    expect((await call("GET", "/api/models/suggestions/state")).status).toBe(200);
+    expect((await call("GET", "/api/models/suggestions/summary")).status).toBe(200);
+    expect(existsSync(storeFile())).toBe(false);
+    await leave(mark);
+    expect((await suggestions()).stored).toBe(true);
+    expect(existsSync(storeFile())).toBe(true);
+  });
+
+  it("records nothing when the session begins while the provider check is still reading", async () => {
+    let open: () => void = () => {};
+    gate = new Promise<void>((resolve) => { open = resolve; });
+    // The session is asked again after the asynchronous check, so a check that began before it records nothing either.
+    const pending = suggestions();
+    const mark = await enter();
+    open();
+    const answer = await pending;
+    gate = undefined;
+    expect(answer).toMatchObject({ stored: false, baseline: true });
+    expect(existsSync(storeFile())).toBe(false);
+    // The next check of the live workspace records what it sees, as before.
+    await leave(mark);
+    expect((await suggestions()).stored).toBe(true);
   });
 });
