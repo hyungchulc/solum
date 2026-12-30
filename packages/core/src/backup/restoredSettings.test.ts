@@ -136,8 +136,8 @@ describe("a restore", () => {
   });
 
   it("has a case for every setting of which the narrower one stays", () => {
-    // Nothing obeys the first one yet, and it cannot be saved. The other one has a test of its own below.
-    expect(NARROWED_SETTINGS.filter((path) => !CASES.some(([name]) => name === path))).toEqual(["general.launchAtLogin", "models.roles"]);
+    // It has a test of its own below.
+    expect(NARROWED_SETTINGS.filter((path) => !CASES.some(([name]) => name === path))).toEqual(["models.roles"]);
   });
 
   it("counts a default as the choice when only the backup has saved one, and the other way round", async () => {

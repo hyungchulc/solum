@@ -41,12 +41,14 @@ const makeClient = (
   load: (signal?: AbortSignal) => Promise<unknown>,
   grant?: (agentId: string, input: ForestGrantRequest) => Promise<unknown>,
   revoke?: (agentId: string) => Promise<unknown>,
+  decline?: (agentId: string) => Promise<unknown>,
 ) => {
   const loadMock = vi.fn(load)
   const grantMock = vi.fn(grant ?? (async () => ({ grants: [], prompts: [] })))
   const revokeMock = vi.fn(revoke ?? (async () => ({ grants: [], prompts: [] })))
-  const client: ForestGrantsClient = { load: loadMock, grant: grantMock, revoke: revokeMock }
-  return { client, load: loadMock, grant: grantMock, revoke: revokeMock }
+  const declineMock = vi.fn(decline ?? (async () => ({ grants: [], prompts: [] })))
+  const client: ForestGrantsClient = { load: loadMock, grant: grantMock, revoke: revokeMock, decline: declineMock }
+  return { client, load: loadMock, grant: grantMock, revoke: revokeMock, decline: declineMock }
 }
 
 const region = () => screen.getByRole('region', { name: 'Memory Forest access' })
@@ -386,7 +388,7 @@ describe('ForestGrantsCard — list and states', () => {
     const view = render(<ForestGrantsCard client={client} />)
     expect(await screen.findByText('1 of 4 agents can read Memory Forest now. Every other agent is denied.')).toBeTruthy()
     const card = region()
-    expect(card.querySelector('p.muted')?.textContent).toContain('Nothing is allowed by default')
+    expect(card.querySelector('p.muted')?.textContent).toContain('only after you allow it here')
 
     const pickle = row(view.container, 'pickle')
     expect(pickle.getAttribute('data-grant-state')).toBe('active')
@@ -446,13 +448,13 @@ describe('ForestGrantsCard — list and states', () => {
     const section = await screen.findByRole('region', { name: 'Agents asking for access' })
     const asked = promptRow(section, 'muse')
     expect(within(asked).getByRole('heading', { name: 'Muse (muse)' })).toBeTruthy()
-    expect(within(asked).getByText('Waiting — memory stays closed')).toBeTruthy()
-    expect(within(asked).getByText('This agent asked for Memory Forest access. Until you allow it, every read is denied.')).toBeTruthy()
+    expect(within(asked).getByText('Waits for your answer')).toBeTruthy()
+    expect(within(asked).getByText('It wants to read your memory. Until you allow it, it reads nothing.')).toBeTruthy()
     const declined = promptRow(section, 'other')
-    expect(within(declined).getByText('Declined — memory stays closed')).toBeTruthy()
-    expect(within(declined).getByText('You declined this agent. It is not asked again unless you allow it explicitly.')).toBeTruthy()
+    expect(within(declined).getAllByText('Declined').length).toBe(2)
+    expect(within(declined).getByText('You said no. It reads nothing, and Solum does not ask you about it again.')).toBeTruthy()
 
-    fireEvent.click(button('Allow…', asked))
+    fireEvent.click(button('Allow… Muse (muse)', asked))
     expect(screen.getByRole('form', { name: 'Allow an agent' })).toBeTruthy()
     const agentId = screen.getByLabelText(/^Agent id$/) as HTMLInputElement
     expect(agentId.value).toBe('muse')
@@ -482,6 +484,27 @@ describe('ForestGrantsCard — list and states', () => {
     expect(await screen.findByText('Access saved. The agent can read the chosen scope from its next request.')).toBeTruthy()
     expect(screen.queryByRole('form')).toBeNull()
     expect(row(view.container, 'muse')).toBeTruthy()
+  })
+})
+
+describe('ForestGrantsCard — a no', () => {
+  it('is one press, sends the agent once, and counts as saved only when the answer shows it', async () => {
+    const no = () => rawPrompt({ state: 'declined', declinedAt: '2026-12-29T09:30:00.000Z' })
+    const { client, grant, decline } = makeClient(async () => statusOf([], [rawPrompt()]), undefined, undefined, async () => statusOf([], [no()]))
+    const view = render(<ForestGrantsCard client={client} />)
+    await screen.findByText('Waits for your answer')
+    fireEvent.click(button('Do not allow: Muse (muse)'))
+    expect((await screen.findByText('Declined. The agent reads nothing, and Solum does not ask you about it again.')).getAttribute('role')).toBe('status')
+    expect(decline.mock.calls).toEqual([['muse']]); expect(grant).not.toHaveBeenCalled()
+    expect(promptRow(view.container, 'muse').getAttribute('data-prompt-state')).toBe('declined')
+    expect(within(promptRow(view.container, 'muse')).queryByRole('button', { name: /^Do not allow/ })).toBeNull()
+
+    cleanup()
+    const unsure = makeClient(async () => statusOf([], [rawPrompt()]), undefined, undefined, async () => statusOf([rawGrant({ agentId: 'muse' })], [no()]))
+    render(<ForestGrantsCard client={unsure.client} />)
+    await screen.findByText('Waits for your answer')
+    fireEvent.click(button('Do not allow: Muse (muse)'))
+    expect((await screen.findByRole('alert')).textContent).toContain('The outcome is unconfirmed')
   })
 })
 
@@ -516,7 +539,7 @@ describe('ForestGrantsCard — allowing and changing access', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Only these folders' }))
     fireEvent.change(screen.getByLabelText(/^Folders/), { target: { value: '02-ltm\n03-mtm/projects' } })
     fireEvent.click(screen.getByRole('radio', { name: 'Read and propose changes' }))
-    expect(screen.getByText('A proposed change is never written directly. It waits for your approval in the proposal queue.')).toBeTruthy()
+    expect(screen.getByText('A proposed change is never written directly. It waits for your approval in Memory.')).toBeTruthy()
 
     fireEvent.click(button('Review access…'))
     const confirm = screen.getByRole('group', { name: 'Confirm the Memory Forest access' })
@@ -571,7 +594,7 @@ describe('ForestGrantsCard — allowing and changing access', () => {
     fireEvent.click(button('Review access…'))
     const confirm = screen.getByRole('group', { name: 'Confirm the Memory Forest access' })
     expect(within(confirm).getByText('Change the Memory Forest access of Muse (muse)?')).toBeTruthy()
-    expect(within(confirm).getByText('This replaces the permission the agent has now: Can read — Folders: 02-ltm, Read only. The new scope and mode apply from the next request.')).toBeTruthy()
+    expect(within(confirm).getByText('This replaces the permission the agent has now: Can read: Folders: 02-ltm, Read only. The new scope and mode apply from the next request.')).toBeTruthy()
     expect(within(confirm).getByText('Folders: 02-ltm, 03-mtm')).toBeTruthy()
     expect(within(confirm).getByText('Expires')).toBeTruthy()
     expect(grant).not.toHaveBeenCalled()
@@ -725,7 +748,7 @@ describe('ForestGrantsCard — reads and writes serialized', () => {
     for (const control of [
       button('Refresh'), button('Revoke access…', pickle), button('Change access…', pickle),
       button('Revoke access…', muse), button('Change access…', muse),
-      button('Allow an agent…'), button('Allow…', promptRow(view.container, 'other')),
+      button('Allow an agent…'), button('Allow… Other (other)', promptRow(view.container, 'other')),
     ]) {
       expect(control.disabled).toBe(true)
     }

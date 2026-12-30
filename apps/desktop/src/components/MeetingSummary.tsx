@@ -8,6 +8,7 @@ import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { everyModel, MODE_NAMES } from '../modelChoice'
 import { useApi } from '../workspace'
 import { Markdown } from './Markdown'
+import { MeetingTodos } from './MeetingTodos'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { useLearnChoice } from './LearnConsent'
 import { RulesUsed } from './RulesUsed'
@@ -74,7 +75,7 @@ export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, 
   if (!lines.length && !saved && !work) return null
   return <section className="space-y-3" aria-label={t('Summary')}>
     <h3>{t('Summary')}</h3>
-    {saved && work?.text === undefined && <Markdown text={saved}/>}
+    {saved && work?.text === undefined && <><Markdown text={saved}/><MeetingTodos key={meeting.id} meeting={meeting} records={data.records} busy={busy} run={run}/></>}
     {work?.text !== undefined ? <>
       <p className="muted">{work.from!.modelsUsed.every(id => id === LOCAL) ? t('Solum picked these sentences without a model. It can miss things. Change what you like, and save it.')
         : t('Written by {model}. Check it before you save it.', { model: work.from!.modelsUsed.map(nameOf).join(', ') })}</p>

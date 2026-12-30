@@ -5,6 +5,7 @@ import type { Bootstrap, SolumSettings } from '../api'
 import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { microphone } from '../microphone'
 import { everyModel, MODE_NAMES } from '../modelChoice'
 import { pressed } from '../shortcuts'
 import { speech } from '../speech'
@@ -35,6 +36,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
   const api = useApi()
   const learn = useLearnChoice(data)
   const heard = useSyncExternalStore(speech.watch, speech.get), playing = useSyncExternalStore(nowPlaying.watch, nowPlaying.get)
+  const beside = useSyncExternalStore(microphone.watch, speech.beside)
   const [look, setLook] = useState(data.settings.appearance), saving = useRef(0)
   const [options, setOptions] = useState(true)
   const [able, setAble] = useState<{ language: string; local: boolean }>(), [elsewhere, setElsewhere] = useState(false)
@@ -138,6 +140,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
           {local ? <p className="muted">{t('The speech is recognized on this computer.')}</p>
             : local === false && <label className="flex items-start gap-2"><input type="checkbox" checked={elsewhere} onChange={event => setElsewhere(event.target.checked)}/>
               {t('Send the sound away for this. The speech recognition of this app may send it to its maker, such as Apple or Google.')}</label>}
+          {beside && <p className="muted">{t('A meeting is being recorded. The speech recognition of this computer opens the microphone once more beside that. When the recording then says that it hears nothing, stop listening.')}</p>}
           <button className="btn primary" disabled={local === undefined || !local && !elsewhere} onClick={() => { setElsewhere(false); speech.start(data.workspaceKey, spoken, local === true) }}><Mic/>{t('Listen')}</button>
         </fieldset> : <p className="muted">{t('This app cannot recognize speech here.')} {t('Captions also follow the recording of a meeting that has a transcript.')}</p>)}
       <fieldset><legend>{t('Model')}</legend>

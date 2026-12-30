@@ -21,6 +21,10 @@ describe('the list of shortcuts and the handlers', () => {
     // The recorder records arbitrary chords. Editor/Timeline/Quick Ask only ignore modified keys when handling plain local navigation or Enter. desktopFiles rejects modified clicks for trusted native link actions; it is not a shortcut.
     expect(own).toEqual(['components/NotesEditor.tsx', 'components/QuickAskOverlay.tsx', 'components/ShortcutRecorder.tsx', 'components/Timeline.tsx', 'components/TimelineConversation.tsx', 'desktopFiles.ts', 'shortcuts.ts'])
   })
+  it('asks in one way whether a key belongs to the input method', () => {
+    // In the web view of the Mac app, `isComposing` is false already for the Enter that ends a Korean syllable. `isImeEvent` knows that one, too.
+    expect(sources.filter(({ text }) => /\.isComposing\b|\bkeyCode\b/.test(text)).map(({ name }) => name)).toEqual(['commandPalette.ts'])
+  })
   it('keeps the user from choosing the keys that work everywhere', () => {
     expect(isTakenShortcut('CommandOrControl+Enter')).toBe(true)
     expect(isTakenShortcut('Control+Enter')).toBe(true)

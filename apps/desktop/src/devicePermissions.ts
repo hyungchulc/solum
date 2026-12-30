@@ -26,6 +26,18 @@ async function microphoneState(): Promise<PermissionState> {
   return 'unknown'
 }
 
+/** Tells when the user takes the microphone away in the settings while it is used. It asks for nothing, and where the engine cannot say it, the track ends. */
+export function onMicrophoneDenied(tell: () => void): () => void {
+  let status: PermissionStatus | undefined, over = false
+  void (async () => {
+    const found = await navigator.permissions?.query({ name: 'microphone' as PermissionName })
+    if (over || !found) return
+    status = found
+    found.onchange = () => { if (found.state === 'denied') tell() }
+  })().catch(() => undefined)
+  return () => { over = true; if (status) status.onchange = null }
+}
+
 /** What this window can tell about the permissions that capture, meetings and the timeline need. */
 export async function readDevicePermissions(): Promise<DevicePermission[]> {
   const mac = isMac()
