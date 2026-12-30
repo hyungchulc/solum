@@ -62,9 +62,9 @@ export type JobState = "on" | "off" | "once" | undefined;
 /**
  * What the last run of each job has failed for, by all runs that there are. Nothing is stored for it. `lowScore` gives
  * the score of a run that worked when it is below the mark. That is an outage of its own. Runs that the user has stopped say nothing,
- * and neither do those in `except`.
+ * and neither do those in `except`. When such a one was the last of its job, what tells of it stands for the job until it runs again.
  */
-export function outages(db: OneDb, lowScore: (type: string, metrics: string) => number | undefined, stateOf: (jobId: string) => JobState, except: string[] = []): { found: Outage[]; /** Ids of those of jobs that are off. */ held: Set<string> } {
+export function outages(db: OneDb, lowScore: (type: string, metrics: string) => number | undefined, stateOf: (jobId: string) => JobState, except: string[] = []): { found: Outage[]; /** Ids of those of jobs that are off, or of which something else tells. */ held: Set<string> } {
   const { sqlite } = db, steps = new Map<string, { cause: Cause; summary: string }[]>();
   if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'scheduler_run_steps'").get()) {
     for (const row of sqlite.prepare("SELECT s.run_id, s.summary, s.problem, json_extract(s.step, '$.prompt.name') AS name FROM scheduler_run_steps s JOIN scheduler_runs r ON r.id = s.run_id AND r.status = 'error' WHERE s.state = 'error' ORDER BY s.position").iterate()) {
@@ -72,10 +72,11 @@ export function outages(db: OneDb, lowScore: (type: string, metrics: string) => 
       steps.set(row.run_id as string, [...steps.get(row.run_id as string) ?? [], { cause, summary: row.name ? `${row.name as string}: ${summary}` : summary }]);
     }
   }
-  const open = new Map<string, Map<string, Open>>(), all: Open[] = [];
+  const open = new Map<string, Map<string, Open>>(), all: Open[] = [], toldElsewhere = new Set<string>();
   for (const row of sqlite.prepare("SELECT id, job_id, job_type, finished_at, status, summary, metrics FROM scheduler_runs WHERE status <> 'stopped' ORDER BY rowid").iterate()) {
     const run = row.id as string, jobId = row.job_id as string, at = row.finished_at as string, time = Date.parse(at);
-    if (except.includes(run)) continue;
+    if (except.includes(run)) { toldElsewhere.add(jobId); continue; }
+    toldElsewhere.delete(jobId);
     const causes = new Map<string, { cause: Cause; summary: string }>();
     if (row.status === "error") {
       const told = steps.get(run) ?? [{ cause: causeOf(row.summary as string), summary: row.summary as string }];
@@ -117,8 +118,8 @@ export function outages(db: OneDb, lowScore: (type: string, metrics: string) => 
   const goesOn = (outage: Open) => stateOf(outage.jobId) === "on", ids = named((outage) => outage.end ?? (goesOn(outage) ? Infinity : Date.parse(outage.at)));
   const ifOn = named((outage) => outage.end ?? Infinity), last = all.filter((outage) => outage.now);
   return {
-    found: last.filter(({ jobId }) => ["on", "once"].includes(stateOf(jobId) ?? "")).map((outage) => ({ ...outage, id: ids.get(outage)! })),
-    held: new Set(last.filter(({ jobId }) => stateOf(jobId) === "off").map((outage) => ifOn.get(outage)!)),
+    found: last.filter(({ jobId }) => !toldElsewhere.has(jobId) && ["on", "once"].includes(stateOf(jobId) ?? "")).map((outage) => ({ ...outage, id: ids.get(outage)! })),
+    held: new Set(last.flatMap((outage) => stateOf(outage.jobId) === "off" ? [ifOn.get(outage)!] : toldElsewhere.has(outage.jobId) ? [ids.get(outage)!] : [])),
   };
 }
 
