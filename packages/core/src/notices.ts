@@ -107,7 +107,7 @@ export class Notices {
       `SELECT j.id, j.name, j.type, j.enabled, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics FROM scheduler_jobs j
        JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)`,
     ).all();
-    const held = new Set<string>(), wanted = new Set(new OwnJobs(this.db).list().filter(({ result }) => result.notice).map(({ id }) => id));
+    const held = new Set<string>(), wanted = new OwnJobs(this.db).withNotice();
     const since = new Date(now.getTime() - TELL_FOR_MS).toISOString();
     const notices = rows.flatMap((row): Fresh[] => {
       const job = { id: row.id as string, name: row.name as string, type: row.type as SchedulerJob["type"] };

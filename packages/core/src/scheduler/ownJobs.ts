@@ -104,6 +104,8 @@ export class OwnJobs {
       result: { note: row.to_note === 1, notice: row.to_notice === 1 }, ...(row.proposal_id !== null && { proposalId: row.proposal_id as string }),
     }));
   }
+  /** Those whose answer the user wants to hear of. */
+  withNotice(): Set<string> { return new Set(this.db.sqlite.prepare("SELECT job_id FROM scheduler_own_jobs WHERE to_notice = 1").all().map((row) => row.job_id as string)); }
   get(id: string): OwnJob | undefined { return this.list().find((job) => job.id === id); }
   ofProposal(proposalId: string): OwnJob | undefined { return this.list().find((job) => job.proposalId === proposalId); }
 
