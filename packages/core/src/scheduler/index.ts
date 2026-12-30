@@ -12,3 +12,4 @@ export * from "./taskModelAdapter.js";
 export * from "./taskWorkerRoute.js";
 export * from "./taskPlanner.js";
 export * from "./taskLifecycleSchema.js";
+export { briefNow, dropFromBrief, type Brief, type BriefItem, type BriefPart } from "./brief.js";

@@ -9,7 +9,7 @@ import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
 import { modelUpdatePolicy } from "./models/modelUpdateCatalog.js";
 import { foundModels, MODEL_UPDATES_FILE, readModelUpdatesFile, type FoundModels } from "./models/modelUpdates.js";
-import { isOnce } from "./scheduler/cron.js";
+import { dayIn, isOnce } from "./scheduler/cron.js";
 import { OwnJobs } from "./scheduler/ownJobs.js";
 import { AgentAsks } from "./security/agentAsks.js";
 import { getSettings } from "./settings/settings.js";
@@ -37,6 +37,8 @@ export type Notice = {
   | { kind: "job_done"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; noteId?: string }
   /** Runs by the schedule that came late, or that stand for earlier times without a run. One notice for all that were held up by the same thing. */
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
+  /** The brief of today is there, with so many things in it. One for each day, and none when it has nothing to say. */
+  | { kind: "brief"; day: string; count: number }
   | { kind: "eval_low"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
   | { kind: "case_failed"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; failed: number; cases: number }
   | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
@@ -75,7 +77,7 @@ export class Notices {
     const { found, unchecked } = await this.proposals();
     const { notices: jobs, held } = this.jobs(now);
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
-    const all: Fresh[] = [...jobs, ...this.tasks(now), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...this.brief(now), ...jobs, ...this.tasks(now), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.newModels(now));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
@@ -158,6 +160,14 @@ export class Notices {
       return found;
     });
     return { notices: [...notices, ...lates.values()], held };
+  }
+
+  /** That of today alone. By its first run, so a second one on the same day is no news. */
+  private brief(now: Date): Fresh[] {
+    const row = this.db.sqlite.prepare("SELECT r.finished_at, r.metrics, j.time_zone FROM scheduler_runs r JOIN scheduler_jobs j ON j.id = r.job_id WHERE r.job_type = 'brief' AND r.status = 'ok' AND json_extract(r.metrics, '$.told') > 0 ORDER BY r.rowid DESC LIMIT 1").get();
+    if (!row) return [];
+    const { day, told } = JSON.parse(row.metrics as string) as { day: string; told: number };
+    return day === dayIn((row.time_zone as string) || getSettings(this.db).scheduler.timeZone, now) ? [{ id: `brief:${day}`, kind: "brief", at: row.finished_at as string, day, count: told }] : [];
   }
 
   /** Tasks that Solum ran in the background. One that the user has cancelled, or whose unclear end they have looked at, is no news, and neither is one that is in the trash. */

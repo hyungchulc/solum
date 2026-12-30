@@ -48,6 +48,7 @@ import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { DatabaseRecovery, DatabaseIntegrityReport } from '../../../packages/core/src/db/recovery'
 import type { ModelSwitch } from '../../../packages/core/src/models/modelSwitch'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
+import type { Brief, BriefItem } from '../../../packages/core/src/scheduler/brief'
 import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
 import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
 import type { OwnJob, OwnJobPreview, OwnJobSettings } from '../../../packages/core/src/scheduler/ownJobs'
@@ -194,7 +195,7 @@ export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; wait
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { OwnJob, OwnJobPreview, OwnJobSettings }
-export type { AgentAsk, BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
+export type { AgentAsk, BackupSummary, Brief, BriefItem, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 export type { ModelSwitch }
@@ -627,6 +628,9 @@ export const api = {
 
   openDesktopLink:(address:string,language:string)=>desktopAction<boolean>('desktop_open_link',{address,language}),
   saveDesktopFile:(name:string,contentBase64:()=>Promise<string>,language:string)=>desktopAction<string|null>('desktop_save_file',async()=>({name,contentBase64:await contentBase64(),language})),
+  /** The brief of this morning as things are now. Null when there is none for today. */
+  brief: async () => (await request<{brief:Brief|null}>('brief')).brief,
+  dropFromBrief: (item:string) => post<{dropped:true}>('brief/drop',{item}),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),

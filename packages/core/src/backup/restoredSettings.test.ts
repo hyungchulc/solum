@@ -116,6 +116,7 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ["advanced.backupsKept", 1, 9, 9], ["advanced.backupsKept", 9, 1, 1],
   ["appearance.theme", "dark", "light", "dark"], ["appearance.highContrast", true, false, true], ["appearance.textSize", "large", "default", "large"], ["general.language", "ko", "en", "ko"], ["general.voiceLanguage", "ja-JP", "", "ja-JP"], ["memory.embeddingModel", "nomic", "", "nomic"],
   // Both are of Solum. A plugin has a test of its own below.
+  ["scheduler.briefModel", "claude", "claude", "claude"], ["scheduler.briefModel", "claude", "", ""], ["scheduler.briefModel", "", "claude", ""], ["scheduler.briefModel", "claude", "codex", ""],
   ["memory.activeSystem", "llm-wiki", "memory-forest", "llm-wiki"], ["memory.activeSystem", "memory-forest", "llm-wiki", "memory-forest"],
   ["models.limitWarnings", false, true, false], ["models.limitWarningPct", 50, 90, 50],
   // What leaves this computer for Home, and what private mode takes out: on in either is less.

@@ -132,6 +132,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/activity/finished` | — | read | — | #483 | Background work that is over, newest first: Tasks, tasks of outside agents and job runs, 20 at a time. `before` is `next` of the page before |
 | GET | `/api/tray-status` | — | read | — | — | Small badge state: workspace key, recording alive, agents busy, capture enabled |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
+| GET | `/api/brief` | — | read | — | — | The morning brief of today as things are now, or `null` |
+| POST | `/api/brief/drop` | — | write | — | — | The brief does not speak of `item` again |
 | GET | `/api/notices` | — | read | — | — | Notices list |
 | POST | `/api/notices/seen` | — | write | — | — | Marks notices seen |
 | GET | `/api/doctor` | yes | read | — | — | Setup doctor: runs checks (may start programs) and returns the report |
