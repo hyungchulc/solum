@@ -65,11 +65,6 @@ bool solum_qw_open_settings(const char *pane) {
         return url ? [[NSWorkspace sharedWorkspace] openURL:url] : false;
     }
 }
-/// Shows a window of Solum without taking the keyboard from the app in front.
-void solum_qw_order_front(void *window) {
-    if (![NSThread isMainThread] || !window) return;
-    [(__bridge NSWindow *)window orderFrontRegardless];
-}
 
 // MARK: what Accessibility tells
 

@@ -67,6 +67,8 @@ interface RestoreState {
   serversOff?: string[];
   /** The ids of chats that ask another model than in the backup, or stay on this computer. */
   chatsKept?: string[];
+  /** The ids of saved answer eval cases that ask Solum on this computer now, because this workspace did not have the same ones with that model. */
+  casesHere?: string[];
   /** The previous database could not establish current consent. No backed-up authorization is revived. */
   consentReset?: boolean;
   /** The same for memory folders outside the workspace. */
@@ -510,6 +512,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     state.settingsKept = add(state.settingsKept, keptByRestore.settings);
     state.serversOff = add(state.serversOff, keptByRestore.servers);
     state.chatsKept = add(state.chatsKept, keptByRestore.chats);
+    state.casesHere = add(state.casesHere, keptByRestore.cases);
     // Written down first. After a stop below, neither the database nor a second pass over it tells what was kept.
     writeState(workspaceDir, state);
     // By itself and before the rest, so that everything below sees the settings as they will be. Doing it again after a stop changes nothing.

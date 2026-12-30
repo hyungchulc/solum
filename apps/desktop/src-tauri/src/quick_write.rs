@@ -299,7 +299,7 @@ mod mac {
     use super::*;
     use crate::native_shortcuts::Action;
     use std::{
-        ffi::{c_char, c_long, c_void, CStr, CString},
+        ffi::{c_char, c_long, CStr, CString},
         sync::{
             atomic::{AtomicBool, AtomicU64, Ordering},
             mpsc, Arc, Mutex,
@@ -316,7 +316,6 @@ mod mac {
         fn solum_qw_secure_input() -> bool;
         fn solum_qw_keys_held() -> bool;
         fn solum_qw_open_settings(pane: *const c_char) -> bool;
-        fn solum_qw_order_front(window: *mut c_void);
         fn solum_qw_focus(
             pid: i32,
             role: *mut *mut c_char,
@@ -778,8 +777,7 @@ mod mac {
                 .set_position(tauri::PhysicalPosition::new(position.0, position.1))
                 .map_err(failed)?;
             if stage == Stage::Status {
-                let ns = window.ns_window().map_err(failed)?;
-                unsafe { solum_qw_order_front(ns) };
+                crate::native_timeline::front_without_focus(&window)?;
                 crate::native_shortcuts::take_escape(&handle, true);
             } else {
                 // It has the keyboard now and takes Escape itself.

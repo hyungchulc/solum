@@ -22,6 +22,7 @@ import { modelLabel } from './ModelPicker'
 import { PrivateModeTry } from './PrivateModeTry'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
+import type { DeviceShortcut } from '../captionsOverlay'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
 import { spokenLanguage, WhereVoiceRuns } from './VoiceInput'
@@ -186,9 +187,20 @@ function LoginItemSetting() {
 type Option = { value: string; label: string; disabled?: boolean }
 
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
+/** The yes of this device to a shortcut that works in every app, and what the system said to it. */
+function DeviceSwitch({ id, label, hint, shortcut, disabled = false }: { id: string; label: string; hint: string; shortcut: DeviceShortcut; disabled?: boolean }) {
+  const { t } = useI18n()
+  return <Row label={label} id={id} hint={hint}>
+    <button id={id} type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={shortcut.enabled} disabled={disabled||shortcut.status==='checking'} onClick={()=>shortcut.toggle(!shortcut.enabled)}><span/></button>
+    {shortcut.failed&&<span role="alert" className="muted">{t('The device shortcut preference could not be saved.')}</span>}
+    {shortcut.status==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
+    {shortcut.status==='fallback'&&shortcut.enabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. The shortcut still works in Solum.')}</span>}
+  </Row>
+}
 
-  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, overApps, quickAsk, quickWriteStatus = { dictate: 'inactive', write: 'inactive', type: 'inactive' }, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
+
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; overApps?:{captions:DeviceShortcut;answer:DeviceShortcut}; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   quickWriteStatus?: QuickWriteStatus
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
@@ -377,14 +389,18 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
             <ShortcutRecorder id="settings-general-meetingShortcut" label={t('Meeting shortcut')} value={settings.general.meetingShortcut} disabled={busy}
               onSave={shortcut => change('general', 'meetingShortcut', shortcut)}/>
           </Row>
-          <Row label={t('Captions shortcut')} id="settings-general-captionsShortcut" hint={t('Shows and hides the live captions, while Solum is in front.')}>
+          <Row label={t('Captions shortcut')} id="settings-general-captionsShortcut" hint={t(overApps?.captions.status==='active'?'Shows and hides the live captions from any app.':overApps?.captions.status==='checking'?'Checking whether the global shortcut is available…':'Shows and hides the live captions, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-captionsShortcut" label={t('Captions shortcut')} value={settings.general.captionsShortcut} disabled={busy}
               onSave={shortcut => change('general', 'captionsShortcut', shortcut)}/>
           </Row>
-          <Row label={t('Answer shortcut')} id="settings-general-answerShortcut" hint={t('Opens the live captions and looks for an answer to what was said last, while Solum is in front.')}>
+          {isNativeQuickCapture()&&overApps&&<DeviceSwitch id="native-captions" label={t('Captions over other apps on this device')} shortcut={overApps.captions}
+            hint={t('Off by default. Open captions stay in a small window above the app that you use, and their shortcut works in every app, where it can override another one. Neither turns the microphone on by itself.')}/>}
+          <Row label={t('Answer shortcut')} id="settings-general-answerShortcut" hint={t(overApps?.answer.status==='active'?'Opens the live captions and looks for an answer to what was said last, from any app.':overApps?.answer.status==='checking'?'Checking whether the global shortcut is available…':'Opens the live captions and looks for an answer to what was said last, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-answerShortcut" label={t('Answer shortcut')} value={settings.general.answerShortcut} disabled={busy}
               onSave={shortcut => change('general', 'answerShortcut', shortcut)}/>
           </Row>
+          {isNativeQuickCapture()&&overApps&&<DeviceSwitch id="native-answer" label={t('Global answer shortcut on this device')} shortcut={overApps.answer} disabled={!overApps.captions.enabled}
+            hint={t('Off by default. It needs the captions over other apps, which show the answer, and can override shortcuts in other apps.')}/>}
         </Group>
         <QuickWriteSettings settings={settings} busy={busy} status={quickWriteStatus} quickAskShortcut={quickAsk?.enabled?quickAsk.shortcut:undefined} change={(key,value)=>change('general',key,value)} openApps={()=>goTo('privacy','settings-privacy-excludeApps')}/>
       </>
