@@ -4920,4 +4920,5 @@ export const ko = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "확인하신 뒤에 이 선택이나 설치된 프로그램이 바뀌어서 아무것도 바꾸지 않았습니다. 프로그램을 다시 확인하십시오.",
   "Copies of meeting sound": "회의 소리의 복사본",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "중단된 받아쓰기가 녹음의 복사본을 작업 공간에 남겼습니다. Solum이 지우지 못했거나 Solum이 만든 것인지 확인하지 못했습니다. 이름은 “Solum 제거 준비”에 나옵니다. 직접 지우려면 먼저 Solum을 종료하십시오. 원래 녹음에는 영향이 없습니다.",
+  "These jobs run at the times that you have set here, not at those of the backup: {names}.": "다음 작업은 백업의 시간이 아니라 여기에서 정한 시간에 실행됩니다: {names}.",
 } satisfies Record<MessageKey, string>

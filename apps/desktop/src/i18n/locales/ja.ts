@@ -4920,4 +4920,5 @@ export const ja = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "表示後にこの選択かインストールされているプログラムが変わったため、何も変更しませんでした。プログラムをもう一度確認してください。",
   "Copies of meeting sound": "会議の音声のコピー",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "中断された文字起こしが、録音のコピーをワークスペースに残しています。Solum は削除できなかったか、自分が作ったものだと確認できませんでした。名前は「Solum の削除の準備」に表示されます。自分で削除する場合は、先に Solum を終了してください。元の録音には影響しません。",
+  "These jobs run at the times that you have set here, not at those of the backup: {names}.": "次のジョブは、バックアップの時刻ではなく、ここで設定した時刻に実行されます: {names}",
 } satisfies Record<MessageKey, string>

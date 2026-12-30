@@ -4918,5 +4918,6 @@ export const en = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.",
   "Copies of meeting sound": "Copies of meeting sound",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.",
+  "These jobs run at the times that you have set here, not at those of the backup: {names}.": "These jobs run at the times that you have set here, not at those of the backup: {names}.",
 } as const
 export type MessageKey = keyof typeof en
