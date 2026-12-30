@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { McpServers } from "../adapters/mcpServers.js";
 import { OneDb } from "../db/oneDb.js";
+import { AnswerEvalCases } from "../models/answerEvalCases.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings, OLD_SETTINGS, moveOldSettings, SETTINGS_SECTIONS, updateSettings } from "../settings/settings.js";
 import type { SettingsPatch } from "../types.js";
 import { ChatQueue } from "../models/chatQueue.js";
@@ -359,6 +360,17 @@ describe("a restore", () => {
     const status = await restored(() => { db.sqlite.exec("DELETE FROM conversations"); put("a", "claude", 1); put("b", null, 0); put("d", "codex", 0); put("same", "claude", 0); });
     expect(db.sqlite.prepare("SELECT id, model, on_device FROM conversations ORDER BY id").all().map((row) => Object.values(row))).toEqual([["a", "claude", 1], ["b", null, 1], ["c", null, 0], ["d", "ollama", 0], ["same", "claude", 0]]);
     expect(status.chatsKept!.sort()).toEqual(["a", "b"]);
+  });
+
+  it("gives a saved answer case that it narrows a new revision, so a result of before keeps out", async () => {
+    new AnswerEvalCases(db);
+    db.sqlite.prepare("INSERT INTO answer_eval_cases (id, created_at, updated_at, revision, question, cited, model, task, rules, expectation, source, run_with, on_device) VALUES ('one', 'x', 'x', 1, 'When does the heron fly?', '{\"recordIds\":[],\"pageIds\":[]}', 'claude', NULL, NULL, '{\"kind\":\"says-it-does-not-know\"}', '{\"feedbackId\":\"f\",\"conversationId\":\"c\",\"turnId\":1,\"rating\":\"down\"}', 'claude', 0)").run();
+    const before = new AnswerEvalCases(db).get("one")!;
+    await restored(() => { db.sqlite.prepare("UPDATE answer_eval_cases SET run_with = 'solum-local', revision = revision + 1 WHERE id = 'one'").run(); });
+    const cases = new AnswerEvalCases(db), after = cases.get("one")!;
+    expect([after.runWith, after.revision]).toEqual(["solum-local", before.revision + 1]);
+    expect(cases.note(before, { at: "2030-01-01T00:00:00.000Z", outcome: "pass", model: "claude", answer: "On Friday." })).toBe(false);
+    expect(cases.note(after, { at: "2030-01-01T00:00:00.000Z", outcome: "pass", model: "solum-local", answer: "On Friday." })).toBe(true);
   });
 
   it("gives back nothing of the budget that was used up since", async () => {

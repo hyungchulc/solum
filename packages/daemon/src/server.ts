@@ -10,6 +10,7 @@ import { allowManagedHttp, announceManagedReady, readManagedLaunch, type Managed
 import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
 import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
+import { bindAiInstallerShutdown } from "./aiInstallerShutdown.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
 // Own the port before constructing a database, applying a restore, loading
@@ -34,6 +35,7 @@ let stopChatQueue = async () => {};
 let stopSetupWatch = async () => {};
 let stopCalendars = async () => {};
 let stopSync = async () => {};
+let stopAiInstaller = async () => {};
 let stopping = false;
 let ready = false;
 let shuttingDown = false;
@@ -61,6 +63,7 @@ function shutdown() {
   shuttingDown = true;
   managed?.captureWriter?.close(); // revoke before any database shutdown
   ctx?.closing?.abort();
+  const installerStopped = stopAiInstaller();
   const googleStopped=ctx&&!ctx.recoveryOnly?closeGoogleConnections(ctx.db):Promise.resolve();
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
@@ -72,7 +75,7 @@ function shutdown() {
   deadline.unref();
   server.close(async () => {
     try {
-      await Promise.all([stopped,googleStopped]);
+      await Promise.all([stopped, installerStopped, googleStopped]);
       // A request that has ended since then can have asked for a new token, and the old one is used up.
       await ctx?.mcpServers.close();
       ctx?.db.close();
@@ -107,6 +110,7 @@ try {
   const workspace = path.resolve(process.env.SOLUM_WORKSPACE_DIR || path.join(os.homedir(), ".solum"));
   if (!stopping) release = await acquireDaemonWorkspace(workspace);
   if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed });
+  if (ctx) stopAiInstaller = bindAiInstallerShutdown(ctx);
   if (!stopping && ctx) {
     server.off("request", starting);
     if(managed&&!ctx.recoveryOnly){
@@ -167,7 +171,14 @@ try {
   managed?.captureWriter?.close();
   console.error(`Solum daemon could not start: ${(error as Error).message}`);
   ctx?.closing?.abort();
-  if(ctx&&!ctx.recoveryOnly)await Promise.race([closeGoogleConnections(ctx.db),new Promise<void>(resolve=>setTimeout(resolve,1000))]);
+  let installerDeadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.all([
+      Promise.race([stopAiInstaller(), new Promise<void>(resolve => { installerDeadline = setTimeout(resolve, 2000); })]),
+      ctx && !ctx.recoveryOnly ? Promise.race([closeGoogleConnections(ctx.db), new Promise<void>(resolve => setTimeout(resolve, 1000))]) : Promise.resolve(),
+    ]);
+  } catch { /* The daemon exits with failure; close already stopped its owned installer. */ }
+  finally { clearTimeout(installerDeadline); }
   ctx?.db.close();
   if (server.listening) {
     server.close();

@@ -14,6 +14,9 @@ CREATE TABLE IF NOT EXISTS answer_eval_cases (
   id TEXT PRIMARY KEY,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  -- Counts up with every edit. A result of a run that began before an edit is told apart by it, also when the edit fell in the same
+  -- tick of the clock that the run read the case in (#230).
+  revision INTEGER NOT NULL DEFAULT 1,
   question TEXT NOT NULL,
   -- What the answer was made from at that moment, by id.
   cited TEXT NOT NULL,
@@ -60,6 +63,8 @@ export interface AnswerEvalResult {
 
 export interface SavedEvalCase extends AnswerEvalCase {
   updatedAt: string;
+  /** Rises with every edit of the case, wherever it is edited. */
+  revision: number;
   runWith: string;
   onDevice: boolean;
   /** Newest first. */
@@ -86,6 +91,10 @@ function runner(value: string | undefined): string {
 export class AnswerEvalCases {
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
     db.sqlite.exec(TABLES);
+    // A database from before the revision has no column for it: its cases start at one edit, as a new one does.
+    if (!(db.sqlite.prepare("PRAGMA table_info(answer_eval_cases)").all() as { name: string }[]).some(({ name }) => name === "revision")) {
+      db.sqlite.exec("ALTER TABLE answer_eval_cases ADD COLUMN revision INTEGER NOT NULL DEFAULT 1");
+    }
   }
 
   /** From a rating that still belongs to the answer it was given to. */
@@ -99,7 +108,7 @@ export class AnswerEvalCases {
       }
       const turn = this.db.sqlite.prepare("SELECT message, pages, on_device FROM conversation_turns WHERE id = ?").get(feedback.turnId)!;
       const made = buildAnswerEvalCase(feedback, { question: question ?? turn.message as string, citedPages: turn.pages === null ? [] : JSON.parse(turn.pages as string) as string[], expectation }, this.now);
-      this.db.sqlite.prepare("INSERT INTO answer_eval_cases VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(made.id, made.createdAt, made.createdAt, made.question, JSON.stringify(made.cited), made.model,
+      this.db.sqlite.prepare("INSERT INTO answer_eval_cases (id, created_at, updated_at, revision, question, cited, model, task, rules, expectation, source, run_with, on_device) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(made.id, made.createdAt, made.createdAt, made.question, JSON.stringify(made.cited), made.model,
         made.task ?? null, made.rules ? JSON.stringify(made.rules) : null, JSON.stringify(made.expectation), JSON.stringify(made.source), runner(runWith), turn.on_device as number);
       return this.get(made.id)!;
     });
@@ -121,7 +130,7 @@ export class AnswerEvalCases {
     if (question !== undefined && (!text || text.length > MAX_QUESTION)) throw new TypeError(`A case needs a question of at most ${MAX_QUESTION} characters.`);
     return this.db.transaction(() => {
       assertNotIncognito(this.db);
-      const changed = this.db.sqlite.prepare("UPDATE answer_eval_cases SET question = coalesce(?, question), expectation = coalesce(?, expectation), run_with = coalesce(?, run_with), updated_at = ? WHERE id = ?")
+      const changed = this.db.sqlite.prepare("UPDATE answer_eval_cases SET question = coalesce(?, question), expectation = coalesce(?, expectation), run_with = coalesce(?, run_with), updated_at = ?, revision = revision + 1 WHERE id = ?")
         .run(text ?? null, expectation === undefined ? null : JSON.stringify(checkedExpectation(expectation)), runWith === undefined ? null : runner(runWith), this.now().toISOString(), id).changes;
       if (!changed) return undefined;
       this.db.sqlite.prepare("DELETE FROM answer_eval_results WHERE case_id = ?").run(id);
@@ -144,7 +153,9 @@ export class AnswerEvalCases {
     return this.db.transaction(() => {
       // An evaluation that was under way when a session began keeps nothing of its result, nor of the answer it got.
       if (isIncognito(this.db)) return false;
-      if (this.db.sqlite.prepare("SELECT updated_at FROM answer_eval_cases WHERE id = ?").get(tested.id)?.updated_at !== tested.updatedAt) return false;
+      // The revision of the case, not the clock: an edit can fall in the same tick of the clock that the snapshot was read in.
+      const row = this.db.sqlite.prepare("SELECT revision FROM answer_eval_cases WHERE id = ?").get(tested.id) as { revision: number } | undefined;
+      if (!row || Number(row.revision) !== tested.revision) return false;
       this.db.sqlite.prepare("INSERT INTO answer_eval_results (case_id, at, outcome, model, answer, problem) VALUES (?, ?, ?, ?, ?, ?)")
         .run(tested.id, at, outcome, model, answer, problem ? JSON.stringify(problem) : null);
       this.db.sqlite.prepare(`DELETE FROM answer_eval_results WHERE case_id = ?1 AND id NOT IN (SELECT id FROM answer_eval_results WHERE case_id = ?1 ORDER BY id DESC LIMIT ${RESULTS_KEPT})`).run(tested.id);
@@ -154,7 +165,7 @@ export class AnswerEvalCases {
 
   private toCase(row: Row): SavedEvalCase {
     return {
-      version: 1, id: row.id as string, createdAt: row.created_at as string, updatedAt: row.updated_at as string, question: row.question as string, cited: JSON.parse(row.cited as string) as AnswerEvalCase["cited"],
+      version: 1, id: row.id as string, createdAt: row.created_at as string, updatedAt: row.updated_at as string, revision: Number(row.revision), question: row.question as string, cited: JSON.parse(row.cited as string) as AnswerEvalCase["cited"],
       model: row.model as string, ...(row.task !== null && { task: row.task as string }), ...(row.rules !== null && { rules: JSON.parse(row.rules as string) as number[] }),
       expectation: JSON.parse(row.expectation as string) as AnswerEvalExpectation, source: JSON.parse(row.source as string) as AnswerEvalCase["source"], runWith: row.run_with as string, onDevice: row.on_device === 1,
       results: this.db.sqlite.prepare("SELECT at, outcome, model, answer, problem FROM answer_eval_results WHERE case_id = ? ORDER BY id DESC").all(row.id as string).map(({ problem, ...result }) =>

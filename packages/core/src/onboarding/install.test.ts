@@ -320,3 +320,31 @@ it("gives a number or a name as the reason, and nothing that a program or the sy
 describe.runIf(process.env.SOLUM_CHECK_AI_DOWNLOADS === "1")("the makers", () => {
   it.each(["claude", "codex"] as const)("send %s with the list and the signature that Solum expects", async (id) => { await new AiInstaller().inspect(id); }, 15 * 60_000);
 });
+
+it("terminal shutdown drains both a discarded generation and its replacement, and refuses new work", async () => {
+  const holds: Array<{signal:AbortSignal | null | undefined; release:()=>void}> = [];
+  const fetched = vi.fn(async (_address: string | URL | Request, init?: RequestInit) => {
+    let release!:()=>void;
+    const waiting=new Promise<void>(resolve=>{release=resolve;});
+    holds.push({signal:init?.signal,release});
+    await waiting;
+    init?.signal?.throwIfAborted();
+    return new Response("2.1.400\n");
+  }) as typeof fetch;
+  const installer=await make({fetch:fetched});
+  let drained=false;
+  let closing:Promise<void> | undefined;
+  try {
+    installer.start("claude","old");await vi.waitFor(()=>expect(holds).toHaveLength(1));
+    installer.start("claude","new");await vi.waitFor(()=>expect(holds).toHaveLength(2));
+    closing=installer.close().then(()=>{drained=true;});
+    expect(holds.every(item=>item.signal?.aborted)).toBe(true);
+    expect(installer.state()).toBeNull();
+    expect(()=>installer.start("claude","new")).toThrow(/closing/);
+    expect(()=>installer.signIn("codex",undefined,"new")).toThrow(/closing/);
+    holds[1]!.release();await new Promise(resolve=>setTimeout(resolve,0));
+    expect(drained).toBe(false);
+    holds[0]!.release();await closing;
+    expect(drained).toBe(true);expect(await lines("calls")).toEqual([]);
+  } finally { for(const item of holds)item.release();await installer.close(); }
+});

@@ -90,7 +90,7 @@ it('lists what was rated down with what it was made from, and saves the file onl
 
 it('shows how each saved case went, in the language of the app, and changes and deletes one', async () => {
   const one: SavedEvalCase = {
-    version: 1, id: 'k', createdAt: '', updatedAt: '', question: 'When does it fly?', cited: { recordIds: [], pageIds: ['03-mtm/heron.md'] }, model: 'claude', expectation: { kind: 'says-it-does-not-know' }, source: { feedbackId: 'r', conversationId: 'c', turnId: 7, rating: 'down' }, runWith: 'solum-local', onDevice: false,
+    version: 1, id: 'k', createdAt: '', updatedAt: '', revision: 1, question: 'When does it fly?', cited: { recordIds: [], pageIds: ['03-mtm/heron.md'] }, model: 'claude', expectation: { kind: 'says-it-does-not-know' }, source: { feedbackId: 'r', conversationId: 'c', turnId: 7, rating: 'down' }, runWith: 'solum-local', onDevice: false,
     results: [{ at: '2026-12-29T01:00:00Z', outcome: 'error', model: 'claude', answer: "This month's budget of $5 is used up.", problem: { key: "This month's budget of ${limit} is used up.", params: { limit: 5 } } }, { at: '2026-12-28T01:00:00Z', outcome: 'pass', model: 'solum-local', answer: 'I do not know.' }],
   }
   const read = vi.spyOn(api, 'evalCases').mockResolvedValue({ cases: [one] })

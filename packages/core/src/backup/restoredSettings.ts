@@ -422,12 +422,15 @@ function narrowerChats(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => v
 function narrowerEvalCases(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {
   if (!has(sqlite, "answer_eval_cases")) return;
   const find = has(old, "answer_eval_cases") ? old.prepare("SELECT run_with, on_device FROM answer_eval_cases WHERE id = ?") : undefined;
+  // A backup from before the edit revision has no column for it; its cases are made one when this Solum first reads them.
+  const revised = columnsOf(sqlite, "answer_eval_cases").has("revision");
   for (const { id, run_with: runWith, on_device: onDevice } of sqlite.prepare("SELECT id, run_with, on_device FROM answer_eval_cases").all()) {
     const here = find?.get(id!) as { run_with?: unknown; on_device?: unknown } | undefined;
     // Nobody knows where a model of the backup alone would run, so only the one of this workspace can say so.
     const next = here && typeof here.run_with === "string" && here.run_with ? narrowerModel(here.run_with, runWith as string) : LOCAL, stays = Number(here?.on_device || onDevice);
     if (next === runWith && stays === onDevice) continue;
-    writes.push(() => sqlite.prepare("UPDATE answer_eval_cases SET run_with = ?, on_device = ? WHERE id = ?").run(next, stays, id!));
+    // Another model or this computer only is another case, so a run that read it before keeps no result.
+    writes.push(() => sqlite.prepare(`UPDATE answer_eval_cases SET run_with = ?, on_device = ?${revised ? ", revision = revision + 1" : ""} WHERE id = ?`).run(next, stays, id!));
   }
 }
 

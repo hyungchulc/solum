@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INSTALLERS, workspaceKey, type InstallTools } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { bindAiInstallerShutdown } from "./aiInstallerShutdown.js";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
 
 let base: string, home: string, workspaceA: string, workspaceB: string;
@@ -96,6 +97,7 @@ async function serve(ctx: SolumContext) {
 
 const open = async (workspaceDir: string) => {
   const ctx = await createSolumContext({ workspaceDir, port: 0, installTools: await tools() });
+  bindAiInstallerShutdown(ctx);
   opened.push(ctx);
   return ctx;
 };
@@ -161,4 +163,48 @@ describe("AI installer workspace handoff", () => {
     // The same receipt does not sign in a second time.
     expect((await serverA.call("POST", "/api/onboarding/install/sign-in", { id: "claude", after: run })).status).toBe(409);
   });
+});
+
+// Independent synthetic review only: no real maker fetch, process or account.
+it("stops an in-flight installer on the managed daemon closing signal", async () => {
+  let entered!: () => void, release!: () => void;
+  const ready = new Promise<void>(resolve => { entered = resolve; });
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  let observed: AbortSignal | null | undefined;
+  const fake = await tools();
+  const source = fake.fetch!;
+  const delayed = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    observed = init?.signal; entered(); await waiting;
+    observed?.throwIfAborted(); return source(input, init);
+  }) as typeof fetch;
+  const ctx = await createSolumContext({workspaceDir:workspaceA,port:0,installTools:{...fake,fetch:delayed}}); opened.push(ctx); const stopped=bindAiInstallerShutdown(ctx);
+  const {call}=await serve(ctx);
+  try {
+    expect((await call("POST","/api/onboarding/install",{id:"claude"})).status).toBe(200);
+    await ready;
+    expect(ctx.aiInstaller.busy).toBe(true);
+    ctx.closing!.abort(); // the production shutdown signal in server.ts
+    expect(observed?.aborted).toBe(true);
+  } finally { release(); await stopped(); }
+  expect(await lines("calls")).toEqual([]);
+});
+
+
+it("refuses a new installer after the owned daemon has begun closing",async()=>{
+  const a=await open(workspaceA),{call}=await serve(a);
+  a.closing!.abort();
+  const auditCount=()=>a.db.sqlite.prepare("SELECT COUNT(*) AS n FROM security_audit").get()?.n;
+  const before=auditCount();
+  const response=await call("POST","/api/onboarding/install",{id:"claude"});
+  expect(response.status).toBeGreaterThanOrEqual(400);
+  expect(auditCount()).toBe(before);
+  expect(a.aiInstaller.state(a.workspaceKey)).toBeNull();
+  expect(await lines("calls")).toEqual([]);
+});
+
+
+it("leaves a recovery-only context's unavailable installer untouched",async()=>{
+  const closing=new AbortController();
+  const stop=bindAiInstallerShutdown({recoveryOnly:true,closing,get aiInstaller(): never {throw new Error("Unavailable installer was accessed");}});
+  closing.abort();await expect(stop()).resolves.toBeUndefined();
 });
