@@ -117,8 +117,13 @@ pub struct TrayLabelInput {
 }
 
 pub fn keeps_running(app: &tauri::AppHandle) -> bool {
-    app.try_state::<TrayHost>()
-        .is_some_and(|host| host.active.load(Ordering::SeqCst))
+    let active = app
+        .try_state::<TrayHost>()
+        .is_some_and(|host| host.active.load(Ordering::SeqCst));
+    // An icon that this desktop does not show cannot bring the window back.
+    #[cfg(target_os = "linux")]
+    let active = active && crate::linux_session::tray_host();
+    active
 }
 
 pub fn show_main(app: &tauri::AppHandle) {
@@ -127,6 +132,19 @@ pub fn show_main(app: &tauri::AppHandle) {
         let _ = main.show();
         let _ = main.set_focus();
     }
+}
+
+/// For a second start. A desktop lets a window come to the front with the token that it gave to that start.
+#[cfg(target_os = "linux")]
+pub fn show_main_for(app: &tauri::AppHandle, token: Option<String>) {
+    use gtk::prelude::GtkWindowExt;
+    let window = app
+        .get_webview_window("main")
+        .and_then(|main| main.gtk_window().ok());
+    if let (Some(window), Some(token)) = (window, token) {
+        window.set_startup_id(&token);
+    }
+    show_main(app);
 }
 
 impl TrayLabels {
@@ -443,7 +461,7 @@ fn daemon_request(
     workspace: Option<&str>,
 ) -> Option<String> {
     if !tauri::is_dev() {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             use crate::managed_transport::TrayRequest;
             let endpoint = match (method, path, body, workspace) {
@@ -467,7 +485,7 @@ fn daemon_request(
                 .try_state::<crate::managed_daemon::ManagedDaemonHost>()?
                 .tray_request(endpoint);
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = (app, method, path, body, workspace);
             return None;
@@ -801,6 +819,10 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
 }
 
 pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "linux")]
+    if !crate::linux_session::tray_library() {
+        return Err("the library for tray icons is missing".into());
+    }
     let handle = app.handle().clone();
     let host = TrayHost::default();
     let labels = host

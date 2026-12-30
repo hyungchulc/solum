@@ -126,9 +126,9 @@ Every request needs `Authorization: Bearer <token>`. A POST has a JSON body. Tim
 | `POST /v1/inbox/reply` | `{"claim", "text", "status": "done" \| "failed"}` | `{"task", "state", "replayed"}` |
 | `GET /v1/inbox/result?task=<id>` | | `{"task", "state", "reason"?, "attempts", "answer"?}`, without the text of the task |
 | `POST /v1/inbox/hello` | `{"about", "can"?}`, `can` is a list of short texts | `{"noted": true}`. Optional, see [An agent of your own](#an-agent-of-your-own). The next one takes its place |
-| `POST /v1/memory/search` | `{"query", "limit"?, "layer"?}` | `{"hits"}`: Memory Forest pages the agent of the token may read, and only those |
+| `POST /v1/memory/search` | `{"query", "limit"?, "layer"?}` | `{"hits"}`: Memory Forest pages the agent of the token may read, and only those. A connected Agent Memory Forest cannot be searched with some folders only: that is refused with words that say so |
 | `POST /v1/memory/read` | `{"path", "lineStart"?, "lineEnd"?}` | `{"path", "content", "totalLines", "revision"}` |
-| `POST /v1/memory/timeline` | `{"since"?, "until"?, "subject"?, "limit"?}` | `{"entries"}` within the grant |
+| `POST /v1/memory/timeline` | `{"since"?, "until"?, "subject"?, "limit"?, "keep"?}` | `{"entries", "note"?}` within the grant, in the order of time. With a limit the newest ones, or the oldest with `"keep": "oldest"`, and a note that there are others |
 | `POST /v1/memory/propose` | `{"path", "layer", "content", "mode"?, "authorModel"?, "session"?, "evidenceRefs"?}` | `{"proposal"}`: a pending proposal; nothing is written until you approve it |
 | `POST /mcp` | JSON-RPC | The same as MCP tools: `inbox_count`, `inbox_claim`, `inbox_progress`, `inbox_reply`, `inbox_result`, `inbox_hello` — and `memory_search`, `memory_read`, `memory_timeline`, `memory_propose_write` |
 
