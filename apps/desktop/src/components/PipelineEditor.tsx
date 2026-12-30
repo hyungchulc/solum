@@ -8,7 +8,7 @@ import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocal
 import { errorText, inLocale, saidLines } from '../i18n/said'
 import { jobName } from '../i18n/jobLabels'
 import { lateText, summaryText } from '../runText'
-import { MODE_NAMES } from '../modelChoice'
+import { MODE_NAMES, modelName as nameOfModel, pickable } from '../modelChoice'
 import { describeSchedule } from '../schedule'
 import { OnDeviceSwitch } from './ModelPicker'
 import { useRowDrag, type RowPlace } from './rowDrag'
@@ -104,7 +104,7 @@ export function RunView({ jobId, runId, catalog, models, close }: { jobId: strin
   </Modal>
 }
 
-const modelName = (id: string, models: Bootstrap['models'], t: (key: MessageKey) => string) => isChoosing(id) ? t(MODE_NAMES[id]) : models.find(model => model.id === id)?.name ?? id
+const modelName = (id: string, models: Bootstrap['models'], t: ReturnType<typeof useI18n>['t']) => isChoosing(id) ? t(MODE_NAMES[id]) : nameOfModel(models, id, t)
 
 /** What the form is about: a new prompt, a copy of one, or one that is there. */
 interface Writing { of?: PipelineStep; first: PromptSettings }
@@ -130,7 +130,7 @@ function PromptForm({ writing: { of, first }, now, models, busy, error, save, cl
       <label>{t('Model')}<select className="field" required value={draft.modelId} onChange={event => change({ modelId: event.target.value })}>
         <option value="" disabled>{t('Choose a model')}</option>
         {draft.modelId && !model && <option value={draft.modelId}>{draft.modelId + ' · ' + t('Unavailable')}</option>}
-        {models.filter(({ id }) => id !== LOCAL).map(({ id, available }) => <option key={id} value={id} disabled={!available && id !== draft.modelId}>{modelName(id, models, t)}{available ? '' : ' · ' + t('Unavailable')}</option>)}
+        {pickable(models).filter(({ id }) => id !== LOCAL).map(({ id, available }) => <option key={id} value={id} disabled={!available && id !== draft.modelId}>{modelName(id, models, t)}{available ? '' : ' · ' + t('Unavailable')}</option>)}
       </select></label>
       <OnDeviceSwitch checked={draft.onDevice} disabled={busy} onChange={onDevice => change({ onDevice })}/>
       {elsewhere ? <p role="alert">{t('This message may only go to a model on this computer. Choose one of those.')}</p> : draft.modelId && <p className="muted">{here ? t('Each time it runs, a model on this computer gets this prompt and nothing else of yours.')
