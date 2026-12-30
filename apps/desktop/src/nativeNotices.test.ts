@@ -5,19 +5,19 @@ import { createNativeNoticeController } from './nativeNotices'
 function fixture(native = true) {
   const data = new Map<string,string>()
   const storage = {g: vi.fn((key:string)=>data.get(key)??null), s: vi.fn((key:string,value:string)=>{data.set(key,value)})}
-  const listeners: { action?: (event:{actionId?:unknown})=>void; unregister: ReturnType<typeof vi.fn> }[] = []
+  const listeners: { action?: (event:{actionId?:unknown;notification?:{id?:unknown}})=>void; unregister: ReturnType<typeof vi.fn> }[] = []
   const plugin = {
     isPermissionGranted:vi.fn(async()=>true),
     requestPermission:vi.fn(async()=> 'granted'),
-    showGenericNotice:vi.fn(async(_locale:string)=>{}),
-    onAction:vi.fn(async(cb:(event:{actionId?:unknown})=>void)=>{
+    showGenericNotice:vi.fn(async(_locale:string,_id:number)=>{}),
+    onAction:vi.fn(async(cb:(event:{actionId?:unknown;notification?:{id?:unknown}})=>void)=>{
       const entry = { action: cb, unregister: vi.fn(async()=>{}) }
       listeners.push(entry)
       return { unregister: entry.unregister }
     }),
   }
   const controller = createNativeNoticeController({isNative:()=>native, storage:{getItem:storage.g,setItem:storage.s}, load:async()=>plugin})
-  const tap = (actionId='tap', at=listeners.length-1) => listeners[at]?.action?.({actionId})
+  const tap = (actionId='tap', at=listeners.length-1, id?:unknown) => listeners[at]?.action?.({actionId,...(id!==undefined&&{notification:{id}})})
   return {data,storage,plugin,controller,listeners,tap}
 }
 describe('native notices opt-in',()=>{
@@ -44,9 +44,9 @@ describe('native notices opt-in',()=>{
     await controller.observe(true,'en')
     expect(plugin.showGenericNotice).not.toHaveBeenCalled()
     await controller.observe(true,'ko')
-    expect(plugin.showGenericNotice).toHaveBeenCalledExactlyOnceWith('ko')
+    expect(plugin.showGenericNotice).toHaveBeenCalledExactlyOnceWith('ko',expect.any(Number))
     await controller.observe(true,'ja')
-    expect(plugin.showGenericNotice).toHaveBeenLastCalledWith('ja')
+    expect(plugin.showGenericNotice).toHaveBeenLastCalledWith('ja',expect.any(Number))
     await controller.setEnabled(false)
     await controller.observe(true,'ko')
     expect(plugin.showGenericNotice).toHaveBeenCalledTimes(2)
@@ -116,6 +116,22 @@ describe('native notices opt-in',()=>{
     stop()
     tap('tap')
     expect(tapped).toHaveBeenCalledTimes(2)
+  })
+  it('tells by the number that comes back which notices a clicked notification was for, and gives the system nothing else',async()=>{
+    const {controller,plugin,tap}=fixture(),tapped=vi.fn()
+    controller.onTap(tapped)
+    await controller.setEnabled(true);await controller.observe(false,'en')
+    await controller.observe(true,'en',()=>true,['task:one'])
+    await controller.observe(true,'en',()=>true,['run:two','run:three'])
+    const [first,second]=plugin.showGenericNotice.mock.calls.map(([,id])=>id)
+    expect(plugin.showGenericNotice.mock.calls).toEqual([['en',expect.any(Number)],['en',first!+1]])
+    // It has to fit where the plugin keeps it.
+    expect(Number.isInteger(first)&&first!>=0&&first!<2**31-1_000_000).toBe(true)
+    tap('tap',0,second);tap('tap',0,first)
+    expect(tapped.mock.calls).toEqual([[['run:two','run:three']],[['task:one']]])
+    // Of a window before this one, or without a number: nobody knows.
+    tapped.mockClear();tap('tap',0,first!-1);tap('tap',0,'x');tap('tap')
+    expect(tapped.mock.calls).toEqual([[[]],[[]],[[]]])
   })
   it('registers the click listener before showing a notice on a fresh start with saved consent',async()=>{
     const {controller,plugin,data,tap}=fixture()

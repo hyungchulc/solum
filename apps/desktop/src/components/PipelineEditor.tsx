@@ -7,6 +7,7 @@ import { useApi } from '../workspace'
 import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { errorText, inLocale, saidLines } from '../i18n/said'
 import { jobName } from '../i18n/jobLabels'
+import { lateText, summaryText } from '../runText'
 import { MODE_NAMES, modelName as nameOfModel, pickable } from '../modelChoice'
 import { describeSchedule } from '../schedule'
 import { OnDeviceSwitch } from './ModelPicker'
@@ -67,7 +68,9 @@ export function RunView({ jobId, runId, catalog, models, close }: { jobId: strin
     let timer: ReturnType<typeof setTimeout> | undefined, gone = false
     const load = async () => {
       try {
-        const [{ detail: found }, all] = await Promise.all([api.jobRun(jobId, runId), catalog ?? api.pipeline(jobId).then(reply => reply.catalog)])
+        const { detail: found } = await api.jobRun(jobId, runId)
+        // Only a job with steps has a list of what they can be.
+        const all = catalog ?? (found.steps.length ? (await api.pipeline(jobId)).catalog : [])
         if (gone) return
         setDetail(found); setKinds(all); setError('')
         if (!found.run) timer = setTimeout(() => void load(), POLL)
@@ -83,6 +86,8 @@ export function RunView({ jobId, runId, catalog, models, close }: { jobId: strin
       <p className="flex flex-wrap items-center gap-2">
         <StatusPill tone={!run ? 'info' : run.status === 'ok' ? 'success' : run.status === 'error' ? 'destructive' : 'neutral'}>{t(!run ? 'Running…' : run.status === 'ok' ? 'Succeeded' : run.status === 'error' ? 'Failed' : 'Stopped')}</StatusPill>
         <span className="muted">{t('Began: {date}', { date: stamp(detail.startedAt, locale) })}{run && ' · ' + duration(run.startedAt, run.finishedAt, locale)}</span></p>
+      {run?.late && <p className="muted">{t('Not on time.')} {lateText(run.late, t, locale)}</p>}
+      {run && !detail.steps.length && <p className="whitespace-pre-line break-words">{summaryText(run, locale)}</p>}
       <ol className="divide-y">{detail.steps.map((step, index) => {
         const info = kinds?.find(({ kind }) => kind === step.kind)
         return <li key={index} className="py-3 space-y-2">

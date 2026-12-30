@@ -56,6 +56,9 @@ export function parseCron(schedule: string): Cron {
   };
 }
 
+/** Up to this many times without a run are counted. Nobody needs the number for a job that runs every minute. */
+export const MOST_MISSED = 20;
+
 /** How far a zone is ahead of UTC at a moment, in milliseconds. */
 type Offset = (time: number) => number;
 

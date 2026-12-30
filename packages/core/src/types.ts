@@ -392,6 +392,19 @@ export interface SchedulerJob {
   lastSummary?: string;
 }
 
+/** Of a run by the schedule that came late, or that stands for earlier times that had no run. */
+export interface RunLate {
+  /** The time that it was planned for. */
+  due: string;
+  /** How many times right before it had no run, because only the last one is caught up. Counted up to `MOST_MISSED`. */
+  missed?: number;
+  /** What Solum knows of itself at that time. Missing when it knows nothing, and then nothing is guessed. */
+  why?: "started" | "asleep" | "busy" | "safe_mode" | "incognito";
+  /** Of "asleep": from when until when the program did not go on. Of "started": only until when. */
+  since?: string;
+  until?: string;
+}
+
 export interface SchedulerRunRecord {
   id: string;
   jobId: string;
@@ -406,6 +419,7 @@ export interface SchedulerRunRecord {
   metrics: Record<string, number | string>;
   /** How many steps it has, when the job has some. */
   steps?: number;
+  late?: RunLate;
 }
 
 export type GrokCompatibility = "unchecked" | "compatible" | "incompatible" | "unknown";
