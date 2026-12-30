@@ -2,3 +2,4 @@
 export * from "./recovery.js";
 export * from "./errorLog.js";
 export * from "./stopped.js";
+export { clearUnfinishedFiles } from "./unfinishedFiles.js";
