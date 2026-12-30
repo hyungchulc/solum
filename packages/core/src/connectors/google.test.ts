@@ -525,3 +525,45 @@ it("cancelling consent after exchange discards it locally without revoking a pre
   await Promise.allSettled(revocations.mock.results.map(result=>result.value));
   expect(await tokensOf()).toEqual(before);expect(fake.revoked).toEqual([]);expect(fake.accessTokens.has(before.access)).toBe(true);expect(fake.refreshTokens.has(before.refresh!)).toBe(true);
 });
+
+describe("while the keychain is slow", () => {
+  /** Does something once, while the password of this name is being saved. */
+  const during = (name: string, work: () => void) => {
+    const add = credentials.add.bind(credentials);
+    vi.spyOn(credentials, "add").mockImplementation(async (saved, value) => { if (saved === name) { work(); work = () => {}; } await new Promise(setImmediate); await add(saved, value); });
+  };
+
+  it.each(["google-account-subject", "google-tokens"])("a sign-in that is cancelled while %s is saved leaves nothing behind, and what was there before stays", async (name) => {
+    await google.saveClient(client);
+    const attempt = async () => {
+      const { redirect, state, code } = await browserSignIn(await google.beginSignIn({ serviceId: "gmail" }));
+      const answer = await visitCallback(redirect, { state, code });
+      await google.settled();
+      return answer.text;
+    };
+    during(name, () => google.cancel());
+    expect(await attempt()).not.toContain("You are signed in");
+    expect([await tokensOf(), await credentials.get("google-account-subject"), google.accountEvidence().bound]).toEqual([null, undefined, false]);
+    await signIn();
+    const before = await tokensOf();
+    google.store.markNeedsReauth("google", "Made up.");
+    // Another service, so that there is something to ask at Google.
+    const { redirect, state, code } = await browserSignIn(await google.beginSignIn({ serviceId: "contacts" }));
+    during(name, () => google.cancel());
+    await visitCallback(redirect, { state, code });
+    await google.settled();
+    expect([await tokensOf(), await credentials.get("google-account-subject")]).toEqual([before, "1000"]);
+  });
+
+  it("a disconnect while a new token is saved wins, and nothing uses the old one from the press on", async () => {
+    await google.saveClient(client);
+    await signIn();
+    clock += 2 * 3_600_000;
+    let gone: Promise<unknown> | undefined, late: Promise<unknown> | undefined;
+    during("google-tokens", () => { gone = google.disconnect(); late = google.accessToken().catch((error: Error) => error); });
+    await expect(google.accessToken()).rejects.toThrow("changed");
+    expect(await late).toBeInstanceOf(GoogleSignInNeeded);
+    await gone;
+    expect([await tokensOf(), await credentials.get("google-account-subject"), await credentials.get("google-disconnect-pending"), google.store.account("google")?.state]).toEqual([null, undefined, undefined, "revoked"]);
+  });
+});

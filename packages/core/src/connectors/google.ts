@@ -531,7 +531,8 @@ export class GoogleConnection {
   async accessToken(signal?: AbortSignal, options: { fresh?: boolean } = {}): Promise<string> {
     signal?.throwIfAborted();
     if (this.closing) throw new GoogleSignInNeeded("The Google connection is closing.");
-    const held = await this.load(signal), { kept } = held;
+    const { epoch } = this, held = await this.load(signal), { kept } = held;
+    if (epoch !== this.epoch || this.disconnecting) throw new GoogleSignInNeeded("The Google connection changed. Try again.");
     if (!kept) throw new GoogleSignInNeeded("Google is not connected. Connect it under Connections.");
     this.requireBoundOrFresh(held);
     const due = kept.renewAt !== undefined && kept.expiresAt !== undefined ? kept.renewAt <= this.now() : kept.expiresAt === undefined || kept.expiresAt <= this.now();
@@ -780,11 +781,11 @@ export class GoogleConnection {
   }
 
   private async renew(kept: StoredTokens): Promise<void> {
-    const workspaceCheck=this.workspaceCheck();workspaceCheck();
+    // Before anything waits, so that a disconnect from here on counts.
+    const { epoch } = this, workspaceCheck=this.workspaceCheck();workspaceCheck();
     if (!kept.refresh) return this.signInLost("Google did not give a refresh token, so the sign-in cannot be renewed.");
     const { client } = await this.load();
     if (!client) return this.signInLost("The Google OAuth client was removed.");
-    const epoch = this.epoch;
     let grant: Grant;
     try {
       grant = await this.exchange({ grant_type: "refresh_token", refresh_token: kept.refresh! }, client, "the token renewal");
@@ -794,7 +795,7 @@ export class GoogleConnection {
       throw error;
     }
     workspaceCheck();
-    if (epoch !== this.epoch || !(await this.load()).tokens || epoch !== this.epoch) {
+    if (!(await this.load()).tokens || epoch !== this.epoch) {
       // A late refresh belongs to an ended local connection. Explicit disconnect already handles the saved grant;
       // do not revoke uncommitted late material, which could end a new grant for the same project and user.
       throw new GoogleSignInNeeded("The Google connection changed. Try again.");
@@ -802,8 +803,8 @@ export class GoogleConnection {
     const identity = await this.identityOf(grant.access);
     // Discard late provider material without revoking the unrelated grant or pretending that a rotated old token still works.
     workspaceCheck();
-    const changed = async () => (await this.load()).subject !== kept.subject || epoch !== this.epoch;
-    if (epoch !== this.epoch || await changed()) throw new GoogleSignInNeeded("The Google connection changed. Try again.");
+    const changed = async () => { const { subject, tokens, pending } = await this.load(); return subject !== kept.subject || !tokens || pending || epoch !== this.epoch; };
+    if (await changed()) throw new GoogleSignInNeeded("The Google connection changed. Try again.");
     if (identity.subject !== kept.subject) return this.signInLost("Google account identity changed during renewal.");
     const scopes = grant.scopes ?? kept.scopes;
     await this.change(async () => {

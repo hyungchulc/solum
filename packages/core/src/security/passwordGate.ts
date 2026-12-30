@@ -26,6 +26,7 @@ const SLOW_MS = 3_000;
 
 /** Ends each question that is under way. */
 const asking = new Set<() => void>();
+const endQuestions = () => { for (const end of [...asking]) end(); };
 
 /** Runs the program beside everything else. It never goes through a shell. `unreached` is what to say when there is no answer. */
 export function askProgram(program: string, args: string[], input: string | undefined, unreached: string, timeoutMs = ANSWER_MS): Promise<StoreAnswer> {
@@ -61,6 +62,8 @@ export class PasswordGate {
   private open: { id: string; since: number } | undefined;
   private refused: { id: string; at: string; again: () => Promise<unknown> } | undefined;
   private trying: Promise<boolean> | undefined;
+  /** How long a question can take once Solum stops. */
+  private graceMs: number | undefined;
   /** What is made up for as soon as there is an answer again, such as a password that was to be deleted. */
   private readonly later: (() => Promise<unknown>)[] = [];
 
@@ -74,7 +77,7 @@ export class PasswordGate {
   ask<T>(work: () => Promise<T>, again: () => Promise<unknown>): Promise<T> {
     const mine = this.last.then(async () => {
       if (this.refused) throw locked();
-      const { id, since } = this.open = { id: randomUUID(), since: Date.now() };
+      const { id, since } = this.open = { id: randomUUID(), since: Date.now() }, timer = this.graceMs === undefined ? undefined : setTimeout(endQuestions, this.graceMs);
       try {
         return await work();
       } catch (error) {
@@ -84,6 +87,7 @@ export class PasswordGate {
         this.refused = { id, at: new Date(since).toISOString(), again };
         throw locked();
       } finally {
+        clearTimeout(timer);
         this.open = undefined;
       }
     });
@@ -145,13 +149,12 @@ export class PasswordGate {
     return this.trying;
   }
 
-  /** Before Solum stops. What is on its way to the store gets there. A question that waits for the person ends. */
+  /** Before Solum stops. What is on its way to the store gets there, also what comes from now on. A question that waits for the person ends. */
   async stop(graceMs = 1_000): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<true>((resolve) => { timer = setTimeout(() => resolve(true), graceMs); });
-    if (await Promise.race([this.last, late]) === true && (this.open || this.trying)) for (const end of [...asking]) end();
-    clearTimeout(timer);
+    this.graceMs = graceMs;
+    const timer = setTimeout(endQuestions, graceMs);
     await this.last;
+    clearTimeout(timer);
   }
 }
 

@@ -7,6 +7,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBackup } from "../backup/backup.js";
 import { OneDb } from "../db/oneDb.js";
+import type { Credentials } from "../security/credentials.js";
+import { PasswordsLocked } from "../security/passwordGate.js";
+import { told } from "../texts.js";
 import { updateSettings } from "../settings/settings.js";
 import { bearerChallenge } from "./mcpOauth.js";
 import { McpError } from "./mcpReach.js";
@@ -442,6 +445,23 @@ describe("the tokens", () => {
     // It had only planned to.
     db.sqlite.prepare("UPDATE mcp_servers SET account = ?").run(JSON.stringify({ ...account, next: "never-made" }));
     expect(new McpServers(db).get(id)!.account!.state).toBe("in");
+  });
+
+  it("stay when the keychain does not give them out, and signing out does not wait for it", async () => {
+    const id = await ready(), { credentials } = servers as unknown as { credentials: Credentials }, before = servers.get(id);
+    const get = vi.spyOn(credentials, "get").mockRejectedValue(told(PasswordsLocked, "Solum cannot read its saved passwords, because the keychain is locked. Unlock it, and press “Try again” in the notices."));
+    await expect(servers.open(id)).rejects.toThrow("the keychain is locked");
+    // A look that failed is no sign-in that ended.
+    expect((await servers.refresh(id))!).toMatchObject({ check: { ok: false, error: expect.stringContaining("the keychain is locked") }, account: { state: "in" }, tools: before!.tools });
+    get.mockRestore();
+    (await servers.open(id)).close();
+    let answer!: () => void;
+    const asked = new Promise<void>((resolve) => { answer = resolve; }), read = credentials.get.bind(credentials);
+    vi.spyOn(credentials, "get").mockImplementation(async (name, signal) => { await asked; return read(name, signal); });
+    const out = servers.signOut(id);
+    expect(servers.get(id)!.account!.state).toBe("out");
+    answer();
+    expect([(await out)!.revoked, files()]).toEqual([true, []]);
   });
 
   it("belong to the address and the service that they were made for", async () => {
