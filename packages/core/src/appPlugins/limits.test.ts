@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -56,11 +56,6 @@ async function attempts(tries: Record<string, string>): Promise<Record<string, s
 }
 const problem = (promise: Promise<unknown>) => promise.then(() => { throw new Error("It worked."); }, (error: Error) => error);
 const key = async (promise: Promise<unknown>) => { const error = await problem(promise); return textOf(error)?.key ?? error.message; };
-const limit = (change: Partial<Record<keyof typeof PLUGIN_LIMITS, number>>) => {
-  const before = { ...PLUGIN_LIMITS };
-  Object.assign(PLUGIN_LIMITS, change);
-  return { [Symbol.dispose]: () => { Object.assign(PLUGIN_LIMITS, before); } };
-};
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const DENIED = "ERR_ACCESS_DENIED";
 
@@ -283,11 +278,26 @@ describe("what the Node that is here keeps a plugin from", () => {
     expect(loose).toEqual({ ...all(false), network: false });
   });
 
-  it("is found out once, and leaves nothing behind", async () => {
-    expect(await findGaps()).toEqual(tryWith(WAITS).network ? [] : ["network"]);
+  it("is found out once for the Node that is there, and leaves nothing behind", async () => {
+    const gaps = await findGaps();
+    expect(gaps).toEqual(tryWith(WAITS).network ? [] : ["network"]);
     expect([gapsOf({ ...all(true), network: true }, "v0"), gapsOf({ ...all(true), network: false }, "v0"), gapsOf(all(true), "v0")]).toEqual([[], ["network"], ["network"]]);
-    expect(findGaps()).toBe(findGaps());
-    expect(readdirSync(join(root, "tmp"))).toEqual([]);
+    const node = process.execPath, link = join(root, "link"), other = join(root, "other");
+    symlinkSync(node, link);
+    writeFileSync(other, "#!/bin/sh\necho not this one >&2\nexit 9\n", { mode: 0o755 });
+    try {
+      process.execPath = link;
+      // Nothing can start without this folder, so it does not.
+      vi.stubEnv("TMPDIR", join(root, "none"));
+      expect(await findGaps()).toEqual(gaps);
+      vi.stubEnv("TMPDIR", join(root, "tmp"));
+      process.execPath = other;
+      expect((await problem(findGaps())).message).toBe(`Node.js ${process.version} ended by itself (9). not this one`);
+    } finally {
+      process.execPath = node;
+    }
+    expect(await findGaps()).toEqual(gaps);
+    await gone();
   });
 
   it("stops every plugin when it is not enough, says what is missing, and leaves the yes as it is", async () => {

@@ -22,8 +22,6 @@ const COMPLAINT = 500;
 /** Longer, because Node prints a long trace after it has said that the memory was not enough. */
 const KEPT = 20_000;
 const RATE_MS = 10_000;
-/** Every folder of a plugin that runs begins with this. */
-const HOME = "solum-plugin-";
 /** Beside the folders of the plugin, so that it can neither read nor change it: which solumd has started which process. */
 export const OWNER_FILE = "owner.json";
 /** What runs now. A process of its own could outlive Solum. */
@@ -80,7 +78,7 @@ export class PluginProcess {
 
   private start(): void {
     running.add(this.killNow);
-    this.home = mkdtempSync(join(realpathSync(tmpdir()), HOME));
+    this.home = mkdtempSync(join(realpathSync(tmpdir()), "solum-plugin-"));
     const code = join(this.home, "code"), data = join(this.home, "data");
     mkdirSync(data, { mode: 0o700 });
     for (const [path, content] of this.plugin.files) {
@@ -241,7 +239,7 @@ export async function endLeftPlugins(): Promise<void> {
     const home = join(place, name);
     try {
       // Another user can put something with this name into a folder that all share.
-      if (!name.startsWith(HOME) || lstatSync(home).uid !== uid || !lstatSync(home).isDirectory()) continue;
+      if (!name.startsWith("solum-plugin-") || lstatSync(home).uid !== uid || !lstatSync(home).isDirectory()) continue;
       const owner = join(home, OWNER_FILE), { solumd, plugin } = JSON.parse(readFileSync(owner, "utf8")) as { solumd: number; plugin: number };
       if (!Number.isSafeInteger(solumd) || !Number.isSafeInteger(plugin) || plugin <= 1) continue;
       if (alive(plugin)) {

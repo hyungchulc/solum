@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { told } from "../texts.js";
 import type { PluginCopy } from "./folder.js";
 import { AppPluginError, OWNER_FILE, PluginProcess } from "./process.js";
@@ -53,25 +54,35 @@ export default { commands: { try: async ({ dataDir }) => {
 /** What the Node that is here does not keep a plugin from. It fails when that is something without which no plugin may run. */
 export type FindGaps = () => Promise<PluginGap[]>;
 
-let found: Promise<PluginGap[]> | undefined;
-/** Found out once, with the Node and the arguments that every plugin gets, and not looked up by version: a fix or a fault can be in any. */
-export const findGaps: FindGaps = () => (found ??= tryAll().catch((error: Error) => { found = undefined; throw error; }));
+let tried: { node: string; held: Promise<Record<string, unknown>> } | undefined;
+/** Tried out once, with the Node and the arguments that every plugin gets, and not looked up by version: a fix or a fault can be in any. */
+export const findGaps: FindGaps = async () => {
+  // An update can put another Node there while solumd runs, and the next plugin would get that one.
+  const { ino, size, mtimeMs } = statSync(process.execPath), node = [ino, size, mtimeMs].join();
+  if (tried?.node !== node) tried = { node, held: tryAll() };
+  const mine = tried;
+  try {
+    return gapsOf(await mine.held, process.version);
+  } catch (error) {
+    // It could not even start. That can be for this moment only. An answer that is not enough stays one.
+    void mine.held.catch(() => { if (tried === mine) tried = undefined; });
+    throw error;
+  }
+};
 
-async function tryAll(node = process.version): Promise<PluginGap[]> {
+async function tryAll(): Promise<Record<string, unknown>> {
   const copy = {
     dir: "", digest: "", files: new Map([["try.mjs", Buffer.from(TRIES)]]),
-    manifest: { apiVersion: PLUGIN_API_VERSION, id: "solum-check", name: `Node.js ${node}`, version: "1", description: "", entry: "try.mjs", permissions: [], contributes: { commands: [], panels: [], jobs: [] } },
+    manifest: { apiVersion: PLUGIN_API_VERSION, id: "solum-check", name: `Node.js ${process.version}`, version: "1", description: "", entry: "try.mjs", permissions: [], contributes: { commands: [], panels: [], jobs: [] } },
   } satisfies PluginCopy;
   // It asks solumd for nothing.
   const run = new PluginProcess(copy, async () => null, () => {});
-  let held: Record<string, unknown>;
   try {
-    held = (await run.call("command.run", { id: "try" }) ?? {}) as Record<string, unknown>;
+    return (await run.call("command.run", { id: "try" }) ?? {}) as Record<string, unknown>;
   } finally {
     run.stop();
     await run.gone;
   }
-  return gapsOf(held, node);
 }
 
 export function gapsOf(held: Record<string, unknown>, node: string): PluginGap[] {

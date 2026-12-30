@@ -128,7 +128,7 @@ The process runs under the [permission model of Node.js](https://nodejs.org/api/
 
 | It is not kept from | What that means |
 | --- | --- |
-| The network, with connections of every kind, names, and sockets that are files | It can send away whatever it gets. It can call the local address of Solum, which trusts [programs of the user](security.md#known-limits), and read and change everything there, whatever the permissions say. It can also make the file of a socket outside its folder, but not write into one |
+| The network, with connections of every kind, names, and sockets that are files | It can send away whatever it gets. It can call the local address of Solum, which trusts [programs of the user](security.md#known-limits), and read and change everything there, whatever the permissions say. It can also make the file of a socket outside its folder, and talk to a program that listens on one |
 | What the system tells every program | The name of the user and of the computer, its network addresses, the version of Node |
 | Filling its temporary folder, taking memory outside of its JavaScript objects, and keeping a processor busy | Until it is stopped: after 15 seconds without an answer, or a minute without use |
 | Faults of Node.js and V8 | Node.js itself says that its model is for code that you trust, and no protection from code that is made to get out |
