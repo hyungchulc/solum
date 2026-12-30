@@ -305,7 +305,7 @@ describe("connecting an Agent Memory Forest", () => {
     for (const id of ["nightly_maintenance", "retrieval_eval", "answer_eval"]) {
       expect(await scheduler.runJobNow(id, hub)).toMatchObject({ status: "ok", summary: expect.stringContaining("Skipped") });
     }
-    expect(await scheduler.runJobNow("brief", hub)).toMatchObject({ status: "ok", metrics: { fileCount: 3 } });
+    expect(await scheduler.runJobNow("brief", hub)).toMatchObject({ status: "ok", metrics: { told: 0 } });
     db.close();
   });
 

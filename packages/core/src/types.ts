@@ -722,6 +722,8 @@ export interface SolumSettings {
     timeZone: string;
     /** A memory eval with a lower score than this is a notice. 0 means none is. */
     evalAlertPct: number;
+    /** Writes the first lines of the morning brief. Empty means that no model does, and nothing of it is sent. */
+    briefModel: string;
   };
   privacy: {
     /** Restricts Home chat only, including queued chat. */
