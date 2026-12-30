@@ -556,7 +556,7 @@ export const api = {
   unignoreModelSuggestion: (model: {provider:string;modelId:string}) => request<{reopened:boolean;state:ModelUpdateState}>('models/suggestions/unignore','POST',{provider:model.provider,modelId:model.modelId},undefined,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
-  installState: (signal?:AbortSignal) => request<{install:AiInstallState|null}>('onboarding/install','GET',undefined,signal),
+  installState: (signal?:AbortSignal) => request<{install:AiInstallState|null}>('onboarding/install','GET',undefined,signal,ASKED),
   installAi: (ai:string) => request<{install:AiInstallState}>('onboarding/install','POST',{id:ai},undefined,ASKED),
   /** Opens the maker's page in the browser, through the program itself. */
   signInAi: (ai:string,after?:string) => request<{install:AiInstallState}>('onboarding/install/sign-in','POST',{id:ai,...(after&&{after})},undefined,ASKED),

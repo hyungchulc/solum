@@ -168,7 +168,7 @@ export function canInstall(id: string, { platform = process.platform, release: v
  * afterwards whether somebody is signed in.
  */
 export class AiInstaller {
-  private now?: AiInstallState & { stop: AbortController };
+  private now?: AiInstallState & { stop: AbortController; scope: string };
   private readonly tools: InstallTools;
   private running?: Promise<void>;
 
@@ -176,45 +176,64 @@ export class AiInstaller {
     this.tools = { fetch, home: homedir(), platform: process.platform, release: release(), arch: process.arch, codesign: "/usr/bin/codesign", ...tools };
   }
 
-  state(): AiInstallState | null {
+  /**
+   * Ends what is here and drops it, stopping it if it is still going. Used when the workspace generation it was begun for is gone.
+   * The work that is stopped can never put its state, or a sign-in, into a later one.
+   */
+  discard(): void {
+    const now = this.now;
+    this.now = undefined;
+    if (now && !ENDS.includes(now.step)) now.stop.abort();
+  }
+  /** Anything begun for another workspace generation or account belongs there, and is dropped before this one looks at it. */
+  private claim(scope?: string): void {
+    if (scope !== undefined && this.now && this.now.scope !== scope) this.discard();
+  }
+
+  state(scope?: string): AiInstallState | null {
+    this.claim(scope);
     if (!this.now) return null;
     const { id, step, problem, installed, run, unchecked } = this.now;
     return { id, step, run, ...(unchecked && { unchecked }), ...(problem && { problem }), ...(installed && { installed }) };
   }
 
-  start(id: InstallableId): AiInstallState {
+  start(id: InstallableId, scope?: string): AiInstallState {
     if (!canInstall(id, this.tools)) throw told(Error, "Solum cannot install this here. Use the page of its maker.");
-    return this.begin(id, "check", (now) => this.install(now));
+    return this.begin(id, "check", (now) => this.install(now), scope);
   }
 
   /**
    * With `after`, it goes on from exactly that installation, and only with the program that this has put there and macOS has checked.
    * Without, somebody has pressed the button of a program that is here, which can be one from elsewhere.
    */
-  signIn(id: InstallableId, after?: string): AiInstallState {
-    if (after !== undefined && !this.awaits(id, after)) throw told(Error, "This installation is over. Press the button to sign in.");
-    return this.begin(id, "check", (now) => this.login(now, after !== undefined));
+  signIn(id: InstallableId, after?: string, scope?: string): AiInstallState {
+    if (after !== undefined && !this.awaits(id, after, scope)) throw told(Error, "This installation is over. Press the button to sign in.");
+    return this.begin(id, "check", (now) => this.login(now, after !== undefined), scope);
   }
 
-  private begin(id: InstallableId, step: AiInstallStep, work: (now: NonNullable<AiInstaller["now"]>) => Promise<AiInstallStep>): AiInstallState {
+  private begin(id: InstallableId, step: AiInstallStep, work: (now: NonNullable<AiInstaller["now"]>) => Promise<AiInstallStep>, scope?: string): AiInstallState {
+    this.claim(scope);
     if (this.busy) throw told(Error, "Another AI is being installed. Wait until that is done, or stop it.");
-    const now = this.now = { id, step, run: randomUUID(), stop: new AbortController() };
+    const now = this.now = { id, step, run: randomUUID(), stop: new AbortController(), scope: scope ?? "" };
     this.running = work(now).then((end) => this.end(now, end), (error: unknown) => {
       if (now.stop.signal.aborted) this.end(now, "stopped");
       else this.end(now, "failed", textOf(error) ?? { key: "The installation stopped: {reason}", params: { reason: failureCode(error) } });
     });
-    return this.state()!;
+    return this.state(scope)!;
   }
 
-  /** Whether this installation has just ended, and nothing has happened since. */
-  awaits(id: InstallableId, run: string): boolean { return this.now?.id === id && this.now.run === run && this.now.step === "installed"; }
+  /** Whether this installation has just ended for this same workspace generation, and nothing has happened since. */
+  awaits(id: InstallableId, run: string, scope?: string): boolean { this.claim(scope); return this.now?.id === id && this.now.run === run && this.now.step === "installed"; }
   get busy(): boolean { return !!this.now && !ENDS.includes(this.now.step); }
+  /** Whether an installation is under way for this workspace generation and account. */
+  busyFor(scope?: string): boolean { this.claim(scope); return this.busy; }
 
   /** What is there by then stays. One that has just been installed is not gone on with either. */
-  stop(): AiInstallState | null {
+  stop(scope?: string): AiInstallState | null {
+    this.claim(scope);
     if (this.busy) this.now!.stop.abort();
     else if (this.now?.step === "installed") this.now.step = "stopped";
-    return this.state();
+    return this.state(scope);
   }
   /** For the end of solumd, and for tests. */
   async settled(): Promise<void> { await this.running; }

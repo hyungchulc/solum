@@ -1962,7 +1962,10 @@ describe("models", () => {
       for (const id of ["grok", "toString", "https://example.com/install.sh"]) expect((await call("POST", route, { id }, { "X-Solum-Request": "1" })).status).toBe(400);
     }
     expect((await call("POST", "/api/onboarding/install/stop")).status).toBe(403);
-    expect(await ok("GET", "/api/onboarding/install")).toEqual({ install: null });
+    // Reading the state is for the app's own authenticated connection as well.
+    expect((await call("GET", "/api/onboarding/install")).status).toBe(403);
+    expect((await call("GET", "/api/onboarding/install", undefined, ASKED)).status).toBe(403);
+    expect((await call("GET", "/api/onboarding/install", undefined, { ...ASKED, "X-Solum-Workspace": ctx.workspaceKey })).status).toBe(403);
   });
 
   it("lets only the model search the web that the user allowed", async () => {

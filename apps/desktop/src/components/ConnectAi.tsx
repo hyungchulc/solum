@@ -25,7 +25,7 @@ export function ConnectAi({ clis, checked, shown, ready, onBusy }: {
 }) {
   const { t, locale } = useI18n(), api = useApi()
   const [state, setState] = useState<AiInstallState | null>(null), [failure, setFailure] = useState('')
-  const alive = useRef(true), told = useRef(ready); told.current = ready
+  const alive = useRef(true), told = useRef(ready), bound = useRef(api); told.current = ready
   const busy = isBusy(state), products = new Map(clis.flatMap(cli => cli.install ? [[cli.id, cli.install] as const] : []))
   const take = useCallback((next: AiInstallState | null, mine = true) => {
     if (!alive.current) return
@@ -34,15 +34,25 @@ export function ConnectAi({ clis, checked, shown, ready, onBusy }: {
   }, [])
   useEffect(() => {
     alive.current = true
+    // What was shown for another workspace is not this one's: read its own state, and only follow one that is under way.
+    const changed = bound.current !== api
+    bound.current = api
+    let live = true
+    if (changed) { setState(null); setFailure('') }
     // One can be under way already, such as when the window was opened again.
-    api.installState().then(({ install }) => { if (isBusy(install)) take(install) }).catch(() => undefined)
-    return () => { alive.current = false }
+    api.installState().then(({ install }) => {
+      if (!live || !alive.current) return
+      if (isBusy(install)) take(install)
+      else if (changed) setState(null)
+    }).catch(() => undefined)
+    return () => { live = false; alive.current = false }
   }, [api, take])
   useEffect(() => onBusy(busy), [busy, onBusy])
   useEffect(() => {
     if (!busy) return
-    const timer = setInterval(() => void api.installState().then(({ install }) => take(install)).catch(() => undefined), 1000)
-    return () => clearInterval(timer)
+    let live = true
+    const timer = setInterval(() => void api.installState().then(({ install }) => { if (live) take(install) }).catch(() => undefined), 1000)
+    return () => { live = false; clearInterval(timer) }
   }, [api, busy, take])
   const act = async (ask: () => Promise<{ install: AiInstallState | null }>) => {
     setFailure('')
@@ -65,7 +75,7 @@ export function ConnectAi({ clis, checked, shown, ready, onBusy }: {
     const go = () => { if (document.visibilityState !== 'visible' || next.current !== mine) return; next.current = undefined; signIn(state.id, state.run) }
     go(); document.addEventListener('visibilitychange', go)
     return () => document.removeEventListener('visibilitychange', go)
-  }, [state])
+  }, [state, api])
   // What was begun for another workspace is not gone on with in this one.
   useEffect(() => () => { next.current = undefined }, [api])
   const install = state && products.get(state.id), names = install ? { product: install.product, maker: install.maker } : undefined

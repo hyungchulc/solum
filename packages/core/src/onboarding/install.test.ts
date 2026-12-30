@@ -197,6 +197,46 @@ describe("a sign-in", () => {
     await new Promise((resolve) => setTimeout(resolve, 2300));
     expect((await readdir(home)).includes("late")).toBe(false);
   });
+
+  it("goes on only for the same workspace generation and program, with exactly the run that ended", async () => {
+    await put("claude");
+    const installer = await make();
+    installer.start("claude", "workspace-one"); await installer.settled();
+    const { run } = installer.state("workspace-one")!;
+    // Another program does not match, and does not end the installation for its own.
+    expect(installer.awaits("codex", run, "workspace-one")).toBe(false);
+    expect(installer.awaits("claude", run, "workspace-one")).toBe(true);
+    installer.signIn("claude", run, "workspace-one"); await installer.settled();
+    expect(seen(installer)).toEqual({ id: "claude", step: "done", installed: true });
+    expect(await lines("calls")).toEqual(["--version", "auth status", "auth login", "auth status"]);
+    // It counted once for that workspace generation.
+    expect(() => installer.signIn("claude", run, "workspace-one")).toThrow("This installation is over");
+  });
+
+  it("drops what another workspace generation may not read, stop or go on with", async () => {
+    await put("claude");
+    const installer = await make();
+    installer.start("claude", "workspace-one"); await installer.settled();
+    const { run } = installer.state("workspace-one")!;
+    // Another workspace generation asks: what was begun for the first one is gone, and no sign-in is started for it.
+    expect(installer.state("workspace-two")).toBeNull();
+    expect(installer.state("workspace-one")).toBeNull();
+    expect(installer.awaits("claude", run, "workspace-one")).toBe(false);
+    expect(() => installer.signIn("claude", run, "workspace-one")).toThrow("This installation is over");
+    expect(installer.stop("workspace-one")).toBeNull();
+    expect(await lines("calls")).toEqual(["--version"]);
+  });
+
+  it("stops and drops an installation that is under way when its workspace is discarded", async () => {
+    await put("claude", `#!/bin/sh\ntrap '' TERM\necho "$@" >> "$HOME/calls"\nsleep 1; sleep 1; touch "$HOME/late"`);
+    const installer = await make(); installer.signIn("claude", undefined, "workspace-one");
+    await vi.waitFor(async () => expect(await lines("calls")).toEqual(["auth status"]), { timeout: 5000 });
+    installer.discard();
+    expect(installer.state("workspace-one")).toBeNull();
+    await installer.settled();
+    await new Promise((resolve) => setTimeout(resolve, 2300));
+    expect((await readdir(home)).includes("late")).toBe(false);
+  });
 });
 
 describe("nothing is started", () => {

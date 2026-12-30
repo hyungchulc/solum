@@ -16,7 +16,7 @@ import {
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   FolderSync, tryPrivateMode, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
@@ -98,6 +98,8 @@ export interface SolumContext {
   repriseImport: RepriseImport;
   /** Models that Ollama is getting for Solum. */
   modelDownloads: ModelDownloads;
+  /** Installs and signs in to an AI for this workspace. Each run belongs to the workspace generation that began it. */
+  aiInstaller: AiInstaller;
   /** Wired at context creation: refuses referenced local models and serializes deletion against new model sends. */
   modelDeletionGuard?: ModelDeletionGuard;
   dataExport: DataExport;
@@ -224,6 +226,7 @@ export async function createSolumContext(
     /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean;
     /** Test seam: classifies the workspace folder instead of probing the real one. */ filesystem?: (path: string) => WorkspaceFilesystem;
     /** Whose CLIs these are. */ cliPlace?: CliPlace;
+    /** Test seam: what the AI installer sees of this computer. */ installTools?: Partial<InstallTools>;
     /** Managed packaged startup must not run previously enabled integrations before Setup. */ deferUntilOnboarding?: boolean;
     /** Explicit fixture opt-in/opt-out; normally only a genuinely new workspace gets samples. */ seedDemo?:boolean;
   } = {},
@@ -361,7 +364,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins: new AppPlugins(db),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => setupReady()&&getSettings(db).connections.mcpServerEnabled, connectionToolsOf(db), () => inboxForestToolsOf(ctx)), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => setupReady()&&getSettings(db).connections.mcpServerEnabled, connectionToolsOf(db), () => inboxForestToolsOf(ctx)), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -482,6 +485,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     mcpListeners: new McpListeners({ db, memoryHub: unavailable("memoryHub") as MemoryHub, followSettings: async () => {} }),
     dataExport,
     modelDownloads,
+    aiInstaller: unavailable("aiInstaller") as AiInstaller,
     appPlugins,
     places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
     live: new LiveBoard(), liveCalls: new Map(),
@@ -2273,19 +2277,44 @@ async function onboardingSignIn({ ctx, signal }: RouteCall) {
   return onboardingLook(ctx, signal, true);
 }
 
-// One for all workspaces, because the programs belong to the computer.
-const installer = new AiInstaller();
+/**
+ * The workspace generation that an installer request is for. The installer belongs to one context, and what it began belongs to
+ * that workspace generation (workspaceKey includes the restored-copy generation). Another workspace, or a backup restored in this
+ * one, is refused before the installer is read, stopped or gone on with, and what the old generation had begun is dropped.
+ */
+const currentInstallerWorkspace = (ctx: SolumContext): string => {
+  if (ctx.recoveryOnly) throw new HttpError(409, RECOVERY_ONLY_MESSAGE);
+  const current = workspaceKey(ctx.db);
+  if (current !== ctx.workspaceKey) {
+    ctx.aiInstaller.discard();
+    throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
+  }
+  return current;
+};
 /** What is started is in the audit log, under the name that the button had. Only the app itself can ask, for the workspace that it shows. */
 const withInstaller = (what: "install" | "signIn"): Handler => ({ ctx, body, taskAuthorized }) => {
   const id = reqString(body, "id");
   if (!isInstallable(id)) throw new InputError("Solum has no installer for this.");
+  const workspace = currentInstallerWorkspace(ctx);
   if (!taskAuthorized) throw refuse(403, "Solum cannot install this here. Use the page of its maker.");
-  if (installer.busy) throw refuse(409, "Another AI is being installed. Wait until that is done, or stop it.");
+  const installer = ctx.aiInstaller;
+  if (installer.busyFor(workspace)) throw refuse(409, "Another AI is being installed. Wait until that is done, or stop it.");
   const after = what === "signIn" ? optString(body, "after") : undefined;
-  if (after !== undefined && !installer.awaits(id, after)) throw refuse(409, "This installation is over. Press the button to sign in.");
+  if (after !== undefined && !installer.awaits(id, after, workspace)) throw refuse(409, "This installation is over. Press the button to sign in.");
   const { product }: Installer = INSTALLERS[id];
   authorizeUserAction(ctx, "shell_exec", what === "install" ? `Install ${product}` : `Sign in to ${product}`);
-  return { install: what === "install" ? installer.start(id) : installer.signIn(id, after) };
+  return { install: what === "install" ? installer.start(id, workspace) : installer.signIn(id, after, workspace) };
+};
+/** The installation of this workspace generation only. Nothing begun for another one is read or stopped. */
+const readInstaller = ({ ctx, taskAuthorized }: RouteCall) => {
+  const workspace = currentInstallerWorkspace(ctx);
+  if (!taskAuthorized) throw new HttpError(403, "Authenticated workspace request required.");
+  return { install: ctx.aiInstaller.state(workspace) };
+};
+const stopInstaller = ({ ctx, taskAuthorized }: RouteCall) => {
+  const workspace = currentInstallerWorkspace(ctx);
+  if (!taskAuthorized) throw new HttpError(403, "Authenticated workspace request required.");
+  return { install: ctx.aiInstaller.stop(workspace) };
 };
 
 async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignIn: boolean) {
@@ -2817,10 +2846,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("GET", "/api/onboarding", onboardingConnections),
   route("GET", "/api/onboarding/sign-in", startsPrograms(onboardingSignIn)),
-  route("GET", "/api/onboarding/install", () => ({ install: installer.state() })),
+  route("GET", "/api/onboarding/install", readInstaller),
   route("POST", "/api/onboarding/install", startsPrograms(withInstaller("install"))),
   route("POST", "/api/onboarding/install/sign-in", startsPrograms(withInstaller("signIn"))),
-  route("POST", "/api/onboarding/install/stop", startsPrograms(() => ({ install: installer.stop() }))),
+  route("POST", "/api/onboarding/install/stop", startsPrograms(stopInstaller)),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   // A connected Agent Memory Forest answers these through its own command.

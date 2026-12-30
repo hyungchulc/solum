@@ -3,8 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import type { AiInstallState } from '../../../packages/core/src/onboarding/install'
-import { api, type Bootstrap, type OnboardingConnections } from './api'
+import { api, apiOf, showWorkspace, type Bootstrap, type OnboardingConnections } from './api'
 import { OnboardingModal } from './components/OnboardingModal'
+import { WorkspaceApi } from './workspace'
 
 const installs = { claude: { product: 'Claude Code', maker: 'Anthropic', page: 'https://example.com/claude', from: 'downloads.claude.ai' }, codex: { product: 'Codex', maker: 'OpenAI', page: 'https://example.com/codex', from: 'releases.openai.com' } }
 /** What this pretended computer has. */
@@ -35,7 +36,7 @@ beforeEach(() => {
   install = vi.spyOn(api, 'installAi').mockImplementation(async id => { now = { id: id as 'claude', run: 'r', step: 'download' }; return { install: { ...now } } })
   signIn = vi.spyOn(api, 'signInAi').mockImplementation(async id => { now = { id: id as 'claude', run: 'r', step: 'sign_in', installed: true }; return { install: { ...now } } })
 })
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); showWorkspace(undefined); vi.useRealTimers(); vi.restoreAllMocks() })
 const goes = async (next: AiInstallState, text: string) => { now = next; await act(async () => { await vi.advanceTimersByTimeAsync(1100) }); expect(await screen.findByText(text)).toBeTruthy() }
 
 describe('Setup without an AI', () => {
@@ -136,6 +137,21 @@ describe('Setup without an AI', () => {
     await goes({ id: 'claude', run: 'r', step: 'installed', installed: true }, 'Claude Code is installed.'); expect(signIn).not.toHaveBeenCalled()
     seen = 'visible'; await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
     expect(signIn).toHaveBeenCalledExactlyOnceWith('claude', 'r')
+  })
+
+  it('does not go on with the installation of another workspace', async () => {
+    // The window shows one workspace, and then another one, while the first one's installation ends.
+    showWorkspace('one')
+    const ui = (key: string) => <WorkspaceApi value={apiOf(key)}><OnboardingModal data={data()} refresh={async () => {}} defaultModel="solum-local" firstRun close={() => {}} complete={() => {}}/></WorkspaceApi>
+    const view = render(ui('one'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Install Claude Code' }))
+    await screen.findByText('Getting Claude Code from Anthropic…')
+    showWorkspace('two'); view.rerender(ui('two'))
+    has.claude = { installed: true, signedIn: false }
+    now = { id: 'claude', run: 'r', step: 'installed', installed: true }
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(signIn).not.toHaveBeenCalled()
+    expect(screen.queryByText('Claude Code is installed.')).toBeNull()
   })
 
   it('goes on with one that was under way before', async () => {
