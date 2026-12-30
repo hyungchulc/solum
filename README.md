@@ -346,6 +346,7 @@ pnpm test
 - [Removing Solum](docs/removing-solum.md)
 - [Native Packaging](docs/daemon-packaging.md)
 - [Packaged App Verification](docs/packaged-verification.md)
+- [Speed and Its Budgets](docs/performance.md)
 - [Security Boundaries](docs/security.md)
 - [Incognito](docs/incognito.md)
 - [Roadmap](docs/ROADMAP.md)
