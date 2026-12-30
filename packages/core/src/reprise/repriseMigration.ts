@@ -83,7 +83,7 @@ const EXTENSIONS: Record<string, string> = {
 const SQLITE_HEADER = "SQLite format 3\0";
 const DB_EXTENSIONS = new Set([".db", ".sqlite", ".sqlite3"]);
 // Reprise itself stores both screen OCR and meeting transcripts in `moments`.
-const CAPTURE_TABLES = ["moments", "captures", "frames", "transcripts"] as const;
+export const CAPTURE_TABLES = ["moments", "captures", "frames", "transcripts"] as const;
 
 // Export layouts vary, so each field takes the first column that exists and has a value.
 const COLUMNS = {
@@ -136,7 +136,7 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function detectFormat(path: string): Promise<"sqlite" | "jsonl" | "unreadable"> {
+export async function detectFormat(path: string): Promise<"sqlite" | "jsonl" | "unreadable"> {
   const file = await open(path, "r");
   try {
     const { buffer, bytesRead } = await file.read(Buffer.alloc(4096), 0, 4096, 0);
