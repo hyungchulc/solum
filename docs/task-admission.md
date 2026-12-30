@@ -193,7 +193,7 @@ workers with it, so a follow-up finds what each of them returned.
 
 A worker that needs one that did not succeed is `held` with `dependency_failed` once
 nothing else runs. When it is certain that the one before it was never sent, the run is
-`finished` and not `uncertain`, so it does not block the next Task.
+`finished` and not `uncertain`, so nobody has to review it.
 
 Not there: workers of other providers or on this computer, a worker that gets the result
 of another one, a yes for more than one Task, and a request that is made up for after a
@@ -291,8 +291,10 @@ Tasks and sets the same mark where the outcome is unclear.
 - A program that the dead solumd had started can have gone on alone. Its worker row
   keeps its lease, and the Task can be reviewed once the last lease is over. The
   preview says until when (`waitUntil`). Its answer reaches nobody.
-- The bell tells it once, by the ID of the run: Solum stopped, and the Task may have
-  done a part of its work.
+- The user hears of it once. After a crash the notice about that stop names the Task,
+  see [recovery.md](recovery.md), and the Task has no entry of its own in the bell.
+  After an ordinary quit the bell says that Solum stopped and that the Task may have
+  done a part of its work. Who has seen either is not told again at a later start.
 - Nobody else settles a `running` start: not `solum-mcp`, not a second
   `TaskLifecycle` on the same database, and not a look at the Task. As long as the
   start is `running`, they also leave the leases of its workers alone.
@@ -310,6 +312,7 @@ for workers, because it would count sleep; the dispatcher stops the program.
 
 - `lease_until` is a time by the clock on the wall for whoever comes after a crash. The
   owner moves it on after a sleep and never ends its own worker by it.
+- The last step, which puts the results together, has its deadline in working time too.
 - A worker that works for longer than its deadline is stopped as before. Stopping a
   program takes up to five seconds, so the run waits up to six for it. A valid answer
   that comes after the deadline counts, as long as the row still belongs to that claim

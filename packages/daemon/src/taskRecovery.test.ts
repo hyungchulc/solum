@@ -62,7 +62,7 @@ const look = async (id: string) => (await call("GET", `/api/task-runs/${id}`)).d
 const begin = async (id: string) => call("POST", `/api/task-runs/${id}/start`, { payloadDigests: (await look(id)).payloads.map(({ digest }: any) => digest), acceptsSoftBudget: true });
 /** Every request that a stand-in got, by what it was asked to do. */
 const asked = () => existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8").split("\n").filter(Boolean) : [];
-const told = async () => (await call("GET", "/api/notices")).data.notices.filter(({ kind }: any) => kind === "task_ended");
+const told = async () => (await call("GET", "/api/notices")).data.notices.filter(({ kind }: any) => kind === "task_ended" || kind === "stopped");
 const pids = () => existsSync(join(bin, "pids")) ? readFileSync(join(bin, "pids"), "utf8").split("\n").filter(Boolean).map(Number) : [];
 const lives = (pid: number) => { try { process.kill(pid, 0); return !/^State:\s+Z/m.test(existsSync(`/proc/${pid}/status`) ? readFileSync(`/proc/${pid}/status`, "utf8") : ""); } catch { return false; } };
 /** Straight from the disk, while solumd is not there. */
@@ -124,7 +124,10 @@ it("settles a Task that was cut off by a crash: told once, reviewed when its tim
   await start();
   const seen = await look(old);
   expect(seen).toMatchObject({ start: "uncertain", reconciliation: { eligible: false, reason: "worker_still_claimed", cutOff: true, waitUntil: before.workers[0]!.lease_until }, workerSummary: { sending: 0, uncertain: 1 } });
-  expect(await told()).toMatchObject([{ id: `task:${old}`, outcome: "unclear", cutOff: true, seen: false }]);
+  // The notice about the crash names it, so it has none of its own.
+  const [stop, ...more] = await told();
+  expect(stop).toMatchObject({ kind: "stopped", seen: false, work: [{ kind: "task", title: "Synthetic task old" }] });
+  expect(more).toEqual([]);
   // Another Task does not wait, although the program of the old one still goes on.
   expect(lives(pids()[0]!)).toBe(true);
   writeFileSync(join(bin, "go-new"), "");
@@ -136,19 +139,22 @@ it("settles a Task that was cut off by a crash: told once, reviewed when its tim
   await vi.waitFor(() => expect(lives(pids()[0]!)).toBe(false), { timeout: 5_000 });
   expect((await look(old)).start).toBe("uncertain");
 
-  await call("POST", "/api/notices/seen", { ids: [`task:${old}`, `task:${next}`] });
+  // The app shows the notice about the crash, and the user closes it.
+  for (const as of ["told", "closed"]) expect((await call("PUT", "/api/recovery/stop", { id: stop.id.slice("stop:".length), as })).status).toBe(200);
+  await call("POST", "/api/notices/seen", { ids: [`task:${next}`] });
   await end("SIGKILL");
   const after = rows(old);
   expect(after.start).toMatchObject({ state: "uncertain", cut_off: 1, reserved_cost: 3000 });
   expect(after.tokens).toEqual(before.tokens);
   expect(after.workers.map(({ reserved_tokens, reserved_cost_micros }) => [reserved_tokens, reserved_cost_micros])).toEqual(before.workers.map(({ reserved_tokens, reserved_cost_micros }) => [reserved_tokens, reserved_cost_micros]));
   await start();
-  expect((await told()).filter(({ seen }: any) => !seen)).toEqual([]);
-  expect((await told()).find(({ id }: any) => id === `task:${old}`).at).toBe(after.start.finished_at);
+  // The second stop has cut nothing off and takes the place of the first. The old Task is in the bell now, and no news.
+  expect((await told()).filter(({ seen }: any) => !seen)).toMatchObject([{ kind: "stopped", work: [] }]);
+  expect((await told()).find(({ id }: any) => id === `task:${old}`)).toMatchObject({ outcome: "unclear", cutOff: true, seen: true, at: after.start.finished_at });
 
   const ready = await vi.waitFor(async () => { const now = await look(old); expect(now.reconciliation.eligible).toBe(true); return now; }, { timeout: 12_000, interval: 200 });
   expect((await call("POST", `/api/task-runs/${old}/reconcile`, { receiptDigest: ready.reconciliation.digest, acknowledgesPossibleDelivery: true })).data.reconciliation.reason).toBe("acknowledged");
-  expect((await told()).map(({ id }: any) => id)).toEqual([`task:${next}`]);
+  expect((await told()).filter(({ kind }: any) => kind === "task_ended").map(({ id }: any) => id)).toEqual([`task:${next}`]);
   expect(asked()).toEqual(["old one", "new one"]);
 });
 
