@@ -656,9 +656,9 @@ describe("a restore", () => {
   });
 
   // A saved answer eval case is asked again by itself on each Answer Eval, with the model that it stores. A choice in a backup is no new yes to send it.
-  const insertCase = (id: string, runWith = "claude") => db.sqlite.prepare(
-    "INSERT INTO answer_eval_cases (id, created_at, updated_at, question, cited, model, task, rules, expectation, source, run_with, on_device) VALUES (?, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z', 'When does the heron fly?', ?, 'claude', NULL, NULL, ?, ?, ?, 0)")
-    .run(id, JSON.stringify({ recordIds: [], pageIds: [] }), JSON.stringify({ kind: "says-it-does-not-know" }), JSON.stringify({ feedbackId: "f", conversationId: "c", turnId: "t", rating: "down" }), runWith);
+  const insertCase = (id: string, runWith = "claude", question = "When does the heron fly?") => db.sqlite.prepare(
+    "INSERT INTO answer_eval_cases (id, created_at, updated_at, question, cited, model, task, rules, expectation, source, run_with, on_device) VALUES (?, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z', ?, ?, 'claude', NULL, NULL, ?, ?, ?, 0)")
+    .run(id, question, JSON.stringify({ recordIds: [], pageIds: [] }), JSON.stringify({ kind: "says-it-does-not-know" }), JSON.stringify({ feedbackId: "f", conversationId: "c", turnId: "t", rating: "down" }), runWith);
   const runnerOfCase = (id: string) => (db.sqlite.prepare("SELECT run_with FROM answer_eval_cases WHERE id = ?").get(id) as { run_with: string } | undefined)?.run_with;
 
   it("asks no model elsewhere for a saved case that this workspace deleted or set back to Solum Local, though Answer Eval stayed on", async () => {
@@ -675,7 +675,7 @@ describe("a restore", () => {
     db.sqlite.prepare("UPDATE answer_eval_cases SET run_with = 'solum-local' WHERE id = 'set-back'").run();
     await prepareRestore(db, folder, name);
     db.close();
-    expect(await applyRestore(workspace)).toMatchObject({ done: true });
+    expect(await applyRestore(workspace)).toMatchObject({ done: true, casesHere: ["deleted", "set-back"] });
     await open();
     expect([runnerOfCase("deleted"), runnerOfCase("set-back"), view().steps.map(({ kind, enabled }) => [kind, enabled])])
       .toEqual(["solum-local", "solum-local", [["answer_eval", true]]]);
@@ -696,12 +696,48 @@ describe("a restore", () => {
     const { name } = await createBackup(db, folder);
     await prepareRestore(db, folder, name);
     db.close();
-    expect(await applyRestore(workspace)).toMatchObject({ done: true });
+    const done = await applyRestore(workspace);
+    expect(done).toMatchObject({ done: true });
+    expect(done!.casesHere).toBeUndefined();
     await open();
     expect(runnerOfCase("kept")).toBe("claude");
     const ran = await run();
     expect(ran).toMatchObject({ status: "ok", metrics: { savedCases: 1 } });
     expect(asked()).toHaveLength(1);
+  });
+
+  it("sends no question of the backup that this workspace has with other words, another right answer or another model by now", async () => {
+    installClaude("The heron flies on Friday.");
+    const cases = () => new AnswerEvalCases(db);
+    cases();
+    save([step("answer_eval")]);
+    insertCase("kept", "claude", "Who feeds the heron?"); insertCase("and-back", "claude", "Where does the heron sleep?");
+    insertCase("reworded", "claude", "What did the doctor say about the heron?"); insertCase("other-answer"); insertCase("other-model"); insertCase("local", "solum-local");
+    const folder = join(dir, "backups");
+    mkdirSync(folder, { recursive: true });
+    const { name } = await createBackup(db, folder);
+    // The owner took the private words out, and Claude was picked for what is there now.
+    cases().update("reworded", { question: "What did the vet say?", runWith: "claude" });
+    cases().update("other-answer", { expectation: { kind: "expected-answer", text: "On Friday" } });
+    cases().update("other-model", { runWith: "codex" });
+    cases().update("local", { question: "Is it cold?", runWith: "claude" });
+    cases().update("and-back", { question: "Where?" }); cases().update("and-back", { question: "Where does the heron sleep?" });
+    await prepareRestore(db, folder, name);
+    db.close();
+    const done = (await applyRestore(workspace))!;
+    await open();
+    expect(done.casesHere!.sort()).toEqual(["other-answer", "other-model", "reworded"]);
+    expect(Object.fromEntries(cases().list().map(({ id, runWith }) => [id, runWith]))).toEqual({
+      kept: "claude", "and-back": "claude", reworded: "solum-local", "other-answer": "solum-local", "other-model": "solum-local", local: "solum-local" });
+    expect(cases().get("reworded")!.question).toBe("What did the doctor say about the heron?");
+    expect(await run()).toMatchObject({ status: "ok", metrics: { savedCases: 6 } });
+    expect(asked()).toHaveLength(2);
+    expect(JSON.stringify(asked())).not.toContain("doctor");
+    // A new yes for these words is all that it needs.
+    cases().update("reworded", { runWith: "claude" });
+    await run();
+    expect(asked()).toHaveLength(5);
+    expect(asked().filter(({ input }) => input.includes("doctor"))).toHaveLength(1);
   });
 
   it("runs a restored case on Solum Local when no state of before says what this workspace allows, also once Answer Eval is on again", async () => {
@@ -716,7 +752,7 @@ describe("a restore", () => {
     db.close();
     // The database of before cannot say what it allowed.
     writeFileSync(join(workspace, "solum.db"), Buffer.alloc(8192, 7));
-    expect(await applyRestore(workspace)).toMatchObject({ done: true });
+    expect(await applyRestore(workspace)).toMatchObject({ done: true, consentReset: true, casesHere: ["from-backup"] });
     await open();
     expect(runnerOfCase("from-backup")).toBe("solum-local");
     // The job and its step came back off with no state of before; turned on again they still send nothing elsewhere.

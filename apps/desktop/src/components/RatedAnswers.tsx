@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Download } from 'lucide-react'
 import type { Bootstrap, RatedAnswer } from '../api'
 import { useI18n } from '../i18n'
+import { saveFile } from '../desktopFiles'
 import { useApi } from '../workspace'
 import { REASONS } from './AnswerRating'
 import { Markdown } from './Markdown'
@@ -10,7 +11,7 @@ import { dialogPart } from './Part'
 import { Disclosure, errorMessage, Modal, stamp, useAction } from './ui'
 
 /** The answers that the user did not like, with what they were made from, so that it shows whether the model, the rules or the memory was at fault. */
-export const RatedAnswers = dialogPart(function RatedAnswers({ models, open, close }: { models: Bootstrap['models']; open: (chat: string) => void; close: () => void }) {
+export const RatedAnswers = dialogPart(function RatedAnswers({ models, open, close }: { models: Bootstrap['models']; /** Not where no chat can be opened. */ open?: (chat: string) => void; close: () => void }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [answers, setAnswers] = useState<RatedAnswer[]>()
@@ -22,12 +23,10 @@ export const RatedAnswers = dialogPart(function RatedAnswers({ models, open, clo
     api.ratedAnswers('down').then(({ answers }) => { if (current) setAnswers(answers) }, e => { if (current) setFailure(errorMessage(e)) })
     return () => { current = false }
   }, [api])
-  const save = () => run('export', async () => {
+  const save = (trusted: boolean) => run('export', async () => {
     const { jsonl } = await api.exportRated(answers!.map(({ id }) => id)), name = `solum-rated-answers-${new Date().toLocaleDateString('sv')}.jsonl`
-    const url = URL.createObjectURL(new Blob([jsonl], { type: 'application/x-ndjson;charset=utf-8' }))
-    Object.assign(document.createElement('a'), { href: url, download: name }).click()
-    setTimeout(() => URL.revokeObjectURL(url), 60_000)
-    setNote(t('{name} should be in your downloads now.', { name }))
+    const saved = await saveFile(api, name, new Blob([jsonl], { type: 'application/x-ndjson;charset=utf-8' }), trusted)
+    setNote(saved ? t('{name} should be in your downloads now.', { name: saved }) : '')
   })
   return <Modal title={t('Answers rated down')} close={close}><div className="space-y-4">
     {(failure || error) && <p role="alert">{failure || error}</p>}
@@ -39,9 +38,9 @@ export const RatedAnswers = dialogPart(function RatedAnswers({ models, open, clo
         {!!answer.pages.length && <Disclosure title={t('Memory pages ({count})', { count: answer.pages.length })}><ul>{answer.pages.map(page => <li key={page} className="break-all">{page}</li>)}</ul></Disclosure>}
         {!!answer.context.length && <Disclosure title={t('Context ({count})', { count: answer.context.length })}>{answer.context.map((text, index) => <p key={index} className="mt-2 break-words">{text}</p>)}</Disclosure>}
         {!!answer.rules?.length && <RulesUsed ids={answer.rules} models={models}/>}
-        <button type="button" className="btn" onClick={() => { close(); open(answer.conversationId) }}>{t('Open the chat “{title}”', { title: answer.chat })}</button>
+        {open && <button type="button" className="btn" onClick={() => { close(); open(answer.conversationId) }}>{t('Open the chat “{title}”', { title: answer.chat })}</button>}
       </li>)}</ul>
-      <div className="space-y-1"><button type="button" className="btn" disabled={!!busy} onClick={() => void save()}><Download/>{t('Save as JSONL for other tools')}</button>
+      <div className="space-y-1"><button type="button" className="btn" disabled={!!busy} onClick={event => void save(event.isTrusted)}><Download/>{t('Save as JSONL for other tools')}</button>
         <p className="muted">{t('Model, tokens, reason and rules of each, with the names of OpenTelemetry. The words of questions and answers are in it only while “Keep the exact words, too” is on in Settings, Privacy & Security.')}</p></div>
     </>}
     <p role="status">{note}</p>
