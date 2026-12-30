@@ -94,6 +94,7 @@ import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
 import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
+import type { ModelDefaultComparison, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
 import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
@@ -139,6 +140,31 @@ export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVers
 export type { AgentAsk, BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+export type { ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
+
+/** A new-model suggestion with its verified comparison against the current default model (#527, Slice 4). */
+export interface ModelSuggestion extends ModelUpdateSuggestion { comparison: ModelDefaultComparison }
+/** `GET /api/models/suggestions`: what the check announced and whether this call recorded the snapshot. Nothing is switched. */
+export interface ModelSuggestionsAnswer {
+  suggestions: ModelSuggestion[]
+  /** True when this check only recorded the models that are already there. */
+  baseline: boolean
+  checkedAt: string
+  /** False when Settings → Models ("Tell me about new models") switched detection off. */
+  enabled: boolean
+  /** True when this call recorded the snapshot, so the same models are not announced again. */
+  stored: boolean
+  mutedProviders: string[]
+}
+/** `GET /api/models/suggestions/summary`: a non-consuming count for a badge. */
+export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
+  baseline: boolean
+  checkedAt: string
+  enabled: boolean
+  mutedProviders: string[]
+}
+/** The three fields every decision route needs, exactly as the suggestion carried them. */
+export type ModelSuggestionDecision = Pick<ModelUpdateSuggestion, 'provider' | 'modelId' | 'fingerprint'>
 
 export interface Backups {
   workspace: string
@@ -396,6 +422,8 @@ async function fileAddress(attachment:string, signal?:AbortSignal):Promise<strin
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
 const id = encodeURIComponent
+/** The body that every suggestion decision route reads: the provider, the model id and the fingerprint the suggestion carried. */
+const modelDecision = ({provider,modelId,fingerprint}:ModelSuggestionDecision) => ({provider,modelId,fingerprint})
 
 export interface MemoryPageList {
   instance:string; readOnly:boolean
@@ -496,6 +524,22 @@ export const api = {
   /** With what the user has seen of it, so that nothing else is removed. */
   removeModel: async({name,digest,sizeBytes}:LocalModel,preview:{endpoint:string;generation:string}) => (await request<{local:LocalModels}>('local-models/remove','POST',{model:name,digest,sizeBytes,...preview},undefined,ASKED)).local,
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
+  /** New-model suggestions (#527). The summary is a non-consuming count for a badge: a poll never swallows a notice. */
+  modelSuggestionsSummary: (signal?:AbortSignal) => request<ModelSuggestionSummaryAnswer>('models/suggestions/summary','GET',undefined,signal),
+  /** Runs a check and records the snapshot of this workspace, so what it announces is not announced again. Nothing is switched. */
+  modelSuggestions: (signal?:AbortSignal) => request<ModelSuggestionsAnswer>('models/suggestions','GET',undefined,signal),
+  /** What the user ignored, dismissed or snoozed. A plain store read: no provider is checked and nothing is written. */
+  modelSuggestionState: (signal?:AbortSignal) => request<ModelSuggestionStateView>('models/suggestions/state','GET',undefined,signal),
+  /** Ignore this model: never ask about the same provider, model and version/capability again. */
+  ignoreModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/ignore','POST',modelDecision(suggestion),undefined,ASKED),
+  /** Dismiss this notice; the same version/capability stays quiet. */
+  dismissModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/dismiss','POST',modelDecision(suggestion),undefined,ASKED),
+  /** Dismiss exactly the suggestions listed (at most 200), in one atomic write. */
+  dismissAllModelSuggestions: (suggestions: readonly ModelSuggestionDecision[]) => request<{dismissed:number;state:ModelUpdateState}>('models/suggestions/dismiss-all','POST',{suggestions:suggestions.map(modelDecision)},undefined,ASKED),
+  /** Ask again after `until` (ISO time); without it solumd snoozes for 7 days. */
+  snoozeModelSuggestion: (suggestion: ModelSuggestionDecision, until?:string) => request<{state:ModelUpdateState}>('models/suggestions/snooze','POST',{...modelDecision(suggestion),...(until!==undefined&&{until})},undefined,ASKED),
+  /** Show again: clears the ignore, dismiss or snooze decision for this provider and model. */
+  unignoreModelSuggestion: (model: {provider:string;modelId:string}) => request<{reopened:boolean;state:ModelUpdateState}>('models/suggestions/unignore','POST',{provider:model.provider,modelId:model.modelId},undefined,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
   onboardingSignIn: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding/sign-in','GET',undefined,signal,ASKED),
