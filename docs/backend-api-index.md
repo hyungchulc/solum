@@ -69,7 +69,7 @@ Two header rules matter for wiring:
 
 Several stores create their table in the constructor (`CREATE TABLE IF NOT EXISTS`) the first time a handler
 opens them (`TaskRoutingStore` → `task_routing_audit`, `ForestProposals` → `forest_proposals`,
-`ForestReadGrants` → `forest_read_grants`, `ConnectorStore` → `connector_accounts`/`connector_services`,
+`ConnectorStore` → `connector_accounts`/`connector_services`,
 `PickedDriveFiles` → `drive_picked_files`, `CliPermissionStore` → `cli_permission_*`,
 `WorkspaceLayoutStore` → `workspace_layouts`). These tables are **not** in `OneDb`'s base schema. A read route
 that touches such a store therefore changes `sqlite_schema` on the first call in a fresh workspace even though
@@ -259,7 +259,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/chat/queue/:id` | — | write | — | — | Drops a queued chat request |
 | POST | `/api/conversations/:id/hold` | — | write | — | — | Marks a conversation changed and returns its queue |
 | POST | `/api/online` | — | pure | — | — | Hint that the app is online (nudges chat/channel queues) |
-| GET | `/api/conversations` | — | read | — | — | Lists conversations (`q`) |
+| GET | `/api/conversations` | — | read | — | — | Lists conversations (`q`). `shared` is the id of the one that Home shows |
 | GET | `/api/conversations/:id` | — | read | — | — | One conversation |
 | PATCH | `/api/conversations/:id` | — | write | — | — | Renames or changes a conversation |
 | DELETE | `/api/conversations/:id` | — | write | — | #385 | Deletes a conversation (the first of two registrations — the guard — answers; the duplicate at line 2732 is dead) |
@@ -335,19 +335,22 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/api/forest-grants` | — | read* | no secrets | **#524** · #533 | Every per-agent read grant in whatever state, and every one-time prompt, newest first. Scope words only (folders/tags), no page content |
-| PUT | `/api/forest-grants/:agentId` | — | write | no secrets | **#524** · #533 | The user's explicit yes for one agent: `{ scope: { kind: "all" \| "folders" \| "tags", … }, mode?, expiresAt?, agentName? }`; enabled at once (read-only by default), replaces an earlier grant. Audited |
-| POST | `/api/forest-grants/revoke-all` | — | write | no secrets | **#524** · #533 | Revokes every grant not yet revoked; returns `revoked` count |
-| POST | `/api/forest-grants/:agentId/disable` | — | write | no secrets | **#524** · #533 | Switches an existing grant off at once (keeps its scope) |
-| POST | `/api/forest-grants/:agentId/enable` | — | write | no secrets | **#524** · #533 | Switches an existing grant back on; 409 if revoked or expired |
-| POST | `/api/forest-grants/:agentId/revoke` | — | write | no secrets | **#524** · #533 | Revokes for good; `revoked: false` when already revoked |
-| POST | `/api/forest-grants/:agentId/decline` | — | write | no secrets | **#524** · #533 | User says no: stays closed (any grant revoked), agent is not asked again until reopened |
-| POST | `/api/forest-grants/:agentId/reopen` | — | write | no secrets | **#524** · #533 | Lets the one-time prompt be shown again after a decline (`reopened: false` if none) |
+| GET | `/api/forest-grants` | — | read | no secrets | **#524** · #533 | Every per-agent read grant in whatever state, and every one-time prompt, newest first. `viaInbox` marks an agent known by its inbox token. Scope words only (folders/tags), no page content. Creates no table |
+| PUT | `/api/forest-grants/:agentId` | **yes**¹ | write | no secrets | **#524** · #533 | The user's explicit yes for one agent: `{ scope: { kind: "all" \| "folders" \| "tags", … }, mode?, expiresAt?, agentName? }`; enabled at once (read-only by default), replaces an earlier grant. Audited |
+| POST | `/api/forest-grants/revoke-all` | **yes**¹ | write | no secrets | **#524** · #533 | Revokes every grant not yet revoked; returns `revoked` count |
+| POST | `/api/forest-grants/:agentId/disable` | **yes**¹ | write | no secrets | **#524** · #533 | Switches an existing grant off at once (keeps its scope) |
+| POST | `/api/forest-grants/:agentId/enable` | **yes**¹ | write | no secrets | **#524** · #533 | Switches an existing grant back on; 409 if revoked or expired |
+| POST | `/api/forest-grants/:agentId/revoke` | **yes**¹ | write | no secrets | **#524** · #533 | Revokes for good; `revoked: false` when already revoked |
+| POST | `/api/forest-grants/:agentId/decline` | **yes**¹ | write | no secrets | **#524** · #533 | User says no: stays closed (any grant revoked), agent is not asked again until reopened |
+| POST | `/api/forest-grants/:agentId/reopen` | **yes**¹ | write | no secrets | **#524** · #533 | Lets the one-time prompt be shown again after a decline (`reopened: false` if none) |
 | GET | `/api/forest-proposals` | — | read* (sync) | — | **#524** · #564 | Proposal queue, newest first (`status`, `limit` 1–200 default 50, `before` cursor). May UPDATE pending rows to mirror a decision already made in the Memory Forest; waiting rows whose page changed carry `stale: true`. Returns proposal `content` and `path` (the approval screen needs them) |
 | GET | `/api/forest-proposals/summary` | — | read* (sync) | no secrets | **#524** · #566 | Counts for a badge (`pending`, `approved`, `rejected`, `lastDecidedAt`, optional `stale`) — never a path, text or secret |
 | POST | `/api/forest-proposals/prune` | **yes** | write | no secrets | **#524** · #566 | Deletes old decided rows only (`olderThanDays` default 90 clamped 1–36,500, `maxRows` default 10,000 clamped 100–1,000,000); a waiting proposal is never deleted; `delete_record` gate, audited with bounds only |
 | POST | `/api/forest-proposals/:id/approve` | — | write | — | **#524** · #564 | The user's yes: the body carries `reviewedDigest` (SHA-256 hex of the exact reviewed change — `forestProposalReviewDigest`; missing/malformed is 400); the Memory Forest is read at the commit boundary — queued row vs pending adapter proposal mismatch (409 `queue mismatch`), digest mismatch (409 `review mismatch`), stale (409) / already decided (409) / no longer pending (409); claim `pending → approved`, the agent's grant is re-checked as the last authorization boundary (active, `propose`, page in scope → 403, claim put back); the adapter verifies the same digest again inside its commit lock (`MarkdownAdapter.commitWrite(..., review)`) before gate/page write and commits to the Memory Forest (409 + claim put back + no success audit on mismatch); returns `{ proposal, revisionId }`. The `memory_commit_upper` audit entry is written only on success. If the commit fails the claim is put back |
 | POST | `/api/forest-proposals/:id/reject` | — | write | — | **#524** · #564 | The user's no: `pending → rejected` atomically, the Memory Forest forgets the proposal; 404 unknown, 409 already decided |
+
+¹ In the packaged app also the credential of the start and the exact `X-Solum-Workspace` (403 without them, 409 for another
+workspace), checked in `forestGrants.ts`. The notice of an ask and the card in Security use these routes.
 
 ### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, MCP servers, extensions & skills (30, and 8 of #491, 5 of #490 and 8 of #489 that came after the count above)
 
@@ -579,7 +582,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 route hits). Every one of the 82 routes in §2 is a daemon API waiting for its screen — a **wiring backlog, not a
 user-facing feature** until a desktop screen calls it: Connections (Google card, grants, Picker), Settings → CLI
 permissions, Settings → Models suggestions, Dashboard (layouts + summary), Tasks routing, Memory Forest
-permissions/proposals, Team RBAC admin, the annotation overlay.
+proposals, Team RBAC admin, the annotation overlay. Since then the Security view calls `/api/forest-grants` (list, allow,
+revoke and decline).
 
 ### 4.2 Caveats the UI work has to carry
 
@@ -608,7 +612,7 @@ permissions/proposals, Team RBAC admin, the annotation overlay.
    and `GET /api/layouts/presets` (no store) avoid it too. If a screen must be strictly no-DDL, open those
    stores' tables by a write path first or read the consequence in §1.3.
 5. **Header split inside the new batch is not uniform.** Several new write routes do **not** require
-   `X-Solum-Request: 1`: all of `/api/forest-grants/*`, `/api/connection-grants/*`, `/api/connectors/*` except the
+   `X-Solum-Request: 1`: all of `/api/connection-grants/*`, `/api/connectors/*` except the
    Picker routes, `/api/cli-permissions` going to Manual and revoking,
    `/api/layouts/sidebar` + `/api/layouts/dashboard` PUT/DELETE, `/api/models/suggestions/*` except `unignore`,
    and all of `/api/tasks/routing/*` and `/api/tasks/:id/routing`. They still go through the local boundary,
@@ -662,7 +666,7 @@ permissions/proposals, Team RBAC admin, the annotation overlay.
 
 Beyond the 72 `startsPrograms` routes (`yes` in the tables), these handlers check the header themselves:
 `POST /api/annotations/prepare`, `POST /api/annotations/sent`, `POST /api/cli-permissions/audit/prune`,
-`POST /api/cli-permissions/probes/prune`, `POST /api/forest-proposals/prune`,
+`POST /api/cli-permissions/probes/prune`, `POST /api/forest-proposals/prune`, the seven changes under `/api/forest-grants`,
 `POST /api/layouts/:kind/reset`, `POST /api/layouts/:kind/import`,
 `POST /api/models/suggestions/unignore`, all three `/api/connectors/google/drive/picker-config` non-GET routes,
 `POST /api/connectors/google/drive/picked`, `DELETE /api/connectors/google/drive/picked`,
