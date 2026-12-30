@@ -56,7 +56,7 @@ it('makes the inbox public with one button, after a yes to the address, and does
   api.lookAtFunnel.mockResolvedValueOnce({door:listens,agents:[],tailscale:{state:'ready',at,address:HOST}})
   await click('Get an address with Tailscale')
   const group = within(screen.getByRole('group',{name:'Make the inbox public?'}))
-  group.getByText(/public address https:\/\/mac\.tail1\.ts\.net\. Everybody/); group.getByText(/Only the inbox can be reached/); group.getByText(/only while the inbox is open/); group.getByText(/does not open it again by itself after a restart/)
+  group.getByText(/public address https:\/\/mac\.tail1\.ts\.net\. Everybody/); group.getByText(/Only the inbox can be reached/); group.getByText(/only while Solum runs and the inbox is open/); group.getByText(/When Solum starts again, it opens this address again by itself/)
   group.getByText(/does not try the address by itself/)
   expect(api.openFunnel).not.toHaveBeenCalled()
   const now = {...listens,url:HOST,funnel}, seen = {state:'open' as const,at,address:HOST}
@@ -72,7 +72,7 @@ it('makes the inbox public with one button, after a yes to the address, and does
   await click('Switch the address off'); screen.getByRole('button',{name:'Get an address with Tailscale'})
 })
 
-it('after a restart opens the inbox again only with a press that names the port and address shown, and the address with its own press',async()=>{
+it('opens an inbox that Solum has left closed at its start only with a press that names the port and address shown, and the address with its own press',async()=>{
   const closed = {...door,enabled:false,open:false,url:HOST,funnel}
   const view = await show({door:closed})
   expect(view.container.textContent).not.toMatch(/Open it again/)
