@@ -840,6 +840,8 @@ export const api = {
   retryAutoSummary: (record:string,language:string)=>request<MeetingSpeechState>('records/'+id(record)+'/auto-summary/retry','POST',{language},undefined,ASKED),
   cancelAutoSummary: (record:string)=>post<MeetingSpeechState>('records/'+id(record)+'/auto-summary/cancel'),
   claimMeetingNotice: (record:string)=>post<{claimed:boolean}>('records/'+id(record)+'/auto-summary/notice'),
+  makeMeetingTasks: (key:string,todos:string[]) => post<{made:{id:string;updatedAt:string}[];there:number}>('records/'+id(key)+'/todos',{todos}),
+  undoMeetingTasks: (key:string,made:{id:string;updatedAt:string}[]) => post<{undone:number;kept:number}>('records/'+id(key)+'/todos/undo',{ids:made.map(task=>task.id),updatedAt:made.map(task=>task.updatedAt)}),
   summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
   audio: (attachment:string,signal?:AbortSignal) => fileAddress(attachment,signal),
   /** The recording that is being made, here or in another window. */
