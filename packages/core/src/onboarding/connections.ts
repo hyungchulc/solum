@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 import { type InboxAgent, type InboxKind } from "../adapters/agentInbox.js";
 import { inboxSight } from "../adapters/agentServices.js";
 import { checkSignIn, detectAvailableModels, findExecutable, type SignInCheck } from "../models/providers.js";
+import { askedProgram } from "../models/programs.js";
 import type { CallOptions } from "../models/providers.js";
 import { canInstall, INSTALLERS, isInstallable, programFolder, type Installer } from "./install.js";
 
@@ -71,6 +72,9 @@ export async function detectOnboardingConnections({
   /** Ask each installed runnable CLI whether it is signed in. Off unless the user asked. */
   checkSignIn?: boolean;
 } & CallOptions): Promise<OnboardingConnections> {
+  // Two makers have a command of this name, so setup asks it for its version before it names it.
+  const agent = askSignIn ? await findExecutable("cursor-agent") : undefined;
+  if (agent) await askedProgram("cursor-agent", agent);
   const models = await detectAvailableModels({ includeOllama: askSignIn });
   const clis = await Promise.all(models.filter((model) => model.kind === "cli").map(async (model): Promise<OnboardingCli> => {
     const installed = model.installed??model.note !== "Command unavailable on PATH.";

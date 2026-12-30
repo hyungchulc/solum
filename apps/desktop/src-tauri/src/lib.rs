@@ -1,6 +1,8 @@
 #[cfg(target_os = "macos")]
 mod apple_connections;
 #[cfg(target_os = "macos")]
+mod apple_location;
+#[cfg(target_os = "macos")]
 mod desktop_actions;
 #[cfg(target_os = "macos")]
 mod login_item;
@@ -26,6 +28,8 @@ mod native_shortcuts;
 mod native_timeline;
 #[cfg(target_os = "macos")]
 mod onboarding_window;
+#[cfg(any(target_os = "macos", test))]
+mod position;
 #[cfg(target_os = "macos")]
 mod quick_ask_apps;
 #[cfg(desktop)]
@@ -177,6 +181,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             managed_daemon::managed_daemon_retry,
             #[cfg(target_os = "macos")]
+            managed_daemon::managed_daemon_last_error,
+            #[cfg(target_os = "macos")]
             managed_daemon::native_capture_host_identity_status,
             #[cfg(target_os = "macos")]
             managed_daemon::managed_daemon_request,
@@ -204,6 +210,10 @@ pub fn run() {
             login_item::login_item_status,
             #[cfg(target_os = "macos")]
             login_item::set_login_item,
+            #[cfg(target_os = "macos")]
+            apple_location::apple_location_state,
+            #[cfg(target_os = "macos")]
+            apple_location::apple_location_once,
             get_runtime_info,
             default_workspace_dir,
             show_generic_notice,

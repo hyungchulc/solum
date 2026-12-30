@@ -59,7 +59,7 @@ export interface CliProbeOutput {
  * Drops ANSI escapes and turns stray control characters (NUL, BS, ESC, …) into spaces so they cannot glue two words
  * into a flag or a value. Newlines and tabs survive for line-based parsing.
  */
-function cleanProbeText(value: unknown, maxLength: number): string {
+export function cleanProbeText(value: unknown, maxLength: number): string {
   if (typeof value !== "string") return "";
   return value
     .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")

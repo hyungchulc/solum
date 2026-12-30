@@ -643,14 +643,16 @@ describe("private turns and local receipts", () => {
     const [a, b] = await two();
     const steps = [
       { server: "Solum", tool: "save_note", input: { title: "buy milk" }, outcome: "answered" as const, text: "", savedNote: { recordId: "note-1", title: "buy milk", receiptId: "receipt-1" } },
+      { server: "Solum", tool: "change_record", input: { title: "work" }, outcome: "answered" as const, text: "", change: { recordId: "task-2", title: "work", receiptId: "receipt-2", made: "edit" as const, type: "task" as const } },
       { server: "Solum", tool: "plan_task", input: { title: "work" }, outcome: "answered" as const, text: "Plan", taskProposal: { runId: "run-1", recordId: "task-1", title: "work", workers: 1, state: "admitted" as const, start: "not_started" as const } },
+      { server: "Solum", tool: "task_results", input: { title: "work" }, outcome: "answered" as const, text: "", taskAnswer: { runId: "run-1", recordId: "task-1", title: "work", workers: [] } },
       { server: "mcp", tool: "search", input: { q: "x" }, outcome: "answered" as const, text: "Found" },
     ];
-    const shared = steps.map(({ savedNote: _savedNote, taskProposal: _taskProposal, ...step }) => step);
+    const shared = steps.map(({ savedNote: _savedNote, change: _change, taskProposal: _taskProposal, taskAnswer: _taskAnswer, ...step }) => step);
     const chat = a.chats.add(undefined, { message: "Make a note", reply: "Saved", modelUsed: "claude", onDevice: false, context: [], files: [], tools: steps })!.id;
     await settle(a, b);
     expect(b.chats.turns(chat)[0]!.tools).toEqual(shared);
-    expect(JSON.stringify(new SyncContents(a.db).read("chat", chat))).not.toMatch(/receipt-1|run-1|task-1|note-1/);
+    expect(JSON.stringify(new SyncContents(a.db).read("chat", chat))).not.toMatch(/receipt-|run-1|task-|note-1/);
     // This device keeps its own receipt.
     expect(a.chats.turns(chat)[0]!.tools![0]!.savedNote).toEqual({ recordId: "note-1", title: "buy milk", receiptId: "receipt-1" });
     // A document that comes in carrying a receipt is cut the same way.
@@ -688,6 +690,17 @@ describe("private turns and local receipts", () => {
     expect(a.trash.untouched("note-saved", "receipt-1")).toEqual({ state: "new", title: "buy milk" });
     expect(a.all()).toEqual(b.all());
   });
+});
+
+it("keeps the turn that shows a change with its Undo when the other version of the chat takes its place", async () => {
+  const [a, b] = await two(), chat = a.say(undefined, "Start");
+  await settle(a, b);
+  a.chats.add(chat, { message: "Mark work as done", reply: "Changed", modelUsed: "claude", onDevice: false, context: [], files: [],
+    tools: [{ server: "Solum", tool: "change_record", input: { title: "work" }, outcome: "answered", text: "", change: { recordId: "task-2", title: "work", receiptId: "receipt-2", made: "edit", type: "task" } }] });
+  a.say(chat, "On laptop"); b.say(chat, "On desktop");
+  await settle(a, b); a.keep("theirs", "chat");
+  expect(a.chats.turns(chat).map(({ message }) => message)).toEqual(["Start", "Mark work as done", "On desktop"]);
+  expect(a.chats.turns(chat)[1]!.tools![0]!.change).toMatchObject({ receiptId: "receipt-2" });
 });
 
 describe("any order of things", () => {

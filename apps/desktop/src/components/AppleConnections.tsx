@@ -133,7 +133,7 @@ export function AppleConnections({client=appleConnectionClient}:{client?:AppleCo
             <StatusPill tone="neutral">{t(row?states[row.permission]:'Unknown')}</StatusPill>
           </div>
           <p>{t(descriptions[service])}</p>
-          <p className="muted">{t(service==='contacts'?'People are looked up under Apple Contacts, below.':'Data connector not ready yet')}</p>
+          <p className="muted">{t(service==='contacts'?'People are looked up under Apple Contacts, below.':service==='location'?'Where you are is looked up under Location, below.':'Data connector not ready yet')}</p>
           {row&&(row.permission==='denied'||row.permission==='restricted')&&<p className="muted">{t('Review this permission in System Settings under Privacy & Security.')}</p>}
           {available&&row&&<div className="actions">
             {requestable&&<button className="btn" disabled={!!busy||row.pending} onClick={()=>void request(service)}>{t('Allow on Mac')}</button>}

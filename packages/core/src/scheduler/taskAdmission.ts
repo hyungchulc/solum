@@ -52,9 +52,13 @@ export interface TaskModelPlan {
 export interface TaskWorkerPlan extends TaskModelPlan {
   id: string; role: string; instruction: string; dependsOn: string[]; deadlineMs: number;
 }
+/** The last step: `main` puts what all workers returned together, in one request and within its own budget. */
+export interface TaskAnswerStep { deadlineMs: number }
 export interface TaskPlan {
   /** Model/role responsible for coordinating; workers may have different identities. */
   main: TaskModelPlan;
+  /** Missing in a plan without that step, and then `main` is asked nothing. */
+  answer?: TaskAnswerStep;
   workers: TaskWorkerPlan[];
   maxConcurrent: number;
   budget: TaskBudget;
@@ -138,7 +142,7 @@ function modelOf(row: Json): TaskModelPlan {
 }
 const modelFields = ["destination", "fallback", "inputs", "budget"] as const;
 function planOf(value: unknown): TaskPlan {
-  const row = object(value, ["main", "workers", "maxConcurrent", "budget", "localOnly"]);
+  const row = object(value, ["main", "workers", "maxConcurrent", "budget", "localOnly"], ["answer"]);
   const main = modelOf(object(row.main, modelFields)), workers = array(row.workers, TASK_ADMISSION_LIMITS.workers).map(value => {
     const worker = object(value, [...modelFields, "id", "role", "instruction", "dependsOn", "deadlineMs"]);
     const dependsOn = array(worker.dependsOn, TASK_ADMISSION_LIMITS.workers).map(id);
@@ -152,7 +156,9 @@ function planOf(value: unknown): TaskPlan {
   const lane = (worker: TaskWorkerPlan) => hash(recipientKey(worker.destination));
   const graph = planQueue(workers.map(worker => ({ id: worker.id, lane: lane(worker), dependsOn: worker.dependsOn, state: "queued" })), { concurrent: maxConcurrent, lanes: Object.fromEntries(workers.map(worker => [lane(worker), maxConcurrent])) });
   if (graph.waiting.some(({ reason }) => reason === "dependency_missing" || reason === "dependency_cycle")) throw new TypeError("Invalid task dependency graph.");
-  return { main, workers, maxConcurrent, budget: cap, localOnly: flag(row.localOnly) };
+  const answer = row.answer === undefined ? undefined : { deadlineMs: bounded(object(row.answer, ["deadlineMs"]).deadlineMs, TASK_ADMISSION_LIMITS.deadlineMs, 1) };
+  if (answer && (main.fallback.length || !main.budget.maxTokens || !main.budget.maxCostMicros)) throw new TypeError("The last step of a task needs one model and a budget.");
+  return { main, workers, maxConcurrent, budget: cap, localOnly: flag(row.localOnly), ...(answer && { answer }) };
 }
 function authorityOf(value: unknown): TaskAdmissionAuthority {
   const row = object(value, ["provenance", "workspace", "policyRevision", "localOnly", "recipients", "maxWorkers", "maxConcurrent", "budget"]);
