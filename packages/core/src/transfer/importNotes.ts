@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import type { AttachmentMeta, MemoryAdapter, OneDbRecord } from "../types.js";
+import type { TaskRepeat } from "../calendar/repeat.js";
 import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
 import { linkRecords } from "../db/recordLinks.js";
 import { assertNotIncognito } from "../incognito/session.js";
@@ -18,7 +19,7 @@ export type ImportDestination = "records" | "memory";
 export type ConflictChoice = "skip" | "copy";
 export type ImportAction = "create" | "copy" | "update" | "duplicate" | "conflict";
 /** What an import changes in a record that is here. */
-export type ImportedField = "title" | "body" | "type" | "status" | "priority" | "dueAt" | "startAt" | "endAt" | "tags" | "properties" | "partOf" | "files";
+export type ImportedField = "title" | "body" | "type" | "status" | "priority" | "dueAt" | "startAt" | "endAt" | "repeat" | "tags" | "properties" | "partOf" | "files";
 
 export interface ImportOptions {
   destination: ImportDestination;
@@ -110,6 +111,7 @@ interface Written {
   dueAt?: string;
   startAt?: string;
   endAt?: string;
+  repeat?: TaskRepeat;
   tags: string[];
   properties: Record<string, unknown>;
   partOf: string[];
@@ -144,8 +146,8 @@ function bodyOf(bundle: Bundle, note: ReadNote, idOf: IdOf): string {
 }
 
 function writtenBy(note: ReadNote, named: string, body: string, partOf: string[]): Written {
-  const { title, type = "note", status = "inbox", priority = "medium", dueAt, startAt, endAt, tags, properties, files } = note;
-  return { title, named, body: sha256(body), type, status, priority, dueAt, startAt, endAt, tags, properties, partOf, files: files.map((file) => file.sha256) };
+  const { title, type = "note", status = "inbox", priority = "medium", dueAt, startAt, endAt, repeat, tags, properties, files } = note;
+  return { title, named, body: sha256(body), type, status, priority, dueAt, startAt, endAt, ...(repeat && { repeat }), tags, properties, partOf, files: files.map((file) => file.sha256) };
 }
 
 /**
@@ -165,7 +167,7 @@ function compare(record: OneDbRecord, note: ReadNote, before: Written, body: str
   if (note.title !== before.title && record.title !== note.title) take("title", before.named, note.title, record.title, () => { patch.title = note.title; });
   take("body", before.body, now.body, sha256(record.body), () => { patch.body = body; });
   for (const field of ["type", "status", "priority"] as const) take<unknown>(field, before[field], now[field], record[field], () => Object.assign(patch, { [field]: now[field] }));
-  for (const field of ["dueAt", "startAt", "endAt"] as const) take(field, before[field] ?? null, now[field] ?? null, record[field] ?? null, () => Object.assign(patch, { [field]: now[field] ?? null }));
+  for (const field of ["dueAt", "startAt", "endAt", "repeat"] as const) take<unknown>(field, before[field] ?? null, now[field] ?? null, record[field] ?? null, () => Object.assign(patch, { [field]: now[field] ?? null }));
 
   const merged = (was: string[], source: string[], here: string[]) => [...here.filter((item) => !was.includes(item) || source.includes(item)), ...source.filter((item) => !was.includes(item) && !here.includes(item))];
   const tags = merged(before.tags, now.tags, record.tags);
@@ -420,9 +422,13 @@ function writeRecords({ db }: ImportTarget, bundle: Bundle, plans: Plan[], check
       const remember = db.sqlite.prepare("INSERT OR REPLACE INTO imported_notes (record_id, identity, source, hash, written) VALUES (?, ?, ?, ?, ?)");
       const note = (id: string, { note, target }: Plan, body: string) =>
         void remember.run(id, note.identity, note.source, note.hash, JSON.stringify(writtenBy(note, target, body, wholesOf(note, idOf))));
+      // A copy of a task that repeats here already is a series of its own. No list outside repeats what came from a file.
+      const known = db.sqlite.prepare("SELECT 1 FROM records WHERE json_extract(repeats, '$.series') = ?"), series = new Map<string, string>();
+      for (const { note } of made) if (note.repeat && !series.has(note.repeat.series)) series.set(note.repeat.series, known.get(note.repeat.series) ? randomUUID() : note.repeat.series);
+      const repeatOf = ({ elsewhere: _, next, ...repeat }: TaskRepeat): TaskRepeat => ({ ...repeat, series: series.get(repeat.series)!, ...(next && exported.has(next) && { next: exported.get(next)! }) });
       for (const item of made) {
-        const id = ids.get(item)!, body = bodyOf(bundle, item.note, idOf), { status, priority, dueAt, startAt, endAt, tags, properties } = item.note;
-        db.createRecord({ id, type: item.note.type ?? "note", title: item.target, body, status, priority, dueAt, startAt, endAt, tags, properties, provenance: "file" });
+        const id = ids.get(item)!, body = bodyOf(bundle, item.note, idOf), { status, priority, dueAt, startAt, endAt, repeat, tags, properties } = item.note;
+        db.createRecord({ id, type: item.note.type ?? "note", title: item.target, body, status, priority, dueAt, startAt, endAt, ...(repeat && { repeat: repeatOf(repeat) }), tags, properties, provenance: "file" });
         for (const file of stored.get(item)!) db.listFile(file, id);
         note(id, item, body);
       }

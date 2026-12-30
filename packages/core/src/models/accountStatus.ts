@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { endTree, inGroup } from "../processTree.js";
 import { told, type SolumText } from "../texts.js";
 import { accountIn, withoutAccount, type AccountProgram } from "./accountIds.js";
 import { accountById, accountIsThere, accountMark, accountRun, sameAccountAs, seeAccount, type AccountRun } from "./aiAccounts.js";
@@ -27,9 +28,9 @@ async function command(path: string, args: readonly string[], env: NodeJS.Proces
   const cwd = await mkdtemp(join(tmpdir(), "solum-quota-"));
   try {
     return await new Promise((resolve) => {
-      const group = process.platform !== "win32", child = spawn(path, args, { cwd, env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true, detached: group });
+      const child = spawn(path, args, { cwd, env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true, detached: inGroup() });
       let stdout = "";
-      const end = () => { if (child.pid) try { if (group) process.kill(-child.pid, "SIGKILL"); else child.kill("SIGKILL"); } catch { /* It has ended by itself. */ } };
+      const end = () => endTree(child);
       const over = (code: number | null) => { signal.removeEventListener("abort", end); resolve({ code: signal.aborted ? null : code, stdout }); };
       if (signal.aborted) end(); else signal.addEventListener("abort", end, { once: true });
       child.stdout.setEncoding("utf8").on("data", (chunk: string) => { if ((stdout += chunk).length > OUTPUT) { stdout = ""; end(); } });

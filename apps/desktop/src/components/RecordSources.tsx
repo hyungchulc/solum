@@ -6,6 +6,7 @@ import { sourceNames } from '../recordSources'
 import type { RecordMaker } from '../../../../packages/core/src/db/recordViews'
 import { Group, Row } from './settingsParts'
 import { StatusPill } from './ui'
+import { useComputer } from '../computer'
 
 /**
  * Everything that makes records without a press of the user for each of them, with how it stands now and the way to its own switch.
@@ -22,7 +23,7 @@ export function RecordSources({ data, settings, goTo, openConnections }: { data:
     return () => { gone = true }
   }, [api])
   const plugins = (data.appPlugins ?? []).filter(plugin => plugin.enabled && plugin.permissions.some(({ name, allowed }) => name === 'records.create' && allowed)).length
-  const { connections, privacy, models } = settings
+  const { connections, privacy, models } = settings, { capture } = useComputer()
   const field = (tab: SettingsSection, key: string) => () => goTo(tab, `settings-${tab}-${key}`)
   const rows: { source: RecordMaker; on: boolean | number | null; hint: MessageKey; go?: () => void }[] = [
     { source: 'calendar', on: calendars, hint: 'Events and tasks of the calendars and task lists that you have chosen. The same one stays one record.', go: openConnections },
@@ -31,7 +32,7 @@ export function RecordSources({ data, settings, goTo, openConnections }: { data:
     // The strict gate leaves agents what they may read, and only takes the changes away.
     { source: 'agent', on: connections.mcpServerEnabled && privacy.gateStrictness !== 'strict', hint: 'Each record waits for your yes. With the strict gate, agents cannot ask.', go: field('privacy', 'gateStrictness') },
     { source: 'chat', on: models.autoTaskProposals, hint: 'A task for work that you ask for in Home. Nothing starts without your approval.', go: field('models', 'autoTaskProposals') },
-    { source: 'screen', on: connections.repriseCaptureEnabled, hint: 'Native capture is staged; nothing is recorded in this build.', go: () => goTo('advanced', 'settings-connections-repriseCaptureEnabled') },
+    ...(capture ? [{ source: 'screen', on: connections.repriseCaptureEnabled, hint: 'Native capture is staged; nothing is recorded in this build.', go: () => goTo('advanced', 'settings-connections-repriseCaptureEnabled') } as const] : []),
   ]
   return <Group title={t('What adds records by itself')} hint={t('Each has its own switch. To see its records, choose it in One DB under Filters, “Made by”.')}>
     {rows.map(({ source, on, hint, go }) => <Row key={source} label={t(sourceNames[source])} hint={t(hint)}>
