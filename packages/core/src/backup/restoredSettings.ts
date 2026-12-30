@@ -81,7 +81,7 @@ export const RESTORED: {
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
       // When Solum tells of a task or an event. It is a notice on this computer.
       dueReminders: "back", dueDayHour: "back", dueTaskLeadMin: "back", dueEventLeadMin: "back",
-      voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins,
+      voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins, voiceAnswers: offWins, voiceAnswerVoice: "back", voiceAnswerSpeed: "back",
       quickWrite: offAgain, quickWriteDictateShortcut: "back", quickWriteAskShortcut: "back", quickWriteTypeShortcut: "back", quickWriteCleanUp: offWins, quickWriteContext: offWins,
       quickWritePreview: { pick: (now, backup) => now === "always" ? now : backup, narrowest: "always" },
       // Nothing is added to the list while Quick write is off.

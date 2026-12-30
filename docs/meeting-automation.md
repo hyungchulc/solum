@@ -17,9 +17,10 @@ There is no new UI setting or OS permission request in this slice.
 ## One microphone in the app (#492)
 
 `apps/desktop/src/microphone.ts` owns the microphone of a window. What uses it asks for a hold with its purpose (`recording`,
-`captions`, `voice`) after a press of the user. The meeting assistant gets what the captions hear and opens nothing. Speaking a
-message ([below](#speaking-a-message-184)) is `voice`. A voice mode does not exist yet; when it does, it is one more purpose there and
-not another `getUserMedia`.
+`captions`, `voice`, `talk`) after a press of the user. The meeting assistant gets what the captions hear and opens nothing. Speaking a
+message ([below](#speaking-a-message-184)) is `voice`, and a [conversation](#a-conversation-without-hands-184) is `talk`. Its stream
+has the sound of the speakers taken out where the engine can, so it is never shared with a recording: it goes with the conversation,
+and whoever comes gets a new one.
 
 | What happens | Before | Now |
 |---|---|---|
@@ -60,11 +61,37 @@ before that: it hears the message and gives it to the helper that also transcrib
 | A recording at the same time? | Both go on, as with the captions: one stream with the helper of the Mac or where the engine takes a track, else a second microphone and a line that says so. |
 | The captions at the same time? | An engine has one recognition at a time. A press while the captions listen is refused, and captions that begin end the message. |
 
-No sound is kept. Not there: a conversation without hands, spoken answers, a global shortcut, Quick Ask and the
+No sound is kept. Not there: a global shortcut, Quick Ask and the
 timeline, and a cloud recognition of Solum's own. The recognizer of `native/macos-speech` takes finished files only, so
 words while somebody speaks need a live one there. Tests have a made-up engine, microphone and helper; the packaged Mac app, its
 questions for the microphone and the speech recognition, how long the helper takes, and real Korean, Japanese and English speech are
 untested.
+
+## A conversation without hands (#184)
+
+The button beside the microphone (`components/TalkButton.tsx`) starts it with one press. `talk.ts` has the turns, `voiceEar.ts` says when
+somebody begins and ends to speak, `speaker.ts` reads aloud and `spokenText.ts` makes a text for that out of an answer.
+
+| Question | Answer |
+|---|---|
+| What is a turn? | Listening, thinking, speaking (if that is on), and listening again. The microphone is open while it listens and, for an interruption, while it speaks. It is closed from the end of a sentence until the answer. |
+| When is a sentence over? | After 1.2 seconds without a voice. That is told from how loud it is, in this window and without any words: at least 0.2 seconds that are three times as loud as the room. The room is learned all the time, fast when it gets quieter and slowly when it gets louder, so a fan counts as a voice for ten or twenty seconds and then as the room. Where the engine of the window recognizes the speech, its words count as a voice too, because its own microphone can leave this one without sound. |
+| Who recognizes it? | The same as for a [spoken message](#speaking-a-message-184), asked again before every turn, with the same refusals. In the Mac app the helper gets one WAV for each sentence, from 0.8 seconds before it began. |
+| How is it sent? | With `send` of the chat, as a typed message and with what was in the field before. Nothing here knows a rule, a model or an approval. If the field was changed while somebody spoke, if nothing can be sent just now, if another answer is being made, if a part could not be recognized or after two minutes, the words are put into the message, are not sent, and the conversation ends. |
+| Can a spoken "yes" allow something? | No. When a tool call, a proposed Task or a proposed job waits for the user, the conversation ends, the microphone closes and the note says to press the button. The next sentence is not heard at all. |
+| What ends it? | `Esc`, the button, another view, incognito that begins or ends, another workspace, a recording or captions that begin, a window that nobody has seen for a minute, `solumd` that does not answer, a message without an answer, a microphone or recognition that fails, and three minutes without a word. A sentence that is not finished then is dropped. A message that was sent already is answered in the chat as always. It does not start beside a recording or the captions. |
+| How are answers read? | With `speechSynthesis` of the window, which are the voices of the system. Off at first, and off again after a restore (`general.voiceAnswers`). An answer is read once it is complete, also where Home shows it while it is written, sentence by sentence. Marks, sources and pictograms are left out, and for code, a table, a bare link and a picture there is a word. Outside a conversation, only the answer to a message that has spoken words in it is read. |
+| Which voice? | One with `localService`, in the language of the answer: the chosen one if it has that language, else one of the system. Any other could send the text to its maker, so without one nothing is read and the note says so. |
+| How is it interrupted? | By speaking, by **Stop reading**, or by ending the conversation. For the time of the answer the microphone is asked to take out the sound of the speakers, and a voice has to be four times as loud as before it, twice as far above what is heard now as usual, and there for 0.4 seconds. |
+
+Limits. With loud speakers beside a distant microphone, or in an engine whose echo cancellation does not take out this voice, the rest
+of it can be louder than that, and Solum interrupts itself; a quiet interruption is not heard. Headphones help with both. The helper of
+the Mac gets an interruption from its first word. The engine of the window starts to listen only then, so it can miss that word. The
+numbers come from made-up sound. Somebody else in the room is heard as the user: Solum does not know voices. A screen reader that reads
+the chat speaks at the same time as a spoken answer. There is no shortcut to start it, as there is none for the microphone button.
+
+Tests have a made-up microphone, recognition and voice. The packaged Mac app is untried: whether WebKit takes its own voice out of the
+microphone, whether that makes other sound of the computer quieter, how long the helper takes for each turn, and which voices there are.
 
 Reprise's [MeetingDetector at ac7fc33](https://github.com/hyungchulc/reprise/blob/ac7fc332b4d579930fe757f8b393285ab9345fb6/Sources/Reprise/MeetingDetector.swift)
 uses exposed window/bundle/URL metadata, filters pre-join/lobby/idle titles, and
