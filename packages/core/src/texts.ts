@@ -52,7 +52,6 @@ export const RUN_TEXTS = [
   "Nothing is due and nothing waits for you today.",
   "The model did not write its lines, so this is the list alone.",
   "Skipped. The day of this brief is over.",
-  "{pages} memory pages and {proposals} pending proposals.",
   "No daily notes to compact.",
   "Saved {name} with {records} records and {memory} memory files.",
   "Removed {count} older backups.",
