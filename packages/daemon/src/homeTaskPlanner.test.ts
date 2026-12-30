@@ -276,6 +276,11 @@ it("accepted Task outlives the requesting view and completes through a fresh aut
   const recent=(await call("GET","/api/activity")).data.recent.filter((item:{taskRunId?:string;kind:string})=>item.taskRunId===id&&item.kind==="task_worker");
   expect(recent).toHaveLength(2);
   expect(recent.every((item:{status:string;actuallyStarted?:boolean})=>item.status==="done"&&item.actuallyStarted)).toBe(true);
+  // One row for the whole Task, and nothing for the chat that began it.
+  const finished=await call("GET","/api/activity/finished");
+  expect(finished.data.items.filter((item:{kind:string})=>item.kind!=="job")).toMatchObject([{kind:"task",taskRunId:id,status:"done"}]);
+  expect((await call("GET","/api/activity/finished?before="+encodeURIComponent(finished.data.items.at(-1).startedAt))).data.items).toEqual([]);
+  for(const wrong of ["before=yesterday","after=1"])expect((await call("GET","/api/activity/finished?"+wrong)).status).toBe(400);
 },15000);
 
 it("named worker reservation cannot bypass the base provider token cap",async()=>{

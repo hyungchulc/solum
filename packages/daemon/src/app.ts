@@ -78,7 +78,7 @@ import {
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
-import { liveActivity } from "./activity.js";
+import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
 import { homeConversation, existingHomeConversation, sharedHomeOwns } from "./homeConversation.js";
@@ -2817,6 +2817,7 @@ const ROUTES: Route[] = [
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
   route("GET", "/api/activity", ({ ctx }) => liveActivity(ctx)),
+  route("GET", "/api/activity/finished", ({ ctx, query }) => finishedActivity(ctx, query)),
   route("GET", "/api/records", ({ ctx, query }) => ({
     records: ctx.db.listRecords({
       ...(query.ids !== undefined && { ids: idList(query) }),
