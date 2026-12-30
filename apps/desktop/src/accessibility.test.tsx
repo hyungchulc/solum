@@ -119,6 +119,23 @@ describe('automated accessibility check', () => {
     }
   }, AGGREGATE_AXE_TIMEOUT_MS)
 
+  it('finds no violations in the views of One DB', async () => {
+    const plugin: OneDbRecord = { ...record, id: 'task-2', title: 'Water the plants', status: 'inbox', provenance: 'tool_output', properties: { plugin: 'garden' } }
+    vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...fixture(), records: [{ ...record, dueAt: '2026-12-30' }, plugin] })
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'One DB' }))
+    for (const mode of ['Board', 'Gallery', 'Calendar', 'Dashboard', 'Table']) {
+      fireEvent.click(await screen.findByRole('radio', { name: mode }))
+      await settle()
+      await expectNoViolations(`One DB > ${mode}`)
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    fireEvent.change(screen.getByRole('combobox', { name: 'Made by' }), { target: { value: 'plugin' } })
+    expect(screen.getByRole('cell', { name: 'App plugin · garden' })).toBeTruthy()
+    await expectNoViolations('One DB > Made by')
+  }, AGGREGATE_AXE_TIMEOUT_MS)
+
   it('finds no violations in the Settings tabs and the Help window', async () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Home' })

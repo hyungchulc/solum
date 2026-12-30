@@ -76,6 +76,7 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
         return <span className="compact-quota-window" key={(limit.group ?? '')+':'+(limit.window ?? '')} title={detail || undefined}>
           <span className="compact-quota-line"><span className="compact-quota-label">{name}</span><strong aria-hidden={amount&&amount.compact!==amount.text?true:undefined}>{text}</strong>{amount&&amount.compact!==amount.text&&<span className="sr-only">{amount.text}</span>}</span>
           {state.kind === 'remaining' && <progress aria-hidden="true" max={100} value={state.percent}/>}
+          {(state.kind === 'remaining' || state.kind === 'reached') && limit.resetsAt && <small className="compact-quota-reset">{t('Resets {time}.',{time:formatMoment(locale,limit.resetsAt)})}</small>}
         </span>
       })}</span>)}
     </span>)}{all.length > providers.length && <small>{t('{count} more services in Usage',{count:formatNumber(locale,all.length-providers.length)})}</small>}</span> : <small>{t('No quota reported')}</small>)}
