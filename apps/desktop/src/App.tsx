@@ -167,6 +167,7 @@ export default function App() {
   const timelineNow = useRef(false)
   const theme = useTheme()
   const latest = useRef(0)
+  const recordsSnapshot = useRef<Pick<Bootstrap,'workspaceKey'|'records'|'captures'|'recordsRevision'>|undefined>(undefined)
   const appearanceSave = useRef(Promise.resolve())
   const appearanceVersion = useRef(0)
   const settingsRef = useRef<SolumSettings | undefined>(undefined)
@@ -180,8 +181,9 @@ export default function App() {
     setError('')
     setRefreshing(true)
     try {
-      const state = await api.bootstrap()
+      const state = await api.bootstrap(recordsSnapshot.current)
       if (request === latest.current) {
+        recordsSnapshot.current=state.recordsRevision?{workspaceKey:state.workspaceKey,records:state.records,captures:state.captures,recordsRevision:state.recordsRevision}:undefined
         showWorkspace(state.workspaceKey)
         setData(state)
         setWaiting(undefined)
@@ -215,6 +217,7 @@ export default function App() {
         nativeTimelineActive.current=false
         settingsRef.current=undefined
         workspace.current='';workspaceFolder.current=''
+        recordsSnapshot.current=undefined
         loaded.current=false;offeredSetup.current=''
         timelineNow.current=false;captureNow.current=0;paletteNow.current=undefined;helpNow.current=false
         toggleMeeting.current=()=>{}
@@ -512,6 +515,8 @@ export default function App() {
     if(workspace.current!==verified.workspaceKey||!verified.settings.general.onboardingCompleted)return
     firstRunNow.current=false
     setFirstRun(false)
+    // Onboarding is a distinct accepted load; do not reuse a separately returned snapshot across it.
+    recordsSnapshot.current=undefined
     setData(current=>current?.workspaceKey===verified.workspaceKey&&!current.settings.general.onboardingCompleted?verified:current)
     setSettingsTab(undefined)
   }}/></WorkspaceApi>
@@ -637,7 +642,7 @@ export default function App() {
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
           {/* Nothing of one workspace stays on the screen of another, or of the same one after a restore. */}
           <Fragment key={data.workspaceKey}>
-          <HomeView {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openModelSettings={()=>setSettingsTab('models')} openSetup={()=>setSetup('connect')}/>
+          <HomeView {...props} inspectorOpen={inspectorOpen} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openModelSettings={()=>setSettingsTab('models')} openSetup={()=>setSetup('connect')}/>
           <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)}/>}
           {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch} openSettings={()=>setSettingsTab('memory')}/>}

@@ -5,8 +5,9 @@ import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/sr
 import { presetChanges } from '../../../packages/core/src/settings/presets'
 import type { SolumText } from '../../../packages/core/src/texts'
 import type { SettingsPatch, SolumSettings } from '../../../packages/core/src/types'
-import { api, type Bootstrap, type UsageReport } from './api'
+import { api, apiOf, type Bootstrap, type UsageReport } from './api'
 import App from './App'
+import { OrderList } from './components/ModelChoice'
 import { mockHome, homeConversationFixture } from './homeTestFixture'
 import { SettingsModal } from './components/SettingsModal'
 import { ModelPicker } from './components/ModelPicker'
@@ -15,6 +16,8 @@ import { UsageView } from './components/UsageView'
 import { initializeI18n } from './i18n'
 import { whyText } from './i18n/said'
 import { insteadText } from './limits'
+import { layRows, pointer } from './rowPointer'
+import { WorkspaceApi } from './workspace'
 
 let stored: SolumSettings
 const levels = ['low','medium','high'] as const
@@ -111,9 +114,31 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
   })
   it('sorts by dragging, and adds a model that is not in the list',async()=>{
     modal();const items=()=>within(screen.getByRole('list',{name:'Provider priority'})).getAllByRole('listitem')
-    fireEvent.dragStart(items()[1]);fireEvent.dragOver(items()[0]);fireEvent.drop(items()[0]);await saved()
-    expect(stored.models.providerPriority.slice(0,2)).toEqual(['claude','codex'])
+    layRows(()=>screen.getByRole('list',{name:'Provider priority'}))
+    // Escape ends the drag and leaves the settings open, and a drag that ends outside changes nothing.
+    pointer('down',items()[1],100,120);pointer('move',window,100,10)
+    expect([items()[1].dataset.dragged,items()[0].dataset.dragging,items()[1].draggable]).toEqual(['true','true',false])
+    const closing=vi.fn();window.addEventListener('keydown',closing);fireEvent.keyDown(document.body,{key:'Escape'});window.removeEventListener('keydown',closing)
+    expect([closing.mock.calls.length,items()[1].dataset.dragged,items()[0].dataset.dragging]).toEqual([0,undefined,undefined]);pointer('up',window,100,10)
+    pointer('down',items()[1],100,120);pointer('move',window,900,10);pointer('up',window,900,10)
+    pointer('down',within(items()[1]).getByRole('button',{name:'Move Claude down'}),100,120);pointer('move',window,100,10);pointer('up',window,100,10)
+    expect(api.updateSettings).not.toHaveBeenCalled()
+    pointer('down',items()[1],100,120);pointer('move',window,100,10);pointer('up',window,100,10);await saved()
+    expect(api.updateSettings).toHaveBeenCalledOnce();expect(stored.models.providerPriority.slice(0,2)).toEqual(['claude','codex'])
     await select('Add a model to Provider priority','ollama/small');expect(stored.models.providerPriority.at(-1)).toBe('ollama/small')
+  })
+  it('never ends a drag in the list of another role or workspace, also when the same models are in it',()=>{
+    const [here,elsewhere]=[apiOf('here'),apiOf('elsewhere')],saves=[vi.fn(),vi.fn()],models=fixture().models
+    const shown=(label:string,of:typeof here,save:typeof saves[0])=><WorkspaceApi value={of}><OrderList label={label} order={['codex','claude']} models={models} save={save}/></WorkspaceApi>
+    for(const [label,of] of [['Order for Memory',here],['Order for Chat',elsewhere]] as const){
+      const view=render(shown('Order for Chat',here,saves[0])),items=()=>screen.getAllByRole('listitem');layRows(()=>screen.getByRole('list'))
+      pointer('down',items()[1],100,120);pointer('move',window,100,10)
+      // The same list read again is still the same list.
+      view.rerender(shown('Order for Chat',here,saves[0]));expect(items()[1].dataset.dragged).toBe('true')
+      view.rerender(shown(label,of,saves[1]));expect([items()[1].dataset.dragged,items()[0].dataset.dragging]).toEqual([undefined,undefined])
+      pointer('up',window,100,10);view.unmount()
+    }
+    expect(saves.map(save=>save.mock.calls.length)).toEqual([0,0])
   })
   it('keeps the focus of the keyboard when the button that was pressed is gone or has nothing left to do',async()=>{
     modal();const button=(name:string)=>screen.getByRole('button',{name}),press=async(name:string)=>{button(name).focus();fireEvent.click(button(name));await saved()}
