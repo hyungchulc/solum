@@ -1,4 +1,4 @@
-import {useRef} from 'react'
+import {useRef,type ReactNode} from 'react'
 import {ChevronRight,RotateCcw} from 'lucide-react'
 import type {Bootstrap,ConversationTurn} from '../api'
 import {useI18n} from '../i18n'
@@ -24,11 +24,13 @@ const OLD_NO_AI='No language model was used. Solum Local cannot choose search to
 export const isNoAi=({reply,modelUsed}:{reply:string;modelUsed?:string})=>modelUsed==='solum-local'&&(reply===OLD_NO_AI||(Object.values(NO_AI_TEXTS) as string[]).includes(reply))
 
 type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'>
-export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,memoryStatuses,visible,onOpenRecord,onReviewHome,onOpenModelSettings,onConnect}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];memoryStatuses?:Bootstrap['memoryStatuses'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
+export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,memoryStatuses,visible,onOpenRecord,onReviewHome,onOpenModelSettings,onConnect,rating}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];memoryStatuses?:Bootstrap['memoryStatuses'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
   /** Opens the step of Setup where an AI is chosen. */
   onConnect?:()=>void
   /** Puts the question back into the box, and sends nothing. */
-  onAskAgain?:()=>void}) {
+  onAskAgain?:()=>void
+  /** Only for an answer that is saved. */
+  rating?:ReactNode}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null)
   const text=answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
   const instead=insteadText(locale,answer.routing,answer.modelUsed,modelName)
@@ -61,6 +63,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     <div className="chat-answer-actions">
       <span className="chat-answer-buttons"><CopyButton text={text} label={t('Copy answer')}/>
         {onAskAgain&&<button type="button" className="icon" aria-label={t('Ask again')} title={t('Put this question back into the box. Nothing is sent before you send it.')} onClick={onAskAgain}><RotateCcw/></button>}</span>
+      {rating}
       {detailsExist&&<details ref={details} className="chat-answer-details">
         <summary><ChevronRight/>{t('Answer details')}{count>0&&<> · {t('Sources ({count})',{count})}</>}</summary>
         <div className="chat-answer-detail-body">

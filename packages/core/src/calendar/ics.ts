@@ -3,7 +3,7 @@
 // This file only turns an ICS subscription text into events and tasks (VTODO). It does not fetch anything, write records, expand
 // recurring events or turn a TZID into an UTC offset (no VTIMEZONE arithmetic); the date-time of an event with a
 // TZID is kept as the local wall time it was written with, together with the zone id. `calendars.ts` reads events into
-// One DB (#143), and `taskLists.ts` and `tasks.ts` sync tasks both ways (#144).
+// One DB and `eventWriting.ts` writes them back (#143), and `taskLists.ts` and `tasks.ts` sync tasks both ways (#144).
 
 export interface IcsDateTime {
   /** `YYYY-MM-DD` for a date, `YYYY-MM-DDTHH:MM:SS` for a date-time, as written (without `Z`). */
@@ -45,6 +45,8 @@ export interface IcsEvent {
   attendees?: string[];
   /** TRANSP as written (OPAQUE / TRANSPARENT). */
   transparency?: string;
+  /** LAST-MODIFIED, when it is a UTC date-time. A damaged one is left out and does not cost the event. */
+  modified?: IcsDateTime;
 }
 
 /**
@@ -354,6 +356,7 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
   const status = textOf("STATUS", LIMITS.text);
   const organizer = textOf("ORGANIZER", LIMITS.text);
   const transparency = textOf("TRANSP", LIMITS.text);
+  const changed = first("LAST-MODIFIED") && parseDateTime(first("LAST-MODIFIED")!), modified = changed?.utc ? changed : undefined;
   const attendees = (props.ATTENDEE ?? []).map((prop) => limitText(prop.value.trim(), LIMITS.text)).filter(Boolean);
 
   return {
@@ -377,6 +380,7 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
     ...(organizer && { organizer }),
     ...(attendees.length > 0 && { attendees }),
     ...(transparency && { transparency }),
+    ...(modified && { modified }),
   };
 }
 

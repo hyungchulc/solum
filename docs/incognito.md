@@ -10,7 +10,7 @@ It stays on until you leave it, also after a crash, a restart, a restore of a ba
 
 | | While it is on |
 | --- | --- |
-| Chats, their files, searches | Only in the memory of `solumd`. Home is that chat while the session is on, up to 200 MB of files for all such chats together, and it is renamed and discarded from the chat list. A chat that is saved can be read, and nothing can be added to it. |
+| Chats, their files, searches | Only in the memory of `solumd`. Home is that chat while the session is on, up to 200 MB of files for all such chats together, and it is discarded when you leave. Older chats can be read, renamed and deleted in Settings → Advanced, and none are imported meanwhile. |
 | The shared Home conversation | Left as it was. Its draft, its turn that is under way, its rolling summary and its Task proposals wait until you leave; nothing of the session goes into it. A turn that was running is stopped and marked interrupted. |
 | Text in the message field | The field of the incognito chat is only in the memory of the app. A draft that was in the shared conversation before stays in it, on the server, and comes back when you leave. |
 | Writes that the shared conversation makes by itself | Stopped: no rolling summary is prepared, saved or removed, no draft is saved, a task proposal is not offered and a Task receipt is not committed, and meeting completion is not enrolled, claimed, renewed, completed or retried. |

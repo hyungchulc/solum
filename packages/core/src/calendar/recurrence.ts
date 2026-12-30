@@ -147,7 +147,7 @@ export interface Occurrence {
 export interface Window { from: number; to: number }
 
 const LENGTH = /^P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/;
-function lengthOf(duration = ""): number {
+export function lengthOf(duration = ""): number {
   const [, weeks = 0, days = 0, hours = 0, minutes = 0, seconds = 0] = (LENGTH.exec(duration) ?? []).map((part) => Number(part ?? 0));
   return (((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60_000 + seconds * 1000;
 }
