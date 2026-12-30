@@ -463,10 +463,12 @@ describe("what this list goes by", () => {
       "packages/core/src/timeline/pictureStorage.ts",
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
-      // Owns a private sealed audio copy and pieces under the canonical workspace; a crashed copy stays uncertain.
+      // Owns a private sealed audio copy and pieces under the canonical workspace.
       "packages/daemon/src/nativeSpeechOwner.ts",
       // Opens only bounded, regular NVM alias metadata O_RDONLY.
       "packages/daemon/src/programFolders.ts",
+      // Makes the folder `.solum-speech-…` for that copy and its note in `locks`, and removes at a start what a note proves to be left of one.
+      "packages/daemon/src/speechCopies.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
     expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([
@@ -477,7 +479,6 @@ describe("what this list goes by", () => {
       "join(tmpdir(), \"solum-quota-\")",
       // One for an AI that is fetched, installed or signed in, in each of its three steps (#421).
       "join(tmpdir(), \"solum-install-\")", "join(tmpdir(), \"solum-install-\")", "join(tmpdir(), \"solum-install-\")",
-      'join(copyRoot,".solum-speech-")',
     ]);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);

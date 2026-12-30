@@ -4804,4 +4804,6 @@ export const ko = {
   "The help of the installed version does not list what this needs: {names}": "설치된 버전의 도움말에 이 방식에 필요한 항목이 없습니다: {names}",
   "Only the Solum app itself can allow this. Nothing was changed.": "Solum 앱에서만 허용할 수 있습니다. 아무것도 바뀌지 않았습니다.",
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "확인하신 뒤에 이 선택이나 설치된 프로그램이 바뀌어서 아무것도 바꾸지 않았습니다. 프로그램을 다시 확인하십시오.",
+  "Copies of meeting sound": "회의 소리의 복사본",
+  "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "중단된 받아쓰기가 녹음의 복사본을 작업 공간에 남겼습니다. Solum이 지우지 못했거나 Solum이 만든 것인지 확인하지 못했습니다. 이름은 “Solum 제거 준비”에 나옵니다. 직접 지우려면 먼저 Solum을 종료하십시오. 원래 녹음에는 영향이 없습니다.",
 } satisfies Record<MessageKey, string>
