@@ -111,6 +111,17 @@ describe("moving from an export of Notion in Markdown and CSV", () => {
     expect(planned(seen, "집")).toMatchObject({ links: 4, missing: [], differences: [] });
   });
 
+  it("loses no column when two of them mean the same field", async () => {
+    await bring({
+      [`Tasks ${TASKS}.csv`]: 'Name,Date,Due,Status,상태\nReport,"May 3, 2026","May 10, 2026",Done,확인 필요\nTrip,"May 5, 2026 → May 7, 2026","May 1, 2026",,진행 중\nCall,"May 4, 2026",,,\n',
+      // The page says it again above its text, and those lines go.
+      [`Tasks/Report ${DESIGN}.md`]: "# Report\n\nDate: May 3, 2026\nDue: May 10, 2026\nStatus: Done\n상태: 확인 필요\n\nText",
+    });
+    expect(titled("Report")).toMatchObject({ body: "Text", dueAt: "2026-05-10", status: "done", properties: { Date: "2026-05-03", 상태: "확인 필요" } });
+    expect(titled("Trip")).toMatchObject({ dueAt: "2026-05-01", startAt: "2026-05-05", endAt: "2026-05-07", status: "in_progress", properties: {} });
+    expect(titled("Call")).toMatchObject({ dueAt: "2026-05-04", properties: {} });
+  });
+
   it("makes quotes of callouts, but not of those in code", async () => {
     const { seen } = await bring({ [`집 ${HOME}.md`]: "# 집\n\n<aside>\n💡 Mind this\n\nand that\n\n</aside>\n\n```\n<aside>\nx\n</aside>\n```\n\n<aside>\n\n</aside>\n\n<aside>\nopen" });
     expect(titled("집").body).toBe("> 💡 Mind this\n>\n> and that\n\n\n\n```\n<aside>\nx\n</aside>\n```\n\n\n\n\n\n<aside>\nopen");
