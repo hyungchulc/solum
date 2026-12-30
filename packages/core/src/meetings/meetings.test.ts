@@ -34,6 +34,9 @@ describe("a transcript", () => {
     expect(transcriptOf(withTranscript("", readTranscript(odd), "Transcript")).map(({ speaker }) => speaker)).toEqual(["ana", "José", "x".repeat(40), ""]);
     // Outside of subtitles, it is what the person wrote.
     expect(readTranscript("Ana: Write &amp; there")).toEqual([{ speaker: "Ana", text: "Write &amp; there" }]);
+    expect(readTranscript("Ana: If a < 5 and b > 3, stop\n[00:12] Bob: Mail <team@example.com>")).toEqual([
+      { speaker: "Ana", text: "If a < 5 and b > 3, stop" }, { ms: 12_000, speaker: "Bob", text: "Mail <team@example.com>" },
+    ]);
   });
 
   it("is read in a moment, also when a very long one is a single paragraph", () => {
@@ -66,6 +69,16 @@ describe("a transcript", () => {
     expect(withTranscript(more, lines.slice(0, 1), "Transcript")).toBe("What I noted\n\n- a point\n\n## Transcript\n\n- [00:01] Ana: Hello\n\n## After\n\n- kept\n");
     expect(withTranscript("", lines.slice(1, 2), "Transcript")).toBe("## Transcript\n\n- Hi there\n");
     expect([transcriptOf("- [00:01] Ana: Hello"), transcriptOf("## Transcripts\n- a")]).toEqual([[], []]);
+  });
+
+  it("keeps what somebody wrote under it, when a speaker gets another name or it is replaced", () => {
+    const lines = readTranscript("[00:01] A: Hello\n[00:05] B: Bye");
+    const body = `${withTranscript("Before", lines, "Transcript")}\nCall Kim about the budget.\n\n### Mine\n\nSecond thoughts\n\n## After\n\n- kept\n`;
+    const renamed = withTranscript(body, renameSpeaker(lines, "A", "Ana")!, "Transcript");
+    expect(renamed).toBe("Before\n\n## Transcript\n\n- [00:01] Ana: Hello\n- [00:05] B: Bye\n\nCall Kim about the budget.\n\n### Mine\n\nSecond thoughts\n\n## After\n\n- kept\n");
+    // And again, without anything that grows.
+    expect(withTranscript(renamed, transcriptOf(renamed), "Transcript")).toBe(renamed);
+    expect(withTranscript(renamed, lines.slice(0, 1), "대화 내용")).toContain("- [00:01] A: Hello\n\nCall Kim about the budget.\n");
   });
 
   it("has other names for its speakers, but none that could not be read again", () => {

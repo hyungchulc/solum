@@ -401,7 +401,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','reasoningEffort','Reasoning effort',levels,'How long a model thinks. It is apart from which model answers. “Automatic” leaves it to Auto where that goes by how hard a message is, and to the program everywhere else. A model that lacks a level uses the next lower one, and says so.')}
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
-          {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task; workers never start without separate exact approval.')}
+          {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task, and a project when the work will last; workers never start without separate exact approval.')}
           {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'For a chat message whose model cannot be reached. Another choice here keeps back the messages that still wait.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
             <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>
