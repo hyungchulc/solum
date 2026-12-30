@@ -43,7 +43,7 @@ import type { ProgramView } from '../../../packages/core/src/models/programs'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
 import type { PrivacySummary } from '../../../packages/core/src/privacy/privacySummary'
 import type { ReportPart } from '../../../packages/core/src/problemReport'
-import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
+import type { CleanupPlan, CleanupResult, SpaceUse, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { DatabaseRecovery, DatabaseIntegrityReport } from '../../../packages/core/src/db/recovery'
@@ -202,7 +202,7 @@ export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> 
 /** `version` is null while the forest program is not installed. `unfinished` is the forest in which a pass was cut off whose pages could not go back yet, and `kept` the folder with what would have been lost otherwise. */
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
 export type { McpSignIn }
-export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
+export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, SpaceUse, StorageAudit }
 export type { OwnJob, OwnJobPreview, OwnJobSettings }
 export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, StoppedWork, UnclearAsk }
 export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent"> { receiptId: string; recordId: string; title: string }
@@ -988,7 +988,7 @@ export const api = {
   recording: () => request<{recording:RecordingState|null}>('recording'),
   /** The window chooses the lease, so that it can ask again, or end what it started without having heard of it. */
   startRecording: (title:string,lease:string,signal?:AbortSignal) => request<{record:OneDbRecord;lease:string}>('recording','POST',{title,lease},signal),
-  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
+  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number;/** Only while the disk is almost full. */freeBytes?:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
   /** Of this window by its lease, or that of another one by its record. */
   endRecording: (which:{lease:string;completed?:boolean;language?:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
   /** What was said around a moment, or on one side of a line. */
@@ -1042,6 +1042,7 @@ export const api = {
   previewRules: (model:string,draft:Record<string,string>,task?:string) =>
     post<{prompt:string}>('harness/preview',{model,draft,...(task==='local_private'?{onDevice:true}:{task})}),
   storage: () => request<StorageAudit>('storage'),
+  spaceUse: () => request<SpaceUse>('storage/use'),
   planCleanup: (olderThanDays:number) => post<CleanupPlan>('storage/clean',{olderThanDays}),
   /** Removes what the plan showed. solumd removes nothing when that has changed. */
   cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),

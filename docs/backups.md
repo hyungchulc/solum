@@ -28,6 +28,10 @@ What Finder and Explorer leave in a folder that you look at (`.DS_Store`, `deskt
 
 When the folder is not there, such as on a disk that is not connected, no backup is made and the job fails. Solum tells you so.
 
+### When it does not fit
+
+Before the first byte, Solum works out how much a backup needs and refuses one that does not fit: "This needs 62 GB, and 41 GB are free." 300 MB have to stay free, and 2 GB after one by the schedule. An encrypted one also needs room for a copy of the database in the workspace. When both are on one disk, that counts together. See [when the disk is full](recovery.md#when-the-disk-is-full).
+
 ### When a backup is cut off
 
 Quitting Solum ends a backup that is being made, and what was written of it goes at once. After a crash, or when the disk was taken away, a hidden folder that ends in `.partial` can stay. It is no backup. Solum removes it at the next start and before the next backup, but only when a note in this workspace (in `locks/`) says that this workspace wrote it, and nobody is writing it now. While its disk is away, the note waits.
@@ -87,7 +91,7 @@ Do this only with a backup of your own, because the paths come from it. `key.txt
 
 ## Restoring
 
-1. Choose a backup and confirm, with its passphrase if it is encrypted. Solum checks every file and puts a copy into the workspace. A backup that is damaged, was changed, or is from a newer version is refused.
+1. Choose a backup and confirm, with its passphrase if it is encrypted. Solum checks every file and puts a copy into the workspace, which needs as much room as the backup and 300 MB more. One that does not fit is refused before the first file is copied. A backup that is damaged, was changed, or is from a newer version is refused.
 2. Close agents that use `solum-mcp`, and restart Solum. While another program has the workspace open, or when Solum cannot read one of the two databases, nothing is changed, and the next start tries again.
 3. The workspace from before is moved into `before-restore-…` in the workspace. Solum never deletes it. To go back, stop Solum and move its content back.
 

@@ -399,7 +399,7 @@ export interface RunLate {
   /** How many times right before it had no run, because only the last one is caught up. Counted up to `MOST_MISSED`. */
   missed?: number;
   /** What Solum knows of itself at that time. Missing when it knows nothing, and then nothing is guessed. */
-  why?: "started" | "asleep" | "busy" | "safe_mode" | "incognito";
+  why?: "started" | "asleep" | "busy" | "safe_mode" | "incognito" | "no_room";
   /** Of "asleep": from when until when the program did not go on. Of "started": only until when. */
   since?: string;
   until?: string;

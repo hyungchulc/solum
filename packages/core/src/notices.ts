@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
+import { diskState } from "./db/diskSpace.js";
 import { addColumn, type OneDb } from "./db/oneDb.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
@@ -48,6 +49,8 @@ export type Notice = {
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
   | { kind: "limit"; model: string } & LimitReading
+  /** There is little room where the workspace is. `paused`: so little that Solum has stopped what can wait. It is over when there is room again. */
+  | { kind: "disk_space"; paused: boolean; freeBytes?: number }
   /** All that one check has found. Nothing was switched. */
   | { kind: "new_models"; models: FoundModels["models"] }
 );
@@ -82,7 +85,7 @@ export class Notices {
     // A run that the stop has cut off is named there already.
     const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
-    all.push(...this.newModels(now));
+    all.push(...this.newModels(now), ...this.diskSpace());
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
     return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
   }
@@ -252,6 +255,12 @@ export class Notices {
     return new LimitLog(this.db).list(now).flatMap(({ model, window, usedPct, reached, resetsAt, at, over, knownAs }): Fresh[] =>
       over || !knownAs || !(reached || (usedPct ?? 0) >= limitWarningPct) ? []
         : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model: accountIn(model) ? accountPlace(model, accountIn(model)!.program === "claude" ? "Claude" : "Codex") : model, window, usedPct, reached, resetsAt }]);
+  }
+
+  /** One at a time. That something has stopped is news also to who knows that there is little room. */
+  private diskSpace(): Fresh[] {
+    const { low, paused, room } = diskState(this.db), at = paused ?? low;
+    return at ? [{ id: paused ? `disk:paused:${paused}` : `disk:low:${low}`, kind: "disk_space", at, paused: paused !== undefined, ...(room && { freeBytes: room.free }) }] : [];
   }
 
   /** What a check for new models has found and the user has not decided about, by what stands in its file. */

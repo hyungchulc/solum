@@ -4,6 +4,8 @@ import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rm, s
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { isDiskFull, isPausedForSpace, LAST_ROOM, PAUSE_BELOW, requireRoom, roomOn } from "../db/diskSpace.js";
+import { sizeOf } from "../db/storage.js";
 import { rememberBackupFolder } from "../db/backupFolderPointer.js";
 import { recordingPaths, RECORDINGS_FOLDER, wavHeader } from "../meetings/recordings.js";
 import { textOf, told, type SolumText } from "../texts.js";
@@ -319,6 +321,16 @@ export async function backupFolder(workspaceDir: string, folder: string, make = 
   return real;
 }
 
+/** What a copy of the workspace takes: the files with everything in these folders of memories, and the database without what is empty in it. */
+export async function workspaceBytes({ sqlite }: Pick<OneDb, "sqlite">, memories: readonly string[]): Promise<{ files: number; database: number }> {
+  const number = (sql: string) => Number(Object.values(sqlite.prepare(sql).get()!)[0]);
+  const has = (table: string) => sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table) !== undefined;
+  const files = number("SELECT COALESCE(SUM(size_bytes), 0) FROM attachments") + (has("trash") ? number("SELECT COALESCE(SUM(json_extract(a.value, '$.size_bytes')), 0) FROM trash, json_each(trash.attachments) a") : 0)
+    + (has("recordings") ? number("SELECT COALESCE(SUM(bytes), 0) FROM recordings") : 0);
+  const memory = await Promise.all(memories.map(sizeOf));
+  return { files: files + memory.reduce((sum, bytes) => sum + bytes, 0), database: (number("PRAGMA page_count") - number("PRAGMA freelist_count")) * number("PRAGMA page_size") };
+}
+
 /** A copy of the database as it is at one moment, and the files that belong to exactly that copy. */
 async function copyDatabase(db: OneDb, shelf: Shelf, before: () => void): Promise<{ counts: Omit<BackupManifest["counts"], "memoryFiles">; missing: string[] }> {
   for (let attempt = 1; ; attempt++) {
@@ -399,22 +411,25 @@ class OtherKeyError extends BackupError {}
  * made: a wish to back up is no yes to a plain backup, or to another passphrase. When it is not `wanted` any more, it is thrown away. `signal`
  * ends it at once, and also throws it away. What an earlier one has left when it was cut off goes first, so that its space is free.
  */
-export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date(), seen = undefined as string | null | undefined, wanted = (): boolean => true, signal = undefined as AbortSignal | undefined } = {}): Promise<NewBackup> {
+export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date(), seen = undefined as string | null | undefined, wanted = (): boolean => true, signal = undefined as AbortSignal | undefined, read = roomOn } = {}): Promise<NewBackup> {
   await removeCutOff(db);
   for (let attempt = 1; ; attempt++) {
     try {
-      return await makeBackup(db, folder, scheduled, now, seen, wanted, signal);
+      return await makeBackup(db, folder, scheduled, now, seen, wanted, signal, read);
     } catch (error) {
       if (!(error instanceof OtherKeyError) || attempt === TRIES) throw error;
     }
   }
 }
 
-async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Date, seen: string | null | undefined, wanted: () => boolean, signal?: AbortSignal): Promise<NewBackup> {
+async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Date, seen: string | null | undefined, wanted: () => boolean, signal?: AbortSignal, read = roomOn): Promise<NewBackup> {
   const root = await backupFolder(db.workspaceDir, folder, !scheduled);
   const base = `solum-backup-${stamp(now)}`;
   let name = base;
   for (let n = 2; await exists(join(root, name)); n++) name = `${base}-${n}`;
+  const { files, database } = await workspaceBytes(db, MEMORY_FOLDERS.map((folder) => join(db.workspaceDir, folder))), paused = isPausedForSpace(db);
+  // To be encrypted, the database is first copied inside the workspace. One by the schedule leaves so much that nothing has to stop for it.
+  await requireRoom([{ dir: root, bytes: files + database }, ...(backupKey(db) ? [{ dir: db.workspaceDir, bytes: database }] : [])], { keep: scheduled && !paused ? PAUSE_BELOW : LAST_ROOM, read, Kind: BackupError });
   const target = join(root, `.${name}-${randomUUID().slice(0, 8)}.partial`), copy = join(db.workspaceDir, `${DATABASE_COPY}${randomUUID()}.db`);
   const end = noteUnfinished(db, target);
   let gone = false;
@@ -428,6 +443,7 @@ async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Da
     const same = () => {
       if (signal?.aborted) throw stoppedBackup();
       if (!wanted()) throw told(BackupError, "The job was switched off while this backup was made, so it was thrown away.");
+      if (scheduled && !paused && isPausedForSpace(db)) throw told(BackupError, "The disk became almost full while this backup was made, so it was thrown away.");
       if (encryptionId(db) !== of) throw told(OtherKeyError, "The encryption of backups was changed while this one was made, so it was thrown away. Try again.");
     };
     const shelf: Shelf = { ...to, put: async (path, source) => { same(); await to.put(path, source); } };
@@ -454,7 +470,7 @@ async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Da
   } catch (error) {
     await rm(target, { recursive: true, force: true });
     gone = true;
-    throw signal?.aborted ? stoppedBackup() : error;
+    throw signal?.aborted ? stoppedBackup() : isDiskFull(error) ? told(BackupError, "The disk was full, so this backup was thrown away. Make room, and try again.") : error;
   } finally {
     end(gone);
     await rm(copy, { force: true });

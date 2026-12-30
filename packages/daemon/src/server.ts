@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { isIncognito, noteQuit, startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
+import { isIncognito, noteQuit, Recordings, startCalendars, startChannels, startChatQueue, startDiskSpace, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -40,6 +40,7 @@ let stopSetupWatch = async () => {};
 let stopCalendars = async () => {};
 let stopModelLooks = async () => {};
 let stopSync = async () => {};
+let stopDiskSpace = () => {};
 let stopAiInstaller = async () => {};
 let stopping = false;
 let ready = false;
@@ -68,6 +69,7 @@ function shutdown() {
   if (shuttingDown) return;
   clearTimeout(startupDeadline);
   shuttingDown = true;
+  stopDiskSpace();
   managed?.captureWriter?.close(); // revoke before any database shutdown
   ctx?.closing?.abort();
   const installerStopped = stopAiInstaller();
@@ -137,6 +139,8 @@ try {
     // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.
     if (!ctx.recoveryOnly) {
       const live=ctx;
+      // First, and not waited for: a disk that does not answer holds up no start, and what was paused when Solum ended still is.
+      stopDiskSpace=startDiskSpace(live.disk,()=>{new Recordings(live.db).endOnLastRoom();});
       if(managed)live.chatQueue.holdLegacyForCanonicalHome();
       const start=async(signal?:AbortSignal)=>{
         if(managed){

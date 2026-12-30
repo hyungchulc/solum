@@ -12,6 +12,7 @@ import { AppPlugins } from "../appPlugins/appPlugins.js";
 import { installHomeConversationSchema } from "../db/homeConversationSchema.js";
 import { installHomeContinuitySchema } from "../models/homeContinuity.js";
 import { Conversations } from "../db/conversations.js";
+import { DiskSpace } from "../db/diskSpace.js";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
 import { RecordSearch } from "../db/recordSearch.js";
@@ -93,6 +94,7 @@ async function everything() {
   void new CliPermissionStore(db);
   void new TaskRoutingStore(db);
   void new WorkspaceLayoutStore(db);
+  void new DiskSpace(db);
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
   new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new AnswerEvalCases(db); new LimitLog(db); new ApiKeys(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);

@@ -3,9 +3,8 @@ import { constants, type BigIntStats } from "node:fs";
 import { lstat, mkdir, open, readdir, realpath, rename, rm, stat, statfs } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { attachmentPaths, cannotFlush, CONNECTED_DIRS_KEY, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, stamp } from "../backup/backup.js";
+import { attachmentPaths, cannotFlush, CONNECTED_DIRS_KEY, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, stamp, workspaceBytes } from "../backup/backup.js";
 import { recordsOf, type OneDb } from "../db/oneDb.js";
-import { sizeOf } from "../db/storage.js";
 import type { Language } from "../languages.js";
 import { recordingPaths, RECORDINGS_FOLDER, wavHeader } from "../meetings/recordings.js";
 import { summaryOf, transcriptOf } from "../meetings/transcript.js";
@@ -140,11 +139,8 @@ function countsOf(sqlite: DatabaseSync): ExportPlan["counts"] {
 
 /** The files are known. The text is about what the database takes, as its index and its Markdown copies come to the same. */
 async function sizesOf(db: OneDb, copy: readonly ElsewhereMemory[]): Promise<{ files: number; text: number }> {
-  const files = number(db.sqlite, `SELECT (SELECT COALESCE(SUM(size_bytes), 0) FROM attachments)
-    + (SELECT COALESCE(SUM(json_extract(a.value, '$.size_bytes')), 0) FROM trash, json_each(trash.attachments) a) + (SELECT COALESCE(SUM(bytes), 0) FROM recordings)`);
-  const memory = await Promise.all([...OWN_MEMORIES.map((name) => join(db.workspaceDir, name)), ...copy.map(({ dir, leadsTo }) => leadsTo ?? dir)].map(sizeOf));
-  const pragma = (name: string) => number(db.sqlite, `PRAGMA ${name}`);
-  return { files: files + memory.reduce((sum, bytes) => sum + bytes, 0), text: (pragma("page_count") - pragma("freelist_count")) * pragma("page_size") };
+  const { files, database } = await workspaceBytes(db, [...OWN_MEMORIES.map((name) => join(db.workspaceDir, name)), ...copy.map(({ dir, leadsTo }) => leadsTo ?? dir)]);
+  return { files, text: database };
 }
 
 export async function planExport(db: OneDb): Promise<ExportPlan> {
