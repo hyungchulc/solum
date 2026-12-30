@@ -66,8 +66,8 @@ For this initial conservative API, one active run per workspace is admitted
 for execution across processes using a SQLite write lock, while up to four
 workers (at most two per supported provider) can run concurrently within it.
 Only existing provider-default Claude/Codex CLI worker destinations with direct
-request inputs are supported; the main model allocation is reserved but the
-main coordinator itself is not executed yet. Local-only/unknown routes,
+request inputs are supported; the main model runs only for the last step, see
+[One answer from several workers](#one-answer-from-several-workers). Local-only/unknown routes,
 fallback, retrieved data and attachments are not silently sent elsewhere.
 
 The configured monthly cost budget must be positive and sufficient. Each
@@ -116,8 +116,7 @@ recipient and soft-budget acceptance; that same host-owned grant and turn
 scope is checked again at each actual pre-send transition. A model-produced
 digest or "approved" boolean is not a grant, and no standing "can create
 Tasks" preference authorizes an outside send. These are integration seams:
-there is no production Home registration, persistent opt-in UI, user consent
-dialog, named model choice, local model dispatch or result aggregation yet.
+local model dispatch is not there yet.
 
 ### Managed Home selected-LLM proposal
 
@@ -152,9 +151,53 @@ The stored `ToolStep.taskProposal` receipt identifies the Task/run and says
 and current status. It must not treat that receipt or the selected LLM's
 decision as approval; `startTaskRun` still requires exact reviewed payload
 digests and explicit soft-budget acceptance, checked again by the dispatcher.
-A subsequent separate explicit start may use those approved workers. No
-worker invocation, automatic fallback, model-supplied approval, or result
-aggregation is made by this Home tool.
+A subsequent separate explicit start may use those approved workers. No worker
+invocation, automatic fallback or model-supplied approval is made by this Home tool.
+
+### One answer from several workers
+
+A plan of two or more workers has a last step, `plan.answer`: the main model, which is
+the one that the user talks to, puts what the workers returned together. The host adds
+it, not the model that plans. It has a budget (24,000 tokens, USD 0.075) and a deadline
+(5 minutes) of its own. The budget counts in the plan and is reserved with the workers.
+
+`GET /api/task-runs/:id` shows it as `answer.payload`: destination, system text, budget,
+digest, and the prompt with two marked places for each worker, its outcome and its
+result, with the most characters that can go in. `start` takes the digest of that step
+beside those of the workers. All workers are still needed. Without the digest of the last
+step the workers run and the main model is asked nothing. The same holds for a plan from
+before this step.
+
+When the workers are done, `TaskAnswers` (`packages/daemon/src/taskAnswers.ts`) tells it
+in the chat that began the Task, in one turn without a message of the user:
+
+- The request goes out only when, at that moment, the digest is the approved one, the Task
+  and the policy revision are unchanged, nothing is local-only, Solum is not incognito, no
+  worker used more than was reserved, at least one worker returned a result, and the chat
+  is still there. The mark `sending` is written in the same transaction as these checks,
+  right before the send.
+- `sending` is never taken back. A second window, a crash or a restart finds it and asks
+  nobody. After a restart or an incognito session Solum tells what it knows.
+- Whenever no model answers, Solum writes the answer itself, in the language of the app:
+  each worker with its model, its outcome and the start of its result as a quotation, and
+  why nobody put them together. `answer.why` holds the reason. For a Task that the user
+  stopped before anything came back, nothing is written.
+- The turn carries a receipt (`tools[].taskAnswer`) with the workers, their models and
+  outcomes from Solum's own ledger. The chat shows it below the answer, because the text
+  of the answer is only the word of a model.
+- Results are data. They go as JSON values beside a fixed system text that says so, in a
+  request without tools, web, history, records or memory.
+
+When Home reads the record of a Task for a later message, it gets the results of the
+workers with it, so a follow-up finds what each of them returned.
+
+A worker that needs one that did not succeed is `held` with `dependency_failed` once
+nothing else runs. When it is certain that the one before it was never sent, the run is
+`finished` and not `uncertain`, so it does not block the next Task.
+
+Not there: workers of other providers or on this computer, a worker that gets the result
+of another one, a yes for more than one Task, and a request that is made up for after a
+restart. The tests use stand-in programs and no real account.
 
 ### Live activity and native tray
 
