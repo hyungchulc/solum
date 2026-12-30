@@ -5836,4 +5836,13 @@ export const ja = {
   "Type what you want written": "してほしいことを入力して頼む",
   "What the window in front showed": "手前のウインドウのテキスト",
   "What you had selected": "選択していたテキスト",
+  "{name} no longer lets Solum in": "{name} にサインインできなくなりました",
+  "{name} is not working": "{name} につながらなくなりました",
+  "Since {time}. Only you can fix this.": "{time} からです。直せるのはあなただけです。",
+  "Since {time}. Solum goes on trying.": "{time} からです。Solum は試し続けます。",
+  "Messages there get no answer.": "そこに送ったメッセージには返事が届きません。",
+  "Nothing new has come in since {time}, so what you see of it can be out of date.": "{time} から新しい内容が届いていないため、表示は古いかもしれません。",
+  "Out of reach now: {services}.": "いま読めないサービス: {services}。",
+  "Its tools cannot be used until then.": "それまで、このサーバーのツールは使えません。",
+  "“{name}” was last read {time}. What has changed there since is missing here.": "「{name}」を最後に読んだのは {time} です。それ以降の変更はここにありません。",
 } satisfies Record<MessageKey, string>

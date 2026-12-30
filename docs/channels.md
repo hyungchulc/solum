@@ -71,4 +71,6 @@ Solum stores which messages it answered, for 30 days, and none of their text. Wh
 
 ## For developers
 
+An error of a messenger has `signIn` when only the user can go on, such as after a refused token, and the bell tells that at once. Without an answer for two hours, it tells that too. A new messenger needs a line in `WATCHED` (`packages/core/src/connectors/outages.ts`).
+
 A messenger is one class that implements `ChannelConnector` in `packages/core/src/adapters/channels.ts`: list chats, say who is in one, read messages after a place, and send. One that keeps a connection open also has `close`, and lives from one check to the next. `ChannelRuntime` does everything else and is the same for all of them. `channelTalk.ts` has what it remembers of a chat and how it tells a person from a program, and `channelWords.ts` the sentences that it writes there itself. What the model is told of such a message is in `packages/daemon/src/channelPlace.ts`. `blueBubbles.ts`, `telegram.ts` and `slack.ts` are examples. `slack.testServer.ts` is the made-up Slack of the tests.

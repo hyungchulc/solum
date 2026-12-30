@@ -5836,4 +5836,13 @@ export const ko = {
   "Type what you want written": "원하는 것을 입력해서 쓰기",
   "What the window in front showed": "앞에 있던 창의 글",
   "What you had selected": "선택했던 글",
+  "{name} no longer lets Solum in": "{name}에 더 이상 로그인할 수 없습니다",
+  "{name} is not working": "{name} 연결이 끊겼습니다",
+  "Since {time}. Only you can fix this.": "{time}부터입니다. 직접 해결해 주셔야 다시 연결됩니다.",
+  "Since {time}. Solum goes on trying.": "{time}부터입니다. Solum이 계속 다시 시도합니다.",
+  "Messages there get no answer.": "그곳에 보낸 메시지에는 답이 가지 않습니다.",
+  "Nothing new has come in since {time}, so what you see of it can be out of date.": "{time} 이후로 새로 들어온 내용이 없어, 지금 보이는 내용은 예전 것일 수 있습니다.",
+  "Out of reach now: {services}.": "지금 읽을 수 없는 서비스: {services}.",
+  "Its tools cannot be used until then.": "그때까지 이 서버의 도구를 쓸 수 없습니다.",
+  "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}”을(를) 마지막으로 읽은 시각은 {time}입니다. 그 뒤에 바뀐 내용은 여기에 없습니다.",
 } satisfies Record<MessageKey, string>
