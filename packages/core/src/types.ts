@@ -391,6 +391,19 @@ export interface SchedulerJob {
   lastSummary?: string;
 }
 
+/** Of a run by the schedule that came late, or that stands for earlier times that had no run. */
+export interface RunLate {
+  /** The time that it was planned for. */
+  due: string;
+  /** How many times right before it had no run, because only the last one is caught up. Counted up to `MOST_MISSED`. */
+  missed?: number;
+  /** What Solum knows of itself at that time. Missing when it knows nothing, and then nothing is guessed. */
+  why?: "started" | "asleep" | "busy" | "safe_mode" | "incognito";
+  /** Of "asleep": from when until when the program did not go on. Of "started": only until when. */
+  since?: string;
+  until?: string;
+}
+
 export interface SchedulerRunRecord {
   id: string;
   jobId: string;
@@ -405,6 +418,7 @@ export interface SchedulerRunRecord {
   metrics: Record<string, number | string>;
   /** How many steps it has, when the job has some. */
   steps?: number;
+  late?: RunLate;
 }
 
 export type GrokCompatibility = "unchecked" | "compatible" | "incompatible" | "unknown";
@@ -544,7 +558,7 @@ export interface SolumSettings {
     /** Local cosmetic identity only. An empty name uses the localized Home label. */
     assistantName: string;
     assistantIcon: AssistantIcon;
-    defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
+    defaultLandingView: "Dashboard" | "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
     /** How One DB opens without a saved view. "last" is what this computer used last in this workspace. */
     defaultRecordView: "Table" | "Board" | "Gallery" | "Calendar" | "last";
     globalShortcut: string;
