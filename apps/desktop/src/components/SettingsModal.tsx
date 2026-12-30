@@ -40,6 +40,7 @@ import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields
 import { EFFORT_NAMES, effortsToSet } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 import { RepriseImport } from './RepriseImport'
+import { RecordSources } from './RecordSources'
 
 export const settingsTabs = [
   { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
@@ -150,13 +151,15 @@ function NativeNoticeSetting() {
 type Option = { value: string; label: string; disabled?: boolean }
 
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openSetup, openConnect, help = () => {} }: {
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openConnections, openSetup, openConnect, help = () => {} }: {
 
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
   incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
   openSent?: () => void
   openPermissions?: () => void
+  /** The view with the calendars, the devices and the plugins. */
+  openConnections?: () => void
   /** Runs the Setup Wizard again. */
   openSetup?: () => void
   /** Setup at the step where an AI is installed, signed in to and chosen. */
@@ -434,6 +437,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Services')}>
           {field('connections','mcpServerEnabled','MCP server enabled',undefined,'Off shuts out every agent from its next request on.')}{field('connections','mcpHttpEnabled','HTTP MCP transport enabled')}
         </Group>
+        <RecordSources data={data} settings={settings} goTo={goTo} openConnections={openConnections&&(()=>navigate(openConnections))}/>
       </>
       case 'scheduler': return <Group title={t('Automation policy')} hint={t('Each job has its own switch in the Scheduler view.')}>
         {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}
