@@ -16,7 +16,7 @@ echo "$@" >> "$HOME/calls"; env >> "$HOME/environment"
 case "$*" in
   install) ${install || `mkdir -p "$HOME/.local/bin" "$HOME/.local/share/claude/versions"; cp "$0" "$HOME/.local/share/claude/versions/2.1.400"; ln -sf "$HOME/.local/share/claude/versions/2.1.400" "$HOME/.local/bin/claude"`} ;;
   --version) echo 2.1.400 ;;
-  "auth status"|"login status") [ -f "$HOME/strange" ] && exit 2; [ -f "$HOME/signed-in" ] && echo '{"loggedIn": true}' || { echo '{"loggedIn": false}'; exit 1; } ;;
+  "auth status"|"login status"|"login --status") [ -f "$HOME/strange" ] && exit 2; [ -f "$HOME/signed-in" ] && echo '{"loggedIn": true}' || { echo '{"loggedIn": false}'; exit 1; } ;;
   "auth login"|login) echo "https://claude.ai/oauth?code=secret"; [ -f "$HOME/no-login" ] && exit 1; touch "$HOME/signed-in" ;;
 esac
 exit 0`;
@@ -42,7 +42,7 @@ const make = async (tools: Partial<InstallTools> = {}, yes = "exit 0") => new Ai
 const lines = async (name: string) => (await readFile(join(home, name), "utf8").catch(() => "")).trim().split("\n").filter(Boolean);
 /** Without the number of the run, which is another one each time. */
 const seen = (installer: AiInstaller) => { const { run, ...state } = installer.state()!; expect(run).toMatch(/^[0-9a-f-]{36}$/); return state; };
-async function end(installer: AiInstaller, what: "start" | "signIn" = "start", id: "claude" | "codex" = "claude") { installer[what](id); await installer.settled(); return seen(installer); }
+async function end(installer: AiInstaller, what: "start" | "signIn" = "start", id: Parameters<AiInstaller["start"]>[0] = "claude") { installer[what](id); await installer.settled(); return seen(installer); }
 const put = async (id: string, body = program()) => { await mkdir(programFolder(home), { recursive: true }); await writeFile(join(programFolder(home), id), body); await chmod(join(programFolder(home), id), 0o755); };
 
 describe("an AI that is not on this computer", () => {
@@ -108,6 +108,59 @@ describe("an AI that is not on this computer", () => {
     for (const [how, reason] of [[{ digest: "0".repeat(64) }, "checksum"], [{ digest: "" }, "list"], [{ tag: "rust-v../../x" }, "version"]] as const) {
       expect(await end(await make({ fetch: openai(tar(NAME, program()), how) }), "start", "codex")).toMatchObject({ step: "failed", problem: { params: { reason } } });
     }
+    expect(await lines("calls")).toEqual([]);
+  });
+
+  /** The pages of a maker by their whole address. */
+  const pages = (all: Record<string, string | Buffer>) => vi.fn(async (address: string | URL | Request) => all[String(address)] === undefined ? new Response("", { status: 404 }) : new Response(all[String(address)] as BodyInit)) as unknown as typeof fetch;
+  const asked = (fetched: typeof fetch) => vi.mocked(fetched).mock.calls.map(([address, how]) => { expect(how?.redirect).toBe("error"); return address; });
+  const sha512 = (body: Buffer, as: "hex" | "base64" = "hex") => createHash("sha512").update(body).digest(as);
+  const failed = (reason: string) => ({ step: "failed", problem: { params: { reason } } });
+
+  it("Antigravity comes from the folder that its list names, and only from there", async () => {
+    const { url, files } = INSTALLERS.agy.release, archive = tar("antigravity", program()), own = `${files}/1.6.6-5246849309868032/darwin-arm/cli_mac_arm64.tar.gz`;
+    const list = (more: object = {}) => JSON.stringify({ version: "1.6.6", url: own, sha512: sha512(archive), ...more });
+    const fetched = pages({ [`${url}/darwin_arm64.json`]: list(), [own]: archive }), installer = await make({ fetch: fetched });
+    expect(await end(installer, "start", "agy")).toEqual({ id: "agy", step: "installed", installed: true });
+    expect(asked(fetched)).toEqual([`${url}/darwin_arm64.json`, own]);
+    expect((await lines("checked"))[1]).toBe(`--verify --strict -R=anchor apple generic and certificate leaf[subject.OU] = "EQHXZ8M8AV" ${join(programFolder(home), "agy")}`);
+    expect(await end(installer, "signIn", "agy")).toEqual({ id: "agy", step: "done", installed: true });
+    expect(await lines("calls")).toEqual(["--version", "login --status", "login", "login --status"]);
+    await rm(join(programFolder(home), "agy")); await rm(join(home, "calls"));
+    for (const [more, reason] of [
+      [{ url: "https://example.com/1.6.6-1/darwin-arm/cli_mac_arm64.tar.gz" }, "list"], [{ url: `${files}/1.6.6-../../x/y` }, "list"], [{ url: own.replace("1.6.6", "1.6.5") }, "list"], [{ url: undefined }, "list"],
+      [{ version: "../x" }, "version"], [{ sha512: sha512(Buffer.from("other")) }, "checksum"], [{ sha512: "0".repeat(64) }, "list"],
+    ] as const) expect(await end(await make({ fetch: pages({ [`${url}/darwin_arm64.json`]: list(more), [own]: archive }) }), "start", "agy")).toMatchObject(failed(reason));
+    expect(await lines("calls")).toEqual([]);
+  });
+
+  /** Several entries in one archive. */
+  const bundle = (...parts: Buffer[]) => gzipSync(Buffer.concat([...parts.map((part) => gunzipSync(part).subarray(0, -1024)), Buffer.alloc(1024)]));
+  it("OpenCode is taken out of its package, without the rest of it, and needs no sign-in", async () => {
+    const { url } = INSTALLERS.opencode.release, name = "cli-darwin-arm64", file = `${url}/${name}/-/${name}-2.7.0.tgz`, own = tar("package/bin/opencode", program());
+    const folder = tar("package/", "", { type: "5" }), other = tar("package/package.json", "{}");
+    const site = (archive: Buffer, integrity = `sha512-${sha512(archive, "base64")}`) => pages({ [`${url}/${name}/latest`]: JSON.stringify({ version: "2.7.0", dist: { integrity, tarball: "https://example.com/x" } }), [file]: archive });
+    const fetched = site(bundle(folder, other, own)), installer = await make({ fetch: fetched });
+    expect(await end(installer, "start", "opencode")).toEqual({ id: "opencode", step: "done", installed: true });
+    expect(asked(fetched)).toEqual([`${url}/${name}/latest`, file]);
+    expect(await readdir(programFolder(home))).toEqual(["opencode"]); expect(await readFile(join(programFolder(home), "opencode"), "utf8")).toBe(program());
+    expect(() => installer.signIn("opencode")).toThrow("Solum starts no sign-in for this.");
+    await rm(join(programFolder(home), "opencode")); await rm(join(home, "calls"));
+    for (const archive of [bundle(other), bundle(own, own), bundle(tar("package/bin/opencode", "", { type: "5" })), bundle(own, tar("package/x", "", { type: "2" })), bundle(tar("bin/opencode", program()))])
+      expect(await end(await make({ fetch: site(archive) }), "start", "opencode")).toMatchObject(failed("archive"));
+    expect(await end(await make({ fetch: site(bundle(own), `sha512-${sha512(Buffer.from("other"), "base64")}`) }), "start", "opencode")).toMatchObject(failed("checksum"));
+    expect(await end(await make({ fetch: site(bundle(own), "sha1-abc") }), "start", "opencode")).toMatchObject(failed("list"));
+    expect(await lines("calls")).toEqual([]);
+  });
+
+  it("Grok has no list with checksums, so only its signature counts, and Solum does not sign in to it", async () => {
+    const { url } = INSTALLERS.grok.release, file = `${url}/grok-1.0.122-macos-aarch64.gz`, fetched = pages({ [`${url}/stable`]: "1.0.122\n", [file]: gzipSync(program()) });
+    expect(await end(await make({ fetch: fetched }), "start", "grok")).toEqual({ id: "grok", step: "done", installed: true });
+    expect(asked(fetched)).toEqual([`${url}/stable`, file]);
+    expect((await lines("checked"))[0]).toContain('identifier "xai-grok-pager" and certificate leaf[subject.OU] = "5Y6N3AJ54S"');
+    await rm(join(programFolder(home), "grok")); await rm(join(home, "calls"));
+    expect(await end(await make({ fetch: fetched }, "exit 1"), "start", "grok")).toMatchObject({ step: "failed", problem: { key: expect.stringContaining("does not have the signature") } });
+    expect(await end(await make({ fetch: pages({ [`${url}/stable`]: "1.0.122", [file]: Buffer.from("<html>") }) }), "start", "grok")).toMatchObject(failed("archive"));
     expect(await lines("calls")).toEqual([]);
   });
 
@@ -306,7 +359,10 @@ it("is offered only where the system can tell whose program it is", () => {
   expect(canInstall("claude", mac)).toBe(true);
   for (const other of [{ ...mac, release: "21.6.0" }, { ...mac, platform: "linux" as const }, { ...mac, platform: "win32" as const }, { ...mac, arch: "ia32" }]) expect(canInstall("claude", other)).toBe(false);
   expect(canInstall("codex", mac)).toBe(true);
-  for (const id of ["grok", "toString"]) expect(canInstall(id, mac)).toBe(false);
+  for (const id of ["agy", "opencode", "grok"]) expect(canInstall(id, mac)).toBe(true);
+  // An older Mac has some of them.
+  expect(["claude", "agy", "opencode", "grok"].filter((id) => canInstall(id, { ...mac, release: "21.6.0" }))).toEqual(["agy", "grok"]);
+  for (const id of ["cursor-agent", "toString"]) expect(canInstall(id, mac)).toBe(false);
 });
 
 it("gives a number or a name as the reason, and nothing that a program or the system has said", async () => {
@@ -318,7 +374,7 @@ it("gives a number or a name as the reason, and nothing that a program or the sy
 
 /** For the workflow that looks at what the makers really send, on a Mac. Nothing of it is started. */
 describe.runIf(process.env.SOLUM_CHECK_AI_DOWNLOADS === "1")("the makers", () => {
-  it.each(["claude", "codex"] as const)("send %s with the list and the signature that Solum expects", async (id) => { await new AiInstaller().inspect(id); }, 15 * 60_000);
+  it.each(["claude", "codex", "agy", "opencode", "grok"] as const)("send %s with the list and the signature that Solum expects", async (id) => { await new AiInstaller().inspect(id); }, 15 * 60_000);
 });
 
 it("terminal shutdown drains both a discarded generation and its replacement, and refuses new work", async () => {
