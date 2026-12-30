@@ -307,7 +307,7 @@ describe("an export of everything", () => {
       db.recordAudit({ allowed: true, reason: "", provenance: "user_direct", action: "settings_change", target, checkedAt: "" });
     }
     db.sqlite.exec("INSERT INTO model_usage (id, at, model, task, reason, status, error, input_tokens, cached_input_tokens, output_tokens, usage_source, duration_ms) VALUES ('u', '', 'claude', 'chat', '', 'error', 'Authorization: Bearer SECRET-bearer-123', 0, 0, 0, 'unknown', 1)");
-    db.sqlite.exec("INSERT INTO scheduler_runs VALUES ('r', 'backup', 'Backup', 'backup', 'solum_daemon', '', '', 'error', 'failed with password=SECRET-in-a-run-1', '{}')");
+    db.sqlite.exec("INSERT INTO scheduler_runs VALUES ('r', 'backup', 'Backup', 'backup', 'solum_daemon', '', '', 'error', 'failed with password=SECRET-in-a-run-1', '{}', NULL)");
     db.sqlite.prepare("INSERT INTO sent_requests (id, at, used_for, name, place, parts, characters, web, status, text) VALUES ('s', '2999-01-01', 'chat', 'claude', '{\"at\":\"unknown\"}', '[]', 1, 0, 'ok', ?)").run(JSON.stringify({ prompt: "SECRET-not-wanted-any-more" }));
     db.setSetting("workspace.generation", "SECRET-generation"); db.setSetting("a.later.version", "SECRET-setting"); db.setSetting("privacy.laterField", "SECRET-field");
     db.setSetting("memory.forestAgent", { dir: "/forest", real: "/forest", record: "SECRET-record", key: "SECRET-key", id: "solum", name: "Solum", main: true, conversations: "all", keeper: "other", began: 0, after: 0 });

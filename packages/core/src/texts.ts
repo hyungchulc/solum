@@ -83,7 +83,6 @@ export const RUN_TEXTS = [
   "Solum was stopped or could not go on in the middle of this run.",
   "This run was still going on when the backup was made that you restored.",
   "Finished steps: {done} of {all}.",
-  "It ran later than planned, because Solum was not running or had other work at that time.",
   "The answer is a new note in One DB.",
   "The memory could not be read, so the answer is without it.",
   "Kept back because of words that you exclude, or because it looks like a secret: {count}.",
@@ -331,6 +330,7 @@ export const ERROR_TEXTS = [
   // models/routing.ts
   "It is no longer in your list.",
   "This moment has no text to ask about.",
+  "The picture of the marked part cannot be used.",
   "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",
   "It is not available.",
@@ -665,6 +665,16 @@ export const ERROR_TEXTS = [
   // daemon
   "The memories are being connected at the moment. Try again.",
   "Another memory is in use now, or it was connected again. Nothing is shown from it yet.",
+  // agent histories
+  "Stale preview: the agent histories, the choice or the Memory Forest have changed since the preview was made. Nothing was imported. Look at the new preview first.",
+  "This agent history cannot be read: {folder}",
+  "There is no agent history of {name} at {folder}.",
+  "There is no folder, zip or JSON file at {path}.",
+  "Nothing of these conversations is left to bring in.",
+  "Pages from earlier conversations are still being made. Let that finish, or take it back first.",
+  "This memory is not the one that these pages are for. Go back to that one first: {folder}",
+  "No model could read this part, so Solum has stopped here.",
+  "There is nothing here to go on with.",
   "Stale preview: pages in one of the two memories have changed since. Nothing was copied. Look at it again.",
   // memory pages
   "This page was changed elsewhere while it was open here. Nothing was saved.",

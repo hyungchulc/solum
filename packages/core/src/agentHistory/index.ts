@@ -8,3 +8,7 @@ export {
 export { contentDigest, forestIdentity, forestIntake, importAgentHistory, normalizeScope, previewAgentHistory, type AgentHistoryCounts, type AgentHistoryForest, type AgentHistoryHandOver, type AgentHistoryHandover, type AgentHistoryImportOptions, type AgentHistoryImportResult, type AgentHistoryPreview, type AgentHistoryRequest, type AgentHistoryScope, type AgentHistorySessionSummary, type AgentHistorySourceChoice, type AgentHistorySourceSummary, type ForestIdentity, type NormalizedScope } from "./bootstrap.js";
 export { isPrivateMark, isoOf, limitedText, scanExport, scanLocal, type AgentRecordRole, type ReadAgentRecord, type SourceScan } from "./records.js";
 export { AGENT_HISTORY_SCHEMA, AgentHistoryStore, type AgentHistoryImportRow, type AgentHistoryImportState, type StagedAgentRecord, type StoredAgentRecord } from "./store.js";
+export {
+  goOnWithHistoryPages, historyRuns, makeHistoryPages, pauseHistoryPages, previewHistoryPages, startHistoryPages, takeBackHistoryPages, unfinishedHistoryRun,
+  type HistoryAsk, type HistoryMaker, type HistoryPagesPreview, type HistoryPageState, type HistoryRun, type HistoryRunState, type HistoryTakenBack,
+} from "./pages.js";

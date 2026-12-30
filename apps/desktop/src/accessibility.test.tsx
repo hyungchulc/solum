@@ -90,6 +90,7 @@ beforeEach(() => {
   ] })
   vi.spyOn(api, 'memoryPages').mockImplementation(async instance => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
+  vi.spyOn(api, 'historyRuns').mockResolvedValue([])
   vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [], older: false, newer: false })
   vi.spyOn(api, 'timelineLines').mockResolvedValue({ lines: [], older: false, newer: false } as never)
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false, media: '' })) as unknown as typeof window.matchMedia
