@@ -44,6 +44,7 @@ import { emptyLiveActivity, RunningIndicator } from './components/LiveActivity'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
 import { useI18n, type MessageKey } from './i18n'
+import { SidebarPresetsContext, sidebarSections, useSidebarPresets } from './sidebarPresets'
 import { defaultModelOf } from "../../../packages/core/src/settings/settings"
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
@@ -85,6 +86,7 @@ export default function App() {
   /** The workspace whose first-run Setup was already offered in this window. */
   const offeredSetup = useRef('')
   const [data,setData] = useState<Bootstrap>()
+  const sidebarPresets = useSidebarPresets(data?.settings.general.onboardingCompleted&&!firstRun?data.workspaceKey:undefined)
   const [waiting,setWaiting] = useState<WaitingRecovery>()
   const [activity,setActivity] = useState<LiveActivity>(emptyLiveActivity)
   const quotaStatus=useSubscriptionQuotas(data?.workspaceKey,!!data?.settings.general.onboardingCompleted,(data?.models??[]).filter(model=>model.available&&['codex','agy'].includes(model.id)).map(model=>model.id))
@@ -630,18 +632,23 @@ export default function App() {
   const current = navigation.find(item=>item.label===page)!
   const identity=assistantIdentity(data.settings.general), homeName=identity.assistantName||t('Home')
   const displayPage=page==='Home'?homeName:t(page)
-  return <WorkspaceApi value={here}><div className="workspace-window" data-macos-overlay={macOverlay}>
+  return <WorkspaceApi value={here}><SidebarPresetsContext.Provider value={sidebarPresets}><div className="workspace-window" data-macos-overlay={macOverlay}>
     <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus() }}>{t('Skip to main content')}</a>
     <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
       <div className="brand" data-tauri-drag-region="deep"><Mark width={25}/><span>Solum</span></div>
       <nav aria-label={t('Workspace navigation')}>
-        {(['Workspace','Automation'] as const).map(group=><div className="nav-group" key={group}>
-          <h2>{t(group)}</h2>
-          {navigation.filter(item=>item.group===group && item.label!=='Usage').map(({label,icon:Icon})=><Fragment key={label}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&pinnedView)?'page':undefined}
-            onClick={()=>{showView(label,true);openView();void refresh()}}>{label==='Home'?<AssistantAvatar icon={identity.assistantIcon} size={15}/>:<Icon/>}<span className="truncate" dir="auto">{label==='Home'?homeName:t(label)}</span></button>
+        {sidebarSections(sidebarPresets.layout).map(group=><div className="nav-group" key={group.id}>
+          <h2>{group.name??(group.id==='workspace'?t('Workspace'):group.id==='automation'?t('Automation'):t('Sidebar'))}</h2>
+          {group.items.map(item=>{
+            const pageId=item.target.kind==='page'?item.target.page:undefined
+            const nav=navigation.find(candidate=>(candidate.label==='One DB'?'onedb':candidate.label.toLowerCase())===pageId)
+            if(!nav)return <button type="button" className="source-row" disabled key={item.id}><span className="truncate" dir="auto">{item.label??t('Unavailable sidebar item')}</span><span className="sr-only">{t('Unavailable')}</span></button>
+            const {label,icon:Icon}=nav
+            return <Fragment key={item.id}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&pinnedView)?'page':undefined}
+            onClick={()=>{showView(label,true);openView();void refresh()}}>{label==='Home'?<AssistantAvatar icon={identity.assistantIcon} size={15}/>:<Icon/>}<span className="truncate" dir="auto">{item.label??(label==='Home'?homeName:t(label))}</span></button>
             {label==='One DB' && data.savedViews.filter(view=>view.pinned).map(view=><button className="source-row !pl-7" key={view.id} aria-current={page===label&&pinnedView===view.id?'page':undefined}
               onClick={()=>{showView(label,true);openView(view.id);void refresh()}}><Pin/><span className="truncate">{view.name}</span></button>)}
-          </Fragment>)}
+          </Fragment>})}
         </div>)}
       </nav>
       <footer className="sidebar-footer">
@@ -733,5 +740,5 @@ export default function App() {
     }}/>}
     {pluginWindow && <PluginWindow key={'plugin '+data.workspaceKey} {...pluginWindow} refresh={refresh} close={()=>setPluginWindow(undefined)}/>}
     {setup && <OnboardingModal key={'setup '+data.workspaceKey} {...props} defaultModel={defaultModel} suggest={setup==='connect'} close={()=>setSetup(false)}/>}
-  </div></WorkspaceApi>
+  </div></SidebarPresetsContext.Provider></WorkspaceApi>
 }
