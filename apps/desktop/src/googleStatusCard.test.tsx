@@ -2,11 +2,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  GoogleStatusCard, maskedAccountLabel, type GoogleConnectorState, type GoogleServiceStatus, type GoogleStatusView,
+  GoogleStatusCard, isMaskedAccountLabel, maskedAccountLabel, type GoogleConnectorState, type GoogleServiceStatus, type GoogleStatusView,
 } from './components/GoogleStatusCard'
 import { initializeI18n } from './i18n'
 
-/** The ten services this build reads, in catalog order (the daemon's `GOOGLE_SERVICES` minus Chat). */
+/** The ten services this build reads, in catalog order (the daemon's Google services minus Chat). */
 const BUILT = ['gmail', 'calendar', 'drive', 'docs', 'sheets', 'slides', 'tasks', 'contacts', 'meet', 'forms'] as const
 
 /** All eleven catalog services with nothing granted yet: ten built for read plus Google Chat, which is not built. */
@@ -57,12 +57,19 @@ const full = (): GoogleStatusView => ({
   picker: { configured: true, pickedCount: 5 },
 })
 
-const serviceItem = (region: HTMLElement, id: string) => {
-  const item = region.querySelector(`li[data-service="${id}"]`)
+const serviceItem = (card: HTMLElement, id: string) => {
+  const item = card.querySelector(`li[data-service="${id}"]`)
   if (!item) throw new Error(`no chip for ${id}`)
   return item as HTMLElement
 }
+const serviceItems = (card: HTMLElement) => Array.from(card.querySelectorAll('li')) as HTMLElement[]
 const region = () => screen.getByRole('region', { name: 'Google Workspace' })
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
 
 beforeEach(() => {
   localStorage.clear()
@@ -95,7 +102,7 @@ describe('GoogleStatusCard', () => {
     expect(card.getAttribute('aria-busy')).toBe('false')
     expect(within(card).getByText('No account connected')).toBeTruthy()
     expect(within(card).getByText('0 of 10 allow read')).toBeTruthy()
-    expect(card.querySelectorAll('li[data-service]')).toHaveLength(11)
+    expect(serviceItems(card)).toHaveLength(11)
     for (const id of BUILT) {
       const item = serviceItem(card, id)
       expect(item.getAttribute('data-granted-read')).toBe('false')
@@ -121,8 +128,10 @@ describe('GoogleStatusCard', () => {
     expect(serviceItem(card, 'calendar').textContent).toBe('Google Calendar: Read allowed')
     expect(serviceItem(card, 'drive').textContent).toBe('Google Drive: Read allowed')
     expect(serviceItem(card, 'gmail').getAttribute('data-granted-read')).toBe('true')
+    expect(serviceItem(card, 'gmail').querySelector('.status-success')).toBeTruthy()
     expect(serviceItem(card, 'docs').textContent).toBe('Google Docs: Needs attention')
     expect(serviceItem(card, 'docs').getAttribute('data-granted-read')).toBe('false')
+    expect(serviceItem(card, 'docs').querySelector('.status-warning')).toBeTruthy()
     expect(serviceItem(card, 'sheets').textContent).toBe('Google Sheets: Read not granted')
     expect(serviceItem(card, 'slides').textContent).toBe('Google Slides: Read not granted')
     expect(serviceItem(card, 'chat').textContent).toBe('Google Chat: Not supported')
@@ -131,17 +140,42 @@ describe('GoogleStatusCard', () => {
     expect(within(card).getByText('Picked files: 2')).toBeTruthy()
   })
 
+  it('shows attention first when the daemon still counts the granted scope in an error state', async () => {
+    const status: GoogleStatusView = {
+      connected: true,
+      accountLabel: 'e***@example.com',
+      services: services().map(service => {
+        if (service.id === 'gmail') return { ...service, state: 'error', scopesCount: 1, grantedRead: true }
+        if (service.id === 'calendar') return { ...service, state: 'needs_reauth', scopesCount: 1, grantedRead: false }
+        return service
+      }),
+      picker: { configured: false, pickedCount: 0 },
+    }
+    render(<GoogleStatusCard loadStatus={vi.fn(async () => status)} />)
+    await screen.findByText('Connected')
+    const card = region()
+    const gmail = serviceItem(card, 'gmail')
+    expect(gmail.textContent).toBe('Gmail: Needs attention (read granted)')
+    expect(gmail.querySelector('.status-warning')).toBeTruthy()
+    expect(gmail.querySelector('.status-success')).toBeNull()
+    expect(gmail.getAttribute('data-granted-read')).toBe('true')
+    expect(serviceItem(card, 'calendar').textContent).toBe('Google Calendar: Needs attention')
+    // The granted scope in `error` is not counted as usable read access.
+    expect(within(card).getByText('0 of 10 allow read')).toBeTruthy()
+  })
+
   it('shows all ten built services read-allowed, the advanced drive.readonly badge and the full Picker summary', async () => {
     render(<GoogleStatusCard loadStatus={vi.fn(async () => full())} />)
     await screen.findByText('Connected')
     const card = region()
     expect(within(card).getByText('o***@example.com')).toBeTruthy()
     expect(within(card).getByText('10 of 10 allow read')).toBeTruthy()
-    expect(card.querySelectorAll('li[data-service]')).toHaveLength(11)
+    expect(serviceItems(card)).toHaveLength(11)
     for (const id of BUILT) {
       const item = serviceItem(card, id)
       expect(item.getAttribute('data-granted-read')).toBe('true')
       expect(item.textContent).toContain('Read allowed')
+      expect(item.querySelector('.status-success')).toBeTruthy()
     }
     expect(serviceItem(card, 'chat').textContent).toBe('Google Chat: Not supported')
     expect(serviceItem(card, 'chat').getAttribute('data-granted-read')).toBe('false')
@@ -221,24 +255,127 @@ describe('GoogleStatusCard', () => {
     expect(text).toContain('10 of 10 allow read')
   })
 
-  it('masks an account label again if it arrives without a mask', () => {
+  it('keeps only exact masked label shapes and re-masks anything else', () => {
     expect(maskedAccountLabel('owner@example.com')).toBe('o***@example.com')
     expect(maskedAccountLabel('o***@example.com')).toBe('o***@example.com')
+    expect(maskedAccountLabel('u***r')).toBe('u***r')
+    expect(maskedAccountLabel('***')).toBe('***')
+    // A string that merely contains `***` is not accepted as a mask: it is masked again.
+    expect(isMaskedAccountLabel('owner***@example.com')).toBe(false)
+    expect(maskedAccountLabel('owner***@example.com')).toBe('o***@example.com')
+    expect(maskedAccountLabel('ab***cd@example.com')).toBe('a***@example.com')
+    expect(isMaskedAccountLabel('not-a-mask***value')).toBe(false)
+    expect(maskedAccountLabel('not-a-mask***value')).toBe('n***e')
     expect(maskedAccountLabel('  ')).toBeUndefined()
     expect(maskedAccountLabel(null)).toBeUndefined()
-    expect(maskedAccountLabel('user')).toBe('u***r')
-    expect(maskedAccountLabel('ab')).toBe('***')
+    expect(maskedAccountLabel(42)).toBeUndefined()
   })
 
-  it('handles a sparse answer with no services, no label and a negative count without crashing', async () => {
-    const payload = { connected: true, accountLabel: null, services: [], picker: { configured: false, pickedCount: -3 } } as unknown as GoogleStatusView
+  it('shows a sparse answer with no services and no label without crashing', async () => {
+    const payload = { connected: true, accountLabel: null, services: [], picker: { configured: false, pickedCount: 0 } } as unknown as GoogleStatusView
     render(<GoogleStatusCard loadStatus={vi.fn(async () => payload)} />)
     await screen.findByText('No Google services were reported.')
     const card = region()
+    expect(within(card).getByText('Connected')).toBeTruthy()
     expect(within(card).getByText('Masked label unavailable')).toBeTruthy()
     expect(within(card).getByText('0 of 0 allow read')).toBeTruthy()
+    expect(within(card).getByText('Not configured')).toBeTruthy()
     expect(within(card).getByText('Picked files: 0')).toBeTruthy()
-    expect(within(card).queryByText('drive.readonly not granted')).toBeNull()
-    expect(card.querySelectorAll('li[data-service]')).toHaveLength(0)
+    expect(within(card).queryByText(/drive\.readonly/)).toBeNull()
+    expect(serviceItems(card)).toHaveLength(0)
+  })
+
+  it('treats missing or invalid connected and picker fields as unknown, not as disconnected, not configured or zero', async () => {
+    const payload = { connected: 'yes', services: [], picker: { configured: 'yes', pickedCount: -3 } } as unknown as GoogleStatusView
+    render(<GoogleStatusCard loadStatus={vi.fn(async () => payload)} />)
+    await screen.findByText('No Google services were reported.')
+    const card = region()
+    expect(within(card).queryByText('Not connected')).toBeNull()
+    expect(within(card).queryByText('Not configured')).toBeNull()
+    expect(within(card).queryByText('Picked files: 0')).toBeNull()
+    expect(within(card).getByText('Picked files: Unknown')).toBeTruthy()
+    expect(within(card).getAllByText('Unknown').length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('validates services one by one: malformed entries and unknown ids become unknown chips, never echoed', async () => {
+    const payload = {
+      connected: true,
+      accountLabel: 'o***@example.com',
+      services: [
+        null,
+        'gmail',
+        { id: 'evil-service-id', available: ['read'], state: 'connected', scopesCount: 1, grantedRead: true },
+        { id: 'gmail', available: 'read', state: 'connected', scopesCount: 1, grantedRead: true },
+        { id: 'chat', available: [], state: 'discovered', scopesCount: 0, grantedRead: false },
+      ],
+      picker: { configured: true, pickedCount: 1 },
+    } as unknown as GoogleStatusView
+    render(<GoogleStatusCard loadStatus={vi.fn(async () => payload)} />)
+    await screen.findByText('Connected')
+    const card = region()
+    const items = serviceItems(card)
+    expect(items).toHaveLength(5)
+    expect(items[0].textContent).toBe('Unrecognized service')
+    expect(items[1].textContent).toBe('Unrecognized service')
+    expect(items[2].textContent).toBe('Unrecognized service')
+    expect(items[3].textContent).toBe('Gmail: Status unknown')
+    expect(items[4].textContent).toBe('Google Chat: Not supported')
+    expect(items[0].getAttribute('data-service')).toBeNull()
+    expect(document.body.textContent).not.toContain('evil-service-id')
+    // Unknown rows make the read grant count unknown rather than a confident number.
+    expect(within(card).getByText('Picked files: 1')).toBeTruthy()
+    expect(within(card).getAllByText('Unknown').length).toBeGreaterThanOrEqual(1)
+    expect(card.textContent).not.toContain('0 of 0 allow read')
+  })
+
+  it('ignores a late answer from the previous workspace and clears its label and grants', async () => {
+    const first = deferred<GoogleStatusView>()
+    let signalA: AbortSignal | undefined
+    const loadA = vi.fn((signal?: AbortSignal) => { signalA = signal; return first.promise })
+    const loadB = vi.fn(async () => partial())
+    const view = render(<GoogleStatusCard workspaceKey="a" loadStatus={loadA} />)
+    expect((await screen.findByRole('status')).textContent).toBe('Loading…')
+    view.rerender(<GoogleStatusCard workspaceKey="b" loadStatus={loadB} />)
+    await screen.findByText('3 of 10 allow read')
+    expect(signalA?.aborted).toBe(true)
+    expect(within(region()).getByText('h***@example.com')).toBeTruthy()
+    expect(screen.queryByText('o***@example.com')).toBeNull()
+    await act(async () => { first.resolve(full()) })
+    expect(screen.queryByText('o***@example.com')).toBeNull()
+    expect(screen.queryByText('10 of 10 allow read')).toBeNull()
+    expect(within(region()).getByText('h***@example.com')).toBeTruthy()
+    expect(within(region()).getByText('3 of 10 allow read')).toBeTruthy()
+  })
+
+  it('clears the previous workspace status when the new workspace read fails', async () => {
+    const loadA = vi.fn(async () => full())
+    const loadB = vi.fn().mockRejectedValue(new Error('workspace B failed'))
+    const view = render(<GoogleStatusCard workspaceKey="a" loadStatus={loadA} />)
+    await screen.findByText('10 of 10 allow read')
+    view.rerender(<GoogleStatusCard workspaceKey="b" loadStatus={loadB} />)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Google Workspace connections could not be loaded.')
+    expect(screen.queryByText('10 of 10 allow read')).toBeNull()
+    expect(screen.queryByText('o***@example.com')).toBeNull()
+    expect(screen.queryByText('Connected')).toBeNull()
+  })
+
+  it('does not re-read on a re-render with the same loader and workspace, but a new loader is a new source', async () => {
+    let signalA: AbortSignal | undefined
+    const loadA = vi.fn((signal?: AbortSignal) => { signalA = signal; return Promise.resolve(full()) })
+    const loadB = vi.fn(async () => partial())
+    const view = render(<GoogleStatusCard workspaceKey="a" loadStatus={loadA} />)
+    await screen.findByText('10 of 10 allow read')
+    view.rerender(<GoogleStatusCard workspaceKey="a" loadStatus={loadA} />)
+    expect(loadA).toHaveBeenCalledTimes(1)
+    expect(loadB).not.toHaveBeenCalled()
+    expect(signalA?.aborted).toBe(false)
+    view.rerender(<GoogleStatusCard workspaceKey="a" loadStatus={loadB} />)
+    await screen.findByText('3 of 10 allow read')
+    expect(signalA?.aborted).toBe(true)
+    expect(loadA).toHaveBeenCalledTimes(1)
+    expect(loadB).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('o***@example.com')).toBeNull()
+    expect(screen.getByText('h***@example.com')).toBeTruthy()
   })
 })
