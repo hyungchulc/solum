@@ -1,6 +1,7 @@
 import type { MessageKey } from './en'
 
 export const ja = {
+
   "Device sync is not available in this build. Records and conversations remain on this device.": "このビルドではデバイス間の同期は利用できません。レコードとチャットはこのデバイスに残ります。",
   "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "このフォルダに、Solum が把握していない未完成のバックアップが隠れています: {names}。暗号化されていないものは、すべての内容がそのまま読めます。別のコンピュータがここにバックアップしていないときに、ご自身で削除してください。",
   "Solum was stopped while this backup was made, so it was thrown away.": "このバックアップの作成中に Solum が終了したため、破棄しました。",
@@ -285,6 +286,17 @@ export const ja = {
   "Comfortable": "標準",
   "Spacious": "ゆったり",
   "Open sidebar by default": "サイドバーを開いた状態で始める",
+  "Sidebar layout presets": "サイドバーのレイアウトプリセット",
+  "Minimal sidebar": "最小限のサイドバー",
+  "Focused sidebar": "集中型サイドバー",
+  "Custom sidebar": "カスタムサイドバー",
+  "The sidebar layout could not be verified. Refresh before changing it.": "サイドバーのレイアウトを確認できませんでした。変更する前に更新してください。",
+  "Current sidebar layout: {layout}": "現在のサイドバーレイアウト: {layout}",
+  "Apply sidebar layout": "サイドバーレイアウトを適用",
+  "Minimal keeps Home, Connections and Security. Focused also shows everyday pages. Settings and usage remain in the footer.": "最小限ではホーム、接続、セキュリティを表示します。集中型では日常のページも表示します。設定と使用量は下部に残ります。",
+  "Confirm sidebar layout": "サイドバーレイアウトを確認",
+  "Replace the current sidebar layout with {layout}?": "現在のサイドバーレイアウトを{layout}に置き換えますか？",
+  "Unavailable sidebar item": "利用できないサイドバー項目",
   "Open inspector by default": "インスペクタを開いた状態で始める",
   "Reduce motion": "動きを減らす",
   "Increase contrast": "コントラストを上げる",

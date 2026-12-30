@@ -1,4 +1,5 @@
 export const en = {
+
   "Device sync is not available in this build. Records and conversations remain on this device.": "Device sync is not available in this build. Records and conversations remain on this device.",
   "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.",
   "Solum was stopped while this backup was made, so it was thrown away.": "Solum was stopped while this backup was made, so it was thrown away.",
@@ -283,6 +284,17 @@ export const en = {
   "Comfortable": "Comfortable",
   "Spacious": "Spacious",
   "Open sidebar by default": "Open sidebar by default",
+  "Sidebar layout presets": "Sidebar layout presets",
+  "Minimal sidebar": "Minimal sidebar",
+  "Focused sidebar": "Focused sidebar",
+  "Custom sidebar": "Custom sidebar",
+  "The sidebar layout could not be verified. Refresh before changing it.": "The sidebar layout could not be verified. Refresh before changing it.",
+  "Current sidebar layout: {layout}": "Current sidebar layout: {layout}",
+  "Apply sidebar layout": "Apply sidebar layout",
+  "Minimal keeps Home, Connections and Security. Focused also shows everyday pages. Settings and usage remain in the footer.": "Minimal keeps Home, Connections and Security. Focused also shows everyday pages. Settings and usage remain in the footer.",
+  "Confirm sidebar layout": "Confirm sidebar layout",
+  "Replace the current sidebar layout with {layout}?": "Replace the current sidebar layout with {layout}?",
+  "Unavailable sidebar item": "Unavailable sidebar item",
   "Open inspector by default": "Open inspector by default",
   "Reduce motion": "Reduce motion",
   "Increase contrast": "Increase contrast",

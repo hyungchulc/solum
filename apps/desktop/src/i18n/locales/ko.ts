@@ -1,6 +1,7 @@
 import type { MessageKey } from './en'
 
 export const ko = {
+
   "Device sync is not available in this build. Records and conversations remain on this device.": "이 버전에서는 기기 간 동기화를 사용할 수 없습니다. 기록과 대화는 이 기기에 유지됩니다.",
   "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "이 폴더에 Solum이 모르는 미완성 백업이 숨어 있습니다: {names}. 암호화하지 않은 것은 누구나 모든 내용을 읽을 수 있습니다. 다른 컴퓨터가 여기에 백업하는 중이 아닐 때 직접 삭제하십시오.",
   "Solum was stopped while this backup was made, so it was thrown away.": "이 백업을 만드는 동안 Solum이 종료되어 백업을 버렸습니다.",
@@ -285,6 +286,17 @@ export const ko = {
   "Comfortable": "보통",
   "Spacious": "넓게",
   "Open sidebar by default": "사이드바 기본 표시",
+  "Sidebar layout presets": "사이드바 레이아웃 프리셋",
+  "Minimal sidebar": "간결한 사이드바",
+  "Focused sidebar": "집중형 사이드바",
+  "Custom sidebar": "사용자 지정 사이드바",
+  "The sidebar layout could not be verified. Refresh before changing it.": "사이드바 레이아웃을 확인하지 못했어요. 변경하기 전에 새로고침하세요.",
+  "Current sidebar layout: {layout}": "현재 사이드바 레이아웃: {layout}",
+  "Apply sidebar layout": "사이드바 레이아웃 적용",
+  "Minimal keeps Home, Connections and Security. Focused also shows everyday pages. Settings and usage remain in the footer.": "간결한 모드는 홈, 연결, 보안만 표시해요. 집중형은 일상 작업 화면도 표시해요. 설정과 사용량은 아래에 계속 표시돼요.",
+  "Confirm sidebar layout": "사이드바 레이아웃 확인",
+  "Replace the current sidebar layout with {layout}?": "현재 사이드바 레이아웃을 {layout}(으)로 바꿀까요?",
+  "Unavailable sidebar item": "사용할 수 없는 사이드바 항목",
   "Open inspector by default": "인스펙터 기본 표시",
   "Reduce motion": "동작 줄이기",
   "Increase contrast": "대비 높이기",
