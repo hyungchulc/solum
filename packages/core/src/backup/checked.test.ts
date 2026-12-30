@@ -1,7 +1,7 @@
 import { appendFileSync, lstatSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { createBackup } from "./backup.js";
@@ -51,7 +51,7 @@ const titles = () => {
   const opened = new OneDb({ workspaceDir: workspace });
   try { return opened.listRecords({ type: "note" }).map(({ title }) => title); } finally { opened.close(); }
 };
-const readIn = (copy: string) => disk.read.filter((path) => path.startsWith(copy)).map((path) => relative(copy, path));
+const readIn = (copy: string) => disk.read.filter((path) => path.startsWith(copy)).map((path) => relative(copy, path).replaceAll(sep, "/"));
 /** Everything in the workspace but the restore itself, byte for byte. */
 const print = () => Object.fromEntries(readdirSync(workspace, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)).filter((path) => !relative(workspace, path).startsWith("restore"))
