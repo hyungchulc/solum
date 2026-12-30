@@ -55,6 +55,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Trash and history.** Deleted records go to the trash and can be restored. Earlier versions of a record can be viewed and restored.
 - **Import and export.** Import an Obsidian vault, an export of a Notion workspace (HTML, or Markdown and CSV), any folder of Markdown notes, or a Solum export, with a preview first. From Notion come the tree of pages, databases with their kinds of columns and relations, and files, and the preview names what does not. Import again later, and only what is new or has changed there comes; what you have changed in Solum stays. Export records and memory pages as Markdown in a zip file or folder. See [docs/notes-import-export.md](docs/notes-import-export.md).
 - **Quick capture.** Save a note or task from anywhere in the app with a shortcut (default `Cmd/Ctrl+Shift+C`). The shortcut works while Solum is in front.
+- **Quick write (Mac app).** Three shortcuts that work in every app, off until you turn them on in **Settings → General**: dictate at the cursor, have a model write, rewrite or answer from what you say, select or have open, or type the request instead. You see what a model wrote, and what it got, before anything is inserted. Not tried on a real Mac yet. See [Quick write](docs/quick-write.md).
 - **Notes from the chat.** Write “Make a note: buy milk” (메모해줘: 우유 사기, 牛乳を買うってメモして) in the Home chat, and your words are saved at once as a note, with **Undo**. A separate current-message-only AI check confirms your direct note request. Private on-device chats are not converted into ordinary searchable notes.
 - **Menu bar and system tray.** On macOS, a monochrome menu bar icon shows whether Solum is idle, recording a meeting, or running an agent task, and whether capture is paused. On Windows, the same status and actions sit in the notification-area tray. The menu opens Solum, opens the timeline, pauses or resumes capture, and quits. Closing the main window hides it and leaves the icon in place.
 
@@ -351,6 +352,7 @@ pnpm test
 - [Packaged App Verification](docs/packaged-verification.md)
 - [Security Boundaries](docs/security.md)
 - [Incognito](docs/incognito.md)
+- [Quick Write](docs/quick-write.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Release Checklist](docs/release-checklist.md)
 - [Contributing](CONTRIBUTING.md)

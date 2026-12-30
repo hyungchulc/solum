@@ -26,6 +26,7 @@ It stays on until you leave it, also after a crash, a restart, a restore of a ba
 | Models | Only Claude and Codex get a request; Grok, Gemini (`agy`) and OpenCode get nothing, see [below](#what-solum-cannot-promise). Auto passes them over. |
 | Agents through MCP | They can read. Every tool that changes something is refused before anything is written, also into the audit log and the log of permissions. A read that needs a Memory Forest grant asks for nothing and records no prompt. The refusal does not say why. |
 | The inbox for agents | It answers `503`, without a reason. You cannot leave a task either, because its text would be stored. |
+| [Quick write](quick-write.md) | Works, and keeps nothing: its list gets no entry. Without "answers may use what is there", no memory goes to the model. The Mac app recognizes no speech by itself then. |
 | Imports | Refused: chats, notes and captures from Reprise. A running import from Reprise is stopped and can go on later. |
 | Tools of MCP servers | Off, because Solum cannot see what a tool or its server keeps. A call that waited for your yes is dropped. |
 | Dashboards from a chat | None, because they are saved in One DB. |
