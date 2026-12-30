@@ -1,5 +1,5 @@
-import { SOLUM_TEXTS, type SolumText } from '../../../../packages/core/src/texts'
-import { initializeI18n, translate, type MessageKey, type SupportedLocale } from './index'
+import { MOMENT, PICK_TEXTS, SOLUM_TEXTS, type SolumText } from '../../../../packages/core/src/texts'
+import { formatMoment, initializeI18n, translate, type MessageKey, type SupportedLocale } from './index'
 
 /** The type checker wants every one of them in the catalogs. */
 const texts: ReadonlySet<MessageKey> = new Set<MessageKey>(SOLUM_TEXTS)
@@ -7,7 +7,7 @@ const localeNow = () => initializeI18n().getSnapshot().locale
 
 /** The words that core puts in for a kind of task or a field of a schedule. */
 const words: Record<string, Record<string, MessageKey>> = {
-  task: { chat: 'Chat', coding: 'Coding', analysis: 'Analysis', 'quick lookup': 'Quick Lookup' },
+  task: { chat: 'Chat', coding: 'Coding', analysis: 'Analysis', 'quick lookup': 'Quick Lookup', summary: 'Summarizing', writing: 'Writing' },
   field: { minute: 'Minute', hour: 'Hour', 'day of month': 'Day of the month', month: 'Month', 'day of week': 'Day of the week' },
 }
 const word = (locale: SupportedLocale, name: string, value: string) =>
@@ -18,7 +18,7 @@ export function inLocale(text: SolumText, locale: SupportedLocale = localeNow())
   if (!texts.has(text.key)) return undefined
   const params: Record<string, string> = {}
   for (const [name, value] of Object.entries(text.params ?? {})) {
-    const parts = (Array.isArray(value) ? value : [value]).map(part => typeof part === 'object' ? inLocale(part, locale) : word(locale, name, String(part)))
+    const parts = (Array.isArray(value) ? value : [value]).map(part => typeof part === 'object' ? inLocale(part, locale) : name === MOMENT && !Number.isNaN(Date.parse(String(part))) ? formatMoment(locale, String(part)) : word(locale, name, String(part)))
     if (parts.includes(undefined)) return undefined
     params[name] = parts.join('\n')
   }
@@ -57,6 +57,12 @@ export function said(text: string, list: readonly MessageKey[], locale: Supporte
     if (found) return translate(locale, key, Object.fromEntries(Object.entries(found).map(([name, value]) => [name, word(locale, name, value)])))
   }
   return text
+}
+
+/** Why a model was asked, in one line. By its keys, or by the words for what an earlier version of Solum has stored. */
+export function whyText({why,reason}: {why?: SolumText[]; reason: string}, locale?: SupportedLocale): string {
+  const lines = why?.map(text => inLocale(text, locale))
+  return lines?.length && !lines.includes(undefined) ? lines.join(' ') : said(reason, PICK_TEXTS, locale)
 }
 
 /** For a text whose later lines are the user's own. */

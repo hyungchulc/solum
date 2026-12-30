@@ -29,8 +29,10 @@ function topOf(field:HTMLTextAreaElement,at:number) {
 }
 
 /** Plain Markdown, with a menu of blocks behind `/`. */
-export function NotesEditor({value,change,records,own}:{value:string;change:(text:string)=>void;records:OneDbRecord[];own?:string}) {
+export function NotesEditor({value:given,change,records,own}:{value:string;change:(text:string)=>void;records:OneDbRecord[];own?:string}) {
   const {t}=useI18n()
+  // A text field has one character at the end of a line, and says where the cursor is by that. An imported note can have two.
+  const value=given.replace(/\r\n?/g,'\n')
   const field=useRef<HTMLTextAreaElement>(null)
   const list=useRef<HTMLUListElement>(null)
   const composing=useRef(false)
@@ -45,9 +47,9 @@ export function NotesEditor({value,change,records,own}:{value:string;change:(tex
     element.style.height=Math.max(96,element.scrollHeight+2)+'px'
   },[value])
 
-  const query=menu?.query.trim().toLowerCase()??''
+  const query=menu?.query.trim().normalize('NFC').toLowerCase()??''
   const items:{key:string;label:string;icon:LucideIcon;pick:()=>void}[]=!menu?[]:menu.linking
-    ?records.filter(({id,title})=>id!==own&&title.toLowerCase().includes(query)).slice(0,SHOWN)
+    ?records.filter(({id,title})=>id!==own&&title.normalize('NFC').toLowerCase().includes(query)).slice(0,SHOWN)
       .map(record=>({key:record.id,label:record.title,icon:Link2,pick:()=>apply(insertRecordLink(menu.from,field.current!.selectionStart,record))}))
     :blockKinds.filter(kind=>[t(blocks[kind].name),blocks[kind].name,blocks[kind].words].some(text=>text.toLowerCase().includes(query)||text.toLowerCase().replaceAll(' ','').includes(query)))
       .map(kind=>({key:kind,label:t(blocks[kind].name),icon:blocks[kind].icon,pick:()=>{
@@ -109,7 +111,7 @@ export function NotesEditor({value,change,records,own}:{value:string;change:(tex
       onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false;follow()}} onBlur={()=>setMenu(undefined)}/>
     <p id="notes-hint" className="muted mt-1">{t('Type / at the start of a line for headings, lists, tables and links to records.')}</p>
     {open&&<ul ref={list} id="notes-menu" role="listbox" aria-label={t(menu!.linking?'Records':'Blocks')} className="absolute z-10 left-2 w-64 max-h-56 overflow-y-auto card !p-1 shadow-lg" style={{top:menu!.top+4}}>
-      {items.map(({key,label,icon:Icon,pick},i)=><li key={key} id={'notes-menu-'+i} role="option" aria-selected={i===active} className={'flex items-center gap-2 rounded-md px-2 py-1.5 cursor-pointer break-words '+(i===active?'bg-accent-soft':'')}
+      {items.map(({key,label,icon:Icon,pick},i)=><li key={key} id={'notes-menu-'+i} role="option" aria-selected={i===active} className="flex items-center gap-2 rounded-md px-2 py-1.5 cursor-pointer break-words"
         onMouseMove={()=>setActive(i)} onMouseDown={e=>e.preventDefault()} onClick={pick}><Icon size={16} className="shrink-0"/>{label}</li>)}
       {!items.length&&<li className="muted p-2">{t('No matching records')}</li>}
     </ul>}

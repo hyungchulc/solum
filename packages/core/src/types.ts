@@ -11,6 +11,15 @@ export type ProvenanceTag =
   | "approved_plan"
   | "web"
   | "mail"
+  | "contacts"
+  | "calendar"
+  | "drive"
+  | "docs"
+  | "sheets"
+  | "slides"
+  | "forms"
+  | "meet"
+  | "tasks"
   | "message"
   | "notification"
   | "ocr"
@@ -156,6 +165,11 @@ export interface MemorySearchHit {
   /** What each part of the search says, from 0 to 1. Only parts that were used are here. */
   scores?: MemoryHitScores;
   system: MemorySystemKind;
+  /**
+   * Who wrote it: agents by the name that they gave, or `THE_USER`. `NOBODY` stands for lines that nobody is known to have written.
+   * Missing when the memory cannot tell.
+   */
+  authors?: string[];
 }
 
 export interface MemoryHitScores {
@@ -174,6 +188,11 @@ export interface MemoryTimelineEntry {
   title: string;
   layer: MemoryLayer;
   excerpt: string;
+  /**
+   * Who wrote it: agents by the name that they gave, or `THE_USER`. `NOBODY` stands for lines that nobody is known to have written.
+   * Missing when the memory cannot tell.
+   */
+  authors?: string[];
 }
 
 export interface MemoryProposal {
@@ -181,10 +200,14 @@ export interface MemoryProposal {
   system: MemorySystemKind;
   path: string;
   layer: MemoryLayer;
+  /** Empty in listProposals once it is committed or rejected. */
   content: string;
   mode: "append" | "replace";
   baseRevision: string;
   authorModel: string;
+  /** What the agent calls itself, and its session. */
+  agent?: string;
+  session?: string;
   provenance: ProvenanceTag;
   evidenceRefs: string[];
   status: "pending" | "committed" | "rejected";
@@ -197,6 +220,17 @@ export interface MemoryProposal {
 
 /** Required with approved_plan. Bound to `memory_commit_upper` and the proposal id. */
 export type MemoryApproval = Pick<ExecutionGateRequest, "approvalId" | "approvedAction" | "approvedTarget">;
+
+/**
+ * The exact change the owner reviewed (#524): the SHA-256 hex digest of the pending proposal's reviewed fields —
+ * id, path, layer, mode, base revision and text (`forestProposalReviewDigest`). An adapter given a review must check
+ * the digest against the pending proposal it is about to commit inside its own commit lock, before any gate, audit or
+ * page write, and refuse when it differs; an adapter that cannot check a review must refuse a commit that carries
+ * one rather than ignore it.
+ */
+export interface ReviewedChange {
+  digest: string;
+}
 
 export interface MemoryExportEntry {
   path: string;
@@ -222,20 +256,27 @@ export interface MemoryAdapterStatus {
   instance?: string;
   /** Set for a memory plugin by solumd: the folder its code is loaded from. */
   pluginDir?: string;
-  /** Why a memory plugin gives no answers at the moment. */
+  /** Why a memory gives no answers at the moment. */
   problem?: string;
 }
+
+export interface PageMark { /** Of the text. */ hash: string; /** What the file had when it was read. */ stamp?: string }
 
 export interface MemoryAdapter {
   readonly kind: MemorySystemKind;
   readonly rootDir: string;
   init(): Promise<void>;
   status(): Promise<MemoryAdapterStatus>;
-  /** An adapter with a search of its own may ignore `retrieval`. */
-  search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions }): Promise<MemorySearchHit[]>;
+  /**
+   * An adapter with a search of its own may ignore `retrieval`, but never `only`: a page that it turns down is not read and changes
+   * nothing about the others. One that cannot do that finds nothing then.
+   */
+  search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions; only?: (path: string) => boolean }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
   timeline(options?: { since?: string; until?: string; subject?: string; limit?: number; newest?: boolean; signal?: AbortSignal;
+    /** Only entries by this one. The authors in `onAuthors` are those of all entries that were looked at, before this. */
+    author?: string; onAuthors?: (authors: string[]) => void;
     /** Called when entries between the days asked for can be missing for another reason than `limit`. */
     onIncomplete?: () => void }): Promise<MemoryTimelineEntry[]>;
   proposeWrite(input: {
@@ -245,6 +286,8 @@ export interface MemoryAdapter {
     mode?: "append" | "replace";
     baseRevision: string;
     authorModel: string;
+    agent?: string;
+    session?: string;
     provenance: ProvenanceTag;
     evidenceRefs: string[];
     /**
@@ -253,17 +296,30 @@ export interface MemoryAdapter {
      */
     seen?: string;
   }): Promise<MemoryProposal>;
+  /**
+   * Stands for the text of a page now, or null without the page. With the one from `before`, a page that is the same is not read again.
+   * Missing when only another program can tell, because this is asked again and again.
+   */
+  markOf?(path: string, before?: PageMark | null): Promise<PageMark | null>;
+  /** Many at once, such as an import, with an error in place of each one that is refused. All of them wait for the user. */
+  proposeAll(inputs: Parameters<MemoryAdapter["proposeWrite"]>[0][]): Promise<(MemoryProposal | Error)[]>;
   /** All pages without their texts. Missing when the memory does not give out its list. */
   outlines?(): Promise<MemoryPageOutline[]>;
+  /** What the last `outlines` has left out, because it could not be read: paths of pages and folders. */
+  unreadable?(): string[];
   commitWrite(
     proposalId: string,
     actor: string,
     provenance: ProvenanceTag,
     approval?: MemoryApproval,
+    /** When given, the commit is bound to the exact change the owner reviewed: verified inside the commit lock; a mismatch is refused before any gate or write. */
+    review?: ReviewedChange,
   ): Promise<{ revisionId: string; path: string }>;
   rejectWrite(proposalId: string, provenance: ProvenanceTag): Promise<MemoryProposal>;
   rollback(revisionId: string, actor: string, provenance: ProvenanceTag): Promise<{ restoredRevision: string }>;
   listProposals(): Promise<MemoryProposal[]>;
+  /** Lists of proposals that could not be read any more. Each was kept, and a new one was begun. */
+  damagedStates?(): Promise<{ file: string; at: string }[]>;
   exportEntries(): Promise<MemoryExportEntry[]>;
   importEntries(entries: MemoryExportEntry[], actor: string): Promise<{ imported: number }>;
   /** Refresh one importer-owned capture page, never overwriting a locally edited page. */
@@ -291,7 +347,7 @@ export interface SchedulerJob {
   enabled: boolean;
   description: string;
   lastRunAt?: string;
-  lastStatus?: "ok" | "error";
+  lastStatus?: SchedulerRunRecord["status"];
   lastSummary?: string;
 }
 
@@ -303,19 +359,36 @@ export interface SchedulerRunRecord {
   owner: SchedulerOwner;
   startedAt: string;
   finishedAt: string;
-  status: "ok" | "error";
+  /** "stopped" by the user, which is no failure. */
+  status: "ok" | "error" | "stopped";
   summary: string;
   metrics: Record<string, number | string>;
+  /** How many steps it has, when the job has some. */
+  steps?: number;
 }
+
+export type GrokCompatibility = "unchecked" | "compatible" | "incompatible" | "unknown";
 
 export interface ModelProviderInfo {
   id: string;
   name: string;
   kind: "cli" | "local" | "api" | "builtin";
   available: boolean;
+  /** Installed executable and separate runtime-safety compatibility evidence (currently Grok). */
+  installed?: boolean;
+  compatibility?: GrokCompatibility;
   command?: string;
+  /** Explicit named CLI choice, not an additional provider. */
+  provider?: string;
   model?: string;
+  serviceTier?: "fast";
   note: string;
+  /** By the words of its provider, what is sent to it may be used to improve it. */
+  learns?: boolean;
+  /** How long it can be told to think. Missing for one that has no such choice. */
+  efforts?: readonly Effort[];
+  /** Whether Solum can tell the program which of its models to use. */
+  takesModel?: boolean;
 }
 
 export interface ChannelAdapterInfo {
@@ -338,9 +411,12 @@ export interface ChannelAdapterInfo {
 }
 
 export interface AgentServiceInfo {
-  id: "grok-bot" | "generic-mcp";
+  id: "grok-bot" | "generic-mcp" | "pickle" | "muse" | "dots";
   name: string;
-  kind: "mcp-client" | "generic";
+  kind: "mcp-client" | "generic" | "inbox" | "manual";
+  /** Setup capability is separate from observations of a particular registered token. */
+  route?: "scoped-inbox" | "manual-email" | "unverified";
+  status?: "not-registered" | "no-token" | "inbox-closed" | "not-seen" | "seen-recently" | "seen-before" | "unavailable";
   connected: boolean;
   enabled: boolean;
   provenanceRequired: boolean;
@@ -388,25 +464,46 @@ export interface RepriseImportState {
   errorText?: SolumText;
 }
 
+export type AssistantIcon = "solum" | "sparkles" | "orbit" | "leaf" | "star" | "bot" | "moon" | "rabbit" | "cat" | "dog" | "panda" | "bird" | "turtle" | "snail" | "squirrel" | "fish" | "paw" | "flower" | "heart" | "cloud";
 export type ThemePreference = "light" | "dark" | "system";
-export type AccentPreference = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
+export type AccentPreset = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
+/** Custom values are canonical #RRGGBB after settings validation. */
+export type AccentPreference = AccentPreset | `#${string}`;
 export type DensityMode = "compact" | "comfortable" | "spacious";
 /** How large text is drawn in the app. */
 export type TextSize = "default" | "large" | "larger";
 /** "system" follows the computer's Reduce Motion setting, "on" always leaves animations out, "off" keeps them. */
 export type ReducedMotionPreference = "system" | "on" | "off";
 export type LanguagePreference = "system" | Language;
-export type ModelRoutingMode = "auto" | "manual";
+/** Auto picks by the kind of message and how hard it is. Quota picks by what is left of each subscription. Both can be on. */
+export type ModelRoutingMode = "manual" | "auto" | "quota" | "auto_quota";
 export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
-/** "auto" leaves it to the provider. */
-export type ReasoningEffort = "auto" | "low" | "medium" | "high";
+/** How long to think, from the least to the most. Each provider has some of them. */
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+/** "auto" leaves it to the provider, or to Auto when that goes by how hard a message is. */
+export type ReasoningEffort = "auto" | Effort;
 export type TaskCategory = "chat" | "coding" | "analysis" | "quick_lookup" | "local_private";
+/** What a model can be chosen for: the main one for conversation ("chat"), and the others. */
+export type ModelRole = TaskCategory | "summary" | "writing";
+/** How strong a model of one provider is, next to its others. */
+export type Tier = "light" | "standard" | "top";
+export interface RoleSettings {
+  /** Empty follows the general choice. */
+  effort: "" | ReasoningEffort;
+  /** Auto picks nothing weaker and nothing stronger for this role. */
+  min: Tier; max: Tier;
+  /** The models for this role, best first. Empty follows the general order. */
+  order: string[];
+}
 /** With "strict", agents can only read and propose memory. */
 export type GateStrictness = "strict" | "standard";
 export type SettingsSection = "general" | "appearance" | "models" | "memory" | "connections" | "scheduler" | "privacy" | "usage" | "advanced";
 
 export interface SolumSettings {
   general: {
+    /** Local cosmetic identity only. An empty name uses the localized Home label. */
+    assistantName: string;
+    assistantIcon: AssistantIcon;
     launchAtLogin: boolean;
     defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
     globalShortcut: string;
@@ -419,8 +516,8 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
-    /** A few tips for the start, at the top of Home. Off once the user is done with them. */
-    showTips: boolean;
+    /** False until the user finishes the first-run Setup. A new workspace opens Setup by itself until then. */
+    onboardingCompleted: boolean;
   };
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;
@@ -441,12 +538,39 @@ export interface SolumSettings {
   models: {
     routingMode: ModelRoutingMode; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
     reasoningEffort: ReasoningEffort; providerPriority: string[];
-    taskOverrides: Record<TaskCategory, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
+    /** The model that the user picked for a role. Empty leaves it to Auto or Quota. */
+    taskOverrides: Record<ModelRole, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
+    /** What becomes of a chat message when the service of its model is not reached: say so, send it later, or ask a model on this computer. */
+    whenOffline: "tell" | "wait" | "local";
+    roles: Record<ModelRole, RoleSettings>;
+    /** Auto picks the strength of the model and how long it thinks by how hard a message is. Off, it goes by the order alone. */
+    autoDifficulty: boolean;
+    /** Let the selected LLM create inert local Task proposals from explicit direct Home work requests. */
+    autoTaskProposals: boolean;
+    /** The program's own names of its models, by provider and strength. One without a name is the program's own choice. */
+    tierModels: Record<string, Partial<Record<Tier, string>>>;
+    /** What Quota leaves of each limit until a day before it resets, in percent by provider. DEFAULT_RESERVE where none is given. */
+    reserves: Record<string, number>;
+    /** Quota takes turns, instead of using first what would expire first. */
+    quotaTurns: boolean;
     /**
      * Where Auto stops asking a model in a budget period, in tokens in and out by model id. It is Solum's own count of finished
      * requests and no hard cap. A model without one has no limit.
      */
     tokenLimits: Record<string, number>;
+    /** The same for a day, from midnight to midnight. */
+    dailyTokenLimits: Record<string, number>;
+    /** The same for all models together, except those in Ollama. 0 is no limit. */
+    tokenCapDay: number; tokenCapMonth: number;
+    /** A notice when a program reports that this much of one of its limits is used, once for each window. */
+    limitWarnings: boolean; limitWarningPct: number;
+    /** Settings → Models ("Tell me about new models"): check configured providers for newly available models and ask before switching. Off, nothing is checked or announced. */
+    newModelNotices: boolean;
+    /**
+     * A yes to a model whose terms say that it may learn from what is sent to it, by model id, for the exact version of those
+     * terms. Auto and Quota ask such a model only while its version stands here.
+     */
+    learnsConsent: Record<string, string>;
   };
   memory: {
     activeSystem: MemorySystemKind; autoIndexCaptures: boolean;
@@ -471,6 +595,11 @@ export interface SolumSettings {
     evalAlertPct: number;
   };
   privacy: {
+    /** Restricts Home chat only, including queued chat. */
+    homeLocalOnly: boolean;
+    homeWebSearch: boolean;
+    /** Automatic post-meeting summary is off unless the local-only method was chosen. */
+    meetingAutoSummary: "off" | "solum-local";
     gateStrictness: GateStrictness;
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;
@@ -479,10 +608,22 @@ export interface SolumSettings {
     skipSecureFields: boolean;
     /** Takes what looks like a key or a password out of the text of a capture before it is stored. */
     scrubCaptures: boolean;
+    /** Takes personal data out of every request to a model that does not run on this computer, and puts it back into the answer. */
+    privateMode: boolean;
+    /** With private mode: no model gets anything that does not run on this computer. */
+    privateLocalOnly: boolean;
+    /** Names and other words that private mode takes out, because they cannot be told by how they look. */
+    privateNames: string[];
     /** Keeps word for word what goes to models and tools, in the log of it. Off forgets what was kept. */
     keepSentText: boolean;
     /** How long that log goes back. 0 keeps it all. */
     sentRetentionDays: number;
+    /** The user answered the telemetry question. Until then, sharing stays off and nothing is sent. */
+    telemetryAsked: boolean;
+    /** Share anonymous usage. Off unless the user opts in. This preference is not authorization to collect. */
+    telemetryShare: boolean;
+    /** Always false in this version. A later collection policy must ask again before this can become true. */
+    telemetryCollectionAuthorized: boolean;
   };
   usage: {
     showCompactIndicator: boolean; showEstimatedBadges: boolean;
@@ -491,6 +632,8 @@ export interface SolumSettings {
   advanced: {
     /** Captures older than this are removed every night. 0 keeps them all. */
     dataRetentionDays: number;
+    /** Pictures of captures older than this are made half the size every night. 0 keeps them as they are. */
+    shrinkCapturePicturesDays: number;
     /** The sound of meetings older than this is removed every night, and their text stays. 0 keeps it all. */
     soundRetentionDays: number;
     /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */

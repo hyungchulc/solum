@@ -3,7 +3,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { INBOX_LIMITS, updateSettings } from "@solum/core";
+import { INBOX_LIMITS, TAILSCALE_APP, updateSettings, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { INBOX_SERVER_LIMITS } from "./inboxServer.js";
@@ -20,7 +20,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.unstubAllEnvs(); vi.restoreAllMocks();
-  await ctx.inboxServer.close();
+  await (ctx.inbox.setDoor({ url: "", funnel: undefined }), ctx.inboxServer.close());
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
@@ -29,7 +29,7 @@ afterEach(async () => {
 
 /** The app. */
 async function app(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
-  const response = await fetch(`http://127.0.0.1:${ctx.port}/api/inbox${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+  const response = await fetch(`http://127.0.0.1:${ctx.port}/api/inbox${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey, ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) });
   return { status: response.status, data: await response.json() as any };
 }
 const ok = async (...args: Parameters<typeof app>) => { const { status, data } = await app(...args); expect(status, JSON.stringify(data)).toBe(200); return data; };
@@ -48,7 +48,7 @@ const bytes = (...parts: (string | Buffer)[]) => new Promise<string>((resolve) =
   let heard = ""; const socket = net.connect(port, "127.0.0.1").on("data", (chunk) => { heard += chunk; }).on("error", () => {}).on("close", () => resolve(heard));
   socket.write(Buffer.concat(parts.map((part) => Buffer.from(part as string))));
 });
-const open = () => ok("PATCH", "", { enabled: true, port });
+const open = (url = "") => ok("PATCH", "", { enabled: true, port, url });
 const connect = async (kind = "pickle", name = "Pickle") => await ok("POST", "/agents", { kind, name }) as { id: string; token: string };
 const give = async (id: string, text: string, key: string = crypto.randomUUID()) => (await ok("POST", `/agents/${id}/tasks`, { text, key })).agents.find((agent: any) => agent.id === id).tasks[0];
 
@@ -103,42 +103,182 @@ describe("the inbox for agents outside", () => {
     expect(ctx.inbox.task(task.id)).toMatchObject({ state: "waiting", claims: 0 });
   });
 
-  it("opens again when solumd starts, but never in the program for MCP over stdio", async () => {
+  it("opens nothing by itself when solumd starts again, and takes agents again only after a press with the exact port and address", async () => {
     await open();
+    const { token } = await connect();
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
     await ctx.inboxServer.close();
+    // A new solumd on the same workspace, also the one behind solumd for MCP over stdio, opens nothing.
     const other = await createSolumContext({ workspaceDir, port: 0 });
     try {
       expect(other.inboxServer.status()).toMatchObject({ enabled: true, open: false });
       await other.inboxServer.start();
-      expect((await outside("GET", "/v1/inbox/count")).status).toBe(401);
+      expect(other.inbox.door().enabled).toBe(false);
+      expect(other.inboxServer.status()).toMatchObject({ enabled: false, open: false });
+      expect(await outside("GET", "/v1/inbox/count", { token }).catch(() => ({ status: 0 }))).toMatchObject({ status: 0 });
+      // Without the exact port and the address that were shown, nothing opens.
+      expect(() => other.inboxServer.change({ enabled: true, port })).toThrow(/only with the exact port and address/);
+      expect(() => other.inboxServer.change({ enabled: true, port: 80, url: "" })).toThrow(/Choose a port/);
+      await expect(other.inboxServer.change({ enabled: true, port, url: "" })).resolves.toBeUndefined();
+      expect(other.inboxServer.status()).toMatchObject({ open: true, enabled: true, port });
+      expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+      // The port is taken when the user presses Open: they see why, and solumd goes on.
+      await other.inboxServer.change({ enabled: false });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const taken = net.createServer().listen(port, "127.0.0.1"); await new Promise((resolve) => taken.on("listening", resolve));
+      try { await expect(other.inboxServer.change({ enabled: true, port, url: "" })).rejects.toThrow(/Another program uses port/); }
+      finally { await new Promise((resolve) => taken.close(resolve)); }
     } finally { await other.inboxServer.close(); other.db.close(); }
-    // The port is taken when it starts: the user sees why, and solumd goes on.
-    const taken = net.createServer().listen(port, "127.0.0.1"); await new Promise((resolve) => taken.on("listening", resolve));
-    const third = await createSolumContext({ workspaceDir, port: 0 });
-    await third.inboxServer.start();
-    expect(third.inboxServer.status()).toMatchObject({ enabled: true, open: false, problem: { text: { key: "Another program uses port {port}. Choose another one.", params: { port } } } });
-    await third.inboxServer.close(); third.db.close(); await new Promise((resolve) => taken.close(resolve));
+  });
+
+  it("opens and checks only with the header of this exact workspace, and closes with a plain press", async () => {
+    await open(); await ok("PATCH", "", { enabled: false });
+    // Another workspace, no workspace header, or no request header opens and checks nothing.
+    expect((await app("PATCH", "", { enabled: true, port, url: "" }, { "X-Solum-Workspace": "another" })).status).toBe(409);
+    const bare = await fetch(`http://127.0.0.1:${ctx.port}/api/inbox`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ enabled: true, port, url: "" }) });
+    expect(bare.status).toBe(409);
+    expect((await app("PATCH", "", { enabled: true, port, url: "" }, { "X-Solum-Request": "" })).status).toBe(403);
+    expect((await app("POST", "/check", {}, { "X-Solum-Workspace": "another" })).status).toBe(409);
+    expect((await app("POST", "/check", {}, { "X-Solum-Request": "" })).status).toBe(403);
+    expect(ctx.inboxServer.status()).toMatchObject({ enabled: false, open: false });
+    // Without the address in the opening press, nothing opens either.
+    expect((await app("PATCH", "", { enabled: true, port })).data.text.key).toBe("The inbox opens only with the exact port and address that you were shown. Look at them again and say yes.");
+    expect(ctx.inboxServer.status()).toMatchObject({ enabled: false, open: false });
+    // The exact press opens it, and closing it always works.
+    expect((await ok("PATCH", "", { enabled: true, port, url: "" })).door).toMatchObject({ enabled: true, open: true, port });
+    expect((await app("POST", "/check")).status).toBe(400);
+    expect((await ok("PATCH", "", { enabled: false })).door).toMatchObject({ enabled: false, open: false });
   });
 
   it("keeps the open port when another one cannot be used, and refuses the one of the app", async () => {
     await open();
     const { token } = await connect(), taken = net.createServer().listen(0, "127.0.0.1"); await new Promise((resolve) => taken.on("listening", resolve));
-    expect((await app("PATCH", "", { port: (taken.address() as net.AddressInfo).port })).data.text.key).toBe("Another program uses port {port}. Choose another one.");
+    expect((await app("PATCH", "", { port: (taken.address() as net.AddressInfo).port, url: "" })).data.text.key).toBe("Another program uses port {port}. Choose another one.");
     // All of a change or nothing of it, also when only one part is bad.
     await ok("PATCH", "", { url: "https://mac.tail1.ts.net" });
     for (const change of [{ port: (taken.address() as net.AddressInfo).port, url: "https://other.tail1.ts.net" }, { port: 80, url: "https://other.tail1.ts.net" }, { enabled: false, url: "http://no" }]) {
       expect((await app("PATCH", "", change)).status, JSON.stringify(change)).toBeGreaterThanOrEqual(400);
       expect((await ok("GET", "")).door).toMatchObject({ open: true, enabled: true, port, url: "https://mac.tail1.ts.net" });
     }
-    for (const bad of [ctx.port, 80, 47822, 70_000]) expect((await app("PATCH", "", { port: bad })).status, String(bad)).toBe(400);
+    for (const bad of [ctx.port, 80, 47822, 70_000]) expect((await app("PATCH", "", { port: bad, url: "https://mac.tail1.ts.net" })).status, String(bad)).toBe(400);
     expect((await ok("GET", "")).door).toMatchObject({ open: true, port });
     expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
     const old = port; port = await freePort();
     expect((await ok("PATCH", "", { port, url: "https://other.tail1.ts.net" })).door).toMatchObject({ open: true, port, url: "https://other.tail1.ts.net" });
     expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
     port = old;
+    // An address is set, and Tailscale is not here to say that nothing public leads to the old port: it keeps that port and refuses everybody.
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(401);
+    expect((await ok("PATCH", "", { url: "" })).door).toMatchObject({ url: "" });
+    await ok("GET", "/funnel");
     await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED/);
     await new Promise((resolve) => taken.close(resolve));
+  });
+
+  it("takes changes one after the other, so that one of the port never opens what was closed before it", async () => {
+    await open();
+    const [first, last] = [await freePort(), await freePort()];
+    // Opening a port takes a moment, and the others come in meanwhile.
+    const { change } = ctx.inboxServer;
+    let free = () => {}, asked = 0;
+    const gate = new Promise<void>((resolve) => { free = resolve; });
+    void (ctx.inboxServer as unknown as { oneByOne(work: () => Promise<void>): Promise<void> }).oneByOne(() => gate);
+    ctx.inboxServer.change = (...given) => { if (++asked === 3) free(); return change.apply(ctx.inboxServer, given); };
+    await Promise.all([ok("PATCH", "", { port: first, url: "" }), ok("PATCH", "", { enabled: false }), ok("PATCH", "", { port: last, url: "" })]);
+    expect((await ok("GET", "")).door).toMatchObject({ enabled: false, open: false });
+    expect([first, last]).toContain(ctx.inbox.door().port);
+  });
+
+  it("refuses a request whose body is on its way when the inbox is opened again at the same port and address", async () => {
+    await open();
+    const { id, token } = await connect(), task = await give(id, "Later");
+    const body = JSON.stringify({ key: "k" }), slow = net.connect(port, "127.0.0.1"); let heard = "";
+    const gone = new Promise((resolve) => slow.on("data", (chunk) => { heard += chunk; }).on("close", resolve));
+    slow.write(`POST /v1/inbox/claim HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nContent-Length: ${body.length}\r\n\r\n${body.slice(0, 2)}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // A new press in the app is a new yes in memory, at the same port and address. What was on its way counts no more.
+    await ctx.inboxServer.change({ enabled: true, port, url: "" });
+    slow.write(body.slice(2)); await gone;
+    expect(heard).toMatch(/^HTTP\/1\.1 503 /);
+    expect(ctx.inbox.task(task.id)).toMatchObject({ state: "waiting", claims: 0 });
+    // The agent asks again, and the inbox is open as the user said.
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+  });
+
+  /**
+   * Holds the changes after the first one until `release`, so that a newer decision is accepted while an older one is still on its way.
+   * Returns how to let go, and how many changes have come in since.
+   */
+  function holdAfterFirstChange() {
+    const holder = ctx.inboxServer as unknown as { oneByOne<T>(work: () => Promise<T>): Promise<T> };
+    const original = holder.oneByOne.bind(ctx.inboxServer);
+    let came = 0, release!: () => void, entered!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    // Is there once the second change has taken its turn, and waits there.
+    const waiting = new Promise<void>((resolve) => { entered = resolve; });
+    holder.oneByOne = (work) => original(async () => { if (++came > 1) { entered(); await held; } return work(); });
+    return { release, waiting, came: () => came };
+  }
+
+  it("never lets an older activation count once a newer close is accepted, also while that close is still on its way", async () => {
+    await open();
+    const { token } = await connect();
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+    const { release, waiting, came } = holdAfterFirstChange();
+    // An open that the user has asked for, and then a close. The close is accepted at once: from that moment the older one may not
+    // open anything, at any point on its way.
+    const older = ctx.inboxServer.change({ enabled: true, port, url: "" });
+    const newer = ctx.inboxServer.change({ enabled: false });
+    expect((await ctx.inboxServer.status()).open).toBe(false);
+    await older;
+    await waiting;
+    expect(came()).toBe(2);
+    // The older open has gone all the way, and the newer close is still waiting its turn. Nothing of the older yes counts now.
+    expect((await ctx.inboxServer.status()).open).toBe(false);
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(503);
+    release();
+    await newer;
+    // And after it, the inbox is closed as the user said, with no yes left to come back.
+    expect((await ok("GET", "")).door).toMatchObject({ enabled: false, open: false });
+    expect(await outside("GET", "/v1/inbox/count", { token }).catch(() => ({ status: 0 }))).toMatchObject({ status: 0 });
+    await open();
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+  });
+
+  it("lets a press that came in while solumd was starting still open the inbox", async () => {
+    const { token } = await connect();
+    // Starting takes its turn first, and the press came in meanwhile. It is the newer decision, so it counts.
+    const { release, waiting, came } = holdAfterFirstChange();
+    const starting = ctx.inboxServer.start();
+    const pressed = ctx.inboxServer.change({ enabled: true, port, url: "" });
+    await starting;
+    await waiting;
+    expect(came()).toBe(2);
+    release();
+    await pressed;
+    expect((await ok("GET", "")).door).toMatchObject({ enabled: true, open: true, port });
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+  });
+
+  it("does not bring back the yes of an older change that rolls back after a newer close was accepted", async () => {
+    await open();
+    const { token } = await connect(), taken = net.createServer().listen(await freePort(), "127.0.0.1");
+    await new Promise((resolve) => taken.on("listening", resolve));
+    const busy = (taken.address() as net.AddressInfo).port, { release, waiting, came } = holdAfterFirstChange();
+    try {
+      // An open at a port somebody else has. It gives up, and puts the inbox back the way it was.
+      const older = ctx.inboxServer.change({ enabled: true, port: busy, url: "" }).catch((error: Error) => error);
+      const newer = ctx.inboxServer.change({ enabled: false });
+      expect(((await older) as Error).message).toMatch(/Another program uses port/);
+      await waiting;
+      expect(came()).toBe(2);
+      // The newer close is accepted, so the way back of the older change may not leave a yes here.
+      expect((await ctx.inboxServer.status()).open).toBe(false);
+      expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(503);
+      release();
+      await newer;
+      expect((await ok("GET", "")).door).toMatchObject({ enabled: false, open: false });
+    } finally { await new Promise((resolve) => taken.close(resolve)); }
   });
 
   it("gives nothing else of Solum away, with or without a token", async () => {
@@ -260,8 +400,8 @@ describe("the inbox for agents outside", () => {
     expect(Object.keys(hello.capabilities)).toEqual(["tools"]);
     expect((await outside("POST", "/mcp", { token, body: { jsonrpc: "2.0", method: "notifications/initialized" } })).status).toBe(202);
     const names = (await rpc("tools/list")).data.result.tools.map(({ name }: { name: string }) => name);
-    expect(names).toEqual(["inbox_count", "inbox_claim", "inbox_progress", "inbox_reply", "inbox_result"]);
-    for (const name of ["memory_search", "db_query", "settings_get", "constructor"]) expect((await tool(name)).error.message, name).toBe("Unknown tool.");
+    expect(names).toEqual(["inbox_count", "inbox_claim", "inbox_progress", "inbox_reply", "inbox_result", "connections_list", "connections_request", "connections_call", "memory_search", "memory_read", "memory_timeline", "memory_propose_write"]);
+    for (const name of ["memory_commit_write", "memory_rollback", "db_query", "settings_get", "constructor"]) expect((await tool(name)).error.message, name).toBe("Unknown tool.");
     for (const method of ["resources/list", "resources/read", "prompts/list"]) expect((await rpc(method)).data.error.code, method).toBe(-32601);
     expect((await tool("inbox_count")).result.structuredContent).toEqual({ count: 1 });
     const { claim } = (await tool("inbox_claim", { key: "a" })).result.structuredContent.task;
@@ -300,11 +440,35 @@ describe("the inbox for agents outside", () => {
     await mkdir(bin);
     await writeFile(path.join(bin, "tailscale"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(ran)}, process.argv.slice(2).join(" "));console.log('{"BackendState":"NeedsLogin"}')`);
     await chmod(path.join(bin, "tailscale"), 0o755);
-    vi.stubEnv("PATH", bin);
+    vi.stubEnv("PATH", bin); TAILSCALE_APP.path = path.join(bin, "none");
     await ok("GET", "");
-    expect((await app("GET", "/tunnels")).status).toBe(403);
+    for (const [method, route] of [["GET", "/tunnels"], ["GET", "/funnel"], ["POST", "/funnel"], ["DELETE", "/funnel"], ["POST", "/check"], ["PATCH", ""]] as const) expect((await app(method, route, method === "GET" ? undefined : {}, { "X-Solum-Request": "" })).status, method + route).toBe(403);
     await expect(readFile(ran)).rejects.toThrow();
     expect((await ok("GET", "/tunnels", undefined, { "X-Solum-Request": "1" })).tunnels).toEqual([{ program: "tailscale", state: "signed_out" }, { program: "cloudflared", state: "missing" }]);
     expect(await readFile(ran, "utf8")).toBe("status --json");
+  });
+
+  it("is on the list of what is allowed, writes down each task that an agent takes, and is taken back at once", async () => {
+    const list = async () => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions`); return ((await response.json()) as PermissionList).permissions.filter(({ kind }) => kind.startsWith("inbox")); };
+    const log = async () => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions/log`); return ((await response.json()) as { entries: PermissionLogEntry[] }).entries.reverse().map(({ event, name, level, by }) => [event, name, level, by].filter(Boolean).join(" ")); };
+    const revoke = async (...ids: string[]) => { const all = await list(), items = ids.map((id) => ({ id, revision: all.find((item) => item.id === id)?.revision ?? "gone" })); const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions/revoke`, { method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ items }) }); return await response.json() as TakenBack; };
+    expect(await list()).toEqual([]);
+    await open(); const { id, token } = await connect(), task = await give(id, "a private task");
+    expect((await list()).map(({ kind, name, level, lastUsed }) => [kind, name, level, !!lastUsed])).toEqual([["inbox", "", "on", false], ["inbox-agent", "Pickle", "on", false]]);
+    expect((await outside("POST", "/v1/inbox/claim", { token, body: {} })).data.task.id).toBe(task.id);
+    expect((await list()).map(({ lastUsed }) => !!lastUsed)).toEqual([true, true]);
+    // Without the inbox the token waits for it, and is still something to take back.
+    expect(await revoke("inbox")).toMatchObject({ failed: [] }); expect((await list()).map(({ kind, level }) => [kind, level])).toEqual([["inbox-agent", "off"]]);
+    await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow();
+    await open(); expect(await revoke(`inbox-agent:${id}`)).toMatchObject({ failed: [] });
+    expect([(await list()).map(({ kind }) => kind), (await outside("GET", "/v1/inbox/count", { token })).status, ctx.inbox.task(task.id)!.state]).toEqual([["inbox"], 401, "cancelled"]);
+    const written = await log(); expect(written).toEqual(["granted on user", "granted Pickle on user", "used Pickle inbox", "revoked Pickle off user", "revoked off user", "granted on user", "granted Pickle on user", "revoked Pickle off user"]);
+    expect(JSON.stringify([written, await list()])).not.toMatch(new RegExp(`private|${token}`));
+  });
+
+  it("can be closed also when solumd has its port by now", async () => {
+    ctx.inbox.setDoor({ enabled: true, port: ctx.port });
+    await ok("PATCH", "", { enabled: false }); expect(ctx.inbox.door().enabled).toBe(false);
+    expect((await app("PATCH", "", { enabled: false, port: 80 })).status).toBe(400);
   });
 });

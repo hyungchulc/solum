@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type Notice, type NoticeList } from './api'
 import { NoticeCenter } from './components/NoticeCenter'
-import { initializeI18n } from './i18n'
+import { formatMoment, initializeI18n } from './i18n'
 import { nativeNotices } from './nativeNotices'
 
 const at='2026-12-28T10:00:00Z', job={id:'nightly',type:'nightly_maintenance' as const,name:'Nightly'}
@@ -30,6 +30,13 @@ it('counts what is new behind the bell, and opens the view that it is about',asy
   expect(go).toHaveBeenCalledExactlyOnceWith('Memory'); expect(see).toHaveBeenCalledExactlyOnceWith(['p'])
   expect(screen.queryByRole('region')).toBeNull()
   fireEvent.click(button('Notices')); fireEvent.keyDown(document,{key:'Escape'}); expect(screen.queryByRole('region')).toBeNull()
+})
+
+it('says what is gone when the list of a memory was damaged, and where the old one is',async()=>{
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[{id:'m',at,seen:false,kind:'memory_list',system:'memory-forest',file:'/w/state-damaged.json'}],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 1 new'))
+  expect(screen.getByRole('listitem').textContent).toMatch(/^Solum began a new list of proposals for Memory Forest.*What waited for your approval there is not in the new list.*\/w\/state-damaged\.json/)
 })
 
 it('announces only what comes up while the app is open, once',async()=>{
@@ -144,6 +151,18 @@ it('localizes only verified canonical scheduler notice labels, keeping custom na
   expect(screen.getAllByText('Nightly Memory Maintenance failed')).toHaveLength(2)
 })
 
+it('warns of a limit with its window and its reset, and leads to the usage',async()=>{
+  const resetsAt=new Date(Date.now()+3_600_000).toISOString(), near:Notice={id:'l',kind:'limit',at:resetsAt,seen:false,model:'claude',window:'seven_day',usedPct:81,reached:false,resetsAt}
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[near,{...near,id:'m',model:'codex',window:undefined,usedPct:undefined,reached:true}],unchecked:[]})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 2 new'))
+  expect(screen.getByText('Claude: weekly limit almost used up').nextSibling!.textContent).toBe(`81% used · resets ${formatMoment('en',resetsAt)}`)
+  expect(screen.getByText('Codex: limit reached').nextSibling!.textContent).toBe(`resets ${formatMoment('en',resetsAt)}`)
+  fireEvent.click(screen.getAllByRole('button',{name:'Open Usage'})[0]!)
+  expect(go).toHaveBeenLastCalledWith('Usage')
+})
+
 it('keeps checking local notices while offline, and shows one that comes up then',async()=>{
   let online=false
   Object.defineProperty(window.navigator,'onLine',{configurable:true,get:()=>online})
@@ -198,6 +217,24 @@ it('waits longer between tries while solumd cannot be reached, and tries at once
   expect(get).toHaveBeenCalledTimes(6)
 })
 
+it('opens the Notices panel outside the toolbar so the inspector cannot clip it',async()=>{
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('a')],unchecked:[]})
+  render(<div className="workspace-window"><div className="workspace-main">
+    <header className="unified-toolbar"><NoticeCenter fresh={1} popups memory="memory-forest" go={go}/></header>
+    <div className="workspace-body"><main><button className="btn">Refresh</button></main><aside className="inspector">Workspace</aside></div>
+  </div></div>)
+  await settle()
+  fireEvent.click(button('Notices, 1 new'))
+  const panel=screen.getByRole('region',{name:'Notices'})
+  // The toolbar's backdrop-filter traps z-index, so a panel left inside it paints under the inspector and page buttons.
+  expect(panel.closest('.unified-toolbar')).toBeNull()
+  expect(panel.parentElement).toBe(document.body)
+  fireEvent.pointerDown(panel)
+  expect(screen.getByRole('region',{name:'Notices'})).toBeTruthy()
+  fireEvent.pointerDown(document.body)
+  expect(screen.queryByRole('region',{name:'Notices'})).toBeNull()
+})
+
 it('keeps polling when marking a notice seen overlaps a look that was already on its way',async()=>{
   let release: (value: NoticeList) => void = () => {}
   const get=vi.spyOn(api,'notices')
@@ -220,4 +257,38 @@ it('keeps polling when marking a notice seen overlaps a look that was already on
   // The failure that follows still gets its own retry a minute later.
   await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
   expect(get).toHaveBeenCalledTimes(4)
+})
+
+it('announces a completed local meeting only after winning its durable claim, even across an app restart',async()=>{
+  const meeting:Notice={id:'meeting-summary:fixture',kind:'meeting_summary',recordId:'fixture',title:'Synthetic meeting',at,seen:false}
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[meeting],unchecked:[]})
+  const claim=vi.spyOn(api,'claimMeetingNotice').mockResolvedValueOnce({claimed:true}).mockResolvedValue({claimed:false})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[{...meeting,seen:true}],unchecked:[]})
+  const first=render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>);await settle();await settle()
+  expect(screen.getByRole('status').textContent).toContain('Meeting summary saved on this computer')
+  expect(claim).toHaveBeenCalledExactlyOnceWith('fixture')
+  first.unmount()
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>);await settle();await settle()
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.click(button('Notices, 1 new'));fireEvent.click(button('Open Meetings'));await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','fixture')
+})
+
+it('opens the notices list when the system notification is clicked',async()=>{
+  // The system notification is generic, so a click opens the list where the notice leads to its view.
+  let tap: (()=>void)|undefined
+  const off=vi.fn()
+  const subscribe=vi.spyOn(nativeNotices,'onTap').mockImplementation(handler=>{ tap=handler; return off })
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[proposal],unchecked:[]})
+  const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const {unmount}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(subscribe).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('region',{name:'Notices'})).toBeNull()
+  await act(async()=>{ tap?.(); await Promise.resolve() })
+  const panel=within(screen.getByRole('region',{name:'Notices'}))
+  expect(panel.getByText('A memory page waits for your approval')).toBeTruthy()
+  // Nothing is marked seen by opening the list.
+  expect(see).not.toHaveBeenCalled()
+  unmount()
+  expect(off).toHaveBeenCalledOnce()
 })

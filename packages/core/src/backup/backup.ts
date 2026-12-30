@@ -4,12 +4,14 @@ import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rm, s
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { rememberBackupFolder } from "../db/backupFolderPointer.js";
 import { recordingPaths, RECORDINGS_FOLDER, wavHeader } from "../meetings/recordings.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind } from "../types.js";
 import { AgeError, collect, decrypt, encrypt, HEADER_LIMIT, lockTo, recipientOf, sizeInside, unlockWithIdentity, type Unlock } from "./age.js";
 import { backupKey, encryptionId, isLockedKey, openKey, type BackupKey } from "./encryption.js";
-import { BackupError, StaleBackupError } from "./errors.js";
+import { noteUnfinished, removeCutOff } from "./cutOff.js";
+import { BackupError, StaleBackupError, StoppedBackupError } from "./errors.js";
 
 export { BackupError, StaleBackupError };
 
@@ -79,17 +81,26 @@ const isComplete = ({ complete, leftOut }: BackupSummary) => complete ?? !leftOu
 const posix = (path: string) => path.split(sep).join("/");
 const exists = async (path: string) => (await lstat(path).catch(() => null)) !== null;
 
-export async function hashFile(path: string): Promise<string> {
+export async function hashFile(path: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  for await (const chunk of createReadStream(path, { signal })) hash.update(chunk as Buffer);
   return hash.digest("hex");
 }
 
-/** Every regular file under a folder, in a fixed order, and the links, which are not followed. */
+/**
+ * What Finder and Explorer leave in a folder that somebody has only looked at, and `._name` beside a file or folder `name`: there
+ * macOS keeps what a drive such as exFAT or a network share has no place for. None of it is the user's, and it changes without
+ * them, so it is no part of a backup, neither when one is made nor when it is checked.
+ */
+const isOfSystem = (name: string, beside: (name: string) => boolean) => /^(\.DS_Store|desktop\.ini|Thumbs\.db)$/i.test(name) || (name.startsWith("._") && beside(name.slice(2)));
+
+/** Every regular file under a folder, in a fixed order, and the links, which are not followed. Not what the system has left there. */
 async function listFiles(root: string): Promise<{ files: string[]; links: string[]; state: string }> {
   const files: string[] = [], links: string[] = [], state: string[] = [];
   const walk = async (dir: string) => {
-    for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1)), names = new Set(entries.map(({ name }) => name));
+    for (const entry of entries) {
+      if (!entry.isDirectory() && isOfSystem(entry.name, (name) => names.has(name))) continue;
       const path = join(dir, entry.name);
       if (entry.isDirectory()) await walk(path);
       else if (entry.isFile()) {
@@ -165,7 +176,7 @@ interface Shelf {
 const isMemory = (path: string) => MEMORY_FOLDERS.some((folder) => path.startsWith(`${folder}/`));
 
 /** Files as they are, under their own names. */
-function plainShelf(target: string): Shelf {
+function plainShelf(target: string, signal?: AbortSignal): Shelf {
   return {
     database: join(target, DATABASE),
     async put(path, source) {
@@ -175,7 +186,7 @@ function plainShelf(target: string): Shelf {
     drop: (path) => rm(join(target, path), { recursive: true, force: true }),
     async finish({ counts, ...rest }) {
       const files: BackupManifest["files"] = [];
-      for (const path of (await listFiles(target)).files) files.push({ path: posix(relative(target, path)), bytes: (await lstat(path)).size, sha256: await hashFile(path) });
+      for (const path of (await listFiles(target)).files) files.push({ path: posix(relative(target, path)), bytes: (await lstat(path)).size, sha256: await hashFile(path, signal) });
       const manifest: BackupManifest = { format: BACKUP_FORMAT, ...rest, counts: { ...counts, memoryFiles: files.filter(({ path }) => isMemory(path)).length }, files };
       const text = JSON.stringify(manifest, null, 2) + "\n";
       await writeFile(join(target, MANIFEST), text, { mode: 0o600 });
@@ -189,7 +200,7 @@ function plainShelf(target: string): Shelf {
  * Every file on its own, encrypted on the way. One archive would hide how many there are and how big, but one bad spot in it
  * would take everything after it, some drives take no file of 4 GB, and it would need a reader for archives of others.
  */
-function sealedShelf(target: string, database: string, { recipient, locked }: BackupKey): Shelf {
+function sealedShelf(target: string, database: string, { recipient, locked }: BackupKey, signal?: AbortSignal): Shelf {
   const put = new Map<string, { file: SealedContents["files"][number]; sealed: BackupManifest["files"][number] }>();
   let count = 0;
   const lock = async (stored: string, source: AsyncIterable<Uint8Array> | Iterable<Uint8Array>) => ({ path: stored, ...await writePrivate(join(target, stored), encrypt(source, lockTo(recipient))) });
@@ -199,7 +210,7 @@ function sealedShelf(target: string, database: string, { recipient, locked }: Ba
       const hash = createHash("sha256"), stored = `files/${++count}.age`;
       let bytes = 0;
       const sealed = await lock(stored, (async function* () {
-        for await (const piece of typeof source === "string" ? createReadStream(source) as AsyncIterable<Buffer> : source) {
+        for await (const piece of typeof source === "string" ? createReadStream(source, { signal }) as AsyncIterable<Buffer> : source) {
           hash.update(piece);
           bytes += piece.byteLength;
           yield piece;
@@ -303,6 +314,8 @@ export async function backupFolder(workspaceDir: string, folder: string, make = 
   const inside = relative(workspace, real);
   // A backup in the workspace goes away with it, and would be part of the next one.
   if (!inside || (!inside.startsWith("..") && !isAbsolute(inside))) throw told(BackupError, "The folder for backups must be outside the workspace.");
+  // Keep the resolved path beside the workspace so a damaged database can still find its backups (#240).
+  rememberBackupFolder(workspaceDir, real);
   return real;
 }
 
@@ -313,6 +326,8 @@ async function copyDatabase(db: OneDb, shelf: Shelf, before: () => void): Promis
     for (const folder of [UPLOADS, RECORDINGS_FOLDER]) await shelf.drop(folder);
     // SQLite writes into an empty file too, and this one has its rights from the first byte on.
     await writeFile(shelf.database, "", { mode: 0o600, flag: "wx" });
+    // Words of deleted records may still wait in the search index, and nothing takes them out of a backup. One that cannot be done, such as on a full disk, is no reason to go without a backup.
+    await db.finishScrub().catch((error: Error) => console.error(`Deleted data could not be scrubbed from the database yet: ${error.message}`));
     before();
     db.sqlite.prepare("VACUUM INTO ?").run(shelf.database);
     const copy = new DatabaseSync(shelf.database, { readOnly: true });
@@ -368,10 +383,12 @@ async function copySteady(from: string, name: string, shelf: Shelf): Promise<str
   }
 }
 
-const stamp = (now: Date) => {
+export const stamp = (now: Date) => {
   const two = (value: number) => String(value).padStart(2, "0");
   return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
 };
+
+const stoppedBackup = () => told(StoppedBackupError, "Solum was stopped while this backup was made, so it was thrown away.");
 
 /** The user has changed how backups are encrypted while this one was made. */
 class OtherKeyError extends BackupError {}
@@ -379,32 +396,40 @@ class OtherKeyError extends BackupError {}
 /**
  * Makes a backup in a folder of the user's. It gets its name only when it is complete, so one that was interrupted is never
  * taken for a backup. Passwords of connected messengers stay out of it. With `seen`, it is encrypted as the user saw it, or not
- * made: a wish to back up is no yes to a plain backup, or to another passphrase.
+ * made: a wish to back up is no yes to a plain backup, or to another passphrase. When it is not `wanted` any more, it is thrown away. `signal`
+ * ends it at once, and also throws it away. What an earlier one has left when it was cut off goes first, so that its space is free.
  */
-export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date(), seen = undefined as string | null | undefined } = {}): Promise<NewBackup> {
+export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date(), seen = undefined as string | null | undefined, wanted = (): boolean => true, signal = undefined as AbortSignal | undefined } = {}): Promise<NewBackup> {
+  await removeCutOff(db);
   for (let attempt = 1; ; attempt++) {
     try {
-      return await makeBackup(db, folder, scheduled, now, seen);
+      return await makeBackup(db, folder, scheduled, now, seen, wanted, signal);
     } catch (error) {
       if (!(error instanceof OtherKeyError) || attempt === TRIES) throw error;
     }
   }
 }
 
-async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Date, seen: string | null | undefined): Promise<NewBackup> {
+async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Date, seen: string | null | undefined, wanted: () => boolean, signal?: AbortSignal): Promise<NewBackup> {
   const root = await backupFolder(db.workspaceDir, folder, !scheduled);
   const base = `solum-backup-${stamp(now)}`;
   let name = base;
   for (let n = 2; await exists(join(root, name)); n++) name = `${base}-${n}`;
   const target = join(root, `.${name}-${randomUUID().slice(0, 8)}.partial`), copy = join(db.workspaceDir, `${DATABASE_COPY}${randomUUID()}.db`);
-  await mkdir(target, { mode: 0o700 });
+  const end = noteUnfinished(db, target);
+  let gone = false;
   try {
+    await mkdir(target, { mode: 0o700 });
     // Everything until here has waited, so what the user saw is held against the very setting that decides. The next try does the same.
     const key = backupKey(db), of = encryptionId(db);
     if (seen !== undefined && of !== seen) throw told(StaleBackupError, "The encryption of backups has changed since you looked at it. Nothing was done. Look at it again.");
-    const to = key ? sealedShelf(target, copy, key) : plainShelf(target);
+    const to = key ? sealedShelf(target, copy, key, signal) : plainShelf(target, signal);
     // Right before each file, so that nothing more goes there without encryption once the user has turned it on.
-    const same = () => { if (encryptionId(db) !== of) throw told(OtherKeyError, "The encryption of backups was changed while this one was made, so it was thrown away. Try again."); };
+    const same = () => {
+      if (signal?.aborted) throw stoppedBackup();
+      if (!wanted()) throw told(BackupError, "The job was switched off while this backup was made, so it was thrown away.");
+      if (encryptionId(db) !== of) throw told(OtherKeyError, "The encryption of backups was changed while this one was made, so it was thrown away. Try again.");
+    };
     const shelf: Shelf = { ...to, put: async (path, source) => { same(); await to.put(path, source); } };
     const id = workspaceId(db);
     const { counts, missing } = await copyDatabase(db, shelf, same);
@@ -423,12 +448,15 @@ async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Da
     // Nothing can come between these two.
     same();
     renameSync(target, join(root, name));
+    gone = true;
     await flush(root, "r");
     return { ...made, name };
   } catch (error) {
     await rm(target, { recursive: true, force: true });
-    throw error;
+    gone = true;
+    throw signal?.aborted ? stoppedBackup() : error;
   } finally {
+    end(gone);
     await rm(copy, { force: true });
   }
 }
@@ -456,7 +484,8 @@ export function summary(name: string, { files, ...rest }: StoredManifest): Backu
   return { name, bytes: files.reduce((sum, file) => sum + file.bytes, 0), ...rest };
 }
 
-const isPlain = (path: string) => /^[^\\:\0]+$/.test(path) && path.split("/").every((part) => part && part !== "." && part !== "..");
+/** A path that stays below the folder that it starts in. */
+const isPlain = (path: string) => !path.includes("\0") && path.split("/").every((part) => part && part !== "." && part !== "..");
 
 const badManifest = () => told(BackupError, "This backup is damaged: its manifest does not make sense.");
 
@@ -467,8 +496,20 @@ function requireManifest(manifest: Omit<BackupManifest, "counts" | "outside" | "
 }
 
 function requireContents(manifest: BackupManifest): void {
+  // Only on Windows can these two lead out of the folder. Elsewhere they are a part of a name: Finder writes a slash as a colon, as in "10:12 notes.md".
+  const odd = process.platform === "win32" && Array.isArray(manifest.files) ? manifest.files.find((file) => typeof file?.path === "string" && /[\\:]/.test(file.path)) : undefined;
+  if (odd) throw told(BackupError, "Windows cannot hold a file with this name, so this backup can be restored only on a Mac or on Linux: {path}", { path: odd.path });
   requireManifest(manifest, (path) => isPlain(path) && (path === DATABASE || [UPLOADS, RECORDINGS_FOLDER, ...MEMORY_FOLDERS].some((folder) => path.startsWith(`${folder}/`))), [DATABASE]);
   if (typeof manifest.counts !== "object" || !Array.isArray(manifest.outside) || !Array.isArray(manifest.leftOut)) throw badManifest();
+}
+
+/** Backups from before these were left out list them. They can be used without. */
+function withoutSystemFiles(files: BackupManifest["files"]): BackupManifest["files"] {
+  const paths = files.map(({ path }) => path), there = new Set(paths.flatMap((path) => path.split("/").map((_, index, parts) => parts.slice(0, index + 1).join("/"))));
+  return files.filter(({ path }) => {
+    const at = path.lastIndexOf("/") + 1;
+    return !isOfSystem(path.slice(at), (name) => there.has(path.slice(0, at) + name));
+  });
 }
 
 export async function readManifest(dir: string): Promise<StoredManifest> {
@@ -486,7 +527,10 @@ export async function readManifest(dir: string): Promise<StoredManifest> {
     requireManifest(manifest, (path) => path === LOCKED_KEY || path === CONTENTS || SEALED_FILE.test(path), [LOCKED_KEY, CONTENTS]);
     // What the encrypted manifest cannot agree with, whatever is in it. It always has the database, and the moment in this one form.
     if (typeof manifest.complete !== "boolean" || typeof manifest.scheduled !== "boolean" || manifest.files.length < 3 || new Date(manifest.createdAt).toISOString() !== manifest.createdAt) throw badManifest();
-  } else requireContents(manifest);
+  } else {
+    if (Array.isArray(manifest.files) && manifest.files.every((file) => typeof file?.path === "string")) manifest.files = withoutSystemFiles(manifest.files);
+    requireContents(manifest);
+  }
   return { ...manifest, digest };
 }
 
@@ -606,20 +650,19 @@ export async function verifyFolder(dir: string): Promise<StoredManifest> {
     }
     if (manifest.encrypted && SEALED_FILE.test(path)) requireSealed(path, await collect(createReadStream(join(dir, path), { end: HEADER_LIMIT - 1 }) as AsyncIterable<Buffer>), bytes);
   }
-  // Finder and Explorer leave files of their own in any folder that is opened.
-  const extra = [...found, ...links.map((path) => posix(relative(dir, path)))].filter((path) => !/(^|\/)(\.DS_Store|desktop\.ini|Thumbs\.db)$/i.test(path));
+  const extra = [...found, ...links.map((path) => posix(relative(dir, path)))];
   if (extra.length) throw told(BackupError, "This backup was changed: {path} does not belong to it.", { path: extra[0]! });
   if (manifest.encrypted) await readLocks(dir, manifest);
   else requireSound(join(dir, DATABASE), "This backup is damaged: its database is not sound.");
   return manifest;
 }
 
-export async function verifyBackup(db: OneDb, folder: string, name: string): Promise<BackupSummary> {
+export async function verifyBackup(db: Pick<OneDb, "workspaceDir">, folder: string, name: string): Promise<BackupSummary> {
   return summary(name, await verifyFolder(backupPath(await backupFolder(db.workspaceDir, folder), name)));
 }
 
 /** Newest first. One whose manifest cannot be read is listed with what is wrong. */
-export async function listBackups(db: OneDb, folder: string): Promise<(BackupSummary | { name: string; problem: string; text?: SolumText })[]> {
+export async function listBackups(db: Pick<OneDb, "workspaceDir">, folder: string): Promise<(BackupSummary | { name: string; problem: string; text?: SolumText })[]> {
   const root = await backupFolder(db.workspaceDir, folder);
   const names = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory() && NAME.test(entry.name)).map((entry) => entry.name);
   return Promise.all(names.sort().reverse().map(async (name) => {
@@ -640,11 +683,13 @@ export async function listBackups(db: OneDb, folder: string): Promise<(BackupSum
 export async function removeOldBackups(db: OneDb, folder: string, keep: number): Promise<{ removed: number; damaged: number }> {
   if (!Number.isInteger(keep) || keep < 1) throw new TypeError("At least one backup must be kept.");
   const root = await backupFolder(db.workspaceDir, folder);
-  const id = workspaceId(db);
+  const id = workspaceId(db), tomorrow = Date.now() + 86_400_000;
+  // One from a day that is not here yet was made while the clock was wrong. As the newest, it would push out every new one until then.
+  const isLater = ({ createdAt }: BackupSummary) => Number(Date.parse(createdAt) > tomorrow);
   const mine = (await listBackups(db, folder))
     .filter((item): item is BackupSummary => !("problem" in item) && item.scheduled && item.workspaceId === id)
     // By the moment and not by the name, which has the time of the clock on the wall.
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.name < b.name ? 1 : -1));
+    .sort((a, b) => isLater(a) - isLater(b) || Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.name < b.name ? 1 : -1));
   // Any reason why it cannot be read is one to keep it.
   const isGood = (item: BackupSummary) => verifyFolder(join(root, item.name)).then((found) => found.digest === item.digest, () => false);
   const old: { item: BackupSummary; checked: boolean }[] = [];

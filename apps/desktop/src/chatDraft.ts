@@ -15,15 +15,28 @@ function local(): DraftStorage | undefined {
   try { return window.localStorage } catch { return undefined }
 }
 
-export function readChatDraft(workspaceKey: string, storage: DraftStorage | undefined = local()): string {
-  if (!workspaceKey) return ''
-  try { return storage?.getItem(CHAT_DRAFT_KEY + workspaceKey) ?? '' } catch { return '' }
+/** Public drafts keep the legacy raw representation; private drafts atomically carry the privacy bit with the text. */
+function saved(workspaceKey:string,storage:DraftStorage|undefined):{text:string;privateDraft:boolean} {
+  if(!workspaceKey) return {text:'',privateDraft:false}
+  try {
+    const raw=storage?.getItem(CHAT_DRAFT_KEY+workspaceKey)??''
+    try {
+      const value=JSON.parse(raw)
+      if(value?.type==='solum-private-draft-v1' && typeof value.text==='string') return {text:value.text,privateDraft:true}
+    } catch { /* Prior raw text. */ }
+    return {text:raw,privateDraft:false}
+  } catch {return {text:'',privateDraft:false}}
 }
-
-export function writeChatDraft(workspaceKey: string, text: string, storage: DraftStorage | undefined = local()): void {
+export function readChatDraft(workspaceKey: string, storage: DraftStorage | undefined = local()): string {
+  return saved(workspaceKey,storage).text
+}
+export function readChatDraftPrivate(workspaceKey:string,storage:DraftStorage|undefined=local()):boolean {
+  return saved(workspaceKey,storage).privateDraft
+}
+export function writeChatDraft(workspaceKey: string, text: string, storage: DraftStorage | undefined = local(), privateDraft=false): void {
   if (!workspaceKey) return
   try {
-    if (text) storage?.setItem(CHAT_DRAFT_KEY + workspaceKey, text)
+    if (text) storage?.setItem(CHAT_DRAFT_KEY + workspaceKey, privateDraft?JSON.stringify({type:'solum-private-draft-v1',text}):text)
     else storage?.removeItem(CHAT_DRAFT_KEY + workspaceKey)
   } catch { /* Nothing stays after a stop if the webview refuses the storage. */ }
 }

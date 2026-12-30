@@ -4,9 +4,12 @@ import { SUMMARY_HEADINGS, summaryOf, transcriptOf, withSummary, type SpokenLine
 import type { MeetingSummary as Summary } from '../../../../packages/core/src/meetings/summary'
 import type { Bootstrap, OneDbRecord } from '../api'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
+import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { MODE_NAMES } from '../modelChoice'
 import { useApi } from '../workspace'
 import { Markdown } from './Markdown'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { useLearnChoice } from './LearnConsent'
 import { RulesUsed } from './RulesUsed'
 import { errorMessage, type useAction } from './ui'
 
@@ -50,6 +53,7 @@ export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, 
 }) {
   const { t, locale } = useI18n()
   const api = useApi()
+  const learn = useLearnChoice(data)
   const saved = summaryOf(meeting.body)
   const work = summaries.work[meeting.id]
   // Not the default of the workspace, because that may be a model somewhere else.
@@ -84,13 +88,13 @@ export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, 
       : !!lines.length && <>
         {work?.problem && <p role="alert">{work.problem}</p>}
         <div className="flex flex-wrap items-center gap-3">
-          <ModelPicker models={data.models} label={t('Model for summaries')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked}/>
+          <ModelPicker models={data.models} label={t('Model for summaries')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked} learn={learn}/>
           <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
           <button className="btn" onClick={() => void summaries.make(meeting, modelId, here)}><Sparkles/>{t('Summarize')}</button>
         </div>
         <p className="muted">{modelId === LOCAL ? t('Solum picks the sentences that sound like a decision or something to do. No model gets the transcript.')
           : here ? t('The transcript stays on this computer.')
-          : modelId === 'auto' ? t('Auto gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.', { count })
+          : isChoosing(modelId) ? t('{mode} gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.', { mode: t(MODE_NAMES[modelId]), count })
           : t('{model} gets the name of the meeting and the whole transcript, {count} characters.', { model: nameOf(modelId), count })}</p>
       </>}
   </section>

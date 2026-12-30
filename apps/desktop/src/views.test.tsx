@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type Bootstrap, type OneDbRecord, type SavedView } from './api'
@@ -49,6 +49,35 @@ it('shows what is in a project, and sorts by a property with the empty ones last
   expect(titles()).toHaveLength(4)
 })
 
+it('takes a property to filter by only once Korean or Japanese is not composed any more',()=>{
+  show(); fireEvent.click(button('Filters')); pick('Property','cost'); pick('Value','20')
+  // Safari says so only with the code.
+  for(const label of ['Property','Value']) fireEvent.keyDown(screen.getByLabelText(label),{key:'Enter',keyCode:229})
+  expect(titles()).toHaveLength(4)
+  fireEvent.keyDown(screen.getByLabelText('Value'),{key:'Enter',keyCode:13})
+  expect(titles()).toEqual(['Title b'])
+})
+
+it('shows an event on each of its days in the calendar, and one of a single day once',()=>{
+  vi.useFakeTimers({now:new Date(2030,0,10,12),toFake:['Date']})
+  try {
+    const at=(day:number,hour:number,month=0)=>new Date(2030,month,day,hour).toISOString()
+    data={...data,records:[
+      record('trip',{type:'event',startAt:'2030-01-08',endAt:'2030-01-10'}),record('visit',{type:'event',startAt:at(28,15,-1),endAt:at(2,9)}),
+      record('late',{type:'event',startAt:at(15,22),endAt:at(17,0)}),record('call',{type:'event',startAt:at(22,9),endAt:at(22,10)}),
+      record('odd',{type:'event',startAt:at(24,9),endAt:at(23,9)}),record('open',{type:'event',startAt:'2030-01-25'}),record('due',{dueAt:'2030-01-26'}),
+    ]}
+    show(); fireEvent.click(screen.getByRole('radio',{name:'Calendar'}))
+    // Of the days before this month, only New Year's Eve is on the page.
+    const days=(id:string)=>screen.queryAllByRole('button',{name:'Title '+id}).map(item=>item.parentElement!.firstElementChild!.textContent)
+    expect(Object.fromEntries(data.records.map(({id})=>[id,days(id)]))).toEqual({
+      trip:['8','9','10'],visit:['31','1','2'],late:['15','16'],call:['22'],odd:['24'],open:['25'],due:['26'],
+    })
+    pick('Calendar range','Week')
+    expect([days('trip'),days('visit')]).toEqual([['8','9','10'],[]])
+  } finally { vi.useRealTimers() }
+})
+
 it('saves a view, opens it as it was saved, and saves changes to it only when asked',async()=>{
   const create=vi.spyOn(api,'createView').mockImplementation(async(name,view)=>{
     const made={id:'v',name,pinned:false,view}
@@ -94,25 +123,93 @@ it('shows everything again when the open view was deleted elsewhere',()=>{
 it('moves a card by dragging or with the arrows, and leaves types and other drags alone',async()=>{
   const update=vi.spyOn(api,'update').mockResolvedValue({record:data.records[0]})
   show(); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
-  const store=new Map<string,string>()
-  const dataTransfer={types:[] as string[],items:[],files:[],setData:(type:string,value:string)=>{store.set(type,value);dataTransfer.types.push(type)},getData:(type:string)=>store.get(type)??''}
   const column=(name:string)=>screen.getByRole('region',{name})
-  fireEvent.drop(column('Done'),{dataTransfer}); expect(update).not.toHaveBeenCalled()
-  const card=screen.getByRole('button',{name:'Title b'}).closest('article')!
-  fireEvent.dragStart(card,{dataTransfer})
-  const over=createEvent.dragOver(column('Done'),{dataTransfer}); fireEvent(column('Done'),over)
-  expect(over.defaultPrevented).toBe(true); expect(column('Done').dataset.dragging).toBe('true')
-  // Onto another card of that column, whose own drop zone takes files.
-  fireEvent.drop(screen.getByRole('button',{name:'Title a'}).closest('article')!,{dataTransfer})
-  await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith('b',{status:'done'}))
-  await waitFor(()=>expect(card.draggable).toBe(true))
-  fireEvent.click(within(card).getByRole('button',{name:'Move to In Progress'})); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{status:'in_progress'}))
+  const card=()=>screen.getByRole('button',{name:'Title b'}).closest('article')!
+  // Packaged macOS Tauri swallows HTML5 drag events, so cards move with the pointer.
+  expect(card().draggable).toBe(false)
+  const html5={types:['application/x-solum-record'],getData:()=>'b',setData(){},dropEffect:'',effectAllowed:''}
+  fireEvent.drop(column('Done'),{dataTransfer:html5}); expect(update).not.toHaveBeenCalled()
+  const over=(name:string)=>{document.elementFromPoint=()=>column(name)}
+  const drag=(from:HTMLElement,to:string)=>{
+    over(to)
+    fireEvent.pointerDown(from,{button:0,pointerId:1,clientX:10,clientY:10})
+    fireEvent.pointerMove(from,{pointerId:1,clientX:28,clientY:12})
+    expect(column(to).dataset.dragging).toBe('true')
+    fireEvent.pointerUp(from,{pointerId:1,clientX:28,clientY:12})
+  }
+  // A press that does not travel is a click, not a drop.
+  fireEvent.pointerDown(card(),{button:0,pointerId:1,clientX:10,clientY:10})
+  fireEvent.pointerUp(card(),{pointerId:1,clientX:11,clientY:10})
+  expect(update).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button',{name:'Title b'}))
+  expect(screen.getByLabelText('Title')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Close'}))
+  drag(card(),'Done')
+  await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith('b',{status:'done'},{status:'todo'}))
+  fireEvent.click(within(card()).getByRole('button',{name:'Move to In Progress'})); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{status:'in_progress'},{status:'todo'}))
   fireEvent.click(button('Filters')); pick('Board columns','priority')
-  await waitFor(()=>expect(screen.getByRole('button',{name:'Title b'}).closest('article')!.draggable).toBe(true))
-  fireEvent.drop(column('High'),{dataTransfer}); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{priority:'high'}))
+  await waitFor(()=>expect(card().draggable).toBe(false))
+  drag(card(),'High'); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{priority:'high'},{priority:'medium'}))
   pick('Board columns','type')
-  expect(screen.getByRole('button',{name:'Title b'}).closest('article')!.draggable).toBe(false)
+  expect(card().draggable).toBe(false)
   expect(screen.queryByRole('button',{name:/^Move to/})).toBeNull()
+  over('Task')
+  fireEvent.pointerDown(card(),{button:0,pointerId:1,clientX:10,clientY:10})
+  fireEvent.pointerMove(card(),{pointerId:1,clientX:28,clientY:12})
+  fireEvent.pointerUp(card(),{pointerId:1,clientX:28,clientY:12})
+  expect(update).toHaveBeenCalledTimes(3)
+})
+
+it('never moves a Board card on pointer cancellation, an outside drop, or a changed grouping',async()=>{
+  const update=vi.spyOn(api,'update').mockResolvedValue({record:data.records[0]})
+  show(); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
+  const card=()=>screen.getByRole('button',{name:'Title b'}).closest('article')!
+  const target=()=>screen.getByRole('region',{name:'Done'})
+  const start=()=>{document.elementFromPoint=target;fireEvent.pointerDown(card(),{button:0,pointerId:1,clientX:10,clientY:10});fireEvent.pointerMove(card(),{pointerId:1,clientX:30,clientY:10});expect(target().dataset.dragging).toBe('true')}
+  start();fireEvent.pointerCancel(card(),{pointerId:1,clientX:30,clientY:10})
+  expect(update).not.toHaveBeenCalled();expect(target().dataset.dragging).toBe('false')
+  start();document.elementFromPoint=()=>null;fireEvent.pointerUp(card(),{pointerId:1,clientX:30,clientY:10})
+  expect(update).not.toHaveBeenCalled()
+  // Native mouse click can arrive after pointerup; do not open the record after a drag.
+  fireEvent.click(screen.getByRole('button',{name:'Title b'}),{detail:1});expect(screen.queryByLabelText('Title')).toBeNull()
+  // A fresh press remains a normal click.
+  fireEvent.pointerDown(card(),{button:0,pointerId:1,clientX:10,clientY:10});fireEvent.pointerUp(card(),{pointerId:1,clientX:10,clientY:10})
+  fireEvent.click(screen.getByRole('button',{name:'Title b'}),{detail:1});expect(screen.getByLabelText('Title')).toBeTruthy();fireEvent.click(button('Close'))
+  start();fireEvent(window,new Event('blur'));fireEvent.pointerUp(card(),{pointerId:1,clientX:30,clientY:10})
+  expect(update).not.toHaveBeenCalled()
+  start();fireEvent.click(button('Filters'));pick('Board columns','priority')
+  document.elementFromPoint=()=>screen.getByRole('region',{name:'High'});fireEvent.pointerUp(card(),{pointerId:1,clientX:30,clientY:10})
+  expect(update).not.toHaveBeenCalled()
+})
+
+it('never sends a stale card drop across a refresh or workspace change; surfaces database conflict without retry',async()=>{
+  const update=vi.spyOn(api,'update').mockRejectedValue(Object.assign(new Error('Stale record: it was changed elsewhere since it was opened. Nothing was saved.'),{status:409}))
+  data={...data,workspaceKey:'one'}
+  const rendered=show();fireEvent.click(screen.getByRole('radio',{name:'Board'}))
+  const card=()=>screen.getByRole('button',{name:'Title b'}).closest('article')!
+  const start=()=>{document.elementFromPoint=()=>screen.getByRole('region',{name:'Done'});fireEvent.pointerDown(card(),{button:0,pointerId:9,clientX:10,clientY:10});fireEvent.pointerMove(card(),{pointerId:9,clientX:30,clientY:10})}
+  const end=()=>fireEvent.pointerUp(card(),{pointerId:9,clientX:30,clientY:10})
+  start()
+  // The other window's newer field is already visible: don't even request a move.
+  data={...data,records:data.records.map(r=>r.id==='b'?{...r,status:'in_progress'}:r)}
+  rendered.rerender(<View/>);end();expect(update).not.toHaveBeenCalled()
+  start()
+  // Same record ID in a different workspace is not the held card.
+  data={...data,workspaceKey:'two'}
+  rendered.rerender(<View/>);end();expect(update).not.toHaveBeenCalled()
+  // If a change is not yet visible, let the daemon atomically reject it.
+  start();end()
+  await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith('b',{status:'done'},{status:'in_progress'}))
+  expect(await screen.findByText(/Nothing was saved/)).toBeTruthy()
+  expect(update).toHaveBeenCalledTimes(1)
+})
+
+it('still attaches a file dropped onto a board card',async()=>{
+  const upload=vi.spyOn(api,'upload').mockResolvedValue({attachment:{id:'file-1',name:'notes.txt',kind:'file',mimeType:'text/plain',sizeBytes:5,relativePath:'files/notes.txt',uploadedAt:''}})
+  show(); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
+  const file=new File(['hello'],'notes.txt',{type:'text/plain'})
+  fireEvent.drop(screen.getByRole('button',{name:'Title b'}).closest('article')!,{dataTransfer:{types:['Files'],items:[],files:[file]}})
+  await waitFor(()=>expect(upload).toHaveBeenCalledWith(expect.objectContaining({name:'notes.txt'}), 'b'))
 })
 
 it('shows the first picture of a record in the gallery',async()=>{
@@ -123,6 +220,15 @@ it('shows the first picture of a record in the gallery',async()=>{
   expect(picture).toHaveBeenCalledExactlyOnceWith('pic',expect.any(AbortSignal))
   fireEvent.error(container.querySelector('img')!); expect(container.querySelector('img')).toBeNull()
   expect(screen.getAllByText('Picture not available')).toHaveLength(1)
+})
+
+it('finds a record whose title came from the Finder, where Korean letters are kept in parts, in the table and to link',()=>{
+  const title='한글.pdf'.normalize('NFD')
+  data.records.push(record('k',{title}))
+  show()
+  pick('Search records','한글'); expect(screen.getAllByRole('button',{name:title})).toHaveLength(1)
+  pick('Search records',''); fireEvent.click(button('Title p')); fireEvent.click(button('Link a record')); pick('Find a record to link','한글')
+  expect(button(title+' Task')).toBeTruthy()
 })
 
 it('links records from both sides, and does not lose what was typed',async()=>{

@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react'
 import { CircleStop, GripVertical, Languages, LoaderCircle, Mic, SlidersHorizontal, X } from 'lucide-react'
-import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
+import { CAPTION_LANGUAGES, SPOKEN } from '../../../../packages/core/src/captions/captions'
 import type { Bootstrap, SolumSettings } from '../api'
 import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
+import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { MODE_NAMES } from '../modelChoice'
 import { pressed } from '../shortcuts'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { useLearnChoice } from './LearnConsent'
 import { AnswerButton, TurnAnswers, useTurnHelp } from './TurnHelp'
 import { errorMessage } from './ui'
 
 type Look = SolumSettings['appearance']
-const SPOKEN = { en: 'en-US', ko: 'ko-KR', ja: 'ja-JP' } as const
 const SIZES = [16, 20, 24, 28, 34, 42, 52, 64], BACKDROPS = [0, 25, 50, 75, 100], COLORS = [['white', 'White'], ['yellow', 'Yellow'], ['black', 'Black']] as const
 /** How many lines behind the one that is played are translated before they are needed. */
 const AHEAD = 6
@@ -31,6 +33,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
 }) {
   const { t, locale } = useI18n()
   const api = useApi()
+  const learn = useLearnChoice(data)
   const heard = useSyncExternalStore(speech.watch, speech.get), playing = useSyncExternalStore(nowPlaying.watch, nowPlaying.get)
   const [look, setLook] = useState(data.settings.appearance), saving = useRef(0)
   const [options, setOptions] = useState(true)
@@ -82,7 +85,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
   const interim = playing ? '' : heard.interim, listening = heard.step !== 'off'
 
   const stopTranslating = () => setSession(undefined)
-  const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs, looking: options })
+  const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs, looking: options, session: data.incognito?.session })
   const answered = useRef(asked)
   useEffect(() => { if (answered.current !== asked) { answered.current = asked; help.ask() } })
   const translate = () => setSession({ source, terms, translator: createTranslator((ask, signal) => api.translateCaptions({ ...ask, to, modelId, onDevice: stays }, signal), redraw) })
@@ -138,10 +141,10 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
           <button className="btn primary" disabled={local === undefined || !local && !elsewhere} onClick={() => { setElsewhere(false); speech.start(data.workspaceKey, spoken, local === true) }}><Mic/>{t('Listen')}</button>
         </fieldset> : <p className="muted">{t('This app cannot recognize speech here.')} {t('Captions also follow the recording of a meeting that has a transcript.')}</p>)}
       <fieldset><legend>{t('Model')}</legend>
-        <ModelPicker models={data.models} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked}/>
+        <ModelPicker models={data.models} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked} learn={learn}/>
         <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
         <p className="muted">{stays ? t('Only a model on this computer gets what is said.')
-          : modelId === 'auto' ? t('Auto gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.')
+          : isChoosing(modelId) ? t('{mode} gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.', { mode: t(MODE_NAMES[modelId]) })
           : t('{model} gets every caption while it translates, and what was said last for every answer. That can be many requests.', { model: model?.name ?? modelId })}</p>
         {!stays && <p className="muted">{t('Lines with words that you have excluded in the privacy settings are not sent, and neither is the line after them. A word that was misheard is not found.')}</p>}
       </fieldset>
@@ -155,7 +158,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
         <label className="captions-choice">{t('Length of a pause')}
           <select className="field" value={data.settings.general.answerPauseMs} onChange={event => savePause(Number(event.target.value))}>
             {[...new Set([1000, 2500, 4000, 6000, 10_000, data.settings.general.answerPauseMs])].sort((a, b) => a - b).map(ms => <option key={ms} value={ms}>{t('{count} seconds', { count: formatNumber(locale, ms / 1000) })}</option>)}</select></label>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={help.records} disabled={!listening} onChange={event => help.setRecords(event.target.checked)}/>{t('Use my records and memory')}</label>
+        <label className="flex items-start gap-2"><input type="checkbox" checked={help.records} disabled={!listening || !help.canRead} onChange={event => help.setRecords(event.target.checked)}/>{t('Use my records and memory')}</label>
         <p className="muted">{t('What fits what is said goes to {model} with it, until the listening ends or you change the model.', { model: model?.name ?? modelId })}</p>
         <label className="flex items-start gap-2"><input type="checkbox" checked={help.web} disabled={!listening || !help.canSearch} onChange={event => help.setWeb(event.target.checked)}/>{t('Look it up on the web')}</label>
         <p className="muted">{help.canSearch ? t('{model} searches the web for what was said. The words of the search leave this computer. Your records and memory are never in that request.', { model: model?.name ?? modelId }) : t('Only Claude and Codex can search the web here.')}</p>

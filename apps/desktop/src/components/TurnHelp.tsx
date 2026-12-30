@@ -6,7 +6,7 @@ import { linesBefore } from '../captions'
 import { formatNumber, useI18n } from '../i18n'
 import type { SpeechState } from '../speech'
 import { useApi } from '../workspace'
-import { AllowCall, ToolsUsed, useMyTools } from './ChatTools'
+import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { errorMessage } from './ui'
@@ -18,7 +18,7 @@ const KEPT = 20
  * Answers to what was said last. What an answer was about is not sent again, and nothing is stored. By itself it asks only while
  * `byItself` is on, once for each pause, and never again after a failure.
  */
-export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { heard: SpeechState; modelId: string; onDevice: boolean; pauseMs: number; /** The options are open, so what they offer is looked up again. */ looking: boolean }) {
+export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, session }: { /** Solum is incognito: no tools, and records and memory only when the user lets it. */ session?: { reads: boolean };  heard: SpeechState; modelId: string; onDevice: boolean; pauseMs: number; /** The options are open, so what they offer is looked up again. */ looking: boolean }) {
   const api = useApi()
   const [allowed, setAllowed] = useState<string>(), [asking, setAsking] = useState(false)
   const [given, setGiven] = useState<Given[]>([]), [problem, setProblem] = useState<unknown>()
@@ -30,10 +30,10 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
   // The same for what the model may get besides, or do. Another model or another session begins without it, and so does coming back.
   const [recordsFor, setRecordsFor] = useState<string>(), [webFor, setWebFor] = useState<string>(), [toolsFor, setToolsFor] = useState<string>()
   const canSearch = !onDevice && WEB_MODELS.includes(modelId)
-  const records = heard.step !== 'off' && recordsFor === terms, web = heard.step !== 'off' && canSearch && webFor === terms
-  const offered = useMyTools('meeting', looking), toolTerms = JSON.stringify([terms, offered.grant]), canUseTools = !onDevice && !!offered.names.length && modelId !== 'solum-local', tools = heard.step !== 'off' && canUseTools && toolsFor === toolTerms
+  const canRead = session?.reads !== false, records = heard.step !== 'off' && canRead && recordsFor === terms, web = heard.step !== 'off' && canSearch && webFor === terms
+  const offered = useMyTools('meeting', looking), toolTerms = JSON.stringify([terms, offered.grant]), canUseTools = !session && !onDevice && !!offered.names.length && modelId !== 'solum-local', tools = heard.step !== 'off' && canUseTools && toolsFor === toolTerms
   /** The call that waits for the user, and what ends the waiting. */
-  const [deciding, setDeciding] = useState<{ call: ToolCall; decide: (approved: boolean) => void }>()
+  const [deciding, setDeciding] = useState<{ call: ToolCall; decide: (decision: Decision) => void }>()
   const fresh = heard.lines.filter(({ id }) => id > done), last = fresh.at(-1)
   // The newest ones without a gap, as many as solumd takes.
   let room = CAPTION_LIMITS.characters
@@ -49,17 +49,19 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
     const mine = running.current = new AbortController(), upTo = turn.at(-1)!, before = linesBefore(heard.lines, heard.lines.indexOf(turn[0]!))
     tried.current = upTo.id
     setAsking(true); setProblem(undefined)
+    let changed = false
     try {
       let result = await api.answerTurn({ lines: turn.map(({ text }) => text), before, modelId, onDevice, ...(records && { records }), ...(web && { web }), ...(tools && { tools, toolsGrant: offered.grant }) }, mine.signal)
       while (result.waiting) {
         const { waiting } = result
-        const approved = running.current === mine ? await new Promise<boolean | undefined>(decide => {
+        const decision = running.current === mine ? await new Promise<Decision | undefined>(decide => {
           setDeciding({ call: waiting, decide })
           mine.signal.addEventListener('abort', () => decide(undefined), { once: true })
         }) : undefined
-        if (approved === undefined || running.current !== mine) { void api.dropCall(waiting.id).catch(() => {}); return }
+        if (decision === undefined || running.current !== mine) { void api.dropCall(waiting.id).catch(() => {}); return }
         setDeciding(undefined)
-        result = await api.decideTurnCall(waiting.id, approved, mine.signal)
+        changed ||= decision === 'always'
+        result = await api.decideTurnCall(waiting.id, decision !== false, mine.signal, ...alwaysOf(waiting, decision))
       }
       if (running.current !== mine) return
       const { help } = result
@@ -72,6 +74,8 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
       if (tools) offered.look()
     } finally {
       if (running.current === mine) { running.current = undefined; setAsking(false) }
+      // The tools are other ones by now. Only at the end, because that takes the yes to them away.
+      if (changed) offered.look()
     }
   }
   const asked = useRef(ask), allowedNow = useRef<string>(undefined)
@@ -82,7 +86,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
   // Other tools need another yes, also when these come back.
   useEffect(() => setToolsFor(undefined), [offered.grant])
   // Who gets it is something else now, so what is on its way is let go.
-  useEffect(() => { stop(); forbid(); setProblem(undefined) }, [api, modelId, onDevice])
+  useEffect(() => { stop(); forbid(); setProblem(undefined) }, [api, modelId, onDevice, !!session])
   // What it may use has changed while it was asked.
   useEffect(() => { letGo(); setAsking(false) }, [records, web, tools])
   // The answers say what was heard, so they go away with it.
@@ -95,6 +99,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
   }, [byItself, heard.step, heard.interim, asking, last?.id, pauseMs, terms])
 
   return {
+    canRead,
     modelId, records, setRecords: (on: boolean) => setRecordsFor(on ? terms : undefined), web, setWeb: (on: boolean) => setWebFor(on ? terms : undefined), canSearch,
     tools, setTools: (on: boolean) => setToolsFor(on ? toolTerms : undefined), canUseTools, toolNames: offered.names, deciding,
     byItself, setByItself, asking, given, problem, ready: turn.length > 0 && !asking, ask: () => void asked.current(), stop,
@@ -102,7 +107,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
 }
 
 function Sources({ sources, openRecord }: { sources: TurnSource[]; openRecord: (id: string) => void }) {
-  return <ul className="captions-sources">{sources.map(source => <li key={source.number}>[{source.number}] {source.kind === 'page'
+  return <ul className="captions-sources">{sources.map(source => <li key={source.number} data-chat-citation={'['+source.number+']'} tabIndex={-1}>[{source.number}] {source.kind === 'page'
     ? <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
     : source.kind === 'record' ? <button type="button" className="underline text-left" onClick={() => openRecord(source.id)}>{source.title}</button>
       : <span title={source.path}>{source.title}</span>}{source.kind === 'page' && <small> {new URL(source.url).host}</small>}</li>)}</ul>

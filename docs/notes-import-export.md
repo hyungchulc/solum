@@ -7,7 +7,7 @@ One DB, Import or export. Everything happens on this computer.
 Choose a folder, a zip file or notes, or give the path of a folder or zip file. Solum reads
 
 - an Obsidian vault: `[[links]]`, `![[files]]`, `#tags` and the lines at the top of a note,
-- a "Markdown & CSV" export of Notion: without the ids in the names, with nested pages and the rows of its tables,
+- an export of Notion, as HTML or as "Markdown & CSV" ([more below](#moving-from-notion)),
 - any folder with Markdown notes, and
 - an export of Solum itself.
 
@@ -17,9 +17,44 @@ You see first what would happen to each note. The import then does exactly that 
 
 **Memory pages.** They go into a folder `imported` of the memory in use, through the same approval as every other page, and only where there is no page. Files are not copied into a memory.
 
-**What is here already.** The same note with the same content is not imported twice, also from another copy of the folder or from a zip. A note that has changed since its last import, or that has the title of another record, is skipped or imported under another name, as you choose. Nothing is overwritten.
+**What is here already.** The same note with the same content is not imported twice, also from another copy of the folder or from a zip. One that has the title of another record is skipped or imported under another name, as you choose.
+
+**Once more, later.** Import the same folder or a newer export again, and only what is new or has changed there comes. Solum keeps with each record what the import wrote, and so knows what you have changed since:
+
+- A field, a property, a tag or a link that only changed there is brought up to date. The history of the record keeps what it was, and you can go back.
+- What only you have changed stays, and so does everything that you have added.
+- When both sides have changed the same field, the whole note is skipped or imported under another name, as you choose, and the preview names the fields.
+- A record that you have deleted does not come back while it is in the trash.
+- A file that has changed there is added. The older one stays with the record.
+- What was deleted there stays here. An export can be of only a part, so nobody can tell.
+
+This is for records. A memory page that has changed is skipped or gets another name, as before. Records that a version of Solum before this one has imported are skipped too when they have changed, because it did not note what it wrote.
+
+**All or nothing.** The records of an import are written in one step. When Solum stops in the middle, there is nothing of it, and the next start removes the files that were copied already. Import again then. A memory gets its pages one by one, and Solum says which ones it did not get.
 
 **What is left out.** Links in the file system, hidden files and folders, and notes that are not in UTF-8. A file that a note links to and that is not there is named in the preview. So is a name that several files have when the note does not say which one: Solum does not guess. It takes 20,000 files or 512 MB at once, and 70 MB when you choose the files in the app. With the path of a folder, only notes and the files they link to count for the size.
+
+## Moving from Notion
+
+In Notion: Settings → General → Export all workspace content, or Export in the menu of a page. Choose **HTML**, with subpages and with folders for them. "Markdown & CSV" works too, but it has less: no kinds of columns, icons or covers. Do not unpack the zip file, unless it is larger than 512 MB. Then give the path of its folder.
+
+| In Notion | In Solum |
+| --- | --- |
+| Page | A record with its text. Its subpages are part of it, in the order in which they are linked on the page. |
+| Database | A record with the list of its columns, their kinds and their choices. Its rows are part of it, in the order of the table, and have its name as a tag, so that a view of One DB can show them. |
+| Column | A property: a number, a yes or no, a date, a list of choices or a text. A column called Status, Priority, Tags, Due, Date, Start or End, also in Korean or Japanese, goes to that field of the record. |
+| Relation, mention, link | A link between the records. A relation also stays as a property with the names. |
+| Files, covers | Attachments of the record |
+
+The preview says for every page what comes over in another way and what does not come over, and "Save the whole list" puts all of it into a text file.
+
+- **In another way:** a status that Solum has no name for (it stays as a property), formulas and rollups (the values that they had), people (their names), columns of a page (one below the other), toggles (open lists), callouts (quotes), previews of websites (links) and equations (their TeX). From CSV, the kinds of columns are told from all values together: a select where all choices are "Yes" or "No" becomes a yes or no.
+- **Not at all:** other views, filters and sorting of a database, relations to pages that are not in the export (only the names), files that are not in it, colors and underlines. Links to pages that are not in the export still lead to Notion. Solum does not read comments. An export does not say who changed a page and when, unless a column does.
+- **Not certain:** two pages of one name can share a folder. When no link tells which of them a page belongs to, it comes without a page above it, and the preview says so.
+
+Notion gives every page an id. So Solum knows a page again when it was moved or renamed, and in the other format too. A row without a page of its own has an id only in HTML. In CSV it is known by its title, and one with a new title is a new record.
+
+Solum has no connection to Notion's own servers. It reads the file that you got from there.
 
 ## Chats from ChatGPT and Claude
 
@@ -40,3 +75,35 @@ Records that are shown, all of them or chosen ones, and the pages of the memory 
 - `solum-export.json` tells Solum what this is.
 
 Captures are not exported. They are what Solum saw at that moment, and a file that comes back could not say that. An import into an empty workspace gives back the same titles, texts, fields, properties, links, relations and files. Records get new ids, and the times when they were made and changed, their history and bookmarks do not come along. For all of that there are [backups](backups.md).
+
+## Everything
+
+Settings, Advanced, Export everything. This takes out all that a workspace has, to read it without Solum. The panel says first what goes in, that it is not encrypted, and roughly how large it is. Then give the path of a folder that exists, outside the workspace. solumd makes a new folder `solum-export-` with the date in it, in the background, also when the window is closed. It never writes over anything, and the folder gets its name only when it is complete.
+
+| In the export | What it is |
+| --- | --- |
+| `README.md` | What is where, in the language of the app |
+| `notes/` | Every record but captures as Markdown, with its files, also the sound of meetings. The summary and the transcript of a meeting are in its text. It has the form of an export of notes, so Solum can import this folder, within the limits above |
+| `chats/` | Every chat as Markdown, with links to its files and sources |
+| `memory/` | The pages of the memories in the workspace, those of plugins by what the plugin says, and the folders elsewhere that you chose |
+| `files/` | The files of captures, chats and the trash |
+| `data/` | Everything as JSON, one entry in each line: records with captures, links, history and trash, chats, meetings, settings, rules, saved views, project profiles with their folders, dashboards, searches, jobs and their runs, usage, the audit log and the list of what left the computer. `memory-history/` has proposals and what memory pages were before |
+| `manifest.json` | Size and SHA-256 of every file, and what is not in it and why |
+
+All of the database is read at one moment, while Solum goes on working. When something is deleted for good meanwhile, the export begins anew without it.
+
+What is not in it:
+
+- Passwords, tokens and keys of messengers and tool servers. Of a tool server there is the name, the start of its address or its program, and its tools, but not the rest of the address or command, because those can hold a key. What you wrote yourself is not searched for secrets.
+- How new backups are encrypted, and the locked key for it. Each encrypted backup has its own.
+- Where the sync folder is, and which versions sync knows. Conflicts that wait for you are in the export.
+- What you have allowed tools, skills, connectors and agents, and the log of that ([permissions](permissions.md)). A yes counts only in the workspace where you gave it, and a command that was allowed can hold a key.
+- Memory folders elsewhere, unless you tick them. They are named. One that you ticked and that is not there, is empty or cannot be read is named as not copied. Hidden files and links in a memory are left out and named.
+- Files that are missing, cannot be read or are only partly there. They are named, in the app too.
+- What a link in the workspace leads to, also when a whole folder such as `memory-forest` or `uploads` is one. When a connected folder has a link in its path, the app shows first where it leads, and only that place is copied. A workspace inside of a connected folder is left out, because it has passwords.
+- Backups, workspaces from before a restore, and what Solum makes again by itself, such as the search index.
+- A table, column or setting of the database that this version does not know, such as after a newer one was used. It is named.
+
+Which table, column and setting goes out is decided one by one in `packages/core/src/transfer/exportTables.ts`. A test fails when there is a new one that nobody has decided about.
+
+An export cannot be restored. To move a workspace or to go back, use a [backup](backups.md).

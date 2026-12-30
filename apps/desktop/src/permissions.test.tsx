@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
+import { apiOf, showWorkspace, type Bootstrap, type Permission, type PermissionLogEntry, type ToolCall } from './api'
+import { AllowCall, alwaysOf, ToolsUsed } from './components/ChatTools'
+import { PermissionCenter } from './components/PermissionCenter'
+import { SettingsModal } from './components/SettingsModal'
+import { initializeI18n } from './i18n'
+import { nativeNotices } from './nativeNotices'
+import { WorkspaceApi } from './workspace'
+
+const at = '2026-12-02T10:00:00Z', data = { models: [{ id: 'claude', name: 'Claude Code' }] } as unknown as Bootstrap
+const server: Permission = { id: 'mcp:m', revision: 'r-mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 3, secrets: ['KEY'], since: at, tracked: true }
+const tool = (name: string, more: Partial<Permission> = {}): Permission => ({ id: `mcp:m:${name}`, revision: `r-mcp:m:${name}`, kind: 'mcp-tool', name: `Mail: ${name}`, tool: name, server: 'm', digest: 'd-' + name, level: 'ask', readOnly: true, since: at, tracked: true, ...more })
+const agents: Permission = { id: 'agents', revision: 'r-agents', kind: 'agents', name: '', level: 'on', since: at, before: true, tracked: true }
+let permissions: Permission[], failed: { id: string; error: string }[], entries: PermissionLogEntry[]
+/** What solumd answers. The real api.ts asks it. */
+const send = vi.fn(async (url: string, init: RequestInit = {}) => {
+  const path = url.replace('/api/', ''), body = init.body ? JSON.parse(init.body as string) : undefined
+  const list = () => ({ recordedSince: '2026-12-01T00:00:00Z', permissions })
+  if (path === 'permissions') return Response.json(list())
+  if (path === 'permissions/revoke') {
+    const ids = (body.items as { id: string }[]).map(({ id }) => id)
+    permissions = permissions.filter(({ id, server }) => failed.some(item => item.id === id) || !ids.includes(id) && !ids.includes(`mcp:${server}`))
+    return Response.json({ ...list(), failed })
+  }
+  if (path.startsWith('permissions/log')) return Response.json(path.includes('before') ? { entries: [{ ...entries[0], number: 1 }] } : { entries, next: 2 })
+  if (path.startsWith('mcp/servers/')) { permissions = permissions.map(item => item.tool === body.tool ? { ...item, level: body.mode } : item); return Response.json({ server: {} }) }
+  return Response.json({ error: 'Not for this test.' }, { status: 404 })
+})
+const sent = (path: string) => send.mock.calls.filter(([url]) => url === '/api/' + path).map(([, init]) => init!.body ? JSON.parse(init!.body as string) : undefined)
+const refresh = vi.fn(async () => {})
+const open = async () => { render(<WorkspaceApi value={apiOf('key')}><PermissionCenter data={data} refresh={refresh}/></WorkspaceApi>); await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull()) }
+const click = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+const frame = () => act(async () => { await new Promise(done => requestAnimationFrame(() => done(undefined))) })
+const text = () => document.body.textContent!
+
+beforeEach(() => {
+  permissions = [server, tool('send', { level: 'free', readOnly: false, description: 'Sends a mail', exact: 1, lastUsed: '2026-12-03T10:00:00Z' }), tool('find'), agents, { id: 'capture', revision: 'r-capture', kind: 'capture', name: '', level: 'on', tracked: false }]
+  failed = []; entries = [{ number: 2, at, event: 'denied', subject: 'mcp:m:send', name: 'Mail: send', by: 'user' }, { number: 3, at, event: 'used', subject: 'agents', name: 'db_query', by: 'mcp_http' }]
+  vi.stubGlobal('fetch', send); showWorkspace('key'); act(() => initializeI18n().setPreference('en'))
+  window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }; HTMLDialogElement.prototype.close = function () { this.open = false }
+})
+afterEach(() => { cleanup(); showWorkspace(undefined); send.mockClear(); refresh.mockClear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers() })
+
+it('says in plain words what may do what, since when, and when it was used only where that is known', async () => {
+  await open()
+  for (const words of ['Solum starts this program with all your rights', 'It gets these secrets of yours: KEY', 'Tools that are off: 3', 'Runs by itself', 'It may change something.', 'Only the exact call you allowed goes without a question. Any other call asks again.', 'In the words of the server: Sends a mail', 'Asks each time', 'propose changes to memory',
+    'Since when is not known · Solum does not write down when it is used', 'This version captures nothing yet']) expect(text()).toContain(words)
+  expect(text()).toMatch(/Last recorded use: Dec 3, 2026/); expect(text()).toMatch(/Already so on Dec 2, 2026.*, when this log began · No use recorded since (Nov 30|Dec 1)/)
+  expect([...document.querySelectorAll('h3')].map(({ textContent }) => textContent)).toEqual(['Tools of MCP servers', 'Other agents over MCP', 'This computer', 'What has no standing permission'])
+})
+
+it('takes one back at once, puts the focus where the outcome is said, and lets a tool ask again', async () => {
+  await open()
+  await click('Ask each time again: Mail: send'); await frame()
+  expect(sent('mcp/servers/m')).toEqual([{ tool: 'send', digest: 'd-send', mode: 'ask' }]); expect(screen.queryByText('Runs by itself')).toBeNull()
+  await click('Take back: Mail: send'); await frame()
+  expect(sent('permissions/revoke')).toEqual([{ items: [{ id: 'mcp:m:send', revision: 'r-mcp:m:send' }] }]); expect(refresh).toHaveBeenCalled()
+  expect([document.activeElement!.getAttribute('role'), document.activeElement!.textContent]).toEqual(['status', 'Taken back: 1 (Mail: send)'])
+  expect(screen.queryByRole('button', { name: 'Take back: Mail: send' })).toBeNull(); screen.getByRole('button', { name: 'Take back: Mail: find' })
+})
+
+it('takes back everything only after a list, only what was on it, and says what could not be', async () => {
+  vi.spyOn(nativeNotices, 'enabled').mockReturnValueOnce(true).mockReturnValueOnce(true).mockReturnValueOnce(true).mockReturnValue(false); const off = vi.spyOn(nativeNotices, 'setEnabled').mockResolvedValue('disabled')
+  await open(); await click('Take everything back')
+  const question = () => screen.queryByRole('group', { name: 'Take all of this back?' })
+  expect(document.activeElement!.textContent).toBe('Take all of this back?'); expect(sent('permissions/revoke')).toEqual([])
+  expect([...question()!.querySelectorAll('li strong')].map(({ textContent }) => textContent)).toEqual(['Mail', 'Read the workspace and propose', 'Capture of the screen', 'System notifications'])
+  expect(question()!.textContent).toContain('allowed tools: 2')
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' }); await frame()
+  expect([question(), document.activeElement!.textContent]).toEqual([null, 'Take everything back'])
+  await click('Take everything back')
+  // Another window allows something meanwhile. The user has not seen it in the question.
+  permissions = [...permissions, { id: 'backup', revision: 'r-backup', kind: 'backup', name: '', level: 'on', place: '/b', tracked: true }]; failed = [{ id: 'agents', error: 'Busy' }]
+  await act(async () => { window.dispatchEvent(new Event('focus')) })
+  expect(question()!.textContent).not.toContain('Scheduled backups')
+  await click('Take all of it back')
+  expect(sent('permissions/revoke')).toEqual([{ items: [{ id: 'mcp:m', revision: 'r-mcp:m' }, { id: 'agents', revision: 'r-agents' }, { id: 'capture', revision: 'r-capture' }] }]); expect(off).toHaveBeenCalledExactlyOnceWith(false)
+  expect(screen.getByRole('alert').textContent).toBe('This could not be taken back:Read the workspace and propose: Busy'); expect(screen.getByRole('status').textContent).toBe('Taken back: 3')
+  screen.getByRole('button', { name: 'Take back: Scheduled backups' })
+})
+
+it('follows what another window does, and never shows or changes another workspace', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  await open(); permissions = [agents]
+  await act(async () => { vi.advanceTimersByTime(10_000) }); await waitFor(() => expect(text()).not.toContain('Mail'))
+  act(() => showWorkspace('another')); send.mockClear()
+  await click('Take back: Read the workspace and propose')
+  expect(send).not.toHaveBeenCalled(); expect(screen.getByRole('alert').textContent).toContain('Nothing was done')
+})
+
+it('stays usable with hundreds of tools, by a search that opens what it finds', async () => {
+  permissions = [server, ...Array.from({ length: 400 }, (_, index) => tool('tool-' + index)), { ...agents, place: '/Users/a/메모'.normalize('NFD') }]
+  await open()
+  const group = screen.getByText('Allowed tools of Mail: 400').closest('details')!; expect(group.open).toBe(false)
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a permission' }), { target: { value: 'tool-399' } })
+  const found = screen.getByText('Allowed tools of Mail: 400').closest('details')!
+  expect([found.open, within(found).getAllByRole('listitem').length, screen.queryByText('Read the workspace and propose')]).toEqual([true, 1, null])
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a permission' }), { target: { value: 'nowhere' } }); screen.getByText('Nothing here.')
+  // The Finder keeps Korean in parts, and people type it whole.
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a permission' }), { target: { value: '메모' } }); screen.getByText('Read the workspace and propose')
+})
+
+it('shows the record when it is asked for, by whom and in pages', async () => {
+  await open(); expect(sent('permissions/log')).toEqual([])
+  const details = screen.getByText('What was allowed, refused, taken back and used').closest('details')!
+  details.open = true; fireEvent(details, new Event('toggle')); await screen.findByText('Mail: send', { selector: 'span' })
+  expect([...details.querySelectorAll('li')].map(({ textContent }) => textContent!.replace(/^.*[AP]M/, ''))).toEqual(['RefusedMail: sendYou', 'UsedRead the workspace and propose: db_queryAn agent at the MCP address'])
+  await click('Show more'); expect(details.querySelectorAll('li')).toHaveLength(3)
+})
+
+const call = (more: Partial<ToolCall> = {}): ToolCall => ({ id: '1', server: { id: 'm', name: 'Mail' }, tool: 'send', readOnly: false, input: { to: 'Kim' }, ...more })
+it('allows a tool for good only after it has said what that means, and for another call only after another press', async () => {
+  const decide = vi.fn(), page = render(<AllowCall call={call()} model="Claude" busy={false} decide={decide}/>)
+  await click('Always allow this tool…'); expect(decide).not.toHaveBeenCalled(); expect(document.activeElement!.textContent).toBe('Always allow send of Mail?')
+  expect(text()).toContain('It can send, change or delete something, and nobody can take that back.'); expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull()
+  page.rerender(<AllowCall call={call({ id: '2', readOnly: true })} model="Claude" busy={false} decide={decide}/>); expect(screen.queryByRole('button', { name: 'Allow it always' })).toBeNull()
+  await click('Always allow this tool…'); expect(text()).toContain('What it gets goes to its server.'); await click('Back'); await frame(); expect(document.activeElement!.textContent).toBe('Always allow this tool…')
+  await click('Always allow this tool…'); await click('Allow it always'); expect(decide).toHaveBeenCalledExactlyOnceWith('always')
+  page.rerender(<AllowCall call={call({ id: '3', readOnly: true, outside: true })} model="Claude" busy={false} decide={decide}/>); expect(text()).toContain('reaches outside')
+  expect([alwaysOf(call(), 'always'), alwaysOf(call({ readOnly: true }), 'always'), alwaysOf(call({ readOnly: true, outside: true }), 'always'), alwaysOf(call(), true)]).toEqual([[{ warned: true }], [{ warned: false }], [{ warned: true }], []])
+  cleanup(); render(<ToolsUsed steps={[{ server: 'Mail', tool: 'send', input: {}, outcome: 'failed', text: '', takenBack: true }]}/>); screen.getByText('You took the permission back while it ran, so Solum stopped it.')
+})
+
+it('sends a yes for good with whether the user was warned, in the chat and in a meeting, and is reached from Settings', async () => {
+  const api = apiOf('key')
+  await Promise.allSettled([api.decideCall('1', true, { warned: true }), api.decideCall('2', false), api.decideTurnCall('3', true, undefined, { warned: false })])
+  expect([sent('chat/calls/1'), sent('chat/calls/2'), sent('chat/calls/3')]).toEqual([[{ approved: true, always: true, warned: true }], [{ approved: false }], [{ approved: true, always: true, warned: false }]])
+  const go = vi.fn(), settings = structuredClone(DEFAULT_SOLUM_SETTINGS)
+  render(<SettingsModal data={{ workspaceKey: "key", settings, models: [], memoryStatuses: [], jobs: [] } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()} openPermissions={go}/>)
+  await click('Look at it'); expect(go).toHaveBeenCalled()
+})
+
+const rule = (id: string, level: Permission['level'], more: Partial<Permission> = {}): Permission => ({ id: 'rule:' + id, revision: 'r-rule:' + id, kind: 'rule', name: 'Mail', subject: 'mcp_server', capability: 'read_files', place: '/notes', level, since: at, tracked: level === 'always', ...more })
+
+it('shows rules with exactly what they cover, and never counts a refusal as something to take back with the rest', async () => {
+  permissions = [rule('1', 'always', { lastUsed: '2026-12-03T10:00:00Z' }), rule('2', 'once', { subject: 'skill', name: 'Tidy', capability: 'run_commands', place: 'tidy up' }), rule('3', 'deny', { capability: 'send_messages', place: '*' })]
+  entries = [{ number: 5, at, event: 'reset', subject: '', name: '', by: 'user' }, { number: 4, at, event: 'granted', subject: 'mcp_server:m', name: 'Mail', capability: 'send_messages', target: '*', level: 'deny', by: 'user' }, { number: 3, at, event: 'revoked', subject: 'skill:s', name: 'Tidy', capability: 'run_commands', target: 'tidy up', level: 'once', by: 'a script' }]
+  await open()
+  const rows = screen.getByText('Rules that you have set').parentElement!.querySelectorAll('ul.divide-y > li')
+  expect([...rows].map(({ textContent }) => textContent)).toEqual([
+    expect.stringMatching(/^MailRuns by itselfMCP server · Read files\/notes.*Solum asks again the next time.*Last recorded use/), expect.stringMatching(/^TidyAllowed onceSkill · Run a commandtidy up/), expect.stringMatching(/^MailRefusedMCP server · Send messagesWithout a limit/)])
+  expect(rows[1]!.textContent).not.toMatch(/recorded|write down/)
+  await click('Take everything back')
+  expect([...screen.getByRole('group', { name: 'Take all of this back?' }).querySelectorAll('li strong')].map(({ textContent }) => textContent)).toEqual(['Mail', 'Tidy'])
+  await click('Take all of it back')
+  expect(sent('permissions/revoke')).toEqual([{ items: [{ id: 'rule:1', revision: 'r-rule:1' }, { id: 'rule:2', revision: 'r-rule:2' }] }]); expect(text()).toContain('Nothing may act or reach beyond this workspace')
+  expect((screen.getByRole('button', { name: 'Take everything back' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByText('What was allowed, refused, taken back and used')); const log = screen.getByText('What was allowed, refused, taken back and used').closest('details')!; act(() => { log.open = true; fireEvent(log, new Event('toggle')) })
+  await waitFor(() => expect([...log.querySelectorAll('li')].map(({ textContent }) => textContent!.replace(/^.*?[AP]M/, ''))).toEqual(['All rules were removedYou', 'Refused from now onMail · Send messages · Without a limitYou', 'Taken backTidy · Run a command · tidy upa script']))
+  await click('Remove the refusal: Mail'); expect(sent('permissions/revoke').at(-1)).toEqual({ items: [{ id: 'rule:3', revision: 'r-rule:3' }] })
+})
+
+it('takes back the rest when this window cannot do its part, and looks again when solumd gives no answer', async () => {
+  vi.spyOn(nativeNotices, 'enabled').mockReturnValue(true); vi.spyOn(nativeNotices, 'setEnabled').mockResolvedValue('unavailable')
+  permissions = [agents]
+  await open(); await click('Take everything back'); await click('Take all of it back')
+  expect(sent('permissions/revoke')).toEqual([{ items: [{ id: 'agents', revision: 'r-agents' }] }]); expect(screen.getByRole('alert').textContent).toMatch(/^This could not be taken back:System notifications: It is still allowed/)
+  expect(screen.getByRole('status').textContent).toBe('Taken back: 1')
+  permissions = [agents]; await act(async () => { window.dispatchEvent(new Event('focus')) })
+  send.mockImplementationOnce(async () => { permissions = []; throw new TypeError('Failed to fetch') })
+  await click('Take back: Read the workspace and propose')
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Take back: Read the workspace and propose' })).toBeNull())
+  expect(screen.getAllByRole('alert')[0]!.textContent).not.toBe('')
+})

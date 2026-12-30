@@ -44,8 +44,9 @@ const grants = async () => (await call("GET", "/api/mcp/servers")).data.grants a
 /** Plans a call first, then says that it is done, and writes the answer when it is asked for one. */
 function installClaude() {
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
-    const input = require("node:fs").readFileSync(0, "utf8"), plans = input.includes("The tools, as JSON"), used = input.includes("The calls until now");
-    console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? used ? '{"done":true}' : '{"call":{"tool":"s1.send","input":{"to":"Kim"}}}' : "All done: " + input.includes("Sent.") }));`);
+    const fs=require("node:fs"), input = fs.readFileSync(0, "utf8"), plans = input.includes("The tools, as JSON"), used = input.includes("The calls until now");
+    const system=fs.readFileSync(process.argv[process.argv.indexOf("--system-prompt-file")+1],"utf8"), homeReads=system.includes("Choose read-only workspace tools");
+    console.log(JSON.stringify({ type: "result", is_error: false, result: homeReads ? '{"done":true}' : plans ? used ? '{"done":true}' : '{"call":{"tool":"s1.send","input":{"to":"Kim"}}}' : "All done: " + input.includes("Sent.") }));`);
   chmodSync(join(dir, "claude"), 0o755);
 }
 
@@ -153,17 +154,29 @@ it("shows the app what has left, keeps the words only on demand, and lets nobody
   installClaude();
   const { id, tools: [send] } = await add(true);
   await call("PATCH", `/api/mcp/servers/${id}`, { tool: "send", digest: send!.digest, mode: "free" });
-  const ask = async () => call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude", toolsGrant: (await grants()).chat });
+  const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey};
+  const ask = async () => {
+    const current=await call("GET","/api/home/conversation",undefined,headers);
+    expect(current.status).toBe(200);
+    const draft=await call("PATCH","/api/home/draft",{value:"Tell Kim",onDevice:false,attachmentIds:[],modelId:"claude",expectedRevision:current.data.draft.revision},headers);
+    expect(draft.status).toBe(200);
+    return call("POST","/api/home/ask",{message:"Tell Kim",onDevice:false,attachmentIds:[],modelId:"claude",tools:"claude",toolsGrant:(await grants()).chat,expectedRevision:draft.data.draft.revision},headers);
+  };
   const sent = async (query = "") => (await call("GET", `/api/sent${query}`)).data as { entries: { id: string; usedFor: string; name: string; status: string; parts: object[]; hasText: boolean }[]; names: string[]; next?: number };
   expect((await ask()).data.reply).toBe("All done: true");
   const { entries, names } = await sent();
-  expect(entries.map(({ usedFor, name, status }) => [usedFor, name, status]).reverse()).toEqual([["tool_choice", "claude", "ok"], ["tool", "Mail: send", "ok"], ["tool_choice", "claude", "ok"], ["chat", "claude", "ok"]]);
+  expect(entries.map(({ usedFor, name, status }) => [usedFor, name, status]).reverse()).toEqual([["tool_choice", "claude", "ok"], ["tool", "Mail: send", "ok"], ["tool_choice", "claude", "ok"], ["tool_choice", "claude", "ok"], ["chat", "claude", "ok"]]);
+  // The Home read-tool decision is a real additional model call, even when it selects no local sources.
+  expect(entries[1]!.parts).toContainEqual({kind:"tool_list",names:expect.arrayContaining(["search_records","search_memory"])});
   expect(entries[0]!.parts).toEqual([{ kind: "message" }, { kind: "tool_answers", names: ["Mail: send"] }]);
   expect([names, entries.some(({ hasText }) => hasText), JSON.stringify(entries)]).toEqual([["Mail: send", "claude"], false, expect.not.stringContaining("Kim")]);
 
   const two = await sent("?limit=2"); expect(two.entries).toHaveLength(2);
-  expect((await sent(`?limit=2&before=${two.next}`)).entries.map(({ id }) => id)).toEqual(entries.slice(2).map(({ id }) => id));
-  expect([(await sent("?usedFor=tool")).entries.length, (await sent("?name=claude&left=true")).entries.length, (await sent("?since=2999-01-01")).entries.length]).toEqual([1, 3, 0]);
+  const more=await sent(`?limit=2&before=${two.next}`); expect(more.entries).toHaveLength(2);
+  const lastPage=await sent(`?limit=2&before=${more.next}`); expect(lastPage.entries).toHaveLength(1);
+  expect([...two.entries,...more.entries,...lastPage.entries].map(({id})=>id)).toEqual(entries.map(({id})=>id));
+  expect(lastPage.next).toBeUndefined();
+  expect([(await sent("?usedFor=tool")).entries.length, (await sent("?name=claude&left=true")).entries.length, (await sent("?since=2999-01-01")).entries.length]).toEqual([1, 4, 0]);
   for (const wrong of ["?usedFor=x", "?since=x", "?before=x", "?left=x"]) expect((await call("GET", `/api/sent${wrong}`)).status, wrong).toBe(400);
 
   await call("PATCH", "/api/settings", { privacy: { keepSentText: true } }); await ask();
@@ -178,5 +191,48 @@ it("shows the app what has left, keeps the words only on demand, and lets nobody
 
   const offered = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" });
   expect(offered.data.result.tools.length).toBeGreaterThan(5); expect(JSON.stringify(offered.data)).not.toMatch(/sent_requests|keepSentText/);
-  expect((await call("DELETE", "/api/sent")).data).toEqual({ removed: 8 }); expect((await sent()).entries).toEqual([]);
+  expect((await call("DELETE", "/api/sent")).data).toEqual({ removed: 10 }); expect((await sent()).entries).toEqual([]);
+});
+
+it("ends a waiting chat when its tool question expires, without leaving it on the activity list", async () => {
+  installClaude();
+  const { id, tools: [send] } = await add();
+  await call("PATCH", `/api/mcp/servers/${id}`, { tool: "send", digest: send!.digest, mode: "ask" });
+  const expire: (() => void)[] = [];
+  const realTimeout = globalThis.setTimeout;
+  const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay === 15 * 60_000 && typeof handler === "function") {
+      expire.push(() => handler(...args));
+      return { unref() { return this; } } as unknown as NodeJS.Timeout;
+    }
+    return realTimeout(handler, delay, ...args);
+  }) as typeof setTimeout);
+  try {
+    const { data: { waiting } } = await call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude", toolsGrant: (await grants()).chat });
+    expect((await call("GET", "/api/activity")).data).toMatchObject({ waiting: 0, items: [] });
+    expect(expire).toHaveLength(1);
+    expire[0]!();
+    expect((await call("GET", "/api/activity")).data).toMatchObject({ running: 0, waiting: 0, items: [] });
+    expect((await call("GET", "/api/activity")).data.recent).toEqual([]);
+    expect((await call("POST", `/api/chat/calls/${waiting.id}`, { approved: true })).status).toBe(409);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("gives a tool the real values in private mode, and the model elsewhere none of them", async () => {
+  writeFileSync(join(dir, "claude"), `#!${process.execPath}
+    const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"), plans = input.includes("The tools, as JSON"), used = input.includes("The calls until now"); fs.appendFileSync(${JSON.stringify(join(dir, "got"))}, input + process.argv.join(" "));
+    console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? used ? '{"done":true}' : '{"call":{"tool":"s1.send","input":{"to":"[EMAIL_1]"}}}' : "Sent to [EMAIL_1] for [PERSON_1]." }));`);
+  chmodSync(join(dir, "claude"), 0o755);
+  const { id, tools: [send] } = await add(true);
+  await call("PATCH", `/api/mcp/servers/${id}`, { tool: "send", digest: send!.digest, mode: "free" });
+  await call("PATCH", "/api/settings", { privacy: { privateMode: true, privateNames: ["Kim Fern"] } });
+  expect((await call("POST", "/api/chat", { message: "Tell Kim Fern at kim@example.com", modelId: "claude", tools: "claude", toolsGrant: (await grants()).chat })).data.reply).toBe("Sent to kim@example.com for Kim Fern.");
+  expect(log().join()).toContain('"to":"kim@example.com"'); expect(readFileSync(join(dir, "got"), "utf8")).not.toMatch(/kim@example|Kim Fern/);
+  const { entries } = (await call("GET", "/api/sent")).data as { entries: { usedFor: string; parts: { kind: string; kinds?: object }[] }[] };
+  expect(entries.filter(({ usedFor }) => usedFor !== "tool").every(({ parts }) => parts.at(-1)!.kind === "hidden")).toBe(true);
+
+  expect((await call("POST", "/api/private-mode/try", { text: "Kim Fern, 010-1234-5678" })).data).toEqual({ text: "[PERSON_1], [PHONE_1]", counts: { person: 1, phone: 1 } });
+  expect((await call("POST", "/api/private-mode/try", {})).status).toBe(400); expect((await call("GET", "/api/sent")).data.entries).toHaveLength(entries.length);
 });

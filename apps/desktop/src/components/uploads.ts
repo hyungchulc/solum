@@ -13,19 +13,19 @@ export function encode(blob:Blob) {
 }
 
 
-async function upload(api:Api,file:File,recordId?:string) {
+async function upload(api:Api,file:File,recordId?:string,incognito?:boolean) {
   return (await api.upload({name:file.name,mimeType:file.type||'application/octet-stream',
-    kind:file.type.startsWith('image/')?'image':'file',contentBase64:await encode(file)},recordId)).attachment
+    kind:file.type.startsWith('image/')?'image':'file',contentBase64:await encode(file)},recordId,...(incognito?[true]:[]))).attachment
 }
 
 // The upload API takes a single blob. Store relative paths and attachment IDs
 // in the folder so nested files with identical names remain distinguishable.
-async function uploadFolder(api:Api,root:FileSystemEntry,recordId?:string) {
+async function uploadFolder(api:Api,root:FileSystemEntry,recordId?:string,incognito?:boolean) {
   const contents:{path:string;id:string}[]=[]
   async function walk(entry:FileSystemEntry) {
     if(entry.isFile) {
       const file=await new Promise<File>((resolve,reject)=>(entry as FileSystemFileEntry).file(resolve,reject))
-      const result=await upload(api,file,recordId)
+      const result=await upload(api,file,recordId,incognito)
       contents.push({path:entry.fullPath.slice(root.fullPath.length+1),id:result.id})
       return
     }
@@ -38,31 +38,36 @@ async function uploadFolder(api:Api,root:FileSystemEntry,recordId?:string) {
   }
   await walk(root)
   return (await api.upload({name:root.name,mimeType:'application/json',kind:'folder',
-    contentBase64:await encode(new Blob([JSON.stringify(contents)]))},recordId)).attachment
+    contentBase64:await encode(new Blob([JSON.stringify(contents)]))},recordId,...(incognito?[true]:[]))).attachment
 }
 
-export function useUploads(onUpload?:(attachment:AttachmentMeta)=>void, refresh?:()=>Promise<void>) {
+export function useUploads(onUpload?:(attachment:AttachmentMeta)=>void, refresh?:()=>Promise<void>,/** Only solumd holds them, in its memory. */ incognito?:boolean) {
   const api=useApi()
   const [pending,setPending]=useState('')
   const [error,setError]=useState('')
   const [over,setOver]=useState('')
-  const lock=useRef(false)
+  /** What was added while something else is uploaded comes after that. */
+  const last=useRef(Promise.resolve())
+  const waiting=useRef(0)
 
-  async function add(items:(File|FileSystemEntry)[],recordId?:string) {
-    if(lock.current||!items.length) return
-    lock.current=true
-    setPending(recordId||'chat')
+  function add(items:(File|FileSystemEntry)[],recordId?:string) {
+    if(!items.length) return last.current
+    if(waiting.current++) return last.current=last.current.then(()=>uploadAll(items,recordId))
+    // Only here, so that what went wrong with the files before is still to be read after the ones that waited.
     setError('')
+    return last.current=uploadAll(items,recordId)
+  }
+  async function uploadAll(items:(File|FileSystemEntry)[],recordId?:string) {
+    setPending(recordId||'chat')
     try {
       for(const item of items) {
-        const result=item instanceof File ? await upload(api,item,recordId) : await uploadFolder(api,item,recordId)
+        const result=item instanceof File ? await upload(api,item,recordId,incognito) : await uploadFolder(api,item,recordId,incognito)
         onUpload?.(result)
       }
     } catch (e) {setError(errorMessage(e))}
     finally {
       await refresh?.()
-      lock.current=false
-      setPending('')
+      if(!--waiting.current) setPending('')
     }
   }
   function dropProps(recordId?:string) {

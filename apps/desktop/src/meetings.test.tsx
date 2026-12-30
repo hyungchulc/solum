@@ -21,6 +21,7 @@ const body = 'My notes\n\n## Transcript\n\n- [00:01] A: Hello\n- [00:10] B: Hi\n
 const api = {
   recording: vi.fn(async (): Promise<{ recording: RecordingState | null }> => ({ recording: null })), endRecording: vi.fn(async () => ({ record: meeting('1') })),
   audio: vi.fn(async (_id: string, _signal?: AbortSignal) => '/api/attachments/wav/audio?workspace=key'), update: vi.fn(async (..._: unknown[]) => ({ record: meeting('1') })), summarize: vi.fn(),
+  autoSummary: vi.fn(async () => ({ completion: null, speech: { here: false, canAsk: false } })),
 }
 const models = [{ id: 'auto', name: 'Auto', kind: 'builtin', provider: '' }, { id: 'solum-local', name: 'Solum Local', kind: 'local', provider: 'local' }, { id: 'claude', name: 'Claude', kind: 'cloud', provider: 'anthropic' }]
 const refresh = vi.fn(async () => {}), open = vi.fn(), start = vi.fn()
@@ -88,7 +89,9 @@ it('names speakers and takes a transcript, only over the text that it was made f
   const name = screen.getByRole('textbox', { name: 'New name for A' })
   fireEvent.change(name, { target: { value: 'a: b' } }); fireEvent.submit(name)
   expect([(await screen.findByRole('alert')).textContent, api.update.mock.calls.length]).toEqual(['A name can have letters, numbers and spaces, up to 40 of them.', 0])
-  fireEvent.change(name, { target: { value: 'Ana Kim' } }); fireEvent.submit(name)
+  // In Safari, the Escape that lets go of a Korean or Japanese word has only this code.
+  fireEvent.change(name, { target: { value: 'Ana Kim' } }); fireEvent.keyDown(name, { key: 'Escape', keyCode: 229 }); expect(name.isConnected).toBe(true)
+  fireEvent.submit(name)
   await waitFor(() => expect(api.update).toHaveBeenLastCalledWith('1', { body: body.replace('] A:', '] Ana Kim:') }, { body }))
 
   fireEvent.click(button('Replace the transcript'))
@@ -227,4 +230,20 @@ describe('a summary', () => {
     api.summarize.mockResolvedValueOnce({ summary: { ...summary, decisions: [], todos: [] } }); fireEvent.click(button('Summarize'))
     await part().findByText('Nothing was found that stands out.')
   })
+})
+
+it('does not claim automatic recording or offer a switch without verified provider events', async () => {
+  await show([])
+  screen.getByText('Automatic meeting recording: Unavailable in this build')
+  expect(screen.queryByRole('switch')).toBeNull()
+  expect(start).not.toHaveBeenCalled()
+  fireEvent.click(button('Record a meeting'));expect(start).toHaveBeenCalledOnce()
+})
+
+it('discloses default local completion and clearly marks a missed speech segment while retaining playback',async()=>{
+  await show([meeting('1',{body:'## Transcript\n\n- [01:00] Speech: (This part could not be transcribed.)\n',attachments:[sound],endAt:'2026-12-01T10:00:00Z'})])
+  expect(screen.getByText(/After a normal Stop/)).toBeTruthy()
+  expect(screen.getByRole('note').textContent).toBe('Some parts could not be transcribed. The recording is kept.')
+  expect(screen.getByText('(This part could not be transcribed.)')).toBeTruthy()
+  expect(button('Play from 01:00').disabled).toBe(false)
 })

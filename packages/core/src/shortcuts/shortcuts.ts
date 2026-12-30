@@ -77,7 +77,7 @@ export function shortcutsClash(a: string, b: string): boolean {
 /** What the app itself listens to, and what people press all day while they write. */
 const TAKEN = [
   ..."KP".split("").map((key) => `CommandOrControl+${key}`), "Command+Comma", "Command+Alt+S", "Command+Alt+I",
-  ..."ACVXZYSWQNTR".split("").map((key) => `CommandOrControl+${key}`), "CommandOrControl+Shift+Z",
+  ..."ACVXZYSWQNTR".split("").map((key) => `CommandOrControl+${key}`), "CommandOrControl+Shift+Z", "CommandOrControl+Enter",
 ];
 export const isTakenShortcut = (shortcut: string) => TAKEN.some((taken) => shortcutsClash(taken, shortcut));
 

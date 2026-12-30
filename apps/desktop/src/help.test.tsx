@@ -5,6 +5,7 @@ import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/sr
 import type { SettingsPatch, SolumSettings } from '../../../packages/core/src/types'
 import { showWorkspace, type Bootstrap } from './api'
 import App, { navigation } from './App'
+import { homeSnapshot } from './homeTestFixture'
 import { reportDraft } from './components/ReportProblem'
 import { settingsTabs } from './components/SettingsModal'
 import { helpTopics } from './help'
@@ -20,13 +21,15 @@ const bootstrap = (): Bootstrap => ({
   memoryStatuses: [{ kind: 'memory-forest', rootDir: '/f', fileCount: 1, pendingProposals: 0, currentRevision: '1' }], memoryProposals: [],
   jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotBridge: { command: '' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://localhost:47821/mcp' } } },
   exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [],
-  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, requiredPermissions: [], note: 'Staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
+  incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
+  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, incognito: false, requiredPermissions: [], note: 'Staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
 })
 /** What solumd answers. The real api.ts asks it, so these tests see every request that leaves the app. */
 let answer: (body: { description: string; parts: string[] }) => Response | Promise<Response>
 const send = vi.fn(async (url: string, init: RequestInit = {}) => {
   const path = url.replace('/api/', ''), body = init.body ? JSON.parse(init.body as string) : undefined
   if (path === 'bootstrap') return Response.json(bootstrap())
+  if (path === 'home/conversation') return Response.json(homeSnapshot(key))
   if (path === 'problem-report') return answer(body)
   if (path === 'settings') { stored = mergeSettings(stored, body as SettingsPatch); return Response.json({ settings: stored }) }
   if (path === 'notices') return Response.json({ notices: [], unchecked: [] })
@@ -36,7 +39,7 @@ const send = vi.fn(async (url: string, init: RequestInit = {}) => {
 const reports = () => send.mock.calls.filter(([url]) => url === '/api/problem-report').map(([, init]) => ({ headers: init!.headers, ...JSON.parse(init!.body as string) }))
 
 beforeEach(() => {
-  stored = structuredClone(DEFAULT_SOLUM_SETTINGS)
+  stored = structuredClone(DEFAULT_SOLUM_SETTINGS); stored.general.onboardingCompleted = true
   answer = ({ description, parts }) => Response.json({ report: `Report\n\n${description}\n${parts.join()}\n` })
   vi.stubGlobal('fetch', send)
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
@@ -79,7 +82,7 @@ describe('the Help window', () => {
   it('opens on the topic of each view, closes with Escape and gives the focus back', async () => {
     await open()
     for (const { label } of navigation) {
-      fireEvent.click(within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: label }))
+      fireEvent.click(label === 'Usage' ? screen.getByRole('button', { name: /Open usage dashboard/ }) : within(screen.getByRole('navigation', { name: 'Workspace navigation' })).getByRole('button', { name: label }))
       const opener = button('Help: ' + label)
       opener.focus(); fireEvent.click(opener)
       expect(inHelp().getByRole('heading', { name: label, level: 2 })).toBeTruthy()
@@ -163,33 +166,6 @@ describe('the list of shortcuts', () => {
     vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
     await open(); press('?')
     expect([keysOf('Write a note or a task'), keysOf('Open or close Settings'), keysOf('Show or hide the sidebar'), keysOf('30 seconds back')]).toEqual([['⌘⇧C'], ['⌘,'], ['⌘⌥S'], ['⇧←']])
-  })
-})
-
-describe('the tips', () => {
-  const tips = () => screen.queryByRole('region', { name: 'Tips' })
-  it('can be read, skipped for good and shown again from Help', async () => {
-    await open()
-    expect(document.activeElement).toBe(document.body)
-    expect(tips()!.textContent).toContain('Press Ctrl+K to go to any view')
-    fireEvent.click(button('Next tip')); expect(tips()!.textContent).toContain('Press Ctrl+Shift+C')
-    fireEvent.click(button('Back')); expect(tips()!.textContent).toContain('Press Ctrl+K')
-    await act(async () => { fireEvent.click(button('Skip the tips')) })
-    await waitFor(() => expect(tips()).toBeNull())
-    expect([stored.general.showTips, document.activeElement]).toEqual([false, button('Help: Home')])
-    fireEvent.click(button('Help: Home'))
-    await act(async () => { fireEvent.click(inHelp().getByRole('button', { name: 'Show the tips on Home again' })) })
-    await waitFor(() => expect(tips()).toBeTruthy())
-    expect([stored.general.showTips, inHelp().queryByRole('button', { name: /tips/ })]).toEqual([true, null])
-  })
-  it('end with the last one, and are only on Home', async () => {
-    await open()
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Rules' })); expect(tips()).toBeNull()
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Home' }))
-    while (screen.queryByRole('button', { name: 'Next tip' })) fireEvent.click(button('Next tip'))
-    expect(tips()!.textContent).toContain('Press ? for all keyboard shortcuts.')
-    await act(async () => { fireEvent.click(button('Done')) })
-    await waitFor(() => expect(tips()).toBeNull())
   })
 })
 

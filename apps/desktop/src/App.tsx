@@ -1,12 +1,16 @@
+import { useSubscriptionQuotas } from './useSubscriptionQuotas'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
-import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
+import { api, apiOf, endpoint, RecoveryNeeded, showWorkspace, WorkspaceGone, type WaitingRecovery, type Bootstrap, type IncognitoEnded, type IncognitoState, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
+import { usesManagedDaemon } from './daemonConnection'
 import { WorkspaceApi } from './workspace'
+import { IncognitoBar, useHeldWords } from './components/Incognito'
 import { OfflineNotice } from './components/OfflineNotice'
-import { accentColors, useTheme } from './theme'
+import { RecoveryScreen, RecoveryNotice } from './components/RecoveryScreen'
+import { useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
-import { HomeView, type ChatIntent } from './components/HomeView'
-import { SearchView } from './components/SearchView'
+import { HomeView } from './components/HomeView'
+import { CompactUsage } from './components/CompactUsage'
 import { SentView } from './components/SentView'
 import { OneDbView } from './components/OneDbView'
 import { MemoryView } from './components/MemoryView'
@@ -16,6 +20,9 @@ import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { NoticeCenter } from './components/NoticeCenter'
 import { OnboardingModal } from './components/OnboardingModal'
+import { nativeSetupAvailable,setNativeSetupWindow } from './setupWindow'
+import { AssistantAvatar } from './components/AssistantIdentity'
+import { assistantIdentity } from '../../../packages/core/src/settings/assistantIdentity'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isImeEvent, paletteShortcut } from './commandPalette'
@@ -23,21 +30,27 @@ import { isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcut
 import type { HelpPlace } from './help'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
 import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, type NativeCaptureStatus } from './nativeQuickCapture'
+import { publishTrayLabels, trayLabels } from './nativeTray'
 import { Timeline } from './components/Timeline'
+import { nativeTimelineWindow } from './nativeTimelineWindow'
+import {isNativeQuickAsk,nativeQuickAsk,quickAskPreference,quickAskShortcutPreference,validQuickAskShortcut} from './nativeQuickAsk'
 import { MeetingsView } from './components/MeetingsView'
+import { SPOKEN } from '../../../packages/core/src/captions/captions'
 import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
-import { Tips } from './components/Tips'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
+import { PluginWindow } from './components/AppPlugins'
+import { emptyLiveActivity, RunningIndicator } from './components/LiveActivity'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
-import { formatCurrency, useI18n, type MessageKey } from './i18n'
+import { useI18n, type MessageKey } from './i18n'
+import { SidebarPresetsContext, sidebarSections, useSidebarPresets } from './sidebarPresets'
+import { defaultModelOf } from "../../../packages/core/src/settings/settings"
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
 
 export const navigation = [
   { label: 'Home', icon: House, group: 'Workspace', subtitle: 'A little space to think' },
-  { label: 'Search', icon: Search, group: 'Workspace', subtitle: 'Find it, or ask about it' },
   { label: 'One DB', icon: Database, group: 'Workspace', subtitle: 'Everything, together' },
   { label: 'Memory', icon: Trees, group: 'Workspace', subtitle: 'Knowledge that stays with you' },
   { label: 'Meetings', icon: Users, group: 'Workspace', subtitle: 'What was said, and by whom' },
@@ -49,6 +62,8 @@ export const navigation = [
 ] as const
 const views = { Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
 export type Page = typeof navigation[number]['label']
+/** How soon this window sees what another one did. */
+const INCOGNITO_MS = 5000
 /** Below these widths, a panel lies over the content instead of beside it. The same as in index.css. */
 const overlays = { sidebar: '(max-width: 640px)', inspector: '(max-width: 900px)' }
 const over = (panel: keyof typeof overlays) => window.matchMedia(overlays[panel]).matches
@@ -59,10 +74,22 @@ export default function App() {
   const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
   const loaded = useRef(false)
   const [page,setPage] = useState<Page>('Home')
+  const [timelineDraftNotice,setTimelineDraftNotice] = useState<'unsynced'|'expired'>()
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
-  const [setup,setSetup] = useState(false)
+  /** 'connect' when somebody came for an AI, so that the one that is signed in gets chosen. */
+  const [setup,setSetup] = useState<false|'again'|'connect'>(false)
+  const [firstRun,setFirstRun] = useState(false)
+  const firstRunNow = useRef(true)
+  const setupWindowRequested=useRef(false)
+  const setupWindowQueue=useRef(Promise.resolve())
+  /** The workspace whose first-run Setup was already offered in this window. */
+  const offeredSetup = useRef('')
   const [data,setData] = useState<Bootstrap>()
+  const sidebarPresets = useSidebarPresets(data?.settings.general.onboardingCompleted&&!firstRun?data.workspaceKey:undefined)
+  const [waiting,setWaiting] = useState<WaitingRecovery>()
+  const [activity,setActivity] = useState<LiveActivity>(emptyLiveActivity)
+  const quotaStatus=useSubscriptionQuotas(data?.workspaceKey,!!data?.settings.general.onboardingCompleted,(data?.models??[]).filter(model=>model.available&&['codex','agy'].includes(model.id)).map(model=>model.id))
   const [error,setError] = useState('')
   /** What went wrong with a command after the palette was closed. */
   const [commandError,setCommandError] = useState('')
@@ -79,12 +106,10 @@ export default function App() {
   const [help,setHelp] = useState<HelpPlace>()
   const helpNow = useRef(false)
   const helpReturn = useRef<HTMLElement|null>(null)
-  const helpButton = useRef<HTMLButtonElement>(null)
   /** The heading of the view on the screen. Choosing a view moves focus here, so the next Tab starts in the new view. */
   const heading = useRef<HTMLHeadingElement>(null)
-  const [chatIntent,setChatIntent] = useState<ChatIntent>()
   const [oneDbIntent,setOneDbIntent] = useState<OneDbIntent>()
-  const [memoryPage,setMemoryPage] = useState<{path:string}>()
+  const [memoryPage,setMemoryPage] = useState<{path:string;instance?:string}>()
   const paletteReturn = useRef<HTMLElement|null>(null)
   const paletteNow = useRef<PaletteMode>(undefined)
   /** How often quick capture was asked for since it was closed. The keyboard handler reads the ref. */
@@ -99,6 +124,8 @@ export default function App() {
   }
   const nativeOpening=useRef(false)
   const captureNow = useRef(0)
+  /** What a command of a plugin has left the user with. */
+  const [pluginWindow,setPluginWindow] = useState<Pick<Parameters<typeof PluginWindow>[0],'plugin'|'show'>>()
   const [nativeTimelineEnabled,setNativeTimelineEnabled] = useState(()=>nativeTimelinePreference.enabled())
   const [nativeTimelineStatus,setNativeTimelineStatus] = useState<NativeCaptureStatus>('inactive')
   const [nativeTimelinePreferenceFailed,setNativeTimelinePreferenceFailed] = useState(false)
@@ -110,6 +137,30 @@ export default function App() {
     setNativeTimelineEnabled(saved&&enabled)
     setNativeTimelinePreferenceFailed(!saved)
   }
+  const [quickAskEnabled,setQuickAskEnabled]=useState(()=>quickAskPreference.enabled())
+  const [quickAskShortcut,setQuickAskShortcut]=useState(()=>quickAskShortcutPreference.get())
+  const [quickAskStatus,setQuickAskStatus]=useState<NativeCaptureStatus>('inactive')
+  const [quickAskError,setQuickAskError]=useState<'conflict'|'storage'>()
+  const otherShortcuts=Object.entries(data?.settings.general??{}).flatMap(([key,value])=>key.endsWith('Shortcut')&&typeof value==='string'?[value]:[])
+  const quickAskValid=validQuickAskShortcut(quickAskShortcut,otherShortcuts)!==null
+  const changeQuickAskShortcut=async(value:string)=>{
+    const next=validQuickAskShortcut(value,otherShortcuts)
+    if(!next){setQuickAskError('conflict');return false}
+    const saved=quickAskShortcutPreference.set(next,otherShortcuts)
+    if(saved){setQuickAskShortcut(next);setQuickAskError(undefined)}
+    else setQuickAskError('storage')
+    return saved
+  }
+  const toggleQuickAsk=(enabled:boolean)=>{
+    if(enabled&&!quickAskValid){setQuickAskError('conflict');return}
+    const saved=quickAskPreference.setEnabled(enabled)
+    setQuickAskEnabled(saved&&enabled);setQuickAskError(saved?undefined:'storage')
+  }
+  const openQuickAsk=()=>{
+    if(!isNativeQuickAsk()||!data?.settings.general.onboardingCompleted||firstRunNow.current)return
+    setSettingsTab(undefined)
+    void nativeQuickAsk.open().catch(failure=>setCommandError(errorMessage(failure)))
+  }
   const [timeline,setTimeline] = useState(false)
   const [captions,setCaptions] = useState(false)
   const [answer,setAnswer] = useState(0)
@@ -119,8 +170,12 @@ export default function App() {
   /** The keyboard handler takes the newest one from here. */
   const toggleMeeting = useRef(()=>{})
   const timelineNow = useRef(false)
+  const [leaving,setLeaving] = useState(false)
+  const [incognitoNote,setIncognitoNote] = useState('')
+  const heldWords = useHeldWords()
   const theme = useTheme()
   const latest = useRef(0)
+  const recordsSnapshot = useRef<Pick<Bootstrap,'workspaceKey'|'records'|'captures'|'recordsRevision'>|undefined>(undefined)
   const appearanceSave = useRef(Promise.resolve())
   const appearanceVersion = useRef(0)
   const settingsRef = useRef<SolumSettings | undefined>(undefined)
@@ -134,11 +189,14 @@ export default function App() {
     setError('')
     setRefreshing(true)
     try {
-      const state = await api.bootstrap()
+      const state = await api.bootstrap(recordsSnapshot.current)
       if (request === latest.current) {
+        recordsSnapshot.current=state.recordsRevision?{workspaceKey:state.workspaceKey,records:state.records,captures:state.captures,recordsRevision:state.recordsRevision}:undefined
         showWorkspace(state.workspaceKey)
         setData(state)
-        if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
+        setWaiting(undefined)
+        setActivity(state.activity ?? emptyLiveActivity())
+        if (workspace.current !== state.workspaceKey) { setTimelineDraftNotice(undefined); setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setPluginWindow(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
@@ -149,9 +207,36 @@ export default function App() {
           setSidebarOpen(state.settings.appearance.sidebarDefaultOpen && !over('sidebar'))
           setInspectorOpen(state.settings.appearance.inspectorDefaultOpen && !over('inspector'))
         }
+        if (offeredSetup.current !== state.workspaceKey) {
+          offeredSetup.current = state.workspaceKey
+          firstRunNow.current = !state.settings.general.onboardingCompleted
+          setFirstRun(firstRunNow.current)
+          setSetup(false)
+          if(firstRunNow.current)setSettingsTab(undefined)
+        }
       }
     } catch (e) {
-      if (request === latest.current) setError(errorMessage(e))
+      if(request!==latest.current)return
+      if(e instanceof RecoveryNeeded){
+        // The old workspace must not stay live while no DB is open. Stop
+        // retained hotkeys/overlays and invalidate old callbacks immediately;
+        // neither a pending setup nor a previously approved model is revived.
+        firstRunNow.current=true
+        nativeTimelineActive.current=false
+        settingsRef.current=undefined
+        workspace.current='';workspaceFolder.current=''
+        recordsSnapshot.current=undefined
+        loaded.current=false;offeredSetup.current=''
+        timelineNow.current=false;captureNow.current=0;paletteNow.current=undefined;helpNow.current=false
+        toggleMeeting.current=()=>{}
+        showWorkspace(undefined)
+        if(e.waiting.workspaceKey)showWorkspace(e.waiting.workspaceKey)
+        setData(undefined);setWaiting(e.waiting);setActivity(emptyLiveActivity())
+        setFirstRun(false);setSetup(false);setSettingsTab(undefined);setPalette(undefined);setHelp(undefined)
+        setTimeline(false);setCapture(0);setCaptions(false);setMeeting(undefined);setMemoryPage(undefined)
+        setPicked('');setKept('');setTimelineDraftNotice(undefined);setOneDbIntent(undefined)
+        setCommandError('')
+      }else setError(errorMessage(e))
     } finally {
       if (request === latest.current) setRefreshing(false)
     }
@@ -164,6 +249,30 @@ export default function App() {
     return ()=>window.removeEventListener('focus',onFocus)
   },[refresh])
   useEffect(()=>{
+    if (!data?.workspaceKey) return
+    const here = apiOf(data.workspaceKey)
+    let live = true, seq = 0, current: AbortController | undefined
+    const look = async () => {
+      // One look at a time, and only the newest one counts, so a slow answer never lands over a newer one.
+      if (current) return
+      const controller = current = new AbortController(), mine = ++seq
+      const timeout = setTimeout(() => controller.abort(), 5000)
+      try {
+        const next = await here.activity(controller.signal)
+        if (live && mine === seq) setActivity(next)
+      } catch {
+        // With no answer nothing is known to be running, so counts from before do not stay up.
+        if (live && mine === seq) setActivity(emptyLiveActivity())
+      } finally {
+        clearTimeout(timeout)
+        if (current === controller) current = undefined
+      }
+    }
+    void look()
+    const timer = setInterval(() => { void look() }, 1500)
+    return () => { live = false; current?.abort(); clearInterval(timer) }
+  },[data?.workspaceKey])
+  useEffect(()=>{
     // A window that gets narrow would otherwise hide its content behind panels that were beside it.
     const close = ([['sidebar',setSidebarOpen],['inspector',setInspectorOpen]] as const).map(([panel,set])=>{
       const query = window.matchMedia(overlays[panel])
@@ -175,6 +284,7 @@ export default function App() {
   },[])
   useEffect(()=>{
     const onKey = (event:KeyboardEvent) => {
+      if(firstRunNow.current)return
       const hit = (id:ShortcutId) => !isImeEvent(event) && pressed(event,id,settingsRef.current?.general)
       if (hit('quickCapture')) {
         // Also over another dialog: it takes nothing away there. A key that is held down opens it once.
@@ -215,7 +325,7 @@ export default function App() {
         return
       }
       if(hit('settings') && !event.repeat) {
-        event.preventDefault(); setSettingsTab(value=>value ? undefined : 'general'); return
+        event.preventDefault();const settings=document.querySelector('dialog.settings-window[open]');if(settings)settings.dispatchEvent(new Event('solum:settings-close-request'));else setSettingsTab('general');return
       }
       if (hit('help') && !document.activeElement?.closest('input,textarea,select,[contenteditable]')) {
         event.preventDefault()
@@ -223,7 +333,7 @@ export default function App() {
         return
       }
       // Escape inside the palette belongs to the palette, not to Settings behind it.
-      if(hit('close') && !paletteNow.current && !captureNow.current && !helpNow.current) setSettingsTab(undefined)
+      if(hit('close') && !paletteNow.current && !captureNow.current && !helpNow.current) {const settings=document.querySelector('dialog.settings-window[open]');if(settings){event.preventDefault();settings.dispatchEvent(new Event('solum:settings-close-request'))}}
       if (event.repeat) return
       if(hit('sidebar')) {event.preventDefault();setSidebarOpen(value=>!value)}
       if(hit('inspector')) {event.preventDefault();setInspectorOpen(value=>!value)}
@@ -232,28 +342,64 @@ export default function App() {
       if (timelineNow.current || !document.querySelector('dialog[open]')) showTimeline(!timelineNow.current)
     }
     const nativeTimelineToggle=()=>{
-      if(nativeTimelineActive.current) toggleTimelineFromShortcut()
+      if(!firstRunNow.current&&nativeTimelineActive.current) toggleTimelineFromShortcut()
     }
-    const nativeFallback=()=>setCapture(++captureNow.current)
+    const nativeFallback=()=>{if(!firstRunNow.current)setCapture(++captureNow.current)}
     window.addEventListener('keydown',onKey)
     window.addEventListener('solum:quick-capture-fallback',nativeFallback)
     window.addEventListener('solum:native-timeline-toggle',nativeTimelineToggle)
-    return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle)}
+    const trayTimeline=()=>{if(!firstRunNow.current)showTimeline(true)}
+    const trayRefresh=()=>{ void refresh() }
+    window.addEventListener('solum:tray-open-timeline',trayTimeline)
+    window.addEventListener('solum:tray-refresh',trayRefresh)
+    return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle);window.removeEventListener('solum:tray-open-timeline',trayTimeline);window.removeEventListener('solum:tray-refresh',trayRefresh)}
   },[])
+
+  const shownKey=data?.workspaceKey
+  useEffect(()=>{
+    if(shownKey===undefined) return
+    // Another window can go incognito or leave it, and nobody may have to press anything here to see that.
+    const timer=setInterval(()=>{
+      if(document.visibilityState==='hidden') return
+      const asked=latest.current
+      apiOf(shownKey).incognito().then(({incognito})=>{ if(asked===latest.current) showIncognito(incognito) },()=>{})
+    },INCOGNITO_MS)
+    return ()=>clearInterval(timer)
+  },[shownKey])
+  const incognitoSince=data?.incognito?.session?.id
+  useEffect(()=>{
+    // solumd has ended it already. The microphone closes here at once, and not with the next piece that is refused.
+    if(incognitoSince!==undefined&&['starting','recording','paused'].includes(recorder.get().step)) recorder.stop()
+    if(incognitoSince===undefined) setLeaving(false)
+  },[incognitoSince])
+  useEffect(()=>{
+    if(!nativeSetupAvailable()||(!firstRun&&!setupWindowRequested.current))return
+    setupWindowRequested.current=firstRun
+    setupWindowQueue.current=setupWindowQueue.current.then(()=>setNativeSetupWindow(firstRun)).catch(()=>{})
+  },[firstRun])
 
   const quickCaptureShortcut=data?.settings.general.quickCaptureShortcut
   useEffect(()=>{
-    if(!isNativeQuickCapture()||!quickCaptureShortcut)return
-    void nativeQuickCapture.register(nativeCaptureEnabled?quickCaptureShortcut:null,setNativeCaptureStatus)
-  },[quickCaptureShortcut,nativeCaptureEnabled])
+    if(!isNativeQuickCapture()||!quickCaptureShortcut&&!waiting)return
+    void nativeQuickCapture.register(!waiting&&!firstRun&&nativeCaptureEnabled?quickCaptureShortcut??null:null,setNativeCaptureStatus)
+  },[quickCaptureShortcut,nativeCaptureEnabled,firstRun,waiting?.workspaceKey])
   const timelineShortcut=data?.settings.general.globalShortcut
   useEffect(()=>{
-    if(!isNativeQuickCapture()||!timelineShortcut)return
-    void nativeTimeline.register(nativeTimelineEnabled?timelineShortcut:null,status=>{
-      nativeTimelineActive.current=status==='active'
+    if(!isNativeQuickCapture()||!timelineShortcut&&!waiting)return
+    void nativeTimeline.register(!waiting&&!firstRun&&nativeTimelineEnabled?timelineShortcut??null:null,status=>{
+      nativeTimelineActive.current=!firstRunNow.current&&status==='active'
       setNativeTimelineStatus(status)
     })
-  },[timelineShortcut,nativeTimelineEnabled])
+  },[timelineShortcut,nativeTimelineEnabled,firstRun,waiting?.workspaceKey])
+  const quickAskReady=!!data?.settings.general.onboardingCompleted&&!firstRun
+  useEffect(()=>{
+    if(!isNativeQuickAsk())return
+    void nativeQuickAsk.register(quickAskReady&&quickAskEnabled&&quickAskValid?quickAskShortcut:null,setQuickAskStatus)
+  },[quickAskReady,quickAskEnabled,quickAskShortcut,quickAskValid])
+  useEffect(()=>{
+    if(!isNativeQuickCapture())return
+    void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
+  },[locale])
   const openCapture = () => {
     const local=quickCaptures.get(workspace.current)
     // If a native-open failure left a local draft, finish it here before trying another webview.
@@ -262,7 +408,12 @@ export default function App() {
     nativeOpening.current=true
     void nativeQuickCapture.open().catch(()=>setCapture(++captureNow.current)).finally(()=>{nativeOpening.current=false})
   }
-  const showTimeline = (open: boolean) => { timelineNow.current = open;setTimeline(open) }
+  const showTimeline = (open: boolean) => {
+    if(open && usesManagedDaemon() && isApplePlatform()){
+      void nativeTimelineWindow.open().catch(failure=>setCommandError(errorMessage(failure)));return
+    }
+    timelineNow.current = open;setTimeline(open)
+  }
   const closeCapture = () => { captureNow.current = 0;setCapture(0) }
   function openPalette(mode: PaletteMode) {
     setCommandError('')
@@ -313,13 +464,27 @@ export default function App() {
   }
   const showView = (view: Page, moveFocus = false) => { setPage(view); setMemoryPage(undefined); if (over('sidebar')) setSidebarOpen(false); if (moveFocus) focusHeading() }
 
+  function showIncognito(incognito: IncognitoState) {
+    setData(previous=>previous&&JSON.stringify(previous.incognito)!==JSON.stringify(incognito)?{...previous,incognito}:previous)
+  }
+  /** Also changes what a session may read. */
+  async function enterIncognito(reads: boolean) {
+    const began=!data?.incognito?.session, {incognito,ended}=await apiOf(workspace.current).enterIncognito(reads)
+    showIncognito(incognito)
+    if(began) {
+      const texts: [keyof IncognitoEnded,MessageKey][] = [['recording','The recording of the meeting was ended. What came until then is kept.'],['import','The import was stopped. What came until then is kept, and it can go on later.'],
+        ['jobs','A job that was running is cut short.'],['calls','A call of a tool that waited for you was dropped.']]
+      setIncognitoNote(texts.filter(([key])=>ended[key]).map(([,text])=>t(text)).join(' '))
+    }
+    await refresh()
+  }
   function applySettings(settings: SolumSettings) {
     const previousSettings = settingsRef.current
     settingsRef.current = settings
     // The limit, the reset day and the warning mark all change what the budget shows.
     if (previousSettings && (previousSettings.models.monthlyBudgetUsd !== settings.models.monthlyBudgetUsd || JSON.stringify(previousSettings.usage) !== JSON.stringify(settings.usage))) {
-      void apiOf(workspace.current).usage().then(({budget}) => {
-        if (settingsRef.current === settings) setData(previous => previous ? {...previous, budget} : previous)
+      void apiOf(workspace.current).usage().then(({budget,limits}) => {
+        if (settingsRef.current === settings) setData(previous => previous ? {...previous, budget, limits} : previous)
       }).catch(failure => { if (settingsRef.current === settings) setError(errorMessage(failure)) })
     }
     ++latest.current // Ignore a bootstrap snapshot that started before this save.
@@ -351,27 +516,56 @@ export default function App() {
     return appearanceSave.current
   }
 
+  useEffect(()=>{
+    if(!usesManagedDaemon()||!isApplePlatform()||!data)return
+    let live=true
+    const stops:(()=>void)[]=[]
+    const listenTo=async()=>{
+      const {listen}=await import('@tauri-apps/api/event')
+      for(const [event,action] of [
+        ['solum:timeline-home',()=>focusComposer()],
+        ['solum:timeline-draft-unsynced',()=>setTimelineDraftNotice('unsynced')],
+        ['solum:timeline-draft-expired',()=>setTimelineDraftNotice('expired')],
+        ['solum:timeline-draft-synced',()=>setTimelineDraftNotice(undefined)],
+      ] as const){
+        const stop=await listen(event,()=>{if(live&&workspace.current===data.workspaceKey)action()})
+        if(live)stops.push(stop);else stop()
+      }
+    }
+    void listenTo().catch(()=>{})
+    return()=>{live=false;stops.forEach(stop=>stop())}
+  },[data?.workspaceKey])
+  if(waiting)return <RecoveryScreen waiting={waiting} refresh={refresh} refreshing={refreshing} problem={error}/>
   if (!data) return <main className="loading-screen">
     <Mark width={40}/>
     {error ? <>
       <h1>{t('Couldn’t load your workspace')}</h1>
-      <p className="muted">{t('Check that solumd is running at {endpoint}.',{endpoint})}</p>
+      <p className="muted">{usesManagedDaemon()?t('Solum sends no workspace request until its native connection is verified.'):t('Check that solumd is running at {endpoint}.',{endpoint})}</p>
       <p role="alert">{error}</p>
       <button className="btn primary" onClick={refresh}><RefreshCw/>{t('Retry')}</button>
     </> : <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Loading workspace…')}</p>}
   </main>
 
   const here = apiOf(data.workspaceKey)
-  const {routingMode,defaultProvider} = data.settings.models
-  const defaultModel = routingMode==='auto' ? 'auto' : defaultProvider
+  const defaultModel = defaultModelOf(data.settings.models)
+  // First-run is its own presentation in the trusted main renderer: no workspace
+  // views, notices, history, recording controls or settings are mounted behind it.
+  if(firstRun) return <WorkspaceApi value={here}><OnboardingModal key={'first-run '+data.workspaceKey} data={data} refresh={refresh} defaultModel={defaultModel} firstRun close={()=>{}} complete={verified=>{
+    if(workspace.current!==verified.workspaceKey||!verified.settings.general.onboardingCompleted)return
+    firstRunNow.current=false
+    setFirstRun(false)
+    // Onboarding is a distinct accepted load; do not reuse a separately returned snapshot across it.
+    recordsSnapshot.current=undefined
+    setData(current=>current?.workspaceKey===verified.workspaceKey&&!current.settings.general.onboardingCompleted?verified:current)
+    setSettingsTab(undefined)
+  }}/></WorkspaceApi>
   const modelId = picked || defaultModel
-  const {budget} = data
-  const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
-  const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
-  const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
+  const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
   const recordMeeting = (name = '') => {
+    // Before the microphone is asked for. solumd refuses it all the same.
+    if (data.incognito?.session) { setCommandError(t('Solum is incognito, so it records nothing. Leave that first.')); return }
     const {workspaceKey} = data
     const title = name || t('Meeting on {time}',{time:new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeStyle:'short'}).format(Date.now())})
     void recorder.start(here,workspaceKey,title,async record=>{
@@ -380,7 +574,7 @@ export default function App() {
       setMeeting(record.id)
       await refresh()
       if (workspace.current===workspaceKey) setKept(record.title)
-    })
+    },data.settings.appearance.captionSpoken||SPOKEN[locale])
   }
   toggleMeeting.current = () => {
     const {step} = recorder.get()
@@ -389,9 +583,12 @@ export default function App() {
   }
   const {general} = data.settings
   const shown = (id: ShortcutId) => ' ('+shownKeys(id,general)[0]+')'
-  const showTips = (on: boolean) => here.updateSettings({general:{showTips:on}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))
+  const focusComposer = () => {
+    showView('Home')
+    requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('[data-home-composer]')?.focus())
+  }
   const paletteActions: PaletteActions = {
-    goToView: view => { openView(); showView(view as Page, true) },
+    goToView: view => { openView(); if (view==='Search') focusComposer(); else showView(view as Page,true) },
     openSettings: tab => setSettingsTab(tab),
     openRecord: async id => {
       // An older capture is not among the records that the app holds.
@@ -404,13 +601,14 @@ export default function App() {
     timeline: () => showTimeline(true),
     meeting: () => toggleMeeting.current(),
     captions: () => setCaptions(open=>!open),
-    openMemoryPage: hit => { showView('Memory', true); setMemoryPage({path:hit.path}) },
-    newChat: () => { setChatIntent({}); showView('Home') },
-    openChat: id => { setChatIntent({id}); showView('Home') },
-    openSearch: () => {
-      showView('Search')
-      requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-record-search]')?.focus())
+    openMemoryPage: hit => {
+      const memory=data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)
+      if (!memory?.instance || memory.unavailableDir || memory.problem) return
+      showView('Memory', true); setMemoryPage({path:hit.path,instance:memory.instance})
     },
+    /** Begins it for all of Solum, or asks before it ends. */
+    incognito: () => data.incognito?.session ? setLeaving(true) : once('incognito',()=>enterIncognito(true)),
+    openSearch: focusComposer,
     toggleTheme: () => once('theme',()=>saveAppearance({theme: theme.resolved==='dark' ? 'light' : 'dark'})),
     switchLanguage: language => once('language',async()=>applySettings((await here.updateSettings({general:{language}})).settings)),
     refresh: () => once('refresh',refresh),
@@ -420,50 +618,51 @@ export default function App() {
     runJob: id => once('job:'+id,async()=>{ await here.run(id); await refresh() }),
     // After a refusal too: what the palette shows is old then.
     switchMemory: (kind,instance) => once('memory',async()=>{ try { await here.switchMemory(kind,instance); setMemoryPage(undefined) } finally { await refresh() } }),
+    runPlugin: (plugin,command) => once('plugin:'+plugin.id+':'+command,async()=>{
+      const {workspaceKey} = data
+      try {
+        const {outcome} = await here.runPluginCommand(plugin.id,command)
+        if (workspace.current===workspaceKey) setPluginWindow({plugin,show:outcome&&'panel' in outcome?outcome:{command,message:outcome?.message}})
+      } finally { await refresh() }
+    }),
     stale: refresh,
     failed: setCommandError,
   }
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
-  return <WorkspaceApi value={here}><div className="workspace-window" data-macos-overlay={macOverlay}>
+  const identity=assistantIdentity(data.settings.general), homeName=identity.assistantName||t('Home')
+  const displayPage=page==='Home'?homeName:t(page)
+  return <WorkspaceApi value={here}><SidebarPresetsContext.Provider value={sidebarPresets}><div className="workspace-window" data-macos-overlay={macOverlay}>
     <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus() }}>{t('Skip to main content')}</a>
     <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
-      <div className="brand" data-tauri-drag-region><Mark width={25}/><span data-tauri-drag-region>Solum</span></div>
+      <div className="brand" data-tauri-drag-region="deep"><Mark width={25}/><span>Solum</span></div>
       <nav aria-label={t('Workspace navigation')}>
-        {(['Workspace','Automation'] as const).map(group=><div className="nav-group" key={group}>
-          <h2>{t(group)}</h2>
-          {navigation.filter(item=>item.group===group).map(({label,icon:Icon})=><Fragment key={label}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&pinnedView)?'page':undefined}
-            onClick={()=>{showView(label,true);openView();void refresh()}}><Icon/><span>{t(label)}</span></button>
+        {sidebarSections(sidebarPresets.layout).map(group=><div className="nav-group" key={group.id}>
+          <h2>{group.name??(group.id==='workspace'?t('Workspace'):group.id==='automation'?t('Automation'):t('Sidebar'))}</h2>
+          {group.items.map(item=>{
+            const pageId=item.target.kind==='page'?item.target.page:undefined
+            const nav=navigation.find(candidate=>(candidate.label==='One DB'?'onedb':candidate.label.toLowerCase())===pageId)
+            if(!nav)return <button type="button" className="source-row" disabled key={item.id}><span className="truncate" dir="auto">{item.label??t('Unavailable sidebar item')}</span><span className="sr-only">{t('Unavailable')}</span></button>
+            const {label,icon:Icon}=nav
+            return <Fragment key={item.id}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&pinnedView)?'page':undefined}
+            onClick={()=>{showView(label,true);openView();void refresh()}}>{label==='Home'?<AssistantAvatar icon={identity.assistantIcon} size={15}/>:<Icon/>}<span className="truncate" dir="auto">{item.label??(label==='Home'?homeName:t(label))}</span></button>
             {label==='One DB' && data.savedViews.filter(view=>view.pinned).map(view=><button className="source-row !pl-7" key={view.id} aria-current={page===label&&pinnedView===view.id?'page':undefined}
               onClick={()=>{showView(label,true);openView(view.id);void refresh()}}><Pin/><span className="truncate">{view.name}</span></button>)}
-          </Fragment>)}
+          </Fragment>})}
         </div>)}
       </nav>
       <footer className="sidebar-footer">
-        {data.settings.usage.showCompactIndicator && <button className={'compact-usage status-'+usageTone} onClick={()=>showView('Usage',true)}>
-          <span><BarChart3/>{t(routingMode==='auto'?'Auto':'Manual')}<strong>{budgetPct===undefined?formatCurrency(locale,budget.spentUsd):budgetPct+'%'}</strong></span>
-          {budgetPct!==undefined && <progress aria-hidden="true" value={Math.min(100,budgetPct)} max={100}/>}
-          <small>{t(budgetPct===undefined?'Reported spend':'Budget used')}{data.settings.usage.showEstimatedBadges && budget.callsWithoutCost>0 && <> · {t('Incomplete')}</>}</small>
-          <span className="sr-only">{t('Open usage dashboard')}</span>
-        </button>}
+        <CompactUsage data={data} live={quotaStatus.results} current={page==='Usage'} open={()=>showView('Usage',true)}/>
         <button className="source-row settings-entry" aria-keyshortcuts="Meta+," onClick={()=>setSettingsTab('general')}><Settings2/><span>{t('Settings')}</span><kbd>{shownKeys('settings',general)[0]}</kbd></button>
-        <SegmentedControl label={t('Appearance')} value={theme.mode} onChange={value=>void saveAppearance({theme:value})}
-          options={[{value:'light',label:t('Light')},{value:'dark',label:t('Dark')},{value:'system',label:t('System')}]}/>
-        <div className="accent-picker" role="group" aria-label={t('Accent color')}>
-          {accentColors.map(accent=><button key={accent} className="accent-swatch" data-accent={accent}
-            aria-label={t('{color} accent',{color:t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)})} aria-pressed={theme.accent===accent}
-            title={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} onClick={()=>void saveAppearance({accent})}/>) }
-        </div>
-        <div className="daemon-row"><StatusDot tone={error?'warning':'success'}/><span>{t(error?'Connection interrupted':'Daemon connected')}</span>
-          <button className="icon" aria-label={t('Setup')} title={t('Setup Wizard')} onClick={()=>setSetup(true)}><Settings2/></button>
-        </div>
+        <div className="daemon-row"><StatusDot tone={error?'warning':'success'}/><span>{t(error?'Connection interrupted':'Daemon connected')}</span></div>
       </footer>
     </aside>
     <div className="workspace-main">
-      <header className="unified-toolbar" data-tauri-drag-region data-sidebar-hidden={!sidebarOpen}>
+      <header className="unified-toolbar" data-tauri-drag-region="deep" data-sidebar-hidden={!sidebarOpen}>
         <button className="icon" title={t('Toggle sidebar')+shown('sidebar')} aria-label={t('Toggle sidebar')} aria-keyshortcuts="Meta+Alt+S" aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}><PanelLeft/></button>
-        <div className="toolbar-heading" data-tauri-drag-region><h1 ref={heading} tabIndex={-1} data-tauri-drag-region>{t(page)}</h1><span data-tauri-drag-region>{t(current.subtitle)}</span></div>
+        <div className="toolbar-heading"><h1 ref={heading} tabIndex={-1}>{page==='Home'&&<AssistantAvatar icon={identity.assistantIcon} size={18}/>}<span className="truncate" dir="auto">{displayPage}</span></h1><span>{t(current.subtitle)}</span></div>
         <div className="toolbar-actions">
+          <RunningIndicator activity={activity} open={()=>{ showView('Home',true); setInspectorOpen(true) }}/>
           <button className="command-palette-trigger" aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
             title={t('Open command palette')} onClick={()=>openPalette('commands')}>
             <Search/><span>{t('Search')}</span><kbd>{shownKeys('palette',general)[0]}</kbd><span className="sr-only">{t('Open command palette')}</span></button>
@@ -471,35 +670,42 @@ export default function App() {
           <button className="icon" aria-label={t('Quick capture')} aria-haspopup="dialog" title={t('Quick capture')+shown('quickCapture')} onClick={openCapture}><SquarePen/></button>
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
-          <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={next=>{showView(next,true);void refresh()}}/>
-          <button ref={helpButton} className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
-          <button className="icon" aria-label={t('Settings')} title={t('Settings')+shown('settings')} onClick={()=>setSettingsTab('general')}><Settings2/></button>
+          <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId)=>{if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}/>
+          <button className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
           <span className="toolbar-divider"/>
           <button className="icon" title={t('Toggle inspector')+shown('inspector')} aria-label={t('Toggle inspector')} aria-keyshortcuts="Meta+Alt+I" aria-controls="workspace-inspector" aria-expanded={inspectorOpen} onClick={()=>setInspectorOpen(value=>!value)}><PanelRight/></button>
         </div>
       </header>
       <div className="workspace-body">
-        <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={t(page)}>
+        <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={displayPage}>
           <OfflineNotice/>
+          <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>
+          {timelineDraftNotice&&<div className="refresh-notice" role="alert"><span>{t(timelineDraftNotice==='unsynced'?'Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.':'Timeline draft could not be synced before the window expired. Check the shared draft.')}</span>{timelineDraftNotice==='unsynced'&&<button className="btn" onClick={()=>showTimeline(true)}>{t('Reopen Timeline')}</button>}<button className="btn" onClick={()=>setTimelineDraftNotice(undefined)}>{t('Close')}</button></div>}
+          {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{data.workspaceFilesystem.warning}</span></div>}
           <RecordingProblem/>
-          {page==='Home' && general.showTips && <Tips general={general} done={()=>{ void showTips(false);helpButton.current?.focus() }}/>}
+          <IncognitoBar state={data.incognito} asking={leaving} ask={setLeaving} note={incognitoNote} seen={()=>setIncognitoNote('')} left={(state,discarded)=>{
+            ++latest.current;showIncognito(state)
+            setIncognitoNote(t('You have left incognito. Discarded: {what}',{what:heldWords(discarded)}))
+            void refresh()
+          }}/>
           {kept && <div className="refresh-notice" role="status"><span>{t('The recording of “{title}” is kept.',{title:kept})}</span>
             <button className="btn" onClick={()=>{ setKept('');showView('Meetings',true) }}>{t('Open')}</button><button className="btn" onClick={()=>setKept('')}>{t('Close')}</button></div>}
           {commandError && <div className="refresh-error" role="alert"><span>{commandError}</span><button className="btn" onClick={()=>setCommandError('')}>{t('Close')}</button></div>}
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
           {/* Nothing of one workspace stays on the screen of another, or of the same one after a restore. */}
           <Fragment key={data.workspaceKey}>
-          <HomeView {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} intent={chatIntent} onIntentDone={()=>setChatIntent(undefined)}/>
-          <SearchView {...props} visible={page==='Search'} defaultModel={defaultModel}/>
+          <HomeView {...props} inspectorOpen={inspectorOpen} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openModelSettings={()=>setSettingsTab('models')} openSetup={()=>setSetup('connect')}/>
           <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)}/>}
-          {page==='Memory' && <MemoryView {...props} page={memoryPage}/>}
+          {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch} openSettings={()=>setSettingsTab('memory')}/>}
           <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={setMeeting} start={recordMeeting}/>
           {View && <View {...props}/>}
-          {page==='Usage' && <><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/>
-            {usageTab==='sent' ? <SentView models={data.models} privacy={data.settings.privacy} openSettings={()=>setSettingsTab('privacy')}/>
-              : <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}</>}
+          {page==='Usage' && <><div className="usage-tabs"><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/></div>
+            <div key={usageTab} className="page usage-page" role="region" aria-label={t(usageTab==='usage'?'Usage overview':'What leaves your computer')} tabIndex={0}>
+              {usageTab==='sent' ? <SentView models={data.models} privacy={data.settings.privacy} openSettings={()=>setSettingsTab('privacy')}/>
+                : <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} live={quotaStatus.results} quotaCheck={quotaStatus} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
+            </div></>}
           </Fragment>
         </main>
         <aside id="workspace-inspector" className="inspector" hidden={!inspectorOpen} aria-label={t('Inspector')}>
@@ -510,15 +716,17 @@ export default function App() {
             <MetricWidget label={t('Records')} value={data.records.length+data.captures.total-data.captures.listed}/>
             <MetricWidget label={t('Scheduled jobs')} value={data.jobs.filter(job=>job.enabled).length} hint={t('Enabled routines')}/>
             <div className="inspector-property"><span>{t('Memory')}</span><strong>{t(memoryNames[data.activeMemorySystem] as MessageKey)}</strong></div>
-            <div className="inspector-property"><span>{t('Model')}</span><strong>{data.models.find(model=>model.id===modelId)?.name??modelId}</strong></div>
-            <Disclosure title={t('Workspace details')}><p className="break-all font-mono">{data.workspaceDir}</p><p className="mt-2 break-all">{endpoint}</p></Disclosure>
+            <div className="inspector-property"><span>{t('Model')}</span><strong>{(data.homeModels??data.models).find(model=>model.id===modelId)?.name??modelId}</strong></div>
+            <Disclosure title={t('Workspace details')}><p className="break-all font-mono">{data.workspaceDir}</p><p className="mt-2 break-all">{usesManagedDaemon()?t('Authenticated native connection'):endpoint}</p></Disclosure>
           </div>}
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} help={openHelp}/>}
+
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
+
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
-    {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp} showTips={general.showTips ? undefined : ()=>void showTips(true)}/>}
+    {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
       onFailed={problem=>{
         // Another workspace is open by now. The panel goes there too, and what was written waits in its own.
@@ -528,10 +736,11 @@ export default function App() {
     {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} save={saveAppearance}
       savePause={ms=>void here.updateSettings({general:{answerPauseMs:ms}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))} close={()=>setCaptions(false)}
       openRecord={id=>{ setCommandError(''); void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure))) }}/>}
-    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} close={()=>showTimeline(false)} openRecord={id=>{
+    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} identity={identity} policyLocalOnly={data.settings.privacy.homeLocalOnly} modelChoices={data.homeModels??data.models} modelDefault={defaultModel} onExpandHome={()=>{showTimeline(false);focusComposer()}} close={()=>showTimeline(false)} openRecord={id=>{
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}
-    {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
-  </div></WorkspaceApi>
+    {pluginWindow && <PluginWindow key={'plugin '+data.workspaceKey} {...pluginWindow} refresh={refresh} close={()=>setPluginWindow(undefined)}/>}
+    {setup && <OnboardingModal key={'setup '+data.workspaceKey} {...props} defaultModel={defaultModel} suggest={setup==='connect'} close={()=>setSetup(false)}/>}
+  </div></SidebarPresetsContext.Provider></WorkspaceApi>
 }

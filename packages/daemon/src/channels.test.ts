@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -130,9 +130,10 @@ describe("iMessage", () => {
     expect(gone.status).toBe(502);
     expect(JSON.stringify(gone.data)).not.toContain("made-up");
     await listen(mac.server);
-    expect((await call("POST", "/api/channels/slack/chats", login())).status).toBe(404);
+    expect((await call("POST", "/api/channels/whatsapp/chats", login())).status).toBe(404);
     // Telegram has one address for everybody, so another one is not asked for or used.
     expect(await call("POST", "/api/channels/telegram/chats", login())).toMatchObject({ status: 400, data: { error: expect.stringContaining("not the token of a bot") } });
+    expect(await call("POST", "/api/channels/slack/chats", { password: "xoxb-made-up-bot-token" })).toMatchObject({ status: 400, data: { error: expect.stringContaining("app-level token"), text: { key: expect.any(String) } } });
     expect((await call("PATCH", "/api/channels/imessage", { enabled: true })).status).toBe(404);
   });
 
@@ -262,7 +263,7 @@ describe("iMessage", () => {
     mac.write("왜가리 어디 있어?");
     await check();
     const count = (type?: "task" | "project" | "event") => ctx.db.listRecords(type && { type }).length;
-    expect(mac.sent.at(-1)!.message).toBe(`이 질문에 맞는 노트를 찾지 못했어요. One DB에는 기록이 ${count()}개 있고, 그중 작업은 ${count("task")}개, 프로젝트는 ${count("project")}개, 일정은 ${count("event")}개예요. 프로젝트 이름이나 태그로 물어보세요.`);
+    expect(mac.sent.at(-1)!.message).toBe(`이 질문에 맞는 메모를 찾지 못했어요. One DB에는 기록이 ${count()}개 있고, 그중 작업은 ${count("task")}개, 프로젝트는 ${count("project")}개, 일정은 ${count("event")}개예요. 프로젝트 이름이나 태그로 물어보세요.`);
     mac.write("Nothing here?");
     await check();
     expect(mac.sent.at(-1)!.message).toBe(`I couldn’t find supporting notes for that question. One DB has ${count()} records, including ${count("task")} tasks, ${count("project")} projects and ${count("event")} events. Try a project name or a tag.`);
@@ -338,6 +339,25 @@ describe("iMessage", () => {
     await check();
     expect(mac.sent.map(({ message }) => message)).toEqual(["I could not answer this. Solum says why under Connections."]);
     expect((await channel()).problem).toContain("A message got no answer.");
+  });
+
+  it("says in the chat when the memory fails, and does not leave the message without a word", async () => {
+    const dirPath = path.join(workspaceDir, "plugin");
+    await mkdir(dirPath);
+    await writeFile(path.join(dirPath, "solum-memory.json"), JSON.stringify({ id: "far", name: "Far", main: "far.mjs" }));
+    await writeFile(path.join(dirPath, "far.mjs"), `export default () => ({ list: async () => [], read: async () => null, write: async () => {}, remove: async () => {}, search: async () => { throw new Error("Far is not reachable"); } });`);
+    const added = await fetch(`http://127.0.0.1:${ctx.port}/api/memory/plugins`, { method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ dirPath }) });
+    expect(added.status).toBe(200);
+    expect((await call("POST", "/api/memory/switch", { kind: "custom:far" })).status).toBe(200);
+    await connect();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    mac.write("오늘 뭐 있어?");
+    await check();
+    await check();
+    expect(mac.sent.map(({ message }) => message)).toEqual(["답하지 못했어요. 이유는 Solum의 연결 화면에 있어요."]);
+    expect((await channel()).problem).toBe("Solum could not make an answer. Its log says more.");
+    expect(log.mock.calls.flat().map(String).join()).toContain("Far is not reachable");
+    log.mockRestore();
   });
 
   it("answers nothing that was written while it was off or after it was disconnected", async () => {
@@ -511,6 +531,29 @@ describe("iMessage", () => {
     mac.write("A real one", { chat });
     await check();
     expect(mac.sent).toHaveLength(1);
+  });
+
+  it("goes on when Messages counts from the start again, such as on a new Mac, and answers nothing twice", async () => {
+    for (let i = 0; i < 20; i++) mac.write("Before", { dateCreated: Date.now() - 60_000 });
+    await connect();
+    mac.write("Hello");
+    await check();
+    expect(mac.sent).toHaveLength(1);
+    // The new Mac has the same messages under lower numbers, and one more that arrived meanwhile.
+    mac.rows = mac.rows.slice(-3).map((row, index) => ({ ...row, originalROWID: index + 1 }));
+    await check();
+    expect(mac.sent).toHaveLength(1);
+    mac.write("And now?", { guid: "new" });
+    await check();
+    expect(mac.sent).toHaveLength(2);
+    // Also with an empty one, and once that has more.
+    mac.rows = [];
+    await check();
+    mac.write("Still there?", { guid: "newer" });
+    await check();
+    await check();
+    expect(mac.sent).toHaveLength(3);
+    expect((await channel()).problem).toBeUndefined();
   });
 
   it("asks again for a message when Solum stops while a model is answering", async () => {

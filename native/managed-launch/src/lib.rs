@@ -17,10 +17,53 @@ fn hex32(bytes: &[u8; 32]) -> [u8; 64] {
     out
 }
 
+/// A domain-separated per-launch HTTP credential (not the readiness digest).
+/// Keep it inside the owning native process. Intentionally neither Debug nor Clone.
+pub struct ManagedHttpToken([u8; 64]);
+impl ManagedHttpToken {
+    pub fn as_str(&self) -> &str {
+        // All bytes are created by hex32.
+        std::str::from_utf8(&self.0).expect("ASCII hex")
+    }
+}
+impl Drop for ManagedHttpToken {
+    fn drop(&mut self) {
+        for byte in &mut self.0 {
+            // SAFETY: each byte is uniquely borrowed; volatile writes prevent eliding the wipe.
+            unsafe { std::ptr::write_volatile(byte, 0) }
+        }
+    }
+}
+
+/// Private writer-bridge root key, domain-separated from HTTP and receipt.
+/// Never serialized, logged, moved to renderer, or stored on disk.
+pub struct CaptureWriterKey([u8; 32]);
+impl CaptureWriterKey {
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+impl Drop for CaptureWriterKey {
+    fn drop(&mut self) {
+        for byte in &mut self.0 {
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+    }
+}
+
 /// A fresh challenge for one owned child; do not log or reuse it.
 /// Intentionally neither Clone nor Debug.
 pub struct LaunchChallenge {
     frame: [u8; 65],
+}
+
+impl Drop for LaunchChallenge {
+    fn drop(&mut self) {
+        for byte in &mut self.frame {
+            // SAFETY: unique borrow.
+            unsafe { std::ptr::write_volatile(byte, 0) }
+        }
+    }
 }
 
 impl LaunchChallenge {
@@ -40,6 +83,24 @@ impl LaunchChallenge {
     /// Write these exact bytes to the child's piped stdin, then close it.
     pub fn frame(&self) -> &[u8; 65] {
         &self.frame
+    }
+
+    /// Derive the HTTP credential before consuming the launch challenge. The
+    /// daemon derives the same value from the pipe frame, never a public receipt.
+    pub fn http_token(&self) -> ManagedHttpToken {
+        let mut hash = Sha256::new();
+        hash.update(b"solum-managed-http-v1\0");
+        hash.update(&self.frame[..64]);
+        ManagedHttpToken(hex32(&hash.finalize().into()))
+    }
+
+    /// For the separately inherited native-only writer stream; no HTTP use.
+    /// The existing ordinary launcher does not create that stream yet.
+    pub fn capture_writer_key(&self) -> CaptureWriterKey {
+        let mut hash = Sha256::new();
+        hash.update(b"solum-capture-writer-key-v1\0");
+        hash.update(&self.frame[..64]);
+        CaptureWriterKey(hash.finalize().into())
     }
 
     /// Consume the challenge and bind the expected receipt to the PID of the
@@ -169,6 +230,34 @@ mod tests {
         format!(
             "SOLUM_MANAGED_READY {{\"version\":{version},\"digest\":\"{digest}\",\"pid\":{pid},\"port\":{port}}}\n"
         )
+    }
+
+    #[test]
+    fn capture_writer_key_is_separate_from_http_and_receipt() {
+        let challenge = LaunchChallenge::from_bytes([0; 32]);
+        let key = challenge.capture_writer_key();
+        let expected = [
+            0x62, 0xbf, 0x10, 0xe2, 0x37, 0x43, 0x9c, 0xa0, 0x39, 0xd8, 0x04, 0xd2, 0xdc, 0x03,
+            0x86, 0xef, 0x3f, 0x9d, 0xc6, 0x36, 0x53, 0x37, 0x0d, 0x89, 0x03, 0xfe, 0xcb, 0x19,
+            0xc7, 0x70, 0xfd, 0x17,
+        ];
+        assert_eq!(key.as_bytes(), &expected);
+        assert_ne!(
+            &hex32(key.as_bytes()),
+            challenge.http_token().as_str().as_bytes()
+        );
+        assert_ne!(&hex32(key.as_bytes()), DIGEST.as_bytes());
+    }
+    #[test]
+    fn http_token_is_domain_separated_and_matches_contract() {
+        let challenge = LaunchChallenge::from_bytes([0; 32]);
+        let token = challenge.http_token();
+        assert_eq!(
+            token.as_str(),
+            "611ef42c25ae22ea850afc4b85f07fee94fea1448c5192adf2f1c4b47fd0ef32"
+        );
+        let digest = hex32(&Sha256::digest(&challenge.frame()[..64]).into());
+        assert_ne!(token.as_str().as_bytes(), digest);
     }
 
     #[test]
@@ -303,4 +392,8 @@ mod tests {
 #[cfg(unix)]
 mod owned;
 #[cfg(unix)]
-pub use owned::{start_owned, OwnedChild, ShutdownError, ShutdownOutcome, StartupError};
+pub use owned::{
+    start_owned, start_owned_authenticated, start_owned_authenticated_cancellable,
+    start_owned_authenticated_with_writer_channel, CaptureWriterLiveness,
+    OwnedCaptureWriterChannel, OwnedChild, ShutdownError, ShutdownOutcome, StartupError,
+};

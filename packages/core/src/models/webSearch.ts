@@ -1,6 +1,7 @@
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
-import { AUTO_MODEL, LOCAL_MODEL } from "./modelRouter.js";
+import { isChoosing } from "../settings/settings.js";
+import { LOCAL_MODEL } from "./modelRouter.js";
 import { cannotSearch, canSearchWeb, ModelError, type CallOptions } from "./providers.js";
 import { cite } from "./recordAnswers.js";
 import { runRouted } from "./routing.js";
@@ -31,14 +32,14 @@ When nothing has to be looked up, do not search, and reply {"answer": "", "pages
  */
 export async function searchWeb(
   db: OneDb,
-  { text, about, modelId, onDevice }: { /** All that it gets, as the user is told. */ text: string; /** What is in that, for the log. */ about: SentPart[]; modelId: string; onDevice?: boolean },
+  { text, about, modelId, onDevice,pinnedName }: { /** All that it gets, as the user is told. */ text: string; /** What is in that, for the log. */ about: SentPart[]; modelId: string; onDevice?: boolean;pinnedName?:string|null },
   options: CallOptions = {},
 ): Promise<WebFindings> {
   if (onDevice) throw told(ModelError, "A search of the web leaves this computer. Switch it off, or allow other models.");
-  if (modelId === AUTO_MODEL || modelId === LOCAL_MODEL || !canSearchWeb(modelId)) throw cannotSearch();
+  if (isChoosing(modelId) || modelId === LOCAL_MODEL || !canSearchWeb(modelId)) throw cannotSearch();
   let searched: string[] = [];
   const { reply } = await runRouted(db, {
-    usedFor: "web_search", about, modelId, task: "quick_lookup", textLength: RULES.length + text.length, bare: true,
+    usedFor: "web_search", about, modelId, pinnedName, task: "quick_lookup", textLength: RULES.length + text.length, bare: true, incognito: options.incognito,
     run: async (id, _, send) => {
       const { text: said, usage, searched: words = [] } = await send({ system: RULES, prompt: text, effort: "low", web: true }, { timeoutMs: 90_000, ...options });
       searched = words;

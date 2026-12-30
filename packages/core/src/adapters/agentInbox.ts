@@ -1,13 +1,15 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { ForestReadGrants } from "../memory/forestGrants.js";
 import { SentLog } from "../models/sentLog.js";
+import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
+import type { KeptPort } from "./portKeeper.js";
 
 /**
  * The inbox for agents that live in the cloud and cannot reach this computer, such as Pickle and Muse. The user leaves a task here,
- * and the agent looks for it, claims it and leaves its answer. Nothing in here knows how a request came in, so another way in, such
- * as a shared sheet, can use the same states.
+ * and the agent looks for it, claims it and leaves its answer. Nothing in here knows how a request came in.
  *
  *   waiting -> claimed -> done | failed | cancelled
  *      ^---------'  when the lease of the claim runs out, up to `INBOX_LIMITS.claims` times
@@ -75,7 +77,7 @@ CREATE TABLE IF NOT EXISTS inbox_notes (
 CREATE INDEX IF NOT EXISTS idx_inbox_notes_task ON inbox_notes(task_id);`;
 
 /** Whether agents can come in from outside. It is no setting, so that nothing that changes settings can switch it. */
-const DOOR_KEY = "agentInbox.door";
+const DOOR_KEY = "agentInbox.door", KEPT_KEY = "agentInbox.keptPorts";
 export const INBOX_PORT = 47823;
 
 const MINUTE = 60_000, DAY = 86_400_000;
@@ -136,7 +138,7 @@ export interface InboxAgent {
   waiting: number;
   claimed: number;
 }
-export interface InboxDoor { enabled: boolean; port: number; /** The https address that the tunnel of the user has. */ url: string }
+export interface InboxDoor { enabled: boolean; port: number; /** The https address of the tunnel. */ url: string; /** The address that the user has let Solum open with Tailscale. It is there only while solumd runs. */ funnel?: { address: string } }
 
 export interface ClaimedTask { id: string; claim: string; text: string; /** 1 for the first time. */ attempt: number; leaseUntil: string }
 
@@ -147,6 +149,9 @@ const PAGE = 25, SHOWN_NOTES = 10;
 export class InboxRefusal extends Error {
   constructor(readonly code: "invalid" | "not_found" | "claim_over" | "conflict" | "too_long" | "too_many", message: string) { super(message); }
 }
+
+/** Of one agent, for the log of permissions. */
+export const inboxPermission = (agentId: string) => `inbox-agent:${agentId}`;
 
 type Row = Record<string, unknown>;
 const iso = (ms: unknown) => new Date(ms as number).toISOString();
@@ -175,6 +180,11 @@ export class AgentInbox {
     return door;
   }
 
+  /** The ports that a program of Solum keeps when solumd ends, with what only that program and Solum know. Also those where it is not found any more. */
+  keptPorts(): KeptPort[] { return this.db.getSetting<KeptPort[]>(KEPT_KEY) ?? []; }
+
+  setKeptPorts(ports: KeptPort[]) { if (ports.length || this.keptPorts().length) this.db.setSetting(KEPT_KEY, ports); }
+
   agents(): InboxAgent[] {
     this.settleNow();
     return this.db.sqlite.prepare(`SELECT a.*, (SELECT COUNT(*) FROM inbox_tasks t WHERE t.agent_id = a.id AND t.state = 'waiting') AS waiting,
@@ -199,7 +209,7 @@ export class AgentInbox {
   /** The one before is no longer good from the next request on. Open tasks stay. */
   renew(id: string): { agent: InboxAgent; token: string } | null {
     const token = newToken();
-    const { changes } = this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = ?, token_made_at = ?, token_ended = NULL WHERE id = ?").run(hash(token), this.now(), id);
+    const { changes } = this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = ?, token_made_at = ?, token_ended = NULL, last_seen_at = NULL, last_route = NULL WHERE id = ?").run(hash(token), this.now(), id);
     return changes ? { agent: this.agent(id)!, token } : null;
   }
 
@@ -209,6 +219,8 @@ export class AgentInbox {
       this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = NULL, token_ended = 'revoked' WHERE id = ?").run(id);
       this.db.sqlite.prepare("UPDATE inbox_tasks SET state = 'cancelled', reason = 'revoked', finished_at = ?, lease_until = NULL WHERE agent_id = ? AND state IN ('waiting', 'claimed')").run(this.now(), id);
     });
+    // The token is what the agent's access was tied to, so its Memory Forest permission goes with it (#524).
+    new ForestReadGrants(this.db).revoke(id);
     return this.agent(id);
   }
 
@@ -217,7 +229,10 @@ export class AgentInbox {
     return this.db.transaction(() => {
       for (const table of ["inbox_notes", "inbox_claims"]) this.db.sqlite.prepare(`DELETE FROM ${table} WHERE task_id IN (SELECT id FROM inbox_tasks WHERE agent_id = ?)`).run(id);
       this.db.sqlite.prepare("DELETE FROM inbox_tasks WHERE agent_id = ?").run(id);
-      return this.db.sqlite.prepare("DELETE FROM inbox_agents WHERE id = ?").run(id).changes > 0;
+      const removed = this.db.sqlite.prepare("DELETE FROM inbox_agents WHERE id = ?").run(id).changes > 0;
+      // An agent that is gone keeps no Memory Forest permission either (#524).
+      if (removed) new ForestReadGrants(this.db).revoke(id);
+      return removed;
     });
   }
 
@@ -400,6 +415,7 @@ export class AgentInbox {
 
   private leaves(agentId: string, task: Row): string {
     const name = this.db.sqlite.prepare("SELECT name FROM inbox_agents WHERE id = ?").get(agentId)!.name as string;
+    new PermissionStore(this.db).noteFeature("used", { id: inboxPermission(agentId), name }, "inbox");
     return this.sent.begin({ usedFor: "agent_task", name, place: { at: "host", name }, parts: [{ kind: "task", count: 1 }], text: { task: task.text } });
   }
 

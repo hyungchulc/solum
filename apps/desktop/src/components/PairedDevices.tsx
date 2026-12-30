@@ -1,0 +1,82 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Smartphone } from 'lucide-react'
+import type { DevicesState } from '../api'
+import { useApi } from '../workspace'
+import { useI18n, type MessageKey } from '../i18n'
+import { errorText } from '../i18n/said'
+import { CopyText, StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
+
+type Right = DevicesState['devices'][number]['may'][number]
+export const RIGHTS = { note:'Write quick notes', today:'See the tasks and events that are due today or overdue' } as const satisfies Record<Right,MessageKey>
+const LOOK_MS = 3_000
+/** Funnel, the public way of Tailscale, cannot use this port. */
+const OUTSIDE = 9443
+const serve = (port:number) => `tailscale serve --bg --https=${OUTSIDE} http://127.0.0.1:${port}`
+
+/** The way in for the user's own devices: the door, a code for pairing, who waits for a yes, and who has one. */
+export function PairedDevices() {
+  const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
+  const [state,setState] = useState<DevicesState>(), [lost,setLost] = useState('')
+  const [asking,setAsking] = useState(false), [port,setPort] = useState(''), [address,setAddress] = useState<string>()
+  /** Only here, and only while it is good. */
+  const [code,setCode] = useState<{text:string;until?:string}>()
+  /** What the user has done last wins over a look that was on its way. */
+  const turn = useRef(0)
+  const shown = useCallback((next:DevicesState) => { turn.current++;setState(next);setLost('') },[])
+  useEffect(()=>{
+    let here = true
+    const look = () => {
+      if (document.hidden) return
+      const mine = ++turn.current
+      api.devices().then(next=>{ if (here && turn.current===mine) { setState(next);setLost('') } },failure=>{ if (here && turn.current===mine) setLost(errorMessage(failure)) })
+    }
+    look()
+    const timer = setInterval(look,LOOK_MS)
+    document.addEventListener('visibilitychange',look)
+    return ()=>{ here = false;clearInterval(timer);document.removeEventListener('visibilitychange',look) }
+  },[api])
+  const act = (work:()=>Promise<DevicesState>) => run('devices',async()=>shown(await work()))
+  if (!state) return lost ? <p role="alert">{lost}</p> : null
+  const {door,waiting,devices} = state, given = address ?? door.address, may = (rights:Right[]) => rights.map(right=>t(RIGHTS[right])).join(' · ')
+  return <section className="space-y-3">
+    <h2>{t('Your phone and other devices')}</h2>
+    <article className="card space-y-3" aria-label={t('Your phone and other devices')}>
+      <div className="flex items-center gap-2 flex-wrap"><Smartphone className="text-accent"/><h3>{t('Paired devices')}</h3>
+        <span className="ml-auto flex items-center gap-2"><StatusPill tone={door.open?'success':door.enabled?'destructive':'neutral'}>{t(door.open?'Devices are let in':door.enabled?'Could not be opened':'No device is let in')}</StatusPill>
+          <Toggle label={t('Let devices in')} checked={door.enabled} disabled={!!busy} onChange={on=>{ setPort(String(door.port));setAsking(on);if (!on) void act(()=>api.changeDevices({enabled:false})) }}/></span></div>
+      <p>{t('There is no Solum app for phones yet. This is the way in that it will use, and a program of your own can use it now.')}</p>
+      {(lost||error) && <p role="alert">{error||lost}</p>}
+      {door.problem && <p role="alert">{errorText(door.problem.error,door.problem.text,locale)}</p>}
+      {asking && !door.enabled && <form role="group" aria-label={t('Let devices in?')} className="warning rounded-lg p-3 space-y-2" onSubmit={e=>{ e.preventDefault();void act(()=>api.changeDevices({enabled:true,port:Number(port)})).then(done=>{ if (done) setAsking(false) }) }}>
+        <p>{t('Solum then takes requests on another port of this computer. A device can do nothing there until you have said yes to it, and then only what you have allowed: write quick notes, or see what is due. Nothing else of Solum is on that port.')}</p>
+        <p>{t('Only programs on this computer reach the port until you lead an address there yourself.')}</p>
+        <label className="block space-y-1"><span>{t('Port on this computer')}</span><input className="field" autoFocus inputMode="numeric" required pattern="[0-9]{4,5}" value={port} disabled={!!busy} onChange={e=>setPort(e.target.value)}/></label>
+        <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button><button className="btn primary" disabled={!!busy||!/^\d{4,5}$/.test(port)}>{t('Let devices in')}</button></div>
+      </form>}
+      {door.enabled && <>
+        <form className="space-y-2" onSubmit={e=>{ e.preventDefault();void act(()=>api.changeDevices({address:given.trim()})).then(done=>{ if (done) setAddress(undefined) }) }}>
+          <p>{t('Lead a private https address to this port, one that only your own devices reach. With Tailscale, this command does it. Never use a public address or Tailscale Funnel for it.')}</p>
+          <CopyText text={serve(door.port)}/>
+          <label className="block space-y-1"><span>{t('Address of this computer for your devices')}</span>
+            <span className="flex gap-2"><input className="field" type="url" spellCheck={false} placeholder={`https://my-mac.tail1234.ts.net:${OUTSIDE}`} value={given} disabled={!!busy} onChange={e=>setAddress(e.target.value)}/>
+              <button className="btn" disabled={!!busy||given.trim()===door.address}>{t('Save')}</button></span></label>
+        </form>
+        <div><button className="btn primary" disabled={!!busy||!door.open||!door.address} onClick={()=>void act(async()=>{ const next = await api.newDeviceCode();setCode({text:next.code,until:next.codeUntil});return next })}>{t('Pair a device')}</button></div>
+        {code && code.until && code.until===state.codeUntil && <div role="group" aria-label={t('Code for pairing')} className="warning rounded-lg p-3 space-y-2">
+          <p>{t('Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.',{time:stamp(code.until,locale)})}</p>
+          <CopyText text={code.text}/></div>}
+      </>}
+      <div aria-live="polite" className="space-y-3">{waiting.map(({id,name,check,may:wants})=><div key={id} role="group" aria-label={t('{name} wants to be let in',{name})} className="warning rounded-lg p-3 space-y-2">
+        <h4 className="break-words">{t('{name} wants to be let in',{name})}</h4>
+        <p>{t('Does the device show this number? If not, or if you do not know the device, say no.')} <strong className="text-lg tabular-nums">{check}</strong></p>
+        <p>{t('It could then: {what}',{what:may(wants)})}</p>
+        <div className="actions"><button className="btn" disabled={!!busy} aria-label={t('No, not {name}',{name})} onClick={()=>void act(()=>api.refuseDevice(id))}>{t('No')}</button>
+          <button className="btn primary" disabled={!!busy} aria-label={t('Yes, let {name} in',{name})} onClick={()=>void act(()=>api.allowDevice(id))}>{t('Yes, let it in')}</button></div></div>)}</div>
+      {devices.length ? <ul className="divide-y" aria-label={t('Paired devices')}>{devices.map(({id,name,may:rights,pairedAt,lastSeenAt})=><li key={id} className="py-3 flex flex-wrap items-start gap-3">
+        <div className="min-w-0 flex-1 basis-64 space-y-1"><strong className="break-words">{name}</strong><p>{may(rights)}</p>
+          <p className="muted">{t('Paired: {time}',{time:stamp(pairedAt,locale)})} · {lastSeenAt?t('Last used: {time}',{time:stamp(lastSeenAt,locale)}):t('Not used yet')}</p></div>
+        <button className="btn" disabled={!!busy} aria-label={t('End {name}',{name})} title={t('It is cut off at once. To come in again, it has to be paired anew.')} onClick={()=>void act(()=>api.endDevice(id))}>{t('End')}</button></li>)}</ul>
+        : <p className="muted">{t('No device is paired.')}</p>}
+    </article>
+  </section>
+}

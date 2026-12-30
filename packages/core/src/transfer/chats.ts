@@ -3,6 +3,7 @@ import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { Conversations, type ChatOrigin } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
+import { assertNotIncognito } from "../incognito/session.js";
 import { told } from "../texts.js";
 import { decodeBundleBase64 } from "./base64.js";
 import { StaleImportError } from "./importNotes.js";
@@ -316,6 +317,7 @@ export async function previewChats(db: OneDb, source: ImportSource): Promise<Cha
 export async function importChats(db: OneDb, source: ImportSource, receipt: string): Promise<{ created: number; grown: number }> {
   const { chats } = await readChats(source), conversations = new Conversations(db);
   return db.transaction(() => {
+    assertNotIncognito(db);
     const plans = planChats(conversations, chats);
     if (receiptOf(db, plans) !== receipt) throw told(StaleImportError, "These chats, or what is here already, have changed since the preview. Nothing was imported. Look at the new preview first.");
     for (const { chat, existing, here } of plans.filter(isWritten)) conversations.bring(existing ?? randomUUID(), { ...chat, here: existing === undefined ? undefined : here });

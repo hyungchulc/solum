@@ -16,6 +16,7 @@ thread_local! {
 pub struct NativeShortcuts {
     quick: Binding,
     timeline: Binding,
+    quick_ask: Binding,
 }
 
 #[derive(Default)]
@@ -135,6 +136,15 @@ fn hide(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+pub fn timeline_registered(app: &tauri::AppHandle) -> bool {
+    app.state::<NativeShortcuts>()
+        .timeline
+        .dispatch
+        .lock()
+        .is_ok_and(|binding| binding.active)
+}
+
 pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     // The global-hotkey callback is process-wide. Both actions share this single owner.
@@ -143,6 +153,7 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         for (binding, action) in [
             (&state.quick, Action::Quick),
             (&state.timeline, Action::Timeline),
+            (&state.quick_ask, Action::QuickAsk),
         ] {
             let Some(generation) = binding.event(event) else {
                 continue;
@@ -168,7 +179,18 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
                     }
+                    Action::QuickAsk => {
+                        #[cfg(target_os = "macos")]
+                        if !tauri::is_dev() && crate::native_timeline::toggle_quick_ask(&opener).is_err() {
+                            eprintln!("Quick Ask unavailable");
+                        }
+                    }
                     Action::Timeline => {
+                        #[cfg(target_os = "macos")]
+                        if !tauri::is_dev() {
+                            if crate::native_timeline::toggle(&opener).is_err(){ eprintln!("Timeline overlay unavailable"); }
+                            return;
+                        }
                         // Use the existing main Timeline. No second window, capture, or history
                         // lookup happens in the global callback.
                         if let Some(main) = opener.get_webview_window("main") {
@@ -192,6 +214,7 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 enum Action {
     Quick,
     Timeline,
+    QuickAsk,
 }
 
 impl NativeShortcuts {
@@ -199,12 +222,14 @@ impl NativeShortcuts {
         match action {
             Action::Quick => &self.quick,
             Action::Timeline => &self.timeline,
+            Action::QuickAsk => &self.quick_ask,
         }
     }
-    fn other(&self, action: Action) -> &Binding {
+    fn others(&self, action: Action) -> [&Binding; 2] {
         match action {
-            Action::Quick => &self.timeline,
-            Action::Timeline => &self.quick,
+            Action::Quick => [&self.timeline, &self.quick_ask],
+            Action::Timeline => [&self.quick, &self.quick_ask],
+            Action::QuickAsk => [&self.quick, &self.timeline],
         }
     }
 }
@@ -213,6 +238,19 @@ fn conflicts(next: Option<HotKey>, other: Option<HotKey>) -> bool {
     matches!((next, other), (Some(a), Some(b)) if a.id() == b.id())
 }
 
+/// Never take Spotlight or the macOS Input Source shortcuts even if Carbon
+/// would accept the registration. Other conflicts are reported by the OS.
+fn system_reserved(key: HotKey) -> bool {
+    [
+        "CommandOrControl+Space",
+        "Control+Space",
+        "Control+Alt+Space",
+        "CommandOrControl+Alt+Space",
+    ]
+    .into_iter()
+    .filter_map(|name| name.parse::<HotKey>().ok())
+    .any(|other| other.id() == key.id())
+}
 async fn set_shortcut(
     app: tauri::AppHandle,
     shortcut: Option<String>,
@@ -225,10 +263,16 @@ async fn set_shortcut(
         let state = owner.binding(action);
         let result = (|| {
             let mut current = state.key.lock().map_err(|_| "unavailable")?;
-            let (next, invalid) = requested_shortcut(shortcut);
-            let other = *owner.other(action).key.lock().map_err(|_| "unavailable")?;
+            let (mut next, mut invalid) = requested_shortcut(shortcut);
+            if matches!(action, Action::QuickAsk) && next.is_some_and(system_reserved) {
+                next = None;
+                invalid = true;
+            }
+            let [one, two] = owner.others(action);
+            let other = *one.key.lock().map_err(|_| "unavailable")?;
+            let another = *two.key.lock().map_err(|_| "unavailable")?;
             // Even an inactive retained reservation belongs to its original action.
-            let conflict = conflicts(next, other);
+            let conflict = conflicts(next, other) || conflicts(next, another);
             let next = if conflict { None } else { next };
             {
                 // Do not hold this lock while calling the OS: callbacks may arrive then.
@@ -289,8 +333,12 @@ async fn set_shortcut(
 #[tauri::command]
 pub async fn set_quick_capture_shortcut(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     shortcut: Option<String>,
 ) -> Result<Registration, String> {
+    if window.label() != "main" {
+        return Err("Registration unavailable".into());
+    }
     set_shortcut(app, shortcut, Action::Quick).await
 }
 
@@ -306,8 +354,27 @@ pub async fn set_timeline_shortcut(
     set_shortcut(app, shortcut, Action::Timeline).await
 }
 
+#[cfg(target_os = "macos")]
 #[tauri::command]
-pub async fn open_quick_capture(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn set_quick_ask_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    shortcut: Option<String>,
+) -> Result<Registration, String> {
+    if window.label() != "main" || !crate::managed_daemon::trusted_window(&window) {
+        return Err("Registration unavailable".into());
+    }
+    set_shortcut(app, shortcut, Action::QuickAsk).await
+}
+
+#[tauri::command]
+pub async fn open_quick_capture(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Capture unavailable".into());
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
@@ -318,7 +385,13 @@ pub async fn open_quick_capture(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn hide_quick_capture(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn hide_quick_capture(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<(), String> {
+    if window.label() != WINDOW {
+        return Err("Capture unavailable".into());
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
@@ -329,13 +402,25 @@ pub async fn hide_quick_capture(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    #[cfg(target_os = "macos")]
+    crate::native_timeline::on_event(window, event);
     if window.label() == WINDOW {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
             let _ = hide(window.app_handle());
         }
-    } else if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-        window.app_handle().exit(0);
+    } else if window.label() == "main" {
+        // With a tray icon, closing the window hides it so the icon stays reachable.
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            if crate::tray::keeps_running(window.app_handle()) {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        } else if matches!(event, tauri::WindowEvent::Destroyed)
+            && !crate::tray::keeps_running(window.app_handle())
+        {
+            window.app_handle().exit(0);
+        }
     }
 }
 
@@ -363,6 +448,24 @@ mod tests {
         assert_eq!(timeline.event(event(20, HotKeyState::Released)), None);
         assert_eq!(quick.event(event(10, HotKeyState::Released)), None);
         assert_eq!(quick.event(event(10, HotKeyState::Pressed)), Some(0));
+    }
+    #[test]
+    fn quick_ask_is_separate_and_never_takes_spotlight() {
+        let owner = NativeShortcuts::default();
+        let key: HotKey = "Alt+Space".parse().unwrap();
+        assert!(!system_reserved(key));
+        assert!(system_reserved("CommandOrControl+Space".parse().unwrap()));
+        assert!(system_reserved("Control+Space".parse().unwrap()));
+        let ask = owner.binding(Action::QuickAsk);
+        *ask.key.lock().unwrap() = Some(key);
+        assert!(owner
+            .others(Action::Timeline)
+            .into_iter()
+            .any(|binding| conflicts(Some(key), *binding.key.lock().unwrap())));
+        assert!(owner
+            .others(Action::Quick)
+            .into_iter()
+            .any(|binding| conflicts(Some(key), *binding.key.lock().unwrap())));
     }
     #[test]
     fn conflicting_key_is_not_owned_twice() {

@@ -10,6 +10,7 @@ import { describeSchedule, timeLeft } from '../schedule'
 import { useClock } from '../dueRuns'
 import { EvalHistory } from './EvalHistory'
 import { BenchmarkHistory } from './BenchmarkHistory'
+import { PipelineEditor, RunView } from './PipelineEditor'
 import { ScheduleForm } from './ScheduleForm'
 import { Disclosure, EmptyState, MetricWidget, StatusDot, StatusPill, stamp, Toggle, useAction, type ViewProps } from './ui'
 
@@ -37,6 +38,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
   const {t,locale} = useI18n()
   const {busy,error,run,clear} = useAction(refresh)
   const [editing,setEditing] = useState<SchedulerJob>()
+  const [shownRun,setShownRun] = useState<SchedulerRunRecord>()
   const paused = !data.settings.scheduler.enabled
   const now = useClock(nextRuns,jobs,runs,refresh)
   const switchAll = (enabled:boolean) => run('scheduler',()=>api.updateSettings({scheduler:{enabled}}))
@@ -47,7 +49,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
   const runName = (run: SchedulerRunRecord) => jobName(run.jobId,run.jobType,run.jobName,t)
   const runButton = (job:SchedulerJob)=>{
     const reason = !job.enabled ? t('Enable this job to run it') : job.owner!=='solum_daemon' ? t('Only the assigned owner can run this job') : ''
-    return <button className="btn" title={reason||nameOf(job)} disabled={!!busy||!!reason}
+    return <button className="btn scheduler-run-button" title={reason||nameOf(job)} disabled={!!busy||!!reason}
       onClick={()=>run('run/'+job.id,()=>api.run(job.id))}>
       <Play/>{t(busy==='run/'+job.id?'Running…':'Run Now')}
     </button>
@@ -63,7 +65,8 @@ export function SchedulerView({data,refresh}:ViewProps) {
         <MetricWidget label={t('Last eval score')} value={metric(latestEval,evalKey)} hint={latestEval ? runName(latestEval) : t('No evaluations yet')}/>
         <MetricWidget label={t('Recent runs')} value={runs.length} hint={t('The latest runs, up to 50')}/>
       </div>
-      <EvalHistory jobs={jobs} latest={latestEval?.id}/>
+      {jobs.filter(job=>job.type==='nightly_maintenance').map(job=><PipelineEditor key={job.id} job={job} jobs={jobs} models={data.models} latest={runs.find(item=>item.jobId===job.id)?.id} starting={busy==='run/'+job.id} actions={runButton(job)}/>)}
+      <EvalHistory jobs={jobs} models={data.models} latest={latestEval?.id}/>
       <BenchmarkHistory runs={runs}/>
       <Disclosure title={t('Evaluation & maintenance details')}>
       <div className="grid gap-4 lg:grid-cols-3">
@@ -98,7 +101,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
         {overlaps.map(o=><p key={o.schedule} className="warning flex gap-2 items-center rounded-lg p-3">
           <TriangleAlert/>{t('Schedule overlap: {when}',{when:describeSchedule(o.schedule,locale,t)})} · {o.jobIds.map(id=>{const job=jobs.find(j=>j.id===id);return job?nameOf(job):id}).join(', ')}
         </p>)}
-        <div className="table-wrap"><table>
+        <div className="table-wrap scheduler-jobs-table" role="region" aria-label={t('All jobs')} tabIndex={0}><table>
           <thead><tr><th>{t('Job')}</th><th>{t('Single owner')}</th><th>{t('Schedule')}</th><th>{t('Next run')}</th><th>{t('Enabled')}</th><th>{t('Manual run')}</th></tr></thead>
           <tbody>{jobs.map(job=><tr key={job.id}>
             <td className="min-w-44"><span className="flex items-center gap-2"><StatusDot label={t(job.lastStatus==='error'?'Last run failed':job.enabled?'On':'Off')} tone={job.lastStatus==='error'?'destructive':job.enabled?'success':'neutral'}/><strong className="font-medium">{nameOf(job)}</strong></span><p className="muted">{jobDescription(job.id,job.type,job.description,t)}</p>
@@ -118,12 +121,14 @@ export function SchedulerView({data,refresh}:ViewProps) {
           <thead><tr><th>{t('Finished')}</th><th>{t('Job')}</th><th>{t('Status')}</th><th>{t('Summary')}</th></tr></thead>
           <tbody>{runs.map(r=><tr key={r.id}>
             <td className="whitespace-nowrap">{stamp(r.finishedAt,locale)}</td><td>{runName(r)}</td>
-            <td><StatusPill tone={r.status==='ok'?'success':'destructive'}>{t(r.status==='ok'?'Succeeded':'Failed')}</StatusPill></td>
-            <td className="whitespace-pre-line">{r.status!=='ok'?r.summary:r.jobType==='brief'?saidFirst(r.summary,RUN_TEXTS,locale):saidLines(r.summary,RUN_TEXTS,locale)}</td>
+            <td><StatusPill tone={r.status==='ok'?'success':r.status==='stopped'?'neutral':'destructive'}>{t(r.status==='ok'?'Succeeded':r.status==='stopped'?'Stopped':'Failed')}</StatusPill></td>
+            <td className="whitespace-pre-line">{r.status==='error'?r.summary:r.jobType==='brief'?saidFirst(r.summary,RUN_TEXTS,locale):saidLines(r.summary,RUN_TEXTS,locale)}
+              {!!r.steps && <p><button className="btn" aria-label={t('Steps of the run from {date}',{date:stamp(r.finishedAt,locale)})} onClick={()=>setShownRun(r)}>{t('Steps')}</button></p>}</td>
           </tr>)}</tbody>
         </table> : <p className="empty">{t('Run a job to see its results here.')}</p>}</div>
       </Disclosure>
     </div>
+    {shownRun && <RunView jobId={shownRun.jobId} runId={shownRun.id} models={data.models} close={()=>setShownRun(undefined)}/>}
     {editing && <ScheduleForm job={editing} timeZone={data.schedulerTimeZone} busy={!!busy} error={error} close={()=>{clear();setEditing(undefined)}}
       save={async schedule=>{if (await run('schedule/'+editing.id,()=>api.schedule(editing.id,schedule))) setEditing(undefined)}}/>}
   </>

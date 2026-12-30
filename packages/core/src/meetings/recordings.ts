@@ -1,7 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { enrollMeetingCompletion } from "./meetingCompletion.js";
 import type { OneDb } from "../db/oneDb.js";
+import { IncognitoError, isIncognito } from "../incognito/session.js";
+import { workspaceKey } from "../db/workspaceKey.js";
 import { told } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
 
@@ -102,7 +105,41 @@ export class Recordings {
     return this.db.transaction(() => this.begin(title, now, lease));
   }
 
+  /** Trusted native automatic capture never adopts or finalizes an existing (even abandoned) manual recording. */
+  startNative(title: string, expectedWorkspace: string, preflight: () => boolean, now = new Date(), lease = randomBytes(18).toString("base64url")): { record: OneDbRecord; lease: string } {
+    if (!LEASE.test(lease)) throw new TypeError("Invalid native recording lease.");
+    return this.db.transaction(() => {
+      if (workspaceKey(this.db) !== expectedWorkspace || this.row() || !preflight()) throw new Error("Native recording no longer allowed.");
+      return this.begin(title, now, lease);
+    });
+  }
+
+  nativeOwner(lease: string, expectedWorkspace: string): boolean {
+    return workspaceKey(this.db) === expectedWorkspace && this.row()?.lease === lease;
+  }
+
+  /** Recheck the exact workspace, lease and native admission under the write lock. */
+  addNative(lease: string, expectedWorkspace: string, offset: number, audio: Uint8Array, preflight: () => boolean, now = new Date()): { bytes: number } {
+    return this.db.transaction(() => {
+      if (!this.nativeOwner(lease, expectedWorkspace) || !preflight()) throw new Error("Native recording no longer allowed.");
+      return this.put(lease, offset, audio, now);
+    });
+  }
+
+  /** A restored workspace or another owner's recording must not be finished by an old native callback. */
+  finishNative(lease: string, expectedWorkspace: string, normalComplete: boolean, now = new Date()): {record:OneDbRecord|null;complete:boolean} {
+    return this.db.transaction(() => {
+      if (!this.nativeOwner(lease, expectedWorkspace)) throw new Error("Native recording ownership changed.");
+      const row=this.mine(lease),record=this.finish(now,normalComplete===true);
+      // The exact owned attachment and byte count, never rounded missing ms or
+      // another uploaded audio attachment, establish full completion.
+      const sound=record?.attachments.find(a=>a.id===row.attachmentId);
+      return {record,complete:normalComplete===true&&row.bytes>0&&sound?.relativePath===recordingPaths(row.attachmentId).kept&&sound.sizeBytes===HEADER+row.bytes};
+    });
+  }
+
   private begin(title: string, now: Date, lease: string): { record: OneDbRecord; lease: string } {
+    this.allowed();
     const mine = this.row();
     if (mine?.lease === lease) return { record: this.db.getRecord(mine.recordId)!, lease };
     const before = this.state(now.getTime());
@@ -138,6 +175,7 @@ export class Recordings {
 
   private put(lease: string, offset: number, audio: Uint8Array, now: Date): { bytes: number } {
     const row = this.mine(lease);
+    this.allowed();
     if (audio.byteLength % 2 || audio.byteLength > RECORDING_LIMITS.pieceBytes) throw told(TypeError, "This piece of the recording is not audio that Solum can keep.");
     if (offset > row.bytes || offset < 0 || offset % 2) throw told(TypeError, "A piece of the recording before this one is missing.");
     const end = Math.max(row.bytes, offset + audio.byteLength);
@@ -168,6 +206,11 @@ export class Recordings {
     return { bytes: end };
   }
 
+  /** What was recorded before can still be finished. */
+  private allowed(): void {
+    if (isIncognito(this.db)) throw told(IncognitoError, "Solum is incognito, so it records nothing. Leave that first.");
+  }
+
   private mine(lease: string): Row {
     const row = this.row();
     if (!row || row.lease !== lease) throw told(Error, "Stale recording: it was ended somewhere else. What came until then is kept.");
@@ -175,8 +218,8 @@ export class Recordings {
   }
 
   /** Ends it, for who holds the lease. Null when nothing was recorded, and then there is no record either. */
-  stop(lease: string, now = new Date()): OneDbRecord | null {
-    return this.db.transaction(() => { this.mine(lease); return this.finish(now); });
+  stop(lease: string, now = new Date(), confirmedComplete = false,language?:string): OneDbRecord | null {
+    return this.db.transaction(() => { this.mine(lease); return this.finish(now,confirmedComplete===true,language); });
   }
 
   /** Ends the recording of this record without its lease, because a user asked for it in another window, or the window is gone. */
@@ -192,7 +235,7 @@ export class Recordings {
    * Can be done again when it was interrupted anywhere. A record of which something was recorded always stays. When its sound is not
    * there, or not all of it, it says how much is missing.
    */
-  private finish(now?: Date): OneDbRecord | null {
+  private finish(now?: Date,ownedStop=false,language?:string): OneDbRecord | null {
     const row = this.row()!, { live, kept, relativePath } = this.files(row);
     const endAt = (now ?? new Date(row.heardAt)).toISOString();
     if (existsSync(live) && row.bytes) {
@@ -223,6 +266,7 @@ export class Recordings {
       const missingMs = Math.round((row.bytes - found) / AUDIO.bytesPerSecond * 1000);
       record = this.db.updateRecord(row.recordId, { endAt, ...(missingMs > 0 && { properties: { ...before.properties, missingRecordingMs: missingMs } }) });
     }
+    if(ownedStop&&record&&found===row.bytes&&found>0) enrollMeetingCompletion(this.db,record,row.attachmentId,endAt,language);
     rmSync(live, { force: true });
     return record;
   }

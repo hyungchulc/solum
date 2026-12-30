@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -68,6 +68,17 @@ describe("jobs", () => {
     expect(await kinds()).toEqual([]);
     updateSettings(db, { scheduler: { evalAlertPct: 41 } });
     expect(await list()).toMatchObject([{ kind: "eval_low", score: 40, mark: 41, job: { type: "retrieval_eval" } }]);
+  });
+
+  it("are one when a case that the user saved fails, apart from the score, and not when it only got no answer", async () => {
+    ran("answer_eval", "ok", { cases: 0, groundedPct: 0, savedCases: 2, savedPassed: 1, savedNotRun: 1 });
+    expect(await kinds()).toEqual([]);
+    ran("answer_eval", "ok", { cases: 4, groundedPct: 10, savedCases: 3, savedPassed: 1, savedNotRun: 1 });
+    expect(await list()).toMatchObject([{ kind: "case_failed", failed: 1, cases: 3, job: { type: "answer_eval" } }]);
+    updateSettings(db, { scheduler: { evalAlertPct: 50 } });
+    expect((await list()).map(({ kind }) => kind).sort()).toEqual(["case_failed", "eval_low"]);
+    ran("answer_eval", "ok", { cases: 4, groundedPct: 90, savedCases: 3, savedPassed: 3, savedNotRun: 0 });
+    expect(await kinds()).toEqual([]);
   });
 });
 
@@ -160,4 +171,16 @@ describe("the budget", () => {
     db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 1 WHERE id = 'brief'");
     expect((await list(day(801))).find(({ id }) => id === run)).toMatchObject({ seen: true });
   });
+});
+
+it("tells once when the list of a memory was damaged and what waited in it is gone", async () => {
+  writeFileSync(join(hub.getAdapter("llm-wiki").rootDir, ".solum-meta/state.json"), "");
+  await hub.init();
+  const [notice] = await list();
+  expect(notice).toMatchObject({ kind: "memory_list", system: "llm-wiki", seen: false, file: expect.stringContaining("state-damaged-") });
+  await notices.markSeen([notice!.id]);
+  await hub.init();
+  expect(await list()).toEqual([{ ...notice, seen: true }]);
+  // The file stays for good, and the notice does not.
+  expect(await list(new Date(Date.now() + 31 * 86_400_000))).toEqual([]);
 });

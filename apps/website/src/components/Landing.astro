@@ -1,0 +1,355 @@
+---
+import Base from "../layouts/Base.astro";
+import Shot from "./Shot.astro";
+import Compare from "./Compare.astro";
+import Vignette from "./Vignette.astro";
+import WaitlistForm from "./WaitlistForm.astro";
+import { dict, localePath, type Locale } from "../i18n";
+import { organization, software } from "../schema";
+
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const t = dict(locale);
+const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || "";
+
+// Hero lead as lines of phrases. Each phrase is kept on one line, so Korean
+// never breaks inside "함께 쌓은 기억으로" and lines wrap at phrase edges.
+const LEAD_PHRASES: Record<Locale, string[][]> = {
+  ko: [
+    ["지금 뭘 하는지 화면을 보고,", "모든 AI가 함께 쌓은 기억으로", "나를 이미 알아요."],
+    ["설명하지 않아도,", "쓰던 AI가 알아서 일을 끝내요."],
+  ],
+  en: [
+    ["Solum sees what you’re working on,", "and every AI you use shares one memory of you."],
+    ["So it already knows you,", "and your AI gets the work done."],
+  ],
+};
+const leadLines = LEAD_PHRASES[locale].flat().join(" ").replace(/\s+/g, " ") === t.hero.lead.replace(/\s+/g, " ")
+  ? LEAD_PHRASES[locale]
+  : t.hero.lead.split("\n").map((line) => [line]);
+
+// On phones, use smaller phrase groups so long lines wrap naturally.
+const MOBILE_PARTS: Record<string, string[]> = {
+  "and every AI you use shares one memory of you.": ["and every AI you use", "shares one memory of you."],
+  "모든 AI가 함께 쌓은 기억으로": ["모든 AI가", "함께 쌓은 기억으로"],
+  "쓰던 AI가 알아서 일을 끝내요.": ["쓰던 AI가", "알아서 일을 끝내요."],
+};
+
+const jsonLd = [organization(), software(locale)];
+---
+<Base locale={locale} path="/" jsonLd={jsonLd}>
+  <!-- HERO -->
+  <section class="hero wrap" id="waitlist">
+    <div class="hero-top">
+      <div class="hero-copy">
+        <p class="kicker">{t.hero.kicker}</p>
+        <h1>
+          <span class="a" data-ab="hero.titleA">{t.hero.titleA}</span>{" "}
+          <span class="c" data-ab="hero.titleB">{t.hero.titleB}</span>
+        </h1>
+        <p class="lead" data-ab="hero.lead">{leadLines.map((phrases) => (
+          <span class="lead-line">{phrases.map((phrase, i) => (<Fragment>{i > 0 ? " " : ""}<span class="nb">{(MOBILE_PARTS[phrase] ?? [phrase]).map((part, j) => (<Fragment>{j > 0 ? " " : ""}{MOBILE_PARTS[phrase] ? <span class="nb-part">{part}</span> : part}</Fragment>))}</span></Fragment>))}</span>
+        ))}</p>
+        <div class="hero-actions">
+          <a class="btn hero-cta" href="#signup">{t.hero.cta}</a>
+          <a class="arrow-link" href="#day">{t.hero.secondary}<span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- WAITLIST -->
+  <section class="wrap" id="signup">
+    <div class="hero-waitlist-band">
+      <p class="waitlist-note">{t.hero.note}</p>
+      <WaitlistForm t={t} id="wl-hero" />
+    </div>
+  </section>
+
+  <!-- 01 · SCREEN-TO-ACTION VIGNETTE -->
+  <section class="wrap section-band reveal" id="day">
+    <div class="section-head">
+      <p class="label">{t.vignette.label}</p>
+      <div>
+        <h2>{t.vignette.title}</h2>
+        <p class="section-lead">{t.vignette.lead}</p>
+      </div>
+    </div>
+    <Vignette t={t} />
+  </section>
+
+  <!-- 02 · EMPATHY & CONTRAST -->
+  <section class="pain-band" id="empathy">
+    <div class="wrap">
+      <h2>{t.pain.title}<br />{t.pain.title2}</h2>
+      <p class="pain-lead">{t.pain.lead}</p>
+      <Compare t={t} />
+    </div>
+  </section>
+
+  <!-- 03 · SHORT PROOF MOMENTS -->
+  <section class="wrap section-band reveal" id="moments">
+    <div class="section-head">
+      <p class="label">{t.moments.label}</p>
+      <h2>{t.moments.title}</h2>
+    </div>
+    <ol class="moments-list">
+      {t.moments.items.map((m) => (
+        <li class="moment-row">
+          <div class="moment-time">
+            {m.icon === "morning" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 4v2.5M5.6 8.6l1.8 1.8M18.4 8.6l-1.8 1.8M3 16h18M7 16a5 5 0 0 1 10 0" />
+              </svg>
+            )}
+            {m.icon === "afternoon" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4.2" />
+                <path d="M12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M5.5 18.5l1.6-1.6M16.9 7.1l1.6-1.6" />
+              </svg>
+            )}
+            {m.icon === "evening" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z" />
+              </svg>
+            )}
+            <span>{m.time}</span>
+          </div>
+          <div class="moment-copy">
+            <h3>{m.title}</h3>
+            <p>{m.body}</p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  </section>
+
+
+  <!-- FEATURES · QUICK WRITE IS ONE OF THEM -->
+  <section class="wrap section-band reveal" id="features">
+    <div class="section-head">
+      <p class="label">{t.features.label}</p>
+      <h2>{t.features.title}</h2>
+    </div>
+    <ul class="features-grid">
+      {t.features.items.map((f) => (
+        <li class="feature-card">
+          <span class="feature-icon" aria-hidden="true">
+            {f.icon === "memory" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="7" ry="2.8" /><path d="M5 6v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6M5 12v6c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-6" /></svg>
+            )}
+            {f.icon === "cursor" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h9M9.5 4v16M7 20h5" /><path d="m14 11 6.5 2.6-2.8 1.1-1.1 2.8L14 11Z" /></svg>
+            )}
+            {f.icon === "voice" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" /></svg>
+            )}
+            {f.icon === "night" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z" /><path d="M17 3v3M15.5 4.5h3" /></svg>
+            )}
+            {f.icon === "widget" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.8" width="11" height="18.4" rx="2.4" /><rect x="9" y="6" width="6" height="5" rx="1.2" /><path d="M9 14h6M9 16.8h4" /></svg>
+            )}
+          </span>
+          <h3>{f.title}</h3>
+          <p>{f.body}</p>
+        </li>
+      ))}
+    </ul>
+  </section>
+
+  <!-- 04 · SHARED MEMORY & REAL APP -->
+  <section class="wrap section-band reveal" id="forest">
+    <div class="section-head">
+      <p class="label">{t.forest.label}</p>
+      <div>
+        <h2>{t.forest.title}</h2>
+        <p class="section-lead">{t.forest.body}</p>
+      </div>
+    </div>
+    <div class="app-frame">
+      <Shot name="03-memory-hub" locale={locale} alt={t.forest.shotAlt} caption={t.forest.shotCaption} eager />
+    </div>
+  </section>
+
+  <!-- 05 · PRIVACY & LIGHT REASSURANCE -->
+  <section class="wrap section-band reveal" id="trust">
+    <div class="trust-grid">
+      <div class="trust-intro">
+        <p class="label">{t.trust.label}</p>
+        <h2>{t.trust.title}</h2>
+        <p class="section-lead">{t.trust.body}</p>
+        <p class="trust-more">
+          <a class="arrow-link" href={localePath(locale, "/privacy/")}>{t.trust.moreLink}<span aria-hidden="true">→</span></a>
+        </p>
+      </div>
+      <ul class="trust-list">
+        {t.trust.points.map((pt) => (
+          <li>
+            <span class="trust-icon" aria-hidden="true">
+              {pt.icon === "device" && (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="4.5" width="18" height="12" rx="2" />
+                  <path d="M2 19.5h20" />
+                </svg>
+              )}
+              {pt.icon === "eye" && (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
+                  <circle cx="12" cy="12" r="2.7" />
+                </svg>
+              )}
+              {pt.icon === "free" && (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 7.5 10 17.5l-5-5" />
+                </svg>
+              )}
+            </span>
+            <div>
+              <h3>{pt.title}</h3>
+              <p>{pt.body}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </section>
+
+  <!-- 06 · CROSS-PLATFORM ROADMAP -->
+  <section class="wrap section-band reveal" id="platforms">
+    <div class="section-head">
+      <p class="label">{t.platforms.label}</p>
+      <div>
+        <h2>{t.platforms.title}</h2>
+        <p class="section-lead">{t.platforms.body}</p>
+      </div>
+    </div>
+    <ul class="platforms-row">
+      {t.platforms.items.map((pl) => (
+        <li class={pl.primary ? "plat-item primary" : "plat-item"}>
+          <span class="plat-icon" aria-hidden="true">
+            {pl.id === "macos" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4.5" width="18" height="12" rx="2" />
+                <path d="M2 19.5h20" />
+              </svg>
+            )}
+            {pl.id === "windows" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+                <rect x="3.5" y="4" width="7.2" height="7.2" rx="1" />
+                <rect x="13.3" y="4" width="7.2" height="7.2" rx="1" />
+                <rect x="3.5" y="13.3" width="7.2" height="7.2" rx="1" />
+                <rect x="13.3" y="13.3" width="7.2" height="7.2" rx="1" />
+              </svg>
+            )}
+            {pl.id === "linux" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4.5" width="18" height="15" rx="2" />
+                <path d="m7.5 10 3 2.5-3 2.5M12.5 15h4" />
+              </svg>
+            )}
+            {pl.id === "ios" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6.5" y="2.8" width="11" height="18.4" rx="2.4" />
+                <path d="M10.5 18h3" />
+              </svg>
+            )}
+            {pl.id === "android" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6" y="3.2" width="12" height="17.6" rx="2" />
+                <circle cx="12" cy="17.6" r="0.6" fill="currentColor" />
+              </svg>
+            )}
+          </span>
+          <span class="plat-name">{pl.name}</span>
+          <span class="plat-status">{pl.status}</span>
+        </li>
+      ))}
+    </ul>
+  </section>
+
+  <!-- 07 · COMPANIES & TEAMS -->
+  <section class="wrap section-band reveal" id="companies">
+    <div class="company-grid">
+      <div class="company-intro">
+        <p class="label">{t.companies.label}</p>
+        <h2>{t.companies.title}</h2>
+        <p class="section-lead">{t.companies.body}</p>
+        <p class="trust-more">
+          <a class="arrow-link" href={localePath(locale, "/license/")}>{t.companies.licenseLink}<span aria-hidden="true">→</span></a>
+        </p>
+      </div>
+      <div class="company-card">
+        <form id="co-form" class="company-form" method="post" action="/api/contact" data-form="contact" data-sitekey={siteKey} novalidate
+          data-msg-sent={t.companies.form.sent} data-msg-invalid={t.companies.form.invalid} data-msg-verify={t.companies.form.verify}
+          data-msg-limited={t.companies.form.limited} data-msg-error={t.companies.form.error} data-msg-sending={t.companies.form.sending}>
+          <div class="row2">
+            <div class="field">
+              <label for="co-company">{t.companies.form.company}</label>
+              <input id="co-company" name="company" type="text" required maxlength="140" autocomplete="organization" placeholder={t.companies.form.companyPlaceholder} />
+            </div>
+            <div class="field">
+              <label for="co-name">{t.companies.form.name}</label>
+              <input id="co-name" name="name" type="text" required maxlength="120" autocomplete="name" placeholder={t.companies.form.namePlaceholder} />
+            </div>
+          </div>
+          <div class="row2">
+            <div class="field">
+              <label for="co-email">{t.companies.form.email}</label>
+              <input id="co-email" name="email" type="email" inputmode="email" required maxlength="254" autocomplete="email" placeholder={t.companies.form.emailPlaceholder} />
+            </div>
+            <div class="field">
+              <label for="co-size">{t.companies.form.size}</label>
+              <select id="co-size" name="teamSize">
+                {t.companies.form.sizes.map(([v, l]) => <option value={v}>{l}</option>)}
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="co-msg">{t.companies.form.message}</label>
+            <textarea id="co-msg" name="message" required maxlength="2000" placeholder={t.companies.form.messagePlaceholder}></textarea>
+          </div>
+          <div class="hp" aria-hidden="true">
+            <label for="co-hp">{t.form.honeypot}</label>
+            <input id="co-hp" name="website_url" type="text" tabindex="-1" autocomplete="off" />
+          </div>
+          <input type="hidden" name="locale" value={t.lang} />
+          <div>
+            <button class="btn" type="submit">{t.companies.form.submit}</button>
+          </div>
+          <div class="turnstile" data-turnstile-for="co-form"></div>
+          <p class="status" role="status" aria-live="polite" data-status-for="co-form"></p>
+          <p class="fine">{t.companies.form.privacyNote}</p>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- 08 · WHAT SOLUM IS TODAY: the plain sentences that the schema.org data and llms.txt repeat -->
+  <section class="wrap section-band reveal" id="about">
+    <div class="section-head">
+      <p class="label">Solum</p>
+      <div>
+        <h2>{t.about.title}</h2>
+        <p class="section-lead">{t.about.definition}</p>
+      </div>
+    </div>
+    <div class="about-facts">
+      <p>{t.about.status}</p>
+      <p>{t.about.license}</p>
+      <p class="doc-contact-links">
+        <a class="arrow-link" href={localePath(locale, "/faq/")}>{t.about.faqLink}<span aria-hidden="true">→</span></a>
+        <a class="arrow-link" href={localePath(locale, "/compare/")}>{t.about.compareLink}<span aria-hidden="true">→</span></a>
+      </p>
+    </div>
+  </section>
+
+  <!-- CLOSING WAITLIST -->
+  <section class="wrap closing reveal">
+    <h2>{t.closing.title}</h2>
+    <p class="closing-note">{t.closing.note}</p>
+    <div class="closing-form">
+      <WaitlistForm t={t} id="wl-bottom" />
+    </div>
+  </section>
+</Base>

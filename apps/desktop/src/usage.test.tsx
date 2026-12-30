@@ -2,12 +2,18 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
-import { api, type Bootstrap, type BudgetStatus, type ModelCall, type ModelUsageTotal, type UsageReport } from './api'
+import { limitText } from '../../../packages/core/src/models/limits'
+import { api, type Bootstrap, type BudgetStatus, type ModelCall, type ModelLimit, type ModelUsageTotal, type UsageReport } from './api'
 import App from './App'
+import { mockHome } from './homeTestFixture'
 import { dailyPoints, UsageView } from './components/UsageView'
+import { CompactUsage, compactQuotaState } from './components/CompactUsage'
+import { quotaGroups,quotaPercent,quotaGroupName } from './quotaPresentation'
+import type { QuotaRow } from '../../../packages/core/src/models/quotaStatus'
 import { HomeView } from './components/HomeView'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './components/charts/EvilCharts'
-import { initializeI18n } from './i18n'
+import { formatMoment, initializeI18n, translate } from './i18n'
+import { errorText } from './i18n/said'
 import { initializeTheme } from './theme'
 
 const total = (model: string, values: Partial<ModelUsageTotal> = {}): ModelUsageTotal =>
@@ -26,16 +32,18 @@ const report = (): UsageReport => ({
   ],
   daily: [{ date: '2026-12-28', ...total('claude') }],
   calls: [call('1'), call('2', { model: 'codex', task: 'chat', reason: 'First available in your list for chat.', status: 'limit', error: 'Codex says that its limit is used up.', usageSource: 'unknown' })],
+  limits: [],
 })
 function fixture(): Bootstrap {
   return {
-    settings: structuredClone(DEFAULT_SOLUM_SETTINGS), workspaceDir:'/workspace/solum',workspaceKey:'key', budget:{...budget}, databaseRights:'private', nextRuns:{}, schedulerTimeZone:'UTC',
+    settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), general: { ...DEFAULT_SOLUM_SETTINGS.general, onboardingCompleted: true } }, workspaceDir:'/workspace/solum',workspaceKey:'key', budget:{...budget}, databaseRights:'private', nextRuns:{}, schedulerTimeZone:'UTC',
     models:[{id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:'Offline'},{id:'claude',name:'Claude',kind:'cli',command:'claude',available:true,note:''},{id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}],
     savedViews: [], captures: {total:0,listed:0}, records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
     jobs:[],runs:[],overlaps:[],channels:[],agentServices:[],
     grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
     exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
-    repriseStatus:{enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:false,nativeBackendAvailable:false,requiredPermissions:[],note:'Staged',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
+    incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
+    repriseStatus: {enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:false,nativeBackendAvailable: false, incognito: false,requiredPermissions:[],note:'Staged',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
   }
 }
 beforeEach(() => {
@@ -44,8 +52,10 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close=function(){this.open=false}
   localStorage.clear(); window.history.replaceState({},'', '/')
   act(()=>{initializeI18n().setPreference('en');initializeTheme().syncFromSettings(DEFAULT_SOLUM_SETTINGS.appearance)})
+  mockHome('key')
   vi.spyOn(api,'usage').mockResolvedValue(report())
   vi.spyOn(api,'bootstrap').mockResolvedValue(fixture())
+  vi.spyOn(api,'subscriptionQuotas').mockResolvedValue([])
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
 
@@ -64,7 +74,7 @@ describe('Usage dashboard',()=>{
     expect(spend.textContent).toContain('$8.00');expect(within(spend).getByText('Incomplete')).toBeTruthy()
     expect(screen.getByRole('img',{name:'Budget used: 80%'})).toBeTruthy()
     expect(screen.getByRole('img',{name:'Limit of Claude used: 25%'})).toBeTruthy()
-    expect(screen.getByRole('list',{name:'Soft limits for Auto'}).textContent).toMatch(/^Codex120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Incomplete: .*Auto passes over it\.ClaudeMeasured/)
+    expect(screen.getByRole('list',{name:'Soft limits for Auto'}).textContent).toMatch(/^CodexEstimated120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Counted by Solum from its own requests\. Use outside Solum is not in it\.Incomplete: .*Auto passes over it\.ClaudeEstimated/)
     expect(screen.getByText(/^3 requests reported no cost/)).toBeTruthy()
     expect(screen.getByText(/^1 requests reported no usage/)).toBeTruthy()
     expect(screen.getByText('You reached your warning mark for this budget.')).toBeTruthy()
@@ -110,6 +120,7 @@ describe('Usage dashboard',()=>{
     view();await screen.findByText('최근 30일 토큰 수')
     for(const label of ['보고된 비용','모델별 사용량','최근 요청','한도 도달','실측']) expect(screen.getByText(label)).toBeTruthy()
     expect(screen.queryByText('Reported spend')).toBeNull()
+    expect(screen.getByRole('heading',{name:'사용 기록'})).toBeTruthy();expect(screen.queryByRole('heading',{name:'변경 내역'})).toBeNull()
   })
 
   it('gives every day a point, by the days of this computer',()=>{
@@ -154,13 +165,163 @@ describe('Usage dashboard',()=>{
   })
 })
 
+describe('limits that programs report',()=>{
+  const MINUTE=60_000, HOUR=60*MINUTE
+  const at=(ms:number)=>new Date(Date.now()+ms).toISOString()
+  const limit=(values:Partial<ModelLimit>):ModelLimit=>({model:'claude',window:'five_hour',reached:false,over:false,room:false,at:at(-5*MINUTE-1000),...values})
+  const show=async(limits:ModelLimit[],data=fixture())=>{
+    vi.mocked(api.usage).mockResolvedValue({...report(),limits})
+    render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>)
+    await screen.findByText('Reported spend')
+    return within(screen.getByRole('list',{name:'Limits of your subscriptions'}))
+  }
+
+  it('shows remaining quota before history with accessible bars and hides stale values',async()=>{
+    const resetsAt=at(40*MINUTE), time=formatMoment('en',resetsAt)
+    const list=await show([limit({usedPct:29,resetsAt,room:true}),limit({window:'seven_day',usedPct:94,resetsAt:at(50*HOUR),at:at(-30*MINUTE)}),limit({window:'seven_day_sonnet',usedPct:40,resetsAt:at(50*HOUR),at:at(-26*HOUR)})])
+    const [five,week]=list.getAllByRole('progressbar') as HTMLProgressElement[]
+    expect([five!.getAttribute('aria-label'),five!.getAttribute('aria-valuetext'),five!.value]).toEqual(['Claude, 5-hour limit','71% left',71])
+    expect([week!.getAttribute('aria-label'),week!.getAttribute('aria-valuetext')]).toEqual(['Claude, weekly limit','6% left'])
+    expect(five!.closest('.limit-window')!.textContent).toBe(`5-hour limit71% leftResets ${time}. Reported 5 minutes ago.Resets soon with 71% left.`)
+    expect(week!.closest('.limit-window')!.textContent).toContain('Reported 30 minutes ago.')
+    expect(list.getByText('Report is stale')).toBeTruthy()
+    expect(list.queryByText('60% left')).toBeNull()
+    expect(screen.getByRole('heading',{name:'Limits of your subscriptions'}).compareDocumentPosition(screen.getByText('Reported spend')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByRole('button',{name:'Refresh subscription quotas'}).compareDocumentPosition(screen.getByRole('heading',{name:'History'})) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(list.getAllByText('Measured')).toHaveLength(1);expect(list.getAllByText(/^Resets soon/)).toHaveLength(1)
+    expect(list.getByText('No quota reported')).toBeTruthy()
+  })
+
+  it('groups long provider buckets once and retains exact quota values for accessibility',async()=>{
+    const data=fixture(),now=at(0),name='Gemini long distinct model group',other='Other model group'
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',available:true,note:''})
+    const readings:QuotaRow[]=[{...limit({model:'agy',window:'seven_day',usedPct:99.875,at:now}),group:name},
+      {...limit({model:'agy',window:'five_hour',usedPct:0.125,at:now}),group:name},
+      {...limit({model:'agy',window:'five_hour',usedPct:37.625,at:now}),group:other}]
+    const list=await show(readings,data)
+    expect(list.getAllByText(name)).toHaveLength(1);expect(list.getAllByText(other)).toHaveLength(1)
+    const [five,week,distinct]=list.getAllByRole('progressbar') as HTMLProgressElement[]
+    expect([five!.value,week!.value,distinct!.value]).toEqual([99.875,0.125,62.375])
+    expect(five!.getAttribute('aria-label')).toBe(`Gemini, ${name}, 5-hour limit`)
+    expect(week!.getAttribute('aria-valuetext')).toBe('0.125% left')
+    expect(five!.getAttribute('aria-valuetext')).toBe('99.875% left')
+    expect(list.getByText('<1% left')).toBeTruthy();expect(list.getByText('>99% left')).toBeTruthy();expect(list.getByText('62% left')).toBeTruthy()
+    expect(list.getAllByText('No quota reported')).toHaveLength(2)
+  })
+
+  it('localizes only the known quota group prefix in Usage and footer, keeping model names and identity',async()=>{
+    const data=fixture(),now=at(0),group='Models within this group: Gemini Ultra, Claude Sonnet'
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',available:true,note:''})
+    const rows:QuotaRow[]=[{...limit({model:'agy',window:'seven_day',usedPct:25,at:now}),group}]
+    act(()=>initializeI18n().setPreference('ko'))
+    vi.mocked(api.usage).mockResolvedValue({...report(),limits:rows})
+    render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>)
+    await screen.findByText(translate('ko','Reported spend'))
+    const list=within(screen.getByRole('list',{name:translate('ko','Limits of your subscriptions')}))
+    expect(list.getByText('이 그룹의 모델: Gemini Ultra, Claude Sonnet')).toBeTruthy()
+    expect(list.getByRole('progressbar').getAttribute('aria-label')).toContain('이 그룹의 모델: Gemini Ultra, Claude Sonnet')
+    cleanup()
+    render(<CompactUsage data={data} current={false} open={vi.fn()} live={[{model:'agy',at:now,signedIn:true,supported:true,readings:rows}]}/>)
+    expect(screen.getByText('이 그룹의 모델: Gemini Ultra, Claude Sonnet')).toBeTruthy()
+    expect(quotaGroups(rows)[0]!.name).toBe(group)
+    expect(quotaGroupName('ja',group)).toBe('このグループのモデル: Gemini Ultra, Claude Sonnet')
+    expect(quotaGroupName('ko','Provider: Another model')).toBe('Provider: Another model')
+  })
+
+  it('uses exact edge values and localized compact captions without turning partial quota into zero or full',()=>{
+    expect(quotaPercent('en',0)).toEqual({text:'0% left',compact:'0% left'})
+    expect(quotaPercent('en',100)).toEqual({text:'100% left',compact:'100% left'})
+    expect(quotaPercent('en',0.000001)).toEqual({text:'0.000001% left',compact:'<1% left'})
+    expect(quotaPercent('en',99.999999)).toEqual({text:'99.999999% left',compact:'>99% left'})
+    expect(quotaPercent('ko',0.125)).toEqual({text:'0.125% 남음',compact:'1% 미만 남음'})
+    expect(quotaPercent('ko',99.875).compact).toBe('99% 초과 남음')
+    const row:QuotaRow={...limit({model:'agy',window:'seven_day'}),group:'A'}
+    const groups=quotaGroups([row,{...row,window:'five_hour'},{...row,group:'B'}])
+    expect(groups.map(item=>[item.name,item.windows.map(x=>x.window)])).toEqual([['A',['five_hour','seven_day']],['B',['seven_day']]])
+  })
+
+  it('shows primary quotas without waiting for historical usage and never revives a failed checked account reading',async()=>{
+    const data=fixture(), now=at(0)
+    data.limits=[limit({usedPct:20,at:now}),limit({model:'codex',usedPct:30,at:now})]
+    vi.mocked(api.usage).mockImplementation(()=>new Promise(()=>{}))
+    render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[
+      {model:'claude',at:now,signedIn:false,supported:false,readings:[]},
+      {model:'codex',at:now,signedIn:true,supported:true,readings:[]}
+    ]}/>)
+    const quotas=within(screen.getByRole('list',{name:'Limits of your subscriptions'}))
+    expect(quotas.queryAllByRole('progressbar')).toHaveLength(0)
+    expect(quotas.getByText('Not signed in')).toBeTruthy();expect(quotas.getByText('No quota reported')).toBeTruthy()
+    expect(screen.getByRole('button',{name:'Refresh subscription quotas'})).toBeTruthy()
+    expect(screen.getByText('Loading usage…')).toBeTruthy()
+  })
+
+  it('shows no bar for what nobody reported or what has started over since',async()=>{
+    const list=await show([limit({over:true,resetsAt:at(-HOUR)}),limit({window:'seven_day',resetsAt:at(HOUR)}),limit({model:'codex',window:undefined,reached:true,resetsAt:at(HOUR)})])
+    expect(list.getByText('Started over since').closest('.limit-window')!.textContent).toMatch(/How much is used now comes with the next answer\./)
+    expect(list.getByText('Not reported')).toBeTruthy()
+    const bars=list.queryAllByRole('progressbar');expect(bars).toHaveLength(0);expect(list.getByText('Limit reached')).toBeTruthy()
+  })
+
+  it('shows none without a program, and says so when nothing has come yet',async()=>{
+    expect((await show([])).getAllByText('No quota reported')[0]).toBeTruthy()
+    cleanup()
+    const data=fixture();data.models=data.models.filter(({kind})=>kind!=='cli')
+    vi.mocked(api.usage).mockResolvedValue(report())
+    render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>);await screen.findByText('Reported spend')
+    expect(screen.queryByText('Limits of your subscriptions')).toBeNull()
+  })
+
+  it('names the limit and the reset in the list of requests, in the language of the app',async()=>{
+    const resetsAt=at(HOUR), limited={...report(),calls:[call('1',{status:'limit',error:'Claude: Its weekly limit is used up. It resets on Dec 1, 1:00 PM.',limit:{window:'seven_day',resetsAt}})]}
+    vi.mocked(api.usage).mockResolvedValue(limited)
+    act(()=>initializeI18n().setPreference('ko'))
+    render(<UsageView data={fixture()} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>)
+    expect(await screen.findByText(`주간 한도 도달 · ${formatMoment('ko',resetsAt)} 초기화`)).toBeTruthy()
+    expect(errorText('Claude: Its weekly limit is used up.',{key:'{name}: {reason}',params:{name:'Claude',reason:limitText({window:'seven_day',resetsAt})}},'ja')).toBe(`Claude:週間の上限に達しました。${formatMoment('ja',resetsAt)}にリセットされます。`)
+  })
+
+  it('has one line under an answer that came from another model, now and when the chat is opened again',async()=>{
+    const resetsAt=at(3*HOUR), line=`Claude: 5-hour limit reached · resets ${formatMoment('en',resetsAt)} · Codex answered instead`
+    const routing={task:'chat' as const,reason:'First available in your list for chat.',skipped:[{model:'claude',reason:'…',limit:{window:'five_hour' as const,resetsAt}},{model:'grok',reason:'It is not available.'}]}
+    const conversation={id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''}
+    const daemon=mockHome(fixture().workspaceKey)
+    daemon.ask.mockImplementation(async req=>daemon.accept(req,{conversation,reply:'Answer',modelUsed:'codex',contextSnippets:[],routing}))
+    const home=()=><HomeView data={fixture()} refresh={vi.fn(async()=>{})} visible picked="" defaultModel="auto" selectModel={vi.fn()}/>
+    const view=render(home())
+    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
+    fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});fireEvent.click(screen.getByRole('button',{name:'Send message'}))
+    expect(await screen.findByText(line)).toBeTruthy()
+    view.unmount()
+    daemon.set({conversation,turns:[{message:'Hello',reply:'Answer',modelUsed:'codex',onDevice:false,context:[],files:[],createdAt:'',routing:{...routing,skipped:[{model:'claude',reason:'…',limit:{}}]}}]})
+    render(home())
+    expect(await screen.findByText('Claude: Limit reached · reset time not known · Codex answered instead')).toBeTruthy()
+    expect(screen.queryByText(line)).toBeNull()
+  })
+})
+
 describe('compact usage and chat routing',()=>{
-  it('shows the budget, opens Usage, and from there the model settings',async()=>{
+  it('shows last reported subscription quotas, opens Usage, and from there the model settings',async()=>{
+    const data=fixture(), now=Date.now(), at=new Date(now-60_000).toISOString()
+    data.limits=[{model:'claude',window:'five_hour',at,usedPct:25,reached:false,over:false,room:false},
+      {model:'claude',window:'seven_day',at,usedPct:70,reached:false,over:false,room:false}]
+    data.providerActivity=[{model:'codex',at}]
+    vi.mocked(api.bootstrap).mockResolvedValue(data)
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     const indicator=screen.getByRole('button',{name:/Open usage dashboard/})
-    expect(indicator.className).toContain('status-warning');expect(indicator.textContent).toContain('80%');expect(indicator.textContent).toContain('Incomplete')
+    expect(within(screen.getByRole('navigation')).queryByRole('button',{name:'Usage'})).toBeNull()
+    expect(within(indicator).getByText('75% left')).toBeTruthy();expect(within(indicator).getByText('30% left')).toBeTruthy()
+    expect(indicator.querySelectorAll('progress')).toHaveLength(2)
+    expect(within(indicator).getByText('Codex')).toBeTruthy();expect(within(indicator).getByText('No quota reported')).toBeTruthy()
+    expect(indicator.textContent).not.toContain('$');expect(indicator.textContent).not.toContain('80%')
     fireEvent.click(indicator);await screen.findByText('Reported spend')
-    expect(screen.getByRole('main',{name:'Usage'})).toBeTruthy()
+    const main=screen.getByRole('main',{name:'Usage'})
+    const pane=within(main).getByRole('region',{name:'Usage overview'})
+    expect(pane.classList.contains('usage-page')).toBe(true)
+    expect(pane.tabIndex).toBe(0)
+    expect(pane.contains(screen.getByRole('radio',{name:'Usage'}))).toBe(false)
+    expect(pane.contains(screen.getByRole('region',{name:'Recent requests'}))).toBe(true)
+    const summary=within(pane).getAllByText('View as table')[0]
+    expect(summary.closest('details')?.querySelector('.table-wrap')?.getAttribute('tabindex')).toBe('0')
     fireEvent.click(screen.getByRole('button',{name:/Open model routing settings/}))
     expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
   })
@@ -184,29 +345,109 @@ describe('compact usage and chat routing',()=>{
     } finally { act(()=>initializeTheme().setTextSize('default')) }
   })
 
-  it('shows the amount without a budget, and nothing when switched off',async()=>{
+  it('does not fabricate quotas for installed programs; hides only details when switched off',async()=>{
     const data=fixture();data.budget={...budget,limitUsd:0,spentUsd:1.5,warning:false}
     vi.mocked(api.bootstrap).mockResolvedValue(data)
     const {unmount}=render(<App/>);await screen.findByRole('heading',{name:'Home'})
     const indicator=screen.getByRole('button',{name:/Open usage dashboard/})
-    expect(indicator.textContent).toContain('$1.50');expect(within(indicator).queryByRole('progressbar')).toBeNull()
+    expect(within(indicator).getByText('No quota reported')).toBeTruthy()
+    expect(indicator.textContent).not.toContain('$1.50');expect(indicator.textContent).not.toContain('Claude');expect(indicator.querySelectorAll('progress')).toHaveLength(0)
     unmount();data.settings.usage.showCompactIndicator=false
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    expect(screen.queryByRole('button',{name:/Open usage dashboard/})).toBeNull()
-    expect(within(screen.getByRole('navigation')).getByRole('button',{name:'Usage'})).toBeTruthy()
+    const plain=screen.getByRole('button',{name:'Usage Open usage dashboard'})
+    expect(within(plain).queryByText('No quota reported')).toBeNull()
+    expect(within(screen.getByRole('navigation')).queryByRole('button',{name:'Usage'})).toBeNull()
+    fireEvent.click(plain);expect(await screen.findByRole('heading',{name:'Usage'})).toBeTruthy()
+  })
+
+  it('keeps weekly-only, reset, stale and unreported readings distinct without fabricating a percentage',()=>{
+    const now=Date.now(), at=new Date(now-60_000).toISOString(), old=new Date(now-3_600_000).toISOString()
+    const data=fixture();data.models.push({id:'grok',name:'Grok',kind:'cli',available:true,note:''})
+    data.limits=[{model:'grok',window:'seven_day',at,usedPct:33,reached:false,over:false,room:false},
+      {model:'claude',window:'seven_day',at:old,usedPct:15,reached:false,over:false,room:false},
+      {model:'claude',window:'five_hour',at,usedPct:99,reached:false,over:false,room:false,resetsAt:new Date(now-1000).toISOString()},
+      {model:'codex',at,reached:true,over:false,room:false}]
+    const {container}=render(<CompactUsage data={data} current={false} open={vi.fn()}/>)
+    const rows=[...container.querySelectorAll('.compact-quota-provider')]
+    const grok=rows.find(row=>row.textContent?.startsWith('Grok'))!
+    expect(grok.textContent).toContain('weekly67% left');expect(grok.textContent).not.toContain('5-hour')
+    expect(grok.querySelectorAll('progress')).toHaveLength(1)
+    expect(screen.getByText('Report is stale')).toBeTruthy();expect(screen.getByText('Started over since')).toBeTruthy();expect(screen.getByText('Limit reached')).toBeTruthy()
+    expect(container.querySelectorAll('progress')).toHaveLength(1);expect(container.textContent).not.toContain('85% left');expect(container.textContent).not.toContain('0% left')
+  })
+
+  it('refreshes real-provider quota data after startup and explicit refresh in the shared footer without claiming unsupported quota',async()=>{
+    const now=new Date().toISOString(), data=fixture()
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',available:true,note:''})
+    vi.mocked(api.bootstrap).mockResolvedValue(data)
+    const get=vi.spyOn(api,'subscriptionQuotas').mockResolvedValue([
+      {model:'codex',at:now,signedIn:true,supported:true,readings:[{model:'codex',window:'seven_day',at:now,usedPct:26,over:false,reached:false,room:false}]},
+      {model:'claude',at:now,signedIn:true,supported:false,readings:[]},
+      {model:'agy',at:now,signedIn:true,supported:true,readings:[{model:'agy',group:'Gemini Example',window:'five_hour',at:now,usedPct:50,over:false,reached:false,room:false}]},
+    ])
+    const {container}=render(<App/>)
+    await screen.findByRole('heading',{name:'Home'})
+    await waitFor(()=>expect(get).toHaveBeenCalledTimes(1))
+    expect(get.mock.calls[0]?.[1]).toBe(true)
+    await waitFor(()=>expect(container.querySelector('.compact-usage')?.textContent).toContain('74% left'))
+    fireEvent.click(screen.getByRole('button',{name:/^Usage.*Open usage dashboard$/}))
+    const refresh=await screen.findByRole('button',{name:'Refresh subscription quotas'})
+    expect(get).toHaveBeenCalledTimes(1)
+    fireEvent.click(refresh)
+    await waitFor(()=>expect(container.querySelector('.compact-usage')?.textContent).toContain('74% left'))
+    expect(container.querySelector('.compact-usage')?.textContent).toContain('Gemini Example')
+    expect(container.querySelector('.compact-usage')?.textContent).toContain('No quota reported')
+    await waitFor(()=>expect(get).toHaveBeenCalledTimes(2))
+    expect(get.mock.calls[1]?.[1]).toBe(false)
+  })
+
+  it('keeps grouped footer names once, visually compact but accessible exact percentage',()=>{
+    const data=fixture(),now=new Date().toISOString();data.models.push({id:'agy',name:'Gemini',kind:'cli',available:true,note:''})
+    const group='Gemini extremely long distinct group name'
+    const {container}=render(<CompactUsage data={data} current={false} open={vi.fn()} live={[{model:'agy',at:now,signedIn:true,supported:true,readings:[
+      {model:'agy',group,window:'seven_day',at:now,usedPct:99.875,over:false,reached:false,room:false},
+      {model:'agy',group,window:'five_hour',at:now,usedPct:0.125,over:false,reached:false,room:false}
+    ]}]}/>)
+    expect(screen.getAllByText(group)).toHaveLength(1);expect(screen.getByText('<1% left')).toBeTruthy();expect(screen.getByText('>99% left')).toBeTruthy()
+    expect(screen.getByText('0.125% left').className).toBe('sr-only');expect(screen.getByText('99.875% left').className).toBe('sr-only')
+    const bars=[...container.querySelectorAll('progress')];expect(bars.map(bar=>bar.value)).toEqual([99.875,0.125])
+    expect(bars.every(bar=>bar.getAttribute('aria-hidden')==='true')).toBe(true)
+  })
+
+  it('bounds the compact preview by complete provider groups in the configured order',()=>{
+    const data=fixture(), at=new Date().toISOString()
+    data.models.push({id:'grok',name:'Grok',kind:'cli',available:true,note:''})
+    data.settings.models.providerPriority=['grok','claude','codex']
+    data.limits=['grok','claude','codex'].flatMap(model=>(['five_hour','seven_day','seven_day_sonnet'] as const).map(window=>({model,window,at,usedPct:20,reached:false,over:false,room:false})))
+    const {container}=render(<CompactUsage data={data} current={false} open={vi.fn()}/>)
+    expect([...container.querySelectorAll('.compact-quota-name')].map(el=>el.textContent)).toEqual(['Grok','Claude'])
+    expect(container.querySelectorAll('progress')).toHaveLength(6);expect(screen.getByText('1 more services in Usage')).toBeTruthy()
+  })
+
+  it('expires displayed quotas conservatively at reset or local freshness boundary',()=>{
+    const now=Date.now(), base:ModelLimit={model:'claude',window:'five_hour',at:new Date(now-1000).toISOString(),usedPct:40,reached:false,over:false,room:false}
+    expect(compactQuotaState(base,now)).toEqual({kind:'remaining',percent:60})
+    expect(compactQuotaState({...base,resetsAt:new Date(now).toISOString()},now)).toEqual({kind:'reset'})
+    expect(compactQuotaState({...base,at:new Date(now-3600000).toISOString()},now)).toEqual({kind:'stale'})
+    expect(compactQuotaState({...base,usedPct:undefined},now)).toEqual({kind:'unknown'})
+    expect(compactQuotaState({...base,usedPct:NaN},now)).toEqual({kind:'unknown'})
+    expect(compactQuotaState({...base,usedPct:undefined,reached:true},now)).toEqual({kind:'reached'})
+    expect(compactQuotaState({...base,at:new Date(now+1000).toISOString()},now)).toEqual({kind:'stale'})
   })
 
   it('offers Auto once and says why it picked a model',async()=>{
     const select=vi.fn(), refresh=vi.fn(async()=>{})
-    vi.spyOn(api,'chat').mockResolvedValue({conversation:{id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''},reply:'Answer',modelUsed:'claude',contextSnippets:[],routing:{task:'chat',reason:'First available in your list for chat.',skipped:[]}})
+    const daemon=mockHome(fixture().workspaceKey)
+    daemon.ask.mockImplementation(async req=>daemon.accept(req,{reply:'Answer',modelUsed:'claude',contextSnippets:[],routing:{task:'chat',reason:'First available in your list for chat.',skipped:[]}}))
     render(<HomeView data={fixture()} refresh={refresh} visible picked="" defaultModel="auto" selectModel={select}/>)
+    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
     const picker=screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
     expect([...picker.options].filter(option=>option.value==='auto')).toHaveLength(1)
     fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
     fireEvent.click(screen.getByRole('button',{name:'Send message'}))
     expect(await screen.findByText('First available in your list for chat.')).toBeTruthy()
-    expect(api.chat).toHaveBeenCalledWith('Hello',undefined,[],false,undefined)
-    fireEvent.change(picker,{target:{value:'claude'}});expect(select).toHaveBeenCalledWith('claude')
+    expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'Hello',attachmentIds:[],onDevice:false,expectedRevision:expect.any(Number)}))
+    fireEvent.change(picker,{target:{value:'claude'}});await waitFor(()=>expect(daemon.read().draft.modelId).toBe('claude'));expect(select).toHaveBeenLastCalledWith('claude')
   })
 })
 
@@ -214,7 +455,7 @@ it('opens the list of what was sent from Usage and from Settings', async () => {
   const sent = vi.spyOn(api, 'sent').mockResolvedValue({ entries: [], names: [] })
   render(<App/>); await screen.findByRole('heading', { name: 'Home' })
   fireEvent.click(screen.getAllByRole('button', { name: /^Settings/ })[0]!); fireEvent.click(screen.getByRole('tab', { name: 'Privacy & Security' })); fireEvent.click(screen.getByRole('button', { name: 'Open the list' }))
-  expect(await screen.findByRole('heading', { name: 'What leaves your computer' })).toBeTruthy(); expect(screen.queryByRole('dialog')).toBeNull(); expect(sent).toHaveBeenCalled()
+  expect(await screen.findByRole('heading', { name: 'What leaves your computer' })).toBeTruthy(); expect(screen.getByRole('region',{name:'What leaves your computer'}).classList.contains('usage-page')).toBe(true); expect(screen.queryByRole('dialog')).toBeNull(); expect(sent).toHaveBeenCalled()
   fireEvent.click(screen.getByRole('radio', { name: 'Usage' })); expect(await screen.findByRole('heading', { name: 'Usage overview' })).toBeTruthy()
   fireEvent.click(screen.getByRole('radio', { name: 'What leaves your computer' })); expect(await screen.findByText('Nothing here.')).toBeTruthy()
 })

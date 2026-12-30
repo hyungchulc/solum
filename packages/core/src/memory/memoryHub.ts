@@ -8,12 +8,13 @@ import { LlmWikiAdapter } from "./llmWiki.js";
 import type { RetrievalOptions } from "./retrieval.js";
 import { openStore, PluginAdapter, readManifest, type MemoryStore } from "./plugin.js";
 import { isSafeMode } from "../recovery/recovery.js";
+import { IncognitoError } from "../incognito/session.js";
 import { told } from "../texts.js";
 
-function builtIn(kind: MemorySystemKind, rootDir: string, onAudit?: MemoryAudit): MemoryAdapter {
+function builtIn(kind: MemorySystemKind, rootDir: string, onAudit: MemoryAudit | undefined, workspaceDir: string): MemoryAdapter {
   switch (kind) {
-    case "memory-forest": return new MemoryForestAdapter(rootDir, onAudit);
-    case "llm-wiki": return new LlmWikiAdapter(rootDir, onAudit);
+    case "memory-forest": return new MemoryForestAdapter(rootDir, onAudit, workspaceDir);
+    case "llm-wiki": return new LlmWikiAdapter(rootDir, onAudit, workspaceDir);
     default: throw new Error("Unknown memory system");
   }
 }
@@ -28,7 +29,7 @@ const unreachable = (dir: string) =>
 function whileAway(adapter: MemoryAdapter, dir: string): MemoryAdapter {
   const refuse = async (): Promise<never> => { throw unreachable(dir); };
   const changed: Partial<MemoryAdapter> = {
-    proposeWrite: refuse, commitWrite: refuse, rejectWrite: refuse, rollback: refuse, exportEntries: refuse, importEntries: refuse,
+    proposeWrite: refuse, proposeAll: refuse, commitWrite: refuse, rejectWrite: refuse, rollback: refuse, exportEntries: refuse, importEntries: refuse,
     upsertImportedCapture: refuse,
     status: async () => ({ ...(await adapter.status()), unavailableDir: dir }),
   };
@@ -60,6 +61,8 @@ export class MemoryHub {
   private count = 0;
   /** How to search one system. Asked before each search. Without it, a search goes by words alone. */
   retrieval?: (kind: MemorySystemKind) => RetrievalOptions & { limit: number };
+  /** While Solum is incognito, only what the user writes gets in. Asked right before each proposal. */
+  incognito?: () => boolean;
 
   constructor(
     private readonly workspaceDir: string,
@@ -72,7 +75,7 @@ export class MemoryHub {
   }
 
   private builtIn(kind: MemorySystemKind) {
-    return builtIn(kind, join(this.workspaceDir, kind), this.onAudit);
+    return builtIn(kind, join(this.workspaceDir, kind), this.onAudit, this.workspaceDir);
   }
 
   registerAdapter(adapter: MemoryAdapter) {
@@ -166,7 +169,7 @@ export class MemoryHub {
   }
 
   private pluginAdapter(kind: MemorySystemKind, name: string, store: MemoryStore) {
-    return new PluginAdapter(kind, name, this.pluginState(kind), store, this.onAudit);
+    return new PluginAdapter(kind, name, this.pluginState(kind), store, this.onAudit, this.workspaceDir);
   }
 
   private pluginState(kind: MemorySystemKind) { return join(this.workspaceDir, "memory-plugins", pluginId(kind)); }
@@ -228,6 +231,14 @@ export class MemoryHub {
     return this.switchSystem(kind);
   }
 
+  /** Goes back to the folder in the workspace. Nothing in the connected one is changed. `newest` is as for `useFolder`. */
+  async leaveFolder(kind: MemorySystemKind, newest = () => true) {
+    const adapter = this.builtIn(kind);
+    await adapter.init();
+    if (!newest()) return;
+    this.registerAdapter(adapter);
+  }
+
   private async openExisting(kind: MemorySystemKind, rootDir: string, options: AgentForestOptions) {
     const names = await readdir(rootDir);
     if (await isAgentForest(rootDir)) {
@@ -239,7 +250,7 @@ export class MemoryHub {
     if (names.some((name) => name !== ".DS_Store") && !names.some((name) => expected.includes(name))) {
       throw told(Error, "This folder holds other files and no {kind} pages: {folder}", { kind, folder: rootDir });
     }
-    return builtIn(kind, rootDir, this.onAudit);
+    return builtIn(kind, rootDir, this.onAudit, this.workspaceDir);
   }
 
   async migrate(fromKind: MemorySystemKind, toKind: MemorySystemKind, actor: string) {
@@ -252,15 +263,20 @@ export class MemoryHub {
 
   status() { return this.active.status(); }
   /** Searches the way the user chose. */
-  search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}) {
+  search(query: string, options: { limit?: number; layer?: MemoryLayer; only?: (path: string) => boolean } = {}) {
     const { limit, ...retrieval } = this.retrieval?.(this.activeKind) ?? {};
+    // The vectors are those of all pages, and a search with some of them would throw the others away.
+    if (options.only && "similar" in retrieval) delete retrieval.similar;
     return this.active.search(query, {
       ...options, limit: options.limit ?? limit, ...("mode" in retrieval && { retrieval: retrieval as RetrievalOptions }),
     });
   }
   read(...args: Parameters<MemoryAdapter["read"]>) { return this.active.read(...args); }
   timeline(...args: Parameters<MemoryAdapter["timeline"]>) { return this.active.timeline(...args); }
-  proposeWrite(...args: Parameters<MemoryAdapter["proposeWrite"]>) { return this.active.proposeWrite(...args); }
+  async proposeWrite(...args: Parameters<MemoryAdapter["proposeWrite"]>) {
+    if (args[0].provenance !== "user_direct" && this.incognito?.()) throw told(IncognitoError, "Solum is incognito, so this waits until you leave that. Nothing was saved.");
+    return this.active.proposeWrite(...args);
+  }
   commitWrite(...args: Parameters<MemoryAdapter["commitWrite"]>) { return this.active.commitWrite(...args); }
   rejectWrite(...args: Parameters<MemoryAdapter["rejectWrite"]>) { return this.active.rejectWrite(...args); }
   rollback(...args: Parameters<MemoryAdapter["rollback"]>) { return this.active.rollback(...args); }

@@ -1,0 +1,233 @@
+# Durable Task admission (first slice of #219)
+
+`TaskAdmissions` is a core-only store for recording a direct request that intends work. It creates a visible One DB Task and a canonical admission row atomically. **Admitted does not mean executable, running, or approved to send.** There is no Home route, automatic classifier, worker claim, scheduler integration, provider request, reservation, or remote inbox dispatch in this slice.
+
+## Contract
+
+A future trusted Home boundary supplies the actual direct-user request and caller-owned policy snapshot, never an authority object accepted from model output or a raw request body. Admission checks the current workspace generation/path key within the transaction, exact known per-recipient model/destination identities and approved input-reference digests, local-only scope, bounded worker graph/concurrency/deadlines, and aggregate/per-role token and cost budgets. The main model and worker models are independent; several different providers may be admitted in the same plan, or workers may share a model. Budget values are integer caps: zero means zero. This validates a plan, not reservations or actual usage guarantees.
+
+The direct request's text is stored once as the Task body; the ledger stores a submission ID, canonical admission digest, original policy revision, model plan and linked Task ID. A repeated identical submission returns the original row across connections and restart; another request or workspace generation cannot reuse the same ID. A supplied conversation ID must exist in the same workspace. Plan inputs are exact references with digests, not automatically gathered chat history, notes, attachments, or model output. Unknown future worker-result payloads will need a separate approved scope/receipt contract; this slice does not authorize their automatic redistribution. Worker instructions in the plan are a proposed scoped payload, not permission to use a tool, run code, communicate or authorize extra recipients.
+
+## Lifecycle
+
+- `admitted`: immutable plan and visible Task. Future execution must claim and reserve atomically from a fresh queue snapshot, recheck current policy and actual destination immediately before every call, and record pending-before-launch/receipt. Nothing in this store grants execution authority.
+- `held`: stale policy, changed Task body/title/type/status, copied/restored workspace, or uncertain receipt. No method can return it to admitted. A fresh separately authorized request must use a new ID. A generic Task properties edit cannot replace the plan. Policy is checked again on an identical replay; narrowed grants or changed revision hold the existing plan, not replace it. A future dispatcher must also check current policy without requiring a replay.
+- `cancelled`: terminal, preserving an uncertainty marker if present. The Task projection can be archived, but editing or restoring it does not resume work. Deleting/trashing the Task cancels its admission and clears plan payload, retaining only the minimal admission identity/digest/state tombstone to prevent replay. A restored Task gets no plan back. Copy/restore generation mismatch holds old admissions on store read/admit; the later dispatcher must settle this condition before considering any claim.
+
+The store has no automatic retry, scheduling, external cancellation guarantee or worker result aggregator. A future dispatch layer must reuse `planQueue` (#268), the durable Home policy/verified local destination (#351/#353), exact recipient and action permissions, and the existing per-attempt sent/usage receipt semantics. It must reserve aggregate capacities/budgets before launching independent workers, hold uncertain delivery, and expose run/worker state to Task and the #342 Live Activity projection. No general MCP or generic record-edit route may create execution authority.
+
+## Adapter-injected dispatcher (second slice)
+
+`TaskDispatch` stacks on the admission ledger. It initializes minimal worker-state rows, uses the existing `planQueue` candidate/wait logic, and claims/reserves each worker atomically in SQLite. The main model budget remains set aside; each worker's full approved cap is reserved even if usage is unknown, so independent attempts cannot overbook the run. Claims have a fixed per-worker deadline/lease and owner ID. No automatic retry or fallback exists, even when a worker is held or fails. Capacity is per admitted run, not a workspace-global or provider-wide hard quota; a future shared scheduler must add those reservations. A provider can exceed a cap it cannot enforce, so an actual reported overrun is documented and blocks further queued dispatch rather than pretending the cap was guaranteed.
+
+A **trusted** adapter receives only the one canonical worker plan, with abort signal and `check(actualDestination)`. The adapter must call this exactly once immediately before the actual request bytes, after positive local verification where required, and obey the result. The gate transaction checks current workspace generation, immutable Task digest, direct-user policy revision, exact current recipient/input authorization, lease, claim ownership and budget; it commits `sending` before a call can go out. The gate is not a sandbox for arbitrary adapters. Real adapters must also validate actual payload digests/data classes, use #351/#353's final Home/local checks and existing SentLog/UsageLog for provider receipts, and independently authorize any external action. No actual provider adapter is wired here.
+
+The injected coordinator starts all independent ready workers up to capacity and refills a freed slot as soon as any finishes. A single worker's destination refusal/uncertain receipt does not block unrelated work; a changed whole-admission policy conservatively holds the run. Cancellation persists first, then signals owned in-process attempts; other-process/remote calls may already have started. A hung adapter is bounded by its deadline, gets an abort signal and cannot block unrelated work. Expired claims and missing receipts are held uncertain; no automated re-dispatch. A late definitive response records its result/usage and receipt timestamp without changing held/cancelled state or the original terminal timestamp. A Task deletion clears plan and worker result payloads even if a late response arrives. Results are opaque untrusted text, not instructions or memory writes. The worker receipt exposes model/destination (while the plan exists), status/reason, sent/lease/terminal/receipt timestamps, reserved/observed budgets, uncertainty and late marker for later Task/Live Activity projection.
+
+## Trusted provider-default CLI adapter (third slice)
+
+`taskModelAdapter` exercises the existing `runRouted` path with a single explicitly pinned **provider-default CLI route** (Codex or Claude only in this slice), not a model-version guarantee. The approved direct request and canonical worker instruction are the only payload; the preview digest binds the exact system, prompt, worker/run identity, model/destination and worker budget. A trusted caller must grant that exact digest and accept non-enforceable CLI budget limits; the adapter rechecks both at the final pre-start callback, and the dispatcher rechecks the admission authority and exact destination. No implicit history, workspace search, tool results, standing rules, other worker results, record/attachment contents, or web/tools are added. Scoped record/attachment/result resolvers, positively verified local Ollama (#353), Grok/other CLI routes and independent named model/effort choice (#303) are not implemented in this adapter.
+
+The one invocation uses the existing SentLog/UsageLog and passes `once` for durable agent tasks. Claude's runner disables its documented internal retries; Codex has no verified equivalent and an ambiguous failure stays uncertain. The adapter preserves a proven `ModelError.unsent` as a held-unsent receipt, not permission to retry. Measured token and cost receipts are independently optional; unknown cost is not reported as zero. An external CLI budget cannot be guaranteed: nonzero approved caps and explicit soft-bound acceptance are required, and a measured overrun blocks further workers. There is no automatic fallback. This is still core-only and not wired to Home; shared workspace/provider-wide reservation and reviewed named model/effort integration remain necessary before automatic production fan-out.
+
+### Explicit managed desktop lifecycle (stacked after the CLI adapter)
+
+This is an API boundary, not a finished Tasks screen or a Home delegation policy.
+The managed daemon accepts authenticated requests only, with the exact current
+`X-Solum-Workspace` and explicit `X-Solum-Request: 1` headers. An unmanaged
+local REST caller or the MCP bridge cannot use these endpoints.
+
+- `POST /api/task-runs`: an explicit direct-user-approved plan (the canonical
+  admission request); creates the inert Task and admission ledger. No model is
+  called. A repeated identical submission gets the same admission.
+- `GET /api/task-runs/:id`: the current admission, worker status/receipts,
+  durable start status, and exact system/prompt/destination/digest preview if
+  the plan can still be started. This is local inspection, not permission.
+- `POST /api/task-runs/:id/start`: only once and only after the desktop has
+  shown every actual worker payload and the user has approved the complete
+  exact digest set, destinations, and accepted soft cost/token bounds.
+  Body: `{payloadDigests: string[], acceptsSoftBudget: true}`. A changed
+  workspace, policy revision, edited/deleted Task, recipient or payload
+  refuses/holds the attempt. The call waits for worker completion; separate
+  GETs can observe progress while it runs. Disconnect cancels the run.
+- `POST /api/task-runs/:id/cancel`: empty body, marks the Task cancelled and
+  stops owned attempts where possible. It never grants a second attempt.
+
+An authenticated managed desktop is the direct-user trust boundary, not an
+attestation that an arbitrary local client showed a consent dialog. The future
+desktop flow must actually display the exact approval; it must not use a
+generated digest as automatic consent. Home, inbound agent/MCP, automated
+task creation and standing worker permission are intentionally not wired here.
+The next integration must distinguish an inert automatic Task proposal from an
+execution grant, use a fresh trusted user-approved scope, and keep the current
+pre-send destination/once checks.
+
+For this initial conservative API, one active run per workspace is admitted
+for execution across processes using a SQLite write lock, while up to four
+workers (at most two per supported provider) can run concurrently within it.
+Only existing provider-default Claude/Codex CLI worker destinations with direct
+request inputs are supported; the main model allocation is reserved but the
+main coordinator itself is not executed yet. Local-only/unknown routes,
+fallback, retrieved data and attachments are not silently sent elsewhere.
+
+The configured monthly cost budget must be positive and sufficient. Each
+Task start charges its full reserved cost for the period, plus the existing
+recorded spend, and configured provider token limits are checked against
+reserved and recorded usage. This intentionally overcounts some known use
+rather than freeing an uncertain reservation. The provider contracts enforce
+neither a hard dollar/token ceiling nor an exact underlying model version;
+unknown charges and independent Home/scheduler/CLI calls outside this
+coordinator mean these are conservative Task-admission bounds, not a universal
+provider/account quota. A crash or uncertain outcome blocks further Task
+starts rather than replaying them; reconciliation and releasing confirmed
+reservations need an explicit separate design. No automatic resume or
+reconciliation is supplied by this endpoint.
+
+Synthetic tests use isolated fake Claude/Codex executables that must overlap
+to succeed, independent SQLite connections, managed HTTP proof, stale target
+and revision rejection, cancellation, and cumulative cost/token reservation
+checks. No actual provider, accounts, personal data or native UI was used.
+
+### Typed selected-LLM planner seam (next slice)
+
+The selected LLM, not a keyword matcher, may choose the local `plan_task`
+tool when a trusted direct conversation turn has opted into automatic Task
+creation. The host constructs a `TaskPlannerScope` from the *current direct
+user turn*, canonical conversation/session ID, selected main destination,
+allowlisted worker recipient IDs (exact destination mapping), and explicit
+worker count, concurrency, token/cost bounds. It checks current scope again;
+no imported message, meeting, inbound agent or tool result may manufacture
+that capability. `taskPlannerOffer` lists the choices and typed input.
+Model output can choose title, worker roles/instructions, opaque recipient IDs,
+dependencies, deadlines and smaller budgets only. It cannot choose workspace,
+conversation, submission ID, raw direct request, arbitrary model/host,
+fallback, additional context refs, dispatch flags or grants. The stable host
+turn ID produces one admission identity, so changed replay is rejected.
+The current adapter supports only previously reviewed Claude/Codex default
+worker routes and refuses local-only mode rather than silently using a remote.
+
+The internal `TaskLifecycle.admitPlanned` handler creates an inert visible
+Task in the same canonical conversation. It must never be registered as a
+generic MCP/remote tool. A future chat loop can proceed with the local Task
+receipt, while displaying the exact worker payload preview in that same
+conversation. `startPlanned` is a separate trusted handler: an already
+established exact current user payload grant must cover every worker, the
+recipient and soft-budget acceptance; that same host-owned grant and turn
+scope is checked again at each actual pre-send transition. A model-produced
+digest or "approved" boolean is not a grant, and no standing "can create
+Tasks" preference authorizes an outside send. These are integration seams:
+there is no production Home registration, persistent opt-in UI, user consent
+dialog, named model choice, local model dispatch or result aggregation yet.
+
+### Managed Home selected-LLM proposal
+
+The authenticated canonical Home/Timeline direct-turn route now offers
+`plan_task` by default for explicit substantial work requests (Models →
+Automatically propose Tasks can switch it off). The selected LLM makes one
+bounded JSON decision before previous turns, rolling synopsis, workspace
+reads, attachments, web or external tool results are present. For ordinary
+questions it says `done` and continues the normal pinned chat. This is a
+separate small decision on the same selected provider/model route, not a new
+conversation or a keyword classifier. Local-only turns and explicit local
+Ollama/Solum Local, attachments, previous MCP tool results, unavailable
+approved recipient inventory and recovery-only startup do not offer it.
+
+The host supplies the active direct turn ID, exact canonical conversation,
+workspace generation, current model policy and available configured worker
+recipient choices (only provider-default Claude/Codex are supported). The
+model cannot provide the user message, grant, worker input references,
+arbitrary recipients, dispatch or fallback. A plan outside that scope is
+discarded. The actual model decision produces a pending local proposal; only
+the trusted canonical conversation host commits the visible Task and its
+structured receipt in one SQLite write transaction, checking the live turn
+claim, current settings generation, direct message and turn count. Cancelled,
+stale, replayed, or failed receipt transactions create neither a Task nor a
+chat receipt. The model receives no history or private attached context in
+the task planning request; workers receive nothing at all until separately
+authorized.
+
+The stored `ToolStep.taskProposal` receipt identifies the Task/run and says
+`admitted / not_started`. The managed UI can inspect the current run via
+`taskRun(runId)` and render its exact worker payloads, destination, budget
+and current status. It must not treat that receipt or the selected LLM's
+decision as approval; `startTaskRun` still requires exact reviewed payload
+digests and explicit soft-budget acceptance, checked again by the dispatcher.
+A subsequent separate explicit start may use those approved workers. No
+worker invocation, automatic fallback, model-supplied approval, or result
+aggregation is made by this Home tool.
+
+### Live activity and native tray
+
+The existing live board combines its in-process chat/job/inbox entries with a
+read-only projection of durable managed Task admissions and worker receipts.
+An inert admission is one local waiting-for-approval row, never a running
+agent. After an exact start, queued or claimed-before-send workers wait;
+only an owned, nonexpired `sending` worker is shown as running, with the
+canonical approved provider identity. This marker is the last pre-send
+transition, not proof of provider delivery. The actual terminal receipt
+determines done, failed, cancelled, held or uncertain. Unowned starts after
+restart and expired/uncertain attempts require review and never replay; the
+inspection endpoint also presents unowned claims as held/uncertain rather
+than stale running rows. A finished run cannot still have a live queued
+worker. Known terminal finishes remain briefly, then disappear from recent
+activity; deleted Task projections never reappear. Waiting/uncertain counts
+are distinct from actual running workers.
+
+When the Task is linked to an in-progress One DB project, that explicit
+relation takes precedence. Otherwise the existing longest matching project
+title heuristic applies to the Task title only; worker role words do not
+invent a project relationship. Multiple waiting projects can be shown even
+while only one Task run is approved at a time. The activity view is bounded
+to 128 current/proposal candidates and a separate recent lane; it never
+returns raw worker prompts, outputs, credentials or the original user
+request. The fixed native tray status route adds only the boolean for a
+real currently owned sending worker to its existing agents indicator; it
+does not change native Timeline authority, reveal Task content, or call a
+waiting/uncertain task a running agent. No new native tray control is added.
+
+### Explicit acknowledgement of a terminal uncertain Task
+
+A lost/unknown worker receipt never becomes a new attempt. A durable terminal
+`uncertain` start blocks unrelated starts until the user explicitly acknowledges
+that its workers may already have received the request (and may still have
+external effects). This acknowledgement is **not** a successful result, proof
+of non-delivery, cancellation of an external action, a re-run, a new provider
+grant, or a release of any reserved token/cost budget.
+
+The authenticated managed workspace API exposes `GET /api/task-runs/reconciliation`
+for a bounded list of unresolved blockers (including Task tombstones), and
+`GET /api/task-runs/:id` includes its `reconciliation` preview. A preview contains
+minimal worker receipt state, possible-send/uncertain markers, recorded times,
+reservations and a SHA-256 digest of the exact durable start/admission/worker
+receipt and token reservation snapshot. Worker input and result text are not
+returned by the blocker list. The UI must show the exact run and possible delivery,
+explicitly ask whether the user accepts this uncertainty and wants to permit
+unrelated *separately reviewed* future Tasks, then send
+`POST /api/task-runs/:id/reconcile` with exactly `receiptDigest` and
+`acknowledgesPossibleDelivery:true`. Stale evidence (including a late receipt),
+wrong workspace, malformed receipt or missing explicit managed user request is
+refused; refresh and review again. An idempotent repeat of an already accepted
+exact digest does not change the acknowledgement timestamp.
+
+Only an actual durable terminal `uncertain` row with no live claimed/sending
+worker and known current-workspace evidence can be acknowledged. Missing or
+inconsistent token/cost reservation evidence is refused, rather than permitting a
+future budget check to undercount potentially sent work. A `running`
+row observed by an unrelated/restarted daemon is still ownership-unverified:
+it may be live in another process, so this API does not acknowledge it or
+manufacture a terminal outcome. An old workspace generation is likewise
+not silently cleared. Its blocker is shown only as a count, without exposing
+another workspace's Task identities. A future ownership recovery mechanism
+must establish exact evidence before allowing acknowledgement of such orphaned
+starts. The existing per-run inspection settles expired leases; the blocker list
+itself is read-only.
+
+The acknowledgement records time and digest in the original start row under
+one database write lock, leaves its state `uncertain`, preserves all worker
+receipts and budget reservations, and holds the admission permanently (or keeps
+it cancelled). The global start gate excludes only this acknowledged terminal
+unknown; every unrelated start still requires its own reviewed exact payloads,
+current policy and aggregate/per-provider/monthly budget checks. The acknowledged
+Task cannot be started again. The existing task receipt UI requires a separate
+explicit reconciliation control before this API is a usable product workflow;
+there is no automatic acknowledgement or model/MCP permission.

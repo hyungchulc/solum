@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb, type CreateRecordInput } from "./oneDb.js";
 import { RecordSearch } from "./recordSearch.js";
 
@@ -75,11 +75,27 @@ describe("RecordSearch", () => {
     expect(await ids("heron", { limit: 1 })).toHaveLength(1);
   });
 
+  it("takes a time without a zone as local, like everything else in the app", async () => {
+    vi.stubEnv("TZ", "Asia/Seoul");
+    try {
+      add("local", "Heron", { type: "task", dueAt: "2026-12-30T20:00:00" });
+      add("short", "Heron", { type: "task", dueAt: "2026-12-30T20:00" });
+      add("offset", "Heron", { type: "task", dueAt: "2026-12-30T06:00:00.500-05:00" });
+      add("utc", "Heron", { type: "task", dueAt: "2026-12-30T11:00:00.500Z" });
+      expect((await ids("heron", { since: "2026-12-30", until: "2026-12-30" })).sort()).toEqual(["local", "offset", "short", "utc"]);
+      expect((await ids("heron", { since: "2026-12-30T20:00:00", until: "2026-12-30T11:00:00Z" })).sort()).toEqual(["local", "short"]);
+      expect((await ids("heron", { since: "2026-12-30T11:00:00.500Z", until: "2026-12-30T11:00:00.500Z" })).sort()).toEqual(["offset", "utc"]);
+      expect(await ids("heron", { since: "2026-12-31" })).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("opens a saved search as it was, without records deleted since and without keeping their text", async () => {
     add("a", "The heron flies");
     add("b", "Heron");
     const hits = await search.search("heron");
-    const saved = search.save("heron", { type: "capture" }, hits);
+    const saved = search.save("heron", { type: "capture" }, hits)!;
     expect(saved).toMatchObject({ query: "heron", filters: { type: "capture" }, hitCount: 2 });
     add("c", "Heron");
     expect(search.reopen(saved.id)).toEqual({ search: saved, hits });
@@ -90,7 +106,7 @@ describe("RecordSearch", () => {
     // Another record under the same id, as an import can make, is not what the search found.
     add("a", "Something else");
     expect(search.reopen(saved.id)!.hits.map(({ recordId }) => recordId)).toEqual(["b"]);
-    expect(search.save("late", {}, [...hits, { ...hits[0]!, recordId: "gone" }]).hitCount).toBe(2);
+    expect(search.save("late", {}, [...hits, { ...hits[0]!, recordId: "gone" }])!.hitCount).toBe(2);
   });
 
   it("shows the line that matched in every spelling, or says that only the title, app or tags did", async () => {

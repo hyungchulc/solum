@@ -5,20 +5,36 @@ import { isImeEvent } from '../commandPalette'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { inLocale } from '../i18n/said'
 import { useApi } from '../workspace'
+import { saveFile } from '../desktopFiles'
 import { errorMessage, Modal, SegmentedControl } from './ui'
 import { encode } from './uploads'
+import { fields as recordFields } from './RecordHistory'
 
 type Tab = 'import' | 'export'
 type Scope = 'shown' | 'all' | 'chosen' | 'none'
 type Note = ImportPreview['notes'][number]
 
 const formats: Record<ImportPreview['format'], MessageKey> = { obsidian: 'An Obsidian vault', notion: 'An export of Notion', markdown: 'A folder with Markdown notes', solum: 'An export of Solum' }
-const actions: Record<Note['action'], MessageKey> = { create: 'New', copy: 'Under another name', duplicate: 'Here already', conflict: 'Skipped' }
-const totals: Record<Note['action'], MessageKey> = { create: 'New: {count}', copy: 'Under another name: {count}', duplicate: 'Here already: {count}', conflict: 'Skipped: {count}' }
-const reasons: Record<NonNullable<Note['because']>, MessageKey> = {
+const actions: Record<Note['action'], MessageKey> = { create: 'New', update: 'Brought up to date', copy: 'Under another name', duplicate: 'Here already', conflict: 'Skipped' }
+const totals: Record<Note['action'], MessageKey> = { create: 'New: {count}', update: 'Brought up to date: {count}', copy: 'Under another name: {count}', duplicate: 'Here already: {count}', conflict: 'Skipped: {count}' }
+const reasons: Record<Exclude<Note['because'], 'edited' | undefined>, MessageKey> = {
+  trash: 'You have deleted it in Solum. It is in the trash.',
   source: 'It was imported before, and has changed since.', title: 'There is a record with this title.', page: 'There is another page at this place.', record: 'The record that it was exported from is still here.',
 }
-const leftOut: Record<ImportPreview['leftOut'][number]['reason'], MessageKey> = { outside: 'It leads out of the folder.', name: 'Not every system takes its name.', link: 'It is a link to somewhere else.', encoding: 'Its text is not in UTF-8.' }
+const leftOut: Record<ImportPreview['leftOut'][number]['reason'], MessageKey> = { outside: 'It leads out of the folder.', name: 'Not every system takes its name.', link: 'It is a link to somewhere else.', encoding: 'Its text is not in UTF-8.',
+  unused: 'No page uses it.', twice: 'The same page is in the export twice. The other one is taken.' }
+const fields: Record<NonNullable<Note['fields']>[number], MessageKey> = { ...recordFields, partOf: 'Part of', files: 'Files' }
+type Difference = Note['differences'][number]['what'] | 'missing' | 'unclear'
+/** What is in Solum, but not as it was. */
+const otherwise = {
+  status: 'A status that Solum has no name for stays as a property.', guessed: 'Markdown and CSV do not say what kind a column is, so Solum tells it from the values. An HTML export says it.',
+  computed: 'Formulas and rollups come as the values that they had.', people: 'People come as names.', columns: 'Columns of a page come one below the other.', toggle: 'Toggles come as lists, and open.',
+  callout: 'Callouts come as quotes.', bookmark: 'Previews of websites come as links.', equation: 'Equations come as text in TeX.',
+} satisfies Partial<Record<Difference, MessageKey>>
+const lost = {
+  view: 'Views, filters and sorting of a database are not in an export.', relation: 'Relations to pages that are not in the export come only as names.', link: 'Links to pages that are not in the export stay as they are.',
+  missing: 'Files that are linked and not in the export.', unclear: 'Files with a name that several have. None is taken.', place: 'Pages that could be below several pages come without one above them.', color: 'Colors and underlines.',
+} satisfies Partial<Record<Difference, MessageKey>>
 const attachments: Record<ExportedNotes['leftOut'][number]['reason'], MessageKey> = { missing: 'The file is missing.', folder: 'It is a folder. Its files are there one by one.' }
 
 /** As one request they become a third larger, and solumd takes 100 MB. */
@@ -32,11 +48,7 @@ function useful(files: File[]) {
   return files.filter(file => file === settings || !pathOf(file).split('/').some(part => part.startsWith('.') || part === 'node_modules' || part === '__MACOSX'))
 }
 
-function save(base64: string, name: string) {
-  const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], { type: 'application/zip' }))
-  Object.assign(document.createElement('a'), { href: url, download: name }).click()
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
-}
+const zipOf=(base64:string)=>new Blob([Uint8Array.from(atob(base64),char=>char.charCodeAt(0))],{type:'application/zip'})
 
 /** Notes of other apps come in, and records and memory pages go out, all on this computer. */
 export function NoteTransfer({ workspace, captures, records, shown, refresh, close }: { workspace: string; captures: number; records: OneDbRecord[]; shown: OneDbRecord[]; refresh: () => Promise<unknown>; close: () => void }) {
@@ -103,15 +115,15 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
     }
     await refresh()
   })
-  const typed = path.trim(), writes = preview ? preview.counts.create + preview.counts.copy : 0
+  const typed = path.trim(), writes = preview ? preview.counts.create + preview.counts.copy + preview.counts.update : 0
 
   return <>
-    <p className="muted">{t('Bring in an Obsidian vault, a Markdown export of Notion or a folder with Markdown notes. You see first what would happen. Nothing that is here already is overwritten.')}</p>
+    <p className="muted">{t('Bring in an Obsidian vault, an export of Notion (HTML, or Markdown and CSV) or a folder with Markdown notes. You see first what would happen. A later import brings only what is new or has changed there, and what you have changed in Solum stays.')}</p>
     <div className="flex flex-wrap gap-2">
       <label className={'btn ' + (busy ? 'upload-disabled' : '')}><FolderOpen />{t('Choose a folder…')}<input className="sr-only" type="file" multiple disabled={!!busy} aria-label={t('Choose a folder…')}
         {...{ webkitdirectory: '' }} onChange={e => { pick(e.target.files); e.target.value = '' }}/></label>
       <label className={'btn ' + (busy ? 'upload-disabled' : '')}><FileArchive />{t('Choose a zip or notes…')}<input className="sr-only" type="file" multiple disabled={!!busy} aria-label={t('Choose a zip or notes…')}
-        accept=".zip,.md,.markdown,.csv" onChange={e => { pick(e.target.files); e.target.value = '' }}/></label>
+        accept=".zip,.md,.markdown,.csv,.html" onChange={e => { pick(e.target.files); e.target.value = '' }}/></label>
     </div>
     <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); if (typed && !busy) void run('preview', () => look({ workspace, source: { path: typed }, options, name: typed })) }}>
       <input className="field flex-1 min-w-48" aria-label={t('Folder or zip file on this computer')} placeholder={t('Or the whole path of a folder or zip file')} value={path} disabled={!!busy}
@@ -122,7 +134,7 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
       <label className="space-y-1">{t('Where they go')}
         <select className="field" value={options.destination} disabled={!!busy} onChange={e => change({ destination: e.target.value as ImportOptions['destination'] })}>
           <option value="records">{t('Records in One DB')}</option><option value="memory">{t('Pages in the memory in use')}</option></select></label>
-      <label className="space-y-1">{t('When something of the same name is here')}
+      <label className="space-y-1">{t('When the same name is here, or both sides have changed it')}
         <select className="field" value={options.conflicts} disabled={!!busy} onChange={e => change({ conflicts: e.target.value as ImportOptions['conflicts'] })}>
           <option value="skip">{t('Skip the note')}</option><option value="copy">{t('Import it under another name')}</option></select></label>
     </div>
@@ -133,6 +145,7 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
       <p className="flex flex-wrap gap-2">{(Object.keys(totals) as Note['action'][]).map(action => <span key={action} className="chip">{t(totals[action], count(preview.counts[action]))}</span>)}</p>
       {preview.readOnly && <p role="alert">{t('This memory is read-only in Solum.')}</p>}
       {!!preview.others && <p>{t(preview.destination === 'records' ? 'This export also has memory pages: {count}. Import them into the memory in use.' : 'This export also has records: {count}. Import them into One DB.', count(preview.others))}</p>}
+      {preview.format === 'notion' && <Differences preview={preview} run={run} busy={!!busy}/>}
       {!!preview.leftOut.length && <details><summary>{t('Left out: {count}', count(preview.leftOut.length))}</summary>
         <ul className="muted max-h-40 overflow-y-auto break-all">{preview.leftOut.slice(0, MOST_SHOWN).map(file => <li key={file.path}>{file.path}: {t(leftOut[file.reason])}</li>)}</ul></details>}
       {preview.notes.length ? <ul className="space-y-2 max-h-72 overflow-y-auto" aria-label={t('What would happen')}>{preview.notes.slice(0, MOST_SHOWN).map(note => <Planned key={note.source} note={note} memory={preview.destination === 'memory'}/>)}</ul> : <p>{t('No notes were found.')}</p>}
@@ -141,24 +154,62 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
     </section>}
 
     {result && <div role="status" className="space-y-2">
-      <p>{[(!!result.created || !result.proposed) && t('Imported: {count}.', count(result.created)), !!result.proposed && t('Waiting for you in Memory: {count}.', count(result.proposed))].filter(Boolean).join(' ')}</p>
+      <p>{[(!!result.created || !(result.proposed || result.updated)) && t('Imported: {count}.', count(result.created)), !!result.updated && t('Brought up to date: {count}.', count(result.updated)), !!result.proposed && t('Waiting for you in Memory: {count}.', count(result.proposed))].filter(Boolean).join(' ')}</p>
       {!!result.failed.length && <details open><summary>{t('Not imported: {count}', count(result.failed.length))}</summary>
         <ul className="max-h-40 overflow-y-auto break-all">{result.failed.slice(0, MOST_SHOWN).map(({ source, reason }) => <li key={source}>{source}: {typeof reason === 'string' ? reason : inLocale(reason, locale)}</li>)}</ul></details>}
     </div>}
   </>
 }
 
+/** What is not in Solum as it was in Notion, by kind and then by page. The list on the screen can be cut, and the saved one is whole. */
+function Differences({ preview, run, busy }: { preview: ImportPreview; run:Shared["run"]; busy:boolean }) {
+  const api=useApi()
+  const { t, locale } = useI18n()
+  const count = (value: number) => ({ count: formatNumber(locale, value) })
+  const found = useMemo(() => {
+    const all = new Map<Difference, { title: string; names: string[] }[]>()
+    const add = (what: Difference, title: string, names: string[]) => all.set(what, [...(all.get(what) ?? []), { title, names }])
+    for (const { title, missing, unclear, differences, action } of preview.notes) {
+      if (action === 'duplicate') continue
+      for (const { what, names } of differences) add(what, title, names)
+      if (missing.length) add('missing', title, missing)
+      if (unclear.length) add('unclear', title, unclear)
+    }
+    return all
+  }, [preview])
+  const line = ({ title, names }: { title: string; names: string[] }) => names.length ? `${title}: ${names.join(', ')}` : title
+  const kindsOf = (texts: Partial<Record<Difference, MessageKey>>) => (Object.entries(texts) as [Difference, MessageKey][]).flatMap(([what, text]) => found.has(what) ? [[text, found.get(what)!] as const] : [])
+  const groups = [['Comes over in another way: {count}', kindsOf(otherwise)], ['Does not come over: {count}', kindsOf(lost)]] as const
+  const total = (kinds: ReturnType<typeof kindsOf>) => count(kinds.reduce((sum, [, items]) => sum + items.length, 0))
+  const saveAll = (trusted:boolean) => void run('export',async()=>{const content=[
+    ...groups.flatMap(([heading, kinds]) => kinds.length ? [t(heading, total(kinds)), ...kinds.flatMap(([text, items]) => ['', t(text), ...items.map(item => '- ' + line(item))]), ''] : []),
+    ...(preview.leftOut.length ? [t('Left out: {count}', count(preview.leftOut.length)), ...preview.leftOut.map(file => `- ${file.path}: ${t(leftOut[file.reason])}`), ''] : []),
+    t('Solum does not read comments, and an export does not say who changed a page and when.'), '',
+  ].join('\n'); await saveFile(api,`solum-notion-${new Date().toLocaleDateString('sv')}.txt`,new Blob([content],{type:'text/plain;charset=utf-8'}),trusted)})
+  return <div className="space-y-2">
+    {groups.map(([heading, kinds]) => !!kinds.length && <details key={heading}><summary>{t(heading, total(kinds))}</summary>
+      <div className="space-y-2 max-h-72 overflow-y-auto pt-1">{kinds.map(([text, items]) => <div key={text}><p>{t(text)}</p>
+        <ul className="muted break-words">{items.slice(0, MOST_SHOWN).map((item, i) => <li key={i}>{line(item)}</li>)}</ul>
+        {items.length > MOST_SHOWN && <p className="muted">{t('The first {count} are shown.', count(MOST_SHOWN))}</p>}</div>)}</div></details>)}
+    <p className="muted">{t('Solum does not read comments, and an export does not say who changed a page and when.')}</p>
+    <button type="button" className="btn" disabled={busy} onClick={event=>saveAll(event.nativeEvent.isTrusted)}><Download />{t('Save the whole list')}</button>
+  </div>
+}
+
 function Planned({ note, memory }: { note: Note; memory: boolean }) {
   const { t, locale } = useI18n()
   const count = (value: number) => ({ count: formatNumber(locale, value) })
+  const named = { fields: (note.fields ?? []).map(field => t(fields[field])).join(', ') }
   const facts = [
-    note.source, note.tags.map(tag => '#' + tag).join(' '), !!note.links && t('Links to other notes: {count}', count(note.links)),
+    note.source, note.kind === 'table' && t('A database'), !!note.within.length && t('Part of: {names}', { names: note.within.join(', ') }), note.tags.map(tag => '#' + tag).join(' '), !!note.links && t('Links to other notes: {count}', count(note.links)),
     !!note.files && t(memory ? 'Files are not copied into a memory: {count}' : 'Files: {count}', count(note.files)),
   ].filter(Boolean)
   return <li className="card !p-3 space-y-1">
     <div className="flex flex-wrap gap-2 items-baseline justify-between"><span className="font-medium break-words min-w-0">{note.title}{note.target !== note.title && <span className="muted"> → {note.target}</span>}</span><span className="chip">{t(actions[note.action])}</span></div>
     <p className="muted break-words">{facts.join(' · ')}</p>
-    {note.because && note.action !== 'duplicate' && <p>{t(reasons[note.because])}</p>}
+    {note.action === 'update' && <p>{t('Has changed there: {fields}', named)}</p>}
+    {note.because === 'edited' ? <p>{t('Changed there and in Solum since the last import: {fields}. What is in Solum stays.', named)}</p>
+      : note.because && note.action !== 'duplicate' && <p>{t(reasons[note.because])}</p>}
     {!!note.missing.length && <p className="break-words">{t('Files that are not there: {names}', { names: note.missing.join(', ') })}</p>}
     {!!note.unclear.length && <p className="break-words">{t('Several files have this name, so none is taken: {names}', { names: note.unclear.join(', ') })}</p>}
   </li>
@@ -179,10 +230,10 @@ function Export({ workspace, busy, run, captures, records: all, shown: inView }:
   // One that was deleted since it was chosen is not asked for.
   const wanted = scope === 'none' ? [] : scope === 'all' ? records : scope === 'shown' ? shown : records.filter(({ id }) => chosen.has(id))
   const target = folder.trim()
-  const take = () => void run('export', async () => {
+  const take = (trusted:boolean) => void run('export', async () => {
     setDone(undefined)
     const answer = await api.exportNotes(workspace, { records: !!wanted.length, ...(scope !== 'all' && wanted.length && { ids: wanted.map(({ id }) => id) }), memory, ...(target && { folder: target }) })
-    if (answer.zipBase64) save(answer.zipBase64, `solum-notes-${new Date().toLocaleDateString('sv')}.zip`)
+    if (answer.zipBase64 && !await saveFile(api,`solum-notes-${new Date().toLocaleDateString('sv')}.zip`,zipOf(answer.zipBase64),trusted)) return
     setDone(answer)
   })
   const toggle = (id: string) => setChosen(now => { const next = new Set(now); if (!next.delete(id)) next.add(id); return next })
@@ -197,7 +248,7 @@ function Export({ workspace, busy, run, captures, records: all, shown: inView }:
     </fieldset>
     {captures > 0 && <p className="muted">{t('Captures stay out: {count}. A backup has them.', count(captures))}</p>}
     <label className="block space-y-1">{t('New folder on this computer')}<input className="field" placeholder={t('Whole path of a new folder, or empty for a zip file')} value={folder} disabled={!!busy} onChange={e => setFolder(e.target.value)}/></label>
-    <div className="actions"><button className="btn primary" disabled={!!busy || (!wanted.length && !memory)} onClick={take}><Download />{t(target ? 'Save into the folder' : 'Save a zip file')}</button></div>
+    <div className="actions"><button className="btn primary" disabled={!!busy || (!wanted.length && !memory)} onClick={event=>take(event.isTrusted)}><Download />{t(target ? 'Save into the folder' : 'Save a zip file')}</button></div>
     {done && <div role="status" className="space-y-2">
       <p>{t('Exported. Records: {records}. Memory pages: {pages}.', { records: formatNumber(locale, done.records), pages: formatNumber(locale, done.pages) })} {done.folder && <span className="muted break-all">{done.folder}</span>}</p>
       {!!done.leftOut.length && <details open><summary>{t('Attachments that are not in it: {count}', count(done.leftOut.length))}</summary>

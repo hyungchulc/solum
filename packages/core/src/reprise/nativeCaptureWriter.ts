@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { OneDb } from "../db/oneDb.js";
+import { INCOGNITO_KEY, isIncognito } from "../incognito/session.js";
 import { checkSecureField, evaluateIngestFilter } from "../security/ingestFilter.js";
 import { removeSecrets } from "../security/scrubSecrets.js";
 import { getSettings, settingsToExclusionRules } from "../settings/settings.js";
@@ -32,8 +33,10 @@ export interface NativeCaptureSample {
   capturedAt: string;
 }
 
+/** With the session, so that a ticket from before one is worth nothing in it, and one from before its end nothing after it. */
 const POLICY_KEYS = [
-  "connections.repriseCaptureEnabled", "privacy.excludeApps",
+  INCOGNITO_KEY,
+  "connections.repriseCaptureEnabled", "connections.captureIntervalSec", "workspace.generation", "privacy.excludeApps",
   "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords", "privacy.skipSecureFields", "privacy.scrubCaptures",
 ].map(key => `'${key}'`).join(",");
 const BUMP = "UPDATE native_capture_policy SET generation = generation + 1 WHERE singleton = 1";
@@ -116,7 +119,7 @@ export class NativeCaptureWriter {
   private armed = false;
   private pending: PendingCapture | null = null;
 
-  constructor(private readonly db: OneDb, private readonly ownerCanCapture: () => boolean) {
+  constructor(private readonly db: OneDb, private readonly ownerCanCapture: () => boolean, private readonly requireSecureClear = false) {
     // Install before a ticket can be issued. A second DB connection can pause/resume or change/revert the rules
     // without us polling; the settings triggers invalidate outstanding tickets atomically.
     db.transaction(() => db.sqlite.exec(SCHEMA));
@@ -128,7 +131,7 @@ export class NativeCaptureWriter {
 
   /** Before anything else is looked at, so that a capture of a password field leaves only a number. */
   private meetsSecureField(context: NativeCaptureContext, settings: SolumSettings): boolean {
-    const { allowed } = checkSecureField(context.secureFieldActive, settings.privacy.skipSecureFields);
+    const { allowed } = checkSecureField(context.secureFieldActive, this.requireSecureClear || settings.privacy.skipSecureFields);
     if (!allowed) this.db.setSetting(SECURE_SKIPS_KEY, Number(this.db.getSetting(SECURE_SKIPS_KEY) ?? 0) + 1);
     return !allowed;
   }
@@ -136,6 +139,10 @@ export class NativeCaptureWriter {
   private generation(): number {
     return Number(this.db.sqlite.prepare("SELECT generation FROM native_capture_policy WHERE singleton = 1").get()!.generation);
   }
+
+  /** Private native owner snapshot only. The trigger generation defeats
+   * change/revert races even if the effective privacy JSON is identical. */
+  policyGeneration(): number { return this.generation(); }
 
   /** Explicit process-local opt-in as well as the persisted setting. Arming never starts capture. */
   arm(): boolean {
@@ -161,12 +168,29 @@ export class NativeCaptureWriter {
     const source = fingerprint(context);
     if (!source) return null;
     this.pending = this.db.transaction(() => {
+      // First of all, so that not even a number is written.
+      if (isIncognito(this.db)) return null;
       const settings = getSettings(this.db);
       if (this.meetsSecureField(context, settings) || !allows(context, settings)) return null;
       return { ticket: randomUUID(), generation: this.generation(), fingerprint: source,
         startedAt: Date.now(), startedMonotonic: performance.now() };
     });
     return this.pending?.ticket ?? null;
+  }
+
+  /** Last local authorization just before the trusted native child asks the OS for pixels. It never issues a new ticket. */
+  revalidate(ticket: string, context: NativeCaptureContext): boolean {
+    const pending = this.pending;
+    if (!pending || pending.ticket !== ticket) return false;
+    const current = this.armed && this.permission() &&
+      performance.now() - pending.startedMonotonic <= TICKET_MS &&
+      pending.fingerprint === fingerprint(context) && this.db.transaction(() => {
+        const settings = getSettings(this.db);
+        return !this.meetsSecureField(context, settings) && this.generation() === pending.generation &&
+          this.permission() && allows(context, settings);
+      });
+    if (!current) this.cancel(ticket);
+    return current;
   }
 
   /** Consume once, even on rejection. The final policy check and record insert share SQLite's write lock. */
@@ -183,6 +207,7 @@ export class NativeCaptureWriter {
         capturedAt < pending.startedAt || capturedAt > Date.now()) return null;
 
     return this.db.transaction(() => {
+      if (isIncognito(this.db)) return null;
       const settings = getSettings(this.db);
       if (this.meetsSecureField(sample.context, settings) || this.generation() !== pending.generation || !this.permission() ||
           !allows(sample.context, settings, sample.text)) return null;

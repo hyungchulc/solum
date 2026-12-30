@@ -1,0 +1,49 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import App from './App'
+import { NativeQuickCaptureWindow } from './components/NativeQuickCaptureWindow'
+import { PackagedConnectionUnavailable } from './components/PackagedConnectionUnavailable'
+import { managedDaemonSnapshot, refreshManagedDaemon, retryManagedDaemon, resetManagedDaemon, usesManagedDaemon, watchManagedDaemon } from './daemonConnection'
+import { showWorkspace } from './api'
+import { openLinksOutside } from './desktopFiles'
+import { isNativeCaptureWindow,isNativeQuickCapture } from './nativeQuickCapture'
+import { isNativeTimelineWindow,nativeTimelineWindow } from './nativeTimelineWindow'
+import { NativeTimelineWindow } from './components/NativeTimelineWindow'
+import {isNativeQuickAskWindow} from './nativeQuickAsk'
+import { useI18n } from './i18n'
+import { publishTrayLabels,trayLabels } from './nativeTray'
+
+function WorkspaceRoot() {return isNativeTimelineWindow()?<NativeTimelineWindow/>:isNativeCaptureWindow() ? <NativeQuickCaptureWindow/> : <App/>}
+function TimelinePending({starting}:{starting:boolean}) {
+  const {t}=useI18n()
+  const close=()=>void nativeTimelineWindow.close().catch(()=>{})
+  useEffect(()=>{const key=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!event.isComposing)close()};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key)},[])
+  return <main className="loading-screen"><p role="status">{t(starting?(isNativeQuickAskWindow()?'Loading Quick Ask…':'Loading the timeline…'):'Packaged workspace connection unavailable')}</p><button className="btn" onClick={close}>{t('Close')}</button></main>
+}
+function ManagedRoot() {
+  const status=useSyncExternalStore(watchManagedDaemon,managedDaemonSnapshot)
+  const wasReady=useRef(false)
+  const [linkFailure,setLinkFailure]=useState('')
+  const {t}=useI18n()
+  useEffect(()=>{
+    let active=true,timer:ReturnType<typeof setTimeout>|undefined
+    const poll=async()=>{
+      await refreshManagedDaemon()
+      if(active)timer=setTimeout(poll,1000)
+    }
+    void poll()
+    return()=>{active=false;clearTimeout(timer);resetManagedDaemon();showWorkspace(undefined)}
+  },[])
+  useEffect(()=>{if(status.state==='ready')wasReady.current=true;else{showWorkspace(undefined);if(wasReady.current&&isNativeTimelineWindow())void nativeTimelineWindow.close().catch(()=>{})}},[status.state])
+  // The native owner currently permits only the main packaged window.
+  useEffect(()=>isNativeTimelineWindow()||isNativeCaptureWindow()?undefined:openLinksOutside(setLinkFailure),[])
+  // Only the verified native host's current state can open either window.
+  return status.state==='ready'?<><WorkspaceRoot/>{linkFailure&&<div className="refresh-notice fixed bottom-4 left-4 right-4 z-50" role="alert"><span>{linkFailure}</span><button type="button" className="btn" onClick={()=>setLinkFailure('')}>{t('Close')}</button></div>}</>:isNativeTimelineWindow()?<TimelinePending starting={status.state==='starting'}/>:<PackagedConnectionUnavailable starting={status.state==='starting'} reason={status.reason} retry={isNativeCaptureWindow()?undefined:()=>void retryManagedDaemon()}/>
+}
+export function DesktopRoot() {
+  const {t,locale}=useI18n()
+  useEffect(()=>{
+    if (!isNativeQuickCapture() || isNativeCaptureWindow() || isNativeTimelineWindow()) return
+    void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
+  },[locale,t])
+  return usesManagedDaemon()?<ManagedRoot/>:<WorkspaceRoot/>
+}

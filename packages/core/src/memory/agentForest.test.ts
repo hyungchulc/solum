@@ -108,6 +108,27 @@ describe("connecting an Agent Memory Forest", () => {
     expect(hub.rootDir).toBe(previous);
   });
 
+  it("says which agent wrote what, by the marks in the pages, and filters by it", async () => {
+    await connect();
+    const lines = "## Timeline\n\n- 2042-05-14 UTC — cone 5; noted by kiln-bot.\n- 2042-05-14 UTC — by mail; noted by mail\n- 2042-05-13 UTC — cone 6\n- 2042-05-13 UTC — new; noted by moss";
+    run.mockImplementation(async ([command]) => command === "agents" ? answers.agents : command === "search"
+      ? { results: [{ path: "04 stm/kiln.md", sections: [{ lines: [1, 1], text: "- 2042-05-14 UTC — cone 5; noted by kiln-bot." }] }, { path: "05 daily/2042-05-14.md", sections: [{ lines: [1, 3], text: "<!-- block: hub 2042-05-14T09:15 -->\n\nThe cone" }] }] }
+      : { results: [{ path: "05 daily/2042-05-14.md", sections: [{ text: "<!-- block: hub 2042-05-14T09:15 -->\n\n## 09:15 hub\n\nLimit changed, noted by kiln-bot", why: [] }] }, { path: "04 stm/kiln.md", sections: [{ text: lines, why: [] }] }] });
+    const asked = () => run.mock.calls.filter(([[command]]) => command === "agents").length, before = asked();
+    const authors = async (options = {}) => (await hub.timeline(options)).map(({ date, authors }) => `${date.slice(-2)} ${authors}`);
+    // The one who wrote the block has the word there. A name that is no agent of the forest is nobody.
+    expect(await authors()).toEqual(["13 ", "13 ", "14 hub", "14 kiln-bot", "14 "]);
+    expect(await authors({ author: "kiln-bot" })).toEqual(["14 kiln-bot"]);
+    const seen: string[] = [];
+    expect(await authors({ author: "", newest: true, since: "2042-05-13", until: "2042-05-14", onAuthors: (names: string[]) => seen.push(...names) })).toEqual(["14 ", "13 ", "13 "]);
+    expect([...new Set(seen)].sort()).toEqual(["", "hub", "kiln-bot"]);
+    expect((await hub.search("cone")).map(({ authors }) => authors)).toEqual([["kiln-bot"], ["hub"]]);
+    // It is asked once about names that it does not know, and not each time.
+    expect(asked() - before).toBe(1);
+    run.mockImplementation(async ([command]) => { if (command === "agents") throw new Error("busy"); return { results: [{ path: "04 stm/kiln.md", sections: [{ lines: [1, 1], text: "The cone; noted by fern" }] }] }; });
+    expect((await hub.search("cone")).map(({ authors }) => authors)).toEqual([[""]]);
+  });
+
   it("passes the query as text, never as an option", async () => {
     await connect();
     await hub.search("--root=/elsewhere");
@@ -157,6 +178,18 @@ describe("connecting an Agent Memory Forest", () => {
       results: [{ path: "03 mtm/studio/kiln.md", sections: [{ lines: [4, 7], text: "# Kiln\n\nThe kiln is electric.\n" }] }],
     });
     expect(await hub.search("kiln")).toMatchObject([{ line: 6, excerpt: "The kiln is electric." }]);
+  });
+
+  it("finds the line with a Korean word, whichever way the page and the question keep its letters", async () => {
+    await connect();
+    const text = "## 가마\n\n전기로 바꿨다.\n유약은 그대로다.\n", path = "03 mtm/가마.md";
+    for (const [kept, asked] of [["NFD", "NFC"], ["NFC", "NFD"]] as const) {
+      run.mockResolvedValue({ results: [{ path: path.normalize(kept), sections: [{ lines: [4, 8], text: text.normalize(kept) }] }] });
+      expect(await hub.search("유약".normalize(asked)), kept).toMatchObject([{ line: 7, excerpt: "유약은 그대로다.".normalize(kept) }]);
+      expect(run.mock.lastCall![0]).toContain("유약");
+      run.mockResolvedValue({ results: [{ path: path.normalize(kept), sections: [{ text: "- 2042-05-14 유약".normalize(kept), why: [] }] }] });
+      expect(await hub.timeline({ subject: "가마".normalize(asked) }), kept).toHaveLength(1);
+    }
   });
 
   it("reads a page and a range of its lines", async () => {

@@ -8,11 +8,12 @@ import { createBackup } from "../backup/backup.js";
 import { applyRestore, prepareRestore } from "../backup/restore.js";
 import { OneDb } from "../db/oneDb.js";
 import { LANGUAGES } from "../languages.js";
+import { ForestReadGrants } from "../memory/forestGrants.js";
 import { SentLog } from "../models/sentLog.js";
 import { updateSettings } from "../settings/settings.js";
 import { AgentInbox, INBOX_KINDS, INBOX_LIMITS, InboxRefusal, publicAddress } from "./agentInbox.js";
 import { checkScript, INBOX_SECRET, setupText, tunnelCommands } from "./agentInboxSetup.js";
-import { checkTunnels } from "./tunnels.js";
+import { checkTunnels, TAILSCALE_APP } from "./tunnels.js";
 
 let dir: string, db: OneDb, inbox: AgentInbox, clock: number;
 const LEASE = INBOX_LIMITS.leaseMs;
@@ -191,7 +192,10 @@ describe("a token", () => {
     // Nobody finds the tasks of another agent, not even whether there are any.
     expect([inbox.count(b.id), inbox.claim(b.id), code(() => inbox.result(b.id, task.id)), code(() => inbox.progress(b.id, { claim, text: "x" })), code(() => inbox.reply(b.id, { claim, text: "x", status: "done" }))])
       .toEqual([0, null, "not_found", "not_found", "not_found"]);
+    inbox.seen(a.id,"mcp");
+    expect(inbox.agent(a.id)).toMatchObject({lastSeenAt:new Date(clock).toISOString(),lastRoute:"mcp"});
     const renewed = inbox.renew(a.id)!;
+    expect(renewed.agent.lastSeenAt).toBeUndefined();expect(renewed.agent.lastRoute).toBeUndefined();
     expect([inbox.whose(a.token), inbox.whose(renewed.token), inbox.task(task.id)!.state]).toEqual([null, a.id, "claimed"]);
     const waiting = post(a.id, "Later");
     expect(inbox.revoke(a.id)).toMatchObject({ token: "revoked", waiting: 0, claimed: 0 });
@@ -208,11 +212,26 @@ describe("a token", () => {
     expect(() => add("One more")).toThrow(/agents already/);
   });
 
+  it("takes the agent's Memory Forest permission along when its token is revoked or the agent is removed (#524)", () => {
+    const grants = new ForestReadGrants(db), a = add("A"), b = add("B");
+    grants.grant(a.id, { scope: { kind: "all" } });
+    grants.grant(b.id, { scope: { kind: "folders", folders: ["02-ltm"] } });
+    expect([grants.accessState(a.id).active, grants.accessState(b.id).active]).toEqual([true, true]);
+    inbox.revoke(a.id);
+    expect(grants.accessState(a.id)).toMatchObject({ active: false, state: "revoked" });
+    expect(grants.accessState(b.id).active).toBe(true);
+    expect(inbox.remove(b.id)).toBe(true);
+    expect(grants.accessState(b.id)).toMatchObject({ active: false, state: "revoked" });
+    // Revoking the token a second time, or an agent that never had a grant, is no error.
+    expect([inbox.revoke("no-such-agent"), inbox.revoke(a.id)]).toEqual([null, expect.objectContaining({ token: "revoked" })]);
+  });
+
   it("is good no more after a restore, which also closes the inbox and takes back the open tasks", async () => {
     const { id, token } = add(), done = post(id, "Done"), claim = inbox.claim(id)!.claim;
     inbox.reply(id, { claim, text: "Yes", status: "done" });
     const open = post(id, "Pay the rent");
-    inbox.setDoor({ enabled: true, port: 40_000, url: "https://old.example.com" });
+    // The yes to a public address is none any more either.
+    inbox.setDoor({ enabled: true, port: 40_000, url: "https://a.ts.net", funnel: { address: "https://a.ts.net" } });
     const { name } = await createBackup(db, join(dir, "backups"));
     await prepareRestore(db, join(dir, "backups"), name);
     db.close();
@@ -299,7 +318,7 @@ it("says whether the tunnel programs are there and signed in, and only asks them
   const bin = join(dir, "bin"), ran = join(dir, "ran");
   const install = (name: string, then: string) => { writeFileSync(join(bin, name), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(ran)}, process.argv.slice(2).join(" ") + "\\n");${then}`); chmodSync(join(bin, name), 0o755); };
   mkdirSync(bin);
-  vi.stubEnv("PATH", bin);
+  vi.stubEnv("PATH", bin); TAILSCALE_APP.path = join(dir, "none");
   expect(await checkTunnels()).toEqual([{ program: "tailscale", state: "missing" }, { program: "cloudflared", state: "missing" }]);
   const says = (status: object) => `console.log(${JSON.stringify(JSON.stringify(status))})`;
   install("tailscale", says({ BackendState: "Running", Self: { DNSName: "my-mac.tail1234.ts.net." }, Peer: { x: { DNSName: "secret-host.ts.net." } } }));

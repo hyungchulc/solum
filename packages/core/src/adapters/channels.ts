@@ -13,6 +13,8 @@ export interface ChannelMessage {
   text: string;
   /** In milliseconds. */
   sentAt: number;
+  /** The thread that it was written in. Its answer goes there too. */
+  thread?: string;
 }
 
 /** What a messenger has to offer. Everything else is the same for all of them. */
@@ -27,7 +29,7 @@ export interface ChannelConnector {
   /** Who can read the chat at this moment. Empty when it is gone. */
   people(chatId: string, signal?: AbortSignal): Promise<string[]>;
   /** The place after the newest message. */
-  start(): Promise<string>;
+  start(chatId: string): Promise<string>;
   /**
    * New messages of other people that can be read as text, and the place to go on from. `since` is in milliseconds. Leaves out
    * every message that the service does not show to come from its sender.
@@ -35,13 +37,18 @@ export interface ChannelConnector {
   receive(chatId: string, cursor: string, since: number, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }>;
   /** For a service with a longest message. Each part is sent by itself, and only while the user still wants that. */
   parts?(text: string): string[];
-  send(chatId: string, text: string, signal?: AbortSignal): Promise<void>;
+  send(chatId: string, text: string, signal?: AbortSignal, thread?: string): Promise<void>;
+  /** For a service that hands messages over by itself. It is kept from one check to the next, and this ends its connection. */
+  close?(): void;
 }
 
 /** Its message is for the user, and never holds a password. */
 export class ChannelError extends Error {
-  /** `refused` means that the service did nothing. */
-  constructor(message: string, readonly refused = false) {
+  /** Nobody took the connection or answered in time. */
+  unreached?: true;
+
+  /** `refused` means that the service did nothing, and `waitMs` that it takes the same again after that time. */
+  constructor(message: string, readonly refused = false, readonly waitMs?: number) {
     super(message);
   }
 }
@@ -52,7 +59,7 @@ export function getDefaultChannelAdapters(): ChannelAdapterInfo[] {
   return [
     { ...state, id: "imessage", name: "iMessage", protocol: "BlueBubbles Server", docsUrl: "https://bluebubbles.app/install" },
     { ...state, id: "telegram", name: "Telegram", protocol: "Telegram Bot API", docsUrl: "https://core.telegram.org/bots/api" },
-    { ...state, id: "slack", name: "Slack", protocol: "Slack Web API / Socket Mode", docsUrl: "https://docs.slack.dev/apis/" },
+    { ...state, id: "slack", name: "Slack", protocol: "Slack Socket Mode", docsUrl: "https://docs.slack.dev/apis/events-api/using-socket-mode/" },
     { ...state, id: "whatsapp", name: "WhatsApp", protocol: "WhatsApp Cloud API", docsUrl: "https://developers.facebook.com/docs/whatsapp/cloud-api/" },
   ];
 }

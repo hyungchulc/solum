@@ -1,10 +1,154 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { fstatSync, writeSync } from "node:fs";
 import { addAbortSignal } from "node:stream";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
+import type { OneDb } from "@solum/core";
+import { NativeCaptureWriterBridge, captureWriterKey } from "./nativeCaptureWriterBridge.js";
 
 const challengeLength = 65; // 32 random bytes, encoded as lowercase hex + LF.
 const timeoutMs = 5_000;
 const marker = "SOLUM_MANAGED_READY ";
+export const MANAGED_HTTP_HEADER = "x-solum-managed-token";
+// The readiness receipt is public; this separate domain derives an HTTP capability only from the private frame.
+const httpDomain = "solum-managed-http-v1\0";
+const tokenPattern = /^[0-9a-f]{64}$/;
+export const MANAGED_NONCE_HEADER = "x-solum-managed-nonce";
+export const MANAGED_PROOF_HEADER = "x-solum-managed-proof";
+const proofDomain = "solum-managed-proof-v1\0";
+const proofPath = "/api/managed-proof";
+const proofLifetimeMs = 5_000;
+export type ManagedHttpVerifier = (req: IncomingMessage, res: ServerResponse) => boolean;
+export interface ManagedLaunch { digest: string; verifyHttpToken: ManagedHttpVerifier; captureWriter?: ManagedWriterChannel }
+
+/** Owned optional inherited stream, never a general renderer capability. The
+ * descriptor hint selects a transport only, not authority. Startup challenge
+ * independently derives the key; production admission remains false until a
+ * signed helper and actual direct native gesture are independently verified. */
+class ManagedWriterChannel {
+  private attached=false;
+  private closed=false;
+  private bridge?:NativeCaptureWriterBridge;
+  constructor(private readonly socket:Socket,private readonly key:Buffer,private readonly digest:string){
+    socket.unref();socket.on("error",this.close);socket.once("close",this.close);socket.once("end",this.close);
+  }
+  attach(db:OneDb,stillOwned:()=>boolean):void{
+    if(this.closed||this.attached)return;
+    this.attached=true;
+    try{
+      this.bridge=new NativeCaptureWriterBridge(db,this.socket,this.key,this.digest,stillOwned);
+    }catch{this.close();}
+  }
+  close=()=>{
+    if(this.closed)return;this.closed=true;
+    this.bridge?.close();this.key.fill(0);this.socket.destroy();
+  };
+}
+function adoptWriterSocket(hint:string|undefined):Socket|undefined{
+  if(hint===undefined)return undefined;
+  // Native allocates an exclusive high descriptor; never stdin, stdout,
+  // stderr, arbitrary filenames/listeners or a runtime-provided socket URL.
+  if(!/^[0-9]+$/.test(hint)||hint.length>4)throw new Error("Invalid private writer descriptor.");
+  const fd=Number(hint);
+  if(fd<64||fd>4096||String(fd)!==hint||!fstatSync(fd).isSocket())throw new Error("Invalid private writer descriptor.");
+  const socket=new Socket({fd,readable:true,writable:true});
+  // A TCP descriptor is never a private inherited local control stream.
+  if(socket.remoteAddress!==undefined||socket.localAddress!==undefined||socket.remotePort!==undefined||socket.localPort!==undefined){
+    socket.destroy();throw new Error("Invalid private writer transport.");
+  }
+  return socket;
+}
+
+function rawValues(req: IncomingMessage, name: string): string[] {
+  const values: string[] = [];
+  for (let i = 0; i < req.rawHeaders.length; i += 2) {
+    if (req.rawHeaders[i]?.toLowerCase() === name) values.push(req.rawHeaders[i + 1] ?? "");
+  }
+  return values;
+}
+
+function refuseManaged(res: ServerResponse, status = 401): false {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Connection": "close" });
+  res.end('{"error":"Managed daemon authentication required."}');
+  return false;
+}
+
+/** A managed authority must be canonical and address the actual listening port. */
+function trustedManagedAuthority(req: IncomingMessage): boolean {
+  const hosts = rawValues(req, "host"), origins = rawValues(req, "origin");
+  const port = req.socket.localPort;
+  if (hosts.length !== 1 || origins.length > 1 || !port) return false;
+  const host = hosts[0]!;
+  return ["127.0.0.1", "localhost"].some(name => host === `${name}:${port}` || port === 80 && host === name);
+}
+
+/** Private derived token in memory; no persisted or returned credential. Proof is one shot on each socket. */
+export function managedHttpVerifier(challenge: Buffer): ManagedHttpVerifier {
+  const token = Buffer.from(createHash("sha256").update(httpDomain).update(challenge).digest("hex"), "ascii");
+  const expected = createHash("sha256").update(token).digest();
+  const proofs = new WeakMap<IncomingMessage["socket"], number>();
+  const spent = new WeakSet<IncomingMessage["socket"]>();
+  // Bounded global proof work; clients cannot retain unbounded nonce/session state.
+  let budget = 512, refill = performance.now();
+  return (req, res) => {
+    const now = performance.now();
+    if (spent.has(req.socket)) return refuseManaged(res);
+    const previous = proofs.get(req.socket);
+    // Any next request consumes the proof, even if malformed/unauthorized.
+    if (previous !== undefined) { proofs.delete(req.socket); spent.add(req.socket); }
+    const refuse = (status = 401) => { spent.add(req.socket); return refuseManaged(res, status); };
+    if (!trustedManagedAuthority(req)) return refuse(403);
+    const nonces = rawValues(req, MANAGED_NONCE_HEADER);
+    const tokens = rawValues(req, MANAGED_HTTP_HEADER);
+    if (req.url === proofPath) {
+      if (previous !== undefined || req.method !== "GET" || req.httpVersion !== "1.1" ||
+        nonces.length !== 1 || !tokenPattern.test(nonces[0]!) || tokens.length !== 0 ||
+        rawValues(req, "origin").length !== 0 ||
+        rawValues(req, "sec-fetch-site").length !== 0 ||
+        rawValues(req, "transfer-encoding").length !== 0 ||
+        rawValues(req, "expect").length !== 0 ||
+        rawValues(req, "upgrade").length !== 0 ||
+        !["", "0"].includes(req.headers["content-length"] ?? "") ||
+        (req.headers.connection ?? "").toLowerCase().split(",").some(value => value.trim() === "close")) {
+        return refuse();
+      }
+      budget = Math.min(512, budget + (now - refill) * 0.256);
+      refill = now;
+      if (budget < 1) return refuse(429);
+      budget--;
+      proofs.set(req.socket, now);
+      const proof = createHmac("sha256", token).update(proofDomain).update(nonces[0]!, "ascii").digest("hex");
+      res.writeHead(204, { [MANAGED_PROOF_HEADER]: proof, "Cache-Control": "no-store" });
+      res.end();
+      return false;
+    }
+    if (previous === undefined || now - previous > proofLifetimeMs || nonces.length !== 0 ||
+      tokens.length !== 1 || !tokenPattern.test(tokens[0]!) ||
+      !timingSafeEqual(expected, createHash("sha256").update(tokens[0]!, "ascii").digest())) return refuse();
+    // The connection has served its single authorized request. Never reuse it.
+    res.shouldKeepAlive = false;
+    res.setHeader("Connection", "close");
+    return redactManagedToken(req);
+  };
+}
+
+/** A managed gate handles proof/denial before dispatch and redacts accepted credentials. */
+export function allowManagedHttp(req: IncomingMessage, res: ServerResponse, verify?: ManagedHttpVerifier): boolean {
+  return verify ? verify(req, res) : true;
+}
+
+function redactManagedToken(req: IncomingMessage): boolean {
+  // Materialize both lazily parsed views before touching rawHeaders: Node uses the original header count to build them.
+  const headers = req.headers, distinct = req.headersDistinct;
+  delete headers[MANAGED_HTTP_HEADER];
+  delete distinct[MANAGED_HTTP_HEADER];
+  // Keep the original array length for Node's parser bookkeeping while removing the capability and its name.
+  for (let i = 0; i < req.rawHeaders.length; i += 2) if (req.rawHeaders[i]?.toLowerCase() === MANAGED_HTTP_HEADER) {
+    req.rawHeaders[i] = "X-Solum-Managed-Redacted";
+    req.rawHeaders[i + 1] = "";
+  }
+  return true;
+}
 
 function isPipe(fd: number): boolean {
   try {
@@ -22,8 +166,12 @@ function isPipe(fd: number): boolean {
  * and closes the write end. Complete the bounded handshake before opening a
  * listener or touching the workspace. Ordinary CLI starts ignore stdin.
  */
-export async function readManagedLaunch(): Promise<string | undefined> {
+export async function readManagedLaunch(): Promise<ManagedLaunch | undefined> {
   const managed = process.env.SOLUM_MANAGED_LAUNCH;
+  const writerHint=process.env.SOLUM_MANAGED_WRITER_FD;
+  // Do not delegate descriptor hints to later CLI/plugin children. Hint alone
+  // is never read in a normal non-managed launch and never grants authority.
+  delete process.env.SOLUM_MANAGED_WRITER_FD;
   if (managed === undefined) return undefined;
   if (managed !== "1" || !isPipe(0) || !isPipe(1)) {
     throw new Error("Managed daemon launch requires redirected stdin and stdout.");
@@ -33,6 +181,7 @@ export async function readManagedLaunch(): Promise<string | undefined> {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const frame = Buffer.alloc(challengeLength);
   let used = 0;
+  let writerSocket:Socket|undefined;
   try {
     for await (const chunk of addAbortSignal(controller.signal, process.stdin)) {
       if (!Buffer.isBuffer(chunk) || used + chunk.length > frame.length) {
@@ -47,8 +196,13 @@ export async function readManagedLaunch(): Promise<string | undefined> {
     if (used !== frame.length || !/^[0-9a-f]{64}\n$/.test(text)) {
       throw new Error("Invalid launch frame.");
     }
-    return createHash("sha256").update(frame.subarray(0, 64)).digest("hex");
+    const challenge = frame.subarray(0, 64);
+    const digest=createHash("sha256").update(challenge).digest("hex");
+    writerSocket=adoptWriterSocket(writerHint);
+    const captureWriter=writerSocket?new ManagedWriterChannel(writerSocket,captureWriterKey(challenge),digest):undefined;
+    return { digest, verifyHttpToken: managedHttpVerifier(challenge), ...(captureWriter&&{captureWriter}) };
   } catch {
+    writerSocket?.destroy();
     throw new Error("Managed daemon launch challenge is missing, invalid, or timed out.");
   } finally {
     clearTimeout(timer);

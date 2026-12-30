@@ -1,241 +1,397 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
+import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, Monitor, Paperclip, VenetianMask, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
-import { said, saidFirst } from '../i18n/said'
-import { LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
-import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type ToolCall } from '../api'
+import { errorText, said } from '../i18n/said'
+import { inEnglish, PICK_TEXTS } from '../../../../packages/core/src/texts'
+import { type AttachmentMeta, type Bootstrap, type ConversationTurn, type Effort, type EvaluatedDashboard, type LiveActivity as LiveActivityData } from '../api'
 import { useApi } from '../workspace'
-import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
+import { Disclosure, errorMessage, type ViewProps } from './ui'
+import { AssistantAvatar } from './AssistantIdentity'
+import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useUploads } from './uploads'
-import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { HomeModelControls,availabilityOfChoice,providerOfChoice } from './HomeModelControls'
+import { useLearnChoice } from './LearnConsent'
+import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
+import { DashboardSummaryDisclosure, HomeDashboardFallback } from './DashboardSummaryDisclosure'
+import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
-import { ConversationList } from './ConversationList'
-import { CopyButton, Markdown } from './Markdown'
-import { RulesUsed } from './RulesUsed'
-import { AnswerSources } from './TurnHelp'
-import { AllowCall, ToolsUsed, useMyTools } from './ChatTools'
+import {ChatAnswer,isNoAi} from './ChatAnswer'
+import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
+import { TaskReceiptList } from './TaskReceipt'
+import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
-import { readChatDraft, writeChatDraft } from '../chatDraft'
+import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
+import { useCanonicalHome } from '../useCanonicalHome'
+import { FORGETTING_CLIS } from '../../../../packages/core/src/incognito/clis'
 
 const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
-  {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'},
-  {icon:Search,label:'Search memory',message:'Search memory for recent project notes'}
+  {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'}
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
-type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; recordContext?:ConversationTurn['recordContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
 
-/** What the command palette asked for: the chat with this id, or a new one. */
-export type ChatIntent = {id?:string}
-
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector}:ViewProps & {
-  intent?:ChatIntent; onIntentDone?:()=>void
+type HomeProps = ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
-  picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
-}) {
+  picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean; inspectorOpen?:boolean
+  activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void;openModelSettings?:()=>void
+  /** Setup at the step where an AI is chosen. */
+  openSetup?:()=>void
+}
+
+/** While Solum is incognito for all of it, Home is the chat that is only in the memory of solumd. The shared conversation is left as it is. */
+export function HomeView(props: HomeProps) {
+  const session=props.data.incognito?.session
+  return session ? <IncognitoHome {...props} session={session}/> : <CanonicalHome {...props}/>
+}
+
+/** The one shared Home conversation, saved in One DB. */
+function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openModelSettings,openSetup}:HomeProps) {
   const api = useApi()
+  const hasInspector = !!inspector && inspectorOpen !== false
   const { t, locale } = useI18n()
-  const [messages,setMessages]=useState<Message[]>([])
-  const [conversation,setConversation]=useState<Conversation>()
-  const [listOpen,setListOpen]=useState(false)
-  const [busy,setBusy]=useState(false)
+  const identity=assistantIdentity(data.settings.general)
+  const models=data.homeModels??data.models
+  // Picking a model whose terms say that what is sent to it may learn asks first.
+  const learn = useLearnChoice(data, refresh)
   const draftKey=data.workspaceKey??''
-  const [draft,setDraft]=useState(()=>readChatDraft(draftKey))
-  const draftKeySeen=useRef(draftKey)
-  useEffect(()=>{
-    // A workspace is another place, even when the view stays open: never carry one's draft into another.
-    if(draftKeySeen.current!==draftKey){ draftKeySeen.current=draftKey;setDraft(readChatDraft(draftKey));return }
-    // While a message is on its way, the saved draft stays: a stop before it reached Solum leaves it to come back.
-    if(busy) return
-    writeChatDraft(draftKey,draft)
-  },[draftKey,draft,busy])
-  const [onDevice,setOnDevice]=useState(false)
-  // The model that may search the web in this chat. It ends with the chat, the model and the switch, and coming back is no new yes.
-  const [webFor,setWebFor]=useState<string>()
-  const model=picked||defaultModel, canSearch=!onDevice&&WEB_MODELS.includes(model), web=canSearch&&webFor===model
-  // The same for the tools of the user, which only exist when some are switched on.
-  const mine=useMyTools('chat',visible), hasTools=!!mine.names.length, toolTerms=JSON.stringify([model,mine.grant]), [toolsFor,setToolsFor]=useState<string>()
-  const canUseTools=!onDevice&&hasTools&&model!=='solum-local', tools=canUseTools&&toolsFor===toolTerms
-  // Other tools need another yes, also when these come back.
-  useEffect(()=>setToolsFor(undefined),[mine.grant])
-  const forbid=()=>{ setWebFor(undefined);setToolsFor(undefined) }
-  useEffect(forbid,[api,model,onDevice])
-  /** The call that waits, and what ends the waiting. */
-  const [asking,setAsking]=useState<{call:ToolCall; decide:(approved?:boolean)=>void}>()
-  const waitingCall=useRef(asking);waitingCall.current=asking
-  useEffect(()=>()=>waitingCall.current?.decide(),[api])
-  const [error,setError]=useState('')
-  const [files,setFiles]=useState<AttachmentMeta[]>([])
+  const legacyValue=readChatDraft(draftKey),legacyPrivate=readChatDraftPrivate(draftKey)
+  const canonical=useCanonicalHome(draftKey,true,{value:legacyValue,onDevice:legacyPrivate,consume:()=>{
+    // Consume only the exact pre-upgrade unsent draft. Never mirror server
+    // drafts to this old key: another window may already have sent them.
+    if(readChatDraft(draftKey)===legacyValue&&readChatDraftPrivate(draftKey)===legacyPrivate)writeChatDraft(draftKey,'')
+  }})
+  const conversation=canonical.snapshot?.conversation
+  const queue=canonical.snapshot?.queue??[]
+  const active=canonical.snapshot?.active
+  const [busy,setBusy]=useState(false)
+  const [recentError,setError]=useState('')
+  const [resetPreview,setResetPreview]=useState<Awaited<ReturnType<typeof api.previewHomeReset>>>()
+  const [resetBusy,setResetBusy]=useState(false)
+  const draft=canonical.draft.value
+  const onDevice=!!data.settings?.privacy?.homeLocalOnly || canonical.draft.onDevice
+  const setDraft=(value:string)=>canonical.editDraft(current=>({value,onDevice:current.onDevice||onDevice}))
+  const messages:Message[]=(canonical.snapshot?.turns??[]).flatMap(turn=>[
+    ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
+    ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,memoryContext:turn.memoryContext,recordContext:turn.recordContext,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools}]),
+  ])
+  const sharedPick=canonical.draft.modelId??''
+  const requestedModel=sharedPick||defaultModel
+  const isLocal=(id:string)=>isChoosing(id)||id==='solum-local'||models.some(item=>item.id===id&&item.kind==='local')
+  const model=onDevice&&!isLocal(requestedModel)?'auto':requestedModel
+  // The inspector mirrors the shared selection, never owns it.
+  useEffect(()=>{if(canonical.ready)selectModel(model===requestedModel?sharedPick:model)},[canonical.ready,model,requestedModel,sharedPick,selectModel])
+  const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&WEB_MODELS.includes(providerOfChoice(models,model))
+  // Only already enabled tools and their exact current grant are offered. No new grants or Auto provider switching.
+  const mine=useMyTools('chat',visible,true)
+  const tools=!onDevice&&model!=='solum-local'&&!isChoosing(model)&&!!mine.names.length&&!!mine.grant
+  const asking=active?.waiting
+  const [localFiles,setLocalFiles]=useState<AttachmentMeta[]>([])
   const [generated,setGenerated]=useState<EvaluatedDashboard>()
   const [dashboardId,setDashboardId]=useState<string>()
-  const uploads=useUploads(file=>setFiles(list=>[...list,file]))
+  const uploads=useUploads(file=>{
+    setLocalFiles(list=>[...list,file])
+    canonical.editDraft(current=>({attachmentIds:[...new Set([...current.attachmentIds,file.id])],onDevice:current.onDevice||onDevice}))
+  })
+  const files=canonical.draft.attachmentIds.map(id=>[...(canonical.draft.attachments??[]),...localFiles].find(item=>item.id===id)??{id,name:t('Attachment'),kind:'file' as const})
   const fileInput=useRef<HTMLInputElement>(null)
   const chat=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
-  /** The chat that is being opened. Only the newest wish counts, so an answer that comes late changes nothing. */
-  const [opening,setOpening]=useState<string>()
-  const wish=useRef(0)
-  const locked=busy||!!uploads.pending||!!opening
-  /** Whether something is written, attached or still uploading, as of the last render. `open` waits, so its own values are old by then. */
-  const waiting=useRef(false)
-  waiting.current=!!(draft.trim()||files.length||uploads.pending)
+  const preparing=busy&&(!active||active.phase==='interrupted')
+  const modelAvailable=availabilityOfChoice(models,model)
+  const locked=!modelAvailable||busy||!!(active&&active.phase!=='interrupted')||!!queue.length||!!uploads.pending||!canonical.ready||canonical.conflict
+  const submitInFlight=useRef(false),cancelInFlight=useRef(false)
+  useEffect(()=>{
+    if(canonical.ready&&onDevice&&!canonical.draft.onDevice&&(draft.trim()||files.length||uploads.pending))canonical.editDraft({onDevice:true})
+  },[canonical.ready,canonical.draft.onDevice,onDevice,draftKey,draft,files.length,uploads.pending,busy])
   const boards=data.evaluatedDashboards
   const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
 
   useEffect(()=>{
     if(visible&&chat.current) chat.current.scrollTop=chat.current.scrollHeight
-  },[messages,asking,visible])
+  },[canonical.snapshot?.conversation?.updatedAt,active?.id,active?.phase,queue.length,visible])
 
   async function send(text:string) {
     const message=text.trim()
-    if(!message||locked) return
-    const previous=messages
-    setMessages([...messages,{text:message,files:files.map(f=>f.name),onDevice}])
-    setBusy(true)
-    setError('')
-    setDraft('')
-    setFiles([])
+    if(!message||locked||submitInFlight.current)return
+    const selectionAtClick=model!==requestedModel?model:canonical.draft.modelId
+    const effortAtClick=model!==requestedModel?undefined:canonical.draft.effort
+    const attachmentIdsAtClick=canonical.draft.attachmentIds
+    submitInFlight.current=true;setBusy(true);setError('')
     try {
-      let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools?[web?model:undefined,...(tools?[model,mine.grant]:[])]:[]))
-      while(result.waiting) {
-        const call=result.waiting
-        const approved=await new Promise<boolean|undefined>(decide=>setAsking({call,decide}))
-        setAsking(undefined)
-        if(approved===undefined) { void api.dropCall(call.id).catch(()=>{}); return }
-        result=await api.decideCall(call.id,approved)
-      }
-      setConversation(result.conversation)
-      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason,rules:result.rules,web:result.web,tools:result.tools}])
-      if(result.evaluatedDashboard||result.generatedDashboard){
+      // Flush this draft through its exact revision before the sole canonical
+      // Ask route claims it. Never construct a conversation or send on a read.
+      canonical.editDraft({value:text,onDevice,modelId:selectionAtClick,effort:effortAtClick})
+      const accepted=await canonical.flush()
+      if(!accepted)return
+      if(accepted.value.trim()!==message||accepted.modelId!==selectionAtClick||accepted.effort!==effortAtClick||JSON.stringify(accepted.attachmentIds)!==JSON.stringify(attachmentIdsAtClick)){setError(t('The shared draft changed. Review it before sending.'));return}
+      // Do not silently choose a different model or data flow from the one
+      // visible when Send was pressed. A newer privacy gate means retry.
+      if(accepted.onDevice!==onDevice){setError(t('Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.'));return}
+      const result=await api.askHome({message,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision,
+        ...(web&&!accepted.onDevice?{web:model}:{}),...(tools&&!accepted.onDevice?{tools:model,toolsGrant:mine.grant}:{})})
+      if(!result.waiting&&!result.queued&&(result.evaluatedDashboard||result.generatedDashboard)){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
         openInspector?.()
       }
-      await refresh()
-    } catch(e) {
-      setMessages(previous)
-      setDraft(text)
-      setFiles(files)
-      setError(errorMessage(e))
-      if(tools) mine.look()
-    } finally {setBusy(false)}
+      await canonical.refresh();await refresh()
+    } catch(failure){
+      setError(errorMessage(failure))
+      if(tools)mine.look()
+      await canonical.refresh()
+    } finally {submitInFlight.current=false;setBusy(false)}
   }
-  /** What the user has typed or attached stays, here and in open. */
-  function startNew() {
-    wish.current++;setOpening(undefined)
-    setMessages([]);setConversation(undefined);forbid();setError('');selectModel('');composer.current?.focus()
+  async function decide(decision:Decision) {
+    if(!asking||submitInFlight.current)return
+    submitInFlight.current=true;setBusy(true);setError('')
+    try{await api.decideHomeCall(asking.id,decision!==false,...alwaysOf(asking,decision));if(decision==='always')mine.look()}
+    catch(failure){setError(errorMessage(failure))}
+    finally{await canonical.refresh();submitInFlight.current=false;setBusy(false)}
   }
-  /** With the model and the switch that were used in it last. */
-  async function open(id:string) {
-    if(busy) return
-    const mine=++wish.current
-    setOpening(id);setError('')
-    let result:Awaited<ReturnType<typeof api.conversation>>
-    try { result=await api.conversation(id) }
-    catch(e) {
-      if(wish.current===mine) {setOpening(undefined);setError(errorMessage(e))}
-      return
-    }
-    if(wish.current!==mine) return
-    setOpening(undefined)
-    setConversation(result.conversation);forbid()
-    // One that was imported can lack the question or the answer.
-    setMessages(result.turns.flatMap(turn=>[
-      ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
-      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,rationale:turn.routing?.reason,rules:turn.rules,web:turn.web,tools:turn.tools}])]))
-    // What waits in the field was written for this computer only, so opening a chat never loosens that.
-    const keep=waiting.current
-    setOnDevice(on=>result.conversation.onDevice||(on&&keep));selectModel(result.conversation.modelId??'')
+  async function previewReset() {
+    if(resetBusy||canonical.conflict)return
+    setResetBusy(true);setError('')
+    try{if(!await canonical.flush())return;setResetPreview(await api.previewHomeReset())}
+    catch(failure){setError(errorMessage(failure))}
+    finally{setResetBusy(false)}
   }
-  useEffect(()=>{
-    if(!intent) return
-    // The same as for the buttons: not while an answer or a file is on its way.
-    if(!busy&&!uploads.pending) {
-      if(intent.id) void open(intent.id)
-      else startNew()
-    }
-    onIntentDone?.()
-    // It is done once, when it arrives.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[intent])
-  const empty=!messages.length
+  async function confirmReset() {
+    if(resetBusy||!resetPreview||canonical.conflict)return
+    setResetBusy(true);setError('')
+    try{await api.confirmHomeReset(resetPreview.token);setResetPreview(undefined);await canonical.refresh()}
+    catch(failure){setResetPreview(undefined);setError(errorMessage(failure));await canonical.refresh()}
+    finally{setResetBusy(false)}
+  }
+  async function cancel() {
+    if(!active||cancelInFlight.current)return
+    cancelInFlight.current=true;setError('')
+    try{await api.cancelHome(active.id);await canonical.refresh()}
+    catch(failure){setError(errorMessage(failure))}
+    finally{cancelInFlight.current=false}
+  }
+  const legacyHistory=canonical.snapshot?.legacyHistory===true
+  const empty=!messages.length&&!queue.length&&!active&&!legacyHistory
+  const modelName=(id:string)=>models.find(o=>o.id===id)?.name??id
+  const nameOf=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):modelName(id)
   const alone=model==='solum-local'
+  const others=models.some(item=>item.available&&item.id!=='solum-local'&&!isChoosing(item.id))
+  /** Nobody can answer now: there is no AI, or none of those that Auto may ask is there. */
+  const withoutAi=alone||!modelAvailable&&(isChoosing(model)||!others)
+  const last=messages.at(-1)
   const withheld=!onDevice&&messages.some(m=>m.onDevice)
   return <div className="home-view" hidden={!visible}>
-      <div className="home-actions">
-        {conversation && <h2 className="truncate me-auto">{conversation.title}</h2>}
-        <button className="icon" title={t('Chats')} aria-label={t('Chats')} aria-expanded={listOpen} onClick={()=>setListOpen(!listOpen)}><History/></button>
-        <button className="icon" disabled={busy||!!uploads.pending} title={t('New chat')} aria-label={t('New chat')} onClick={startNew}><MessageSquarePlus/></button>
-      </div>
-      {listOpen && <ConversationList workspace={data.workspaceDir} forest={data.forestTakes==='asked'} current={conversation} opening={opening} disabled={busy||!!uploads.pending} open={id=>void open(id)} close={()=>setListOpen(false)} changed={(id,next)=>{
-        if (id!==conversation?.id) return
-        if (next) setConversation(next); else startNew()
-      }}/>}
       {!empty && <div ref={chat} role="log" className="chat-thread">
         <div className="chat-thread-inner">
           {conversation?.importedFrom&&<p className="muted">{t('Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.',{app:chatOrigins[conversation.importedFrom]})}</p>}
           {messages.map((m,i)=>{
-            // Solum Local quotes the user's notes under its first line.
-            const text=m.model==='solum-local'?saidFirst(m.text,LOCAL_TEXTS,locale):m.text
-            return m.model?<article key={i} className="message-assistant">
-            <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{data.models.find(o=>o.id===m.model)?.name??m.model}
-              <span className="ms-auto"><CopyButton text={text} label={t('Copy answer')}/></span></div>
-            <Markdown text={text}/>
-            {m.web && <AnswerSources sources={m.web.pages.map(page=>({...page,kind:'page'}))} searched={m.web.searched}/>}
-            {!!m.tools?.length && <ToolsUsed steps={m.tools}/>}
-            {m.rationale && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.rationale,PICK_TEXTS,locale)}</p>}
-            {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
-            {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
-              {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
-          </article>:<div key={i} className="message-user">
+            return m.model?<ChatAnswer key={i} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined}/>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
-          {asking&&<AllowCall call={asking.call} model={data.models.find(o=>o.id===model)?.name??model} busy={false} decide={asking.decide}/>}
-          {(busy||opening)&&!asking&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t(opening?'Opening chat…':'Thinking…')}</div>}
+          {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
+            <div className="message-user">{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}</div>
+            <div className="queued-line">
+              <span>{item.state==='waiting'?t('Previous queued message for {model}',{model:nameOf(item.chosen)})
+                :item.state==='sending'?t('On its way to {model}…',{model:nameOf(item.chosen)})
+                :t('Not sent: {reason}',{reason:typeof item.reason==='object'?errorText(inEnglish(item.reason),item.reason,locale):item.reason??''})}
+                {item.web&&<> · {t('Look it up on the web')}</>}</span>
+              <span className="muted">{t('A previous message is kept. New requests wait until it is resolved.')}</span>
+            </div>
+          </div>)}
+          {(!!queue.length||legacyHistory)&&<section className="refresh-notice space-y-2" aria-label={t('Review old conversation history')}>
+            {resetPreview?<><p>{t('Clear {conversations} conversations, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.',{conversations:resetPreview.conversations,turns:resetPreview.turns,queued:resetPreview.queued})}</p>
+              <button type="button" className="btn" disabled={resetBusy} onClick={()=>setResetPreview(undefined)}>{t('Cancel')}</button>
+              <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear conversation history')}</button></>:<button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old conversation history')}</button>}
+          </section>}
+          {active&&<div className="message-user">{active.message}</div>}
+          {!!active?.tools?.length&&<><TaskReceiptList steps={active.tools.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/><ToolsUsed steps={active.tools}/></>}
+          {asking&&<AllowCall call={asking} model={nameOf(active?.modelId??'auto')} busy={busy} decide={decision=>void decide(decision)}/>}
+          {asking&&active&&<button type='button' className='btn' onClick={()=>void cancel()}>{t('Cancel')}</button>}
+          {active&&!asking&&<div className="muted flex gap-2 items-center">{active.phase==='interrupted'?t('Interrupted'):<><LoaderCircle className="animate-spin"/>{t('Thinking…')}</>}<button type="button" className="btn" onClick={()=>void cancel()}>{t('Cancel')}</button></div>}
         </div>
       </div>}
       <div className={'compose-area '+(empty?'welcome':'')}>
-        {empty&&<><Mark width={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
+        {empty&&<><AssistantAvatar icon={identity.assistantIcon} size={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
+        {canonical.conflict&&<div className="refresh-notice" role="status"><span>{t('The draft changed in another window. Choose which version to keep.')}</span><button type="button" className="btn" disabled={canonical.saving} onClick={()=>void canonical.retryLocal()}>{t('Keep this draft')}</button><button type="button" className="btn" disabled={canonical.saving} onClick={()=>void canonical.useRemote()}>{t('Use shared draft')}</button></div>}
+        <form className="composer" {...(preparing?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
+          <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
+          {(!!files.length||uploads.pending)&&<div className="flex flex-wrap gap-2 mb-3">
+            {files.map(f=>{
+              const Icon=f.kind==='folder'?Folder:f.kind==='image'?Image:File
+              return <span className="chip max-w-full" key={f.id}><Icon/><span className="truncate">{f.name}</span>
+                <button type="button" aria-label={t('Remove {item}',{item:f.name})} onClick={()=>canonical.editDraft(current=>({attachmentIds:current.attachmentIds.filter(id=>id!==f.id)}))}><X/></button>
+              </span>
+            })}
+            {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
+          </div>}
+          <textarea ref={composer} data-home-composer rows={3} disabled={preparing} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
+            onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
+              if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
+            }}/>
+          <div className="flex flex-wrap gap-2 items-center">
+            <input hidden multiple type="file" ref={fileInput} onChange={e=>{
+              void uploads.add(Array.from(e.target.files??[]));e.target.value=''
+            }}/>
+            <button type="button" className="btn !px-2" disabled={preparing||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
+            <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} disabled={!canonical.ready||preparing||canonical.conflict} change={selection=>canonical.editDraft(selection)} learn={learn}/>
+            <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
+          </div>
+        </form>
+        <div className="home-composer-notices">
+          {onDevice&&<span className="home-privacy-note">{t('This Home chat stays on this computer.')}</span>}
+          {/* Only the way to Setup. What is written here, its files, its model and its privacy stay as they are. */}
+          {withoutAi&&!(last&&isNoAi({reply:last.text,modelUsed:last.model}))&&<span role="status">{t(!others?NO_AI_TEXTS.none:alone?NO_AI_TEXTS.picked:'None of the models Auto may ask is available.')}{openSetup&&<> <button type="button" className="btn" onClick={openSetup}>{t('Connect an AI')}</button></>}</span>}
+          {!modelAvailable&&!withoutAi&&<span role="status">{t('Selected model is unavailable.')}</span>}
+          {(!empty||web||tools||onDevice)&&<details className="home-context-details"><summary>{t('Context & privacy')}{web&&<span> · {t('Web allowed')}</span>}{tools&&<span> · {t('Tools allowed')}</span>}</summary>
+            {!empty&&!alone&&<p>{t(withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
+            {onDevice&&<p>{t('Manage new chats in Settings, Privacy & Security.')}</p>}
+            {web&&<p>{t('{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.',{model:modelName(model)})}</p>}
+            {tools&&<p>{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:modelName(model)})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
+          </details>}
+        </div>
+        {(recentError||canonical.error||uploads.error)&&<p role="alert">{recentError||canonical.error||uploads.error}</p>}
+        {empty&&!draft.trim()&&!files.length&&<div className="prompts">
+          {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
+        </div>}
+      </div>
+    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</>,inspector)}
+    {visible&&!hasInspector&&<HomeDashboardFallback workspaceKey={data.workspaceKey}>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
+      <DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>
+    </HomeDashboardFallback>}
+  </div>
+}
+
+type IncognitoSession = NonNullable<Bootstrap['incognito']['session']>
+
+/**
+ * Home while Solum is incognito: the chat is only in the memory of solumd and is discarded when the user leaves. Nothing is saved,
+ * the shared conversation is not written, and files are uploaded into the memory of solumd only. A program that can keep a history
+ * of its own (anything but Claude and Codex) gets nothing here.
+ */
+function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,activity,openTaskRecord,openModelSettings,openSetup,session}:HomeProps & {session:IncognitoSession}) {
+  const api=useApi()
+  // A hidden inspector cannot be the only route to the live dashboard in a narrow window.
+  const hasInspector=!!inspector&&inspectorOpen!==false
+  const {t}=useI18n()
+  const identity=assistantIdentity(data.settings.general)
+  const models=data.homeModels??data.models
+  const learn=useLearnChoice(data,refresh)
+  const [draft,setDraft]=useState('')
+  const [files,setFiles]=useState<AttachmentMeta[]>([])
+  const [turns,setTurns]=useState<ConversationTurn[]>([])
+  const [held,setHeld]=useState<string>()
+  const [effort,setEffort]=useState<Effort>()
+  const [busy,setBusy]=useState(false)
+  const [recentError,setError]=useState('')
+  const onDevice=!!data.settings?.privacy?.homeLocalOnly
+  const isLocal=(id:string)=>isChoosing(id)||id==='solum-local'||models.some(item=>item.id===id&&item.kind==='local')
+  const requestedModel=picked||defaultModel
+  const model=onDevice&&!isLocal(requestedModel)?'auto':requestedModel
+  const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&WEB_MODELS.includes(providerOfChoice(models,model))
+  const modelAvailable=availabilityOfChoice(models,model)
+  const provider=providerOfChoice(models,model)
+  /** Its program can keep what it gets, so solumd gives it nothing of an incognito chat. */
+  const keeps=!isChoosing(model)&&models.some(item=>item.id===provider&&item.kind==='cli')&&!FORGETTING_CLIS.includes(provider)
+  const uploads=useUploads(file=>setFiles(list=>[...list,file]),undefined,true)
+  const fileInput=useRef<HTMLInputElement>(null)
+  const chat=useRef<HTMLDivElement>(null)
+  const composer=useRef<HTMLTextAreaElement>(null)
+  const locked=busy||!!uploads.pending||!modelAvailable||keeps
+  const messages:Message[]=turns.flatMap(turn=>[
+    {text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice},
+    {text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools},
+  ])
+  const modelName=(id:string)=>models.find(o=>o.id===id)?.name??id
+  const empty=!messages.length&&!busy
+  useEffect(()=>{
+    if(visible&&chat.current) chat.current.scrollTop=chat.current.scrollHeight
+  },[turns.length,busy,visible])
+  // Another window may have begun this session's chat already; solumd holds it in memory only.
+  const newest=data.incognito?.chats?.[0]?.id
+  useEffect(()=>{
+    if(!newest||held) return
+    let alive=true
+    api.conversation(newest).then(({conversation,turns})=>{ if(alive&&!held){ setHeld(conversation.id); setTurns(turns) } },()=>{})
+    return ()=>{alive=false}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[newest,held,session.id])
+  // A held chat that was ended in another window goes from here too.
+  const heldStill=data.incognito?.chats?.some(item=>item.id===held)
+  useEffect(()=>{
+    if(!busy&&held&&data.incognito&&!heldStill){ setHeld(undefined); setTurns([]); setError('') }
+  },[busy,held,heldStill,data.incognito])
+  async function send(text:string) {
+    const message=text.trim()
+    if(!message||locked) return
+    setBusy(true);setError('')
+    const sentFiles=files, beganHeld=held
+    setDraft('');setFiles([])
+    try {
+      const answer=await api.chatIncognito({message,modelId:picked||undefined,attachmentIds:sentFiles.map(f=>f.id),onDevice,conversationId:beganHeld,web:web?model:undefined,reads:session.reads,...(effort&&{effort})})
+      setHeld(answer.conversation.id)
+      const at=new Date().toISOString()
+      setTurns(list=>[...list,{message,reply:answer.reply,modelUsed:answer.modelUsed,onDevice,routing:answer.routing,rules:answer.rules,web:answer.web,context:answer.contextSnippets??[],files:sentFiles.map(f=>({id:f.id,name:f.name})),createdAt:at}])
+      await refresh()
+    } catch(failure){
+      setError(errorMessage(failure))
+      setDraft(message);setFiles(sentFiles)
+    } finally {setBusy(false)}
+  }
+  return <div className="home-view" hidden={!visible}>
+      {!empty && <div ref={chat} role="log" className="chat-thread">
+        <div className="chat-thread-inner">
+          {messages.map((m,i)=>{
+            return m.model?<ChatAnswer key={i} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>:<div key={i} className="message-user">
+            {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
+          </div>})}
+          {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t('Thinking…')}</div>}
+        </div>
+      </div>}
+      <div className={'compose-area '+(empty?'welcome':'')}>
+        {empty&&<><AssistantAvatar icon={identity.assistantIcon} size={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
         <form className="composer" {...(busy?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
           <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
           {(!!files.length||uploads.pending)&&<div className="flex flex-wrap gap-2 mb-3">
             {files.map(f=>{
               const Icon=f.kind==='folder'?Folder:f.kind==='image'?Image:File
               return <span className="chip max-w-full" key={f.id}><Icon/><span className="truncate">{f.name}</span>
-                <button type="button" aria-label={t('Remove {item}',{item:f.name})} onClick={()=>setFiles(list=>list.filter(item=>item.id!==f.id))}><X/></button>
+                <button type="button" aria-label={t('Remove {item}',{item:f.name})} onClick={()=>{void api.dropUpload(f.id).catch(()=>{});setFiles(list=>list.filter(item=>item.id!==f.id))}}><X/></button>
               </span>
             })}
             {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
           </div>}
-          <textarea ref={composer} rows={3} disabled={busy} placeholder={t('Ask Solum anything…')} aria-label={t('Message Solum')} value={draft}
+          <textarea ref={composer} data-home-composer rows={3} disabled={busy} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
             }}/>
-          <div className="flex gap-2 items-center">
+          <div className="flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <ModelPicker models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
-            <OnDeviceSwitch checked={onDevice} disabled={busy||!!opening} onChange={setOnDevice}/>
-            <label className="flex items-center gap-2 text-xs" title={canSearch?undefined:t('Only Claude and Codex can search the web here.')}><input type="checkbox" checked={web} disabled={busy||!!opening||!canSearch} onChange={e=>setWebFor(e.target.checked?model:undefined)}/>{t('Look it up on the web')}</label>
-            <label className="flex items-center gap-2 text-xs" title={hasTools?undefined:t('Add an MCP server under Connections and switch a tool on first.')}><input type="checkbox" checked={tools} disabled={busy||!!opening||!canUseTools} onChange={e=>setToolsFor(e.target.checked?toolTerms:undefined)}/>{t('Use my tools')}</label>
+            <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={effort} disabled={busy} change={selection=>{ if(Object.hasOwn(selection,'modelId')) selectModel(selection.modelId??''); if(Object.hasOwn(selection,'effort')) setEffort(selection.effort) }} learn={learn}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
-        {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local looks only at your message, not at the chat before it.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
-        {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:data.models.find(o=>o.id===model)?.name??model})}</p>}
-        {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:data.models.find(o=>o.id===model)?.name??model})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
-        {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
-        {empty&&<div className="prompts">
-          {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>send(t(message))}><Icon/>{t(label)}</button>)}
+        <div className="home-composer-notices">
+          <span className="home-privacy-note" role="status"><VenetianMask size={14} aria-hidden="true"/> {t('Incognito')} · {t('This chat is only in the memory of solumd until you leave incognito.')}</span>
+          {keeps&&<span role="status">{t('{model} can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.',{model:modelName(model)})}</span>}
+          {!modelAvailable&&!keeps&&<span role="status">{t('Selected model is unavailable.')}</span>}
+          {!session.reads&&<span>{t('Off, a chat gets only what you write and attach in it, and your rules. This holds for the whole time that Solum is incognito.')}</span>}
+          {!empty&&!keeps&&<p>{t('Of each request, Solum notes only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended. What the provider of the model keeps is its own matter.')}</p>}
+        </div>
+        {(recentError||uploads.error)&&<p role="alert">{recentError||uploads.error}</p>}
+        {empty&&!draft.trim()&&!files.length&&<div className="prompts">
+          {prompts.filter(({label})=>label!=='Build a live dashboard').map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {inspector&&createPortal(<DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>,inspector)}
-    {visible&&!inspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
-      <DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>
+    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/></>,inspector)}
+    {visible&&!hasInspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
     </Disclosure></div>}
   </div>
 }

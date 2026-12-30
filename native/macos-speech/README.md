@@ -62,3 +62,82 @@ audio. The Apple Speech adapter is compiled against the native SDK.
 Actual Speech recognition is intentionally **not verified** if the test
 process has no existing authorization; do not request it for automated QA.
 No microphone, actual recordings, remote models or user data are used.
+
+## Explicit native file helper (one request, one result)
+
+The SwiftPM executable `solum-local-speech-file` provides a versioned local
+process boundary for a future trusted native host. It is intentionally not
+wired to recording completion, the daemon, Tauri, or app permissions yet.
+The caller must first establish explicit user consent and ownership of an
+immutable canonical local audio file, and keep those true for the entire
+operation. No invocation starts a microphone or requests authorization.
+
+Pass **no arguments**. Write one UTF-8 JSON tuple (at most 8 KiB including
+whitespace) to the child's stdin, then close stdin:
+
+```json
+[1,"transcribeOnDevice","/absolute/canonical/owned.wav","en-US",30000]
+```
+
+Fields are protocol version `1`, the literal local-only operation, the
+absolute canonical file path (not a URL), an exact locale identifier, and an
+integer timeout in milliseconds (1–120000). No extra fields, alternate
+operation, implicit language/provider fallback, relative path or traversal
+components. This contract is not a grant of authority over an arbitrary
+path; the trusted caller, not the helper, enforces file ownership. The
+existing session rechecks authorization, file validity and on-device support.
+
+Stdout is one UTF-8 JSON object terminated by LF (at most 2 MiB, including
+JSON escaping and LF). Possible forms:
+
+```json
+{"version":1,"status":"transcribed","text":"Synthetic example"}
+{"version":1,"status":"failed","code":"authorizationNotDetermined"}
+{"version":1,"status":"cancelled"}
+{"version":1,"status":"timedOut"}
+```
+
+Only `transcribed` contains speech text; invalid requests, errors, deadlines
+and cancellation do not echo the request path, OS error or partial text.
+Failure codes include `invalidRequest`, `authorizationDenied`,
+`authorizationRestricted`, `authorizationNotDetermined`,
+`authorizationUnknown`, `invalidLocale`, `invalidFile`, `invalidTimeout`,
+`unavailable`, `onDeviceUnsupported`, `busy`, `recognitionFailed`,
+`emptyTranscript`, `transcriptTooLarge` and defensive `responseTooLarge`.
+A normal process exit means the terminal envelope was written, **not** that
+recognition succeeded. The caller must keep stdout private, bound process
+runtime (including stdin EOF and framework startup), validate the one result,
+and treat missing/malformed/extra output or nonzero exit as failure. There is
+no cancellation command over the closed stdin; a future host must cancel by
+terminating its own child and discard any stale result. No result is saved by
+the helper. Native packaged permission/local-recognition and recording/file
+lifecycle integration remain open under #13.
+
+Tests use the injected session backend with disposable non-audio placeholders
+and the actual executable only for malformed, bounded requests that cannot
+reach native recognition. Do not request permissions in automated QA.
+
+## Local bundle staging and remaining recording integration
+
+The local macOS app/DMG builder includes the helper at
+`Contents/Resources/speech/bin/solum-local-speech-file` after a private
+architecture-specific SwiftPM release build. It verifies the staged bytes
+and executable mode through the bundle and DMG staging copy. It never launches
+the helper or asks for authorization. This is packaging preparation, not a
+signed installed Speech permission grant or a recording integration.
+
+The future trusted host must only schedule a helper after successful owned
+recording finalization and an explicitly permitted local transcription policy.
+The recording completion claim, exact workspace and recording lease, sealed
+canonical file identity/digest, helper deadline and single terminal response
+must remain current until durable transaction commit, and must be cancelled
+on stop, workspace/consent change or shutdown. Verify actual signed helper
+TCC attribution (including purpose strings and applicable capabilities) and
+on-device authorization separately; never an automatic grant, implicit cloud
+fallback, or generic endpoint that accepts a path or transcript. A subprocess
+exit alone does not prove a transcription succeeded.
+
+The current result is plain final transcript text, not speaker labels,
+timestamped segments, multi-language long-recording chunking, or Reprise's
+macOS 26 SpeechAnalyzer path. Those and actual native acquisition remain
+separate #13/#14 gates; no claim of complete meeting parity.

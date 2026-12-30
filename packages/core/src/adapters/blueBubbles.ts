@@ -61,7 +61,7 @@ export class BlueBubbles implements ChannelConnector {
       data = ((await response.json()) as { data?: unknown } | null)?.data;
     } catch {
       // The cause is left out, because it can hold the address with the password.
-      throw told(ChannelError, timeout.aborted ? "BlueBubbles Server did not answer in time." : "BlueBubbles Server cannot be reached. Check that it is running.");
+      throw Object.assign(told(ChannelError, timeout.aborted ? "BlueBubbles Server did not answer in time." : "BlueBubbles Server cannot be reached. Check that it is running."), { unreached: true });
     }
     if (response.status === 401) throw told(ChannelError, "BlueBubbles Server refused the password.", undefined, true);
     if (!response.ok) throw told(ChannelError, "BlueBubbles Server answered with error {status}.", { status: response.status }, response.status >= 400 && response.status < 500);
@@ -106,6 +106,11 @@ export class BlueBubbles implements ChannelConnector {
       page = await this.list<Message>("message/query", { chatGuid: chatId, where, after: since, sort: "ASC", limit: PAGE, offset: rows.length }, signal);
       rows.push(...page);
     } while (page.length === PAGE);
+    // On a new Mac or with a new database, the numbers begin again below the place. Then everything since `since` is read once more. What was answered is known by its id.
+    if (!rows.length && Number(cursor) > 0) {
+      const reached = await this.list<Message>("message/query", { where: [{ statement: "message.ROWID > :row", args: { row: Number(cursor) - 1 } }], limit: 1 }, signal);
+      if (!reached.length) return this.receive(chatId, "0", since, signal);
+    }
     const last = rows.reduce((max, { originalROWID }) => Math.max(max, originalROWID ?? 0), Number(cursor));
     return {
       cursor: String(last),

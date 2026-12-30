@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from 'react'
 import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, Images, LayoutDashboard, Paperclip, Plus, Search, Star, Table2, Trash2 } from 'lucide-react'
 import { type OneDbRecord, type RecordStatus, type SavedView } from '../api'
 import { useApi } from '../workspace'
@@ -24,7 +24,7 @@ const boards={
   priority:{names:priorities,values:['high','medium','low']},
   type:{names:recordTypes,values:types},
 } satisfies Record<RecordViewSpec['group'],{names:Record<string,MessageKey>;values:string[]}>
-const DRAGGED='application/x-solum-record'
+const HOLD=5
 
 function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbRecord)=>void;drop:ReturnType<typeof useUploads>['dropProps']}) {
   const {t,locale}=useI18n()
@@ -40,9 +40,14 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
   for(const r of records){
     const date=r.startAt||r.dueAt
     if(!date) continue
-    const key=dayKey(dateOf(date))
-    if(!byDate.has(key)) byDate.set(key,[])
-    byDate.get(key)!.push(r)
+    const start=dateOf(date),end=r.startAt&&r.endAt
+    // An event that ends at midnight is over on the day before. An end without a time is a whole day.
+    const last=end?dateOf(end).getTime()-(end.length>10?1:0):0
+    for(const day of [start,...dates.filter(day=>day>start&&day.getTime()<=last)]){
+      const key=dayKey(day)
+      if(!byDate.has(key)) byDate.set(key,[])
+      byDate.get(key)!.push(r)
+    }
   }
   return <div className="card overflow-x-auto">
     <div className="flex gap-2 items-center mb-4">
@@ -94,6 +99,12 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
   const [trash,setTrash]=useState(false)
   const [transfer,setTransfer]=useState(false)
   const [over,setOver]=useState('')
+  const [heldId,setHeldId]=useState('')
+  const held=useRef<{id:string;x:number;y:number;pointer:number;moved:boolean;group:RecordViewSpec['group'];workspace:string;value:string}|undefined>(undefined)
+  const overAt=useRef('')
+  const skipOpen=useRef(false)
+  const stopListen=useRef<(()=>void)|undefined>(undefined)
+  const dropNow=useRef({records:data.records,group:view.group,workspace:data.workspaceKey,mode,values:[] as string[],moveTo:(record:OneDbRecord,value:string)=>{}})
   const {busy,error,run}=useAction(refresh)
   const uploads=useUploads(undefined,refresh)
   const {sort}=view
@@ -113,23 +124,75 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
   const board=boards[view.group]
   const values:string[]=view.group==='status'&&view.status==='archived'?['archived']:board.values
   const movable=view.group!=='type'
-  const moveTo=(record:OneDbRecord,value:string)=>void run(record.id,()=>api.update(record.id,{[view.group]:value}))
+  const moveTo=(record:OneDbRecord,value:string)=>{
+    const group=view.group
+    if(group==='type'||!values.includes(value)||record[group]===value)return
+    // The renderer's snapshot can be behind a write from another window or
+    // agent. Both keyboard arrows and pointer drops compare the observed field
+    // atomically at the database, instead of overwriting an unseen move.
+    void run(record.id,()=>api.update(record.id,{[group]:value},{[group]:record[group]}))
+  }
+  dropNow.current={records:data.records,group:view.group,workspace:data.workspaceKey,mode,values,moveTo}
   const nameOf=(value:string)=>t((board.names as Record<string,MessageKey>)[value])
-  function columnDrop(value:string) {
-    const ours=(e:DragEvent)=>movable&&e.dataTransfer.types.includes(DRAGGED)
-    return {
-      'data-dragging':over===value,
-      onDragOver(e:DragEvent){if(ours(e)) {e.preventDefault();e.dataTransfer.dropEffect='move';setOver(value)}},
-      onDragLeave(e:DragEvent){if(!e.currentTarget.contains(e.relatedTarget as Node|null)) setOver('')},
-      onDrop(e:DragEvent){
-        if(!ours(e)) return
-        e.preventDefault()
-        setOver('')
-        const record=data.records.find(({id})=>id===e.dataTransfer.getData(DRAGGED))
-        if(record&&record[view.group]!==value) moveTo(record,value)
-      },
+  const columnUnder=(x:number,y:number)=>document.elementFromPoint?.(x,y)?.closest('[data-board-column]')?.getAttribute('data-board-column')??''
+  const markOver=(value:string)=>{if(overAt.current===value) return; overAt.current=value; setOver(value)}
+  const releaseHold=()=>{stopListen.current?.(); held.current=undefined; overAt.current=''; setHeldId(''); setOver('')}
+  function dragCard(e:globalThis.PointerEvent){
+    const from=held.current
+    if(!from||from.pointer!==e.pointerId) return
+    if(!from.moved){
+      if(Math.hypot(e.clientX-from.x,e.clientY-from.y)<HOLD) return
+      from.moved=true
+      setHeldId(from.id)
+    }
+    e.preventDefault()
+    markOver(columnUnder(e.clientX,e.clientY))
+  }
+  function dropCard(e:globalThis.PointerEvent){
+    const from=held.current
+    if(!from||from.pointer!==e.pointerId) return
+    const moved=from.moved,id=from.id
+    const value=columnUnder(e.clientX,e.clientY)
+    releaseHold()
+    if(!moved) return
+    // The click that follows this drop would open the record. A later click should not be swallowed.
+    skipOpen.current=true
+    const {records:now,group,workspace,mode,values,moveTo:move}=dropNow.current
+    const record=now.find(item=>item.id===id)
+    if(record&&mode==='Board'&&group===from.group&&workspace===from.workspace&&values.includes(value)&&String(record[group])===from.value&&from.value!==value) move(record,value)
+  }
+  function holdCard(e:PointerEvent<HTMLElement>,record:OneDbRecord){
+    // A distinct pointer press always starts a new interaction; a keyboard click has detail zero.
+    if(!held.current) skipOpen.current=false
+    if(!movable||busy||e.button||held.current) return
+    if((e.target as HTMLElement).closest('button.icon')) return
+    // Listen on the window so the drop still lands after the pointer leaves the card. Do not capture yet, or a click never reaches the title.
+    held.current={id:record.id,x:e.clientX,y:e.clientY,pointer:e.pointerId,moved:false,group:view.group,workspace:data.workspaceKey,value:String(record[view.group])}
+    stopListen.current?.()
+    const move=(event:globalThis.PointerEvent)=>dragCard(event)
+    const up=(event:globalThis.PointerEvent)=>dropCard(event)
+    window.addEventListener('pointermove',move)
+    window.addEventListener('pointerup',up)
+    const cancel=(event:globalThis.PointerEvent)=>{if(held.current?.pointer===event.pointerId) releaseHold()}
+    const blur=()=>releaseHold()
+    window.addEventListener('pointercancel',cancel)
+    window.addEventListener('blur',blur)
+    stopListen.current=()=>{
+      window.removeEventListener('pointermove',move)
+      window.removeEventListener('pointerup',up)
+      window.removeEventListener('pointercancel',cancel)
+      window.removeEventListener('blur',blur)
+      stopListen.current=undefined
     }
   }
+  useEffect(()=>{
+    if(!heldId) return
+    const cancel=(event:KeyboardEvent)=>{if(event.key==='Escape') releaseHold()}
+    window.addEventListener('keydown',cancel)
+    return ()=>window.removeEventListener('keydown',cancel)
+  },[heldId])
+  useEffect(()=>{releaseHold()},[mode,view.group,data.workspaceKey])
+  useEffect(()=>()=>stopListen.current?.(),[])
   function sortBy(field:SortField) {change({sort:{field,direction:sort?.field===field&&sort.direction===1?-1:1}})}
   const heading=(field:SortField,text:string)=>{
     const selected=field===sort?.field
@@ -167,14 +230,14 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
       </div>
       {mode!=='Dashboard'&&data.captures.listed<data.captures.total&&(!view.type||view.type==='capture')&&<p className="muted">{t('Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.',{total:formatNumber(locale,data.captures.total)})}</p>}
       {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
-      {mode==='Table'&&<div className="table-wrap"><table><thead><tr>
+      {mode==='Table'&&<div className="table-wrap one-db-table" role="region" aria-label={t('Table')} tabIndex={0}><table><thead><tr>
         {(Object.keys(fields) as (keyof typeof fields)[]).map(field=>heading(field,t(fields[field])))}
         {properties.map(name=>heading(`property:${name}`,name))}
         {!!parts.size&&<th>{t('Includes')}</th>}
       </tr></thead><tbody>{records.map(r=><tr key={r.id} {...uploads.dropProps(r.id)}>
         <td><div className="flex items-center gap-1"><BookmarkButton record={r} busy={!!busy} run={run}/><button className="text-left font-medium hover:text-accent min-w-40 break-words" onClick={()=>setEditing(r)}>{r.title}</button></div></td>
         <td><span className="chip">{t(recordTypes[r.type])}</span></td>
-        <td><button className="chip hover:ring-1 ring-accent" disabled={!!busy} title={t('Cycle status')} onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
+        <td><button className="chip" disabled={!!busy} title={t('Cycle status')} onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
           <span className="size-2 rounded-full" style={{background:colors[r.status]}}/>{t(statuses[r.status])}</button></td>
         <td>{t(priorities[r.priority])}</td><td className="whitespace-nowrap">{r.dueAt||r.startAt?shortDate((r.dueAt||r.startAt)!,locale):'—'}</td>
         <td className="muted">{r.tags.join(', ')||'—'}</td>
@@ -187,11 +250,12 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
       {mode==='Gallery'&&(records.length?<RecordGallery records={records} edit={setEditing} drop={uploads.dropProps}/>:<EmptyState icon={<Images/>} title={t(filtering?'No matching records':'A place for everything')} description={t(filtering?'Try a different search or filter.':'Add a task, note, or project to get started.')}/>)}
       {mode==='Board'&&<div className="grid grid-cols-2 xl:grid-cols-4 gap-4 items-start">{values.map((value,i)=>{
         const items=records.filter(r=>r[view.group]===value)
-        return <section key={value} aria-label={nameOf(value)} className="bg-subtle rounded-xl p-3 space-y-3" {...columnDrop(value)}>
+        return <section key={value} aria-label={nameOf(value)} data-board-column={value} data-dragging={over===value} className="bg-subtle rounded-xl p-3 space-y-3">
           <h3 className="flex gap-2 items-center !text-sm">{view.group==='status'&&<span className="size-2 rounded-full" style={{background:colors[value as RecordStatus]}}/>}{nameOf(value)}<span className="muted">{items.length}</span></h3>
           {!items.length&&<p className="muted py-4 text-center">{t('No records')}</p>}
-          {items.map(r=><article className={'card !p-3 space-y-2 '+(movable?'cursor-grab':'')} key={r.id} {...uploads.dropProps(r.id)} draggable={movable&&!busy}
-            onDragStart={e=>{e.dataTransfer.setData(DRAGGED,r.id);e.dataTransfer.effectAllowed='move'}} onDragEnd={()=>setOver('')}>
+          {items.map(r=><article className={'card !p-3 space-y-2 '+(movable?'cursor-grab touch-none select-none ':'')+(heldId===r.id?'cursor-grabbing opacity-70':'')} key={r.id} {...uploads.dropProps(r.id)}
+            onPointerDown={e=>holdCard(e,r)}
+            onClickCapture={e=>{if(!skipOpen.current) return; skipOpen.current=false; if(e.detail===0) return; e.preventDefault(); e.stopPropagation()}}>
             <button className="font-medium text-left break-words w-full hover:text-accent" onClick={()=>setEditing(r)}>{r.title}</button>
             <div className="flex items-center gap-1">
               <span className="muted mr-auto">{t(recordTypes[r.type])}{r.dueAt&&' · '+shortDate(r.dueAt,locale)}</span>

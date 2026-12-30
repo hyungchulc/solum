@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
-import { McpServers, splitCommand } from "./mcpServers.js";
+import { McpServers, watchMcpServers, splitCommand } from "./mcpServers.js";
 
 let dir: string, db: OneDb, servers: McpServers, script: string;
 beforeEach(() => {
@@ -49,6 +49,16 @@ describe("splitCommand", () => {
   it("keeps quoted words together and expands nothing", () => {
     expect(splitCommand(`npx -y "a b" 'c "d' e'f g' "" $HOME ~ C:\\x`)).toEqual(["npx", "-y", "a b", 'c "d', "ef g", "", "$HOME", "~", "C:\\x"]);
     expect(() => splitCommand("a 'b")).toThrow("not closed");
+  });
+
+  it("reads a path with spaces as the terminal of a Mac writes it", () => {
+    expect(splitCommand("node /Users/me/Library/Application\\ Support/내\\ 도구/server.js --all")).toEqual(["node", "/Users/me/Library/Application Support/내 도구/server.js", "--all"]);
+    expect(splitCommand("'a\\ b' C:\\x\\")).toEqual(["a\\ b", "C:\\x\\"]);
+    expect(splitCommand("  node path\\ ")).toEqual(["node", "path "]);
+    expect(splitCommand("node path\\\t")).toEqual(["node", "path\t"]);
+    expect(splitCommand("node \\ path ")).toEqual(["node", " path"]);
+    expect(splitCommand("node a \t\n")).toEqual(["node", "a"]);
+    expect(splitCommand(" ")).toEqual([]);
   });
 });
 
@@ -101,6 +111,28 @@ describe("programs", () => {
     servers.setEnabled(id, false); servers.setEnabled(id, true);
     expect(servers.allow(id, first!, "off")!.offs).toBe(2);
     expect(servers.allow(id, first!, "free")!.offs).toBe(2);
+  });
+
+  it("lets a tool act without a question only after a warning, and takes back whatever it is by now", async () => {
+    tools(look, change, { name: "web", inputSchema: { type: "object" }, annotations: { readOnlyHint: true, openWorldHint: true } });
+    const { id, tools: [first, second, web] } = await servers.add({ name: "Notes", command: program() }), told: string[] = [];
+    const unwatch = watchMcpServers(db, () => told.push(servers.get(id)!.tools.map(({ mode }) => mode).join()));
+    expect(() => servers.allow(id, web!, "free")).toThrow("changes nothing");
+    expect(() => servers.allow(id, second!, "free", true)).toThrow("exact call");
+    expect(servers.allow(id, second!, "free", true, "call-1")!.tools[1]).toMatchObject({ mode: "free", warned: true, targets: ["call-1"] });
+    await servers.refresh(id);
+    expect(servers.get(id)!.tools[1]).toMatchObject({ mode: "free", warned: true, targets: ["call-1"] });
+    // Another exact call is added, and the next yes to it needs the warning again.
+    expect(servers.allow(id, second!, "free", true, "call-2")!.tools[1]).toMatchObject({ warned: true, targets: ["call-1", "call-2"] });
+    expect(servers.allow(id, second!, "ask")!.tools[1]).not.toHaveProperty("warned");
+    expect(servers.get(id)!.tools[1]).not.toHaveProperty("targets");
+    servers.allow(id, first!, "free"); servers.allow(id, web!, "ask"); servers.allow(id, second!, "free", true, "call-3");
+    servers.takeBack(id, "look"); expect(servers.get(id)).toMatchObject({ enabled: true, offs: 1 });
+    servers.takeBack(id); expect(servers.get(id)).toMatchObject({ enabled: false, offs: 2, tools: [{ mode: "off" }, { mode: "off" }, { mode: "off" }] });
+    expect(servers.get(id)!.tools.every((tool) => !("targets" in tool) && !("warned" in tool))).toBe(true);
+    servers.takeBack("missing");
+    expect(told).toEqual(["off,free,off", "off,free,off", "off,free,off", "off,ask,off", "free,ask,off", "free,ask,ask", "free,free,ask", "off,free,ask", "off,off,off", "off,off,off"]);
+    unwatch(); servers.setEnabled(id, true); expect(told).toHaveLength(10);
   });
 
   it("keeps the tools and what was allowed when a look fails, and still allows nothing by looking", async () => {
@@ -258,5 +290,65 @@ describe("a secret that the server repeats", () => {
     // One that could not be found again is not taken, and neither is a part of one.
     for (const KEY of ["qa42x", "  qa42x  ", "Bearer qa42x", " Bearer   qa42x ", "postgres://me:pw@db.test/x"]) await expect(servers.add({ name: "b", command: program(), secrets: { KEY } })).rejects.toThrow("at least 6 characters");
     expect((await servers.add({ name: "b", command: program(), secrets: { KEY: "qa42xy" } })).secrets).toEqual(["KEY"]);
+  });
+});
+
+describe("the version that a server speaks", () => {
+  /** What it speaks can change, like with an update. */
+  async function changing(work: (url: string, asked: string[], state: { modern: boolean; away?: boolean; hang?: boolean }) => Promise<void>) {
+    const asked: string[] = [], state: { modern: boolean; away?: boolean; hang?: boolean } = { modern: false };
+    const server = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk) => (raw += chunk)).on("end", () => {
+        const { id, method } = JSON.parse(raw || "{}") as { id?: number; method: string }, say = (body: object, status = 200) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, ...body }));
+        asked.push(method);
+        if (state.away) return void res.writeHead(503).end();
+        if (state.hang && method === "resources/read") return;
+        const complete = state.modern && { resultType: "complete" };
+        if (method === "tools/list") return say({ result: { ...complete, tools: [look] } });
+        if (method === "resources/list") return say({ result: { ...complete, resources: [{ uri: "memo://1" }] } });
+        if (state.modern && method === "server/discover") return say({ result: { ...complete, supportedVersions: ["2026-07-28"], capabilities: { tools: {}, resources: {} } } });
+        if (!state.modern && method === "initialize") return say({ result: { protocolVersion: "2025-06-18", capabilities: { tools: {}, resources: {} }, serverInfo: { name: "t", version: "1" } } });
+        if (method === "notifications/initialized") return void res.writeHead(202).end();
+        say({ error: { code: -32601, message: "Method not found" } }, 404);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try { await work(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, asked, state); } finally { server.closeAllConnections(); server.close(); }
+  }
+
+  it("is remembered for the server, found out again when it is not right any more, and never goes back by itself", async () => {
+    await changing(async (url, asked, state) => {
+      const { id, tools: [tool], check } = await servers.add({ name: "a", url });
+      expect(check).toMatchObject({ protocolVersion: "2025-06-18", offers: { resources: { count: 1 } } });
+      servers.allow(id, tool!, "free");
+      const use = async () => { asked.length = 0; (await servers.open(id)).close(); return asked.filter((method) => method !== "tools/list"); };
+      expect(await use()).toEqual(["initialize", "notifications/initialized"]);
+      // An update of the server. It is known from the first use on, and what was allowed still counts, because the tool is the same.
+      state.modern = true;
+      expect(await use()).toEqual(["initialize", "server/discover"]);
+      expect(await use()).toEqual(["server/discover"]);
+      expect(servers.get(id)).toMatchObject({ check: { ok: true, protocolVersion: "2026-07-28" }, tools: [{ mode: "free" }] });
+      // Away for a while, also for a look, and then somebody answers like an old one.
+      state.away = true;
+      expect((await servers.refresh(id))!.check).toMatchObject({ ok: false, error: "The server answered with HTTP 503.", protocolVersion: "2026-07-28" });
+      state.away = false; state.modern = false; asked.length = 0;
+      await expect(servers.open(id)).rejects.toThrow("The server spoke MCP 2026-07-28 before and does not any more. Look at it again under Connections.");
+      expect(asked).toEqual(["server/discover"]);
+      // The user has a look, so this is how it is now.
+      expect((await servers.refresh(id))!.check).toMatchObject({ ok: true, protocolVersion: "2025-06-18" });
+      expect(await use()).toEqual(["initialize", "notifications/initialized"]);
+    });
+  });
+
+  it("ends also a read of a resource when the server is removed", async () => {
+    await changing(async (url, asked, state) => {
+      state.modern = true; state.hang = true;
+      const { id } = await servers.add({ name: "a", url }), session = await servers.open(id);
+      const reading = expect(session.readResource("memo://1", new AbortController().signal)).rejects.toThrow("removed meanwhile");
+      await vi.waitFor(() => expect(asked).toContain("resources/read"));
+      servers.remove(id);
+      await reading;
+    });
   });
 });

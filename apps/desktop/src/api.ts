@@ -1,13 +1,32 @@
+import type { DashboardSummary } from './components/DashboardSummaryCards'
+import type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
+export type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
+/** Managed Task reconciliation wire DTO. Uncertainty remains even after acknowledgement. */
+export interface TaskReconciliationPreview {
+  runId:string;recordId?:string;admissionState?:string;startedAt?:string;finishedAt?:string;
+  eligible:boolean;reason:'ready'|'acknowledged'|'running'|'owner_unverified'|'worker_still_claimed'|'evidence_unavailable';
+  digest?:string;acknowledgedAt?:string;reservedCostMicros?:number;reservedTokens:{model:string;tokens:number}[];
+  workers:{workerId:string;state:string;possiblySent:boolean;uncertain:boolean;sentAt?:number;receiptAt?:number}[];
+}
+export interface TaskReconciliationBlockers {blockers:TaskReconciliationPreview[];otherWorkspace:number;truncated:boolean}
+import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
+import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
+export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
+import type { MeetingCompletionStatus } from "../../../packages/core/src/meetings/meetingCompletion"
 import { initializeI18n, translate } from './i18n'
+import { isNativeTimelineWindow } from './nativeTimelineWindow'
+import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMediaAddress, managedDaemonGeneration, requireManagedGeneration, type ManagedMethod } from './daemonConnection'
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
-  ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport,
+  Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
+import type { RecordTaskRoutingDecision } from '../../../packages/core/src/db/taskRoutingStore'
+import type { TaskExecutionTargetSpec } from '../../../packages/core/src/db/taskRouting'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
-import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
+import type { UntouchedRecord as SavedNoteState, PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
 import type { MeetingSummary } from '../../../packages/core/src/meetings/summary'
 import type { CaptionContext } from '../../../packages/core/src/captions/captions'
 import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
@@ -17,55 +36,164 @@ import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
+import type { PrivacySummary } from '../../../packages/core/src/privacy/privacySummary'
 import type { ReportPart } from '../../../packages/core/src/problemReport'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
+import type { DatabaseRecovery, DatabaseIntegrityReport } from '../../../packages/core/src/db/recovery'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
+import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
+import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
+import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
+import type { CalendarAccountInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
+import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
+import type { PluginBlock, PluginField, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
+import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
+import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
+import type { OutboundKind } from '../../../packages/core/src/privacy/outboundRedaction'
+import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft, AddedEntry, TakenEntry } from '../../../packages/core/src/extensions/extensions'
+import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../../../packages/core/src/extensions/skills'
+import type { SkillFinds, SkillSource } from '../../../packages/core/src/extensions/skillSources'
+import type { Device, DeviceDoor, WaitingDevice } from '../../../packages/core/src/adapters/devices'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
+import type { FunnelLook } from '../../../packages/core/src/adapters/funnel'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
-import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
+import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview, KeeperPreview } from '../../../packages/core/src/memory/forestAgent'
+import type { PageChange, PassOffer, PassSettings } from '../../../packages/core/src/memory/forestPasses'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
+import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
+import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
+import type { Discarded, HeldChat, IncognitoEnded, IncognitoState } from '../../../packages/core/src/incognito/chats'
+import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
+import type { OnboardingConnections } from '../../../packages/core/src/onboarding/connections'
+import type { AiInstallState } from '../../../packages/core/src/onboarding/install'
+/** What becomes of a recording by itself. `canAsk` is for one that Solum may still transcribe, while nothing else is transcribed. */
+export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; speech:{here:boolean;canAsk:boolean;progress?:{doneMs:number;totalMs:number}} }
+export type { OnboardingConnections }
 import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
 import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
+import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
+import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
+import type { AddedList } from '../../../packages/core/src/removal/added'
+import type { SyncChoice, SyncConflict, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
+export type { SyncChoice, SyncConflict, SyncStatus }
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
+export type { Place, PlaceKind, RemovalStep }
+/** `mcp` is the address that the user may have given to other programs. */
+export type StoredPlaces = PlaceList & {mcp:string; added:AddedList}
+export type { AddedEntry, TakenEntry }
+export type { ElsewhereMemory, ExportPlan, ExportState, LeftOut }
 export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
+import type { GoogleStatusView } from './components/GoogleStatusCard'
+import type { GoogleSignIn } from '../../../packages/core/src/connectors/google'
+export interface GoogleSetupService { serviceId:string; name:string; state:string; available:string[]; enabledRead:boolean; readScopes:string[] }
+export interface GoogleSetup { configured:boolean; hasClientSecret:boolean; services:GoogleSetupService[]; accountState?:string }
+type GoogleConnectorResponse={connectors?:{id:string;client?:{configured:boolean;hasClientSecret:boolean};services?:{serviceId:string;name:string;state:string;available:string[];enabled?:{read:boolean};capabilityScopes?:{read?:{scope:string}[]}}[];account?:{state?:string}}[]}
+export function googleSetupOf(response:GoogleConnectorResponse):GoogleSetup {
+  const item=response.connectors?.find(each=>each.id==='google')
+  if(!item||typeof item.client?.configured!=='boolean'||typeof item.client.hasClientSecret!=='boolean'||!Array.isArray(item.services))throw new Error('Google Workspace connection setup is unavailable.')
+  return {configured:item.client.configured,hasClientSecret:item.client.hasClientSecret,services:item.services.filter(service=>service&&typeof service.serviceId==='string'&&typeof service.name==='string'&&typeof service.state==='string'&&Array.isArray(service.available)&&typeof service.enabled?.read==='boolean').map(service=>({serviceId:service.serviceId,name:service.name,state:service.state,available:service.available,enabledRead:service.enabled!.read,readScopes:Array.isArray(service.capabilityScopes?.read)?service.capabilityScopes.read.map(scope=>scope.scope).filter(scope=>typeof scope==='string'):[]})),...(typeof item.account?.state==='string'&&{accountState:item.account.state})}
+}
+import type { CliPermissionCli, CliPermissionPreset } from '../../../packages/core/src/models/cliPermissions'
+import type { CliProbeStatus } from '../../../packages/core/src/models/cliPermissionProbe'
+import type { CliProbeHistoryEntry } from '../../../packages/core/src/models/cliPermissionStore'
+export interface CliCapabilityResult { agentId:CliPermissionCli; status:CliProbeStatus; version:string|null; capabilities:{flags:string[];accepts:string[]}; invalidated:boolean; previousMode:CliPermissionPreset; currentMode:CliPermissionPreset; reason?:string }
+import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
+import type { ModelReferenceSummary } from '../../../packages/core/src/models/modelDeletionGuard'
+import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
+import type { ModelDefaultComparison, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
+import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
-export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
-export type { ForestAnswers, ForestPreview }
+/** What the user said about an answer. `id` is of the rating. */
+export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
+export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
+export type HiddenKind = OutboundKind
+export type { CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
+export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
+export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView }
+export type { Permission, PermissionList, PermissionLogEntry }
+export type { Discarded, HeldChat, IncognitoEnded, IncognitoState }
+export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
+/** The steps of a job, and what there is to know about each kind. */
+export interface PipelineReply {pipeline:PipelineView; catalog:StepInfo[]}
+/** solumd gives a new one its id. */
+export type NewStep = Omit<PipelineStep,'id'>&{id?:string}
 export type { InboxKind, InboxTask, TunnelCheck }
 /** `next` when there are older ones. */
 export interface InboxTasks { tasks:InboxTask[]; next?:number }
 /** The inbox for agents in the cloud. */
 export interface InboxState {
-  door:InboxDoor & {/** Whether it takes requests now. */ open:boolean; /** Every agent is switched off in the settings. */ agentsOff:boolean; problem?:{error:string; text?:SolumText}; refused:number}
+  door:InboxDoor & {/** Whether it takes requests now. */ open:boolean; /** Every agent is switched off in the settings. */ agentsOff:boolean; problem?:{error:string; text?:SolumText}; refused:number; /** A port that it only keeps, because something public may lead there. */ held?:number; /** Whether the address leads here, when it was last tried. */ check?:{result:'reaches'|'other'|'not_public'|'no_answer'|'certificate'|'no_dns'; at:string}}
+  /** What solumd last saw of Tailscale Funnel. */
+  tailscale?:FunnelLook
   agents:(InboxAgent & InboxTasks)[]
 }
+/** The user's own phones and other devices. */
+export interface DevicesState {
+  door:DeviceDoor & {/** Whether it takes requests now. */ open:boolean; problem?:{error:string; text?:SolumText}; refused:number}
+  /** Until when the code for pairing is good. The code itself is only in the answer that made it. */
+  codeUntil?:string
+  waiting:WaitingDevice[]
+  devices:Device[]
+}
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
-/** `version` is null while the forest program is not installed. */
-export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; problem?:{error:string; text?:SolumText}}
+export type { ExtensionPreview, ExtensionResult, ExtensionsState, ExtensionTarget, ShownDraft }
+export type { SkillFinds, SkillPreview, SkillRequest, SkillResult, SkillSource, SkillsState }
+/** The command goes as one writes it. solumd takes it apart. */
+export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> | {action:'install'; server:Omit<NewExtension,'command'>&{command?:string}; targets:ExtensionTarget[]}
+/** `version` is null while the forest program is not installed. `unfinished` is the forest in which a pass was cut off whose pages could not go back yet, and `kept` the folder with what would have been lost otherwise. */
+export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
+export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
-export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
-export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
-export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+export type { AgentAsk, BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
+export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
+export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+export type { ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
+
+/** A new-model suggestion with its verified comparison against the current default model (#527, Slice 4). */
+export interface ModelSuggestion extends ModelUpdateSuggestion { comparison: ModelDefaultComparison }
+/** `GET /api/models/suggestions`: what the check announced and whether this call recorded the snapshot. Nothing is switched. */
+export interface ModelSuggestionsAnswer {
+  suggestions: ModelSuggestion[]
+  /** True when this check only recorded the models that are already there. */
+  baseline: boolean
+  checkedAt: string
+  /** False when Settings → Models ("Tell me about new models") switched detection off. */
+  enabled: boolean
+  /** True when this call recorded the snapshot, so the same models are not announced again. */
+  stored: boolean
+  mutedProviders: string[]
+}
+/** `GET /api/models/suggestions/summary`: a non-consuming count for a badge. */
+export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
+  baseline: boolean
+  checkedAt: string
+  enabled: boolean
+  mutedProviders: string[]
+}
+/** The three fields every decision route needs, exactly as the suggestion carried them. */
+export type ModelSuggestionDecision = Pick<ModelUpdateSuggestion, 'provider' | 'modelId' | 'fingerprint'>
 
 export interface Backups {
   workspace: string
@@ -75,8 +203,50 @@ export interface Backups {
   encryption?: string
   /** Newest first. */
   backups: (BackupSummary | {name:string; problem:string; text?:SolumText})[]
+  /** Hidden folders of backups that were cut off, and that this workspace knows nothing about. */
+  unfinished?: string[]
 }
 
+/** Recovery-only bootstrap deliberately has no settings or writable DB. */
+export interface WaitingRecovery {
+  recoveryOnly:true
+  readOnly?:true
+  recoveryJournal?:string
+  restartRequired?:true
+  workspaceKey:string
+  workspaceDir:string
+  databaseRecovery?:DatabaseRecovery
+  databaseIntegrity?:DatabaseIntegrityReport
+  backupFolder?:string
+}
+export interface RecoveryBackups {
+  recoveryOnly:true
+  workspaceKey?:string
+  recoveryJournal?:string
+  restartRequired?:true
+  workspace:string
+  folder:string|null
+  workspaceId?:string
+  restore:RestoreStatus|null
+  backups:Backups['backups']
+}
+export const verifiedRecoveryJournal=(value:unknown):value is string=>typeof value==='string'&&/^sha256:[0-9a-f]{64}$/.test(value)
+export type RecoveryRestoreChoice={workspace:string;folder:string;name:string;digest:string;recoveryJournal:string;passphrase?:string}
+export class RecoveryNeeded extends Error {
+  constructor(readonly waiting:WaitingRecovery){
+    super(translate(initializeI18n().getSnapshot().locale,'The workspace database needs recovery. Open the main Solum window.'))
+  }
+}
+/** Treat an incomplete recovery-only reply as a status, never as a workspace. */
+function waitingRecovery(value:WaitingRecovery):WaitingRecovery{
+  const text=(input:unknown)=>typeof input==='string'?input:''
+  const candidate=value.databaseRecovery
+  const reason=candidate&&['restored','empty','awaiting-choice'].includes(candidate.outcome)&&typeof candidate.at==='string'?candidate:undefined
+  return {recoveryOnly:true,workspaceKey:text(value.workspaceKey),workspaceDir:text(value.workspaceDir),
+    ...(value.readOnly===true&&{readOnly:true as const}),...(verifiedRecoveryJournal(value.recoveryJournal)&&{recoveryJournal:value.recoveryJournal}),...(value.restartRequired===true&&{restartRequired:true as const}),
+    ...(reason&&{databaseRecovery:reason}),...(value.databaseIntegrity&&{databaseIntegrity:value.databaseIntegrity}),
+    ...(typeof value.backupFolder==='string'&&{backupFolder:value.backupFolder})}
+}
 /** Today and the days before it. The budget has a period of its own. */
 export interface UsageReport {
   days: number
@@ -86,18 +256,33 @@ export interface UsageReport {
   budget: BudgetStatus
   /** Newest first. */
   calls: ModelCall[]
+  /** What the program of each model last reported about its limits. */
+  limits: ModelLimit[]
+  /** How Quota would go through the programs now. */
+  quota?: {model:string; reserve:number; why:SolumText}[]
 }
 
 export interface Bootstrap {
   settings: SolumSettings
   budget: BudgetStatus
+  /** Last provider quota reports, optionally absent on older daemons. No provider is asked for this snapshot. */
+  limits?: ModelLimit[]
+  /** Last locally recorded successful answer or limit response, not a live sign-in status. */
+  providerActivity?: {model: string; at: string}[]
   databaseRights: DatabaseRights
+  databaseRecovery?:DatabaseRecovery
+  databaseIntegrity?:DatabaseIntegrityReport
+  /** Whether the workspace folder is on a local, synced or network filesystem (#242). Missing from older daemons. */
+  workspaceFilesystem?: {kind: 'local' | 'network' | 'synced' | 'unknown'; reason: string; warning?: string; override?: boolean}
   workspaceDir: string
   /** Goes back with every request. Another one after a restore, too. */
   workspaceKey: string
   models: ModelProviderInfo[]
+  /** Verified exact answer choices for Home/Timeline; provider-only inventory remains above. */
+  homeModels?: ModelProviderInfo[]
   /** All but older captures. See `captures`, and `recordsOf` for one that is not here. */
   records: OneDbRecord[]
+  recordsRevision?:string
   captures: {total:number;listed:number}
   savedViews: SavedView[]
   dashboards: LiveDashboardSpec[]
@@ -114,10 +299,15 @@ export interface Bootstrap {
   agentServices: AgentServiceInfo[]
   /** Which chats go to the forest that Solum is an agent of, if there is one. */
   forestTakes?: ForestAgentInfo['conversations']
+  /** Those that are on, with their commands and panels. */
+  appPlugins?: AppPluginInfo[]
   grokBotBridge: { command: string; /** When an agent last asked through it, since solumd started. */ seenAt?: string }
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
+  incognito: IncognitoState
+  /** Running chats, jobs and agent tasks. Missing from older daemons. */
+  activity?: LiveActivity
   audit: SecurityAuditEntry[]
 }
 
@@ -127,23 +317,31 @@ interface Reply {
   reply:string
   modelUsed:string
   contextSnippets:string[]
+  memoryContext?:ConversationTurn['memoryContext']
   rules?:number[]
   web?:ConversationTurn['web']
+  /** The number of the answer in its chat, and the memory pages that it had. */
+  turnId?:number
+  pages?:string[]
   tools?:ToolStep[]
+  taskProposal?:ToolStep["taskProposal"]
   waiting?:undefined
+  queued?:undefined
   conversation:Conversation
   generatedDashboard?:LiveDashboardSpec
   evaluatedDashboard?:EvaluatedDashboard | null
 }
 
 /** Nothing is answered yet, because the user has to decide about a call of a tool. */
-interface Waiting { waiting:ToolCall; tools:ToolStep[] }
+interface Waiting { waiting:ToolCall; tools:ToolStep[]; queued?:undefined }
+/** The service was not reached, and the message waits, as the user has chosen in Settings. */
+interface Queued { queued:QueuedMessage; conversation:Conversation; waiting?:undefined }
 interface TurnReply { help:TurnAnswer; waiting?:undefined }
 
 /** Newest first. `truncated` when there are more than were asked for. */
 export interface RecentMemory {
   system:MemorySystemKind; instance:string; revision:string; readAt:string
-  changed:boolean; incomplete:boolean; truncated:boolean; entries:MemoryTimelineEntry[]
+  changed:boolean; incomplete:boolean; truncated:boolean; entries:MemoryTimelineEntry[]; /** Of all entries that were looked at. */ authors:string[]
 }
 
 /** What is imported, exactly as the preview was made for it. */
@@ -153,7 +351,12 @@ export interface NotesToImport { workspace:string; source:ImportSource; options:
 const sentQuery = ({left,...filter}:SentFilter,more:Record<string,string>|false) => new URLSearchParams({...filter,...(left&&{left:'true'}),...more})
 
 export const endpoint = 'http://127.0.0.1:47821'
-const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpoint : ''
+/** No packaged fixed-port adoption. Development and browser calls remain same-origin. */
+function requireDaemonConnection() {
+  if (packagedDaemonUnavailable()) {
+    throw new Error(translate(initializeI18n().getSnapshot().locale,'Packaged workspace connection unavailable'))
+  }
+}
 
 /** solumd wants it for requests that start programs or load code, because another website cannot send it. */
 const ASKED = {'X-Solum-Request':'1'}
@@ -168,6 +371,8 @@ export const showWorkspace = (key?:string) => {
   shown = key
   for (const watcher of [...watchers]) watcher(key)
 }
+/** Read-only snapshot for direct native links; never accepts a caller workspace. */
+export const currentDesktopWorkspace=()=>shown
 /** The one that the call which is being made right now is for. See `apiOf`. */
 let acting: string|undefined
 
@@ -179,18 +384,23 @@ export class WorkspaceGone extends Error {
   }
 }
 
-async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
+async function request<T>(path:string, method:ManagedMethod='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
+  requireDaemonConnection()
   // Before anything is waited for, because the next call may be for another one. Only this one asks which workspace is open.
-  const workspace = path === 'bootstrap' ? undefined : acting
-  if (path !== 'bootstrap') {
+  const context = path === 'bootstrap' || path.startsWith('bootstrap?') || path === 'timeline/context'
+  const workspace = context ? undefined : acting
+  if (!context) {
     if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
     if (workspace !== shown) throw new WorkspaceGone(false)
   }
   const all = {...(body !== undefined && {'Content-Type':'application/json'}),...(workspace !== undefined && {'X-Solum-Workspace':workspace}),...headers}
-  const response = await fetch(base+'/api/'+path, {
-    method, signal, cache:'no-store', ...(Object.keys(all).length>0 && {headers:all}), ...(body !== undefined && {body:JSON.stringify(body)})
-  })
+  const encoded=body!==undefined?JSON.stringify(body):undefined
+  const generation=usesManagedDaemon()?managedDaemonGeneration():undefined
+  const response = generation!==undefined
+    ? await managedRequest({method,path:'/api/'+path,...(encoded!==undefined&&{body:encoded}),...(workspace!==undefined&&{workspace}),...(headers?.['X-Solum-Request']==='1'&&{confirmed:true})},signal,()=>{if(workspace!==undefined&&workspace!==shown)throw new WorkspaceGone(false)}).then(reply=>({ok:reply.status>=200&&reply.status<300,status:reply.status,text:async()=>reply.body}))
+    : await fetch('/api/'+path, {method,signal,cache:'no-store',...(Object.keys(all).length>0&&{headers:all}),...(encoded!==undefined&&{body:encoded})})
   const text = await response.text()
+  if(generation!==undefined)requireManagedGeneration(generation)
   // Neither an answer nor an error of the one before gets into what is shown now.
   if (workspace !== undefined && workspace !== shown) throw new WorkspaceGone(response.ok && method !== 'GET')
   let result
@@ -199,25 +409,63 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
   if (!response.ok) throw Object.assign(new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').'),{status:response.status,text:result?.text as SolumText|undefined,record:result?.record as OneDbRecord|undefined,page:result?.page as {content:string|null;seen:string|null}|undefined})
   return result
 }
+/** Dedicated native-only IPC. The retained apiOf proxy captures the active
+ * workspace/generation before Blob encoding or any async native review. */
+async function desktopAction<T>(command:'desktop_open_link'|'desktop_save_file',args:Record<string,unknown>|(()=>Promise<Record<string,unknown>>)):Promise<T>{
+  if(!usesManagedDaemon())throw new Error('Packaged workspace connection unavailable')
+  requireDaemonConnection()
+  const workspace=acting,generation=managedDaemonGeneration()
+  if(!workspace||workspace!==shown)throw new WorkspaceGone(false)
+  const {invoke}=await import('@tauri-apps/api/core')
+  const input=typeof args==='function'?await args():args
+  requireManagedGeneration(generation)
+  if(workspace!==shown)throw new WorkspaceGone(false)
+  let value:T
+  try{value=await invoke<T>(command,{...input,workspace})}
+  catch(error){
+    const message=typeof error==='string'?error:error instanceof Error?error.message:''
+    const locale=initializeI18n().getSnapshot().locale
+    if(message.includes('Download outcome uncertain'))throw new Error(translate(locale,'The download may have been saved. Check Downloads before trying again.'))
+    if(message.includes('Unsafe Downloads'))throw new Error(translate(locale,'Solum could not safely save in Downloads. Use the export folder or copy the text instead.'))
+    throw new Error(translate(locale,'Desktop action could not be completed.'))
+  }
+  requireManagedGeneration(generation)
+  if(workspace!==shown)throw new WorkspaceGone(!!value)
+  if(command==='desktop_open_link'?typeof value!=='boolean':value!==null&&(typeof value!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,240}$/.test(value)))throw new Error(translate(initializeI18n().getSnapshot().locale,'Desktop action could not be completed.'))
+  return value
+}
 /** The address of a file for an `<audio>`, which loads only the parts that it plays. First it makes sure that the file is there. */
-async function fileAddress(path:string, signal?:AbortSignal):Promise<string> {
+async function fileAddress(attachment:string, signal?:AbortSignal):Promise<string> {
+  requireDaemonConnection()
   const workspace = acting
   if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
   if (workspace !== shown) throw new WorkspaceGone(false)
-  const response = await fetch(base+'/api/'+path, {signal,cache:'no-store',headers:{'X-Solum-Workspace':workspace,Range:'bytes=0-0'}})
+  if(usesManagedDaemon()) {
+    const generation=managedDaemonGeneration()
+    const address=await managedMediaAddress(attachment,workspace,signal,()=>{if(workspace!==shown)throw new WorkspaceGone(false)})
+    requireManagedGeneration(generation)
+    if(workspace!==shown)throw new WorkspaceGone(false)
+    return address
+  }
+  const path='attachments/'+encodeURIComponent(attachment)+'/audio'
+  const response = await fetch('/api/'+path, {signal,cache:'no-store',headers:{'X-Solum-Workspace':workspace,Range:'bytes=0-0'}})
   const problem = response.ok ? void await response.arrayBuffer() : await response.json().catch(()=>null) as {error?:string;text?:SolumText}|null
   if (workspace !== shown) throw new WorkspaceGone(false)
   if (!response.ok) throw Object.assign(new Error(problem?.error || 'Request failed ('+response.status+').'),{status:response.status,text:problem?.text})
-  return base+'/api/'+path+'?'+new URLSearchParams({workspace})
+  return '/api/'+path+'?'+new URLSearchParams({workspace})
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
 const id = encodeURIComponent
+/** The body that every suggestion decision route reads: the provider, the model id and the fingerprint the suggestion carried. */
+const modelDecision = ({provider,modelId,fingerprint}:ModelSuggestionDecision) => ({provider,modelId,fingerprint})
 
 export interface MemoryPageList {
   instance:string; readOnly:boolean
   /** False when the memory does not give out its list. */
   listed:boolean
   pages:Pick<MemoryPageOutline,'path'|'title'|'layer'|'updatedAt'>[]
+  /** Pages and folders that are left out, because they cannot be read at the moment. */
+  unreadable?:string[]
   dailyNotes:{date:string;path:string;title:string}[]
   /** Where a new note of a day goes. */
   dailyFolder:string
@@ -232,6 +480,9 @@ export interface MemoryPage {
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
+  sidebarLayout: (signal?:AbortSignal) => request<unknown>('layouts/sidebar','GET',undefined,signal),
+  resetSidebarPreset: (presetId:import('../../../packages/core/src/settings/layoutPresets').LayoutPresetId,signal?:AbortSignal) => request<unknown>('layouts/sidebar/reset','POST',{presetId},signal,ASKED),
+  dashboardSummary: (signal?:AbortSignal) => request<DashboardSummary>('dashboard/summary','GET',undefined,signal),
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
   previewChats: ({workspace,source}:ChatsToImport) => request<{preview:ChatPreview}>('chats/preview','POST',{workspace,...source}),
   importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
@@ -240,9 +491,41 @@ export const api = {
   /** Into a new folder on this computer, or as a zip. */
   exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>
     post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string}>('notes/export',{workspace,...what}),
+  /** What an export of everything would have now. */
+  exportPlan: async() => (await request<{plan:ExportPlan}>('export/plan')).plan,
+  /** The one that runs, or the last one since solumd started. */
+  exportState: async() => (await request<{export:ExportState|null}>('export')).export,
+  /** `copy` has the folders elsewhere that the user has ticked, exactly as the plan named them. */
+  startExport: async(what:{workspace:string; folder:string; language:Language; copy:ElsewhereMemory[]}) => (await post<{export:ExportState}>('export',what)).export,
+  stopExport: async(which:string) => (await request<{export:ExportState|null}>('export/'+id(which),'DELETE')).export,
+  places: () => request<StoredPlaces>('removal'),
+  /** Steps for the user. solumd does none of them, and refuses when something is in another place than the list says. */
+  planRemoval: async(workspace:string,digest:string,ids:string[]) => (await post<{steps:RemovalStep[]}>('removal/plan',{workspace,digest,ids})).steps,
+  /** Takes out exactly what goes in the list with this digest, or nothing. It can start the commands of other programs. */
+  takeOutAdded: async(workspace:string,digest:string) => (await request<{taken:TakenEntry[]}>('removal/added','POST',{workspace,digest},undefined,ASKED)).taken,
   backups: () => request<Backups>('backups'),
+  recoveryBackups:(signal?:AbortSignal)=>request<RecoveryBackups>('backups','GET',undefined,signal),
+  /** The recovery-only choices are intentionally separate from regular
+   * BackupPanel; they require a current managed workspace and exact journal
+   * seen by the owner. No fallback to browser/local header-only HTTP. */
+  recoveryRestore:(choice:RecoveryRestoreChoice)=>{
+    if(!usesManagedDaemon()||!verifiedRecoveryJournal(choice.recoveryJournal))return Promise.reject(new Error(translate(initializeI18n().getSnapshot().locale,'Recovery choices are unavailable until the current recovery is verified.')))
+    return request<{restore:RestoreStatus;restartRequired:true}>('backups/restore','POST',{workspace:choice.workspace,folder:choice.folder,name:choice.name,digest:choice.digest,recoveryJournal:choice.recoveryJournal,...(choice.passphrase!==undefined&&{passphrase:choice.passphrase}),confirm:true},undefined,ASKED)
+  },
+  recoveryEmpty:(recoveryJournal:string)=>{
+    if(!usesManagedDaemon()||!verifiedRecoveryJournal(recoveryJournal))return Promise.reject(new Error(translate(initializeI18n().getSnapshot().locale,'Recovery choices are unavailable until the current recovery is verified.')))
+    return request<{recovery:DatabaseRecovery;restartRequired:true}>('recovery/continue-empty','POST',{recoveryJournal,confirm:true},undefined,ASKED)
+  },
   /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
   createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
+  sync: () => request<{sync:SyncStatus}>('sync'),
+  lookAtSync: (dir:string) => request<{there:'new'|'join'|'wait'}>('sync/look','POST',{dir},undefined,ASKED),
+  startSync: (wanted:SyncStart) => request<{sync:SyncStatus}>('sync','POST',wanted,undefined,ASKED),
+  syncNow: () => request<{sync:SyncStatus}>('sync/now','POST',{},undefined,ASKED),
+  stopSync: (remove:boolean) => request<{sync:SyncStatus}>('sync','DELETE',{remove},undefined,ASKED),
+  forgetSyncDevice: (device:string) => request<{sync:SyncStatus}>('sync/devices/'+id(device),'DELETE',undefined,undefined,ASKED),
+  /** Only for the two versions that were shown. */
+  settleSync: (conflict:number,keep:SyncChoice,seen:string) => post<{sync:SyncStatus}>('sync/conflicts/'+conflict,{keep,seen}),
   /** From now on, for new backups. `seen` is what `Backups` said before. */
   encryptBackups: (passphrase:string,seen?:string) => request<{encryption:string}>('backups/encryption','PUT',{passphrase,seen}),
   stopEncryptingBackups: (seen:string) => request<{encryption:null}>('backups/encryption/'+id(seen),'DELETE'),
@@ -252,37 +535,208 @@ export const api = {
   /** Also forgets the note about the last one. */
   cancelRestore: (restore:string) => request<{restore:null}>('backups/restore/'+id(restore),'DELETE'),
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
+  /** What is on this computer and what can leave it, in counts and switches. It looks for the commands of models. */
+  privacyOverview: (signal?:AbortSignal) => request<{summary:PrivacySummary}>('privacy-overview','GET',undefined,signal,ASKED),
   /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
   problemReport: (description:string,parts:readonly ReportPart[],signal?:AbortSignal) => request<{report:string}>('problem-report','POST',{description,parts},signal,ASKED),
+  openDesktopLink:(address:string,language:string)=>desktopAction<boolean>('desktop_open_link',{address,language}),
+  saveDesktopFile:(name:string,contentBase64:()=>Promise<string>,language:string)=>desktopAction<string|null>('desktop_save_file',async()=>({name,contentBase64:await contentBase64(),language})),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
+  subscriptionQuotas: (signal?:AbortSignal, automatic=false) => request<QuotaStatus[]>('usage/subscription-quotas','POST',automatic?{automatic:true}:{},signal,ASKED),
   sent: (filter:SentFilter,before?:number) => request<{entries:SentEntry[];next?:number;names:string[]}>('sent?'+sentQuery(filter,before!==undefined&&{before:String(before)})),
+  /** Nothing is sent or kept. */
+  tryPrivateMode: (text:string) => request<{text:string;counts:Partial<Record<HiddenKind,number>>}>('private-mode/try','POST',{text}),
   sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
   exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
   deleteSent: () => request<{removed:number}>('sent','DELETE'),
+  googleStatus: (signal?:AbortSignal)=>request<GoogleStatusView>('connectors/google/status','GET',undefined,signal),
+  googleSetup: async (signal?:AbortSignal)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors','GET',undefined,signal)),
+  saveInitialGoogleClient: async (clientId:string,clientSecret?:string)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors/google/client','PUT',{clientId,...(clientSecret&&{clientSecret}),initialOnly:true},undefined,ASKED)),
+  connectGoogleRead: async (serviceId:string)=> (await request<{signIn:GoogleSignIn}>('connectors/google/connect','POST',{serviceId,capabilities:['read']},undefined,ASKED)).signIn,
+  disableGoogleRead: async (serviceId:string)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors/google/services/'+id(serviceId)+'/capabilities','POST',{capability:'read',enabled:false},undefined,ASKED)),
+  disconnectGoogle: ()=>request<{revoked:boolean}>('connectors/google/disconnect','POST',{},undefined,ASKED),
+  cliProbeHistory: (signal?:AbortSignal) => request<{entries:CliProbeHistoryEntry[];limit:number}>('cli-permissions/probes','GET',undefined,signal),
+  probeCliCapability: (agentId:CliPermissionCli,signal?:AbortSignal) => request<{results:CliCapabilityResult[]}>('cli-permissions/probe','POST',{agentId},signal,ASKED),
+  localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
+  localModelReferences: async (model: string) => (await request<{ references: ModelReferenceSummary }>('models/local/'+id(model)+'/references')).references,
+  modelDownloads: async() => (await request<{downloads:ModelDownload[]}>('local-models/downloads')).downloads,
+  /** `host` is the other server that the user has allowed for this name. */
+  getModel: async(model:string,host:string|undefined,preview:{endpoint:string;generation:string;allowInitialPull:true}) => (await request<{download:ModelDownload}>('local-models/downloads','POST',{model,host,...preview},undefined,ASKED)).download,
+  goOnWithModel: async(which:string,bytes:number|null|undefined,revision:string) => (await request<{download:ModelDownload}>('local-models/downloads/'+id(which)+'/go-on','POST',{bytes,revision},undefined,ASKED)).download,
+  stopModel: async(which:string,revision:string) => (await request<{download:ModelDownload}>('local-models/downloads/'+id(which)+'/stop','POST',{revision},undefined,ASKED)).download,
+  forgetModel: async(which:string,revision:string) => (await request<{downloads:ModelDownload[]}>('local-models/downloads/'+id(which),'DELETE',{revision},undefined,ASKED)).downloads,
+  /** With what the user has seen of it, so that nothing else is removed. */
+  removeModel: async({name,digest,sizeBytes}:LocalModel,preview:{endpoint:string;generation:string}) => (await request<{local:LocalModels}>('local-models/remove','POST',{model:name,digest,sizeBytes,...preview},undefined,ASKED)).local,
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
+  /** New-model suggestions (#527). The summary is a non-consuming count for a badge: a poll never swallows a notice. */
+  modelSuggestionsSummary: (signal?:AbortSignal) => request<ModelSuggestionSummaryAnswer>('models/suggestions/summary','GET',undefined,signal),
+  /** Runs a check and records the snapshot of this workspace, so what it announces is not announced again. Nothing is switched. */
+  modelSuggestions: (signal?:AbortSignal) => request<ModelSuggestionsAnswer>('models/suggestions','GET',undefined,signal),
+  /** What the user ignored, dismissed or snoozed. A plain store read: no provider is checked and nothing is written. */
+  modelSuggestionState: (signal?:AbortSignal) => request<ModelSuggestionStateView>('models/suggestions/state','GET',undefined,signal),
+  /** Ignore this model: never ask about the same provider, model and version/capability again. */
+  ignoreModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/ignore','POST',modelDecision(suggestion),undefined,ASKED),
+  /** Dismiss this notice; the same version/capability stays quiet. */
+  dismissModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/dismiss','POST',modelDecision(suggestion),undefined,ASKED),
+  /** Dismiss exactly the suggestions listed (at most 200), in one atomic write. */
+  dismissAllModelSuggestions: (suggestions: readonly ModelSuggestionDecision[]) => request<{dismissed:number;state:ModelUpdateState}>('models/suggestions/dismiss-all','POST',{suggestions:suggestions.map(modelDecision)},undefined,ASKED),
+  /** Ask again after `until` (ISO time); without it solumd snoozes for 7 days. */
+  snoozeModelSuggestion: (suggestion: ModelSuggestionDecision, until?:string) => request<{state:ModelUpdateState}>('models/suggestions/snooze','POST',{...modelDecision(suggestion),...(until!==undefined&&{until})},undefined,ASKED),
+  /** Show again: clears the ignore, dismiss or snooze decision for this provider and model. */
+  unignoreModelSuggestion: (model: {provider:string;modelId:string}) => request<{reopened:boolean;state:ModelUpdateState}>('models/suggestions/unignore','POST',{provider:model.provider,modelId:model.modelId},undefined,ASKED),
+  /** Looks for installed CLIs. Does not ask whether they are signed in. */
+  onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
+  installState: (signal?:AbortSignal) => request<{install:AiInstallState|null}>('onboarding/install','GET',undefined,signal,ASKED),
+  installAi: (ai:string) => request<{install:AiInstallState}>('onboarding/install','POST',{id:ai},undefined,ASKED),
+  /** Opens the maker's page in the browser, through the program itself. */
+  signInAi: (ai:string,after?:string) => request<{install:AiInstallState}>('onboarding/install/sign-in','POST',{id:ai,...(after&&{after})},undefined,ASKED),
+  stopInstall: () => request<{install:AiInstallState|null}>('onboarding/install/stop','POST',{},undefined,ASKED),
+  onboardingSignIn: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding/sign-in','GET',undefined,signal,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
-  bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
+  bootstrap: async(previous?:Pick<Bootstrap,'workspaceKey'|'records'|'captures'|'recordsRevision'>)=>{
+    type PartialRecords=Omit<Bootstrap,'records'|'captures'>&{recordsUnchanged:true}
+    const validSlice=(value:unknown):value is Pick<Bootstrap,'workspaceKey'|'records'|'captures'>=>{
+      if(!value||typeof value!=='object')return false
+      const {workspaceKey,records,captures}=value as Partial<Bootstrap>
+      return typeof workspaceKey==='string'&&workspaceKey.length>0&&Array.isArray(records)&&!!captures
+        &&Number.isSafeInteger(captures.total)&&Number.isSafeInteger(captures.listed)&&captures.total>=0&&captures.listed>=0&&captures.listed<=captures.total
+    }
+    const revision=previous?.recordsRevision
+    const offered=validSlice(previous)&&typeof revision==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(revision)?revision:undefined
+    const generation=usesManagedDaemon()?managedDaemonGeneration():undefined
+    const load=async(path:string)=>{
+      const found=await request<Bootstrap|WaitingRecovery|PartialRecords>(path,'GET',undefined,AbortSignal.timeout(12000))
+      if(found&&typeof found==='object'&&'recoveryOnly' in found&&found.recoveryOnly===true)throw new RecoveryNeeded(waitingRecovery(found))
+      if(!found||typeof found!=='object'||Array.isArray(found))throw new Error('Unexpected workspace response')
+      return found as Bootstrap|PartialRecords
+    }
+    let found=await load(offered?'bootstrap?'+new URLSearchParams({recordsRevision:offered}):'bootstrap')
+    if('recordsUnchanged' in found){
+      if(offered&&previous&&found.workspaceKey===previous.workspaceKey&&found.recordsRevision===offered&&found.recordsUnchanged===true&&!Object.hasOwn(found,'records')&&!Object.hasOwn(found,'captures')){
+        const {recordsUnchanged:_,...fresh}=found
+        return {...fresh,records:previous.records,captures:previous.captures}
+      }
+      // A missing/mismatched cache must never render an empty or foreign list.
+      if(generation!==undefined)requireManagedGeneration(generation)
+      found=await load('bootstrap')
+      if('recordsUnchanged' in found)throw new Error('Unexpected conditional workspace response')
+    }
+    if(!validSlice(found))throw new Error('Unexpected workspace record response')
+    return found
+  },
+  timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string}>('timeline/context','GET',undefined,signal),
+  activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
+  homeModelChoices: (signal?:AbortSignal) => request<{workspaceKey:string;defaultModel:string;models:Bootstrap['models']}>('home/models','GET',undefined,signal,ASKED),
+  homeConversation: (signal?:AbortSignal) => request<HomeConversationState>('home/conversation','GET',undefined,signal,ASKED),
+  saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort}) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
+  askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;web?:string;tools?:string;toolsGrant?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued>('home/ask','POST',body,undefined,ASKED),
+  taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];reconciliation?:TaskReconciliationPreview;startBlocker?:'budget_configuration_invalid'|'monthly_budget_insufficient'|'token_budget_insufficient'|'other_running_or_uncertain'|'policy_changed';workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number;uncertain:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
+  taskReconciliationBlockers: (signal?:AbortSignal) => request<TaskReconciliationBlockers>('task-runs/reconciliation','GET',undefined,signal,ASKED),
+  reconcileTaskRun: (runId:string,receiptDigest:string,acknowledgesPossibleDelivery:true) => request<{reconciliation:TaskReconciliationPreview}>('task-runs/'+id(runId)+'/reconcile','POST',{receiptDigest,acknowledgesPossibleDelivery},undefined,ASKED),
+  startTaskRun: (runId:string,payloadDigests:string[],acceptsSoftBudget:boolean) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{payloadDigests,acceptsSoftBudget},undefined,ASKED),
+  cancelTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/cancel','POST',{},undefined,ASKED),
+  decideHomeCall: (call:string,approved:boolean,always?:{warned:boolean}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},undefined,ASKED),
+  dropHomeCall: (call:string) => request<{dropped:boolean}>('home/calls/'+id(call),'DELETE',undefined,undefined,ASKED),
+  cancelHome: (activeId:string) => request<{active?:HomeActive}>('home/cancel','POST',{id:activeId},undefined,ASKED),
+  previewHomeReset: () => request<{token:string;conversations:number;turns:number;queued:number}>('home/reset','POST',{},undefined,ASKED),
+  confirmHomeReset: (confirmToken:string) => request<{cleared:boolean;state:HomeConversationState}>('home/reset','POST',{confirmToken},undefined,ASKED),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
-  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
-    post<Reply|Waiting>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
-  decideCall: (call:string,approved:boolean) => post<Reply|Waiting>('chat/calls/'+id(call),{approved}),
-  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved},signal),
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string,localSearchSessionId?:string,effort?:Effort) =>
+    localSearchSessionId!==undefined ? request<Reply|Waiting|Queued>('chat','POST',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant,localSearchSessionId,effort},undefined,ASKED)
+      : post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant,effort}),
+  /** A "Use once" for a model whose terms say that what is sent to it may learn: the next request to it may go out without a stored yes. Kept in memory of solumd only. */
+  allowLearnOnce: (modelId:string) => post<{allowed:boolean}>('models/learn-once',{modelId}),
+  /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts. */
+  decideCall: (call:string,approved:boolean,always?:{warned:boolean}) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
+  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:{warned:boolean}) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),
+  permissions: () => request<PermissionList>('permissions'),
+  permissionLog: (before?:number) => request<{entries:PermissionLogEntry[]; next?:number}>('permissions/log'+(before===undefined?'':'?before='+before)),
+  /** Exactly these, as they were shown with their revision. One that has changed since, or could not be taken back, is in `failed`. */
+  takeBackPermissions: (items:{id:string;revision:string}[]) => request<TakenBack>('permissions/revoke','POST',{items},undefined,ASKED),
+  agentAsks: () => request<{asks:AgentAsk[]; unclear:UnclearAsk[]}>('agent-asks'),
+  /** Counts only for exactly what was shown. A yes does it at once. */
+  answerAgentAsk: ({id:ask,digest}:AgentAsk,answer:'once'|'refuse') => request<{done:boolean; asks:AgentAsk[]; unclear:UnclearAsk[]}>('agent-asks/'+id(ask),'POST',{answer,digest},undefined,ASKED),
+  /** The user has looked at what a stop left unclear. */
+  clearAgentAsk: (ask:string) => request<{asks:AgentAsk[]; unclear:UnclearAsk[]}>('agent-asks/'+id(ask),'DELETE'),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
+  extensions: () => request<{state:ExtensionsState}>('extensions'),
+  chooseClis: (change:Partial<ExtensionChoices>) => request<{state:ExtensionsState}>('extensions','PATCH',change),
+  searchServers: (words:string,signal?:AbortSignal) => request<{drafts:ShownDraft[]}>('extensions/search?'+new URLSearchParams({q:words}),'GET',undefined,signal,ASKED),
+  resolveServer: (text:string,signal?:AbortSignal) => request<{draft:ShownDraft}>('extensions/resolve','POST',{text},signal,ASKED),
+  previewExtension: (wanted:ExtensionRequest) => request<{preview:ExtensionPreview}>('extensions/preview','POST',{request:wanted},undefined,ASKED),
+  /** Only in the memory of solumd. `reads` is whether memory and records may go along. */
+  chatIncognito: (ask:{message:string;modelId?:string;attachmentIds:string[];onDevice:boolean;conversationId?:string;web?:string;reads:boolean;effort?:Effort}) => post<Reply>('chat',{...ask,incognito:true}),
+  incognito: () => request<{incognito:IncognitoState}>('incognito'),
+  /** Also changes `reads` in a session that is on. */
+  enterIncognito: (reads:boolean) => request<{incognito:IncognitoState;ended:IncognitoEnded}>('incognito','PUT',{reads}),
+  /** `mark` comes with what the user has seen and wants to discard. */
+  leaveIncognito: (mark:string) => request<{incognito:IncognitoState;discarded:Discarded}>('incognito','DELETE',{mark}),
+  /** `values` are the secrets for the chat of Solum, by name. */
+  applyExtension: (wanted:ExtensionRequest,digest:string,values:Record<string,string>) => request<{results:ExtensionResult[]; state:ExtensionsState}>('extensions/apply','POST',{request:wanted,digest,values},undefined,ASKED),
+  takeServer: (cli:string,name:string,as:string) => request<{id:string; state:ExtensionsState}>('extensions/take','POST',{cli,name,as},undefined,ASKED),
+  releaseExtension: (key:string,target:ExtensionTarget) => request<{state:ExtensionsState}>('extensions/'+id(key)+'/places/'+target,'DELETE'),
+  skills: () => request<{state:SkillsState}>('skills'),
+  findSkills: (text:string,signal?:AbortSignal) => request<{found:SkillFinds}>('skills/find','POST',{text},signal,ASKED),
+  /** Fetches one, for a preview. The answer stands for exactly what was fetched. */
+  lookAtSkill: (source:SkillSource) => request<{skill:string}>('skills/look','POST',{source},undefined,ASKED),
+  previewSkill: (wanted:SkillRequest) => request<{preview:SkillPreview}>('skills/preview','POST',{request:wanted},undefined,ASKED),
+  applySkill: (wanted:SkillRequest,digest:string) => request<{results:SkillResult[]; state:SkillsState}>('skills/apply','POST',{request:wanted,digest},undefined,ASKED),
+  /** `null` when there is nothing newer. */
+  checkSkill: (key:string) => request<{skill:string|null}>('skills/'+id(key)+'/check','POST',{},undefined,ASKED),
+  takeSkill: (path:string) => request<{state:SkillsState}>('skills/take','POST',{path},undefined,ASKED),
+  releaseSkill: (key:string,folder:SkillsState['folders'][number]['id']) => request<{state:SkillsState}>('skills/'+id(key)+'/places/'+folder,'DELETE'),
+  calendars: () => request<{accounts:CalendarAccountInfo[]}>('calendars'),
+  addCalendar: (account:NewCalendarAccount) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
+  changeCalendar: (key:string,change:{enabled:boolean}|{calendar:string;chosen:boolean}|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
+  removeCalendar: (key:string,records:'keep'|'trash') => request<{removed:boolean}>('calendars/'+id(key)+'?records='+records,'DELETE',undefined,undefined,ASKED),
+  lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
+  /** Answers at once, while it reads. */
+  syncCalendar: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/sync','POST',{},undefined,ASKED),
   mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
   refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),
   renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
   switchMcpServer: (key:string,enabled:boolean) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{enabled}),
   allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
-  removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE'),
+  appPlugins: () => request<{plugins:AppPluginInfo[]; safeMode:boolean}>('app-plugins'),
+  /** Reads the folder and runs nothing. */
+  previewAppPlugin: (dir:string) => post<{preview:AppPluginPreview}>('app-plugins/preview',{dir}),
+  /** Only as it was shown. solumd refuses when a file is another one by now. */
+  addAppPlugin: ({dir,digest}:AppPluginPreview) => request<{plugin:AppPluginInfo}>('app-plugins','POST',{dir,digest},undefined,ASKED),
+  switchAppPlugin: (key:string,enabled:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{enabled},undefined,ASKED),
+  allowAppPlugin: (key:string,permission:PluginPermission,allowed:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{permission,allowed},undefined,ASKED),
+  removeAppPlugin: (key:string) => request<{removed:boolean}>('app-plugins/'+id(key),'DELETE'),
+  runPluginCommand: (key:string,command:string) => request<{outcome:{message:string}|{panel:string}|null}>('app-plugins/'+id(key)+'/commands/'+id(command),'POST',{},undefined,ASKED),
+  /** With an action, what was pressed or sent in it. */
+  openPluginPanel: (key:string,panel:string,action?:{id:string; values:Record<string,string|number|boolean>}) =>
+    request<{view:PluginView}>('app-plugins/'+id(key)+'/panels/'+id(panel),'POST',action?{action:action.id,values:action.values}:{},undefined,ASKED),
+  removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE',undefined,undefined,ASKED),
+  /** Gives the address to open. Whether it worked is in the server, once the browser is back at solumd. */
+  signInMcpServer: (key:string,client:{clientId?:string; clientSecret?:string}) => request<{signIn:McpSignIn; server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','POST',client,undefined,ASKED),
+  cancelMcpSignIn: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','DELETE'),
+  signOutMcpServer: (key:string) => request<{server:McpServerInfo; revoked:boolean}>('mcp/servers/'+id(key)+'/account','DELETE',undefined,undefined,ASKED),
+  devices: () => request<DevicesState>('devices'),
+  changeDevices: (change:Partial<DeviceDoor>) => request<DevicesState>('devices','PATCH',change),
+  newDeviceCode: () => post<DevicesState&{code:string}>('devices/code'),
+  /** A yes to exactly the device that was shown. */
+  allowDevice: (device:string) => post<DevicesState>('devices/waiting/'+id(device)),
+  refuseDevice: (device:string) => request<DevicesState>('devices/waiting/'+id(device),'DELETE'),
+  endDevice: (device:string) => request<DevicesState>('devices/'+id(device),'DELETE'),
   inbox: () => request<InboxState>('inbox'),
-  changeInbox: (change:Partial<InboxDoor>) => request<InboxState>('inbox','PATCH',change),
+  /** Closing it or another port can start Tailscale, for the address that Solum has opened. */
+  changeInbox: (change:Partial<Pick<InboxDoor,'enabled'|'port'|'url'>>) => request<InboxState>('inbox','PATCH',change,undefined,ASKED),
+  /** Only looks. */
+  lookAtFunnel: () => request<InboxState>('inbox/funnel','GET',undefined,undefined,ASKED),
+  /** Makes the inbox public at the address that the user has said yes to. */
+  openFunnel: (address:string) => request<InboxState>('inbox/funnel','POST',{address},undefined,ASKED),
+  closeFunnel: () => request<InboxState>('inbox/funnel','DELETE',undefined,undefined,ASKED),
+  checkInbox: () => request<InboxState>('inbox/check','POST',{},undefined,ASKED),
   /** Starts the programs that are installed, only to ask whether they are signed in. */
   inboxTunnels: () => request<{tunnels:TunnelCheck[]}>('inbox/tunnels','GET',undefined,undefined,ASKED),
   /** The token is in this answer only. */
@@ -290,23 +744,44 @@ export const api = {
   renewInboxToken: (agent:string) => post<InboxState&{id:string;token:string}>('inbox/agents/'+id(agent)+'/token'),
   revokeInboxToken: (agent:string) => post<InboxState>('inbox/agents/'+id(agent)+'/revoke'),
   removeInboxAgent: (agent:string) => request<InboxState>('inbox/agents/'+id(agent),'DELETE'),
+  inboxTask: (task:string,signal?:AbortSignal) => request<{task:import('../../../packages/core/src/adapters/agentInbox').InboxTask}>('inbox/tasks/'+id(task),'GET',undefined,signal,ASKED),
   inboxTasks: (agent:string,before:number) => request<InboxTasks>('inbox/agents/'+id(agent)+'/tasks?before='+before),
   /** The same `key` again leaves one task. */
   postInboxTask: (agent:string,text:string,key:string) => post<InboxState>('inbox/agents/'+id(agent)+'/tasks',{text,key}),
   cancelInboxTask: (task:string) => post<InboxState&{cancelled:boolean}>('inbox/tasks/'+id(task)+'/cancel'),
   deleteInboxTask: (task:string) => request<InboxState>('inbox/tasks/'+id(task),'DELETE'),
   conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
-  conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]}>('conversations/'+id(key)),
+  rateAnswer: (chat:string,turn:number,rating:FeedbackRating,reason?:FeedbackReason) => request<{rated:Rated}>(`conversations/${id(chat)}/answers/${turn}/rating`,'PUT',{rating,reason}),
+  unrateAnswer: (chat:string,turn:number) => request<{removed:boolean}>(`conversations/${id(chat)}/answers/${turn}/rating`,'DELETE'),
+  ratedAnswers: (rating:FeedbackRating) => request<{answers:RatedAnswer[]}>('rated-answers?rating='+rating),
+  /** The text of a file. The exact words are in it only while the user has them kept. */
+  exportRated: (ids:string[]) => post<{jsonl:string}>('rated-answers/export',{ids}),
+  evalCases: () => request<{cases:SavedEvalCase[]}>('eval-cases'),
+  addEvalCase: (ratingId:string,made:NewEvalCase) => post<{case:SavedEvalCase}>('eval-cases',{ratingId,...made}),
+  changeEvalCase: (key:string,change:Partial<NewEvalCase>) => request<{case:SavedEvalCase}>('eval-cases/'+id(key),'PATCH',change),
+  deleteEvalCase: (key:string) => request<{deleted:boolean}>('eval-cases/'+id(key),'DELETE'),
+  conversation: (key:string) => request<{conversation:Conversation; turns:(ConversationTurn & {rated?:Rated})[]; /** What was not sent yet. */ queue?:QueuedMessage[]}>('conversations/'+id(key)),
+  /** Takes back a message that waits. `late` means that it may have arrived already. The chat is gone when it was all of it. */
+  takeBack: (queued:number) => request<{message:string; files:AttachmentMeta[]; late:boolean; conversation:Conversation|null}>('chat/queue/'+queued,'DELETE'),
+  /** Nothing of the chat that waits leaves this computer any more. */
+  holdChat: (key:string) => post<{queue:QueuedMessage[]}>('conversations/'+id(key)+'/hold'),
+  /** Tells solumd that this window sees a connection again. */
+  cameOnline: () => post('online'),
   updateConversation: (key:string,patch:{title?:string; pinned?:boolean; forest?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),
-  deleteConversation: (key:string) => request<{deleted:boolean}>('conversations/'+id(key),'DELETE'),
-  upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
-    post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
+  /** `discarded` for an incognito one. */
+  deleteConversation: (key:string) => request<{deleted:boolean;discarded?:Discarded}>('conversations/'+id(key),'DELETE'),
+  upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string, incognito?:boolean) =>
+    post<{attachment:AttachmentMeta}>('upload',{...file,recordId,...(incognito&&{incognito})}),
+  /** One that was attached for an incognito chat and not sent. */
+  dropUpload: (key:string) => request<{removed:boolean}>('upload/'+id(key),'DELETE'),
   /** With a workspace, only there: solumd refuses when it has another one open by now. */
   recordsOf: (ids:string[]) => request<{records:OneDbRecord[]}>('records?'+new URLSearchParams({ids:JSON.stringify(ids)})),
   create: (input:CreateRecordInput,workspace?:string) => post<{record:OneDbRecord}>('records',{...input,...(workspace!==undefined&&{workspace})}),
   /** With `seen`, what the changed fields were for the user. solumd saves nothing (409) when one is something else by now. */
   update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen})}),
   /** `part` is or is no longer part of `whole`. */
+  taskRouting: async (key:string, signal?:AbortSignal) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing','GET',undefined,signal)).routing,
+  saveTaskRouting: async (key:string, target:TaskExecutionTargetSpec|null, expectedRouting:TaskExecutionTargetSpec|null) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing',target?'PUT':'DELETE',{...target,expectedRouting},undefined,ASKED)).routing,
   linkRecord: (part:string,whole:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(part)+'/part-of/'+id(whole),on?'PUT':'DELETE'),
   /** A part of what was captured: around a moment, next to a frame that is known, or the newest. */
   timeline: (place:{around?:number;before?:{at:number;id:string};after?:{at:number;id:string}}) => {
@@ -318,26 +793,34 @@ export const api = {
   /** Nothing of it is kept. The model has to be named, so nobody else gets it. */
   translateCaptions: (ask:CaptionContext&{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
   answerTurn: (ask:CaptionContext&{lines:string[];modelId:string;onDevice:boolean;records?:boolean;web?:boolean;tools?:boolean;toolsGrant?:string},signal?:AbortSignal) => request<TurnReply|Waiting>('captions/answer','POST',ask,signal),
+  autoSummary: (record:string,signal?:AbortSignal)=>request<MeetingSpeechState>('records/'+id(record)+'/auto-summary','GET',undefined,signal),
+  /** Of this one recording, after a press. */
+  retryAutoSummary: (record:string,language:string)=>request<MeetingSpeechState>('records/'+id(record)+'/auto-summary/retry','POST',{language},undefined,ASKED),
+  cancelAutoSummary: (record:string)=>post<MeetingSpeechState>('records/'+id(record)+'/auto-summary/cancel'),
+  claimMeetingNotice: (record:string)=>post<{claimed:boolean}>('records/'+id(record)+'/auto-summary/notice'),
   summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
-  audio: (attachment:string,signal?:AbortSignal) => fileAddress('attachments/'+id(attachment)+'/audio',signal),
+  audio: (attachment:string,signal?:AbortSignal) => fileAddress(attachment,signal),
   /** The recording that is being made, here or in another window. */
   recording: () => request<{recording:RecordingState|null}>('recording'),
   /** The window chooses the lease, so that it can ask again, or end what it started without having heard of it. */
   startRecording: (title:string,lease:string,signal?:AbortSignal) => request<{record:OneDbRecord;lease:string}>('recording','POST',{title,lease},signal),
   addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
   /** Of this window by its lease, or that of another one by its record. */
-  endRecording: (which:{lease:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal),
+  endRecording: (which:{lease:string;completed?:boolean;language?:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
   /** What was said around a moment, or on one side of a line. */
   timelineLines: (place:{at:number}|{until:LinePlace}|{from:LinePlace}) => {
     const line = 'until' in place ? place.until : 'from' in place ? place.from : undefined
     const time = new Date(line?.at ?? (place as {at:number}).at).toISOString()
     return request<TimelineLines>('timeline/lines?'+new URLSearchParams(line ? {['until' in place?'until':'from']:time,id:line.id} : {at:time}))
   },
-  picture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>('attachments/'+id(attachment)+'/image','GET',undefined,signal),
+  picture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>(isNativeTimelineWindow()?'timeline/picture/'+id(attachment):'attachments/'+id(attachment)+'/image','GET',undefined,signal),
   createView: (name:string,view:SavedView['view']) => post<{view:SavedView}>('views',{name,view}),
   updateView: (key:string,patch:Partial<Omit<SavedView,'id'>>) => request<{view:SavedView}>('views/'+id(key),'PATCH',patch),
   deleteView: (key:string) => request<{deleted:boolean}>('views/'+id(key),'DELETE'),
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
+  /** What has become of a note that the chat saved, and taking it back while nobody has changed it (409 otherwise). */
+  savedNote: (key:string,receipt:string) => request<SavedNoteState>('records/'+id(key)+'/saved-note?'+new URLSearchParams({receipt})),
+  undoSavedNote: (key:string,receipt:string) => post<SavedNoteState>('records/'+id(key)+'/saved-note/undo',{receipt}),
   recordHistory: (key:string) => request<{changes:RecordChange[];createdAt:string}>('records/'+id(key)+'/history'),
   revertRecord: (key:string,before:number) => post<{record:OneDbRecord}>('records/'+id(key)+'/revert',{before}),
   /** `before` is the last id of the page before. */
@@ -349,6 +832,9 @@ export const api = {
   emptyTrash: (through:number) => request<PurgeResult>('trash?through='+through,'DELETE'),
   bookmark: (key:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(key)+'/bookmark',on?'PUT':'DELETE'),
   /** Runs on this computer only. Both keep the search in the history. */
+  createLocalSearch: (workspaceKey:string,query:string,filters:RecordSearchFilters,signal?:AbortSignal,memoryInstance?:string,includeMemory?:boolean) => request<LocalSearchSnapshot>('search/session','POST',{workspaceKey,query,...filters,memoryInstance,includeMemory},signal,ASKED),
+  localSearchSession: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<LocalSearchSnapshot>('search/session/'+id(sessionId)+'?'+new URLSearchParams({workspace:workspaceKey}),'GET',undefined,signal,ASKED),
+  rememberLocalSearch: (workspaceKey:string,sessionId:string,signal?:AbortSignal) => request<{search:SavedSearch}>('search/session/'+id(sessionId)+'/remember','POST',{workspaceKey},signal,ASKED),
   searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal,save=true) =>
     request<{hits:RecordSearchHit[]}>('search','POST',{...filters,query,save},signal),
   /** `announcedDefault` is the default that the user was told about. solumd sends nothing when it has changed since. */
@@ -372,6 +858,14 @@ export const api = {
   cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),
   /** Newest first. */
   jobRuns: (key:string,limit:number) => request<{runs:SchedulerRunRecord[]}>('scheduler/'+id(key)+'/runs?limit='+limit),
+  /** With what each step did. `run` is missing while it goes on. */
+  jobRun: (key:string,run:string,signal?:AbortSignal) => request<{detail:RunDetail}>('scheduler/'+id(key)+'/runs/'+id(run),'GET',undefined,signal),
+  stopExactRun: (key:string,run:string) => post<{stopping:boolean}>('scheduler/'+id(key)+'/runs/'+id(run)+'/stop'),
+  pipeline: (key:string) => request<PipelineReply>('scheduler/'+id(key)+'/pipeline'),
+  /** All of the steps, for the version that was on the screen. solumd refuses when they were changed since. */
+  savePipeline: (key:string,version:number,steps:NewStep[]) => request<PipelineReply>('scheduler/'+id(key)+'/pipeline','PUT',{version,steps}),
+  resetPipeline: (key:string,version:number) => post<PipelineReply>('scheduler/'+id(key)+'/pipeline/reset',{version}),
+  stopRun: (key:string) => post<{stopping:boolean}>('scheduler/'+id(key)+'/stop'),
   schedule: (key:string,schedule:string) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/schedule',{schedule}),
   /** With `instance`, of that connection of a memory only. solumd refuses when another one is in use by then. */
   async search(q:string,signal:AbortSignal,instance?:string) {
@@ -384,8 +878,8 @@ export const api = {
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
   switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
   disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
-  /** Of one connection of a memory only. Both days are part of it. It can start the program of a connected memory. */
-  recentMemory: (range:{instance:string;since:string;until:string},signal?:AbortSignal) =>
+  /** Of one connection of a memory only. `author` is one of `authors` in an answer. Both days are part of it. It can start the program of a connected memory. */
+  recentMemory: (range:{instance:string;since:string;until:string;author?:string},signal?:AbortSignal) =>
     request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal,ASKED),
   /** The pages of one connection of a memory. It can start the program of a connected memory. */
   memoryPages: (instance:string) => request<MemoryPageList>('memory/pages?'+new URLSearchParams({instance}),'GET',undefined,undefined,ASKED),
@@ -397,6 +891,11 @@ export const api = {
   forest:() => request<ForestStatus>('forest','GET',undefined,undefined,ASKED),
   previewForest:(answers:ForestAnswers) => request<{preview:ForestPreview}>('forest/preview','POST',answers,undefined,ASKED),
   setUpForest:(answers:ForestAnswers,digest:string) => request<ForestStatus>('forest/setup','POST',{...answers,digest},undefined,ASKED),
+  /** What a yes to a pass in the forest would be to, and which models can do one. */
+  forestPasses:() => request<{offer:PassOffer}>('forest/passes'),
+  previewKeeper:() => request<{preview:KeeperPreview}>('forest/keeper/preview','POST',{},undefined,ASKED),
+  /** `takeOver` is the ID of the agent that keeps it now, as a yes to exactly that. */
+  keepForest:(digest:string,takeOver?:string) => request<ForestStatus>('forest/keeper','POST',{digest,takeOver},undefined,ASKED),
   checkForest:(phrase:boolean) => request<{report:ForestReport}>('forest/doctor','POST',{phrase},undefined,ASKED),
   bringToForest:() => request<{brought:number}>('forest/bring','POST',{},undefined,ASKED),
   leaveForest:() => request<ForestStatus>('forest','DELETE',undefined,undefined,ASKED),
@@ -426,10 +925,15 @@ export type Api = typeof api
 const known = new Map<string,Api>()
 /** The api for one workspace, for good. Every method makes its request at once, so this holds whatever the caller waited for before. */
 export function apiOf(workspace:string):Api {
-  let bound = known.get(workspace)
-  if (!bound) known.set(workspace,bound = new Proxy(api,{get(target,name) {
+  const generation=usesManagedDaemon()?managedDaemonGeneration():undefined
+  const key=JSON.stringify([workspace,generation])
+  let bound = known.get(key)
+  if (!bound) known.set(key,bound = new Proxy(api,{get(target,name) {
     const method = Reflect.get(target,name) as unknown
     return typeof method !== 'function' ? method : (...args:unknown[]) => {
+      // A remounted app can show the same workspace key after a connection
+      // loss. A handler retained by its previous window must still stay old.
+      if(generation!==undefined&&generation!==managedDaemonGeneration())return Promise.reject(new WorkspaceGone(false))
       const before = acting
       acting = workspace
       try { return method(...args) as unknown } finally { acting = before }

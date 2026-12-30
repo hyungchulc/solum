@@ -24,6 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
@@ -56,6 +57,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -63,6 +66,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       # The daemon resolves @solum/core from packages/core/dist, so build before typecheck.
       - run: pnpm build
@@ -70,16 +74,42 @@ jobs:
       - run: pnpm test
       - run: node --test scripts/*.test.mjs
 
+  website:
+    name: Website build and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/website
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/website/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm test
+
   rust:
     name: Rust tests (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install Tauri Linux prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev libsoup-3.0-dev
+          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev libsoup-3.0-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -103,6 +133,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -130,7 +162,7 @@ jobs:
 
   required:
     name: CI required
-    needs: [changes, linux, rust, macos]
+    needs: [changes, linux, website, rust, macos]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -139,13 +171,14 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           LINUX: ${{ needs.linux.result }}
+          WEBSITE: ${{ needs.website.result }}
           RUST: ${{ needs.rust.result }}
           MACOS: ${{ needs.macos.result }}
           NATIVE: ${{ needs.changes.outputs.native }}
         run: |
-          echo "changes=$CHANGES linux=$LINUX rust=$RUST macos=$MACOS native=$NATIVE"
+          echo "changes=$CHANGES linux=$LINUX website=$WEBSITE rust=$RUST macos=$MACOS native=$NATIVE"
           fail=0
-          for r in "$CHANGES" "$LINUX" "$RUST"; do
+          for r in "$CHANGES" "$LINUX" "$WEBSITE" "$RUST"; do
             [ "$r" = "success" ] || fail=1
           done
           if [ "$NATIVE" = "true" ] && [ "$MACOS" != "success" ]; then

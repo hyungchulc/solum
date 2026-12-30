@@ -13,16 +13,38 @@ import type {
   RecordStatus,
   RecordType,
 } from "../types.js";
+import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { LINKS_SCHEMA } from "./recordLinks.js";
+import { MEETING_COMPLETION_SCHEMA } from "../meetings/meetingCompletion.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
+import { rememberBackupFolder } from "./backupFolderPointer.js";
+import { holds } from "./searchIndex.js";
+import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
+import { isBusyError, scrubDatabase, scrubInThread, ScrubLater, type SCRUB_WAITS, type ScrubResult } from "./scrub.js";
+
+// One row, marked in the same transaction as a permanent delete. The generation grows with every mark and the row is
+// kept after a scrub with `pending = 0`, so a generation number is never reused: an older scrub that finishes late cannot
+// clear the mark of a newer delete (even if something was scrubbed and marked again in between).
+const SCRUB_STATE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS scrub_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  generation INTEGER NOT NULL,
+  pending INTEGER NOT NULL DEFAULT 0,
+  marked_at TEXT NOT NULL
+);`;
 
 export interface OneDbOptions {
   /** Holds the database and the uploads directory. Created when missing. */
   workspaceDir: string;
   /** Defaults to `<workspaceDir>/solum.db`. */
   dbPath?: string;
+  /**
+   * For a process that others wait for: a scrub runs in a thread of its own, once nobody has written for a moment. What writes for
+   * somebody goes through `writing`.
+   */
+  scrubLater?: typeof SCRUB_WAITS;
 }
 
 export interface CreateRecordInput {
@@ -121,9 +143,16 @@ const UPLOADS_DIR = "uploads";
 export type DatabaseRights = "private" | "shared" | "unknown";
 
 /** Notes and screen text are in the database. SQLite gives new side files the same mode. */
-function restrict(dbPath: string): DatabaseRights {
-  closeSync(openSync(dbPath, "a", 0o600));
-  if (process.platform === "win32") return "unknown";
+function restrict(dbPath: string): { rights:DatabaseRights; created:boolean } {
+  // Exclusive creation is a reliable, process-local first-open receipt. An
+  // empty but existing database is never mistaken for a new workspace.
+  let created=false;
+  try { closeSync(openSync(dbPath,"wx",0o600)); created=true; }
+  catch(error) {
+    if((error as NodeJS.ErrnoException).code!=="EEXIST")throw error;
+    closeSync(openSync(dbPath,"a",0o600));
+  }
+  if (process.platform === "win32") return {rights:"unknown",created};
   const modes = [dbPath, dbPath + "-wal", dbPath + "-shm"].filter((path) => existsSync(path)).map((path) => {
     try {
       chmodSync(path, 0o600);
@@ -132,7 +161,7 @@ function restrict(dbPath: string): DatabaseRights {
     }
     return statSync(path, { throwIfNoEntry: false })?.mode ?? 0;
   });
-  return modes.some((mode) => mode & 0o077) ? "shared" : "private";
+  return {rights:modes.some((mode) => mode & 0o077) ? "shared" : "private",created};
 }
 
 const SCHEMA = `
@@ -262,6 +291,190 @@ CREATE INDEX IF NOT EXISTS idx_imported_notes_identity ON imported_notes(identit
 CREATE INDEX IF NOT EXISTS idx_imported_notes_source ON imported_notes(source);
 `;
 
+
+function nextBackupTableName(sqlite: DatabaseSync, base: string): string {
+  // SQLite tables and views share a name space. Do not overwrite an existing backup or view.
+  const exists = (name: string) => Boolean(sqlite.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(name));
+  if (!exists(base)) return base;
+  for (let i = 1; ; i++) {
+    const candidate = `${base}_${i}`;
+    if (!exists(candidate)) return candidate;
+  }
+}
+
+type LegacySetting = { value: string; updatedAt: string; time: number | null };
+/** Only a complete zoned ISO timestamp with a real calendar date and time establishes precedence. Date.parse alone
+ * accepts local time and normalizes impossible dates, which can accidentally let an undated restrictive choice lose. */
+function reliableLegacyTime(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  if (month < 1 || month > 12 || day < 1 || day > [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!) return null;
+  if (Number(match[4]) > 23 || Number(match[5]) > 59 || Number(match[6]) > 59) return null;
+  if (match[7] !== "Z" && (Number(match[8]) > 23 || Number(match[9]) > 59)) return null;
+  // RFC 3339 -00:00 signals unknown local offset, so is not evidence to supersede a restrictive value.
+  if (match[7] === "-00:00") return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : null;
+}
+
+const restrictiveLegacyValue: Record<string, unknown> = {
+  "connections.repriseCaptureEnabled": false, "reprise.enabled": false,
+  "connections.mcpServerEnabled": false, "connections.mcpHttpEnabled": false,
+  "connections.tailscaleBridgeEnabled": false, "scheduler.enabled": false,
+  "memory.autoIndexCaptures": false, "general.launchAtLogin": false,
+  "privacy.homeLocalOnly": true, "privacy.homeWebSearch": false,
+  "privacy.meetingAutoSummary": "off",
+  "privacy.keepSentText": false, "privacy.skipSecureFields": true,
+  "privacy.scrubCaptures": true, "privacy.flagSuspiciousDirectives": true,
+  "privacy.gateStrictness": "strict", "models.routingMode": "manual",
+  "models.defaultProvider": "solum-local", "models.autoFallbackOnRateLimit": false,
+  "models.whenOffline": "tell",
+};
+
+const legacyExclusionDefaults: Record<string, readonly string[]> = {
+  "privacy.excludeApps": DEFAULT_EXCLUSION_RULES.excludeApps,
+  "privacy.excludeNotificationApps": DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
+  "privacy.excludeNotificationKeywords": DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
+};
+const isLegacyExclusion = (key: string) => key === "security.exclusionRules" || Object.hasOwn(legacyExclusionDefaults, key);
+function legacyJson(raw: string): unknown { try { return JSON.parse(raw); } catch { return undefined; } }
+const legacyField = (value: unknown, key: string): unknown => value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined;
+
+/** A valid newer list (including an empty one) wins. Ties union lists. A damaged/missing list cannot erase an older
+ * readable exclusion: retain readable strings, older readable lists, and the protective defaults for that field. */
+function selectLegacyExclusions(choices: LegacySetting[], all: LegacySetting[], read: (raw: unknown) => unknown, defaults: readonly string[]): string[] {
+  const lists = choices.map(({ value }) => read(legacyJson(value)));
+  const valid = (list: unknown): list is string[] => Array.isArray(list) && list.every((item) => typeof item === "string");
+  const strings = (list: unknown): string[] => Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : [];
+  const values = lists.every(valid) ? lists.flatMap(strings) : [...defaults, ...all.flatMap(({ value }) => strings(read(legacyJson(value))))];
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))].sort();
+}
+
+/** Pick by a reliable timestamp, never row order. Conflicting unknown/equal times do not grant new permissions. */
+function selectLegacySetting(key: string, candidates: LegacySetting[], now: string): LegacySetting | undefined {
+  if (candidates.length === 0) return undefined;
+  const allDated = candidates.every(({ time }) => time !== null);
+  const latest = allDated ? candidates.reduce((max, { time }) => Math.max(max, time!), -Infinity) : null;
+  const choices = latest === null ? candidates : candidates.filter(({ time }) => time === latest);
+  // Legacy aggregate aliases carry all three lists. Merge them before the generic ambiguity branch so distinct
+  // protective choices do not disappear merely because the aggregate JSON differs.
+  if (isLegacyExclusion(key)) {
+    const list = (read: (raw: unknown) => unknown, defaults: readonly string[]) => selectLegacyExclusions(choices, candidates, read, defaults);
+    const value = key === "security.exclusionRules" ? {
+      excludeApps: list((raw) => legacyField(raw, "excludeApps"), DEFAULT_EXCLUSION_RULES.excludeApps),
+      excludeNotifications: {
+        apps: list((raw) => legacyField(legacyField(raw, "excludeNotifications"), "apps"), DEFAULT_EXCLUSION_RULES.excludeNotifications.apps),
+        keywords: list((raw) => legacyField(legacyField(raw, "excludeNotifications"), "keywords"), DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords),
+      },
+    } : list((raw) => raw, legacyExclusionDefaults[key]!);
+    return { value: JSON.stringify(value), updatedAt: latest !== null ? new Date(latest).toISOString() : now, time: latest };
+  }
+  if (choices.every(({ value }) => value === choices[0]!.value)) {
+    return { ...choices[0]!, updatedAt: latest !== null ? new Date(latest).toISOString() : now };
+  }
+  // The original rows remain in the backup. Explicit restrictive values avoid a permissive default on ambiguity.
+  if (Object.hasOwn(restrictiveLegacyValue, key)) return { value: JSON.stringify(restrictiveLegacyValue[key]), updatedAt: now, time: null };
+  // Unknown contradictory choices remain only in their original backup table, rather than selecting arbitrarily.
+  return undefined;
+}
+
+/**
+ * Forward-migrates legacy `settings` table layouts to the current key/value/timestamp table. Original rows remain
+ * in a non-colliding backup table. The schema, not just the presence of two columns, decides if migration is needed.
+ */
+export function migrateLegacySettingsTable(sqlite: DatabaseSync): void {
+  const tableExists = () => Boolean(sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get());
+  if (!tableExists()) return;
+  type Column = { name: string; type: string; pk: number; notnull: number; dflt_value: string | null };
+  const columns = (table: string) => sqlite.prepare(`PRAGMA table_info(${table})`).all() as Column[];
+  const modern = (cols: Column[]) => {
+    const key = cols.find(({ name }) => name === "key"), value = cols.find(({ name }) => name === "value"), at = cols.find(({ name }) => name === "updated_at");
+    return !!key && key.type.toUpperCase() === "TEXT" && key.pk === 1 && cols.filter(({ pk }) => pk > 0).length === 1
+      && !!value && value.type.toUpperCase() === "TEXT" && value.notnull === 1
+      && !!at && at.type.toUpperCase() === "TEXT" && at.notnull === 1
+      && !cols.some(({ name, notnull, dflt_value }) => !["key", "value", "updated_at"].includes(name) && notnull === 1 && dflt_value === null);
+  };
+  if (modern(columns("settings"))) return;
+
+  sqlite.exec("BEGIN IMMEDIATE");
+  try {
+    const info = columns("settings"), cols = new Set(info.map(({ name }) => name));
+    if (modern(info)) { sqlite.exec("COMMIT"); return; }
+    const backupTable = nextBackupTableName(sqlite, "settings_legacy_backup");
+    sqlite.exec(`ALTER TABLE settings RENAME TO "${backupTable}"`);
+    sqlite.exec(`CREATE TABLE settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)`);
+    const insert = sqlite.prepare("INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)");
+    const now = new Date().toISOString();
+    const collect = (into: Map<string, LegacySetting[]>, key: string, raw: string, at: unknown) => {
+      const time = reliableLegacyTime(at);
+      const item = { value: raw, updatedAt: typeof at === "string" && at ? at : now, time };
+      const list = into.get(key) ?? []; list.push(item); into.set(key, list);
+    };
+    const flush = (rows: Map<string, LegacySetting[]>) => {
+      for (const [key, candidates] of rows) {
+        const picked = selectLegacySetting(key, candidates, now);
+        if (picked) insert.run(key, picked.value, picked.updatedAt);
+      }
+    };
+    const canonical = new Map<string, LegacySetting[]>();
+    const jsonValue = (value: unknown) => typeof value === "string" ? value : JSON.stringify(value ?? null);
+    const collectKeyValues = (table: string, names: Set<string>, into: Map<string, LegacySetting[]>) => {
+      const at = names.has("updated_at") ? "updated_at" : "'' AS updated_at";
+      const rows = sqlite.prepare(`SELECT key, value, ${at} FROM "${table}"`).all();
+      for (const row of rows) {
+        if (typeof row.key !== "string" || !row.key) continue;
+        const raw = jsonValue(row.value);
+        // Invalid JSON must not become an active internal preference that later getSetting() cannot read.
+        try { JSON.parse(raw); } catch {
+          // Exclusion migration needs even damaged candidates to distinguish an unknown list from an explicit empty one.
+          if (!isLegacyExclusion(row.key)) { collect(into, `legacy.${row.key}`, raw, row.updated_at); continue; }
+        }
+        collect(into, row.key, raw, row.updated_at);
+      }
+    };
+    if (cols.has("key") && cols.has("value")) collectKeyValues(backupTable, cols, canonical);
+    else if (cols.has("section") && cols.has("value_json")) {
+      const at = cols.has("updated_at") ? "updated_at" : "'' AS updated_at";
+      for (const row of sqlite.prepare(`SELECT section, value_json, ${at} FROM "${backupTable}"`).all()) {
+        const section = typeof row.section === "string" ? row.section.trim() : "";
+        if (!section) continue;
+        const raw = jsonValue(row.value_json);
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            for (const [field, value] of Object.entries(parsed)) if (field) collect(canonical, `${section}.${field}`, JSON.stringify(value), row.updated_at);
+            continue;
+          }
+        } catch { /* Preserve raw in backup and the legacy namespace; never activate it. */ }
+        collect(canonical, `legacy.${section}`, raw, row.updated_at);
+      }
+    }
+    flush(canonical);
+    // Section/key-value settings are authoritative over internal preferences with the same canonical key. Even when
+    // canonical candidates conflict and are left out, an internal preference must not fill that ambiguous key.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'internal_preferences'").get()) {
+      const prefCols = new Set(columns("internal_preferences").map(({ name }) => name));
+      if (prefCols.has("key") && prefCols.has("value")) {
+        const prefs = new Map<string, LegacySetting[]>();
+        collectKeyValues("internal_preferences", prefCols, prefs);
+        for (const key of canonical.keys()) prefs.delete(key);
+        flush(prefs);
+      }
+    }
+    sqlite.exec("COMMIT");
+  } catch (error) {
+    try { sqlite.exec("ROLLBACK"); } catch { /* transaction may already have ended */ }
+    throw error;
+  }
+}
+
 /** For a table that earlier versions of Solum made without it. */
 export function addColumn({ sqlite }: OneDb, table: string, column: string, type: string) {
   const has = () => sqlite.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
@@ -319,7 +532,7 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
     params.push(filter.status);
   }
   if (filter.tag) {
-    clauses.push("EXISTS (SELECT 1 FROM json_each(records.tags) WHERE lower(value) = lower(?))");
+    clauses.push("EXISTS (SELECT 1 FROM json_each(records.tags) WHERE lower(nfc(value)) = lower(nfc(?)))");
     params.push(filter.tag);
   }
   if (filter.bookmarked !== undefined) clauses.push(`${filter.bookmarked ? "" : "NOT "}EXISTS (SELECT 1 FROM bookmarks WHERE record_id = records.id)`);
@@ -331,11 +544,8 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
   if (filter.captures === false) clauses.push("(type < 'capture' OR type > 'capture')");
   const search = filter.search?.trim();
   if (search) {
-    const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
-    clauses.push(
-      `(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\'
-        OR EXISTS (SELECT 1 FROM json_each(records.tags) WHERE value LIKE ? ESCAPE '\\'))`,
-    );
+    const { pattern, where } = holds(search);
+    clauses.push(`(${where("title")} OR ${where("body")} OR EXISTS (SELECT 1 FROM json_each(records.tags) WHERE ${where("value")}))`);
     params.push(pattern, pattern, pattern);
   }
   return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params };
@@ -395,32 +605,243 @@ function toDashboard(row: Row): LiveDashboardSpec {
   };
 }
 
+/** Rows of `records` with what other tables have about them. Also for a copy or a snapshot of the database. */
+export function recordsOf(sqlite: DatabaseSync, rows: Row[]): OneDbRecord[] {
+  if (rows.length === 0) return [];
+  const ids = JSON.stringify(rows.map((row) => row.id));
+  const bookmarks = new Map(sqlite
+    .prepare("SELECT record_id, created_at FROM bookmarks WHERE record_id IN (SELECT value FROM json_each(?))")
+    .all(ids).map((row) => [row.record_id as string, row.created_at as string]));
+  const partOf = new Map<string, string[]>();
+  const links = sqlite.prepare("SELECT part_id, whole_id FROM record_links WHERE part_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, whole_id");
+  for (const row of links.all(ids)) partOf.set(row.part_id as string, [...(partOf.get(row.part_id as string) ?? []), row.whole_id as string]);
+  const byRecord = new Map<string, AttachmentMeta[]>();
+  const attachmentRows = sqlite
+    .prepare("SELECT * FROM attachments WHERE record_id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
+    .all(ids);
+  for (const row of attachmentRows) {
+    const key = row.record_id as string;
+    byRecord.set(key, [...(byRecord.get(key) ?? []), toAttachment(row)]);
+  }
+  return rows.map((row) => ({
+    id: row.id as string,
+    type: row.type as RecordType,
+    title: row.title as string,
+    body: row.body as string,
+    status: row.status as RecordStatus,
+    priority: row.priority as OneDbRecord["priority"],
+    ...(row.due_at !== null && { dueAt: row.due_at as string }),
+    ...(row.start_at !== null && { startAt: row.start_at as string }),
+    ...(row.end_at !== null && { endAt: row.end_at as string }),
+    ...(bookmarks.has(row.id as string) && { bookmarkedAt: bookmarks.get(row.id as string)! }),
+    ...(partOf.has(row.id as string) && { partOf: partOf.get(row.id as string)! }),
+    tags: JSON.parse(row.tags as string) as string[],
+    properties: JSON.parse(row.properties as string) as Record<string, unknown>,
+    provenance: row.provenance as ProvenanceTag,
+    attachments: byRecord.get(row.id as string) ?? [],
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
+  }));
+}
+
 export class OneDb {
   readonly workspaceDir: string;
   readonly dbPath: string;
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
   readonly rights: DatabaseRights = "private";
+  /** True only for the opener that exclusively created this database. */
+  readonly createdDatabase:boolean;
+  private readonly persistent: boolean;
+  private transactionDepth = 0;
+  private readonly later: ScrubLater | undefined;
+  private closed = false;
+  /**
+   * While a scrub runs in its own thread, which has the database for itself for up to a few seconds. SQLite holds up the whole thread
+   * of who writes then, so everything that can wait awaits this before it writes. It never fails.
+   */
+  scrubbing: Promise<unknown> | undefined;
+  /** What `writing` has under way, and when the last of it ended. */
+  private readonly writes = { open: 0, endedAt: 0 };
 
   constructor(options: OneDbOptions) {
     this.workspaceDir = resolve(options.workspaceDir);
     this.dbPath = options.dbPath ?? join(this.workspaceDir, "solum.db");
+    this.persistent = this.dbPath !== ":memory:";
     mkdirSync(this.workspaceDir, { recursive: true, mode: 0o700 });
-    if (this.dbPath !== ":memory:") {
+    if (this.persistent) {
       mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
-      this.rights = restrict(this.dbPath);
-    }
+      const file=restrict(this.dbPath);
+      this.rights=file.rights;this.createdDatabase=file.created;
+    }else this.createdDatabase=true;
+    if (this.persistent && options.scrubLater) this.later = new ScrubLater(() => this.finishScrub(), () => (this.writes.open ? 0 : Date.now() - this.writes.endedAt), options.scrubLater);
     this.sqlite = new DatabaseSync(this.dbPath);
+    this.sqlite.function("nfc", { deterministic: true }, (text) => (typeof text === "string" ? text.normalize("NFC") : text));
     this.sqlite.exec(
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
-      "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+      // secure_delete overwrites the cells of deleted rows, so their text does not wait in free pages for reuse.
+      "PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
-    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA);
+    migrateLegacySettingsTable(this.sqlite);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA);
+    addColumn(this, "meeting_completion", "failure_reason", "TEXT");
+    addColumn(this, "meeting_completion", "speech_language", "TEXT");
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
+    // What the import wrote, to tell later what the user has changed. And for a deleted record, where it came from.
+    addColumn(this, "imported_notes", "written", "TEXT");
+    addColumn(this, "trash", "imported", "TEXT");
+    // A row written before the pending flag existed only stayed behind while a scrub was needed.
+    addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
+    // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.
+    if (this.hasPendingScrub) {
+      try {
+        this.flushScrub();
+      } catch (error) {
+        console.error(`Deleted data could not be scrubbed from the database yet: ${(error as Error).message}`);
+      }
+    }
+    // Keep the workspace id beside the database too, so a damaged database can still prove which backups are its own (#240).
+    if (this.dbPath !== ":memory:") {
+      try {
+        const id = this.getSetting("workspace.id");
+        if (typeof id === "string" && id) pinWorkspaceIdentity(this.workspaceDir, id);
+      } catch { /* A damaged database cannot be read here; recovery reads the pin instead. */ }
+    }
   }
 
   close(): void {
+    this.closed = true;
+    this.later?.stop();
     this.sqlite.close();
+  }
+
+  /** Whether deleted rows may still be in the database file, its WAL or the search index. */
+  get hasPendingScrub(): boolean {
+    return this.scrubGeneration() !== null;
+  }
+
+  /**
+   * Marks that a scrub is needed. Call it inside the same transaction as the delete: the mark commits and rolls back
+   * with it, so a crash right after the delete cannot lose it. Every mark raises the generation, which is kept after a
+   * scrub, so a generation number is never used twice.
+   */
+  markScrubNeeded(): void {
+    if (!this.persistent) return;
+    this.sqlite.prepare(`INSERT INTO scrub_state (id, generation, pending, marked_at) VALUES (1, 1, 1, ?)
+      ON CONFLICT(id) DO UPDATE SET generation = generation + 1, pending = 1, marked_at = excluded.marked_at`).run(new Date().toISOString());
+  }
+
+  /** The generation of the pending scrub, or null when no scrub is pending. */
+  private scrubGeneration(): number | null {
+    if (!this.persistent) return null;
+    const row = this.sqlite.prepare("SELECT generation FROM scrub_state WHERE id = 1 AND pending = 1").get() as { generation?: number } | undefined;
+    return typeof row?.generation === "number" ? row.generation : null;
+  }
+
+  private inTransaction(): boolean {
+    return this.transactionDepth > 0 || (this.sqlite as { isTransaction?: boolean }).isTransaction === true;
+  }
+
+  /** Runs the scrub if one is marked, or has it run soon (`scrubLater`). Returns at once when nothing was deleted for good. */
+  flushScrub(): ScrubResult {
+    if (this.scrubGeneration() === null) return { scrubbed: true };
+    if (this.inTransaction()) return { scrubbed: false, deferred: "transaction" };
+    if (!this.later) return this.scrubNow();
+    this.cutLog();
+    this.later.ask();
+    return { scrubbed: false, deferred: "later" };
+  }
+
+  /** Runs what may write, after a scrub that has the database now. The next one waits until this is over, for a while. */
+  async writing<T>(run: () => Promise<T>): Promise<T> {
+    this.writes.open++;
+    try {
+      await this.scrubbing;
+      return await run();
+    } finally {
+      this.writes.open--;
+      this.writes.endedAt = Date.now();
+    }
+  }
+
+  /** Runs a marked scrub now, and waits for it. With `scrubLater` everything else goes on meanwhile. */
+  async finishScrub(): Promise<ScrubResult> {
+    if (!this.later) return this.flushScrub();
+    while (this.scrubbing) await this.scrubbing;
+    const generation = this.closed ? null : this.scrubGeneration();
+    if (generation === null) return { scrubbed: true };
+    if (this.inTransaction()) return { scrubbed: false, deferred: "transaction" };
+    this.later.stop();
+    // Who writes all the same waits until it is over, as with a scrub in this thread, instead of failing after a few seconds.
+    const timeout = this.setTimeout(60_000);
+    const running = scrubInThread(this.sqlite, this.dbPath).finally(() => {
+      this.scrubbing = undefined;
+      if (!this.closed) this.setTimeout(timeout);
+    });
+    this.scrubbing = running.catch(() => {});
+    let result = await running;
+    // The database was closed meanwhile. The mark stays, and the next start does it again.
+    if (this.closed) return { scrubbed: false, deferred: "busy" };
+    if (result.scrubbed) result = this.clearMark(generation, result);
+    this.later.ended(result);
+    return result;
+  }
+
+  /** Returns what it was. */
+  private setTimeout(ms: number): number {
+    const { timeout } = this.sqlite.prepare("PRAGMA busy_timeout").get() as { timeout: number };
+    this.sqlite.exec(`PRAGMA busy_timeout = ${ms}`);
+    return timeout;
+  }
+
+  /**
+   * Copies the pages in which the deleted text is overwritten into the database and empties the log, which has it as it was. This
+   * takes milliseconds, so it does not wait for the scrub. When somebody else has the database, the scrub does this too.
+   */
+  private cutLog(): void {
+    if (this.scrubbing) return;
+    const timeout = this.setTimeout(0);
+    try {
+      this.sqlite.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    } catch (error) {
+      if (!isBusyError(error)) throw error;
+    } finally {
+      this.setTimeout(timeout);
+    }
+  }
+
+  /**
+   * Overwrites deleted content in the database, its WAL and the search index. Never runs inside a transaction: the mark
+   * stays and the next flush (or the next start) does it then. A busy database also stays marked; it is not an error.
+   * Only the generation read before the scrub is marked as not pending, and only while it is still the pending one: a
+   * deletion marked meanwhile (a newer generation) stays pending. The generation itself is kept, never reset.
+   */
+  scrubNow(): ScrubResult {
+    if (!this.persistent) return { scrubbed: true };
+    if (this.inTransaction()) return { scrubbed: false, deferred: "transaction" };
+    const generation = this.scrubGeneration();
+    if (generation === null) return { scrubbed: true };
+    const result = this.runScrub();
+    return result.scrubbed ? this.clearMark(generation, result) : result;
+  }
+
+  private clearMark(generation: number, result: ScrubResult): ScrubResult {
+    let cleared: number;
+    try {
+      cleared = Number(this.sqlite.prepare("UPDATE scrub_state SET pending = 0 WHERE id = 1 AND generation = ? AND pending = 1").run(generation).changes);
+    } catch (error) {
+      // Another connection took the write lock between the finished scrub and this clear. The scrub is done, the mark
+      // stays pending and is retried later; this is a deferral, not an error for the caller after its delete committed.
+      if (isBusyError(error)) return { scrubbed: false, deferred: "busy" };
+      throw error;
+    }
+    if (cleared === 0) return { ...result, deferred: "newer" };
+    return result;
+  }
+
+  /** The VACUUM, the WAL checkpoint and the cleaning of the search index. Kept apart so a test can place a concurrent mark inside a scrub. */
+  private runScrub(): ScrubResult {
+    return scrubDatabase(this.sqlite);
   }
 
   // Records
@@ -519,13 +940,15 @@ export class OneDb {
   updateRecord(id: string, patch: UpdateRecordInput, actor?: string): OneDbRecord | null {
     const set = columnsOf(patch);
     if (actor === undefined) this.write(id, set);
-    else {
-      this.transaction(() => {
-        noteEdit(this.sqlite, id, actor, set);
-        this.write(id, set);
-      });
-    }
+    else this.transaction(() => this.editRecord(id, patch, actor));
     return this.getRecord(id);
+  }
+
+  /** The same for a caller that holds the transaction. */
+  editRecord(id: string, patch: UpdateRecordInput, actor: string): void {
+    const set = columnsOf(patch);
+    noteEdit(this.sqlite, id, actor, set);
+    this.write(id, set);
   }
 
   /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */
@@ -540,25 +963,46 @@ export class OneDb {
   }
 
   /** Removes the files of deleted attachments, also those that an earlier try could not remove. Returns how many are left. */
-  removeDeletedFiles(): number {
+  removeDeletedFiles(options: { scrub?: boolean } = {}): number {
     const done = this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
     let left = 0;
+    const removed: string[] = [];
     for (const { relative_path: path } of this.sqlite.prepare("SELECT relative_path FROM deleted_files").all() as { relative_path: string }[]) {
       try {
         rmSync(join(this.workspaceDir, path), { force: true });
-        done.run(path);
+        removed.push(path);
       } catch (error) {
         left++;
         console.error(`The file ${path} of a deleted record could not be removed yet: ${(error as Error).message}`);
       }
     }
+    if (removed.length > 0) {
+      // The rows and the mark commit together, so a crash after this cannot keep the path in the database without a scrub.
+      const finish = () => {
+        for (const path of removed) done.run(path);
+        this.markScrubNeeded();
+      };
+      if (this.inTransaction()) finish();
+      else this.transaction(finish);
+      if (options.scrub !== false) this.flushScrub();
+    }
     return left;
   }
 
-  /** For good, with its attachments and their files. `RecordTrash.put` is what a user's delete does. */
+  /**
+   * For good, with its attachments and their files. `RecordTrash.put` is what a user's delete does. The scrub is only
+   * marked here, not run: this is called in loops and inside transactions. The next flush (a purge, a cleanup, the next
+   * start) scrubs the marked generation.
+   */
   deleteRecord(id: string): boolean {
-    const deleted = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
-    if (deleted) this.removeDeletedFiles();
+    const remove = () => {
+      const changed = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
+      if (changed) this.markScrubNeeded();
+      return changed;
+    };
+    // A caller inside its own transaction (such as a recording whose sound never came) keeps that transaction.
+    const deleted = this.inTransaction() ? remove() : this.transaction(remove);
+    if (deleted) this.removeDeletedFiles({ scrub: false });
     return deleted;
   }
 
@@ -578,7 +1022,7 @@ export class OneDb {
     return meta;
   }
 
-  /** Puts a file into the workspace. Until `listFile`, nothing knows of it. */
+  /** Puts a file into the workspace. `listFile` has to follow before anything else happens, or it is removed with the deleted files. */
   storeFile(input: Omit<AddAttachmentInput, "recordId">): AttachmentMeta {
     const id = randomUUID();
     const name = baseName(input.name) || "file";
@@ -596,6 +1040,8 @@ export class OneDb {
 
     const absolutePath = join(this.workspaceDir, meta.relativePath);
     mkdirSync(dirname(absolutePath), { recursive: true });
+    // Until it is listed, it counts as one to be removed. So nothing stays when Solum stops in between.
+    this.sqlite.prepare("INSERT OR IGNORE INTO deleted_files VALUES (?)").run(meta.relativePath);
     try {
       writeFileSync(absolutePath, input.bytes, { flag: "wx", mode: 0o600 });
     } catch (error) {
@@ -608,6 +1054,7 @@ export class OneDb {
   /** For a file that did not get listed. */
   dropFile({ relativePath }: AttachmentMeta): void {
     rmSync(join(this.workspaceDir, relativePath), { force: true });
+    this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?").run(relativePath);
   }
 
   /** Makes a stored file an attachment. The caller holds the transaction. */
@@ -618,6 +1065,7 @@ export class OneDb {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(id, recordId ?? null, name, mimeType, sizeBytes, relativePath, kind, uploadedAt);
+    this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?").run(relativePath);
     if (recordId !== undefined) this.sqlite.prepare("UPDATE records SET updated_at = ? WHERE id = ?").run(uploadedAt, recordId);
   }
 
@@ -723,14 +1171,19 @@ export class OneDb {
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       )
       .run(key, JSON.stringify(value ?? null), new Date().toISOString());
+    // A damaged database cannot be read for this setting later. Keep the folder path beside the workspace as well (#240).
+    if (key === "advanced.backupDir" && this.dbPath !== ":memory:") {
+      rememberBackupFolder(this.workspaceDir, typeof value === "string" ? value : "");
+    }
+    if (key === "workspace.id" && this.dbPath !== ":memory:" && typeof value === "string" && value) {
+      pinWorkspaceIdentity(this.workspaceDir, value);
+    }
   }
 
   // Demo data
 
   /** Returns true when sample data was inserted. */
   seedDemoDataIfEmpty(now: Date = new Date()): boolean {
-    if (this.sqlite.prepare("SELECT 1 FROM records LIMIT 1").get()) return false;
-
     const at = (dayOffset: number, hour: number, minute = 0) =>
       new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, hour, minute).toISOString();
     const monday = -((now.getDay() + 6) % 7);
@@ -842,7 +1295,10 @@ export class OneDb {
       },
     ];
 
-    this.transaction(() => {
+    return this.transaction(() => {
+      // Another process could create a record between first open and seeding.
+      // Check under the same write lock that inserts the samples.
+      if (this.sqlite.prepare("SELECT 1 FROM records LIMIT 1").get()) return false;
       for (const sample of samples) {
         // Sample text was not written by the user, so it is not tagged as trusted.
         this.createRecord({ ...sample, provenance: "tool_output", properties: { demo: true } });
@@ -867,61 +1323,32 @@ export class OneDb {
           ],
         });
       }
+      return true;
     });
-    return true;
   }
 
   // Internals
 
   /** Takes the write lock first, so what `work` reads cannot change under it in another process. */
   transaction<T>(work: () => T): T {
-    this.sqlite.exec("BEGIN IMMEDIATE");
+    // One inside another is a part of it: it can fail alone, and nothing of it stays when the outer one fails.
+    const inner = this.transactionDepth > 0;
+    this.sqlite.exec(inner ? "SAVEPOINT inner" : "BEGIN IMMEDIATE");
+    this.transactionDepth++;
     try {
       const result = work();
-      this.sqlite.exec("COMMIT");
+      this.sqlite.exec(inner ? "RELEASE inner" : "COMMIT");
       return result;
     } catch (error) {
-      this.sqlite.exec("ROLLBACK");
+      this.sqlite.exec(inner ? "ROLLBACK TO inner; RELEASE inner" : "ROLLBACK");
       throw error;
+    } finally {
+      this.transactionDepth--;
     }
   }
 
   private hydrate(rows: Row[]): OneDbRecord[] {
-    if (rows.length === 0) return [];
-    const ids = JSON.stringify(rows.map((row) => row.id));
-    const bookmarks = new Map(this.sqlite
-      .prepare("SELECT record_id, created_at FROM bookmarks WHERE record_id IN (SELECT value FROM json_each(?))")
-      .all(ids).map((row) => [row.record_id as string, row.created_at as string]));
-    const partOf = new Map<string, string[]>();
-    const links = this.sqlite.prepare("SELECT part_id, whole_id FROM record_links WHERE part_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, whole_id");
-    for (const row of links.all(ids)) partOf.set(row.part_id as string, [...(partOf.get(row.part_id as string) ?? []), row.whole_id as string]);
-    const byRecord = new Map<string, AttachmentMeta[]>();
-    const attachmentRows = this.sqlite
-      .prepare("SELECT * FROM attachments WHERE record_id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
-      .all(ids);
-    for (const row of attachmentRows) {
-      const key = row.record_id as string;
-      byRecord.set(key, [...(byRecord.get(key) ?? []), toAttachment(row)]);
-    }
-    return rows.map((row) => ({
-      id: row.id as string,
-      type: row.type as RecordType,
-      title: row.title as string,
-      body: row.body as string,
-      status: row.status as RecordStatus,
-      priority: row.priority as OneDbRecord["priority"],
-      ...(row.due_at !== null && { dueAt: row.due_at as string }),
-      ...(row.start_at !== null && { startAt: row.start_at as string }),
-      ...(row.end_at !== null && { endAt: row.end_at as string }),
-      ...(bookmarks.has(row.id as string) && { bookmarkedAt: bookmarks.get(row.id as string)! }),
-      ...(partOf.has(row.id as string) && { partOf: partOf.get(row.id as string)! }),
-      tags: JSON.parse(row.tags as string) as string[],
-      properties: JSON.parse(row.properties as string) as Record<string, unknown>,
-      provenance: row.provenance as ProvenanceTag,
-      attachments: byRecord.get(row.id as string) ?? [],
-      createdAt: row.created_at as string,
-      updatedAt: row.updated_at as string,
-    }));
+    return recordsOf(this.sqlite, rows);
   }
 
   private countByStatus(query: ListRecordsFilter): Map<RecordStatus, number> {

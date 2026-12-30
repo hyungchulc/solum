@@ -1,0 +1,1970 @@
+//! Single native-only owner for the bundled daemon, its derived secret and requests.
+use crate::managed_transport::{self as transport, ApiRequest, Connection};
+use futures_util::future::{AbortHandle, AbortRegistration, Abortable};
+use serde::{Deserialize, Serialize};
+use solum_managed_launch::{
+    start_owned_authenticated_cancellable, start_owned_authenticated_with_writer_channel,
+    ManagedHttpToken, OwnedCaptureWriterChannel, OwnedChild, ShutdownError, ShutdownOutcome,
+    StartupError,
+};
+use std::os::unix::fs::PermissionsExt;
+use std::{
+    collections::{HashMap, VecDeque},
+    fs,
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Condvar, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use tauri::{Manager, WebviewWindow};
+
+const EXIT_GRACE: Duration = Duration::from_secs(3);
+// A cold launch on a busy machine can need more time. Keep receipt and proof strict.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(25);
+const MAX_REQUESTS: usize = 16;
+const MAX_CANCELLED: usize = 64;
+const MAX_MEDIA: usize = 4;
+const CAPTURE_REVIEW_WINDOW: Duration = Duration::from_secs(45);
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Reason {
+    NotBundled,
+    StartupFailed,
+    WorkspaceUnavailable,
+    PortUnavailable,
+    LaunchTimeout,
+    LaunchRejected,
+    ChildExited,
+    ChildStateUnknown,
+    HealthUnavailable,
+    HealthProofRejected,
+    HealthResponseInvalid,
+    HealthProofTimeout,
+    HealthConnectUnavailable,
+    HealthHandshakeUnavailable,
+    HealthProofSetupUnavailable,
+    HealthProvenStreamUnavailable,
+    HealthProvenRequestFailed,
+    HealthProvenStreamTimeout,
+    HealthAdmissionRejected,
+    HealthTimedOut,
+    Exited,
+    Unsupported,
+}
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Status {
+    Starting,
+    Ready,
+    Unavailable,
+}
+#[derive(Serialize)]
+pub struct StatusReply {
+    state: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<Reason>,
+}
+struct Slot {
+    closed: bool,
+    working: bool,
+    status: Status,
+    reason: Option<Reason>,
+    child: Option<OwnedChild>,
+    connection: Option<Connection>,
+}
+impl Default for Slot {
+    fn default() -> Self {
+        Self {
+            closed: false,
+            working: false,
+            status: Status::Unavailable,
+            reason: Some(Reason::NotBundled),
+            child: None,
+            connection: None,
+        }
+    }
+}
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct RequestKey {
+    window: String,
+    id: String,
+}
+#[derive(Default)]
+struct Active {
+    closed: bool,
+    live: HashMap<RequestKey, AbortHandle>,
+    early: VecDeque<(RequestKey, Instant)>,
+}
+#[derive(Default)]
+struct Requests {
+    active: Mutex<Active>,
+    media: AtomicUsize,
+}
+struct Lease {
+    owner: Arc<Requests>,
+    key: RequestKey,
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.owner
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .live
+            .remove(&self.key);
+    }
+}
+struct MediaLease(Arc<Requests>);
+impl Drop for MediaLease {
+    fn drop(&mut self) {
+        self.0.media.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+impl Requests {
+    fn begin(
+        self: &Arc<Self>,
+        key: RequestKey,
+    ) -> Result<(Lease, AbortRegistration), &'static str> {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        active
+            .early
+            .retain(|(_, at)| at.elapsed() < Duration::from_secs(60));
+        if active.closed || active.early.iter().any(|(old, _)| old == &key) {
+            return Err("The native request was stopped.");
+        }
+        if active.live.len() >= MAX_REQUESTS || active.live.contains_key(&key) {
+            return Err("Too many native requests.");
+        }
+        let (handle, reg) = AbortHandle::new_pair();
+        active.live.insert(key.clone(), handle);
+        Ok((
+            Lease {
+                owner: self.clone(),
+                key,
+            },
+            reg,
+        ))
+    }
+    fn cancel(&self, key: RequestKey) {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(handle) = active.live.get(&key) {
+            handle.abort();
+            return;
+        }
+        if active.closed {
+            return;
+        }
+        active
+            .early
+            .retain(|(old, at)| old != &key && at.elapsed() < Duration::from_secs(60));
+        if active.early.len() >= MAX_CANCELLED {
+            active.early.pop_front();
+        }
+        active.early.push_back((key, Instant::now()));
+    }
+    fn close(&self) {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        active.closed = true;
+        for handle in active.live.values() {
+            handle.abort();
+        }
+        active.early.clear();
+    }
+    fn media(self: &Arc<Self>) -> Result<MediaLease, &'static str> {
+        if self.active.lock().unwrap_or_else(|e| e.into_inner()).closed {
+            return Err("The native connection is closed.");
+        }
+        self.media
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < MAX_MEDIA).then_some(n + 1)
+            })
+            .map_err(|_| "Too many media requests.")?;
+        Ok(MediaLease(self.clone()))
+    }
+}
+
+/// Private owned-generation identity: Arc pointer cannot be replayed as a
+/// PID, port, public readiness digest, renderer token or saved setting.
+struct CaptureGeneration {
+    token: Arc<ManagedHttpToken>,
+    pid: u32,
+}
+impl CaptureGeneration {
+    fn same(&self, other: &Self) -> bool {
+        self.pid == other.pid && Arc::ptr_eq(&self.token, &other.token)
+    }
+    fn matches_slot(&self, slot: &Slot) -> bool {
+        !slot.closed
+            && slot.status == Status::Ready
+            && slot.child.as_ref().is_some_and(|c| c.id() == self.pid)
+            && slot
+                .connection
+                .as_ref()
+                .is_some_and(|c| Arc::ptr_eq(&self.token, &c.token))
+    }
+}
+/// This is a direct native *intent to request* consent, not recording consent.
+/// The dedicated native menu event creates the intent; a native modal must
+/// still explicitly confirm it. Tray preference toggle, settings, renderer and wire values
+/// cannot construct it. Consumed on the first extraction attempt, even denied.
+#[allow(dead_code)]
+pub(super) struct NativeCaptureGestureIntent {
+    generation: CaptureGeneration,
+    issued: Instant,
+    revoked: Arc<AtomicBool>,
+    launch_binding: Option<String>,
+}
+impl NativeCaptureGestureIntent {
+    fn current_for(&self, generation: &CaptureGeneration) -> bool {
+        self.generation.same(generation)
+            && self.issued.elapsed() <= CAPTURE_REVIEW_WINDOW
+            && !self.revoked.load(Ordering::Acquire)
+    }
+    pub(super) fn review_current(&self, host: &ManagedDaemonHost, offer_generation: &str) -> bool {
+        self.launch_binding.as_deref() == Some(offer_generation)
+            && self.current_for(&self.generation)
+            && host.capture_generation_current(&self.generation)
+    }
+    pub(super) fn deadline(&self) -> Instant {
+        self.issued + CAPTURE_REVIEW_WINDOW
+    }
+    pub(super) fn revocation(&self) -> Arc<AtomicBool> {
+        self.revoked.clone()
+    }
+    pub(super) fn into_revocation(self) -> Arc<AtomicBool> {
+        self.revoked
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ManagedDaemonHost {
+    slot: Mutex<Slot>,
+    finished: Condvar,
+    cancelled: AtomicBool,
+    capture_identity_checking: AtomicBool,
+    capture_once_busy: AtomicBool,
+    requests: Arc<Requests>,
+}
+
+impl ManagedDaemonHost {
+    fn beginning(&self) -> bool {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.closed
+            || slot.working
+            || slot.child.is_some()
+            || slot.connection.is_some()
+            || slot.status != Status::Unavailable
+            || self.cancelled.load(Ordering::Acquire)
+        {
+            return false;
+        }
+        slot.working = true;
+        slot.status = Status::Starting;
+        slot.reason = None;
+        true
+    }
+    fn admit(&self, child: OwnedChild, connection: Connection) -> bool {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.closed || slot.child.is_some() {
+            return false;
+        }
+        slot.child = Some(child);
+        slot.connection = Some(connection);
+        slot.status = Status::Ready;
+        slot.reason = None;
+        true
+    }
+    fn finished(&self, reason: Option<Reason>) {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        slot.working = false;
+        if let Some(reason) = reason {
+            slot.status = Status::Unavailable;
+            slot.reason = Some(reason);
+        }
+        self.finished.notify_all();
+    }
+    fn connection(&self) -> Result<Connection, &'static str> {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.closed || slot.status != Status::Ready {
+            return Err("The verified local daemon is unavailable.");
+        }
+        match slot.child.as_mut().map(|child| child.try_wait()) {
+            Some(Ok(None)) => {}
+            Some(Err(_)) => {
+                // A failed wait is not proof the old owned process is gone.
+                // Keep ownership; only final shutdown may resolve it.
+                slot.status = Status::Unavailable;
+                slot.reason = Some(Reason::ChildStateUnknown);
+                slot.connection = None;
+                return Err("The verified local daemon state is unknown.");
+            }
+            _ => {
+                slot.status = Status::Unavailable;
+                slot.reason = Some(Reason::Exited);
+                slot.connection = None;
+                // Reap the previous owned child before releasing admission.
+                // Here try_wait already established exit, or there is no child.
+                let child = slot.child.take();
+                drop(child);
+                drop(slot);
+                return Err("The verified local daemon exited.");
+            }
+        }
+        slot.connection
+            .clone()
+            .ok_or("The verified local daemon is unavailable.")
+    }
+    fn capture_generation(&self) -> Option<CaptureGeneration> {
+        let before = self.connection().ok()?;
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let generation = CaptureGeneration {
+            pid: slot.child.as_ref()?.id(),
+            token: before.token,
+        };
+        generation.matches_slot(&slot).then_some(generation)
+    }
+    fn capture_generation_current(&self, expected: &CaptureGeneration) -> bool {
+        self.capture_generation()
+            .is_some_and(|current| expected.same(&current))
+    }
+    /// Actual signed package proof is revalidated off-lock, then exact
+    /// generation/liveness and consumed private intent checked under slot lock.
+    /// No renderer endpoint. Dedicated native menu intent only. Extraction
+    /// yields a private writer *offer* only; it cannot authorize capture.
+    #[allow(dead_code)]
+    fn take_verified_capture_channel(
+        &self,
+        generation: &CaptureGeneration,
+        intent: NativeCaptureGestureIntent,
+        package: &crate::native_capture_identity::VerifiedCapturePackage,
+    ) -> Option<(OwnedCaptureWriterChannel, NativeCaptureGestureIntent)> {
+        self.take_capture_channel_after_verification(generation, intent, |pid| {
+            package.daemon_verified(pid)
+        })
+    }
+    fn take_capture_channel_after_verification(
+        &self,
+        generation: &CaptureGeneration,
+        mut intent: NativeCaptureGestureIntent,
+        verify: impl FnOnce(u32) -> bool,
+    ) -> Option<(OwnedCaptureWriterChannel, NativeCaptureGestureIntent)> {
+        if !intent.current_for(generation)
+            || !self.capture_generation_current(generation)
+            || !verify(generation.pid)
+            || !intent.current_for(generation)
+        {
+            return None;
+        }
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if !generation.matches_slot(&slot)
+            || !intent.current_for(generation)
+            || self.cancelled.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        // OwnedChild itself rechecks live process and allows one extraction;
+        // its independent revocation handle is retained through close/reap.
+        let channel = slot.child.as_mut()?.take_capture_writer_channel()?;
+        // The accepted native offer must be from this extracted launch,
+        // not merely another stream with a same-looking policy.
+        intent.launch_binding = Some(
+            crate::native_capture_transport::Binding::from_canonical(
+                b"",
+                channel.launch_digest().as_bytes(),
+                b"",
+            )
+            .generation,
+        );
+        Some((channel, intent))
+    }
+    /// Fixed native tray routes, using the same verified owned connection as IPC.
+    pub(crate) fn tray_request(&self, endpoint: transport::TrayRequest) -> Option<String> {
+        let connection = self.connection().ok()?;
+        let reply =
+            tauri::async_runtime::block_on(transport::tray_request(connection, endpoint)).ok()?;
+        if reply.status != 200 {
+            return None;
+        }
+        String::from_utf8(reply.body).ok()
+    }
+    fn status(&self) -> StatusReply {
+        let _ = self.connection();
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        StatusReply {
+            state: slot.status,
+            reason: slot.reason,
+        }
+    }
+    /// Final exit closes admission, cancels in-flight native HTTP and ends only
+    /// this child. A cancellable startup worker must finish dropping its child.
+    pub(crate) fn close(&self) -> Option<Result<ShutdownOutcome, ShutdownError>> {
+        self.cancelled.store(true, Ordering::Release);
+        self.requests.close();
+        let child = {
+            let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            slot.closed = true;
+            slot.status = Status::Unavailable;
+            slot.reason = Some(Reason::Exited);
+            slot.connection = None;
+            let (mut slot, _) = self
+                .finished
+                .wait_timeout_while(
+                    slot,
+                    STARTUP_TIMEOUT + transport::STARTUP_HEALTH_TIMEOUT + EXIT_GRACE,
+                    |slot| slot.working,
+                )
+                .unwrap_or_else(|e| e.into_inner());
+            slot.child.take()
+        };
+        child.map(|mut child| child.shutdown_gracefully(EXIT_GRACE))
+    }
+}
+
+/// Only the fixed staged resources relative to the app's canonical resource
+/// directory. No alternate runtime/entry or workspace environmental override.
+fn resource_file(root: &Path, parts: &[&str]) -> Option<PathBuf> {
+    let root = root.canonicalize().ok()?;
+    let mut path = root.clone();
+    for (i, part) in parts.iter().enumerate() {
+        path.push(part);
+        let meta = fs::symlink_metadata(&path).ok()?;
+        if meta.file_type().is_symlink() {
+            return None;
+        }
+        if i + 1 == parts.len() {
+            if !meta.is_file() {
+                return None;
+            }
+        } else if !meta.is_dir() {
+            return None;
+        }
+    }
+    if path.canonicalize().ok()? != path || !path.starts_with(root) {
+        return None;
+    }
+    Some(path)
+}
+fn bundled_paths(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let node = resource_file(root, &["runtime", "bin", "node"])?;
+    if fs::metadata(&node).ok()?.permissions().mode() & 0o111 == 0 {
+        return None;
+    }
+    let entry = resource_file(root, &["daemon", "daemon", "dist", "server.js"])?;
+    Some((node, entry))
+}
+/// Optional file-only speech helper from the exact bundled resource tree.
+/// The daemon must still revalidate the owned executable/file before each launch.
+/// Never inherit a path, probe PATH, or supply this capability for an old/incomplete bundle.
+pub(super) fn bundled_speech_path(root: &Path) -> Option<PathBuf> {
+    use std::{io::Read, os::unix::fs::{MetadataExt, OpenOptionsExt}};
+    let path = resource_file(root, &["speech", "bin", "solum-local-speech-file"])?;
+    let file = fs::OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.permissions().mode() & 0o111 == 0
+        || meta.permissions().mode() & 0o022 != 0
+        || !(32..=64 * 1024 * 1024).contains(&meta.len())
+    {
+        return None;
+    }
+    let mut header = [0u8; 32];
+    (&file).read_exact(&mut header).ok()?;
+    let cpu = if cfg!(target_arch = "aarch64") { 0x0100000c_u32 }
+        else if cfg!(target_arch = "x86_64") { 0x01000007_u32 }
+        else { return None; };
+    if u32::from_le_bytes(header[0..4].try_into().ok()?) != 0xfeedfacf
+        || u32::from_le_bytes(header[4..8].try_into().ok()?) != cpu
+        || u32::from_le_bytes(header[12..16].try_into().ok()?) != 2
+    {
+        return None;
+    }
+    let current = fs::symlink_metadata(&path).ok()?;
+    if !current.is_file() || current.dev() != meta.dev() || current.ino() != meta.ino()
+        || current.len() != meta.len() || current.mtime() != meta.mtime()
+        || current.mtime_nsec() != meta.mtime_nsec() || current.ctime() != meta.ctime()
+        || current.ctime_nsec() != meta.ctime_nsec()
+        || current.permissions().mode() != meta.permissions().mode()
+        || path.canonicalize().ok()? != path
+    {
+        return None;
+    }
+    Some(path)
+}
+
+fn configure_bundled_speech(command: &mut Command, root: &Path) {
+    command.env_remove("SOLUM_SPEECH_HELPER");
+    if let Some(helper) = bundled_speech_path(root) {
+        command.env("SOLUM_SPEECH_HELPER", helper);
+    }
+}
+
+fn workspace(home: &Path) -> Option<PathBuf> {
+    let home = home.canonicalize().ok()?;
+    if !home.is_absolute() || !home.is_dir() {
+        return None;
+    }
+    let path = home.join(".solum");
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    Some(path)
+}
+// Finder launches do not inherit an interactive shell PATH. Use known install
+// locations without executing login startup scripts or accepting inherited PATH.
+fn managed_cli_path(home: &Path) -> Option<std::ffi::OsString> {
+    let mut path = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+        PathBuf::from("/usr/sbin"),
+        PathBuf::from("/sbin"),
+    ];
+    path.push(home.join(".local/bin"));
+    path.push(home.join(".grok/bin"));
+    path.push(home.join(".cargo/bin"));
+    std::env::join_paths(path).ok()
+}
+
+fn valid_username(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+}
+
+/// Resolve the process's effective OS account, not inherited USER/LOGNAME.
+/// Only the non-secret account name is copied; do not inspect any auth files.
+fn effective_username() -> Option<String> {
+    let mut record = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut result = std::ptr::null_mut();
+    let mut buffer = [0u8; 16 * 1024];
+    // POSIX getpwuid_r writes the record and its strings into caller-owned storage.
+    let code = unsafe {
+        libc::getpwuid_r(
+            libc::geteuid(),
+            record.as_mut_ptr(),
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            &mut result,
+        )
+    };
+    if code != 0 || result != record.as_mut_ptr() {
+        return None;
+    }
+    let address = unsafe { record.assume_init() }.pw_name as usize;
+    let offset = address.checked_sub(buffer.as_ptr() as usize)?;
+    let tail = buffer.get(offset..)?;
+    let end = tail.iter().position(|byte| *byte == 0)?;
+    let name = std::str::from_utf8(&tail[..end]).ok()?;
+    valid_username(name).then(|| name.to_owned())
+}
+
+fn configure_daemon_env(
+    command: &mut Command,
+    home: &Path,
+    work: &Path,
+    port: u16,
+    username: Option<&str>,
+) -> Option<()> {
+    command
+        .env_clear()
+        .env("HOME", home)
+        .env("PATH", managed_cli_path(home)?)
+        .env("SOLUM_PORT", port.to_string())
+        .env("SOLUM_WORKSPACE_DIR", work)
+        .env("SOLUM_HOST", "127.0.0.1");
+    if let Some(name) = username.filter(|name| valid_username(name)) {
+        command.env("USER", name).env("LOGNAME", name);
+    }
+    Some(())
+}
+
+fn launch(
+    root: &Path,
+    home: &Path,
+    cancelled: &AtomicBool,
+) -> Result<(OwnedChild, u16, ManagedHttpToken), Reason> {
+    let (node, entry) = bundled_paths(root).ok_or(Reason::NotBundled)?;
+    let work = workspace(home).ok_or(Reason::WorkspaceUnavailable)?;
+    // An ephemeral allocation is not a reservation after drop. A racing
+    // listener makes child bind/receipt fail; never adopt it. Each later
+    // connection also requires proof before sending credential/data.
+    let lease = TcpListener::bind(("127.0.0.1", 0)).map_err(|_| Reason::PortUnavailable)?;
+    let port = lease
+        .local_addr()
+        .map_err(|_| Reason::PortUnavailable)?
+        .port();
+    drop(lease);
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Reason::StartupFailed);
+    }
+    let mut command = Command::new(node);
+    command.arg(&entry).current_dir(root);
+    let username = effective_username();
+    configure_daemon_env(&mut command, home, &work, port, username.as_deref())
+        .ok_or(Reason::StartupFailed)?;
+    configure_bundled_speech(&mut command, root);
+    let (child, token) = if crate::native_capture_identity::capture_profile_configured() {
+        start_owned_authenticated_with_writer_channel(command, port, STARTUP_TIMEOUT, cancelled)
+    } else {
+        start_owned_authenticated_cancellable(&mut command, port, STARTUP_TIMEOUT, cancelled)
+    }
+    .map_err(launch_reason)?;
+    Ok((child, port, token))
+}
+
+fn launch_reason(error: StartupError) -> Reason {
+    match error {
+        StartupError::Timeout => Reason::LaunchTimeout,
+        StartupError::Receipt(_) => Reason::LaunchRejected,
+        StartupError::Exited => Reason::ChildExited,
+        _ => Reason::StartupFailed,
+    }
+}
+
+fn health_reason(error: transport::StartupHealthError) -> Reason {
+    use transport::{StartupHealthError as E, StartupHealthStop as S, TransportError as T};
+    match error {
+        E::Halted(S::Cancelled) => Reason::Exited,
+        E::Halted(S::ChildExited) => Reason::ChildExited,
+        E::Halted(S::ChildUnknown) => Reason::ChildStateUnknown,
+        E::Transport(T::ProofFailed) => Reason::HealthProofRejected,
+        E::Transport(T::InvalidResponse | T::TooLarge) => Reason::HealthResponseInvalid,
+        E::Transport(T::ProofTimedOut) => Reason::HealthProofTimeout,
+        E::Transport(T::ConnectTransient | T::ConnectFailed) => Reason::HealthConnectUnavailable,
+        E::Transport(T::HandshakeFailed) => Reason::HealthHandshakeUnavailable,
+        E::Transport(T::ProofSetupFailed) => Reason::HealthProofSetupUnavailable,
+        E::Transport(T::PostProofClosed) => Reason::HealthProvenStreamUnavailable,
+        E::Transport(T::PostProofFailed) => Reason::HealthProvenRequestFailed,
+        E::Transport(T::PostProofTimedOut) => Reason::HealthProvenStreamTimeout,
+        E::Transport(T::TimedOut) => Reason::HealthTimedOut,
+        E::Transport(T::InvalidRequest) => Reason::HealthUnavailable,
+    }
+}
+
+/// A native menu action, not a Tauri command. It is separate from the
+/// persisted Pause/Resume preference. One use per managed launch; refusal,
+/// dismissal, timeout or ambiguous commit never replays/restarts automatically.
+pub(crate) fn capture_once_from_tray(app: &tauri::AppHandle, workspace: String, language: String) {
+    use tauri::Emitter;
+    if tauri::is_dev() || !crate::native_capture_identity::capture_profile_configured() {
+        return;
+    }
+    let host = app.state::<ManagedDaemonHost>();
+    if host.capture_once_busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return;
+    }
+    let Some(generation) = host.capture_generation() else {
+        host.capture_once_busy.store(false, Ordering::Release);
+        return;
+    };
+    let intent = NativeCaptureGestureIntent {
+        generation: CaptureGeneration { pid: generation.pid, token: generation.token.clone() },
+        issued: Instant::now(),
+        revoked: Arc::new(AtomicBool::new(false)),
+        launch_binding: None,
+    };
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let host = handle.state::<ManagedDaemonHost>();
+        struct Release<'a>(&'a AtomicBool);
+        impl Drop for Release<'_> {
+            fn drop(&mut self) { self.0.store(false, Ordering::Release); }
+        }
+        let _release = Release(&host.capture_once_busy);
+        let result = (|| {
+            let resources = handle.path().resource_dir().map_err(|_| "package-unavailable")?;
+            let package = crate::native_capture_identity::verified_capture_package(&resources, generation.pid)
+                .ok_or("signed-package-unavailable")?;
+            let (channel, intent) = host.take_verified_capture_channel(&generation, intent, &package)
+                .ok_or("native-capture-unavailable")?;
+            crate::native_capture_writer_bridge::capture_owned_once(
+                &handle, channel, intent, &package, &workspace, language,
+                || host.capture_generation_current(&generation),
+            )
+        })();
+        // Only a coarse local status; never send screen text, path or token.
+        if let Some(main) = handle.get_webview_window("main") {
+            let _ = main.emit("solum:native-capture-result", result.err().unwrap_or("stored"));
+        }
+    });
+}
+
+pub fn start_for_app(app: &tauri::App) {
+    if !tauri::is_dev() {
+        start_for_handle(app.handle());
+    }
+}
+
+/// Shared initialization and explicit retry: only one worker can admit a
+/// fresh owned child. No caller supplies paths, credentials, or port.
+fn start_for_handle(app: &tauri::AppHandle) {
+    let host = app.state::<ManagedDaemonHost>();
+    if !host.beginning() {
+        return;
+    }
+    let root = app.path().resource_dir().ok();
+    let home = app.path().home_dir().ok();
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = handle.state::<ManagedDaemonHost>();
+        let result = match (root, home) {
+            (Some(root), Some(home)) => launch(&root, &home, &host.cancelled),
+            (None, _) => Err(Reason::NotBundled),
+            (_, None) => Err(Reason::WorkspaceUnavailable),
+        };
+        let reason = match result {
+            Ok((mut child, port, token)) => {
+                let connection = Connection {
+                    port,
+                    token: Arc::new(token),
+                };
+                let health = tauri::async_runtime::block_on(transport::startup_health_retry(
+                    connection.clone(),
+                    || {
+                        if host.cancelled.load(Ordering::Acquire) {
+                            return Err(transport::StartupHealthStop::Cancelled);
+                        }
+                        match child.try_wait() {
+                            Ok(None) => Ok(()),
+                            Ok(Some(_)) => Err(transport::StartupHealthStop::ChildExited),
+                            Err(_) => Err(transport::StartupHealthStop::ChildUnknown),
+                        }
+                    },
+                ));
+                match health {
+                    Ok(()) => {
+                        if host.cancelled.load(Ordering::Acquire) {
+                            Some(Reason::Exited)
+                        } else if host.admit(child, connection) {
+                            None
+                        } else {
+                            Some(Reason::HealthAdmissionRejected)
+                        }
+                    }
+                    Err(error) => Some(health_reason(error)),
+                }
+            }
+            Err(reason) => Some(reason),
+        };
+        // Child drop/reap above completes before retry admission is reopened.
+        host.finished(reason);
+    });
+}
+
+pub(crate) fn trusted_window(window: &WebviewWindow) -> bool {
+    if !matches!(
+        window.label(),
+        "main" | "quick-capture" | crate::native_timeline::LABEL
+    ) || tauri::is_dev()
+    {
+        return false;
+    }
+    if window.label() == crate::native_timeline::LABEL && !crate::native_timeline::owns(window) {
+        return false;
+    }
+    window.url().ok().is_some_and(|url| {
+        (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+            || (matches!(url.scheme(), "http" | "https")
+                && url.host_str() == Some("tauri.localhost")
+                && url.port().is_none())
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeRequest {
+    request_id: String,
+    method: String,
+    path: String,
+    body: Option<String>,
+    workspace: Option<String>,
+    confirmed: Option<bool>,
+}
+// A distinct timeline webview receives only minimal context and capture history.
+fn canonical_timeline_request(request: &NativeRequest) -> bool {
+    let Some(_workspace) = request
+        .workspace
+        .as_deref()
+        .filter(|w| transport::valid_workspace(w))
+    else {
+        return false;
+    };
+    if request.confirmed != Some(true) || !transport::valid_api_path(&request.path) {
+        return false;
+    }
+    let call = request
+        .path
+        .strip_prefix("/api/home/calls/")
+        .filter(|id| transport::valid_request_id(id));
+    if matches!(request.path.as_str(), "/api/home/conversation" | "/api/home/models") {
+        return request.method == "GET" && request.body.is_none();
+    }
+    if call.is_some() && request.method == "DELETE" {
+        return request.body.is_none();
+    }
+    let Some(body) = request.body.as_deref().filter(|b| b.len() <= 128 * 1024) else {
+        return false;
+    };
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(body) else {
+        return false;
+    };
+    let revision = || {
+        fields
+            .get("expectedRevision")
+            .and_then(|v| v.as_u64())
+            .is_some_and(|n| n <= 9_007_199_254_740_991)
+    };
+    let text = |key: &str, max: usize| {
+        fields
+            .get(key)
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| s.len() <= max)
+    };
+    let ids = |key: &str| {
+        fields
+            .get(key)
+            .and_then(|v| v.as_array())
+            .is_some_and(|items| {
+                items.len() <= 64
+                    && items
+                        .iter()
+                        .all(|v| v.as_str().is_some_and(transport::valid_request_id))
+            })
+    };
+    let model_id = |key: &str| {
+        fields
+            .get(key)
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+    };
+    let effort = || fields.get("effort").and_then(|v| v.as_str())
+        .is_some_and(|value| matches!(value, "low" | "medium" | "high" | "xhigh" | "max"));
+    let boolean = |key: &str| fields.get(key).is_some_and(|v| v.is_boolean());
+    let optional = |key: &str, checked: bool| !fields.contains_key(key) || checked;
+    match (request.method.as_str(), request.path.as_str()) {
+        ("PATCH", "/api/home/draft") => {
+            revision()
+                && text("value", 64 * 1024)
+                && boolean("onDevice")
+                && optional("attachmentIds", ids("attachmentIds"))
+                && optional(
+                    "modelId",
+                    fields.get("modelId").is_some_and(|v| v.is_null()) || model_id("modelId"),
+                )
+                && optional("effort", fields.get("effort").is_some_and(|v| v.is_null()) || effort())
+                && fields.keys().all(|k| {
+                    matches!(
+                        k.as_str(),
+                        "value" | "onDevice" | "attachmentIds" | "expectedRevision" | "modelId" | "effort"
+                    )
+                })
+        }
+        ("POST", "/api/home/ask") => {
+            revision() && text("message",64*1024) && fields["message"].as_str().is_some_and(|s|!s.trim().is_empty())
+            && ids("attachmentIds") && optional("onDevice",boolean("onDevice")) && optional("modelId",model_id("modelId")) && optional("effort",effort())
+            // The compact composer offers no extra web/tool grant or arbitrary source ID.
+            && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"))
+        }
+        ("POST", "/api/home/cancel") => {
+            fields.len() == 1
+                && fields
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(transport::valid_request_id)
+        }
+        ("POST", _) if call.is_some() => {
+            boolean("approved")
+                && optional("always", boolean("always"))
+                && optional("warned", boolean("warned"))
+                && fields
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "approved" | "always" | "warned"))
+        }
+        _ => false,
+    }
+}
+fn timeline_request(request: &NativeRequest) -> bool {
+    if request.path.starts_with("/api/home/") {
+        return canonical_timeline_request(request);
+    }
+    if request.method != "GET"
+        || request.body.is_some()
+        || request.confirmed.unwrap_or(false)
+        || !transport::valid_api_path(&request.path)
+    {
+        return false;
+    }
+    let path = request.path.split('?').next().unwrap_or_default();
+    if path == "/api/timeline/context" {
+        return request.workspace.is_none() && request.path == path;
+    }
+    if request.workspace.is_none() {
+        return false;
+    }
+    if matches!(path, "/api/timeline" | "/api/timeline/lines") {
+        return true;
+    }
+    if let Some(id) = path.strip_prefix("/api/timeline/picture/") {
+        return request.path == path && transport::valid_request_id(id);
+    }
+    false
+}
+fn timeline_phase_allows(
+    request: &NativeRequest,
+    visible: bool,
+    preparing: bool,
+    closing: bool,
+) -> bool {
+    if closing {
+        // Only the same protected generation's reads and final revisioned
+        // draft flush. No model submission, approval, cancel or reset.
+        request.method == "GET" || request.method == "PATCH" && request.path == "/api/home/draft"
+    } else if preparing || !visible {
+        preparing && request.method == "GET"
+    } else {
+        true
+    }
+}
+pub fn timeline_ready(app: &tauri::AppHandle) -> bool {
+    app.try_state::<ManagedDaemonHost>()
+        .is_some_and(|host| host.connection().is_ok())
+}
+pub async fn verify_timeline_workspace(app: &tauri::AppHandle, expected: &str) -> bool {
+    if !transport::valid_workspace(expected) {
+        return false;
+    }
+    let Some(host) = app.try_state::<ManagedDaemonHost>() else {
+        return false;
+    };
+    let Ok(connection) = host.connection() else {
+        return false;
+    };
+    let Ok(reply) = transport::request(
+        connection,
+        ApiRequest {
+            method: "GET".into(),
+            path: "/api/timeline/context".into(),
+            body: None,
+            workspace: None,
+            confirmed: false,
+        },
+    )
+    .await
+    else {
+        return false;
+    };
+    reply.status == 200
+        && serde_json::from_slice::<serde_json::Value>(&reply.body)
+            .ok()
+            .and_then(|v| {
+                v.get("workspaceKey")
+                    .and_then(|w| w.as_str())
+                    .map(str::to_owned)
+            })
+            .as_deref()
+            == Some(expected)
+}
+pub fn cancel_timeline(app: &tauri::AppHandle) {
+    if let Some(host) = app.try_state::<ManagedDaemonHost>() {
+        let active = host
+            .requests
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for (key, handle) in &active.live {
+            if key.window == crate::native_timeline::LABEL {
+                handle.abort();
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeReply {
+    status: u16,
+    content_type: Option<String>,
+    body: String,
+}
+
+#[tauri::command]
+pub fn managed_daemon_status(
+    window: WebviewWindow,
+    host: tauri::State<'_, ManagedDaemonHost>,
+) -> StatusReply {
+    if !trusted_window(&window) {
+        return StatusReply {
+            state: Status::Unavailable,
+            reason: Some(Reason::Unsupported),
+        };
+    }
+    host.status()
+}
+/// Explicit user retry from packaged main only. Polling remains read-only.
+#[tauri::command]
+pub fn managed_daemon_retry(app: tauri::AppHandle, window: WebviewWindow) -> StatusReply {
+    if window.label() != "main" || !trusted_window(&window) {
+        return StatusReply {
+            state: Status::Unavailable,
+            reason: Some(Reason::Unsupported),
+        };
+    }
+    let host = app.state::<ManagedDaemonHost>();
+    // Status notices and reaps a departed child before considering admission.
+    if host.status().state == Status::Unavailable {
+        start_for_handle(&app);
+    }
+    host.status()
+}
+/// Diagnostic only, no capture grant/launch/TCC prompt. The verified receipt's
+/// owned-child generation must still be the same before and after the static
+/// and dynamic code-signing checks. No renderer path, PID, token or team.
+#[tauri::command]
+pub async fn native_capture_host_identity_status(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+) -> crate::native_capture_identity::CaptureHostIdentity {
+    use crate::native_capture_identity::{self, CaptureHostIdentity as State};
+    if window.label() != "main" || !trusted_window(&window) {
+        return State::UnsupportedCaller;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let host = app.state::<ManagedDaemonHost>();
+        let Ok(resources) = app.path().resource_dir() else {
+            return State::PackagePathInvalid;
+        };
+        capture_identity_for_owned_child(&host, |pid| {
+            native_capture_identity::inspect_owned_package(&resources, pid)
+        })
+    })
+    .await
+    .unwrap_or(State::NoManagedChild)
+}
+fn capture_identity_for_owned_child(
+    host: &ManagedDaemonHost,
+    inspect: impl FnOnce(u32) -> crate::native_capture_identity::CaptureHostIdentity,
+) -> crate::native_capture_identity::CaptureHostIdentity {
+    use crate::native_capture_identity::CaptureHostIdentity as State;
+    if host
+        .capture_identity_checking
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return State::VerificationInProgress;
+    }
+    struct Release<'a>(&'a AtomicBool);
+    impl Drop for Release<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release)
+        }
+    }
+    let _release = Release(&host.capture_identity_checking);
+    let Some(generation) = host.capture_generation() else {
+        return State::NoManagedChild;
+    };
+    let result = inspect(generation.pid);
+    if !host.capture_generation_current(&generation) {
+        return State::NoManagedChild;
+    }
+    result
+}
+// No general loopback HTTP route and no renderer-supplied confirmation or
+// destination path. A dedicated native GUI review binds this exact action to
+// the focused packaged main and still-current owned daemon/workspace.
+async fn desktop_generation(window:&WebviewWindow,workspace:&str)->Result<CaptureGeneration,String>{
+    if !crate::desktop_actions::trusted(window){return Err("Invalid native caller.".into())}
+    let app=window.app_handle();
+    let host=app.state::<ManagedDaemonHost>();
+    let Some(generation)=host.capture_generation()else{return Err("Desktop action unavailable.".into())};
+    if !transport::valid_workspace(workspace){return Err("Desktop action unavailable.".into())}
+    let connection=host.connection().map_err(str::to_owned)?;
+    let reply=transport::request(connection,ApiRequest{method:"GET".into(),path:"/api/desktop/context".into(),body:None,workspace:Some(workspace.into()),confirmed:true})
+        .await.map_err(|_|"Desktop action unavailable.")?;
+    if reply.status!=200 || serde_json::from_slice::<serde_json::Value>(&reply.body).ok()
+        .and_then(|v|v.get("workspaceKey").and_then(|w|w.as_str()).map(str::to_owned)).as_deref()!=Some(workspace)
+        ||!host.capture_generation_current(&generation)||!crate::desktop_actions::trusted(window){return Err("Desktop action unavailable.".into())}
+    Ok(generation)
+}
+async fn desktop_current(window:&WebviewWindow,workspace:&str,generation:&CaptureGeneration)->bool{
+    desktop_generation(window,workspace).await.is_ok_and(|now|now.same(generation))
+}
+#[tauri::command]
+pub async fn desktop_open_link(window:WebviewWindow,workspace:String,address:String,language:String)->Result<bool,String>{
+    use crate::desktop_actions as desktop;
+    let _guard=desktop::ActionGuard::acquire().ok_or("Desktop action unavailable.")?;
+    let url=desktop::safe_link(&address).ok_or("Invalid desktop link.")?;
+    let generation=desktop_generation(&window,&workspace).await?;
+    if !desktop::review(&window,url.clone(),false,&language).await?{return Ok(false)}
+    if !desktop_current(&window,&workspace,&generation).await{return Err("Desktop action unavailable.".into())}
+    let app=window.app_handle().clone();
+    desktop::open(&window,url,move||app.state::<ManagedDaemonHost>().capture_generation_current(&generation)).await?;
+    Ok(true)
+}
+#[tauri::command]
+pub async fn desktop_save_file(window:WebviewWindow,workspace:String,name:String,content_base64:String,language:String)->Result<Option<String>,String>{
+    use crate::desktop_actions as desktop;
+    let _guard=desktop::ActionGuard::acquire().ok_or("Desktop action unavailable.")?;
+    let bytes=desktop::decode(&name,&content_base64).ok_or("Invalid or oversized download.")?;
+    let generation=desktop_generation(&window,&workspace).await?;
+    let detail=format!("{name} ({} bytes)",bytes.len());
+    if !desktop::review(&window,detail,true,&language).await?{return Ok(None)}
+    if !desktop_current(&window,&workspace,&generation).await{return Err("Desktop action unavailable.".into())}
+    let folder=window.app_handle().path().download_dir().map_err(|_|"Unsafe Downloads folder.")?;
+    let app=window.app_handle().clone();
+    let saved=tauri::async_runtime::spawn_blocking(move||{
+        if !app.state::<ManagedDaemonHost>().capture_generation_current(&generation){return Err("Desktop action unavailable.".into())}
+        desktop::save(&folder,&name,&bytes)
+    })
+        .await.map_err(|_|"Download outcome uncertain.")??;
+    Ok(Some(saved))
+}
+#[tauri::command]
+pub async fn managed_daemon_request(
+    window: WebviewWindow,
+    host: tauri::State<'_, ManagedDaemonHost>,
+    request: NativeRequest,
+) -> Result<NativeReply, String> {
+    if !trusted_window(&window)
+        || !transport::valid_request_id(&request.request_id)
+        || (window.label() == crate::native_timeline::LABEL
+            && (!timeline_phase_allows(
+                &request,
+                window.is_visible().unwrap_or(false),
+                crate::native_timeline::preparing(&window),
+                crate::native_timeline::closing(&window),
+            ) || !timeline_request(&request)))
+    {
+        return Err("Invalid native caller or request.".into());
+    }
+    let key = RequestKey {
+        window: window.label().to_owned(),
+        id: request.request_id,
+    };
+    let (_lease, reg) = host.requests.begin(key).map_err(str::to_owned)?;
+    let connection = host.connection().map_err(str::to_owned)?;
+    let input = ApiRequest {
+        method: request.method,
+        path: request.path,
+        body: request.body,
+        workspace: request.workspace,
+        confirmed: request.confirmed.unwrap_or(false),
+    };
+    let reply = Abortable::new(transport::request(connection, input), reg)
+        .await
+        .map_err(|_| "The native request was stopped. Whether it finished is unknown.".to_owned())?
+        .map_err(|e| e.message().to_owned())?;
+    let body =
+        String::from_utf8(reply.body).map_err(|_| "Invalid daemon response text.".to_owned())?;
+    Ok(NativeReply {
+        status: reply.status,
+        content_type: reply.content_type,
+        body,
+    })
+}
+#[tauri::command]
+pub fn managed_daemon_cancel(
+    window: WebviewWindow,
+    host: tauri::State<'_, ManagedDaemonHost>,
+    request_id: String,
+) {
+    if trusted_window(&window) && transport::valid_request_id(&request_id) {
+        host.requests.cancel(RequestKey {
+            window: window.label().to_owned(),
+            id: request_id,
+        })
+    }
+}
+#[derive(Serialize)]
+pub struct MediaReady {
+    url: String,
+}
+#[tauri::command]
+pub async fn managed_daemon_media_ready(
+    window: WebviewWindow,
+    host: tauri::State<'_, ManagedDaemonHost>,
+    attachment: String,
+    workspace: String,
+) -> Result<MediaReady, String> {
+    if !trusted_window(&window) || window.label() == crate::native_timeline::LABEL {
+        return Err("Invalid native caller.".into());
+    }
+    let _lease = host.requests.media().map_err(str::to_owned)?;
+    let connection = host.connection().map_err(str::to_owned)?;
+    let reply = transport::media(connection, &attachment, &workspace, Some("bytes=0-0"))
+        .await
+        .map_err(|e| e.message().to_owned())?;
+    if reply.status != 206 || !audio_type(reply.content_type.as_deref()) {
+        return Err("The recording is unavailable.".into());
+    }
+    Ok(MediaReady {
+        url: format!(
+            "solum-media://localhost/attachments/{attachment}/audio?workspace={workspace}"
+        ),
+    })
+}
+fn audio_type(value: Option<&str>) -> bool {
+    value.is_some_and(|kind| {
+        matches!(
+            kind,
+            "audio/wav"
+                | "audio/mpeg"
+                | "audio/ogg"
+                | "audio/flac"
+                | "audio/mp4"
+                | "audio/webm"
+                | "audio/aac"
+        )
+    })
+}
+fn parse_media_uri(uri: &tauri::http::Uri) -> Option<(String, String)> {
+    if uri.scheme_str() != Some("solum-media") || uri.authority()?.as_str() != "localhost" {
+        return None;
+    }
+    let path = uri
+        .path()
+        .strip_prefix("/attachments/")?
+        .strip_suffix("/audio")?;
+    if !transport::valid_attachment(path) {
+        return None;
+    }
+    let work = uri.query()?.strip_prefix("workspace=")?;
+    if !transport::valid_workspace(work) {
+        return None;
+    }
+    Some((path.to_owned(), work.to_owned()))
+}
+fn empty_response(status: u16) -> tauri::http::Response<Vec<u8>> {
+    tauri::http::Response::builder()
+        .status(status)
+        .header("Cache-Control", "no-store")
+        .body(Vec::new())
+        .unwrap()
+}
+pub fn media_protocol(
+    ctx: tauri::UriSchemeContext<'_, tauri::Wry>,
+    request: tauri::http::Request<Vec<u8>>,
+    responder: tauri::UriSchemeResponder,
+) {
+    let app = ctx.app_handle().clone();
+    let label = ctx.webview_label().to_owned();
+    if !app
+        .get_webview_window(&label)
+        .is_some_and(|w| trusted_window(&w) && w.label() != crate::native_timeline::LABEL)
+        || request.method() != tauri::http::Method::GET
+        || !request.body().is_empty()
+    {
+        responder.respond(empty_response(403));
+        return;
+    }
+    let Some((attachment, workspace)) = parse_media_uri(request.uri()) else {
+        responder.respond(empty_response(400));
+        return;
+    };
+    if request.headers().get_all("range").iter().count() > 1
+        || request
+            .headers()
+            .get("range")
+            .is_some_and(|value| value.to_str().is_err())
+    {
+        responder.respond(empty_response(416));
+        return;
+    }
+    let range = request
+        .headers()
+        .get("range")
+        .and_then(|h| h.to_str().ok())
+        .map(str::to_owned);
+    tauri::async_runtime::spawn(async move {
+        let host = app.state::<ManagedDaemonHost>();
+        let Ok(_lease) = host.requests.media() else {
+            responder.respond(empty_response(429));
+            return;
+        };
+        let Ok(connection) = host.connection() else {
+            responder.respond(empty_response(503));
+            return;
+        };
+        match transport::media(connection, &attachment, &workspace, range.as_deref()).await {
+            Ok(reply) if reply.status == 416 => {
+                let mut builder = tauri::http::Response::builder()
+                    .status(416)
+                    .header("Cache-Control", "no-store");
+                if let Some(range) = reply.content_range {
+                    builder = builder.header("Content-Range", range);
+                }
+                responder.respond(
+                    builder
+                        .body(Vec::new())
+                        .unwrap_or_else(|_| empty_response(416)),
+                );
+            }
+            Ok(reply)
+                if matches!(reply.status, 200 | 206)
+                    && audio_type(reply.content_type.as_deref()) =>
+            {
+                let mut builder = tauri::http::Response::builder()
+                    .status(reply.status)
+                    .header("Cache-Control", "no-store")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header("Content-Type", reply.content_type.unwrap())
+                    .header("Content-Length", reply.body.len().to_string());
+                if let Some(range) = reply.content_range {
+                    builder = builder.header("Content-Range", range);
+                }
+                if let Some(ranges) = reply.accept_ranges {
+                    builder = builder.header("Accept-Ranges", ranges);
+                }
+                responder.respond(
+                    builder
+                        .body(reply.body)
+                        .unwrap_or_else(|_| empty_response(502)),
+                );
+            }
+            Ok(reply) if matches!(reply.status, 403 | 404 | 409 | 415) => {
+                responder.respond(empty_response(reply.status))
+            }
+            _ => responder.respond(empty_response(502)),
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::{
+        io::{Read, Write},
+        thread,
+    };
+
+    #[test]
+    #[ignore = "spawned by native lifecycle tests"]
+    fn fake_child() {
+        let mut frame = String::new();
+        std::io::stdin().read_to_string(&mut frame).unwrap();
+        let digest: String = Sha256::digest(frame.trim_end_matches('\n').as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        println!("\nSOLUM_MANAGED_READY {{\"version\":1,\"digest\":\"{digest}\",\"pid\":{},\"port\":43217}}",std::process::id());
+        std::io::stdout().flush().unwrap();
+        thread::sleep(Duration::from_secs(15));
+    }
+    fn child() -> (OwnedChild, ManagedHttpToken) {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.env_clear().args([
+            "--exact",
+            "managed_daemon::tests::fake_child",
+            "--ignored",
+            "--nocapture",
+        ]);
+        start_owned_authenticated_cancellable(
+            &mut command,
+            43217,
+            Duration::from_secs(4),
+            &AtomicBool::new(false),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn daemon_env_adds_only_valid_effective_identity() {
+        use std::ffi::{OsStr, OsString};
+        let home = Path::new("/Users/fixture");
+        let work = home.join(".solum");
+        for identity in [Some("fixture-user"), None, Some("bad/name"), Some("a\nb")] {
+            let mut command = Command::new("/nonexistent-fixture");
+            configure_daemon_env(&mut command, home, &work, 12345, identity).unwrap();
+            let env: std::collections::BTreeMap<_, _> = command
+                .get_envs()
+                .filter_map(|(name, value)| value.map(|value| (name.to_owned(), value.to_owned())))
+                .collect();
+            assert_eq!(
+                env.get(OsStr::new("HOME")),
+                Some(&home.as_os_str().to_owned())
+            );
+            assert_eq!(
+                env.get(OsStr::new("SOLUM_WORKSPACE_DIR")),
+                Some(&work.as_os_str().to_owned())
+            );
+            assert_eq!(
+                env.get(OsStr::new("SOLUM_PORT")),
+                Some(&OsString::from("12345"))
+            );
+            assert_eq!(
+                env.get(OsStr::new("SOLUM_HOST")),
+                Some(&OsString::from("127.0.0.1"))
+            );
+            assert_eq!(env.get(OsStr::new("PATH")), managed_cli_path(home).as_ref());
+            if identity == Some("fixture-user") {
+                assert_eq!(
+                    env.get(OsStr::new("USER")),
+                    Some(&OsString::from("fixture-user"))
+                );
+                assert_eq!(
+                    env.get(OsStr::new("LOGNAME")),
+                    Some(&OsString::from("fixture-user"))
+                );
+                assert_eq!(env.len(), 7);
+            } else {
+                assert_eq!(env.len(), 5);
+            }
+        }
+        assert!(!valid_username(""));
+        assert!(!valid_username(&"a".repeat(256)));
+    }
+
+    #[test]
+    fn managed_cli_path_includes_known_install_locations() {
+        let home = Path::new("/Users/test");
+        let path = managed_cli_path(home).unwrap();
+        let entries: Vec<_> = std::env::split_paths(&path).collect();
+        for expected in [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/Users/test/.local/bin",
+            "/Users/test/.grok/bin",
+            "/Users/test/.cargo/bin",
+        ] {
+            assert!(entries.contains(&PathBuf::from(expected)));
+        }
+        assert!(entries.iter().all(|entry| entry.is_absolute()));
+    }
+
+    #[test]
+    fn staged_resources_and_workspace_reject_symlinks() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let scratch = std::env::temp_dir().join(format!(
+            "solum-managed-fixture-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&scratch).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(scratch.clone());
+        let root = scratch.join("resources");
+        let home = scratch.join("home");
+        fs::create_dir_all(root.join("runtime/bin")).unwrap();
+        fs::create_dir_all(root.join("daemon/daemon/dist")).unwrap();
+        fs::create_dir(&home).unwrap();
+        let node = root.join("runtime/bin/node");
+        let entry = root.join("daemon/daemon/dist/server.js");
+        fs::write(&node, b"fixture only").unwrap();
+        fs::write(&entry, b"fixture only").unwrap();
+        assert!(bundled_paths(&root).is_none());
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(bundled_paths(&root).is_some());
+        assert!(bundled_speech_path(&root).is_none());
+        let mut command = Command::new(&node);
+        command.env("SOLUM_SPEECH_HELPER", "/untrusted-fixture");
+        configure_bundled_speech(&mut command, &root);
+        assert!(command.get_envs().any(|(key, value)| key == "SOLUM_SPEECH_HELPER" && value.is_none()));
+        let speech = root.join("speech/bin/solum-local-speech-file");
+        fs::create_dir_all(speech.parent().unwrap()).unwrap();
+        let mut header = [0u8; 32];
+        header[0..4].copy_from_slice(&0xfeedfacf_u32.to_le_bytes());
+        let cpu = if cfg!(target_arch = "aarch64") { 0x0100000c_u32 } else { 0x01000007_u32 };
+        header[4..8].copy_from_slice(&cpu.to_le_bytes());
+        header[12..16].copy_from_slice(&2_u32.to_le_bytes());
+        fs::write(&speech, header).unwrap();
+        fs::set_permissions(&speech, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(bundled_speech_path(&root).is_none());
+        fs::set_permissions(&speech, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(bundled_speech_path(&root), speech.canonicalize().ok());
+        configure_bundled_speech(&mut command, &root);
+        let canonical = speech.canonicalize().unwrap();
+        assert!(command.get_envs().any(|(key, value)| key == "SOLUM_SPEECH_HELPER" && value == Some(canonical.as_os_str())));
+        header[12..16].copy_from_slice(&8_u32.to_le_bytes()); // not a main executable
+        fs::write(&speech, header).unwrap();
+        assert!(bundled_speech_path(&root).is_none());
+        fs::remove_file(&speech).unwrap();
+        symlink(&node, &speech).unwrap();
+        assert!(bundled_speech_path(&root).is_none());
+        configure_bundled_speech(&mut command, &root);
+        assert!(command.get_envs().any(|(key, value)| key == "SOLUM_SPEECH_HELPER" && value.is_none()));
+        fs::remove_file(&entry).unwrap();
+        symlink(&node, &entry).unwrap();
+        assert!(bundled_paths(&root).is_none());
+        assert_eq!(
+            workspace(&home),
+            Some(home.canonicalize().unwrap().join(".solum"))
+        );
+        symlink(&root, home.join(".solum")).unwrap();
+        assert!(workspace(&home).is_none());
+    }
+    #[test]
+    fn media_uri_is_narrow_and_not_a_proxy_url() {
+        fn parse(value: &str) -> Option<(String, String)> {
+            parse_media_uri(&value.parse().unwrap())
+        }
+        assert_eq!(
+            parse("solum-media://localhost/attachments/id_1/audio?workspace=work-2"),
+            Some(("id_1".into(), "work-2".into()))
+        );
+        for value in [
+            "solum-media://localhost:1/attachments/id/audio?workspace=work",
+            "solum-media://localhost/attachments/%2f/audio?workspace=work",
+            "solum-media://localhost/attachments/id/audio?workspace=work&extra=x",
+            "solum-media://other/attachments/id/audio?workspace=work",
+            "http://localhost/attachments/id/audio?workspace=work",
+        ] {
+            assert!(parse(value).is_none(), "{value}");
+        }
+    }
+    #[test]
+    fn explicit_retry_admits_at_most_one_new_worker_after_failure() {
+        let host = ManagedDaemonHost::default();
+        assert!(host.beginning());
+        assert_eq!(host.status().state, Status::Starting);
+        assert!(!host.beginning());
+        host.finished(Some(Reason::LaunchTimeout));
+        assert_eq!(host.status().reason, Some(Reason::LaunchTimeout));
+        assert!(host.beginning());
+        assert!(!host.beginning());
+        host.finished(Some(Reason::HealthUnavailable));
+        assert!(host.close().is_none());
+        assert!(!host.beginning());
+    }
+
+    #[test]
+    fn readiness_reason_distinguishes_coarse_stages() {
+        use transport::{StartupHealthError as E, TransportError as T};
+        for (error, reason) in [
+            (T::ConnectFailed, Reason::HealthConnectUnavailable),
+            (T::HandshakeFailed, Reason::HealthHandshakeUnavailable),
+            (T::ProofSetupFailed, Reason::HealthProofSetupUnavailable),
+            (T::PostProofClosed, Reason::HealthProvenStreamUnavailable),
+            (T::PostProofTimedOut, Reason::HealthProvenStreamTimeout),
+            (T::PostProofFailed, Reason::HealthProvenRequestFailed),
+            (T::ProofFailed, Reason::HealthProofRejected),
+            (T::InvalidResponse, Reason::HealthResponseInvalid),
+        ] {
+            assert_eq!(health_reason(E::Transport(error)), reason);
+        }
+    }
+
+    #[test]
+    fn retry_never_replaces_ready_owned_child() {
+        let host = ManagedDaemonHost::default();
+        let (owned, token) = child();
+        let pid = owned.id();
+        assert!(host.beginning());
+        assert!(host.admit(
+            owned,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
+        host.finished(None);
+        assert_eq!(host.status().state, Status::Ready);
+        assert!(!host.beginning());
+        assert_eq!(host.slot.lock().unwrap().child.as_ref().unwrap().id(), pid);
+        assert!(host.close().is_some());
+    }
+    #[test]
+    fn native_capture_generation_gates_one_extraction_and_revokes_moved_channel() {
+        fn ready_writer() -> ManagedDaemonHost {
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.env_clear().args([
+                "--exact",
+                "managed_daemon::tests::fake_child",
+                "--ignored",
+                "--nocapture",
+            ]);
+            let (owned, token) = start_owned_authenticated_with_writer_channel(
+                cmd,
+                43217,
+                Duration::from_secs(4),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            let host = ManagedDaemonHost::default();
+            assert!(host.beginning());
+            assert!(host.admit(
+                owned,
+                Connection {
+                    port: 43217,
+                    token: Arc::new(token)
+                }
+            ));
+            host.finished(None);
+            host
+        }
+        fn gesture(g: &CaptureGeneration) -> NativeCaptureGestureIntent {
+            NativeCaptureGestureIntent {
+                generation: CaptureGeneration {
+                    token: g.token.clone(),
+                    pid: g.pid,
+                },
+                issued: Instant::now(),
+                revoked: Arc::new(AtomicBool::new(false)),
+                launch_binding: None,
+            }
+        }
+        let host = ready_writer();
+        let generation = host.capture_generation().unwrap();
+        let expired = NativeCaptureGestureIntent {
+            issued: Instant::now() - CAPTURE_REVIEW_WINDOW - Duration::from_secs(1),
+            ..gesture(&generation)
+        };
+        assert!(host
+            .take_capture_channel_after_verification(&generation, expired, |_| panic!(
+                "expired before signature"
+            ))
+            .is_none());
+        let revoked = gesture(&generation);
+        revoked.revoked.store(true, Ordering::Release);
+        assert!(host
+            .take_capture_channel_after_verification(&generation, revoked, |_| panic!(
+                "revoked before signature"
+            ))
+            .is_none());
+        // Same PID, another native launch token: not the retained generation.
+        let different = CaptureGeneration {
+            pid: generation.pid,
+            token: Arc::new(
+                solum_managed_launch::LaunchChallenge::new()
+                    .unwrap()
+                    .http_token(),
+            ),
+        };
+        assert!(host
+            .take_capture_channel_after_verification(&generation, gesture(&different), |_| panic!(
+                "wrong generation"
+            ))
+            .is_none());
+        assert!(host
+            .take_capture_channel_after_verification(&generation, gesture(&generation), |_| false)
+            .is_none());
+        let revoke_during = gesture(&generation);
+        let flag = revoke_during.revoked.clone();
+        assert!(host
+            .take_capture_channel_after_verification(&generation, revoke_during, |pid| {
+                assert_eq!(pid, generation.pid);
+                flag.store(true, Ordering::Release);
+                true
+            })
+            .is_none());
+        // All rejected intents leave the exact channel untouched; an explicit
+        // new synthetic intent + successful proof may extract once only.
+        let (channel, review_intent) = host
+            .take_capture_channel_after_verification(&generation, gesture(&generation), |pid| {
+                pid == generation.pid
+            })
+            .unwrap();
+        assert!(host
+            .take_capture_channel_after_verification(&generation, gesture(&generation), |_| true)
+            .is_none());
+        let expected = crate::native_capture_transport::Binding::from_canonical(
+            b"",
+            channel.launch_digest().as_bytes(),
+            b"",
+        )
+        .generation;
+        assert!(review_intent.review_current(&host, &expected));
+        assert!(!review_intent.review_current(&host, &"00".repeat(32)));
+        let (_stream, _key, _digest, live) = channel.into_parts();
+        assert!(live.is_live());
+        assert!(host.close().is_some());
+        assert!(!live.is_live());
+        assert!(!host.capture_generation_current(&generation));
+        assert!(host
+            .take_capture_channel_after_verification(&generation, gesture(&generation), |_| panic!(
+                "closed host"
+            ))
+            .is_none());
+        let host = ready_writer();
+        let generation = host.capture_generation().unwrap();
+        assert!(host
+            .take_capture_channel_after_verification(&generation, gesture(&generation), |_| {
+                host.close();
+                true
+            })
+            .is_none());
+    }
+    #[test]
+    fn capture_identity_preflight_never_uses_unowned_pid_or_survives_close() {
+        use crate::native_capture_identity::CaptureHostIdentity as State;
+        let host = ManagedDaemonHost::default();
+        assert_eq!(
+            capture_identity_for_owned_child(&host, |_| panic!("no owned process")),
+            State::NoManagedChild
+        );
+        let (owned, token) = child();
+        let pid = owned.id();
+        assert!(host.beginning());
+        assert!(host.admit(
+            owned,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
+        host.finished(None);
+        assert_eq!(
+            capture_identity_for_owned_child(&host, |seen| {
+                assert_eq!(seen, pid);
+                assert_eq!(
+                    capture_identity_for_owned_child(&host, |_| panic!("overlap")),
+                    State::VerificationInProgress
+                );
+                State::IdentityVerifiedNotArmed
+            }),
+            State::IdentityVerifiedNotArmed
+        );
+        assert_eq!(
+            capture_identity_for_owned_child(&host, |seen| {
+                assert_eq!(seen, pid);
+                assert!(host.close().is_some());
+                State::IdentityVerifiedNotArmed
+            }),
+            State::NoManagedChild
+        );
+    }
+    #[test]
+    fn inert_host_closes_and_rejects_late_own_child() {
+        let host = ManagedDaemonHost::default();
+        assert!(host.close().is_none());
+        let (candidate, token) = child();
+        assert!(!host.admit(
+            candidate,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
+        assert!(host.close().is_none());
+    }
+    #[test]
+    fn only_retained_child_and_admission_close() {
+        let host = ManagedDaemonHost::default();
+        let (original, token) = child();
+        let pid = original.id();
+        assert!(host.admit(
+            original,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
+        let (extra, token) = child();
+        assert!(!host.admit(
+            extra,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
+        assert_eq!(host.slot.lock().unwrap().child.as_ref().unwrap().id(), pid);
+        assert!(matches!(
+            host.close(),
+            Some(Ok(ShutdownOutcome::AfterTerm(_)))
+        ));
+        assert!(host.connection().is_err());
+        assert!(host.close().is_none());
+    }
+    #[test]
+    fn cancellation_is_window_bound_and_early_cancel_is_consumed() {
+        let requests = Arc::new(Requests::default());
+        let key = |window: &str| RequestKey {
+            window: window.into(),
+            id: "inert".into(),
+        };
+        requests.cancel(key("main"));
+        assert!(requests.begin(key("main")).is_err());
+        let (lease, reg) = requests.begin(key("quick-capture")).unwrap();
+        requests.cancel(key("main"));
+        let waiting = Abortable::new(std::future::pending::<()>(), reg);
+        assert!(!waiting.is_aborted());
+        requests.cancel(key("quick-capture"));
+        assert!(waiting.is_aborted());
+        drop(lease);
+        requests.close();
+        assert!(requests.begin(key("other")).is_err());
+    }
+    #[test]
+    fn cancelled_start_never_spawns() {
+        let mut command = Command::new("/nonexistent/fixture");
+        let result = start_owned_authenticated_cancellable(
+            &mut command,
+            43217,
+            Duration::from_secs(1),
+            &AtomicBool::new(true),
+        );
+        assert!(matches!(
+            result,
+            Err(solum_managed_launch::StartupError::Cancelled)
+        ));
+    }
+}
+
+#[cfg(test)]
+mod timeline_scope_tests {
+    use super::*;
+    #[test]
+    fn timeline_canonical_routes_are_exact_workspace_confirmed_and_bounded() {
+        let mut request = NativeRequest {
+            request_id: "fixture".into(),
+            method: "GET".into(),
+            path: "/api/home/conversation".into(),
+            body: None,
+            workspace: Some("fixture".into()),
+            confirmed: Some(true),
+        };
+        assert!(timeline_request(&request));
+        request.confirmed = None;
+        assert!(!timeline_request(&request));
+        request.confirmed = Some(true);
+        request.workspace = None;
+        assert!(!timeline_request(&request));
+        request.workspace = Some("fixture".into());
+        request.path = "/api/home/conversation?other=1".into();
+        assert!(!timeline_request(&request));
+        request.path = "/api/home/models".into();
+        assert!(timeline_request(&request));
+        request.path = "/api/home/models?refresh=1".into();
+        assert!(!timeline_request(&request));
+        request.path = "/api/home/models".into();
+        request.confirmed = None;
+        assert!(!timeline_request(&request));
+        request.confirmed = Some(true);
+        request.body = Some("{}".into());
+        assert!(!timeline_request(&request));
+        request.method = "PATCH".into();
+        request.path = "/api/home/draft".into();
+        request.body = Some(
+            r#"{"value":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":0}"#.into(),
+        );
+        assert!(timeline_request(&request));
+        request.body = Some(
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":"auto"}"#.into(),
+        );
+        assert!(timeline_request(&request));
+        request.body = Some(
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":null}"#.into(),
+        );
+        assert!(timeline_request(&request));
+        for value in ["low", "medium", "high", "xhigh", "max"] {
+            request.body=Some(format!(r#"{{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":"auto","effort":"{value}"}}"#));
+            assert!(timeline_request(&request));
+        }
+        request.body=Some(r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":null,"effort":null}"#.into());
+        assert!(timeline_request(&request));
+        for bad in [
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":5}"#,
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":{"id":"auto"}}"#,
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"modelId":""}"#,
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"selection":{"modelId":"auto"}}"#,
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"effort":"ultra"}"#,
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"effort":1}"#,
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"effort":{}}"#,
+        ] {
+            request.body = Some(bad.into());
+            assert!(!timeline_request(&request));
+        }
+        request.body = Some(
+            r#"{"value":"fixture","onDevice":true,"expectedRevision":0,"workspaceKey":"other"}"#
+                .into(),
+        );
+        assert!(!timeline_request(&request));
+        request.method = "POST".into();
+        request.path = "/api/home/ask".into();
+        request.body = Some(
+            r#"{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1}"#
+                .into(),
+        );
+        assert!(timeline_request(&request));
+        for invalid in ["null", "6", "\"ultra\"", "{}"]{
+            request.body=Some(format!(r#"{{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"effort":{invalid}}}"#));
+            assert!(!timeline_request(&request));
+        }
+        request.body=Some(r#"{"message":"fixture","onDevice":true,"attachmentIds":[],"expectedRevision":1,"conversationId":"wrong"}"#.into());
+        assert!(!timeline_request(&request));
+        request.path = "/api/home/reset".into();
+        assert!(!timeline_request(&request));
+        request.path = "/api/chat".into();
+        assert!(!timeline_request(&request));
+        request.path = "/api/search/session".into();
+        assert!(!timeline_request(&request));
+        request.path = "/api/home/calls/12345678-1234-4234-8234-123456789abc".into();
+        request.body = Some(r#"{"approved":true}"#.into());
+        assert!(timeline_request(&request));
+        request.method = "DELETE".into();
+        request.body = None;
+        assert!(timeline_request(&request));
+        request.path.push_str("/other");
+        assert!(!timeline_request(&request));
+    }
+    #[test]
+    fn closing_overlay_cannot_send_or_decide_even_if_hide_is_in_flight() {
+        let mut request = NativeRequest {
+            request_id: "fixture".into(),
+            method: "POST".into(),
+            path: "/api/home/ask".into(),
+            body: None,
+            workspace: Some("fixture".into()),
+            confirmed: Some(true),
+        };
+        assert!(!timeline_phase_allows(&request, true, false, true));
+        assert!(!timeline_phase_allows(&request, false, true, false));
+        assert!(timeline_phase_allows(&request, true, false, false));
+        request.path = "/api/home/calls/12345678-1234-4234-8234-123456789abc".into();
+        assert!(!timeline_phase_allows(&request, false, false, true));
+        request.method = "PATCH".into();
+        request.path = "/api/home/draft".into();
+        assert!(timeline_phase_allows(&request, false, false, true));
+        assert!(!timeline_phase_allows(&request, false, true, false));
+    }
+    #[test]
+    fn timeline_has_only_history_reads() {
+        let read = |path: &str, workspace: bool| NativeRequest {
+            request_id: "fixture".into(),
+            method: "GET".into(),
+            path: path.into(),
+            body: None,
+            workspace: workspace.then(|| "fixture".into()),
+            confirmed: None,
+        };
+        for path in [
+            "/api/timeline",
+            "/api/timeline?around=2026-01-01",
+            "/api/timeline/lines?at=2026-01-01",
+            "/api/timeline/picture/12345678-1234-4234-8234-123456789abc",
+        ] {
+            assert!(timeline_request(&read(path, true)), "{path}")
+        }
+        assert!(timeline_request(&read("/api/timeline/context", false)));
+        for path in [
+            "/api/bootstrap",
+            "/api/settings",
+            "/api/attachments/12345678-1234-4234-8234-123456789abc/image",
+            "/api/timeline/context?ignored=1",
+            "/api/timeline/picture/../settings",
+            "/api/timeline/picture/abc",
+        ] {
+            assert!(!timeline_request(&read(path, true)), "{path}")
+        }
+        assert!(!timeline_request(&read("/api/timeline", false)));
+        let mut mutation = read("/api/timeline", true);
+        mutation.method = "POST".into();
+        assert!(!timeline_request(&mutation));
+    }
+}

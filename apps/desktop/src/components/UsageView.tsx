@@ -1,14 +1,18 @@
+import type { QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, RefreshCw } from 'lucide-react'
-import { type ModelCall, type ModelUsageTotal, type UsageReport } from '../api'
+import { type Bootstrap, type ModelCall, type ModelLimit, type ModelUsageTotal, type UsageReport } from '../api'
 import { useApi } from '../workspace'
-import { intlLocale, formatCurrency, formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
-import { said } from '../i18n/said'
-import { PICK_TEXTS } from '../../../../packages/core/src/texts'
+import { intlLocale, formatCurrency, formatDate, formatMoment, formatNumber, useI18n, type MessageKey } from '../i18n'
+import { inLocale, whyText } from '../i18n/said'
+import { MODE_NAMES } from '../modelChoice'
+import { ago, hitText, windowName } from '../limits'
+import { compactQuotaState, quotaReadings } from './CompactUsage'
+import { quotaGroups,quotaPercent,quotaGroupName } from '../quotaPresentation'
 import { dateOf, dayKey, MetricWidget, SegmentedControl, StatusPill, errorMessage, type StatusTone, type ViewProps } from './ui'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './charts/EvilCharts'
 
-const taskNames: Record<string, MessageKey> = { chat: 'Chat', coding: 'Coding', analysis: 'Analysis', quick_lookup: 'Quick Lookup' }
+const taskNames: Record<string, MessageKey> = { chat: 'Chat', coding: 'Coding', analysis: 'Analysis', quick_lookup: 'Quick Lookup', incognito: 'Incognito' }
 const outcomes: Record<ModelCall['status'], { label: MessageKey; tone: StatusTone }> = {
   ok: { label: 'Answered', tone: 'success' }, limit: { label: 'Limit reached', tone: 'warning' },
   error: { label: 'Failed', tone: 'destructive' }, stopped: { label: 'Stopped', tone: 'neutral' },
@@ -36,11 +40,75 @@ function SourceBadge({ source, show }: { source: Source; show: boolean }) {
   return show ? <span className="usage-provenance">{t(source)}</span> : null
 }
 
-export function UsageView({ data, refresh, openModelSettings }: ViewProps & { openModelSettings: () => void }) {
+/** Remaining allowance is the primary metric. Use the same conservative freshness rule as the sidebar. */
+function LimitWindow({ limit, name, now }: { limit: ModelLimit; name: string; now: number }) {
+  const { t, locale } = useI18n()
+  const label = limit.window ? windowName(locale, limit.window) : t('Limit')
+  const quota = compactQuotaState(limit, now)
+  const share = quota.kind === 'remaining' ? quota.percent : undefined
+  const amount=share===undefined?undefined:quotaPercent(locale,share)
+  const state = amount ? amount.compact
+    : quota.kind === 'reached' ? t('Limit reached') : quota.kind === 'reset' ? t('Started over since')
+    : quota.kind === 'stale' ? t('Report is stale') : t('Not reported')
+  return <div className="limit-window">
+    <div className="usage-panel-heading"><span className="limit-name">{label}</span><strong title={amount?.text}>{state}</strong></div>
+    {share !== undefined && <progress max={100} value={share} aria-label={`${name}, ${label}`} aria-valuetext={amount?.text??state}/>}
+    <p>{quota.kind === 'reset' ? t('How much is used now comes with the next answer.')
+      : limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt)) ? t('Resets {time}.', { time: formatMoment(locale, limit.resetsAt) }) : t('When it resets was not reported.')} {Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.', { ago: ago(locale, limit.at, now) })}</p>
+    {limit.room && share !== undefined && <p><strong>{share>0&&share<1||share>99&&share<100?t('Resets soon with quota remaining.'):t('Resets soon with {percent}% left.', { percent: formatNumber(locale, Math.round(share)) })}</strong></p>}
+  </div>
+}
+
+function ProviderLimits({ limits, models, priority, showBadges, quota, live, busy, refresh, error }: { limits: ModelLimit[]; models: Bootstrap['models']; priority: string[]; showBadges: boolean; quota:NonNullable<UsageReport["quota"]>; live?:QuotaStatus[]; busy:boolean; refresh:()=>void; error:string }) {
+  const { t,locale } = useI18n()
+  const places=quota.filter(({ model }) => models.some(({ id,available })=>id===model&&available))
+  const [,tick]=useState(0)
+  const now=Date.now()
+  // The free models of a program report a limit only once it is reached.
+  const ids = [...new Set([...models.filter(model => model.id === model.command && model.kind === 'cli' && model.available).map(model => model.id), ...limits.map(limit => limit.model)])]
+  useEffect(()=>{if(!ids.length) return;const timer=setInterval(()=>tick(value=>value+1),30_000);return ()=>clearInterval(timer)},[ids.length])
+  if (!ids.length) return null
+  const rank=(id:string)=>{const i=priority.indexOf(id);return i<0?priority.length:i}
+  const cards=ids.map(id=>{
+    const status=live?.find(x=>x.model===id)
+    const own=quotaReadings(limits.filter(limit=>limit.model===id),status)
+    return {id,status,own,groups:quotaGroups(own)}
+  }).sort((a,b)=>Number(b.status?.signedIn===true)-Number(a.status?.signedIn===true)||Number(b.own.length>0)-Number(a.own.length>0)||rank(a.id)-rank(b.id))
+  return <section aria-labelledby="provider-limits">
+    <div className="usage-panel-heading"><h3 id="provider-limits">{t('Limits of your subscriptions')}</h3>
+      <button type="button" className="btn" disabled={busy} onClick={refresh}><RefreshCw aria-hidden="true" className={busy?'animate-spin':''}/>{t('Refresh subscription quotas')}</button>
+    </div>
+    {error&&<p role="alert">{error}</p>}
+    <ul className="provider-quota-grid subscription-quota-grid" aria-labelledby="provider-limits">{cards.map(({id,status,own,groups}) => {
+      const name = models.find(model => model.id === id)?.name ?? id
+      const measured=own.some(limit=>['remaining','reached'].includes(compactQuotaState(limit,now).kind))
+      return <li className="usage-panel provider-quota-card subscription-quota-card" key={id}>
+        <div className="usage-panel-heading"><strong>{name}</strong><SourceBadge source="Measured" show={showBadges && measured}/></div>
+        {groups.map(group=><div className="subscription-quota-group" key={group.name??''}>{group.name&&<h4 className="subscription-quota-group-name" title={quotaGroupName(locale,group.name)}>{quotaGroupName(locale,group.name)}</h4>}{group.windows.map(limit=><LimitWindow key={limit.window??''} limit={limit} name={group.name?`${name}, ${quotaGroupName(locale,group.name)}`:name} now={now}/>)}</div>)}
+        {!own.length && <p>{t(status?.signedIn===false?'Not signed in':'No quota reported')}</p>}
+        {places.map(({ model, reserve, why }, place) => model === id && <p className="subscription-quota-routing" key="quota"><strong>{t('Number {place} for Quota now.', { place: place + 1 })}</strong> {inLocale(why, locale)} {t('Reserve: {reserve}%.', { reserve })}</p>)}
+      </li>
+    })}</ul>
+    <p className="usage-note">{t('These are reported values from answers or an automatic or manual quota check. Solum never buys or turns on paid extra use.')}</p>
+  </section>
+}
+
+export function UsageView({ data, refresh, openModelSettings, live, onQuotaStatus, quotaCheck }: ViewProps & { openModelSettings: () => void; live?:QuotaStatus[]; onQuotaStatus?:(results:QuotaStatus[])=>void; quotaCheck?:{busy:boolean;error:string;refresh:()=>void} }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [report, setReport] = useState<UsageReport>()
   const [busy, setBusy] = useState(false)
+  const [quotaBusy,setQuotaBusy] = useState(false)
+  const [quotaError,setQuotaError] = useState('')
+  const quotaPending=useRef<AbortController|undefined>(undefined)
+  useEffect(()=>()=>quotaPending.current?.abort(),[])
+  async function checkQuotas() {
+    if (quotaPending.current) return
+    const controller=new AbortController(); quotaPending.current=controller; setQuotaBusy(true); setQuotaError('')
+    try { const results=await api.subscriptionQuotas(controller.signal); if (!controller.signal.aborted) onQuotaStatus?.(results) }
+    catch (failure) { if (!controller.signal.aborted) setQuotaError(errorMessage(failure)) }
+    finally { quotaPending.current=undefined; if (!controller.signal.aborted) setQuotaBusy(false) }
+  }
   const [error, setError] = useState('')
   const [metric, setMetric] = useState<'tokens' | 'requests'>('tokens')
   const pending = useRef<AbortController | undefined>(undefined)
@@ -76,9 +144,11 @@ export function UsageView({ data, refresh, openModelSettings }: ViewProps & { op
 
   return <div className="usage-view">
     <header className="usage-toolbar"><div><h2>{t('Usage overview')}</h2><p>{t('Understand your usage and every routing choice.')}</p></div>
-      <div className="usage-actions"><button className="btn routing-mode-pill" onClick={openModelSettings}>{t(data.settings.models.routingMode === 'auto' ? 'Auto' : 'Manual')}<ArrowRight/><span className="sr-only">{t('Open model routing settings')}</span></button>
-        <button className="btn" disabled={busy} onClick={() => { void load(); void refresh() }}><RefreshCw className={busy ? 'animate-spin' : ''}/>{t('Refresh')}</button></div>
+      <div className="usage-actions"><button className="btn routing-mode-pill" onClick={openModelSettings}>{t(MODE_NAMES[data.settings.models.routingMode])}<ArrowRight/><span className="sr-only">{t('Open model routing settings')}</span></button></div>
     </header>
+    <ProviderLimits limits={report?.limits??data.limits??[]} models={data.models} priority={data.settings.models.providerPriority} showBadges={showBadges} quota={data.settings.models.routingMode.includes("quota")&&report?.quota||[]} live={live}
+      busy={quotaCheck?.busy??quotaBusy} refresh={quotaCheck?.refresh??(()=>void checkQuotas())} error={quotaCheck?.error??quotaError}/>
+    <div className="usage-panel-heading"><h3>{t('Usage history')}</h3><button className="btn" disabled={busy} onClick={() => { void load(); void refresh() }}><RefreshCw className={busy ? 'animate-spin' : ''}/>{t('Refresh')}</button></div>
     {error && <p role="alert">{t('Couldn’t load usage.')} {error}</p>}
     {!report && !error && <p role="status">{t('Loading usage…')}</p>}
     {report && <>
@@ -99,10 +169,11 @@ export function UsageView({ data, refresh, openModelSettings }: ViewProps & { op
       </div>
       <section aria-label={t('Models')}><h3 className="usage-section-title">{t('Models')}</h3>
         {!!report.budget.models.length && <ul className="provider-quota-grid" aria-label={t('Soft limits for Auto')}>{report.budget.models.map(limit => <li className="usage-panel provider-quota-card" key={limit.model}>
-          <div className="usage-panel-heading"><strong>{modelName(limit.model)}</strong><SourceBadge source="Measured" show={showBadges && !limit.incomplete}/></div>
+          <div className="usage-panel-heading"><strong>{modelName(limit.model)}</strong><SourceBadge source="Estimated" show={showBadges}/></div>
           <div className="flex items-center gap-3"><BudgetGauge percent={limit.usedTokens / limit.limitTokens * 100} label={t('Limit of {model} used', { model: modelName(limit.model) })}/>
-            <p>{t('{used} of {limit} tokens. Starts over on {date}.', { used: number(limit.usedTokens), limit: number(limit.limitTokens), date: formatDate(locale, report.budget.resetsAt) })}{limit.incomplete && <><br/>{t('Incomplete: some requests reported no tokens, so they are estimated or missing.')}</>}{limit.usedUp && <><br/>{t('Limit reached. Auto passes over it.')}</>}</p></div>
+            <p>{t('{used} of {limit} tokens. Starts over on {date}.', { used: number(limit.usedTokens), limit: number(limit.limitTokens), date: formatDate(locale, report.budget.resetsAt) })}<br/>{t('Counted by Solum from its own requests. Use outside Solum is not in it.')}{limit.incomplete && <><br/>{t('Incomplete: some requests reported no tokens, so they are estimated or missing.')}</>}{limit.usedUp && <><br/>{t('Limit reached. Auto passes over it.')}</>}</p></div>
         </li>)}</ul>}
+        {report.budget.caps?.map(cap => <p className="usage-note" key={`${cap.period} ${cap.model ?? ''}`}>{t(cap.period === 'day' ? '{name}: {used} of {limit} tokens today.' : '{name}: {used} of {limit} tokens in this budget period.', { name: cap.model ? modelName(cap.model) : t('All models together'), used: number(cap.usedTokens), limit: number(cap.limitTokens) })} {cap.usedUp && t('Limit reached. Auto passes over it.')} {cap.incomplete && t('Incomplete: some requests reported no tokens, so they are estimated or missing.')}</p>)}
         {!report.totals.length && <p className="usage-note">{t('No requests yet.')}</p>}
         <div className="provider-quota-grid">{report.totals.map(total => <article className="usage-panel provider-quota-card" key={total.model}>
           <div className="usage-panel-heading"><h4>{modelName(total.model)}</h4><SourceBadge source={sourceOf([total])} show={showBadges}/></div>
@@ -110,14 +181,13 @@ export function UsageView({ data, refresh, openModelSettings }: ViewProps & { op
           <p>{t('{count} requests · {failed} failed', { count: number(total.calls), failed: number(total.failures) })}</p>
           <p>{total.costUsd === undefined ? t('No cost reported') : t('{cost} reported', { cost: money(total.costUsd) })}</p>
         </article>)}</div>
-        <p className="usage-note">{t('The installed commands do not report a remaining quota, so none is shown.')}</p>
       </section>
       <section className="usage-panel" aria-label={t('Recent requests')}><h3>{t('Recent requests')}</h3>
         {!report.calls.length ? <p className="usage-note">{t('Routing decisions appear after your next message.')}</p> : <ol className="routing-feed">{report.calls.map(call => <li key={call.id}>
           <div className="routing-feed-header"><span className="usage-provenance">{taskNames[call.task] ? t(taskNames[call.task]) : call.task}</span><strong>{modelName(call.model)}</strong>
             <StatusPill tone={outcomes[call.status].tone}>{t(outcomes[call.status].label)}</StatusPill>
             <time dateTime={call.at}>{dateOf(call.at).toLocaleString(intlLocale(locale))}</time></div>
-          <p>{said(call.reason,PICK_TEXTS,locale)}</p>{call.error && <p>{call.error}</p>}
+          <p>{call.mode && <strong>{t(MODE_NAMES[call.mode])}: </strong>}{whyText(call,locale)}</p>{call.limit?.resetsAt ? <p>{hitText(locale, call.limit)}</p> : call.error && <p>{call.error}</p>}
         </li>)}</ol>}
       </section>
     </>}

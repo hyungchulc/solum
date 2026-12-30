@@ -1,23 +1,28 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { StoppedBackupError } from "../backup/errors.js";
 import type { OneDb } from "../db/oneDb.js";
-import { createBackup, removeOldBackups } from "../backup/backup.js";
-import { RecordTrash } from "../db/recordTrash.js";
-import { CaptureStorage } from "../db/storage.js";
-import { removeOldSound } from "../meetings/soundStorage.js";
+import { ForestPasses } from "../memory/forestPasses.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
-import { trustedWrite } from "../memory/memoryForest.js";
-import { generateAssistantReply } from "../models/modelRouter.js";
+import { ModelError } from "../models/providers.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
-import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
-import { nextSlot, parseCron, previousSlot } from "./cron.js";
+import type { SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
+import { followTimeZone, nextSlot, parseCron, previousSlot } from "./cron.js";
 import { lockJob } from "./jobLock.js";
+import { hasSteps, isDone, Pipelines, runMetrics, type PipelineView, type RunDetail, type StepEnd } from "./pipeline.js";
+import { STEPS, type PipelineStep, type StepCall, type StepKind } from "./steps.js";
+import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { isSafeMode } from "../recovery/recovery.js";
-import { told } from "../texts.js";
+import { inEnglish, textOf, told, type RUN_TEXTS } from "../texts.js";
 
 type Row = Record<string, unknown>;
 type Result = Pick<SchedulerRunRecord, "metrics" | "summary">;
+type RunText = typeof RUN_TEXTS[number];
+
+const READ_ONLY: RunText = "Skipped. The connected memory is maintained outside Solum.";
+const ALREADY: RunText = "Skipped. The job that does the same was running at that moment.";
+const RUNS = "SELECT *, (SELECT COUNT(*) FROM scheduler_run_steps s WHERE s.run_id = scheduler_runs.id) AS steps FROM scheduler_runs";
 
 const SKIP_PAST_SLOTS = `UPDATE scheduler_cursors SET handled_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   WHERE handled_until < strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`;
@@ -93,12 +98,18 @@ function toRun(row: Row): SchedulerRunRecord {
     status: row.status as SchedulerRunRecord["status"],
     summary: row.summary as string,
     metrics: JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"],
+    ...(!!row.steps && { steps: row.steps as number }),
   };
 }
 
 /** In place of a cron schedule: the job runs after the memory in use has changed, at most once every 15 minutes. */
 export const ON_MEMORY_CHANGE = "@memory-change";
 const CHANGE_GAP_MS = 15 * 60_000;
+/**
+ * How far ahead of the clock a handled time may be. Up to a day, the clock was set back, and what has run waits until that time is over
+ * instead of running again. A time beyond that is from a clock that was wrong, and would keep a job from running until then.
+ */
+const MOST_AHEAD_MS = 86_400_000;
 
 /** Throws for a schedule that is neither. */
 function checkSchedule(schedule: string) {
@@ -114,11 +125,32 @@ function isValid(schedule: string) {
   }
 }
 
+/** A step or a job ended because it was told to, and not by a failure. */
+const isStop = (error: unknown) => error instanceof StoppedBackupError || error instanceof ModelError && error.kind === "stopped";
+const stoppedBy = (user: boolean): RunText => user ? "You stopped this run." : "Solum was stopped in the middle of this run.";
+
 const isScheduled = (job: SchedulerJob) => job.enabled && job.owner === "solum_daemon";
 
 export class SchedulerEngine {
+  private readonly pipelines: Pipelines;
+  /** Runs in this process that can be stopped, by their job. */
+  private readonly running = new Map<string, AbortController>();
+  /** When each run in this process began. */
+  private readonly startedAt = new Map<string, string>();
+  private readonly simpleRunIds = new Map<string,string>();
+  private halted = false;
+
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(SCHEMA);
+    this.pipelines = new Pipelines(db);
+  }
+
+  /** Safe mode and incognito leave out every job that would start by itself. What is missed is caught up once after that, like after a pause. */
+  private resting() { return isSafeMode(this.db.workspaceDir) || isIncognito(this.db); }
+
+  /** Also for a job that the user starts: its result would be kept, and it works on what a session leaves alone. */
+  private assertAwake() {
+    if (isIncognito(this.db)) throw told(IncognitoError, "Solum is incognito, so no job runs. Leave that first.");
   }
 
   async init() {
@@ -134,6 +166,8 @@ export class SchedulerEngine {
       if (!jobs.some((job) => job.id === backupJob.id)) this.save(backupJob);
       for (const run of [...runs].reverse()) this.saveRun(run);
     });
+    this.pipelines.init();
+    for (const job of await this.listJobs()) this.settle(job.id);
     try {
       renameSync(this.legacyFile, this.legacyFile + ".imported");
     } catch (error) {
@@ -193,9 +227,15 @@ export class SchedulerEngine {
   async listJobs() { return this.db.sqlite.prepare("SELECT * FROM scheduler_jobs ORDER BY rowid").all().map(toJob); }
   async getJob(id: string) { return this.find(id); }
 
+  /** What a run would do now. `version` is that of its steps, when it has some. */
+  jobNow(id: string): { job: SchedulerJob; version?: number } | undefined {
+    const job = this.find(id);
+    return job && { job, ...(hasSteps(job) && { version: this.pipelines.read(id).version }) };
+  }
+
   /** Newest first, of one job or of all. Their metrics are the score history of the evals. */
   async listRuns(limit?: number, jobId?: string) {
-    return this.db.sqlite.prepare("SELECT * FROM scheduler_runs WHERE ?1 IS NULL OR job_id = ?1 ORDER BY rowid DESC LIMIT ?2")
+    return this.db.sqlite.prepare(`${RUNS} WHERE ?1 IS NULL OR job_id = ?1 ORDER BY rowid DESC LIMIT ?2`)
       .all(jobId ?? null, limit === undefined ? -1 : Math.max(0, limit)).map(toRun);
   }
 
@@ -242,6 +282,26 @@ export class SchedulerEngine {
     });
   }
 
+  /** Also while it runs, when `toggleJob` has to wait: a run writes nothing back that could switch it on again. */
+  switchOff(id: string): void {
+    this.db.sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
+  }
+
+  /** Whether backups are made without anybody asking: by the job for them, or by a step of the nightly run. */
+  backupsByThemselves(): { on: boolean; lastRunAt?: string } {
+    const job = this.find(backupJob.id), last = this.pipelines.lastOf("backup");
+    const at = [job?.lastRunAt, last].filter((time) => time !== undefined).sort().at(-1);
+    return { on: !!job?.enabled || this.pipelines.withStep("backup").some((id) => this.find(id)?.enabled), ...(at && { lastRunAt: at }) };
+  }
+
+  /** Both of them, together. One that is being made is thrown away. */
+  stopBackups(): void {
+    this.db.transaction(() => {
+      this.switchOff(backupJob.id);
+      this.pipelines.switchOff("backup");
+    });
+  }
+
   /** A cron schedule or `ON_MEMORY_CHANGE`. The job waits for its next time, or for the next change. */
   async setSchedule(id: string, schedule: string) {
     checkSchedule(schedule);
@@ -267,13 +327,20 @@ export class SchedulerEngine {
   async nextRuns(now = new Date()): Promise<Record<string, string>> {
     const { enabled, timeZone } = getSettings(this.db).scheduler;
     const next: Record<string, string> = {};
-    // Safe mode leaves scheduled jobs out until it is turned off; nothing is due while it is on.
-    if (!enabled || isSafeMode(this.db.workspaceDir)) return next;
+    // Safe mode and incognito leave scheduled jobs out until they are turned off; nothing is due while one of them is on.
+    if (!enabled || this.resting()) return next;
     for (const job of (await this.listJobs()).filter((job) => isScheduled(job) && job.schedule !== ON_MEMORY_CHANGE)) {
-      const slot = nextSlot(job.schedule, now, timeZone);
+      const slot = nextSlot(job.schedule, new Date(Math.max(now.getTime(), this.handledUntil(job.id, now).getTime())), timeZone);
       if (slot) next[job.id] = slot.toISOString();
     }
     return next;
+  }
+
+  /** Up to when the times of a job are done with. One that is too far ahead stands for nothing, and counts as now. */
+  private handledUntil(jobId: string, now: Date): Date {
+    const row = this.db.sqlite.prepare("SELECT handled_until FROM scheduler_cursors WHERE job_id = ?").get(jobId);
+    const until = row ? new Date(row.handled_until as string) : now;
+    return until.getTime() - now.getTime() > MOST_AHEAD_MS ? now : until;
   }
 
   /**
@@ -284,8 +351,10 @@ export class SchedulerEngine {
   private claim({ id, schedule }: SchedulerJob, now: Date) {
     return this.db.transaction(() => {
       const { enabled, timeZone } = getSettings(this.db).scheduler;
+      // Like a job that was just added, it waits for its next time. What ran while the clock was wrong does not run again.
+      if (this.handledUntil(id, now) === now) this.db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ? WHERE job_id = ?").run(now.toISOString(), id);
       // Safe mode may have been turned on since the caller looked; then the slot stays unclaimed for later.
-      const slot = enabled && !isSafeMode(this.db.workspaceDir) && previousSlot(schedule, now, timeZone);
+      const slot = enabled && !this.resting() && previousSlot(schedule, now, timeZone);
       return slot ? this.take(id, slot.toISOString()) : false;
     });
   }
@@ -305,7 +374,7 @@ export class SchedulerEngine {
    */
   private claimChange(id: string, revision: string, now: Date) {
     return this.db.transaction(() => {
-      if (!getSettings(this.db).scheduler.enabled || isSafeMode(this.db.workspaceDir)) return false;
+      if (!getSettings(this.db).scheduler.enabled || this.resting()) return false;
       const job = this.find(id);
       const seen = this.db.sqlite.prepare("SELECT revision FROM scheduler_seen_memory WHERE job_id = ?").get(id)?.revision;
       if (!job || !isScheduled(job) || seen === revision) return false;
@@ -322,10 +391,11 @@ export class SchedulerEngine {
     const runs: SchedulerRunRecord[] = [];
     // Safe mode: no job runs on its own. One the user runs now (`runJobNow`) still runs, and the slots that passed meanwhile
     // are caught up once, like after a pause, when safe mode is turned off.
-    if (isSafeMode(this.db.workspaceDir)) return runs;
+    if (this.resting()) return runs;
     for (const { id } of (await this.listJobs()).filter(isScheduled)) {
+      if (this.halted) break;
       // Safe mode may have been turned on while an earlier job of this pass was running.
-      if (isSafeMode(this.db.workspaceDir)) break;
+      if (this.resting()) break;
       // A run in progress, here or in another process, keeps the slot open for the next check.
       const unlock = lockJob(this.db, id);
       if (!unlock) continue;
@@ -334,7 +404,7 @@ export class SchedulerEngine {
         const job = this.find(id);
         if (!job || !isScheduled(job)) continue;
         // Checked again right before claiming, so the slot of a job skipped for safe mode is still caught up later.
-        if (isSafeMode(this.db.workspaceDir)) continue;
+        if (this.resting()) continue;
         let due: boolean;
         if (job.schedule === ON_MEMORY_CHANGE) {
           const revision = await memoryRevision(hub);
@@ -348,101 +418,242 @@ export class SchedulerEngine {
     return runs;
   }
 
-  async runJobNow(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
+  /** `check` is called in the transaction in which the run begins. When it throws, nothing has begun, and otherwise the run is of what it saw. */
+  async runJobNow(jobId: string, hub: MemoryHub, check?: () => void): Promise<SchedulerRunRecord> {
+    this.assertAwake();
     const unlock = lockJob(this.db, jobId);
     if (!unlock) throw told(Error, "Job is already running");
     try {
-      return await this.run(jobId, hub);
+      return await this.run(jobId, hub, check);
     } finally {
       unlock();
     }
   }
 
-  /** Only when the user has set how long captures are kept. */
-  private async removeOldCaptures(): Promise<Result | null> {
-    const keepDays = () => getSettings(this.db).advanced.dataRetentionDays;
-    const days = keepDays();
-    if (!days) return null;
-    const { captures, kept, filesLeft, stopped } = await new CaptureStorage(this.db).clean(days, new Date(), keepDays);
-    return {
-      summary: [
-        `Removed ${captures} captures older than ${days} days.`, kept && `Kept ${kept} that are bookmarked or in use.`,
-        stopped && "Stopped, because you chose to keep them all.", filesLeft && `${filesLeft} of their files could not be removed yet.`,
-      ].filter(Boolean).join("\n"),
-      metrics: { capturesRemoved: captures, capturesKept: kept, ...(filesLeft && { filesLeft }) },
-    };
-  }
-
-  /** Only when the user has set how long the sound of meetings is kept. */
-  private removeOldSound(): Result | null {
-    const keepDays = () => getSettings(this.db).advanced.soundRetentionDays;
-    const days = keepDays();
-    if (!days) return null;
-    const { removed, bytes, kept, filesLeft, stopped } = removeOldSound(this.db, days, new Date(), keepDays);
-    return {
-      summary: [
-        `Removed the sound of ${removed} meetings older than ${days} days.`, kept && `Kept the sound of ${kept} that are bookmarked or have no transcript.`,
-        stopped && "Stopped, because you chose to keep them all.", filesLeft && `${filesLeft} of their files could not be removed yet.`,
-      ].filter(Boolean).join("\n"),
-      metrics: { soundRemoved: removed, soundBytes: bytes, soundKept: kept },
-    };
-  }
-
-  /** Only when the user has set how long the trash is kept, or captures. Being in the trash does not keep a capture for longer. */
-  private emptyOldTrash(): Result | null {
-    const { dataRetentionDays, trashRetentionDays: days } = getSettings(this.db).advanced;
-    const trash = new RecordTrash(this.db);
-    const removed = (days ? trash.purgeOld(days).removed : 0) + (dataRetentionDays ? trash.purgeOldCaptures(dataRetentionDays).removed : 0);
-    return removed ? { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } } : null;
-  }
-
-  private async backup(): Promise<Result> {
-    const { backupDir, backupsKept } = getSettings(this.db).advanced;
-    const { name, bytes, counts } = await createBackup(this.db, backupDir, { scheduled: true });
-    const { removed, damaged } = await removeOldBackups(this.db, backupDir, backupsKept);
-    return {
-      summary: [
-        `Saved ${name} with ${counts.records} records and ${counts.memoryFiles} memory files.`, removed && `Removed ${removed} older backups.`,
-        damaged && `Damaged and kept: ${damaged} older backups. Check them in Settings.`,
-      ].filter(Boolean).join("\n"),
-      metrics: { bytes, records: counts.records, memoryFiles: counts.memoryFiles, removed, damaged },
-    };
-  }
-
   /** The caller holds the job's lock. */
-  private async run(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
-    const job = this.find(jobId);
-    if (!job) throw new Error("Unknown scheduler job: " + jobId);
-    if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
-    const startedAt = new Date().toISOString();
+  private async run(jobId: string, hub: MemoryHub, check?: () => void): Promise<SchedulerRunRecord> {
+    this.settleHeld(jobId);
+    const startedAt = new Date().toISOString(), stop = new AbortController();
+    // The steps can change without the lock, also by another program. So they are read together with the job.
+    const { job, begun, runId } = this.db.transaction(() => {
+      // Such a run would be cut off at once, so what allowed it is not used up.
+      if (check && this.halted) throw told(Error, "Job is not started any more, because Solum is closing.");
+      check?.();
+      const job = this.find(jobId);
+      if (!job) throw new Error("Unknown scheduler job: " + jobId);
+      if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
+      this.assertAwake();
+      if (hasSteps(job)) return { job, begun: this.pipelines.begin(jobId, startedAt), runId: "" };
+      // A backup takes long, so it is also written down when it begins. One that is cut off is known at the next start then.
+      const takesLong = job.type === "backup", runId = takesLong ? this.pipelines.begin(jobId, startedAt, false).runId : randomUUID();
+      return { job, begun: undefined, runId };
+    });
+    if (begun) return this.runSteps(job, hub, startedAt, begun);
+    // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, so it is in it.
+    if (job.type === "backup") this.running.set(job.id, stop);
+    this.simpleRunIds.set(job.id, runId);
+    this.startedAt.set(job.id, startedAt);
+    if (this.halted) stop.abort("halt");
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
     try {
-      // First, because it does not depend on the memory being within reach.
-      const cleanups = job.type === "nightly_maintenance" ? [await this.removeOldCaptures(), this.removeOldSound(), this.emptyOldTrash()].filter((done) => done !== null) : [];
-      const removed = cleanups.length
-        ? { summary: cleanups.map(({ summary }) => summary).join("\n"), metrics: Object.assign({}, ...cleanups.map(({ metrics }) => metrics)) as Result["metrics"] }
-        : null;
-      result = await (job.type === "backup" ? this.backup() : execute(job, hub)).catch((error: Error) => {
-        if (removed) error.message += `\n${removed.summary}`;
-        throw error;
-      });
-      if (removed) result = { summary: `${result.summary}\n${removed.summary}`, metrics: { ...result.metrics, ...removed.metrics } };
+      const { state, summary = "", metrics = {} } = job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, signal: stop.signal });
+      result = { summary, metrics };
+      if (state === "error") status = "error";
     } catch (error) {
-      status = "error";
-      result = { summary: error instanceof Error ? error.message : String(error), metrics: {} };
+      const byUser = stop.signal.reason === "user" || stop.signal.reason === "incognito";
+      status = byUser && isStop(error) ? "stopped" : "error";
+      result = { summary: isStop(error) ? (stop.signal.reason === "incognito" ? "Solum went incognito in the middle of this run." : stoppedBy(byUser)) : error instanceof Error ? error.message : String(error), metrics: {} };
+    } finally {
+      this.running.delete(job.id);
+      this.startedAt.delete(job.id);
+      this.simpleRunIds.delete(job.id);
     }
-    const run: SchedulerRunRecord = {
-      id: randomUUID(), jobId, jobName: job.name, jobType: job.type, owner: job.owner,
-      startedAt, finishedAt: new Date().toISOString(), status, ...result,
-    };
+    return this.finish(job, { id: runId, startedAt, status, ...result });
+  }
+
+  /** Jobs that are running in this process or still open after a stop. */
+  runningJobs(): { id: string; name: string; type: SchedulerJob["type"]; startedAt: string; step?: string; model?: string; owned?: boolean; runId?: string; stoppable?:boolean }[] {
+    const ids = new Set([...this.running.keys(), ...this.startedAt.keys()]);
+    for (const row of this.db.sqlite.prepare("SELECT job_id FROM scheduler_open_runs").all()) ids.add(row.job_id as string);
+    const jobs = [];
+    for (const id of ids) {
+      const job = this.find(id);
+      if (!job) continue;
+      const open = this.pipelines.open(id);
+      const startedAt = this.startedAt.get(id) ?? open?.startedAt ?? new Date().toISOString();
+      const step = open && this.pipelines.stepsOf(open.runId).find((item) => item.state === "running");
+      const runId=open?.runId??this.simpleRunIds.get(id);
+      jobs.push({
+        id, name: job.name, type: job.type, startedAt, owned:this.running.has(id)||this.startedAt.has(id),stoppable:this.running.has(id), ...(runId&&{runId}),
+        ...(step && { step: step.name ?? step.kind, ...(step.modelId && { model: step.modelId }) }),
+      });
+    }
+    return jobs;
+  }
+
+  /** Real persisted finishes only; no speculative completion from a live row. */
+  activityRuns(now=Date.now()):SchedulerRunRecord[] {
+    const from=new Date(now-10*60_000).toISOString(),until=new Date(now).toISOString();
+    return this.db.sqlite.prepare(`${RUNS} WHERE finished_at>=? AND finished_at<=? ORDER BY finished_at DESC,rowid DESC LIMIT 12`).all(from,until).map(toRun);
+  }
+
+  private finish(job: SchedulerJob, result: Pick<SchedulerRunRecord, "id" | "startedAt" | "status" | "summary" | "metrics" | "steps">): SchedulerRunRecord {
+    const run: SchedulerRunRecord = { jobId: job.id, jobName: job.name, jobType: job.type, owner: job.owner, finishedAt: new Date().toISOString(), ...result };
     this.db.transaction(() => {
-      this.db.sqlite
-        .prepare("UPDATE scheduler_jobs SET last_run_at = ?, last_status = ?, last_summary = ? WHERE id = ?")
-        .run(run.finishedAt, status, run.summary, jobId);
-      this.saveRun(run);
+      this.pipelines.close(job.id);
+      this.note(run);
     });
     return run;
+  }
+
+  /** The caller holds the transaction. */
+  private note(run: SchedulerRunRecord) {
+    this.db.sqlite
+      .prepare("UPDATE scheduler_jobs SET last_run_at = ?, last_status = ?, last_summary = ? WHERE id = ?")
+      .run(run.finishedAt, run.status, run.summary, run.jobId);
+    this.saveRun(run);
+  }
+
+  /** One kind of work, as a job of its own or as a step. Its own checks come right before it, wherever it stands. */
+  private async work(kind: string, call: StepCall): Promise<StepEnd> {
+    if (!Object.hasOwn(STEPS, kind)) throw new Error("No local handler for " + kind);
+    const step = STEPS[kind as StepKind];
+    if (step.needs && !call.work[step.needs]) return { state: "skipped", summary: "Skipped. It works with what an earlier step reads, and that step has read nothing in this run." satisfies RunText };
+    if (step.memory) {
+      call.hub.requireReachable();
+      if ((await call.hub.status()).readOnly) return { state: "skipped", summary: READ_ONLY };
+    }
+    const result = await step.run(call);
+    if (!result) return { state: "skipped", summary: step.unset };
+    const { problem, ...rest } = result;
+    return problem ? { ...rest, state: "error", problem, summary: inEnglish(problem) } : { ...rest, state: "ok" };
+  }
+
+  /** As a step, it must not run at the same time as the job that does the same. */
+  private async runStep({ kind, prompt, pass }: PipelineStep, call: StepCall, signal: AbortSignal): Promise<StepEnd> {
+    const { job } = STEPS[kind];
+    const unlock = job ? lockJob(this.db, job) : () => {};
+    if (!unlock) return { state: "skipped", summary: ALREADY };
+    try {
+      return await this.work(kind, { ...call, prompt, pass, signal });
+    } catch (error) {
+      const known = textOf(error);
+      if (signal.aborted && isStop(error)) return signal.reason === "user" || signal.reason === "incognito" ? { state: "stopped" } : { state: "interrupted" };
+      return { state: "error", summary: error instanceof Error ? error.message : String(error), ...(known && { problem: known }) };
+    } finally {
+      unlock();
+    }
+  }
+
+  private async runSteps(job: SchedulerJob, hub: MemoryHub, startedAt: string, { runId, steps }: ReturnType<Pipelines["begin"]>): Promise<SchedulerRunRecord> {
+    const stop = new AbortController(), call = { db: this.db, hub, work: {} };
+    this.running.set(job.id, stop);
+    this.startedAt.set(job.id, startedAt);
+    if (this.halted) stop.abort("halt");
+    const ends: (StepEnd & { step: PipelineStep })[] = [];
+    let failed = false;
+    try {
+      for (const [position, step] of steps.entries()) {
+        if (!step.enabled) continue;
+        // Another program on this workspace can have run the job.
+        if (!stop.signal.aborted && isIncognito(this.db)) stop.abort("incognito");
+        let end: StepEnd;
+        if (failed) end = { state: "not_run", summary: "Not run, because a step before it failed." satisfies RunText };
+        else if (stop.signal.aborted) end = { state: "not_run", summary: "Not run, because the run ended before that." satisfies RunText };
+        else {
+          this.pipelines.start(runId, position);
+          const done: StepCall["done"] = ({ problem: _, ...result }) => this.pipelines.end(runId, position, { ...result, state: "ok" });
+          const isOn = () => this.pipelines.read(job.id).steps.some(({ id, enabled }) => id === step.id && enabled);
+          end = await this.runStep(step, { ...call, run: { runId, position }, done, isOn }, stop.signal);
+          failed = end.state === "error" && step.onFailure === "stop";
+        }
+        this.pipelines.end(runId, position, end);
+        ends.push({ ...end, step });
+      }
+    } finally {
+      this.running.delete(job.id);
+      this.startedAt.delete(job.id);
+    }
+    const cut = !failed && ends.some(({ state }) => state === "stopped" || state === "interrupted" || state === "not_run");
+    const errors = ends.filter(({ state }) => state === "error").map(({ step, summary }) => (step.prompt ? `${step.prompt.name}: ${summary}` : summary));
+    const said = ends.filter(({ state, summary }) => state === "ok" || summary === READ_ONLY || summary === ALREADY).map(({ summary }) => summary);
+    const byUser = stop.signal.reason === "user" || stop.signal.reason === "incognito";
+    return this.finish(job, {
+      id: runId, startedAt, ...(steps.length && { steps: steps.length }), metrics: runMetrics(ends),
+      status: errors.length || cut && !byUser ? "error" : cut ? "stopped" : "ok",
+      summary: [...new Set([
+        ...errors, ...(cut ? [stop.signal.reason === "incognito" ? "Solum went incognito in the middle of this run." : stoppedBy(byUser), `Finished steps: ${ends.filter(isDone).length} of ${ends.length}.`] : []), ...said,
+      ])].join("\n") || ("Nothing had to be done." satisfies RunText),
+    });
+  }
+
+  /** The caller holds the job's lock, so a run that is still open is one that nobody works on. */
+  private settleHeld(jobId: string) {
+    if (!this.pipelines.open(jobId)) return;
+    this.db.transaction(() => {
+      const job = this.find(jobId), run = job && this.pipelines.settle(job);
+      if (run) this.note(run);
+    });
+  }
+
+  private settle(jobId: string) {
+    if (this.running.has(jobId) || !this.pipelines.open(jobId)) return;
+    const unlock = lockJob(this.db, jobId);
+    if (!unlock) return;
+    try {
+      this.settleHeld(jobId);
+    } finally {
+      unlock();
+    }
+  }
+
+  /** Undefined for a job without steps. */
+  pipeline(jobId: string): PipelineView | undefined {
+    const job = this.find(jobId);
+    if (!job || !hasSteps(job)) return undefined;
+    this.settle(jobId);
+    return this.pipelines.view(jobId);
+  }
+
+  savePipeline(jobId: string, version: number, steps: unknown) {
+    const passes = new ForestPasses(this.db), kept = this.pipelines.read(jobId).steps;
+    // One that is only moved or switched can have a yes from before. It does nothing then, and says why.
+    this.pipelines.save(jobId, version, steps, ({ kind, pass }) => {
+      const was = kept.find((step) => step.kind === kind)?.pass;
+      if (pass && !(was?.yes === pass.yes && was.modelId === pass.modelId) && !passes.allowed(STEPS[kind].pass!, pass)) throw told(Error, "Stale yes: the forest, the agent or the model is another one now. Look at this step and say yes again.");
+    });
+  }
+  resetPipeline(jobId: string, version: number) { this.pipelines.reset(jobId, version); }
+
+  /** What each step did, with its log. Undefined when there is no such run. */
+  runDetail(jobId: string, runId: string): RunDetail | undefined {
+    const open = this.pipelines.open(jobId);
+    if (open?.runId === runId) return { id: runId, startedAt: open.startedAt, steps: this.pipelines.stepsOf(runId) };
+    const simpleStart=this.simpleRunIds.get(jobId)===runId&&this.startedAt.get(jobId);
+    if(simpleStart)return {id:runId,startedAt:simpleStart,steps:[]};
+    const row = this.db.sqlite.prepare(`${RUNS} WHERE id = ? AND job_id = ?`).get(runId, jobId);
+    return row && { id: runId, startedAt: row.started_at as string, run: toRun(row), steps: this.pipelines.stepsOf(runId) };
+  }
+
+  /** Ends a run after the step that is at work, or in the middle of it when a model is asked. */
+  stopRun(jobId: string): void {
+    const stop = this.running.get(jobId);
+    if (stop) return stop.abort("user");
+    this.settle(jobId);
+    throw this.pipelines.open(jobId) ? told(Error, "Job is run by another program that uses this workspace, so it cannot be stopped from here.") : told(Error, "Job is not running any more.");
+  }
+
+  /** For the beginning of an incognito session. A step that asks a model ends at once, any other one when it is done. */
+  rest(): number {
+    for (const stop of this.running.values()) stop.abort("incognito");
+    return this.running.size;
+  }
+
+  /** For the end of Solum: no further step begins. */
+  halt(): void {
+    this.halted = true;
+    for (const stop of this.running.values()) stop.abort("halt");
   }
 }
 
@@ -455,6 +666,8 @@ export function startScheduler(
 ): () => Promise<void> {
   let current: Promise<unknown> | undefined;
   const check = () => {
+    // Also during a long run, because the days and months of budgets go by the same zone.
+    followTimeZone();
     current ??= (async () => {
       const hub = await getHub();
       if (hub) await engine.runDue(hub);
@@ -465,6 +678,7 @@ export function startScheduler(
   check();
   return async () => {
     clearInterval(timer);
+    engine.halt();
     await current;
   };
 }
@@ -477,105 +691,13 @@ async function memoryRevision(hub: MemoryHub): Promise<string | null> {
   return status && !status.problem ? JSON.stringify([status.kind, status.rootDir, status.currentRevision]) : null;
 }
 
-const maintenance: SchedulerJob["type"][] = ["nightly_maintenance", "retrieval_eval", "answer_eval"];
-
-async function execute(job: SchedulerJob, hub: MemoryHub): Promise<Result> {
+async function brief(hub: MemoryHub): Promise<StepEnd> {
   hub.requireReachable();
-  if (maintenance.includes(job.type) && (await hub.status()).readOnly) {
-    return { summary: "Skipped. The connected memory is maintained outside Solum.", metrics: {} };
-  }
-  switch (job.type) {
-    case "nightly_maintenance": return compact(hub);
-    case "retrieval_eval": return evaluate(hub, false);
-    case "answer_eval": return evaluate(hub, true);
-    case "brief": {
-      const { fileCount, pendingProposals } = await hub.status();
-      const latest = (await hub.timeline()).slice(-3).map(entry => entry.title);
-      return {
-        summary: [`${fileCount} memory pages and ${pendingProposals} pending proposals.`, ...latest].join("\n"),
-        metrics: { fileCount, pendingProposals },
-      };
-    }
-    default: throw new Error("No local handler for " + job.type);
-  }
-}
-
-async function compact(hub: MemoryHub): Promise<Result> {
-  const { currentRevision, kind } = await hub.status();
-  const pages = await hub.exportEntries();
-  const notes = pages.filter(entry => entry.layer === "daily")
-    .sort((a, b) => noteDate(b).localeCompare(noteDate(a))).slice(0, 7);
-  const lines = new Map<string, string>();
-  let scanned = 0;
-  for (const note of notes) {
-    for (const raw of note.content.split(/\r?\n/)) {
-      const line = raw.trim().replace(/^[-*+]\s+/, "");
-      if (!line || /^#\s/.test(line)) continue;
-      scanned++;
-      const key = line.toLowerCase().replace(/\s+/g, " ");
-      if (!lines.has(key)) lines.set(key, line);
-    }
-  }
-  const facts = [...lines.values()].slice(0, 30);
-  const metrics = { notesRead: notes.length, duplicatesRemoved: scanned - lines.size, facts: facts.length };
-  if (!facts.length) return { summary: "No daily notes to compact.", metrics: { ...metrics, proposalsCreated: 0 } };
-  const date = new Date().toISOString().slice(0, 10);
-  const path = (kind === "llm-wiki" ? "topics/" : "") + "03-mtm/nightly/" + date + ".md";
-  const content = ["# Daily highlights " + date, "", ...facts.map(line => "- " + line.slice(0, 500))].join("\n");
-  // Approved before. Without this, a job that waits for a change would propose it again after every approval.
-  if (pages.some(page => page.path === path && page.content.trim() === content.trim())) {
-    return { summary: "The highlights are up to date.", metrics: { ...metrics, proposalsCreated: 0 } };
-  }
-  // An unrelated write leaves an earlier proposal valid, so reuse it unless its own page changed.
-  const existing = (await hub.listProposals()).find(p => p.path === path && p.content === content &&
-    p.status === "pending" && !p.stale);
-  const proposal = existing ?? await hub.proposeWrite({
-    path, layer: "mtm", mode: "replace", content, baseRevision: currentRevision,
-    authorModel: "solum-local", provenance: "tool_output", evidenceRefs: notes.map(note => note.path),
-  });
+  const { fileCount, pendingProposals } = await hub.status();
+  const latest = (await hub.timeline()).slice(-3).map(entry => entry.title);
   return {
-    summary: `Compacted ${notes.length} daily notes into ${facts.length} highlights for owner review.`,
-    metrics: { ...metrics, proposalsCreated: existing ? 0 : 1, proposalId: proposal.id },
-  };
-}
-
-function noteDate(note: MemoryExportEntry) {
-  return note.path.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? note.updatedAt;
-}
-
-const untrusted: ProvenanceTag[] = ["web", "mail", "message", "notification", "ocr", "file", "tool_output", "agent_service"];
-
-async function evaluate(hub: MemoryHub, answers: boolean): Promise<Result> {
-  const entries = await hub.exportEntries();
-  const cases = entries.filter(page => page.content.trim() && page.path !== "log.md").slice(0, 12);
-  let top1 = 0, top3 = 0, hit5 = 0, grounded = 0;
-  for (const page of cases) {
-    const query = page.content.split(/\r?\n/).find(line => line.trim() && !line.startsWith("#")) ?? page.title;
-    const hits = await hub.search(query.split(/\s+/).slice(0, 6).join(" "), { limit: 5 });
-    const rank = hits.findIndex(hit => hit.path === page.path);
-    if (rank === 0) top1++;
-    if (rank >= 0 && rank < 3) top3++;
-    if (rank >= 0 && rank < 5) hit5++;
-    if (!answers) continue;
-    const snippets = hits.slice(0, 3).map(hit => hit.excerpt);
-    const { reply } = await generateAssistantReply({
-      message: "What does the workspace say about " + page.title + "?",
-      modelId: "solum-local", contextSnippets: snippets, recordStats: { total: 0, tasks: 0, projects: 0, events: 0 },
-    });
-    const evidence = hits.find(hit => hit.path === page.path)?.excerpt;
-    if (evidence && page.content.includes(evidence) && reply.includes(evidence)) grounded++;
-  }
-  const pct = (count: number) => cases.length ? Math.round(count * 10000 / cases.length) / 100 : 0;
-  if (answers) {
-    const rejected = untrusted.filter(tag => !trustedWrite(tag)).length;
-    if (rejected !== untrusted.length) throw new Error("Untrusted provenance authorized a memory write");
-    return {
-      summary: `${grounded}/${cases.length} answers cited stored evidence. Rejected ${rejected} untrusted sources.`,
-      metrics: { cases: cases.length, groundedPct: pct(grounded), untrustedRejected: rejected, provenanceChecks: untrusted.length },
-    };
-  }
-  return {
-    summary: `Top 1 ${pct(top1)}%, top 3 ${pct(top3)}%, hit at 5 ${pct(hit5)}% across ${cases.length} queries.`,
-    metrics: { cases: cases.length, top1Pct: pct(top1), top3Pct: pct(top3), hit5Pct: pct(hit5) },
+    state: "ok",
+    summary: [`${fileCount} memory pages and ${pendingProposals} pending proposals.`, ...latest].join("\n"),
+    metrics: { fileCount, pendingProposals },
   };
 }

@@ -117,9 +117,15 @@ it("lets what the user wants last win over a setup that is on its way", async ()
     expect((await setUp({ conversations: "asked" })).status).toBe(200);
     writeFileSync(join(dir, "hold"), ""); const builds = () => lines("log").filter(([command]) => command === "index").length, before = builds();
     const late = setUp({ root: join(dir, `late ${index}`) });
-    await vi.waitFor(() => expect(builds()).toBeGreaterThan(before));
-    expect((await choose()).status).toBe(200);
-    rmSync(join(dir, "hold"));
+    // This fixture starts many child processes under load. Wait for the
+    // actual index admission, and always drain the held request on failure.
+    try {
+      await vi.waitFor(() => expect(builds()).toBeGreaterThan(before), { timeout: 5_000 });
+      expect((await choose()).status).toBe(200);
+    } finally {
+      rmSync(join(dir, "hold"), { force: true });
+      await late.catch(() => {});
+    }
     expect(await late).toMatchObject({ status: 409, data: { text: { key: expect.stringContaining("something else was chosen meanwhile") } } });
     const dirs = ctx.db.getSetting<Record<string, string>>("memory.connectedDirs");
     expect([ctx.memoryHub.getAdapter("memory-forest").rootDir, ctx.forest.info()?.dir, dirs?.["memory-forest"]]).toEqual(
