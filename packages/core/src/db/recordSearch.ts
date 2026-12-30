@@ -40,6 +40,8 @@ export interface RecordSearchFilters {
   type?: RecordType;
   /** Restrict to actual saved meeting events, not arbitrary calendar events. */
   meeting?:true;
+  /** False leaves out what was captured of the screen, which is usually most of all that is kept. */
+  captures?: false;
   /** The app a capture came from. */
   app?: string;
   since?: string;
@@ -57,6 +59,8 @@ export interface RecordSearchHit {
   excerpt: string;
   /** False when the words are only in the title, the app or a tag. */
   inText: boolean;
+  /** The line of the text that the excerpt is from, counted from 1. */
+  line?: number;
   score: number;
 }
 
@@ -88,7 +92,7 @@ const toSaved = (row: Row): SavedSearch => ({
 
 const SAVED = "SELECT s.*, (SELECT COUNT(*) FROM saved_search_hits h WHERE h.search_id = s.id) AS hit_count FROM saved_searches s";
 
-function conditions({ type, app, since, until, meeting }: RecordSearchFilters) {
+function conditions({ type, captures, app, since, until, meeting }: RecordSearchFilters) {
   const clauses: string[] = [];
   const params: SQLInputValue[] = [];
   const filter = (clause: string, value: SQLInputValue | undefined) => {
@@ -98,7 +102,12 @@ function conditions({ type, app, since, until, meeting }: RecordSearchFilters) {
   };
   filter("r.type = ?", type);
   filter("json_extract(r.properties, '$.kind') = ?",meeting?"meeting":undefined);
-  filter("lower(json_extract(r.properties, '$.appName')) = lower(?)", app);
+  if (captures === false) clauses.push("r.type <> 'capture'");
+  // The system can give the name of an app in parts of letters, where a person or a model writes whole ones.
+  if (app !== undefined) {
+    clauses.push("lower(json_extract(r.properties, '$.appName')) IN (lower(?), lower(?))");
+    params.push(app.normalize("NFC"), app.normalize("NFD"));
+  }
   filter(`${HAPPENED_MS} >= ?`, since && toMillis(since));
   filter(`${HAPPENED_MS} <= ?`, until && toMillis(until, true));
   return { clauses, params };
@@ -118,13 +127,13 @@ export class RecordSearch {
   }
 
   /** Best first. Records that were added or changed since the last search are indexed before it. */
-  async search(query: string, { type, app, since, until, meeting, limit = 50 }: RecordSearchFilters & { limit?: number } = {}): Promise<RecordSearchHit[]> {
+  async search(query: string, { limit = 50, ...filters }: RecordSearchFilters & { limit?: number } = {}): Promise<RecordSearchHit[]> {
     const wanted = queryTerms(query);
     if (!wanted.length) return [];
     await this.catchUp();
 
     const match = matching(wanted);
-    const { clauses, params } = conditions({ type, app, since, until, meeting });
+    const { clauses, params } = conditions(filters);
 
     const found = this.db.sqlite
       .prepare(
@@ -235,6 +244,7 @@ export class RecordSearch {
         ...(row.app !== null && { app: String(row.app) }),
         excerpt: excerptAround(text, best?.at ?? 0),
         inText: best !== undefined,
+        ...(best && { line: best.line + 1 }),
         score,
       }];
     });

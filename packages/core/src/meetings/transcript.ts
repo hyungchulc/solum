@@ -89,6 +89,18 @@ export function transcriptOf(body: string): SpokenLine[] {
   });
 }
 
+/** At which line of the text of a record, counted from 1, something was said that has a time in the recording. */
+export function transcriptPlaces(body: string): Map<number, number> {
+  const at = place(body, TRANSCRIPT_HEADINGS), places = new Map<number, number>();
+  if (!at) return places;
+  const before = body.slice(0, at.start).split("\n").length;
+  for (const [index, row] of body.slice(at.start, at.end).split("\n").entries()) {
+    const item = ITEM.exec(row.trimEnd());
+    if (item?.[3] !== undefined && item[5]) places.set(before + index, msOf(item));
+  }
+  return places;
+}
+
 /** The text of the record with this transcript in place of the one it had. Everything else in it stays as it is. */
 export function withTranscript(body: string, lines: readonly SpokenLine[], heading: string): string {
   const at = place(body, TRANSCRIPT_HEADINGS), section = `## ${heading}\n\n${lines.map(written).join("\n")}\n`;
