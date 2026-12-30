@@ -30,7 +30,7 @@ export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:Mes
   'privacy.homeLocalOnly':['Privacy & Security','Keep Home chats on this computer'], 'privacy.homeWebSearch':['Privacy & Security','Allow automatic web search in Home'],
   'privacy.privateMode':['Privacy & Security','Private mode'], 'privacy.privateLocalOnly':['Privacy & Security','Only models on this computer'],
   'privacy.privateNames':['Privacy & Security','Names and words to take out'],
-  'advanced.dataRetentionDays':['Advanced','Keep captures for (days)'], 'advanced.shrinkCapturePicturesDays':['Advanced','Shrink old capture pictures (days)'], 'advanced.soundRetentionDays':['Advanced','Keep the sound of meetings for (days)'], 'advanced.trashRetentionDays':['Advanced','Keep the trash for (days)'],
+  'advanced.dataRetentionDays':['Advanced','Keep captures for (days)'], 'advanced.shrinkCapturePicturesDays':['Advanced','Shrink old capture pictures (days)'], 'advanced.soundRetentionDays':['Advanced','Keep the sound of meetings for (days)'], 'advanced.trashRetentionDays':['Advanced','Keep the trash for (days)'], 'advanced.versionRetentionDays':['Advanced','Keep earlier versions of memory pages for (days)'],
 }
 
 /** Makes, checks and restores backups in the folder that the user has chosen. `folder` is the stored one, so a change is read again. */
