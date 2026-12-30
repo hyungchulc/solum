@@ -5920,4 +5920,5 @@ export const ko = {
   "Out of reach now: {services}.": "지금 읽을 수 없는 서비스: {services}.",
   "Its tools cannot be used until then.": "그때까지 이 서버의 도구를 쓸 수 없습니다.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}”을(를) 마지막으로 읽은 시각은 {time}입니다. 그 뒤에 바뀐 내용은 여기에 없습니다.",
+  "This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.": "이 채팅은 이 컴퓨터에만 남습니다. 메모는 다른 메모와 같아서, 메모를 검색할 수 있는 AI가 찾을 수 있습니다.",
 } satisfies Record<MessageKey, string>

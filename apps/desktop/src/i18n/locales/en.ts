@@ -5918,5 +5918,6 @@ export const en = {
   "Out of reach now: {services}.": "Out of reach now: {services}.",
   "Its tools cannot be used until then.": "Its tools cannot be used until then.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}” was last read {time}. What has changed there since is missing here.",
+  "This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.": "This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.",
 } as const
 export type MessageKey = keyof typeof en

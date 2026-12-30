@@ -33,6 +33,7 @@ import {
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
+import { noteAsked } from "./noteAsked.js";
 import { sourceRules, type SourceFilter } from "./homeSources.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
@@ -1466,7 +1467,7 @@ async function noAiReason(ctx:SolumContext,chosen:string):Promise<keyof typeof N
 
 type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   contextSnippets:string[]; recordStats:ChatRequest["recordStats"];
-  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string; change?:HomeChange; project?:ProjectDecision;
+  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string; /** Told by the form of the message, so no AI was needed and it may be a turn that stays here. */ noteHere?:boolean; change?:HomeChange; project?:ProjectDecision;
 };
 /** The labels of sources in an answer, without those of sources that nobody has given it. */
 function withLabels(text:string,{records,memories}:HomeReadResult,cited?:(record:number)=>void):string{
@@ -1518,10 +1519,22 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // By account, because one that was added always runs in Manual.
   const actsFor=(id:string)=>turn&&mayAct(ctx.db,ledgerOf(atAccount(id)),turn);
   const answerApart=turn&&((id:string)=>!!actsFor(id)?.acts);
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check)
+  // Where a model elsewhere can judge the message, that one decides about a note. Otherwise only a request in plain form is one.
+  const own=directReply&&conversationId&&!ctx.recoveryOnly?noteAsked(message):undefined;
+  const ownNote=(by:string,routing?:HomeReadResult["routing"])=>own===undefined?undefined:{reply:"Saved as a note.",modelUsed:by,...(routing&&{routing}),contextSnippets:[],recordStats:{total:0,tasks:0,projects:0,events:0},note:own,noteHere:true};
+  const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||chosen.startsWith("ollama/")?ownNote(LOCAL_MODEL):undefined;
+  if(noted)return noted;
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check).catch(error=>{
+      // Nobody has got it, so nobody can judge it either.
+      if(own!==undefined&&error instanceof ModelError&&error.unsent&&error.kind!=="stopped")return undefined;
+      throw error;
+    })
     :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,directReply:true,situation,allow,fromEarlierDay:earlierDay},signal,requireCurrent):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
+  // Auto has found nobody elsewhere, or nobody could be reached.
+  const late=canonicalHome&&(!run||run.note===undefined&&(run.modelId===LOCAL_MODEL||run.onDevice))?ownNote(run?.modelId??LOCAL_MODEL,run?.routing):undefined;
+  if(late)return late;
   // Before anything is taken from it, because a page that has changed is read again here. An answer that is there already was checked with it.
   if(!run?.directReply)await run?.revalidate();
   // In a session, memory is searched only when the user allows it (reads). Otherwise main's admission holds: the canonical
@@ -2029,16 +2042,17 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
   }
   const { reply, modelUsed, usage, usageId, pages, routing, rules, web, generatedDashboard, contextSnippets, memoryContext, recordContext, readSteps } = answer, allSteps=[...steps,...(readSteps??[])];
   if (answer.note !== undefined || answer.change) {
+    const here = !!answer.noteHere && !answer.change;
     const over = () => new HttpError(409, answer.change ? "The change is no longer part of a direct current turn. Nothing was changed." : "The note is no longer part of a direct current turn. Nothing was saved.");
-    if (!canonicalToken || !conversationId || take || onDevice || steps.length || files.length || ctx.recoveryOnly || !homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)) throw over();
-    if(getSettings(ctx.db).privacy.homeLocalOnly)throw over();
+    if (!canonicalToken || !conversationId || take || onDevice && !here || steps.length || files.length || ctx.recoveryOnly || !homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message,here)) throw over();
+    if(!here&&getSettings(ctx.db).privacy.homeLocalOnly)throw over();
     // What is saved or changed and the turn that shows it are stored together or not at all, so a message that is sent once does it once.
     const saved = ctx.db.transaction(() => {
-      if(!home||home.localOnly||getSettings(ctx.db).privacy.homeLocalOnly||!homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message))throw over();
+      if(!home||!here&&(home.localOnly||getSettings(ctx.db).privacy.homeLocalOnly)||!homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message,here))throw over();
       requireHomePolicy(ctx.db,home);
       const step = answer.change ? changeStep(makeChange(ctx.db, answer.change)) : noteStep(ctx, answer.note!), withReceipt: ToolStep[] = [...allSteps, step];
       const chats = new Conversations(ctx.db), conversation = chats.addInTransaction(conversationId, { message, reply, modelId, modelUsed, routing, tools: withReceipt, onDevice, context: [], files: [] }, undefined,
-        () => homeConversation(ctx).store.canPlan(canonicalToken, conversationId,message));
+        () => homeConversation(ctx).store.canPlan(canonicalToken, conversationId,message,here));
       // Thrown and not returned, so that the note or the change goes too.
       if (!conversation) throw new HttpError(409, "The shared turn was cancelled. No answer was stored.");
       if (step.savedNote) new RecordTrash(ctx.db).registerSavedNote(step.savedNote.recordId,step.savedNote.receiptId,conversationId);

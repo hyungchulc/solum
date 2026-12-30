@@ -5920,4 +5920,5 @@ export const ja = {
   "Out of reach now: {services}.": "いま読めないサービス: {services}。",
   "Its tools cannot be used until then.": "それまで、このサーバーのツールは使えません。",
   "“{name}” was last read {time}. What has changed there since is missing here.": "「{name}」を最後に読んだのは {time} です。それ以降の変更はここにありません。",
+  "This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.": "この会話はこのコンピューターに残ります。ノートはほかのノートと同じ扱いなので、ノートを検索できるAIが見つけることがあります。",
 } satisfies Record<MessageKey, string>

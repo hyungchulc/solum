@@ -530,7 +530,7 @@ export async function runRouted(
     }
   }
   throw reasons.length ? Object.assign(told(ModelError, "No model in your Auto list could answer. {reasons}", { reasons }, offline ? "offline" : "failed"), unsent && { unsent })
-    : told(ModelError, "Auto has no models to ask. Add some in Settings.");
+    : Object.assign(told(ModelError, "Auto has no models to ask. Add some in Settings."), { unsent: true as const });
 }
 
 /** Answers a chat message with the chosen model, or with Auto's pick, and records every call. */

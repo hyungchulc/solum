@@ -196,7 +196,7 @@ export class RecordTrash {
     const {sqlite}=this.db;
     if(!sqlite.isTransaction)throw new Error("Saved note receipt requires its transaction.");
     const record=sqlite.prepare("SELECT * FROM records WHERE id=? AND type='note' AND provenance='user_direct'").get(recordId);
-    const turn=sqlite.prepare("SELECT id FROM conversation_turns WHERE conversation_id=? AND imported=0 AND on_device=0 ORDER BY id DESC LIMIT 1").get(conversationId);
+    const turn=sqlite.prepare("SELECT id FROM conversation_turns WHERE conversation_id=? AND imported=0 ORDER BY id DESC LIMIT 1").get(conversationId);
     if(!record||!turn||!this.hasReceipt(Number(turn.id),recordId,receiptId))throw new Error("Saved note receipt is unavailable.");
     sqlite.prepare("INSERT INTO chat_note_origins(receipt_id,turn_id,original_id,record_id,digest) VALUES(?,?,?,?,?)")
       .run(receiptId,turn.id!,recordId,recordId,createHash("sha256").update(JSON.stringify(record)).digest("hex"));
@@ -205,7 +205,7 @@ export class RecordTrash {
     const {sqlite}=this.db;
     if(!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='home_conversation'").get())return false;
     return !!sqlite.prepare(`SELECT 1 FROM conversation_turns t JOIN home_conversation h ON h.conversation_id=t.conversation_id,
-      json_each(t.tools) step WHERE t.id=? AND t.imported=0 AND t.on_device=0
+      json_each(t.tools) step WHERE t.id=? AND t.imported=0
       AND json_extract(step.value,'$.savedNote.recordId')=? AND json_extract(step.value,'$.savedNote.receiptId')=?
       AND json_extract(step.value,'$.server')='Solum' AND json_extract(step.value,'$.tool')='save_note'`).get(turnId,recordId,receiptId);
   }
