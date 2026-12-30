@@ -7,7 +7,7 @@ import { fields, RecordHistory, useFieldText } from './RecordHistory'
 import { DirectiveWarning } from './DirectiveWarning'
 import { RecordLinks } from './RecordLinks'
 import { RecordProperties } from './RecordProperties'
-import { TaskRoutingControl } from './TaskRoutingControl'
+import { NewTaskTarget, TaskRoutingControl } from './TaskRoutingControl'
 import type { TaskExecutionTargetSpec } from '../../../../packages/core/src/db/taskRouting'
 import type { RecordTaskRoutingDecision } from '../../../../packages/core/src/db/taskRoutingStore'
 import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/taskRouting'
@@ -67,6 +67,7 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
   /** Notes are shown as they look until the user wants to change them. */
   const [writing,setWriting]=useState(!record?.body)
   const [properties,setProperties]=useState(record?.properties??{})
+  const [target,setTarget]=useState<TaskExecutionTargetSpec>({target:'auto'})
   /** What waits for the user to say whether the draft may go. */
   const [leaving,setLeaving]=useState<{go:()=>void}>()
   const before=useRef<Element|null>(null)
@@ -134,7 +135,8 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
     const date=day===initialDay?initial:initial&&days?later(initial,days):day||undefined
     const isEvent=type==='event'
     if(!record||!seen.current) {
-      if(await run('save',()=>api.create({...common,body,...(Object.keys(properties).length>0&&{properties}),provenance:'user_direct',...(isEvent?{startAt:date}:{dueAt:date})}))) close()
+      const chosen=type==='task'&&target.target!=='auto'?{taskExecutionTarget:serializeTaskExecutionTarget(target)}:{}, own={...properties,...chosen}
+      if(await run('save',()=>api.create({...common,body,...(Object.keys(own).length>0&&{properties:own}),provenance:'user_direct',...(isEvent?{startAt:date}:{dueAt:date})}))) close()
       return
     }
     const base=seen.current
@@ -173,6 +175,7 @@ function Form({record,records,flagDirectives,close,open,refresh,restart}:Props &
       {flagDirectives&&record&&record.provenance!=='user_direct'&&<DirectiveWarning text={record.title+'\n'+body}/>}
       {record?.type==='capture'&&typeof properties.secretsRemoved==='number'&&<p className="muted">{t('Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.',{count:new Intl.NumberFormat(locale).format(properties.secretsRemoved)})}</p>}
       {record?.type==='task'&&type==='task'&&<TaskRoutingControl recordId={record.id} blocked={changed||!!conflict} busy={!!busy} save={saveRouting}/> }
+      {!record&&type==='task'&&<NewTaskTarget value={target} change={next=>{setTarget(next);change()}}/>}
       <RecordProperties values={type==='task'?Object.fromEntries(Object.entries(properties).filter(([key])=>key!=='taskExecutionTarget')):properties} change={values=>{setProperties(type==='task'&&Object.hasOwn(properties,'taskExecutionTarget')?{...values,taskExecutionTarget:properties.taskExecutionTarget}:values);change()}} records={records} fixed={record?.type==='capture'} reserved={type==='task'?['taskExecutionTarget']:[]}/>
       {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
       {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={changed?undefined:open}/>}

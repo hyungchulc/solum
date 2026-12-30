@@ -44,9 +44,10 @@ const CHANGES: Record<string, Change> = {
   db_create_record: {
     action: "create_record", keepMs: DAY, target: () => "create_record",
     shown: (_ctx, record: Omit<CreateRecordInput, "provenance">) => ({ kind: "record", record }),
+    // With the name that the agent gave itself, as the user has seen it in the question. What it asks for can hold no properties of its own.
     // The question that the user said yes to is the receipt.
     make: ({ db }, input: Omit<CreateRecordInput, "provenance">, { id, way, agent }) => {
-      const record = db.createRecord({ ...input, provenance: "agent_service" });
+      const record = db.createRecord({ ...input, provenance: "agent_service", ...(agent && { properties: { agent } }) });
       new ChangeReceipts(db).created(record.id, way, { by: "agent", way, ...(agent && { name: agent }) }, id);
       return { record };
     },

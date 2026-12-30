@@ -50,8 +50,11 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const isLocal=(id:string)=>isChoosing(id)||id==='solum-local'||models?.some(item=>item.id===id&&item.kind==='local')===true
   const requestedModel=draft.modelId??defaultModel
   const model=requestedModel&&localOnly&&!isLocal(requestedModel)?'auto':requestedModel
-  const allowedModels=models?.filter(item=>!localOnly||isLocal(item.id))??[]
   const available=!!model&&availabilityOfChoice(models??[],model)&&(!localOnly||isLocal(model))
+  // Only what the daemon said for this window: Home asks for the yes itself, and there it can be given.
+  const unasked=(id:string)=>currentInventory?.models.find(item=>item.id===id)?.learns===true
+  const needsYes=!!model&&unasked(model)
+  const allowedModels=(models??[]).filter(item=>!localOnly||isLocal(item.id)).map(item=>unasked(item.id)?{...item,available:false,name:item.name+' · '+t('May learn from what you send')}:item)
   const friendly=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):models?.find(item=>item.id===id)?.name??({claude:'Claude',codex:'Codex',agy:'Gemini',grok:'Grok','cursor-agent':'Cursor',opencode:'OpenCode','solum-local':'Solum Local'} as Record<string,string>)[id]??(id.startsWith('ollama/')?id.slice(7)+' (Ollama)':id)
   const [pending,setPending]=useState(false),[sending,setSending]=useState(false),[failure,setFailure]=useState('')
   const operating=useRef(false),submitting=useRef(false),alive=useRef(true)
@@ -97,7 +100,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     finally{if(alive.current){await refresh();setPending(false)}operating.current=false}
   }
   const send=async()=>{
-    if(submitting.current||!ready||!available||conflict||(snapshot?.active&&snapshot.active.phase!=='interrupted')||snapshot?.queue.length||!draft.value.trim())return
+    if(submitting.current||!ready||!available||needsYes||conflict||(snapshot?.active&&snapshot.active.phase!=='interrupted')||snapshot?.queue.length||!draft.value.trim())return
     const clicked={value:draft.value.trim(),modelId:model!==requestedModel?model:draft.modelId,effort:model!==requestedModel?undefined:draft.effort,attachmentIds:[...draft.attachmentIds],onDevice:localOnly}
     submitting.current=true;setSending(true);setFailure('')
     try {
@@ -139,9 +142,10 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       <div className="actions">
         {models&&defaultModel&&model?<HomeModelControls models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
         {localOnly&&<span className="muted">{t('Only on this computer')}</span>}
-        <button type="submit" className="btn primary" disabled={!ready||!available||pending||sending||conflict||!!(snapshot?.active&&snapshot.active.phase!=='interrupted')||!!snapshot?.queue.length||!draft.value.trim()}>{t('Ask')}</button>
+        <button type="submit" className="btn primary" disabled={!ready||!available||needsYes||pending||sending||conflict||!!(snapshot?.active&&snapshot.active.phase!=='interrupted')||!!snapshot?.queue.length||!draft.value.trim()}>{t('Ask')}</button>
       </div>
-      {models&&model&&!available&&<p className="muted" role="status">{t(model==='solum-local'?'Connect a language model to ask your assistant. See Help under “Connect a model”.':'Unavailable')}</p>}
+      {models&&model&&!available&&<p className="muted" role="status">{t(model==='solum-local'?'Connect a language model to ask your assistant. See Help under “Connect a model”.':'This model is not available now. Choose another one here. What you wrote stays.')}</p>}
+      {model&&available&&needsYes&&<p className="muted" role="status">{t('{model} may learn from what you send. Choose it in Home first, where you can agree to that. What you wrote stays.',{model:friendly(model)})}</p>}
       {modelError&&<p role="alert">{modelError}</p>}
       {saving&&<span role="status" className="muted">{t('Saving…')}</span>}
       {(failure||error)&&<p role="alert">{failure||error}</p>}

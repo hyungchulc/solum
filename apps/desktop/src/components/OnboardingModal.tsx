@@ -215,10 +215,18 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     </header>
     <div ref={scroll} className="setup-scroll">
     {/* Beside the steps, so that an installation goes on while another one is looked at. */}
-    {found&&<ConnectAi clis={found.clis} checked={found.signInChecked&&!detecting} shown={step===0} onBusy={setInstalling} ready={id=>{
-      // Whoever has just installed one wants that one.
-      picked.current=true;setModel(id)
-      suggested.current=look(true)
+    {found&&<ConnectAi clis={found.clis} checked={found.signInChecked&&!detecting} shown={step===0} onBusy={setInstalling} ready={(id,unasked)=>{
+      // Whoever has just installed one wants that one, when Solum can ask it.
+      const one=!unasked&&id!=='opencode'
+      if(one){picked.current=true;setModel(id)}
+      const looked=look(true)
+      // OpenCode is there with its models, so it is the first one that needs no yes to its terms.
+      suggested.current=one||unasked?looked:looked.then(async start=>{
+        const {models,settings}=await api.bootstrap()
+        const free=models.find(item=>item.id.startsWith('opencode/')&&item.available&&!needsLearnConsent(models,settings.models?.learnsConsent,item.id))?.id
+        if(!free||picked.current||!alive.current)return start
+        setModel(free);return free
+      }).catch(()=>undefined)
     }}/>}
     {step===0 && <div className="space-y-4">
       <p className="muted">{t('Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.')}</p>
