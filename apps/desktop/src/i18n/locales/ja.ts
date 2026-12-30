@@ -4580,4 +4580,7 @@ export const ja = {
   "Show again": "再表示",
   "Show {model} again": "{model}を再表示",
   "Model discovery": "モデルの検出",
-  "Tell me about new models": "新しいモデルの通知",} satisfies Record<MessageKey, string>
+  "Tell me about new models": "新しいモデルの通知",
+  "Copies of meeting sound": "会議の音声のコピー",
+  "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "中断された文字起こしが、録音のコピーをワークスペースに残しています。Solum は削除できなかったか、自分が作ったものだと確認できませんでした。名前は「Solum の削除の準備」に表示されます。自分で削除する場合は、先に Solum を終了してください。元の録音には影響しません。",
+} satisfies Record<MessageKey, string>

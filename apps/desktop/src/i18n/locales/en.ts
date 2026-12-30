@@ -4578,5 +4578,8 @@ export const en = {
   "Show again": "Show again",
   "Show {model} again": "Show {model} again",
   "Model discovery": "Model discovery",
-  "Tell me about new models": "Tell me about new models",} as const
+  "Tell me about new models": "Tell me about new models",
+  "Copies of meeting sound": "Copies of meeting sound",
+  "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.",
+} as const
 export type MessageKey = keyof typeof en
