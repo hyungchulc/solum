@@ -122,6 +122,7 @@ describe("the lines at the top of a note", () => {
     const values = {
       plain: "Plan for May", date: "2026-05-03", yes: "yes", number: "42", real: 42, half: -0.5, big: 1e21, truth: "true", not: false, none: null, blank: "", lines: "a\nb: c\n", quote: 'a "b" \\c', hash: "a #b",
       list: ["a", "b, c", "1", ""], mixed: [1, "a", null], empty: [], nested: { a: { b: [1, 2] } }, "odd: key": "x", "2026": 1, "#k": "- x", korean: "한글 값", link: "[[a]]", brace: "{a}", star: "*a", __proto__x: 1,
+      slide: "one\u2028two\u2029three: 3", slides: ["a\u2028b", "c"], "key\u2028": "d",
     };
     const { front, body } = splitFront(frontText(Object.entries(values)) + "\n Body");
     expect(Object.fromEntries(front)).toEqual(values);
