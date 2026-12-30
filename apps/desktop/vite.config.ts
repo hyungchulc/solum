@@ -16,7 +16,7 @@ export default defineConfig({
   // keep their larger timeout. Hooks here also wait on real processes (pipeline.test.tsx's afterEach
   // kills the real solumd and waits for it to exit; its beforeEach already declares 20 s), so the hook
   // default of 10 s gets the same headroom.
-  test: { testTimeout: 15_000, hookTimeout: 15_000, pool: "forks", poolOptions: { forks: { execArgv: ["--no-experimental-webstorage"] } } },
+  test: { setupFiles: ["./src/testSetup.ts"], testTimeout: 15_000, hookTimeout: 15_000, pool: "forks", poolOptions: { forks: { execArgv: ["--no-experimental-webstorage"] } } },
   server: {
     port: 1420,
     strictPort: true,
