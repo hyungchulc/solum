@@ -452,9 +452,8 @@ describe("a public address with Tailscale Funnel", () => {
     const next = await createSolumContext({ workspaceDir: path.join(dir, "other"), port: 0 });
     try {
       const { token } = next.inbox.add("other", "Mine"); expect(await knock(port, token)).toBe(401);
-      await next.inboxServer.start(); expect(next.inboxServer.status()).toMatchObject({ open: false, url }); expect(await knock(port, token)).toBe(401);
-      // Nothing opens by itself: the user's press at the exact port and address opens it again.
-      await next.inboxServer.change({ enabled: true, port, url }); expect(next.inboxServer.status()).toMatchObject({ open: true, url }); expect(await knock(port, token)).toBe(200);
+      // The user has approved exactly this port and address, and nothing has changed since. So it opens again by itself.
+      await next.inboxServer.start(); expect(next.inboxServer.status()).toMatchObject({ open: true, url }); expect(await knock(port, token)).toBe(200); expect(await knock(port)).toBe(401);
       // Without an address there is nothing to keep it for.
       set({ config: null }); await next.inboxServer.change({ url: "" }); await next.inboxServer.close(); await vi.waitFor(async () => expect(await knock(port)).toBeUndefined(), 5_000);
     } finally { next.inbox.setDoor({ url: "" }); await next.inboxServer.close(); await next.funnel.stop(); next.db.close(); }
