@@ -982,7 +982,7 @@ export const api = {
   commit:(proposalId:string) => post<{revisionId:string;path:string}>('memory/commit',{proposalId}),
   reject:(proposalId:string) => post<{proposal:MemoryProposal}>('memory/reject',{proposalId}),
   toggleJob:(key:string,enabled:boolean) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/toggle',{enabled}),
-  run:(key:string) => post<{run:SchedulerRunRecord;job:SchedulerJob}>('scheduler/'+id(key)+'/run'),
+  run:(key:string) => request<{run:SchedulerRunRecord;job:SchedulerJob}>('scheduler/'+id(key)+'/run','POST',{},undefined,ASKED),
   saveRules:(rules:ExclusionRules) => request<{exclusionRules:ExclusionRules}>('security/exclusions','PUT',rules),
   async testGate(input:Omit<ExecutionGateRequest,'actor'|'summary'>) {
     return (await post<{decision:ExecutionGateDecision}>('security/test-gate',input)).decision
