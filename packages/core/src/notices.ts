@@ -16,7 +16,7 @@ import { foundModels, MODEL_UPDATES_FILE, readModelUpdatesFile, type FoundModels
 import { isOnce } from "./scheduler/cron.js";
 import { OwnJobs } from "./scheduler/ownJobs.js";
 import { AgentAsks } from "./security/agentAsks.js";
-import { outages, type JobState, type Outage } from "./scheduler/outages.js";
+import { outages, type JobState, type Outage as JobOutage } from "./scheduler/outages.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, RunLate, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
@@ -187,11 +187,11 @@ export class Notices {
     });
     // Usually nothing fails. Then there is no need to go through all runs.
     if (!failing) return { notices: [...notices, ...lates.values()], held };
-    const { found, held: off } = outages(this.db, lowScore, (id) => jobs.get(id)?.state, cutOff), groups = new Map<string, Outage[]>();
+    const { found, held: off } = outages(this.db, lowScore, (id) => jobs.get(id)?.state, cutOff), groups = new Map<string, JobOutage[]>();
     for (const id of off) held.add(id);
     for (const outage of found) groups.set(outage.id, [...groups.get(outage.id) ?? [], outage]);
     for (const [id, group] of groups) {
-      const [last, ...others] = group.sort((a, b) => b.at.localeCompare(a.at)) as [Outage, ...Outage[]], { at, last: run, summary, signIn, score } = last, { job } = jobs.get(last.jobId)!;
+      const [last, ...others] = group.sort((a, b) => b.at.localeCompare(a.at)) as [JobOutage, ...JobOutage[]], { at, last: run, summary, signIn, score } = last, { job } = jobs.get(last.jobId)!;
       notices.push(score !== undefined ? { id, kind: "eval_low", at, run, job, score, mark } : {
         id, kind: "job_failed", at, run, job, summary, since: group.map(({ since }) => since).sort()[0]!, runs: group.reduce((sum, { runs }) => sum + runs, 0),
         ...(others.length && { others: others.map(({ jobId }) => jobs.get(jobId)!.job) }), ...(signIn && { signIn }),
