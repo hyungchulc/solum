@@ -9,6 +9,7 @@ import { useApi } from '../workspace'
 import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { settingsTabs } from './SettingsModal'
 import { AssistantAvatar } from './AssistantIdentity'
+import { LayoutDashboard } from 'lucide-react'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { helpTopics, type HelpPlace } from '../help'
 import { jobName } from '../i18n/jobLabels'
@@ -73,7 +74,7 @@ interface Item {
 const views = [
   { label: 'Home', icon: House }, { label: 'One DB', icon: Database }, { label: 'Memory', icon: Trees }, { label: 'Meetings', icon: Users },
   { label: 'Scheduler', icon: CalendarClock }, { label: 'Rules', icon: ScrollText }, { label: 'Connections', icon: Plug },
-  { label: 'Usage', icon: BarChart3 }, { label: 'Security', icon: ShieldCheck },
+  { label: 'Usage', icon: BarChart3 }, { label: 'Security', icon: ShieldCheck }, { label: 'Dashboard', icon: LayoutDashboard },
 ] as const
 
 const groupLabels = {
