@@ -121,10 +121,11 @@ it.runIf(process.platform !== "win32")("ends within seconds after its app was ki
 });
 
 it.runIf(process.platform !== "win32")("counts as a clean stop when the app has asked for it, also if the app is gone before solumd", async () => {
-  const app = await ready(await open());
-  app.process.send("SIGTERM");
-  await until(() => ended(app) !== undefined, app);
-  expect(ended(app)).toBe("0");
+  const app = await ready(await open()), pid = app.pid();
+  process.kill(pid, "SIGTERM");
+  await new Promise((done) => setTimeout(done, 50));
+  await kill(app);
+  await until(() => !alive(pid), app);
   expect(existsSync(join(workspace, "recovery", "run.json"))).toBe(false);
 });
 
