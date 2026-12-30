@@ -41,7 +41,7 @@ What was decided while building it: a workspace that had Auto before keeps it as
 | Decision | Impact on Solum |
 |---|---|
 | **The board is not the first view for everybody** | A table comes first, for the reasons below. |
-| **"Made by" is worked out, not stored** | `madeBy` in `recordViews.ts` reads the provenance first, which nobody can change later, and then what each source writes into its records. It is a filter, an order and, while asked for, a column. |
+| **"Made by" is worked out, not stored** | `madeBy` in `recordViews.ts` reads the provenance first, which nobody can choose later, and then what each source writes into its records. It is a filter, an order and, while asked for, a column. |
 | **No second switch for a source** | **Settings → Connections → What adds records by itself** says how each source stands and leads to its own switch. |
 
 Why the board is not the default for everybody:
@@ -58,14 +58,14 @@ What makes records without a press for each one:
 
 | Source | What the record says | A second run | The switch |
 |---|---|---|---|
-| Calendars | Provenance `web`, `calendar`, `calendarEvent` and `link` | The same event stays one record | Each account and calendar, in Connections |
+| Calendars and task lists | Provenance `web`, `calendar`, `calendarEvent` or `calendarTask`, and `link` | The same event or task stays one record | Each account, calendar and list, in Connections |
 | Paired devices | `device` with its name; the id begins with `device-` | The same note under the same key is saved once | The door, and the right of each device, in Connections |
-| App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them. A plugin can search before it adds, and adds only when one of its commands or panels runs | The plugin and its permission to add records, in Connections |
+| App plugins | Provenance `tool_output`, `plugin` with its id | Solum does not compare them unless the plugin gives a key. A plugin adds only when one of its commands, panels or jobs runs | The plugin and its permission to add records, in Connections |
 | Agents over MCP | Provenance `agent_service`, and since this change `agent` with the name it gave itself | Each one waits for a yes. The same call within a day does nothing again | The gate, or the MCP server, in Settings |
 | Tasks proposed in Home | `taskAdmissionId`, which leads to the plan | The same message makes one task | Settings → Models → Automatically propose Tasks |
 | Capture of the screen | Provenance `ocr`, `source`, `appName`, `capturedAt` | One picture is taken in once | Settings → Advanced. This version captures nothing yet |
 
-Not in this list: messengers and scheduled jobs make no records. No meeting is recorded by itself. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
+Not in this list: messengers and the scheduled jobs of Solum itself make no records. A record of the user takes the provenance `web` once its words were changed at a calendar server, and then counts as "Another source". No meeting is recorded by itself. "Make a note" in the chat, quick capture, a recording and an import are started by the user each time, so they count as "You" or "Import". A note from the chat has its way back to the conversation in the chat and not on the record.
 
 ## Architecture Decision Records (ADRs)
 

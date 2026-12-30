@@ -54,13 +54,17 @@ import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { ApiKeyInfo, ApiVendorId } from '../../../packages/core/src/models/apiVendors'
-import type { CalendarAccountInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
 import type { AppleContactsHits, AppleContactsStatus, FoundAppleContact } from '../../../packages/core/src/connectors/appleContacts'
+import type { AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft } from '../../../packages/core/src/connectors/appleMail'
+import type { AppleMailDraft } from '../../../packages/core/src/connectors/appleMailDraft'
 import type { AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus } from '../../../packages/core/src/connectors/appleNotes'
+import type { CalendarAccountInfo, CalendarInfo, NewCalendarAccount } from '../../../packages/core/src/calendar/calendars'
+import type { EventWritingChange } from '../../../packages/core/src/calendar/eventWriting'
+import type { TaskListChange, TaskListInfo } from '../../../packages/core/src/calendar/taskLists'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
 import type { AppPluginInfo, AppPluginPreview } from '../../../packages/core/src/appPlugins/appPlugins'
-import type { PluginBlock, PluginField, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
+import type { PluginBlock, PluginField, PluginGap, PluginPermission, PluginView } from '../../../packages/core/src/appPlugins/sdk'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
 import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
@@ -136,10 +140,10 @@ export type * from '../../../packages/core/src/types'
 export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
 export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
 export type HiddenKind = OutboundKind
-export type { AppleContactsHits, AppleContactsStatus, FoundAppleContact, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { AppleContactsHits, AppleContactsStatus, FoundAppleContact, AppleMailbox, AppleMailHits, AppleMailStatus, FoundAppleMail, OpenAppleMail, PutAppleMailDraft, AppleNotesFolder, AppleNotesHits, AppleNotesPreview, AppleNotesStatus, TaskListChange, TaskListInfo, CalendarAccountInfo, CalendarInfo, EventWritingChange, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
-export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView }
+export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginGap, PluginPermission, PluginView }
 export type { Permission, PermissionList, PermissionLogEntry }
 export type { Discarded, HeldChat, IncognitoEnded, IncognitoState }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
@@ -755,7 +759,7 @@ export const api = {
   releaseSkill: (key:string,folder:SkillsState['folders'][number]['id']) => request<{state:SkillsState}>('skills/'+id(key)+'/places/'+folder,'DELETE'),
   calendars: () => request<{accounts:CalendarAccountInfo[]}>('calendars'),
   addCalendar: (account:NewCalendarAccount) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
-  changeCalendar: (key:string,change:{enabled:boolean}|{calendar:string;chosen:boolean}|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
+  changeCalendar: (key:string,change:{enabled:boolean}|({calendar:string}&({chosen:boolean}|EventWritingChange))|({taskList:string}&TaskListChange)|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
   removeCalendar: (key:string,records:'keep'|'trash') => request<{removed:boolean}>('calendars/'+id(key)+'?records='+records,'DELETE',undefined,undefined,ASKED),
   lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
   /** Answers at once, while it reads. */
@@ -775,6 +779,15 @@ export const api = {
   searchAppleContacts: (query:string,signal?:AbortSignal) => request<{hits:AppleContactsHits}>('apple-contacts/search','POST',{query},signal,ASKED),
   stopAppleContacts: () => request<{status:AppleContactsStatus}>('apple-contacts/stop','POST',{},undefined,ASKED),
   disconnectAppleContacts: () => request<{status:AppleContactsStatus}>('apple-contacts','DELETE',undefined,undefined,ASKED),
+  /** And for Apple Mail. `draftInAppleMail` opens a draft there. Nothing here sends one. */
+  appleMail: () => request<{status:AppleMailStatus}>('apple-mail'),
+  appleMailboxes: (signal?:AbortSignal) => request<{mailboxes:AppleMailbox[];status:AppleMailStatus}>('apple-mail/mailboxes','POST',{},signal,ASKED),
+  chooseAppleMailboxes: (mailboxes:string[]) => request<{status:AppleMailStatus}>('apple-mail/mailboxes','PUT',{mailboxes},undefined,ASKED),
+  searchAppleMail: (query:string,signal?:AbortSignal) => request<{hits:AppleMailHits}>('apple-mail/search','POST',{query},signal,ASKED),
+  openAppleMail: (mail:number,signal?:AbortSignal) => request<{mail:OpenAppleMail}>('apple-mail/open','POST',{id:mail},signal,ASKED),
+  draftInAppleMail: (draft:AppleMailDraft,signal?:AbortSignal) => request<{draft:PutAppleMailDraft}>('apple-mail/draft','POST',draft,signal,ASKED),
+  stopAppleMail: () => request<{status:AppleMailStatus}>('apple-mail/stop','POST',{},undefined,ASKED),
+  disconnectAppleMail: () => request<{status:AppleMailStatus}>('apple-mail','DELETE',undefined,undefined,ASKED),
   mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
   refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),
@@ -785,7 +798,7 @@ export const api = {
   /** Reads the folder and runs nothing. */
   previewAppPlugin: (dir:string) => post<{preview:AppPluginPreview}>('app-plugins/preview',{dir}),
   /** Only as it was shown. solumd refuses when a file is another one by now. */
-  addAppPlugin: ({dir,digest}:AppPluginPreview) => request<{plugin:AppPluginInfo}>('app-plugins','POST',{dir,digest},undefined,ASKED),
+  addAppPlugin: ({dir,digest,look}:AppPluginPreview) => request<{plugin:AppPluginInfo}>('app-plugins','POST',{dir,digest,look},undefined,ASKED),
   switchAppPlugin: (key:string,enabled:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{enabled},undefined,ASKED),
   allowAppPlugin: (key:string,permission:PluginPermission,allowed:boolean) => request<{plugin:AppPluginInfo}>('app-plugins/'+id(key),'PATCH',{permission,allowed},undefined,ASKED),
   removeAppPlugin: (key:string) => request<{removed:boolean}>('app-plugins/'+id(key),'DELETE'),
@@ -879,6 +892,8 @@ export const api = {
   retryAutoSummary: (record:string,language:string)=>request<MeetingSpeechState>('records/'+id(record)+'/auto-summary/retry','POST',{language},undefined,ASKED),
   cancelAutoSummary: (record:string)=>post<MeetingSpeechState>('records/'+id(record)+'/auto-summary/cancel'),
   claimMeetingNotice: (record:string)=>post<{claimed:boolean}>('records/'+id(record)+'/auto-summary/notice'),
+  makeMeetingTasks: (key:string,todos:string[]) => post<{made:{id:string;updatedAt:string}[];there:number}>('records/'+id(key)+'/todos',{todos}),
+  undoMeetingTasks: (key:string,made:{id:string;updatedAt:string}[]) => post<{undone:number;kept:number}>('records/'+id(key)+'/todos/undo',{ids:made.map(task=>task.id),updatedAt:made.map(task=>task.updatedAt)}),
   summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
   audio: (attachment:string,signal?:AbortSignal) => fileAddress(attachment,signal),
   /** The recording that is being made, here or in another window. */
@@ -989,6 +1004,11 @@ export const api = {
   checkForest:(phrase:boolean) => request<{report:ForestReport}>('forest/doctor','POST',{phrase},undefined,ASKED),
   bringToForest:() => request<{brought:number}>('forest/bring','POST',{},undefined,ASKED),
   leaveForest:() => request<ForestStatus>('forest','DELETE',undefined,undefined,ASKED),
+  /** Which agent may read which pages. The card looks at every row of an answer itself before it shows one. */
+  forestGrants:(signal?:AbortSignal) => request<unknown>('forest-grants','GET',undefined,signal),
+  allowForestAgent:(agentId:string,wanted:object) => request<unknown>('forest-grants/'+id(agentId),'PUT',wanted,undefined,ASKED),
+  revokeForestAgent:(agentId:string) => request<unknown>('forest-grants/'+id(agentId)+'/revoke','POST',{},undefined,ASKED),
+  declineForestAgent:(agentId:string) => request<unknown>('forest-grants/'+id(agentId)+'/decline','POST',{},undefined,ASKED),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
   addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload},undefined,ASKED),
