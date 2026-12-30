@@ -213,6 +213,16 @@ describe("connector accounts API (#521)", () => {
     expect(fake.requests).toEqual([]);
   });
 
+  it("requires an absent client for initial-only setup and never overwrites an existing client",async()=>{
+    const first=await ok("PUT","/api/connectors/google/client",{clientId:CLIENT_ID,clientSecret:CLIENT_SECRET,initialOnly:true});
+    expect(first.client).toMatchObject({configured:true,clientId:CLIENT_ID,hasClientSecret:true});
+    const next=await call("PUT","/api/connectors/google/client",{clientId:"different.apps.googleusercontent.com",initialOnly:true});
+    expect(next.status).toBe(409);
+    const current=googleOf(await ok("GET","/api/connectors"));
+    expect(current.client).toMatchObject({configured:true,clientId:CLIENT_ID,hasClientSecret:true});
+    expect(JSON.stringify(next.data)).not.toContain(CLIENT_SECRET);
+  });
+
   it("saves the user's Google OAuth client into Credentials only, answers without the secret, and refuses bad input with 400", async () => {
     const before = ctx.db.listAudit({ limit: 500 }).length;
     const invalid: unknown[] = [
