@@ -153,7 +153,7 @@ describe("a run", () => {
     // By hand before that, it does not use the time up.
     expect(await engine.runJobNow(id, hub)).toMatchObject({ status: "ok" });
     at("2026-12-31T05:00:00Z");
-    expect(await engine.runDue(hub)).toMatchObject([{ jobId: id, status: "ok", summary: expect.stringContaining("It ran later than planned") }]);
+    expect(await engine.runDue(hub)).toMatchObject([{ jobId: id, status: "ok", late: { due: "2026-12-30T23:00:00.000Z" } }]);
     expect(await engine.getJob(id)).toMatchObject({ enabled: false });
     expect(await engine.runDue(hub)).toEqual([]);
     await expect(engine.toggleJob(id, true)).rejects.toThrow("over or never comes");
@@ -165,11 +165,33 @@ describe("a run", () => {
   it("catches up on the latest missed time only, once, also after a crash", async () => {
     const { id } = make();
     at("2027-01-03T03:00:00Z");
-    expect(await engine.runDue(hub)).toMatchObject([{ jobId: id, summary: expect.stringContaining("later than planned") }]);
+    expect(await engine.runDue(hub)).toMatchObject([{ jobId: id, late: { due: "2027-01-02T23:00:00.000Z", missed: 3 } }]);
     const again = new SchedulerEngine(db);
     await again.init();
     expect(await again.runDue(hub)).toEqual([]);
     expect(asked()).toHaveLength(1);
+  });
+
+  it("says when it was planned and why it came late, in its run and in the notices, also when that was its only time", async () => {
+    const { id: daily } = make({ result: { note: true, notice: false } }), { id: once } = make({ name: "Once", schedule: "@once 2026-12-31T09:00" });
+    at("2026-12-31T05:00:00Z");
+    const later = new SchedulerEngine(db), until = "2026-12-31T05:00:00.000Z";
+    later.look(new Date());
+    const [first, second] = await later.runDue(hub);
+    expect(first).toMatchObject({ jobId: daily, status: "ok", late: { due: "2026-12-30T23:00:00.000Z", why: "started", until } });
+    expect(second).toMatchObject({ jobId: once, status: "ok", late: { due: "2026-12-31T00:00:00.000Z", why: "started", until } });
+    // Only there, not in other words in the summary too.
+    expect(first!.summary).not.toContain("later than planned");
+    expect(later.runDetail(once, second!.id)!.run!.late).toEqual(second!.late);
+    expect(await later.getJob(once)).toMatchObject({ enabled: false });
+    const { notices } = await new Notices(db, hub).list();
+    expect(notices).toHaveLength(2);
+    expect(notices).toContainEqual({ id: `late:started:${until}`, kind: "jobs_late", at: second!.finishedAt, seen: false, why: "started", until, jobs: [
+      { id: daily, type: "own", name: "Plan of the day", run: first!.id, due: "2026-12-30T23:00:00.000Z" }, { id: once, type: "own", name: "Once", run: second!.id, due: "2026-12-31T00:00:00.000Z" }] });
+    expect(notices).toContainEqual(expect.objectContaining({ kind: "job_done", run: second!.id, job: { id: once, type: "own", name: "Once" } }));
+    // A pause holds back what is about its times, and not the answer.
+    updateSettings(db, { scheduler: { enabled: false } });
+    expect((await new Notices(db, hub).list()).notices.map(({ kind }) => kind)).toEqual(["job_done"]);
   });
 
   it("does nothing while the job or the schedule is off or Solum is incognito, and nothing twice from two programs", async () => {
