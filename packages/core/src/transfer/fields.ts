@@ -35,7 +35,8 @@ export function parseCsv(text: string): string[][] {
       if (c !== '"') cell += c;
       else if (all[i + 1] === '"') cell += all[++i];
       else quoted = false;
-    } else if (c === '"') quoted = true;
+      // Only at the start of a cell. Within one, it is what somebody wrote, such as the inches in 27" screen.
+    } else if (c === '"' && !cell.trim()) quoted = true;
     else if (c === "," || c === "\n" || c === "\r") {
       row.push(cell);
       cell = "";

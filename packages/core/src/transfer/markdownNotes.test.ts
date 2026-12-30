@@ -170,6 +170,8 @@ describe("names and dates", () => {
 
   it("of a table can be quoted", () => {
     expect(parseCsv('a,"b,c","d""e"\r\n1,"2\n3",\n\n')).toEqual([["a", "b,c", 'd"e'], ["1", "2\n3", ""]]);
+    // An inch or a word in quotation marks within a cell takes none of the rows after it.
+    expect(parseCsv('Name,Size\nScreen,27" wide\nThe "old" desk, "80, 60"\nLamp,3"\n')).toEqual([["Name", "Size"], ["Screen", '27" wide'], ['The "old" desk', " 80, 60"], ["Lamp", '3"']]);
   });
 });
 
