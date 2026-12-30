@@ -2,6 +2,7 @@ import type { CaptionLanguage } from "./captions/captions.js";
 import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
 import type { SolumText } from "./texts.js";
+import type { AccountRow } from "./models/accountIds.js";
 import type { MemoryPageOutline } from "./memory/links.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
@@ -443,6 +444,8 @@ export interface ModelProviderInfo {
   efforts?: readonly Effort[];
   /** Whether Solum can tell the program which of its models to use. */
   takesModel?: boolean;
+  /** One account of the program, for the order of Auto and for names. It is no model that can be picked for a message. */
+  account?: AccountRow;
 }
 
 export interface ChannelAdapterInfo {
@@ -500,6 +503,28 @@ export interface RepriseMigrationReport {
   /** The user stopped it. Another import goes on from there. */
   stopped?: true;
   errors: string[];
+}
+
+/** How much an import from Reprise would bring, before it begins. */
+export interface RepriseSize {
+  encrypted: boolean;
+  /** The library itself, with all texts in it. */
+  libraryBytes: number;
+  /** Missing where only the import can tell. */
+  screens?: number;
+  transcripts?: number;
+  pictures: { count: number; bytes: number };
+  recordings: { count: number; bytes: number };
+  /** Movies of old screens, which stay with Reprise. */
+  movies: { count: number; bytes: number };
+  /** Files that an earlier import has brought. They are not counted above. */
+  here: number;
+  /** A folder could not be looked at, so there can be more. */
+  unread: boolean;
+  /** At most, on the drive of the workspace: without the files, and with them. */
+  needs: { text: number; files: number };
+  /** Null when it is not known. */
+  freeBytes: number | null;
 }
 
 /** An import of a library that solumd does while the user goes on working. */

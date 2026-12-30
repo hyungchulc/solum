@@ -99,6 +99,11 @@ The PR body carries one line per touched group under `## Hot files`:
   (`<who agreed>`, TBD) fails the check.
 - **test** is the guard test that covers the change, named by its repo path. It must exist in the repository.
 
+The locale catalogs conflict in nearly every merge, because everybody adds rows at their end. In the middle of a
+`git merge`, `node scripts/merge-catalogs.mjs` settles the three files by key and stages them; a row that both sides
+changed differently is named and left to you. Before you push new texts, `node scripts/merge-catalogs.mjs --place`
+moves them to a place of your branch in the middle, where the rows of others do not conflict with them.
+
 The observe-only merge queue prints a `hot <groups>` line for open pull requests that touch a hot file (see
 [`docs/review-flow.md`](docs/review-flow.md)). The hint is advisory, like every other observer signal; the check
 itself is the author's.

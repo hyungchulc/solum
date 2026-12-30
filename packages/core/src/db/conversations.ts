@@ -4,6 +4,7 @@ import { checkedChatRecordContext, decodeChatRecordContext, type ChatRecordConte
 import type { ChatWeb } from "../models/chatSources.js";
 import type { ToolStep } from "../models/chatTools.js";
 import type { Routing } from "../models/routing.js";
+import { dropChatFiles } from "./chatFiles.js";
 import { addColumn, type OneDb } from "./oneDb.js";
 import { holds } from "./searchIndex.js";
 import { told } from "../texts.js";
@@ -88,6 +89,7 @@ export interface Conversation {
 export interface ConversationTurn {
   /** Missing before it is kept. */
   id?: number;
+  /** Empty in one that Solum adds by itself, such as the results of a Task. */
   message: string;
   reply: string;
   modelUsed: string;
@@ -258,7 +260,7 @@ export class Conversations {
     return this.get(id);
   }
 
-  /** With the files that were attached in it, unless a record or another conversation has them too. */
+  /** With the files and folders that were attached in it, unless a record or another conversation has them too. */
   delete(id: string, admit?: () => void): boolean {
     const deleted = this.db.transaction(() => { admit?.(); return this.remove(id); });
     if (deleted) {
@@ -273,7 +275,7 @@ export class Conversations {
     const files = [...this.turns(id), ...this.db.sqlite.prepare("SELECT files FROM chat_queue WHERE conversation_id = ?").all(id).map((row) => ({ files: JSON.parse(row.files as string) as ConversationTurn["files"] }))]
       .flatMap((said) => said.files.map((file) => file.id));
     if (!this.db.sqlite.prepare("DELETE FROM conversations WHERE id = ?").run(id).changes) return false;
-    this.dropFiles(files);
+    dropChatFiles(this.db, files);
     // The chat's text leaves the database here, so the scrub mark goes in with the same transaction.
     this.db.markScrubNeeded();
     return true;
@@ -285,14 +287,7 @@ export class Conversations {
     const of = "FROM conversation_turns WHERE conversation_id = ? AND id IN (SELECT value FROM json_each(?))", which = JSON.stringify(turns);
     const files = this.db.sqlite.prepare(`SELECT files ${of}`).all(id, which).flatMap((row) => (JSON.parse(row.files as string) as ConversationTurn["files"]).map((file) => file.id));
     if (this.db.sqlite.prepare(`DELETE ${of}`).run(id, which).changes) this.db.markScrubNeeded();
-    this.dropFiles(files);
-  }
-
-  private dropFiles(files: readonly string[]): void {
-    const remove = this.db.sqlite.prepare(`DELETE FROM attachments WHERE id = ? AND record_id IS NULL AND NOT EXISTS (
-      SELECT 1 FROM conversation_turns, json_each(files) WHERE json_extract(value, '$.id') = attachments.id) AND NOT EXISTS (
-      SELECT 1 FROM chat_queue, json_each(files) WHERE json_extract(value, '$.id') = attachments.id)`);
-    for (const file of files) remove.run(file);
+    dropChatFiles(this.db, files);
   }
 }
 
@@ -315,7 +310,7 @@ export function historyOf(all: readonly ConversationTurn[], onDevice: boolean): 
     left -= size;
   }
   return kept.reverse().flatMap(({ message, reply, imported }) => ([{ from: "user", text: message }, { from: "assistant", text: reply }] as const)
-    .flatMap((said): EarlierMessage[] => (imported ? said.text ? [{ ...said, imported }] : [] : [said])));
+    .flatMap((said): EarlierMessage[] => (imported ? said.text ? [{ ...said, imported }] : [] : said.from === "user" && !said.text ? [] : [said])));
 }
 
 /** The first line of what began it. */

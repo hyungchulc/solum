@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Copy, Download, RefreshCw } from 'lucide-react'
-import { PRIVACY_SUMMARY_TEXTS, privacySummaryLine, privacySummaryMarkdown, type PrivacyGroup, type PrivacySummary, type PrivacySummaryItem, type PrivacyTag } from '../../../../packages/core/src/privacy/privacySummary'
+import { privacySummaryLine, privacySummaryMarkdown, privacySummaryText, type PrivacyGroup, type PrivacySummary, type PrivacySummaryItem, type PrivacyTag, type PrivacyTextKey } from '../../../../packages/core/src/privacy/privacySummary'
 import { SETTINGS_SECTIONS } from '../../../../packages/core/src/settings/settings'
 import type { SettingsSection, SolumSettings } from '../api'
 import { formatMoment, useI18n } from '../i18n'
@@ -42,7 +42,7 @@ export function PrivacyOverview({ settings, open, openSent }: { settings: SolumS
   }
   useEffect(() => { void load(); return () => { pending.current?.abort(); pending.current = undefined } }, [settings])
 
-  const text = (key: keyof typeof PRIVACY_SUMMARY_TEXTS) => PRIVACY_SUMMARY_TEXTS[key][locale]
+  const text = (key: PrivacyTextKey) => privacySummaryText(key, locale)
   const save = async (made: PrivacySummary,trusted:boolean) => {
     const name = `solum-privacy-${made.generatedAt.slice(0, 10)}.md`
     try { const saved=await saveFile(api,name,new Blob([privacySummaryMarkdown(made,locale)],{type:'text/markdown;charset=utf-8'}),trusted)
