@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  DashboardSummaryCards, type DashboardModelSuggestions, type DashboardSectionUnavailable, type DashboardSummary,
-  type DashboardSummaryLoader,
+  CLI_PROBE_COUNT_BOUND, DashboardSummaryCards, type DashboardModelSuggestions, type DashboardSectionUnavailable,
+  type DashboardSummary, type DashboardSummaryLoader,
 } from './components/DashboardSummaryCards'
 import { formatMoment, initializeI18n } from './i18n'
 
@@ -166,19 +168,52 @@ describe('DashboardSummaryCards', () => {
     expect(within(card('connections')).queryByText('Google services readable')).toBeNull()
   })
 
-  it('shows a personal workspace without team policies, and safe zeros for a malformed section', async () => {
+  it('shows a personal workspace without team policies, but a malformed section is unknown — not zero, Default or personal', async () => {
     const summary = full()
     summary.teamRbac = { available: true, teamEnabled: false, hasActivePolicy: false, policyCount: 0, membershipCount: 0 }
     summary.layouts = { available: true } as unknown as DashboardSummary['layouts']
-    summary.taskRouting = { available: true } as unknown as DashboardSummary['taskRouting']
-    mount(vi.fn(async () => summary))
+    summary.taskRouting = { available: true, audit: { total: '12', last24h: 0, last7d: 0, lastDecidedAt: null } } as unknown as DashboardSummary['taskRouting']
+    summary.connections = { available: true, connectedServices: null, activeGrants: 2, google: { available: false } } as unknown as DashboardSummary['connections']
+    const view = mount(vi.fn(async () => summary))
     await screen.findByText('Team access')
     expect(within(card('teamRbac')).getByText('Personal workspace — no team policies.')).toBeTruthy()
     expect(within(card('teamRbac')).queryByText('Policy active')).toBeNull()
-    expect(rowValue('layouts', 'Sidebar layout')).toBe('Default')
-    expect(rowValue('layouts', 'Dashboard layout')).toBe('Default')
-    expect(rowValue('taskRouting', 'Decisions')).toBe('0')
-    expect(rowValue('taskRouting', 'Last decided')).toBe('Never')
+    for (const [section, title] of [['layouts', 'Workspace layouts'], ['taskRouting', 'Task routing'], ['connections', 'Connections']] as const) {
+      expect(card(section).getAttribute('data-available')).toBe('false')
+      expect(card(section).textContent).toBe(`${title}Unavailable`)
+      expect(within(card(section)).queryByText(/Default|Decisions|Connected services/)).toBeNull()
+    }
+    view.unmount()
+
+    // A team section with a non-boolean teamEnabled is unavailable, not "personal workspace".
+    const broken = full()
+    broken.teamRbac = { available: true, teamEnabled: 'no', hasActivePolicy: false, policyCount: 0, membershipCount: 0 } as unknown as DashboardSummary['teamRbac']
+    mount(vi.fn(async () => broken))
+    await screen.findByText('Team access')
+    expect(card('teamRbac').getAttribute('data-available')).toBe('false')
+    expect(card('teamRbac').textContent).toBe('Team accessUnavailable')
+    expect(within(card('teamRbac')).queryByText('Personal workspace — no team policies.')).toBeNull()
+  })
+
+  it('does not present a bounded probe count as an exact total, and tells never apart from unknown', async () => {
+    const bounded = full()
+    bounded.cliPermissions = { available: true, manual: 2, auto: 1, bypass: 0, probesCount: CLI_PROBE_COUNT_BOUND, lastProbedAt: null }
+    const loader = vi.fn(async () => bounded)
+    const view = mount(loader)
+    await screen.findByText('CLI permissions')
+    expect(rowValue('cliPermissions', 'Capability probes')).toBe('500 or more')
+    expect(rowValue('cliPermissions', 'Last probe')).toBe('Never')
+
+    const below = full()
+    below.cliPermissions = { available: true, manual: 2, auto: 1, bypass: 0, probesCount: 499, lastProbedAt: 'not-a-date' }
+    view.rerender(<DashboardSummaryCards loadSummary={vi.fn(async () => below)} workspaceKey="second" />)
+    await waitFor(() => expect(rowValue('cliPermissions', 'Capability probes')).toBe('499'))
+    expect(rowValue('cliPermissions', 'Last probe')).toBe('Unknown')
+
+    // The bound is the core probe-history limit the daemon bounds an orphan snapshot at.
+    const source = readFileSync(join(import.meta.dirname, '../../../packages/core/src/models/cliPermissionStore.ts'), 'utf8')
+    const max = Number(/export const CLI_PERMISSION_PROBES_LIMITS = \{ default: \d+, max: (\d+) \}/.exec(source)?.[1])
+    expect(CLI_PROBE_COUNT_BOUND).toBe(max)
   })
 
   it('shows a generic failure — never the error text — when the load rejects, and retries on Try again', async () => {
@@ -239,5 +274,57 @@ describe('DashboardSummaryCards', () => {
     await waitFor(() => expect(rowValue('forestProposals', 'Pending')).toBe('1'))
     expect(loader).toHaveBeenCalledTimes(4)
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('aborts and clears the previous source when the loader or workspace key changes, and ignores its late answer', async () => {
+    const old = deferred<DashboardSummary>()
+    let oldSignal: AbortSignal | undefined
+    const oldLoader = vi.fn((signal?: AbortSignal) => { oldSignal = signal; return old.promise })
+    const view = mount(oldLoader)
+    await screen.findByRole('status')
+
+    const fresh = deferred<DashboardSummary>()
+    const newLoader = vi.fn(() => fresh.promise)
+    view.rerender(<DashboardSummaryCards loadSummary={newLoader} workspaceKey="workspace-b" />)
+    expect(oldSignal?.aborted).toBe(true)
+    await waitFor(() => expect(newLoader).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('region', { name: 'Dashboard summary' }).getAttribute('aria-busy')).toBe('true')
+
+    // The previous source answers late: its summary is not shown.
+    await act(async () => { old.resolve(full()) })
+    expect(screen.queryByRole('article')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('Loading…')
+
+    const next = full()
+    next.forestProposals = { available: true, pending: 7, approved: 0, rejected: 0 }
+    await act(async () => { fresh.resolve(next) })
+    await waitFor(() => expect(rowValue('forestProposals', 'Pending')).toBe('7'))
+  })
+
+  it('leaves no counts from the previous workspace when the new one fails, and retries only the new source', async () => {
+    const oldSummary = full()
+    oldSummary.forestProposals = { available: true, pending: 3, approved: 5, rejected: 1 }
+    const oldLoader = vi.fn(async () => oldSummary)
+    const newLoader = vi.fn(async (): Promise<DashboardSummary> => { throw new Error('SQLITE_BUSY /Users/hyungchul/other.db secret') })
+    const view = mount(oldLoader)
+    await screen.findByText('Memory Forest proposals')
+    expect(rowValue('forestProposals', 'Pending')).toBe('3')
+
+    view.rerender(<DashboardSummaryCards loadSummary={newLoader} workspaceKey="workspace-b" />)
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('The dashboard summary could not be loaded.')
+    expect(screen.queryByRole('article')).toBeNull()
+    expect(document.body.textContent).not.toContain('Memory Forest proposals')
+    expect(document.body.textContent).not.toContain('SQLITE_BUSY')
+    expect(oldLoader).toHaveBeenCalledTimes(1)
+    expect(newLoader).toHaveBeenCalledTimes(1)
+
+    const recovered = full()
+    recovered.forestProposals = { available: true, pending: 11, approved: 0, rejected: 0 }
+    newLoader.mockResolvedValueOnce(recovered)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(rowValue('forestProposals', 'Pending')).toBe('11'))
+    expect(oldLoader).toHaveBeenCalledTimes(1)
+    expect(newLoader).toHaveBeenCalledTimes(2)
   })
 })

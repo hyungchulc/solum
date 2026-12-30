@@ -8,20 +8,26 @@ import { formatMoment, formatNumber, useI18n, type SupportedLocale } from '../i1
  *
  * The daemon already answers with counts, booleans, provider ids and UTC timestamps only, each section isolated
  * (`{ available: false }` on its own store error, the error itself never in the answer). This component keeps that
- * boundary: it renders only the fields typed below (anything else in the answer is ignored), shows an unavailable
- * section as a plain "Unavailable" card without touching its neighbours, and never shows the text of a thrown error
- * or of a rejected request — a failure is only "could not be loaded / refreshed" with a retry.
+ * boundary: every section is validated before anything of it is shown — only the fields typed below are read, a
+ * missing or invalid count/boolean is "unknown", never 0 or false, and a section that does not validate is shown as a
+ * plain "Unavailable" card without touching its neighbours. It never shows the text of a thrown error or of a
+ * rejected request — a failure is only "could not be loaded / refreshed" with a retry.
+ *
+ * The read is the component's source: when `loadSummary` (or `workspaceKey`) changes, the old read is aborted, what it
+ * showed is cleared at once, and the new source is read — a late answer from the previous workspace is ignored and a
+ * failure of the new one never leaves the previous workspace's counts on screen. Pass a stable loader (a
+ * `useCallback` or the workspace's own `api` bound method) so a parent re-render does not restart the read.
  *
  * Wiring: the component owns no network call and no `api.ts` method, so it does not touch the shared API file that
  * other lanes edit. The screen that places it passes the loader as a prop:
  *
  * ```tsx
- * <DashboardSummaryCards loadSummary={(signal) => api.dashboardSummary(signal)} />
+ * <DashboardSummaryCards workspaceKey={workspaceKey} loadSummary={loadSummary} />
  * ```
  *
  * Section titles and row labels are English text for now: the locale catalogs (`i18n/locales/*`) are a hot file with
  * no owner since #385 merged (AGENTS.md §1), so this lane does not edit them. Shared state words (Loading…, Refresh,
- * Try again, Unavailable, Connected, …) use the existing catalog keys through `t()`.
+ * Try again, Unavailable, Connected, …, Unknown, Never) use the existing catalog keys through `t()`.
  */
 
 /** A section that could not be read now. Matches `DashboardSectionUnavailable` in the daemon. */
@@ -125,23 +131,117 @@ export interface DashboardSummary {
 export type DashboardSummaryLoader = (signal?: AbortSignal) => Promise<DashboardSummary>
 
 export interface DashboardSummaryCardsProps {
-  /** Loads the whole summary. Rejections are shown only as a generic failure, never with their message. */
+  /** Loads the whole summary. A new function identity is a new source: the old read is aborted and cleared. */
   loadSummary: DashboardSummaryLoader
+  /** The workspace (or other source) the read is for; a change clears the shown summary and reads again. */
+  workspaceKey?: string
   /** Accessible name of the region and its visible heading. */
   heading?: string
 }
 
-/** True only for a section that answered `available: true`; a missing or damaged section is not. */
-const isAvailable = <T extends object>(section: T | DashboardSectionUnavailable | null | undefined): section is T & { available: true } =>
-  !!section && typeof section === 'object' && (section as { available?: unknown }).available === true
+/**
+ * `CLI_PERMISSION_PROBES_LIMITS.max` of `packages/core/src/models/cliPermissionStore.ts` (not imported here because
+ * that module loads `node:` modules). When an interrupted migration left a snapshot orphan, the daemon bounds
+ * `probesCount` at this number, so a count at the bound is shown as "500 or more" and never as an exact total. The
+ * test keeps this constant equal to the core one.
+ */
+export const CLI_PROBE_COUNT_BOUND = 500
 
-/** A count that is safe to show: a finite number, otherwise 0. */
-const num = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+type Dict = Record<string, unknown>
+const isDict = (value: unknown): value is Dict => typeof value === 'object' && value !== null && !Array.isArray(value)
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+const isBool = (value: unknown): value is boolean => typeof value === 'boolean'
+const isTime = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '' && Number.isFinite(Date.parse(value))
+const isTimeOrNull = (value: unknown): value is string | null => value === null || isTime(value)
+const isProviderCounts = (value: unknown): value is Record<string, number> => isDict(value) && Object.values(value).every(isCount)
 
 /** A UTC ISO time as the app's own short date and time; undefined when absent or unreadable. */
 const timeText = (value: unknown, locale: SupportedLocale): string | undefined => {
-  if (typeof value !== 'string' || !value.trim()) return undefined
-  return Number.isFinite(Date.parse(value)) ? formatMoment(locale, value) : undefined
+  if (!isTime(value)) return undefined
+  return formatMoment(locale, value)
+}
+
+/** A section that starts as `{ available: true }` and passes `valid`; anything else is not shown as data. */
+function openSection<T>(value: unknown, valid: (data: Dict) => boolean): Dict | undefined {
+  if (!isDict(value) || value.available !== true || !valid(value)) return undefined
+  return value
+}
+
+function forestProposalsOf(value: unknown) {
+  const v = openSection(value, data => isCount(data.pending) && isCount(data.approved) && isCount(data.rejected))
+  if (!v) return undefined
+  return {
+    pending: v.pending as number, approved: v.approved as number, rejected: v.rejected as number,
+    stale: isCount(v.stale) ? v.stale : undefined,
+    lastDecidedAt: isTime(v.lastDecidedAt) ? v.lastDecidedAt : undefined,
+  }
+}
+
+function modelSuggestionsOf(value: unknown) {
+  const v = openSection(value, data => isBool(data.enabled) && isCount(data.pending) && isProviderCounts(data.byProvider)
+    && isCount(data.requiresConsent) && isBool(data.baseline) && isTime(data.checkedAt) && isCount(data.mutedProviders))
+  if (!v) return undefined
+  return {
+    enabled: v.enabled as boolean, pending: v.pending as number, byProvider: v.byProvider as Record<string, number>,
+    requiresConsent: v.requiresConsent as number, baseline: v.baseline as boolean, checkedAt: v.checkedAt as string,
+    mutedProviders: v.mutedProviders as number,
+  }
+}
+
+function googleOf(value: unknown) {
+  const v = openSection(value, data => isBool(data.connected) && isCount(data.readGrantedCount) && isCount(data.totalBuiltServices)
+    && isCount(data.attentionCount) && isBool(data.pickerConfigured) && isCount(data.pickedCount))
+  if (!v) return undefined
+  return {
+    connected: v.connected as boolean, readGrantedCount: v.readGrantedCount as number, totalBuiltServices: v.totalBuiltServices as number,
+    attentionCount: v.attentionCount as number, pickerConfigured: v.pickerConfigured as boolean, pickedCount: v.pickedCount as number,
+  }
+}
+
+function connectionsOf(value: unknown) {
+  const v = openSection(value, data => isCount(data.connectedServices) && isCount(data.activeGrants))
+  if (!v) return undefined
+  return { connectedServices: v.connectedServices as number, activeGrants: v.activeGrants as number, google: googleOf(v.google) }
+}
+
+function cliPermissionsOf(value: unknown) {
+  const v = openSection(value, data => isCount(data.manual) && isCount(data.auto) && isCount(data.bypass) && isCount(data.probesCount))
+  if (!v) return undefined
+  return {
+    manual: v.manual as number, auto: v.auto as number, bypass: v.bypass as number, probesCount: v.probesCount as number,
+    lastProbedAt: v.lastProbedAt,
+  }
+}
+
+function layoutStateOf(value: unknown): DashboardLayoutState | undefined {
+  if (!isDict(value) || !isBool(value.usedDefault) || !isTimeOrNull(value.updatedAt)) return undefined
+  return { usedDefault: value.usedDefault, updatedAt: value.updatedAt }
+}
+
+function layoutsOf(value: unknown) {
+  const v = openSection(value, () => true)
+  if (!v) return undefined
+  const sidebar = layoutStateOf(v.sidebar), dashboard = layoutStateOf(v.dashboard)
+  return sidebar && dashboard ? { sidebar, dashboard } : undefined
+}
+
+function taskRoutingOf(value: unknown) {
+  const v = openSection(value, data => isDict(data.audit) && isCount(data.audit.total) && isCount(data.audit.last24h) && isCount(data.audit.last7d))
+  if (!v) return undefined
+  const audit = v.audit as Dict
+  return {
+    total: audit.total as number, last24h: audit.last24h as number, last7d: audit.last7d as number,
+    lastDecidedAt: audit.lastDecidedAt,
+  }
+}
+
+function teamRbacOf(value: unknown) {
+  const v = openSection(value, data => isBool(data.teamEnabled) && isBool(data.hasActivePolicy) && isCount(data.policyCount) && isCount(data.membershipCount))
+  if (!v) return undefined
+  return {
+    teamEnabled: v.teamEnabled as boolean, hasActivePolicy: v.hasActivePolicy as boolean,
+    policyCount: v.policyCount as number, membershipCount: v.membershipCount as number,
+  }
 }
 
 function Card({ section, title, id, ready, children }: { section: string; title: string; id: string; ready: boolean; children: ReactNode }) {
@@ -163,127 +263,128 @@ function Row({ label, value }: { label: string; value: ReactNode }) {
   )
 }
 
-function ForestProposalsCard({ value, idPrefix }: { value: DashboardForestProposals | DashboardSectionUnavailable; idPrefix: string }) {
+/** A time that is `null` (the store says "never"), a valid time, or anything else (unknown — not "never"). */
+function timeValue(value: unknown, locale: SupportedLocale, t: (key: 'Never' | 'Unknown') => string): string {
+  if (value === null) return t('Never')
+  return timeText(value, locale) ?? t('Unknown')
+}
+
+function ForestProposalsCard({ value, idPrefix }: { value: unknown; idPrefix: string }) {
   const { locale } = useI18n()
-  const ready = isAvailable<DashboardForestProposals>(value)
-  const decided = ready ? timeText(value.lastDecidedAt, locale) : undefined
+  const data = forestProposalsOf(value)
   return (
-    <Card section="forestProposals" title="Memory Forest proposals" id={`${idPrefix}-forestProposals`} ready={ready}>
-      {ready && <>
-        <Row label="Pending" value={formatNumber(locale, num(value.pending))} />
-        <Row label="Approved" value={formatNumber(locale, num(value.approved))} />
-        <Row label="Rejected" value={formatNumber(locale, num(value.rejected))} />
-        {typeof value.stale === 'number' && <Row label="Changed since proposed" value={formatNumber(locale, num(value.stale))} />}
-        {decided && <Row label="Last decided" value={decided} />}
+    <Card section="forestProposals" title="Memory Forest proposals" id={`${idPrefix}-forestProposals`} ready={!!data}>
+      {data && <>
+        <Row label="Pending" value={formatNumber(locale, data.pending)} />
+        <Row label="Approved" value={formatNumber(locale, data.approved)} />
+        <Row label="Rejected" value={formatNumber(locale, data.rejected)} />
+        {data.stale !== undefined && <Row label="Changed since proposed" value={formatNumber(locale, data.stale)} />}
+        {data.lastDecidedAt && <Row label="Last decided" value={formatMoment(locale, data.lastDecidedAt)} />}
       </>}
     </Card>
   )
 }
 
-function ModelSuggestionsCard({ value, idPrefix }: { value: DashboardModelSuggestions | DashboardSectionUnavailable; idPrefix: string }) {
+function ModelSuggestionsCard({ value, idPrefix }: { value: unknown; idPrefix: string }) {
   const { locale } = useI18n()
-  const ready = isAvailable<DashboardModelSuggestions>(value)
-  const providers = ready && value.byProvider && typeof value.byProvider === 'object'
-    ? Object.entries(value.byProvider).filter(([, count]) => num(count) > 0).sort((a, b) => num(b[1]) - num(a[1]) || a[0].localeCompare(b[0]))
-    : []
-  const checked = ready ? timeText(value.checkedAt, locale) : undefined
+  const data = modelSuggestionsOf(value)
+  const providers = data ? Object.entries(data.byProvider).filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) : []
   return (
-    <Card section="modelSuggestions" title="New model suggestions" id={`${idPrefix}-modelSuggestions`} ready={ready}>
-      {ready && <>
-        {value.enabled === false && <p className="muted">Off in Settings</p>}
-        <Row label="Waiting" value={formatNumber(locale, num(value.pending))} />
-        {providers.length > 0 && <Row label="By provider" value={providers.map(([provider, count]) => `${provider} ${formatNumber(locale, num(count))}`).join(', ')} />}
-        {num(value.requiresConsent) > 0 && <Row label="Needs consent" value={formatNumber(locale, num(value.requiresConsent))} />}
-        {num(value.mutedProviders) > 0 && <Row label="Muted providers" value={formatNumber(locale, num(value.mutedProviders))} />}
-        {value.baseline === true && <p className="muted">First check — the models already here were recorded.</p>}
-        {checked && <Row label="Checked" value={checked} />}
+    <Card section="modelSuggestions" title="New model suggestions" id={`${idPrefix}-modelSuggestions`} ready={!!data}>
+      {data && <>
+        {!data.enabled && <p className="muted">Off in Settings</p>}
+        <Row label="Waiting" value={formatNumber(locale, data.pending)} />
+        {providers.length > 0 && <Row label="By provider" value={providers.map(([provider, count]) => `${provider} ${formatNumber(locale, count)}`).join(', ')} />}
+        {data.requiresConsent > 0 && <Row label="Needs consent" value={formatNumber(locale, data.requiresConsent)} />}
+        {data.mutedProviders > 0 && <Row label="Muted providers" value={formatNumber(locale, data.mutedProviders)} />}
+        {data.baseline && <p className="muted">First check — the models already here were recorded.</p>}
+        <Row label="Checked" value={formatMoment(locale, data.checkedAt)} />
       </>}
     </Card>
   )
 }
 
-function ConnectionsCard({ value, idPrefix }: { value: DashboardConnections | DashboardSectionUnavailable; idPrefix: string }) {
+function ConnectionsCard({ value, idPrefix }: { value: unknown; idPrefix: string }) {
   const { t, locale } = useI18n()
-  const ready = isAvailable<DashboardConnections>(value)
-  const google = ready && isAvailable<DashboardGoogleConnections>(value.google) ? value.google : undefined
+  const data = connectionsOf(value)
+  const google = data?.google
   return (
-    <Card section="connections" title="Connections" id={`${idPrefix}-connections`} ready={ready}>
-      {ready && <>
-        <Row label="Connected services" value={formatNumber(locale, num(value.connectedServices))} />
-        <Row label="Active grants" value={formatNumber(locale, num(value.activeGrants))} />
+    <Card section="connections" title="Connections" id={`${idPrefix}-connections`} ready={!!data}>
+      {data && <>
+        <Row label="Connected services" value={formatNumber(locale, data.connectedServices)} />
+        <Row label="Active grants" value={formatNumber(locale, data.activeGrants)} />
         {google ? <>
           <Row label="Google account" value={google.connected ? t('Connected') : t('Not connected')} />
-          <Row label="Google services readable" value={`${formatNumber(locale, num(google.readGrantedCount))} / ${formatNumber(locale, num(google.totalBuiltServices))}`} />
-          {num(google.attentionCount) > 0 && <Row label="Google needs attention" value={formatNumber(locale, num(google.attentionCount))} />}
-          <Row label="Google Drive Picker" value={google.pickerConfigured ? `${formatNumber(locale, num(google.pickedCount))} picked` : 'Not set up'} />
+          <Row label="Google services readable" value={`${formatNumber(locale, google.readGrantedCount)} / ${formatNumber(locale, google.totalBuiltServices)}`} />
+          {google.attentionCount > 0 && <Row label="Google needs attention" value={formatNumber(locale, google.attentionCount)} />}
+          <Row label="Google Drive Picker" value={google.pickerConfigured ? `${formatNumber(locale, google.pickedCount)} picked` : 'Not set up'} />
         </> : <Row label="Google account" value={t('Unavailable')} />}
       </>}
     </Card>
   )
 }
 
-function CliPermissionsCard({ value, idPrefix }: { value: DashboardCliPermissions | DashboardSectionUnavailable; idPrefix: string }) {
+function CliPermissionsCard({ value, idPrefix }: { value: unknown; idPrefix: string }) {
   const { t, locale } = useI18n()
-  const ready = isAvailable<DashboardCliPermissions>(value)
-  const probed = ready ? timeText(value.lastProbedAt, locale) : undefined
+  const data = cliPermissionsOf(value)
+  const probes = data && data.probesCount >= CLI_PROBE_COUNT_BOUND
+    ? `${formatNumber(locale, CLI_PROBE_COUNT_BOUND)} or more`
+    : data ? formatNumber(locale, data.probesCount) : ''
   return (
-    <Card section="cliPermissions" title="CLI permissions" id={`${idPrefix}-cliPermissions`} ready={ready}>
-      {ready && <>
-        <Row label={t('Manual')} value={formatNumber(locale, num(value.manual))} />
-        <Row label={t('Auto')} value={formatNumber(locale, num(value.auto))} />
-        <Row label="Bypass" value={formatNumber(locale, num(value.bypass))} />
-        <Row label="Capability probes" value={formatNumber(locale, num(value.probesCount))} />
-        <Row label="Last probe" value={probed ?? t('Never')} />
+    <Card section="cliPermissions" title="CLI permissions" id={`${idPrefix}-cliPermissions`} ready={!!data}>
+      {data && <>
+        <Row label={t('Manual')} value={formatNumber(locale, data.manual)} />
+        <Row label={t('Auto')} value={formatNumber(locale, data.auto)} />
+        <Row label="Bypass" value={formatNumber(locale, data.bypass)} />
+        <Row label="Capability probes" value={probes} />
+        <Row label="Last probe" value={timeValue(data.lastProbedAt, locale, t)} />
       </>}
     </Card>
   )
 }
 
-function LayoutsCard({ value, idPrefix }: { value: DashboardLayouts | DashboardSectionUnavailable; idPrefix: string }) {
+function LayoutsCard({ value, idPrefix }: { value: unknown; idPrefix: string }) {
   const { t, locale } = useI18n()
-  const ready = isAvailable<DashboardLayouts>(value)
-  const describe = (state: DashboardLayoutState | undefined) => {
-    if (!state || state.usedDefault !== false) return t('Default')
+  const data = layoutsOf(value)
+  const describe = (state: DashboardLayoutState) => {
+    if (state.usedDefault) return t('Default')
     const at = timeText(state.updatedAt, locale)
     return at ? `${t('Saved')} · ${at}` : t('Saved')
   }
   return (
-    <Card section="layouts" title="Workspace layouts" id={`${idPrefix}-layouts`} ready={ready}>
-      {ready && <>
-        <Row label="Sidebar layout" value={describe(value.sidebar)} />
-        <Row label="Dashboard layout" value={describe(value.dashboard)} />
+    <Card section="layouts" title="Workspace layouts" id={`${idPrefix}-layouts`} ready={!!data}>
+      {data && <>
+        <Row label="Sidebar layout" value={describe(data.sidebar)} />
+        <Row label="Dashboard layout" value={describe(data.dashboard)} />
       </>}
     </Card>
   )
 }
 
-function TaskRoutingCard({ value, idPrefix }: { value: DashboardTaskRouting | DashboardSectionUnavailable; idPrefix: string }) {
+function TaskRoutingCard({ value, idPrefix }: { value: unknown; idPrefix: string }) {
   const { t, locale } = useI18n()
-  const ready = isAvailable<DashboardTaskRouting>(value)
-  const audit = ready && value.audit && typeof value.audit === 'object' ? value.audit : undefined
-  const decided = timeText(audit?.lastDecidedAt, locale)
+  const data = taskRoutingOf(value)
   return (
-    <Card section="taskRouting" title="Task routing" id={`${idPrefix}-taskRouting`} ready={ready}>
-      {ready && <>
-        <Row label="Decisions" value={formatNumber(locale, num(audit?.total))} />
-        <Row label="Last 24 hours" value={formatNumber(locale, num(audit?.last24h))} />
-        <Row label="Last 7 days" value={formatNumber(locale, num(audit?.last7d))} />
-        <Row label="Last decided" value={decided ?? t('Never')} />
+    <Card section="taskRouting" title="Task routing" id={`${idPrefix}-taskRouting`} ready={!!data}>
+      {data && <>
+        <Row label="Decisions" value={formatNumber(locale, data.total)} />
+        <Row label="Last 24 hours" value={formatNumber(locale, data.last24h)} />
+        <Row label="Last 7 days" value={formatNumber(locale, data.last7d)} />
+        <Row label="Last decided" value={timeValue(data.lastDecidedAt, locale, t)} />
       </>}
     </Card>
   )
 }
 
-function TeamRbacCard({ value, idPrefix }: { value: DashboardTeamRbac | DashboardSectionUnavailable; idPrefix: string }) {
+function TeamRbacCard({ value, idPrefix }: { value: unknown; idPrefix: string }) {
   const { t, locale } = useI18n()
-  const ready = isAvailable<DashboardTeamRbac>(value)
-  const team = ready && value.teamEnabled === true
+  const data = teamRbacOf(value)
   return (
-    <Card section="teamRbac" title="Team access" id={`${idPrefix}-teamRbac`} ready={ready}>
-      {ready && (team ? <>
-        <Row label="Policy active" value={value.hasActivePolicy ? t('Yes') : t('No')} />
-        <Row label="Policies" value={formatNumber(locale, num(value.policyCount))} />
-        <Row label="People with roles" value={formatNumber(locale, num(value.membershipCount))} />
+    <Card section="teamRbac" title="Team access" id={`${idPrefix}-teamRbac`} ready={!!data}>
+      {data && (data.teamEnabled ? <>
+        <Row label="Policy active" value={data.hasActivePolicy ? t('Yes') : t('No')} />
+        <Row label="Policies" value={formatNumber(locale, data.policyCount)} />
+        <Row label="People with roles" value={formatNumber(locale, data.membershipCount)} />
       </> : <p className="muted">Personal workspace — no team policies.</p>)}
     </Card>
   )
@@ -291,14 +392,12 @@ function TeamRbacCard({ value, idPrefix }: { value: DashboardTeamRbac | Dashboar
 
 /**
  * Shows the seven sections of `GET /api/dashboard/summary` as compact cards: a section that answered
- * `available: true` shows its counts, a section that did not shows only "Unavailable" while its neighbours stay.
- * Offers refresh, and retry when the first read fails. A rejected load is shown as a generic message only.
+ * `available: true` and validates shows its counts, anything else shows only "Unavailable" while its neighbours
+ * stay. Offers refresh, and retry when a read fails. A rejected load is shown as a generic message only.
  */
-export function DashboardSummaryCards({ loadSummary, heading = 'Dashboard summary' }: DashboardSummaryCardsProps) {
+export function DashboardSummaryCards({ loadSummary, workspaceKey, heading = 'Dashboard summary' }: DashboardSummaryCardsProps) {
   const { t, locale } = useI18n()
   const baseId = useId()
-  const loader = useRef(loadSummary)
-  loader.current = loadSummary
   const alive = useRef(false)
   const generation = useRef(0)
   const abortRef = useRef<AbortController | undefined>(undefined)
@@ -306,36 +405,41 @@ export function DashboardSummaryCards({ loadSummary, heading = 'Dashboard summar
   const [busy, setBusy] = useState(true)
   const [failed, setFailed] = useState(false)
 
-  const load = useCallback(async () => {
+  /** Reads the source. `reset` is for a new source: what the previous source showed is cleared before loading. */
+  const run = useCallback(async (loader: DashboardSummaryLoader, reset: boolean) => {
     const mine = ++generation.current
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
+    if (reset) setSummary(undefined)
     setBusy(true)
     setFailed(false)
     try {
-      const next = await loader.current(controller.signal)
+      const next = await loader(controller.signal)
       if (!alive.current || mine !== generation.current) return
       if (next && typeof next === 'object') setSummary(next)
-      else setFailed(true)
+      else { if (reset) setSummary(undefined); setFailed(true) }
     } catch {
       // A rejection's message can carry a path, SQL or token: the card says only that the read failed.
       if (!alive.current || mine !== generation.current || controller.signal.aborted) return
+      if (reset) setSummary(undefined)
       setFailed(true)
     } finally {
       if (alive.current && mine === generation.current) setBusy(false)
     }
   }, [])
 
+  // A new loader or workspace key is a new source: abort the old read, clear its summary, read again. A late answer
+  // of the old read fails the generation check and is ignored; a failure of the new read leaves no old counts.
   useEffect(() => {
     alive.current = true
-    void load()
+    void run(loadSummary, true)
     return () => {
       alive.current = false
       generation.current += 1
       abortRef.current?.abort()
     }
-  }, [load])
+  }, [run, loadSummary, workspaceKey])
 
   const generatedAt = summary ? timeText(summary.generatedAt, locale) : undefined
 
@@ -343,7 +447,7 @@ export function DashboardSummaryCards({ loadSummary, heading = 'Dashboard summar
     <section role="region" aria-label={heading} aria-busy={busy} className="dashboard-summary-cards space-y-3">
       <header className="flex items-center justify-between gap-3">
         <h2 className="font-medium">{heading}</h2>
-        <button type="button" className="btn" disabled={busy} onClick={() => void load()}>
+        <button type="button" className="btn" disabled={busy} onClick={() => void run(loadSummary, false)}>
           <RefreshCw aria-hidden="true" className={busy ? 'animate-spin' : undefined}/>{t('Refresh')}
         </button>
       </header>
@@ -351,14 +455,14 @@ export function DashboardSummaryCards({ loadSummary, heading = 'Dashboard summar
       {!summary && failed && !busy && (
         <div role="alert" className="card space-y-2">
           <p>The dashboard summary could not be loaded.</p>
-          <button type="button" className="btn" onClick={() => void load()}>{t('Try again')}</button>
+          <button type="button" className="btn" onClick={() => void run(loadSummary, true)}>{t('Try again')}</button>
         </div>
       )}
       {summary && <>
         {failed && (
           <div role="alert" className="card space-y-2">
             <p>The dashboard summary could not be refreshed. The last loaded summary is shown.</p>
-            <button type="button" className="btn" onClick={() => void load()}>{t('Try again')}</button>
+            <button type="button" className="btn" onClick={() => void run(loadSummary, false)}>{t('Try again')}</button>
           </div>
         )}
         {generatedAt && <p className="muted">{t('As of {time}', { time: generatedAt })}</p>}
