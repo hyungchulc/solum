@@ -1,32 +1,39 @@
-import {useState} from 'react'
+import {useRef,useState} from 'react'
 import {ArrowRightLeft,BookOpen,FolderOpen,Plug,RefreshCw,Trash2,Trees} from 'lucide-react'
-import type {MemorySystemKind} from '../api'
+import type {MemoryCopyPreview,MemoryPluginLook,MemorySystemKind} from '../api'
 import {useApi} from '../workspace'
 import {useI18n,type MessageKey} from '../i18n'
 import {ForestPanel} from './ForestPanel'
+import {MemoryAbout} from './MemoryAbout'
 import {Disclosure,StatusPill,memoryNames,useAction,type ViewProps} from './ui'
 
 type Notice = {key: MessageKey; params: Record<string,string|number>}
 
 const isPlugin = (kind:MemorySystemKind) => kind.startsWith('custom:')
-/** Adding a plugin runs its code, so that takes a second step which says so. */
-function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string)=>Promise<boolean>}) {
-  const {t} = useI18n()
+/** Adding a plugin runs its code, so that takes a second step which says so. Before it, Solum only reads what the plugin says of itself. */
+export function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string,digest:string)=>Promise<boolean>}) {
+  const api=useApi(),{t} = useI18n()
   const [path,setPath] = useState('')
-  const [asked,setAsked] = useState('')
-  return <form className="card space-y-3" onSubmit={e=>{e.preventDefault();setAsked(path.trim())}}>
+  const [asked,setAsked] = useState<{path:string;plugin:MemoryPluginLook}>()
+  const {busy:looking,error,run,clear} = useAction(), latest=useRef('')
+  const change=(next:string)=>{latest.current=next.trim();setPath(next);setAsked(undefined);clear()}
+  return <form className="card space-y-3" onSubmit={e=>{e.preventDefault();const dirPath=path.trim();void run('look',async()=>{const plugin=await api.lookAtMemoryPlugin(dirPath);if(latest.current===dirPath)setAsked({path:dirPath,plugin})})}}>
     <h3 className="flex items-center gap-2"><Plug className="text-accent"/>{t('Add another memory')}</h3>
     <p className="muted">{t('A memory plugin is a folder with a solum-memory.json file. The guide is docs/memory-plugins.md.')}</p>
     <div className="flex gap-2">
-      <input className="field" aria-label={t('Plugin folder')} placeholder={t('Absolute folder path')} value={path} disabled={busy} onChange={e=>{setPath(e.target.value);setAsked('')}}/>
-      <button className="btn" disabled={busy||!path.trim()||!!asked}>{t('Add')}</button>
+      <input className="field" aria-label={t('Plugin folder')} placeholder={t('Absolute folder path')} value={path} disabled={busy} onChange={e=>change(e.target.value)}/>
+      <button className="btn" disabled={busy||!!looking||!path.trim()||!!asked}>{t(looking?'Looking…':'Add')}</button>
     </div>
     {asked && <div role="group" aria-label={t('Run this plugin?')} className="warning rounded-lg p-3 space-y-2">
       <p>{t('A plugin is a program. Solum runs it with all the rights you have on this computer, so add only one that you trust.')}</p>
-      <p className="font-mono break-all">{asked}</p>
-      <div className="actions"><button type="button" className="btn" disabled={busy} onClick={()=>setAsked('')}>{t('Cancel')}</button>
-        <button type="button" className="btn primary" disabled={busy} onClick={async()=>{if (await add(asked)) setPath('');setAsked('')}}>{t('Run and add')}</button></div>
+      <h4>{asked.plugin.name} <span className="muted">{asked.plugin.id}</span></h4>
+      <p className="font-mono break-all">{asked.path}</p>
+      {asked.plugin.replaces!==undefined&&<p>{t('It takes the place of the plugin with the same name in {folder}.',{folder:asked.plugin.replaces})}</p>}
+      <MemoryAbout about={asked.plugin.about} label={t('What {name} can do',{name:asked.plugin.name})}/>
+      <div className="actions"><button type="button" className="btn" disabled={busy} onClick={()=>setAsked(undefined)}>{t('Cancel')}</button>
+        <button type="button" className="btn primary" disabled={busy} onClick={async()=>{if (await add(asked.path,asked.plugin.digest)) setPath('');setAsked(undefined)}}>{t('Run and add')}</button></div>
     </div>}
+    {error&&<p role="alert">{error}</p>}
   </form>
 }
 
@@ -43,12 +50,16 @@ export function MemoryManagement({data,refresh}:ViewProps) {
   const [picked,setPicked] = useState<MemorySystemKind>()
   // Once the picked one is gone, the user picks again. Another one never takes its place.
   const destination = picked ? targets.find(kind=>kind===picked) : targets.length===1 ? targets[0] : undefined
+  /** What copying would do, and between which connections. Another one is another copy. */
+  const [copy,setCopy] = useState<{key:string;to:MemorySystemKind;preview:MemoryCopyPreview}>()
+  const copyKey = JSON.stringify([active,current?.instance,current?.rootDir,destination,memoryStatuses.find(({kind})=>kind===destination)?.instance])
+  const asked = copy?.key===copyKey ? copy : undefined
   const [message,setMessage] = useState<Notice>()
   const [removing,setRemoving] = useState<MemorySystemKind>()
   const {busy,error,run} = useAction(refresh)
   const act = (key:string,action:()=>Promise<Notice|void>) => run(key,async()=>{setMessage(undefined);setMessage(await action()??undefined)})
-  const addPlugin = (dirPath:string,reload?:MemorySystemKind) => act('plugin',async()=>{
-    const {kind,status} = await api.addMemoryPlugin(dirPath,reload).catch(async e=>{
+  const addPlugin = (dirPath:string,reload?:MemorySystemKind,digest?:string) => act('plugin',async()=>{
+    const {kind,status} = await api.addMemoryPlugin(dirPath,reload,digest).catch(async e=>{
       // The folder may have changed in another window, so show where it is now.
       if (reload) await refresh()
       throw e
@@ -58,8 +69,9 @@ export function MemoryManagement({data,refresh}:ViewProps) {
 
   return <div className="space-y-3">
       <Disclosure title={t('Memory folders, plugins and migration')}>
+        <p className="muted">{t('Only one memory is in use at a time. The others stay as they are, with what waits there for your yes, and you can switch back.')}</p>
         <div className="memory-management-grid">
-          {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,problem,pluginDir})=>{
+          {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,problem,pluginDir,about})=>{
             const selected = kind===active, name = nameOf(kind)
             const Icon = kind==='memory-forest' ? Trees : isPlugin(kind) ? Plug : BookOpen
             return <article key={kind} className="card space-y-4 memory-system-card" data-active-memory={selected||undefined}>
@@ -70,6 +82,7 @@ export function MemoryManagement({data,refresh}:ViewProps) {
               </div>
               {!unavailableDir&&!problem && <p>{t('Pages: {pages} · Pending: {pending}',{pages:fileCount,pending:pendingProposals})}</p>}
               {(problem||unavailableDir)&&<p role="alert">{t('{name} is out of reach.',{name})} {problem??t('Its folder {folder} cannot be opened.',{folder:unavailableDir!})}</p>}
+              <Disclosure title={t('What {name} can do',{name})}><MemoryAbout about={about} label={t('What {name} can do',{name})}/></Disclosure>
               <p className="muted font-mono break-all">{isPlugin(kind) ? pluginDir : unavailableDir??rootDir}</p>
               {isPlugin(kind) ? removing===kind ? <div role="group" aria-label={t('Remove {item}',{item:name})} className="space-y-2">
                 <p>{t('Solum forgets this plugin. Its pages stay where they are, and you can add it again.')}</p>
@@ -96,17 +109,29 @@ export function MemoryManagement({data,refresh}:ViewProps) {
               </form>}
             </article>
           })}
-          <AddPlugin busy={!!busy} add={addPlugin}/>
+          <AddPlugin busy={!!busy} add={(dirPath,digest)=>addPlugin(dirPath,undefined,digest)}/>
         </div>
         {!!targets.length && <div className="flex flex-wrap gap-3 items-center mt-4">
           <p className="muted flex-1 min-w-52">{t('Migration copies the pages of {name} and leaves it active.',{name:nameOf(active)})}</p>
           <label className="flex items-center gap-2">{t('Copy to')}<select className="field w-auto!" value={destination??''} disabled={!!busy} onChange={e=>setPicked(e.target.value as MemorySystemKind)}>
             {!destination && <option value="" disabled>{t('Choose a memory')}</option>}
             {targets.map(kind=><option key={kind} value={kind}>{nameOf(kind)}</option>)}</select></label>
-          <button className="btn" disabled={!!busy||!destination} onClick={()=>void act('migrate',async()=>{
-            const result = await api.migrate(active,destination!)
-            return {key:'Pages copied to {name}: {count}.',params:{name:nameOf(result.to),count:result.migrated}}
-          })}><ArrowRightLeft/>{t(busy==='migrate'?'Copying…':'Copy pages')}</button>
+          <button className="btn" disabled={!!busy||!destination||!!asked} onClick={()=>void act('look',async()=>{
+            const to=destination!
+            setCopy({key:copyKey,to,preview:await api.previewMigration(active,to)})
+          })}><ArrowRightLeft/>{t(busy==='look'?'Looking…':'Copy pages')}</button>
+        </div>}
+        {asked&&<div role="group" aria-label={t('What copying would do')} className="card space-y-2 mt-4">
+          <p>{t('From {from} to {to}. New pages: {added}. There already with the same text: {same}.',{from:nameOf(active),to:nameOf(asked.to),added:asked.preview.pages-asked.preview.same,same:asked.preview.same})}</p>
+          {asked.preview.renamed>0&&<p>{t('Another page has the name already, so these get a number: {count}',{count:asked.preview.renamed})}</p>}
+          <p className="muted">{t('No page that is there changes. What waits for your yes is not copied.')}</p>
+          {(()=>{const to=memoryStatuses.find(({kind})=>kind===asked.to)?.about?.outside;return typeof to==='object'&&to.says&&<p>{t('What leaves this computer, in its own words: {text}',{text:to.says})}</p>})()}
+          <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setCopy(undefined)}>{t('Cancel')}</button>
+            <button className="btn primary" disabled={!!busy||asked.preview.pages===asked.preview.same} onClick={()=>void act('migrate',async()=>{
+              setCopy(undefined)
+              const result = await api.migrate(active,asked.to,asked.preview.digest)
+              return {key:'Pages copied to {name}: {count}.',params:{name:nameOf(result.to),count:result.migrated}}
+            })}>{t(busy==='migrate'?'Copying…':'Copy now')}</button></div>
         </div>}
       </Disclosure>
       {active==='memory-forest'&&<ForestPanel refresh={refresh}/>}

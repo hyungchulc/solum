@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, type Bootstrap, type OneDbRecord } from './api'
+import { api, type Bootstrap, type OneDbRecord, type Rated, type SavedEvalCase } from './api'
+import { NO_AI_TEXTS } from '../../../packages/core/src/models/noAi'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { HomeView } from './components/HomeView'
 import { Markdown, parseMarkdown } from './components/Markdown'
@@ -263,6 +264,44 @@ describe('Canonical Home conversation',()=>{
     expect(screen.queryByRole('searchbox',{name:'Search records and memory'})).toBeNull();expect(daemon.ask).not.toHaveBeenCalled()
   })
 
+  it('rates a saved answer under it, stays quiet about it later, and offers no thumbs where no answer is saved',async()=>{
+    const daemon=mockHome('key',{conversation:chat('a'),turns:[turn('When does it fly?',{id:7,reply:'On Monday.',pages:['03-mtm/heron.md']}),turn('Not saved',{reply:'Never kept'}),turn('Nobody',{id:9,reply:NO_AI_TEXTS.none,modelUsed:'solum-local'})]})
+    const rated=(rating?:Rated)=>daemon.set({turns:daemon.read().turns.map(item=>item.id===7?{...item,rated:rating}:item)})
+    const rate=vi.spyOn(api,'rateAnswer').mockImplementation(async(_chat,_turn,rating,reason)=>{const made={id:'r',rating,...(reason&&{reason})};rated(made);return {rated:made}})
+    const unrate=vi.spyOn(api,'unrateAnswer').mockImplementation(async()=>{rated();return {removed:true}}),add=vi.spyOn(api,'addEvalCase').mockResolvedValue({case:{} as SavedEvalCase})
+    const view=render(<HomeView {...props} selectModel={vi.fn()}/>)
+    await screen.findByText('Never kept')
+    expect(screen.getAllByRole('button',{name:'Copy answer'})).toHaveLength(3)
+    expect(screen.getAllByRole('group',{name:'Rate this answer'})).toHaveLength(1)
+    expect(screen.queryByRole('button',{name:'It is wrong'})).toBeNull()
+    // A look at Home that began before the rating knows nothing of it.
+    let late!:(value:HomeSnapshot)=>void
+    const before=structuredClone(daemon.read())
+    daemon.get.mockImplementationOnce(()=>new Promise(resolve=>{late=resolve}))
+    await act(async()=>{window.dispatchEvent(new Event('focus'))})
+    await click('Bad answer');await act(async()=>late?.(before))
+    await waitFor(()=>expect(screen.getByRole('button',{name:'Bad answer'}).getAttribute('aria-pressed')).toBe('true'))
+    await click('It is wrong')
+    expect(rate.mock.calls).toEqual([['a',7,'down',undefined],['a',7,'down','wrong']])
+    await click('Test this again later…')
+    fireEvent.click(screen.getByLabelText('It goes by these pages'));await click('Save')
+    expect(add).toHaveBeenCalledExactlyOnceWith('r',{question:'When does it fly?',runWith:'solum-local',expectation:{kind:'cites',recordIds:[],pageIds:['03-mtm/heron.md']}})
+    view.unmount();render(<HomeView {...props} selectModel={vi.fn()}/>)
+    expect((await screen.findByRole('button',{name:'Bad answer'})).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByRole('button',{name:/It is wrong/})).toBeNull();expect(screen.getByRole('button',{name:'Test this again later…'})).toBeTruthy()
+    await click('Bad answer')
+    expect(unrate).toHaveBeenCalledExactlyOnceWith('a',7);expect(screen.getByRole('button',{name:'Bad answer'}).getAttribute('aria-pressed')).toBe('false')
+    expect(screen.queryByRole('button',{name:'Test this again later…'})).toBeNull()
+  })
+
+  it('offers no rating in incognito, where no answer is saved',async()=>{
+    vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('held'),turns:[turn('Quietly',{id:7,reply:'Unsaved answer'})]})
+    const incognito={session:{id:'s',reads:true},chats:[{...chat('held'),incognito:true}]} as unknown as Bootstrap['incognito']
+    render(<HomeView {...props} data={{...data,incognito}} selectModel={vi.fn()}/>)
+    await screen.findByText('Unsaved answer')
+    expect(screen.getByRole('button',{name:'Copy answer'})).toBeTruthy();expect(screen.queryByRole('group',{name:'Rate this answer'})).toBeNull()
+  })
+
   it('offers a one-time preview for old history even when nothing is queued',async()=>{
     const daemon=mockHome('key',{legacyHistory:true,conversation:chat('a'),turns:[turn('Old fixture',{reply:'Old answer'})]})
     const preview=vi.spyOn(api,'previewHomeReset').mockResolvedValue({token:'fixture-token',conversations:1,turns:1,queued:0})
@@ -270,6 +309,14 @@ describe('Canonical Home conversation',()=>{
     const reset=vi.spyOn(api,'confirmHomeReset').mockImplementation(async()=>{daemon.replace(cleared);return {cleared:true,state:cleared}})
     render(<HomeView {...props} selectModel={vi.fn()}/>)
     await screen.findByText('Old answer')
+    // Before anything is cleared, what is there can be read.
+    HTMLDialogElement.prototype.showModal=function(){this.open=true};HTMLDialogElement.prototype.close=function(){this.open=false}
+    vi.spyOn(api,'conversations').mockResolvedValue({conversations:[],shared:'a'})
+    await click('Show older chats')
+    const older=await screen.findByRole('dialog',{name:'Older chats'})
+    expect(within(older).getByRole('searchbox',{name:'Search chats'})).toBeTruthy()
+    await act(async()=>{fireEvent.click(within(older).getByRole('button',{name:'Close'}))})
+    expect(screen.queryByRole('dialog',{name:'Older chats'})).toBeNull()
     await click('Review old conversation history')
     expect(preview).toHaveBeenCalledOnce()
     expect(reset).not.toHaveBeenCalled()

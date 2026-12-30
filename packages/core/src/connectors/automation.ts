@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
  * what to look for comes as JSON over stdin, never as a part of the script and never as an argument, which other accounts of the computer
  * could see. `words` are the names of its functions that Solum can ask for.
  */
-export const automation = (app: "Notes" | "Contacts", words: string, script: string) => String.raw`
+export const automation = (app: "Notes" | "Contacts" | "Mail", words: string, script: string) => String.raw`
 ObjC.import('Foundation')
 function run() {
   const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile

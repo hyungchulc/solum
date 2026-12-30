@@ -1,9 +1,9 @@
-// Read-only ICS calendar feeds — RFC 5545 parsing (#143, first slice; VTODO from #144).
+// ICS calendar texts — RFC 5545 parsing (#143, first slice; VTODO from #144).
 //
 // This file only turns an ICS subscription text into events and tasks (VTODO). It does not fetch anything, write records, expand
 // recurring events or turn a TZID into an UTC offset (no VTIMEZONE arithmetic); the date-time of an event with a
-// TZID is kept as the local wall time it was written with, together with the zone id. Syncing, the conflict rule and
-// the Settings screen come in later slices of #143; a provider adapter, sync and a task store for VTODO come in later slices of #144.
+// TZID is kept as the local wall time it was written with, together with the zone id. `calendars.ts` reads events into
+// One DB and `eventWriting.ts` writes them back (#143), and `taskLists.ts` and `tasks.ts` sync tasks both ways (#144).
 
 export interface IcsDateTime {
   /** `YYYY-MM-DD` for a date, `YYYY-MM-DDTHH:MM:SS` for a date-time, as written (without `Z`). */
@@ -45,6 +45,8 @@ export interface IcsEvent {
   attendees?: string[];
   /** TRANSP as written (OPAQUE / TRANSPARENT). */
   transparency?: string;
+  /** LAST-MODIFIED, when it is a UTC date-time. A damaged one is left out and does not cost the event. */
+  modified?: IcsDateTime;
 }
 
 /**
@@ -62,12 +64,14 @@ export interface IcsTodo {
   url?: string;
   /** DTSTART: when the work starts. A VTODO does not need one. */
   start?: IcsDateTime;
-  /** DUE: the deadline. Never together with DURATION; must be the same value type as DTSTART and later than it. */
+  /** DUE: the deadline. Never together with DURATION; must be the same value type as DTSTART and not before it. */
   due?: IcsDateTime;
   /** DURATION as written when the task has one instead of DUE; it is measured from DTSTART, so it requires one. */
   duration?: string;
   /** COMPLETED: when the task was finished. A UTC date-time (RFC 5545 §3.8.2.1), never a date or a local time. */
   completed?: IcsDateTime;
+  /** LAST-MODIFIED, when it is a UTC date-time. A damaged one is left out and does not cost the task. */
+  modified?: IcsDateTime;
   /** STATUS as written: one of NEEDS-ACTION, IN-PROCESS, COMPLETED, CANCELLED. */
   status?: string;
   /** PRIORITY as written: 0 (undefined) to 9 (lowest). */
@@ -352,6 +356,7 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
   const status = textOf("STATUS", LIMITS.text);
   const organizer = textOf("ORGANIZER", LIMITS.text);
   const transparency = textOf("TRANSP", LIMITS.text);
+  const changed = first("LAST-MODIFIED") && parseDateTime(first("LAST-MODIFIED")!), modified = changed?.utc ? changed : undefined;
   const attendees = (props.ATTENDEE ?? []).map((prop) => limitText(prop.value.trim(), LIMITS.text)).filter(Boolean);
 
   return {
@@ -375,6 +380,7 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
     ...(organizer && { organizer }),
     ...(attendees.length > 0 && { attendees }),
     ...(transparency && { transparency }),
+    ...(modified && { modified }),
   };
 }
 
@@ -515,6 +521,8 @@ function buildTodo(props: Record<string, Prop[]>): IcsTodo | undefined {
   // COMPLETED is a UTC date-time (RFC 5545 §3.8.2.1): never a date-only value, a local time or a zoned time.
   if (completed && (completed.kind !== "date-time" || !completed.utc)) return undefined;
 
+  const changed = first("LAST-MODIFIED") && parseDateTime(first("LAST-MODIFIED")!), modified = changed?.utc ? changed : undefined;
+
   // DUE and DURATION must not both be present (RFC 5545 §3.6.2).
   const durationProp = first("DURATION");
   if (dueProp && durationProp) return undefined;
@@ -530,8 +538,9 @@ function buildTodo(props: Record<string, Prop[]>): IcsTodo | undefined {
   }
   if (start && due) {
     // DUE has the same value type and time form as DTSTART (a floating time a floating deadline, a UTC time a UTC one,
-    // the same TZID) and must be later than it (RFC 5545 §3.6.2).
-    if (!sameComparableZone(start, due) || due.value <= start.value) return undefined;
+    // the same TZID) and must not be before it. The RFC wants it later (§3.8.2.3), but Reminders of Apple writes the same
+    // time into both, and leaving those out would leave out most tasks with a date.
+    if (!sameComparableZone(start, due) || due.value < start.value) return undefined;
   }
 
   const integerOf = (name: string, max: number, digits: RegExp) => {
@@ -593,6 +602,7 @@ function buildTodo(props: Record<string, Prop[]>): IcsTodo | undefined {
     ...(due && { due }),
     ...(duration !== undefined && { duration }),
     ...(completed && { completed }),
+    ...(modified && { modified }),
     ...(status && { status }),
     ...(priorityValue.present && priorityValue.valid && { priority: priorityValue.value }),
     ...(percentValue.present && percentValue.valid && { percentComplete: percentValue.value }),
@@ -612,7 +622,7 @@ function buildTodo(props: Record<string, Prop[]>): IcsTodo | undefined {
  * impossible date, inconsistent VALUE/TZID, duplicate single property, DTEND with DURATION, DTEND before DTSTART,
  * unreadable RECURRENCE-ID, negative SEQUENCE, overlong UID, …) is skipped and counted in `skippedEvents`. A VTODO with
  * malformed fields (bad date, DUE with DURATION, DURATION without DTSTART, DUE of another value type or time form or
- * not later than DTSTART, a COMPLETED that is not a UTC date-time, STATUS outside NEEDS-ACTION/IN-PROCESS/COMPLETED/CANCELLED,
+ * before DTSTART, a COMPLETED that is not a UTC date-time, STATUS outside NEEDS-ACTION/IN-PROCESS/COMPLETED/CANCELLED,
  * PRIORITY over 9, PERCENT-COMPLETE over 100 or a non-INTEGER VALUE, an RRULE part outside RFC 5545 (repeated part,
  * COUNT with UNTIL, impossible UNTIL), a RECURRENCE-ID without UID, a raw control character in a value or parameter,
  * duplicate single property, overlong UID, …) is skipped and counted in `skippedTodos`.

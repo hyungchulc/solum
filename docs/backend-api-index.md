@@ -69,7 +69,7 @@ Two header rules matter for wiring:
 
 Several stores create their table in the constructor (`CREATE TABLE IF NOT EXISTS`) the first time a handler
 opens them (`TaskRoutingStore` → `task_routing_audit`, `ForestProposals` → `forest_proposals`,
-`ForestReadGrants` → `forest_read_grants`, `ConnectorStore` → `connector_accounts`/`connector_services`,
+`ConnectorStore` → `connector_accounts`/`connector_services`,
 `PickedDriveFiles` → `drive_picked_files`, `CliPermissionStore` → `cli_permission_*`,
 `WorkspaceLayoutStore` → `workspace_layouts`). These tables are **not** in `OneDb`'s base schema. A read route
 that touches such a store therefore changes `sqlite_schema` on the first call in a fresh workspace even though
@@ -163,6 +163,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PATCH | `/api/records/:id` | — | write | — | — | Updates a record |
 | DELETE | `/api/records/:id` | — | write | — | — | Moves a record to the trash |
 | POST | `/api/records/:id/summary` | — | write | — | — | Summarizes a meeting record (model call) |
+| POST | `/api/records/:id/todos` | — | write | — | — | Makes tasks of chosen to-dos in the summary of a meeting, each once |
+| POST | `/api/records/:id/todos/undo` | — | write | — | — | Moves such tasks to the trash while they are unchanged |
 | GET | `/api/records/:id/auto-summary` | — | read | — | #385 | Meeting auto-summary status (completion + speech progress) |
 | POST | `/api/records/:id/auto-summary/cancel` | — | write | — | #385 | Cancels a running auto-summary |
 | POST | `/api/records/:id/auto-summary/retry` | yes (managed) | write | — | #385 | Retries a failed transcription/summary (body: `language` only) |
@@ -185,6 +187,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/recording` | — | write | — | — | Starts a manual recording (`title`, optional `lease`) |
 | POST | `/api/recording/audio` | — | write | — | — | Accepts recorded audio for the active recording |
 | POST | `/api/recording/end` | cond. | write | — | — | Ends a recording; `completed: true` (a normal stop, needs `lease`) is honoured only with `X-Solum-Request: 1`, otherwise audio is kept without enrolling a transcript/summary |
+| POST | `/api/speech` | yes (managed) | pure | — | #184 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else |
+| POST | `/api/speech/language` | yes (managed) | pure | — | #184 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito |
 | POST | `/api/captions/translate` | — | pure | — | — | Translates live caption lines |
 | POST | `/api/captions/answer` | — | write | ⚠ sent text | — | Answers a question from meeting captions with the allowed tools: sends captions to a model (outbound, recorded in the sent log) |
 | POST | `/api/views` | — | write | — | — | Creates a saved view |
@@ -257,7 +261,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/chat/queue/:id` | — | write | — | — | Drops a queued chat request |
 | POST | `/api/conversations/:id/hold` | — | write | — | — | Marks a conversation changed and returns its queue |
 | POST | `/api/online` | — | pure | — | — | Hint that the app is online (nudges chat/channel queues) |
-| GET | `/api/conversations` | — | read | — | — | Lists conversations (`q`) |
+| GET | `/api/conversations` | — | read | — | — | Lists conversations (`q`). `shared` is the id of the one that Home shows |
 | GET | `/api/conversations/:id` | — | read | — | — | One conversation |
 | PATCH | `/api/conversations/:id` | — | write | — | — | Renames or changes a conversation |
 | DELETE | `/api/conversations/:id` | — | write | — | #385 | Deletes a conversation (the first of two registrations — the guard — answers; the duplicate at line 2732 is dead) |
@@ -333,30 +337,33 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/api/forest-grants` | — | read* | no secrets | **#524** · #533 | Every per-agent read grant in whatever state, and every one-time prompt, newest first. Scope words only (folders/tags), no page content |
-| PUT | `/api/forest-grants/:agentId` | — | write | no secrets | **#524** · #533 | The user's explicit yes for one agent: `{ scope: { kind: "all" \| "folders" \| "tags", … }, mode?, expiresAt?, agentName? }`; enabled at once (read-only by default), replaces an earlier grant. Audited |
-| POST | `/api/forest-grants/revoke-all` | — | write | no secrets | **#524** · #533 | Revokes every grant not yet revoked; returns `revoked` count |
-| POST | `/api/forest-grants/:agentId/disable` | — | write | no secrets | **#524** · #533 | Switches an existing grant off at once (keeps its scope) |
-| POST | `/api/forest-grants/:agentId/enable` | — | write | no secrets | **#524** · #533 | Switches an existing grant back on; 409 if revoked or expired |
-| POST | `/api/forest-grants/:agentId/revoke` | — | write | no secrets | **#524** · #533 | Revokes for good; `revoked: false` when already revoked |
-| POST | `/api/forest-grants/:agentId/decline` | — | write | no secrets | **#524** · #533 | User says no: stays closed (any grant revoked), agent is not asked again until reopened |
-| POST | `/api/forest-grants/:agentId/reopen` | — | write | no secrets | **#524** · #533 | Lets the one-time prompt be shown again after a decline (`reopened: false` if none) |
+| GET | `/api/forest-grants` | — | read | no secrets | **#524** · #533 | Every per-agent read grant in whatever state, and every one-time prompt, newest first. `viaInbox` marks an agent known by its inbox token. Scope words only (folders/tags), no page content. Creates no table |
+| PUT | `/api/forest-grants/:agentId` | **yes**¹ | write | no secrets | **#524** · #533 | The user's explicit yes for one agent: `{ scope: { kind: "all" \| "folders" \| "tags", … }, mode?, expiresAt?, agentName? }`; enabled at once (read-only by default), replaces an earlier grant. Audited |
+| POST | `/api/forest-grants/revoke-all` | **yes**¹ | write | no secrets | **#524** · #533 | Revokes every grant not yet revoked; returns `revoked` count |
+| POST | `/api/forest-grants/:agentId/disable` | **yes**¹ | write | no secrets | **#524** · #533 | Switches an existing grant off at once (keeps its scope) |
+| POST | `/api/forest-grants/:agentId/enable` | **yes**¹ | write | no secrets | **#524** · #533 | Switches an existing grant back on; 409 if revoked or expired |
+| POST | `/api/forest-grants/:agentId/revoke` | **yes**¹ | write | no secrets | **#524** · #533 | Revokes for good; `revoked: false` when already revoked |
+| POST | `/api/forest-grants/:agentId/decline` | **yes**¹ | write | no secrets | **#524** · #533 | User says no: stays closed (any grant revoked), agent is not asked again until reopened |
+| POST | `/api/forest-grants/:agentId/reopen` | **yes**¹ | write | no secrets | **#524** · #533 | Lets the one-time prompt be shown again after a decline (`reopened: false` if none) |
 | GET | `/api/forest-proposals` | — | read* (sync) | — | **#524** · #564 | Proposal queue, newest first (`status`, `limit` 1–200 default 50, `before` cursor). May UPDATE pending rows to mirror a decision already made in the Memory Forest; waiting rows whose page changed carry `stale: true`. Returns proposal `content` and `path` (the approval screen needs them) |
 | GET | `/api/forest-proposals/summary` | — | read* (sync) | no secrets | **#524** · #566 | Counts for a badge (`pending`, `approved`, `rejected`, `lastDecidedAt`, optional `stale`) — never a path, text or secret |
 | POST | `/api/forest-proposals/prune` | **yes** | write | no secrets | **#524** · #566 | Deletes old decided rows only (`olderThanDays` default 90 clamped 1–36,500, `maxRows` default 10,000 clamped 100–1,000,000); a waiting proposal is never deleted; `delete_record` gate, audited with bounds only |
 | POST | `/api/forest-proposals/:id/approve` | — | write | — | **#524** · #564 | The user's yes: the body carries `reviewedDigest` (SHA-256 hex of the exact reviewed change — `forestProposalReviewDigest`; missing/malformed is 400); the Memory Forest is read at the commit boundary — queued row vs pending adapter proposal mismatch (409 `queue mismatch`), digest mismatch (409 `review mismatch`), stale (409) / already decided (409) / no longer pending (409); claim `pending → approved`, the agent's grant is re-checked as the last authorization boundary (active, `propose`, page in scope → 403, claim put back); the adapter verifies the same digest again inside its commit lock (`MarkdownAdapter.commitWrite(..., review)`) before gate/page write and commits to the Memory Forest (409 + claim put back + no success audit on mismatch); returns `{ proposal, revisionId }`. The `memory_commit_upper` audit entry is written only on success. If the commit fails the claim is put back |
 | POST | `/api/forest-proposals/:id/reject` | — | write | — | **#524** · #564 | The user's no: `pending → rejected` atomically, the Memory Forest forgets the proposal; 404 unknown, 409 already decided |
 
-### 3.9 Calendars, Apple Notes, Apple Contacts, MCP servers, extensions & skills (30, and 8 of #491 and 5 of #490 that came after the count above)
+¹ In the packaged app also the credential of the start and the exact `X-Solum-Workspace` (403 without them, 409 for another
+workspace), checked in `forestGrants.ts`. The notice of an ask and the card in Security use these routes.
+
+### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, MCP servers, extensions & skills (30, and 8 of #491, 5 of #490 and 8 of #489 that came after the count above)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/api/calendars` | — | read | — | — | Lists calendar accounts (CalDAV / .ics) |
+| GET | `/api/calendars` | — | read | — | — | Lists calendar accounts (CalDAV / .ics), with their calendars and task lists |
 | POST | `/api/calendars` | yes | write | — | — | Adds a calendar account |
-| PATCH | `/api/calendars/:id` | yes | write | — | — | Changes a calendar account |
+| PATCH | `/api/calendars/:id` | yes | write | — | — | Changes one thing of a calendar account: `enabled`, `address`, `password`, or a `calendar` or a `taskList` with one of `chosen`, `writes`, `takesNew`, `missing` (`trash`/`keep`), or `event` or `task` and `there` (`delete`/`keep`) |
 | DELETE | `/api/calendars/:id` | yes | write | — | — | Removes a calendar account |
 | POST | `/api/calendars/:id/look` | yes | read | — | — | Looks at a calendar (fetches events) |
-| POST | `/api/calendars/:id/sync` | yes | write | — | — | Syncs a calendar |
+| POST | `/api/calendars/:id/sync` | yes | write | — | — | Syncs a calendar account: its calendars and task lists, both ways where the user has allowed it |
 | GET | `/api/apple-notes` | — | read | — | #491 | What Solum knows of the connection: state, when, chosen folders. Never asks Notes |
 | DELETE | `/api/apple-notes` | yes | write | — | #491 | Ends what is being read and forgets the chosen folders |
 | POST | `/api/apple-notes/folders` | yes | starts | folder names | #491 | Asks Notes for its folders; the first time, macOS asks the user. 502 with a text when it refuses or does not answer |
@@ -370,6 +377,14 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/apple-contacts/connect` | yes | starts | — | #490 | Asks Contacts only how many people it has (`all`); the first time, macOS asks the user. 502 with a text when it refuses or does not answer |
 | POST | `/api/apple-contacts/search` | yes | starts | names, addresses, numbers | #490 | At most 20 people with `query` (2 characters or more) in the name or the organization. Stored and logged nowhere |
 | POST | `/api/apple-contacts/stop` | yes | — | — | #490 | Ends a lookup |
+| GET | `/api/apple-mail` | — | read | — | #489 | What Solum knows of the connection: `state`, when, `on`, chosen mailboxes. Never asks Mail |
+| DELETE | `/api/apple-mail` | yes | write | — | #489 | Ends what is being asked and forgets the chosen mailboxes |
+| POST | `/api/apple-mail/mailboxes` | yes | starts | mailbox names | #489 | Asks Mail for its accounts and mailboxes; the first time, macOS asks the user. 502 with a text when it refuses or does not answer |
+| PUT | `/api/apple-mail/mailboxes` | yes | write | — | #489 | Chooses mailboxes by the ids of the last answer (`mailboxes`) |
+| POST | `/api/apple-mail/search` | yes | starts | senders, subjects | #489 | At most 20 mails of the chosen mailboxes, the newest or those with the words of `query`, and how many were not looked at. Stored and logged nowhere |
+| POST | `/api/apple-mail/open` | yes | starts | mail text | #489 | The text of one mail (`id`) that the last search has shown, and the names of its attachments. Stored and logged nowhere |
+| POST | `/api/apple-mail/draft` | yes | starts | addresses, text | #489 | Opens a draft in Mail with `to` (1–20, one address each), `subject` and `text`, and says whether Mail has exactly that. Sends nothing |
+| POST | `/api/apple-mail/stop` | yes | — | — | #489 | Ends what is being asked |
 | GET | `/api/mcp/servers` | — | read | no secrets | — | Lists MCP servers (secrets as **names** only) and current grants |
 | POST | `/api/mcp/servers` | yes | write | — | — | Adds an MCP server (starts/asks it once) |
 | POST | `/api/mcp/servers/:id/refresh` | yes | write | — | — | Refreshes an MCP server's tools |
@@ -400,9 +415,9 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/app-plugins` | — | read | — | — | Lists app plugins |
-| POST | `/api/app-plugins/preview` | — | read | — | — | Previews a plugin folder |
-| POST | `/api/app-plugins` | yes | write | — | — | Adds an app plugin |
-| PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables an app plugin, or changes a permission, such as `jobs.run` for its scheduled jobs |
+| POST | `/api/app-plugins/preview` | — | read | — | — | Previews a plugin folder, with what Node.js does not keep it from (`gaps`) and the `look` that a yes needs |
+| POST | `/api/app-plugins` | yes | write | — | — | Adds an app plugin: `dir`, `digest` and `look` of the preview, once. Needs the current `X-Solum-Workspace` |
+| PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables an app plugin, or changes a permission, such as `jobs.run` for its scheduled jobs. Allowing more needs the current `X-Solum-Workspace` |
 | DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
 | POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
 | POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
@@ -495,11 +510,16 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/team/rbac/evaluate` | **yes** | pure | no secrets | **#159** · #599, #610 | Dry run of the gate: `{ policy?, principal? \| personId?, items }` (≤ 100 items, each `{ id, path?, tags? }`) → `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource: "provided" \| "stored" \| "none" }`. Stores/changes/audits nothing, reads no document or page and (since #610) installs no team schema on any read path |
 | POST | `/api/team/search` | **yes** | write | — | **#159** · #605 · #607 | Local owner's **search-as preview** through the real `team.ask(caller)` path, behind the managed exact-workspace owner request (`taskAuthorized`, #607): `{ personId, query, limit? }` (default 10, clamped 1–50) → `{ hits, heldCount, policyId, policyRevision }`. The person's first verified channel identity opens the question (agent `team_search_preview`) and one `security_audit` row (`team_search_preview`, actor `workspace_owner`) names the simulated person, policy revision and exact returned ids; a switched-off/unlinked person reads as nobody and gets nothing. `heldCount` only — never an id, title, path or text of what was held back. 403 unproven, 409 personal workspace, 404 unknown person. **Not a member-facing authenticated API** — see §4.2 |
 
-### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (55)
+### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (63)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/scheduler` | — | read | — | — | Scheduler status: jobs, time zone, pause |
+| GET | `/api/scheduler/own` | — | read | — | #638 | The user's own jobs: prompt, model, times, what they read, where the answer goes |
+| POST | `/api/scheduler/own/preview` | — | read | — | #638 | `{ job }` → the job as it would be saved, its next three times and `yes`, which stands for exactly that; saves nothing |
+| POST | `/api/scheduler/own` | **yes** | write | — | #638 | `{ job, yes, proposalId? }` saves it; 409 when anything of it is not what `yes` stands for; one proposal makes one job |
+| PUT | `/api/scheduler/own/:id` | **yes** | write | — | #638 | `{ job, yes, version }` changes it |
+| DELETE | `/api/scheduler/own/:id?version=` | — | write | — | #638 | Deletes it with its history; the notes that it made stay |
 | GET | `/api/scheduler/:id/runs` | — | read | — | — | Runs of a job |
 | GET | `/api/scheduler/:id/runs/:run` | — | read | — | — | One run's detail |
 | GET | `/api/scheduler/:id/pipeline` | — | read | — | — | Pipeline view of a job |
@@ -509,7 +529,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/scheduler/:id/stop` | — | write | — | — | Stops the job's current run |
 | POST | `/api/scheduler/:id/toggle` | — | write | — | — | Enables/disables a job |
 | POST | `/api/scheduler/:id/schedule` | — | write | — | — | Changes a job's schedule / memory trigger |
-| POST | `/api/scheduler/:id/run` | — | write | — | — | Runs a job now. One of an app plugin (`app-plugin:<plugin>:<job>`) needs `X-Solum-Request: 1` |
+| POST | `/api/scheduler/:id/run` | own jobs | write | — | #638 | Runs a job now. One of an app plugin (`app-plugin:<plugin>:<job>`) needs `X-Solum-Request: 1` |
 | GET | `/api/permissions` | — | read | — | — | Permission center: everything that is allowed |
 | GET | `/api/permissions/log` | — | read | — | — | Permission log page (`before`, `limit` ≤ 200) |
 | POST | `/api/permissions/revoke` | yes | write | — | — | Takes permissions back |
@@ -520,8 +540,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/sent/export` | — | read | ⚠ sent text | — | Exports the sent log (`format=json\|csv`), including kept text |
 | GET | `/api/sent/:id/text` | — | read | ⚠ sent text | — | Returns the kept text of one sent entry |
 | DELETE | `/api/sent` | — | write | — | — | Clears the sent log |
-| POST | `/api/notes/preview` | — | read | — | — | Previews a Markdown notes import |
-| POST | `/api/notes/import` | — | write | — | — | Imports notes |
+| POST | `/api/notes/preview` | — | read | — | — | Previews a notes import from one of `path`, `files` or `notion` (the id of a finished reading; 409 when it is gone) |
+| POST | `/api/notes/import` | — | write | — | — | Imports notes with the `receipt` of the preview; a `notion` reading is forgotten after it |
+| GET | `/api/notes/notion` | — | read | — | #277 | The last reading of a Notion workspace: `{ id, running, read, known, files, ready?, stopped?, error? }`, or null |
+| POST | `/api/notes/notion` | — | write | ⚠ takes a token | #277 | Starts reading Notion with `{ workspace, token }`; only outbound reads, nothing is written here. The token is in no answer; 409 while one runs or in incognito |
+| DELETE | `/api/notes/notion/:id` | — | write | — | #277 | Stops a reading, or throws away what it has read |
 | POST | `/api/notes/export` | — | write | — | — | Exports notes to a folder |
 | GET | `/api/export/plan` | — | read | — | — | What a full data export would include |
 | GET | `/api/export` | — | read | — | — | Current export progress |
@@ -566,7 +589,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 route hits). Every one of the 82 routes in §2 is a daemon API waiting for its screen — a **wiring backlog, not a
 user-facing feature** until a desktop screen calls it: Connections (Google card, grants, Picker), Settings → CLI
 permissions, Settings → Models suggestions, Dashboard (layouts + summary), Tasks routing, Memory Forest
-permissions/proposals, Team RBAC admin, the annotation overlay.
+proposals, Team RBAC admin, the annotation overlay. Since then the Security view calls `/api/forest-grants` (list, allow,
+revoke and decline).
 
 ### 4.2 Caveats the UI work has to carry
 
@@ -595,7 +619,7 @@ permissions/proposals, Team RBAC admin, the annotation overlay.
    and `GET /api/layouts/presets` (no store) avoid it too. If a screen must be strictly no-DDL, open those
    stores' tables by a write path first or read the consequence in §1.3.
 5. **Header split inside the new batch is not uniform.** Several new write routes do **not** require
-   `X-Solum-Request: 1`: all of `/api/forest-grants/*`, `/api/connection-grants/*`, `/api/connectors/*` except the
+   `X-Solum-Request: 1`: all of `/api/connection-grants/*`, `/api/connectors/*` except the
    Picker routes, `/api/cli-permissions` going to Manual and revoking,
    `/api/layouts/sidebar` + `/api/layouts/dashboard` PUT/DELETE, `/api/models/suggestions/*` except `unignore`,
    and all of `/api/tasks/routing/*` and `/api/tasks/:id/routing`. They still go through the local boundary,
@@ -649,14 +673,14 @@ permissions/proposals, Team RBAC admin, the annotation overlay.
 
 Beyond the 72 `startsPrograms` routes (`yes` in the tables), these handlers check the header themselves:
 `POST /api/annotations/prepare`, `POST /api/annotations/sent`, `POST /api/cli-permissions/audit/prune`,
-`POST /api/cli-permissions/probes/prune`, `POST /api/forest-proposals/prune`,
+`POST /api/cli-permissions/probes/prune`, `POST /api/forest-proposals/prune`, the seven changes under `/api/forest-grants`,
 `POST /api/layouts/:kind/reset`, `POST /api/layouts/:kind/import`,
 `POST /api/models/suggestions/unignore`, all three `/api/connectors/google/drive/picker-config` non-GET routes,
 `POST /api/connectors/google/drive/picked`, `DELETE /api/connectors/google/drive/picked`,
 `DELETE /api/connectors/google/drive/picked/:fileId`, the seven writes/evaluate/search of `/api/team/*`
 (not `GET /api/team/rbac`). Conditional: `POST /api/chat` with `sessionId`, `POST /api/recording/end` with
 `completed: true`. Managed: the six `/api/task-runs*` routes, `GET /api/desktop/context`,
-`POST /api/records/:id/auto-summary/retry`. In **recovery-only mode**, every non-GET route still allowed
+`POST /api/records/:id/auto-summary/retry`, `POST /api/speech`, `POST /api/speech/language`. In **recovery-only mode**, every non-GET route still allowed
 (`POST /api/backups/restore`, `DELETE /api/backups/restore/:id`, `POST /api/recovery/continue-empty`) also needs
 the managed credential, `X-Solum-Request: 1` and the exact `X-Solum-Workspace` (403 otherwise).
 

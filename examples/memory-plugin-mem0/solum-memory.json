@@ -1,5 +1,7 @@
 {
   "id": "mem0",
   "name": "Mem0",
-  "main": "index.mjs"
+  "main": "index.mjs",
+  "keeps": "On your Mem0 server, until it is deleted or expires there.",
+  "outside": "All pages and the words of each search go to the Mem0 server in server.json, and from there to its embedding model. By default that is a model of OpenAI."
 }

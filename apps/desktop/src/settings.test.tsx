@@ -56,7 +56,7 @@ const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
   it('names each place that adds records by itself with the way to its switch',async()=>{
-    vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{enabled:true,calendars:[{chosen:true},{chosen:false},{chosen:true}]},{enabled:false,calendars:[{chosen:true}]}]} as never)
+    vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{enabled:true,calendars:[{chosen:true},{chosen:false}],taskLists:[{chosen:true},{chosen:false}]},{enabled:false,calendars:[{chosen:true}],taskLists:[{chosen:true}]}]} as never)
     vi.spyOn(api,'devices').mockResolvedValue({door:{enabled:false},devices:[{may:['note']}]} as never)
     const openConnections=vi.fn(),permissions=[{name:'records.create' as const,allowed:true}]
     const appPlugins=[{enabled:true,permissions},{enabled:false,permissions},{enabled:true,permissions:[{name:'records.create',allowed:false}]}] as never
@@ -185,6 +185,17 @@ describe('Settings window integration',()=>{
     expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
     expect(screen.getByRole('dialog',{name:'Setup Wizard'})).toBeTruthy()
   })
+  it('sends the sound of voice input nowhere and no message by itself until each is switched on, and says where it is recognized',async()=>{
+    modal()
+    const send=screen.getByRole('switch',{name:'Send as soon as I let go'}),away=screen.getByRole('switch',{name:'Allow speech recognition that may send the sound away'})
+    expect([send,away].map(item=>item.getAttribute('aria-checked'))).toEqual(['false','false'])
+    // No engine is here.
+    screen.getByText('This app cannot recognize speech here.')
+    select('Spoken language','ja-JP');await saved();fireEvent.click(send);await waitFor(()=>expect(stored.general.voiceSendOnRelease).toBe(true))
+    expect(stored.general).toMatchObject({voiceLanguage:'ja-JP',voiceSendOnRelease:true,voiceElsewhere:false})
+    await waitFor(()=>expect((away as HTMLButtonElement).closest('fieldset')?.disabled??false).toBe(false))
+    fireEvent.click(away);await waitFor(()=>expect(stored.general.voiceElsewhere).toBe(true))
+  })
   it('keeps the panels off the content of a narrow window, until they are asked for',async()=>{
     const queries=new Map<string,EventTarget & {matches:boolean}>()
     const set=(width:number)=>act(()=>{for(const [query,list] of queries){const matches=width<=Number(/max-width: (\d+)px/.exec(query)?.[1]??-1);if(matches!==list.matches){list.matches=matches;list.dispatchEvent(new Event('change'))}}})
@@ -294,7 +305,7 @@ describe('Settings window integration',()=>{
     expect(screen.queryByRole('combobox',{name:/Claude.*auth/})).toBeNull()
     fireEvent.click(screen.getByRole('radio',{name:'Auto'}));await saved()
     const choices=[...(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).options].map(option=>option.value)
-    expect(choices.sort()).toEqual(['codex','ollama/small','solum-local'])
+    expect(choices.sort()).toEqual(['__no_ai__','codex','ollama/small'])
     const legacy=(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).selectedOptions[0]
     expect(legacy.textContent).toBe('No model');expect(legacy.disabled).toBe(true)
     expect(screen.queryByRole('option',{name:'Solum Local'})).toBeNull()
@@ -302,6 +313,39 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Move Claude up'}));await saved()
     expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})
     expect(stored.models.providerPriority[0]).toBe('claude')
+  })
+  it('holds an exact version and Fast as the default, only where the program offers them, and never puts another one in place of one that is gone',async()=>{
+    const row=(model:string,fast?:'fast')=>({id:['codex',model,fast].filter(Boolean).join('/'),provider:'codex',model,serviceTier:fast,name:model+' (Codex)',kind:'cli' as const,available:true,note:''})
+    const exact=[row('fixture-one'),row('fixture-one','fast'),row('fixture-two')]
+    const open=(named=exact)=>{const data=fixture();return render(<SettingsModal data={{...data,homeModels:[...data.models,...named]}} initialTab="models" close={vi.fn()} onSettings={vi.fn()}/>)}
+    const box=(name:string)=>screen.getByRole('combobox',{name}) as HTMLSelectElement,fast=()=>screen.queryByRole('button',{name:'Fast mode'})
+    const page=open()
+    expect(box('Default provider').closest('[role="group"]')?.getAttribute('aria-label')).toBe('Default provider')
+    expect(screen.queryByRole('combobox',{name:'Model version'})).toBeNull()
+    select('Default provider','codex');await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex'))
+    expect([...box('Model version').options].map(option=>option.value)).toEqual(['','codex/fixture-one','codex/fixture-two'])
+    // How long to think is one setting for every model, right below.
+    expect(screen.queryByRole('combobox',{name:'Thinking'})).toBeNull();expect(box('Reasoning effort')).toBeTruthy()
+    expect(fast()).toBeNull()
+    select('Model version','codex/fixture-two');await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex/fixture-two'))
+    expect(fast()).toBeNull()
+    select('Model version','codex/fixture-one');await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex/fixture-one'))
+    fireEvent.click(fast()!)
+    expect(screen.getByRole('group',{name:'Turn on Fast mode?'}).textContent).toContain('may use your subscription limits faster')
+    expect(stored.models.defaultProvider).toBe('codex/fixture-one')
+    fireEvent.click(screen.getByRole('button',{name:'Turn on Fast mode'}));await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex/fixture-one/fast'))
+    expect(fast()!.getAttribute('aria-pressed')).toBe('true')
+    // Roles take no exact version.
+    expect([...box('Coding').options].some(option=>option.value.startsWith('codex/'))).toBe(false)
+    expect(screen.queryByText(/The default model is not available now/)).toBeNull()
+    page.unmount();vi.mocked(api.updateSettings).mockClear()
+    // The provider has taken Fast away.
+    open([row('fixture-one')])
+    expect(screen.getByText(/The default model is not available now\. No other model answers in its place/)).toBeTruthy()
+    expect(box('Default provider').selectedOptions[0].textContent).toBe('codex/fixture-one/fast · Unavailable')
+    expect(stored.models.defaultProvider).toBe('codex/fixture-one/fast');expect(api.updateSettings).not.toHaveBeenCalled()
+    select('Default provider','codex');await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex'))
+    expect(screen.queryByText(/The default model is not available now/)).toBeNull()
   })
   it('lets Auto ask a new program only after you add it, says what it does with a message, and takes it off again',async()=>{
     const learns='Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.'
@@ -467,6 +511,7 @@ describe('Settings window integration',()=>{
   })
   it('keeps engine registration and switching in Memory settings without running a plugin or external Forest',async()=>{
     const add=vi.spyOn(api,'addMemoryPlugin'),forest=vi.spyOn(api,'forest')
+    vi.spyOn(api,'lookAtMemoryPlugin').mockResolvedValue({id:'mine',name:'Mine',digest:'d',about:{search:'unknown',pages:'edit',links:true,copy:true,keeps:'unknown',outside:'unknown'}})
     modal('memory')
     expect(screen.getByRole('combobox',{name:'Active memory system'})).toBeTruthy()
     const disclosure=screen.getByText('Memory folders, plugins and migration').closest('details')!
@@ -477,7 +522,7 @@ describe('Settings window integration',()=>{
     const folder=within(disclosure).getByRole('textbox',{name:'Plugin folder'})
     fireEvent.change(folder,{target:{value:'/synthetic/plugin'}})
     fireEvent.click(within(disclosure).getByRole('button',{name:/^Add$/}))
-    expect(within(disclosure).getByRole('group',{name:'Run this plugin?'})).toBeTruthy();expect(add).not.toHaveBeenCalled()
+    expect(await within(disclosure).findByRole('group',{name:'Run this plugin?'})).toBeTruthy();expect(add).not.toHaveBeenCalled()
     fireEvent.click(within(disclosure).getByRole('button',{name:'Cancel'}));expect(add).not.toHaveBeenCalled()
   })
   it('saves memory, connections, scheduler, usage, and advanced controls',async()=>{
@@ -502,8 +547,14 @@ describe('Settings window integration',()=>{
   })
   it('only tells about a missing connection until the user chooses otherwise',async()=>{
     modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
-    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Wait until there is a connection','Only tell me']])
-    fireEvent.change(choice,{target:{value:'wait'}});await saved();expect(stored.models.whenOffline).toBe('wait')
+    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Only tell me']])
+    fireEvent.change(choice,{target:{value:'local'}});await saved();expect(stored.models.whenOffline).toBe('local')
+  })
+  it('shows waiting for a connection only to those who had chosen it, because no chat waits any more',async()=>{
+    stored.models.whenOffline='wait';modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
+    expect([choice.value,[...choice.options].map(option=>option.value)]).toEqual(['wait',['local','wait','tell']])
+    expect(screen.getByText(/^This choice counts only in incognito/)).toBeTruthy()
+    fireEvent.change(choice,{target:{value:'tell'}});await saved();expect([...choice.options].map(option=>option.value)).toEqual(['local','tell'])
   })
   it('confirms section and full resets, and cancels without mutating settings',async()=>{
     stored.appearance.theme='dark';stored.general.language='en';modal('appearance')

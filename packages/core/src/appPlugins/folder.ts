@@ -111,7 +111,7 @@ export function checkManifest(raw: unknown, files: ReadonlyMap<string, unknown>)
   const { entry } = manifest;
   if (typeof entry !== "string" || !/\.m?js$/.test(entry) || !files.has(entry)) throw wrong('"entry" must be a .mjs or .js file in the folder, such as "index.mjs".');
   const permissions = list(manifest.permissions, "permissions", PLUGIN_PERMISSIONS.length).map((name) => {
-    if (!PLUGIN_PERMISSIONS.includes(name as PluginPermission)) throw wrong(`there is no permission "${String(name).slice(0, 40)}".`);
+    if (!PLUGIN_PERMISSIONS.includes(name as PluginPermission)) throw wrong(`there is no permission "${typeof name === "string" ? name.slice(0, 40) : "?"}".`);
     return name as PluginPermission;
   });
   const contributes = object(manifest.contributes ?? {}, '"contributes"', ["commands", "panels", "jobs"]);
