@@ -63,6 +63,7 @@ import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, probeCliPermissio
 import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
 import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles, pickDriveFile } from "./drivePicker.js";
 import { readDrivePickerConfig, removeDrivePickerConfig, saveDrivePickerConfig } from "./pickerConfig.js";
+import { googleStatus } from "./googleStatus.js";
 import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting, summarizeTaskRouting } from "./taskRouting.js";
 import { exportWorkspaceLayout, getDashboardLayout, getSidebarLayout, importWorkspaceLayout, listLayoutPresets, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetLayoutPreset, resetSidebarLayout } from "./layoutRoutes.js";
 import { dashboardSummary } from "./dashboardSummary.js";
@@ -2946,6 +2947,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/connectors/google/connect", connectGoogleService),
   route("POST", "/api/connectors/google/disconnect", disconnectGoogle),
   route("POST", "/api/connectors/google/services/:serviceId/capabilities", setGoogleServiceCapability),
+  // Google Workspace status summary (#521, slice 5a): one read-only call for every service, the Picker and picked files.
+  route("GET", "/api/connectors/google/status", googleStatus),
   // Google Drive Picker picked files (#521, slice 3h): the files the user explicitly picked, their record and removal.
   route("GET", "/api/connectors/google/drive/picked", listPickedDriveFiles),
   route("POST", "/api/connectors/google/drive/picked", pickDriveFile),

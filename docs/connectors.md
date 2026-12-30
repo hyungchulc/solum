@@ -756,6 +756,31 @@ sign-in started through the routes is the connection `GmailReader` reads with. N
   `turn off the Gmail read capability of Google Workspace`, `disconnect Google Workspace`. A refused body writes no
   audit entry, and no token, secret or sign-in address is written to the audit log or any response.
 
+### Google Workspace status summary (slice 5a)
+
+Slice 5a adds one read-only summary route the Connections screen can read in a single call
+(`packages/daemon/src/googleStatus.ts`; `app.ts` gains one import line and one route line):
+
+- `GET /api/connectors/google/status` — no `X-Solum-Request` header, nothing audited, nothing changed, Google never
+  called (no sign-in or token renewal is started). Answers `{ connected, accountLabel, services, picker }`:
+  - `connected` — the account holds a sign-in Google accepted (`authenticated` or `connected`); a saved client,
+    `needs_reauth` or `revoked` answer `false`.
+  - `accountLabel` — the account address masked by the same rule as `connections_list`
+    (`owner@example.com` → `o***@example.com`), or `null` when no address is known or after disconnect. Never the
+    full address.
+  - `services` — every service of the Google connector in catalog order (the ten built read paths plus Google Chat,
+    which is listed but has no built capability): `{ id, available, state, scopesCount, grantedRead,
+    hasAdvancedDriveReadonly? }`. `available` is the built capability list of the service (`["read"]`, or `[]` for
+    Chat); `scopesCount` is how many scopes Google granted for it; `grantedRead` is true only when the service is
+    in an active state (`authenticated`, `connected` or `error`), read is built for it, and every read scope Solum
+    asks for it is granted (or, for Drive, the advanced `drive.readonly` is). `hasAdvancedDriveReadonly` is present
+    on Drive only and follows the stored granted scopes — the same flag that lifts the picked-file allowlist in
+    slice 4c.
+  - `picker` — `{ configured, appId, pickedCount }`: the Picker configuration view of slice 4a (never the API key)
+    and how many files were picked in the Picker (the count only: no file id, name or body).
+- Never in the answer: an OAuth token, a refresh token, the client secret, the Picker API key, the full account
+  address, or a picked file's name, body or id.
+
 ## Tests
 
 `packages/core/src/connectors/` has a fake Google server (`google.testServer.ts`: OAuth token, revoke, userinfo,
@@ -843,7 +868,13 @@ recording or transcript, the 4 MB guard with 413, `meet` provenance refused by t
 before any call, and the 429/5xx/404/413/403/401 paths) and `meetAdapter.test.ts` (6 tests: the adapter's read-only
 actions and input checks, the broker's fail-closed decisions for Meet, Meet writes refused by the grant store and
 broker, Meet reads through the broker with provenance `meet` and masked accounts, and audit rows with no meeting
-code, link, PIN, SIP access code, participant email or token).
+code, link, PIN, SIP access code, participant email or token). Slice 5a adds
+`packages/daemon/src/googleStatus.test.ts` (5 tests against the fake OAuth server: the unconnected summary with no
+header and nothing audited, written or called at Google; all ten built services connected with their scopes counted,
+read granted, the account masked and no token, secret or full address in the serialized answer; partial states —
+`connected`, `error`, `needs_reauth` and a switched-off read capability — with `grantedRead` following the grant and
+the active state; the Picker configuration, picked-file count only and the advanced `drive.readonly` flag through
+connect, pick and disconnect; and the local request boundary refusing other websites and rebound hosts).
 
 **Not verified:** no real Google account, client or Gmail API was used for this slice. Everything was tested against
 the fake server only; the real-account check on the owner's machine is still to be done and recorded.
