@@ -22,7 +22,7 @@ import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { CLIENT_ID, FakeGoogle, visitCallback } from "./google.testServer.js";
 import { openGoogleConnection } from "./google.js";
-import { LAST_READ_NOTE, NOT_WATCHED, Outages, WATCHED } from "./outages.js";
+import { NOT_WATCHED, Outages, WATCHED } from "./outages.js";
 import { CONNECTOR_CATALOG } from "./registry.js";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, NOW = Date.UTC(2026, 11, 28, 9), PASSWORD = "made-up-secret", HOST = "calendar-of-ann";
@@ -291,13 +291,13 @@ describe("a calendar that has stopped", () => {
     const says = { status: 200 }, account = await calendar(says), read = new Date(now).toISOString(), { id: work } = db.sqlite.prepare("SELECT id FROM calendars").get()!;
     const at = new Date(now).toISOString(), [mine, other] = ["Dentist heron", "Mine heron"].map((title) => db.createRecord({ type: "event", title, provenance: "web", startAt: at }));
     db.sqlite.prepare("INSERT INTO calendar_events (calendar_id, uid, day, href, record_id, starts, seen) VALUES (?, 'u', '', '/c/u.ics', ?, 0, '{}')").run(work!, mine!.id);
-    const texts = async () => (await new RecordSearch(db).search("heron")).map((hit) => recordReceipt(db, hit)!).map(({ source, text }) => [source.title, text.includes(LAST_READ_NOTE) && text.includes(read)]).sort();
+    const texts = async () => (await new RecordSearch(db).search("heron")).map((hit) => recordReceipt(db, hit)!).map(({ source, lastRead }) => [source.title, lastRead]).sort();
     const due = () => Object.fromEntries(new Devices(db, () => now).dueToday({ id: "d", name: "Phone" }).items.map(({ title, lastRead }) => [title, lastRead]));
-    expect([await texts(), due()]).toEqual([[["Dentist heron", false], ["Mine heron", false]], { "Dentist heron": undefined, "Mine heron": undefined }]);
+    expect([await texts(), due()]).toEqual([[["Dentist heron", undefined], ["Mine heron", undefined]], { "Dentist heron": undefined, "Mine heron": undefined }]);
     says.status = 401;
     now += MINUTE;
     await account.check();
-    expect([await texts(), due()]).toEqual([[["Dentist heron", true], ["Mine heron", false]], { "Dentist heron": read, "Mine heron": undefined }]);
+    expect([await texts(), due()]).toEqual([[["Dentist heron", read], ["Mine heron", undefined]], { "Dentist heron": read, "Mine heron": undefined }]);
   });
 
   it("is found when it had stopped before this version, and ends when it is switched off or removed", async () => {
