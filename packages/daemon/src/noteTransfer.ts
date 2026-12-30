@@ -1,5 +1,5 @@
 import path from "node:path";
-import { assertNotIncognito, exportNotes, importChats, importNotes, previewChats, previewImport, writeFolder, writeZip, type ImportOptions, type ImportSource, type ImportTarget } from "@solum/core";
+import { assertNotIncognito, exportNotes, importChats, importNotes, isIncognito, noteImport, previewChats, previewImport, writeFolder, writeZip, type ImportKind, type ImportOptions, type ImportSource, type ImportTarget } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
 import { InputError, optBoolean, optString, reqEnum, reqString, type Input } from "./validate.js";
@@ -41,8 +41,15 @@ export async function previewNotes(ctx: SolumContext, body: Input) {
   return { preview: await previewImport(...placeOf(ctx, body)) };
 }
 
+/** An import that a crash cuts off is known at the next start then. In an incognito session it is refused, and nothing is written. */
+async function noted<T>({ db }: SolumContext, what: ImportKind, work: () => Promise<T>): Promise<T> {
+  const ended = isIncognito(db) ? () => {} : noteImport(db.workspaceDir, what);
+  try { return await work(); } finally { ended(); }
+}
+
 export async function bringNotes(ctx: SolumContext, body: Input) {
-  const result = await importNotes(...placeOf(ctx, body), reqString(body, "receipt")), notion = optString(body, "notion");
+  const place = placeOf(ctx, body), receipt = reqString(body, "receipt"), notion = optString(body, "notion");
+  const result = await noted(ctx, "notes", () => importNotes(...place, receipt));
   if (notion !== undefined && !result.failed.length) ctx.notionImport.release(notion);
   return { result };
 }
@@ -62,7 +69,8 @@ export async function previewChatImport(ctx: SolumContext, body: Input) {
 
 export async function bringChats(ctx: SolumContext, body: Input) {
   requireWorkspace(ctx, body);
-  return { result: await importChats(ctx.db, sourceOf(body), reqString(body, "receipt")) };
+  const source = sourceOf(body), receipt = reqString(body, "receipt");
+  return { result: await noted(ctx, "chats", () => importChats(ctx.db, source, receipt)) };
 }
 
 /** A zip for the app to save, or a new folder on this computer. */
