@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Outages } from "../connectors/outages.js";
 import { withheldLines } from "../captions/withheld.js";
 import type { OneDb } from "../db/oneDb.js";
 import type { RecordSearchHit } from "../db/recordSearch.js";
@@ -70,6 +71,8 @@ function around(lines:readonly string[],line:number,excerpt:string,{limit=PASSAG
 
 export interface ChatRecordReceipt {
   source:ChatRecordCitation; text:string; startLine:number; endLine:number; totalLines:number;
+  /** Its calendar or task list cannot be read since then. See `Outages.lastReads`. */
+  lastRead?:string;
   current:()=>boolean;
 }
 /** What a model gets of a record: the lines around one of them, with where that is. Nothing of one that the user excludes, or that has changed since it was found. */
@@ -89,5 +92,6 @@ export function recordReceipt(db:OneDb,hit:Pick<RecordSearchHit,"recordId"|"type
   // Of what was said in a meeting, the lines with a word that the user excludes stay here, as they do in the live captions.
   const shown=text.split("\n"),held=new Set(places?withheldLines(db,shown,lines.slice(Math.max(0,startLine-3),startLine-1),lines[endLine]??""):[]);
   const safe=held.size?shown.map((each,index)=>held.has(index)?"(kept back by the user)":each).join("\n"):text;
-  return {source,text:[safe,results()].filter(Boolean).join("\n\n"),startLine,endLine,totalLines:lines.length,current:()=>hash()===before};
+  const lastRead=new Outages(db).lastReads([row.id]).get(row.id);
+  return {source,text:[safe,results()].filter(Boolean).join("\n\n"),startLine,endLine,totalLines:lines.length,...(lastRead&&{lastRead}),current:()=>hash()===before};
 }

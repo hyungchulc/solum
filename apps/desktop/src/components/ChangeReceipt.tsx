@@ -37,7 +37,7 @@ export function ChangeReceipt({ change: { recordId, receiptId, title }, visible 
     : state === 'missing' ? t('The record “{title}” is not in Solum any more.', { title: name }) : state === 'unverified' ? t('Another record is in the place of “{title}” now, or its history no longer has this change. So it cannot be undone.', { title: name }) : ''
   const line = (field: RecordField, from: unknown, to: unknown) => t('{field}: {from} → {to}', { field: t(fields[field]), from: shown(field, from), to: shown(field, to) })
   const what = now?.made === 'edit' ? (Object.keys(now.after ?? {}) as RecordField[]).map(field => line(field, now.before?.[field], now.after?.[field]))
-    : DATES.filter(field => now?.after?.[field]).map(field => `${t(fields[field])}: ${shown(field, now!.after![field])}`)
+    : ([...DATES, 'repeat'] as const).filter(field => now?.after?.[field]).map(field => `${t(fields[field])}: ${shown(field, now!.after![field])}`)
   return <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('Change of a record')}>
     {said ? <span role="status" className="muted">{said}</span> : <>
       {onOpenRecord && state ? <button type="button" className="btn min-w-0" onClick={() => void onOpenRecord(recordId)}><span className="truncate">{name}</span></button> : <strong className="min-w-0 break-words">{name}</strong>}

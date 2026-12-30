@@ -4,3 +4,4 @@ export type { IcsCalendar, IcsDateTime, IcsEvent, IcsTodo, SkippedEvent } from "
 export * from "./calendars.js";
 export type { TaskListChange, TaskListInfo } from "./taskLists.js";
 export type { EventWritingChange, EventWritingInfo } from "./eventWriting.js";
+export * from "./repeat.js";

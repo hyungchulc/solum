@@ -39,6 +39,12 @@ describe("RecordSearch", () => {
     expect(await ids('" OR title:* NEAR(')).toEqual([]);
   });
 
+  it("says which of the tasks it found repeat", async () => {
+    add("a", "Kestrel", { type: "task", dueAt: "2030-01-05", repeat: { rule: "FREQ=DAILY" } });
+    add("b", "Kestrel", { type: "task" });
+    expect(Object.fromEntries((await search.search("kestrel")).map(({ recordId, repeats }) => [recordId, repeats]))).toEqual({ a: true, b: undefined });
+  });
+
   it("follows every change to a record, also from before the index existed or from another process", async () => {
     const other = new OneDb({ workspaceDir: dir });
     other.createRecord({ id: "a", type: "note", title: "Heron", provenance: "user_direct" });
