@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { LANGUAGES, type Language } from '../../../../packages/core/src/languages'
+import { LANGUAGES, languageFor, type Language } from '../../../../packages/core/src/languages'
 import type { LanguagePreference, SolumSettings } from '../../../../packages/core/src/types'
 import { en, type MessageKey } from './locales/en'
 import { ja } from './locales/ja'
@@ -8,27 +8,39 @@ import { ko } from './locales/ko'
 export type { MessageKey }
 export type SupportedLocale = Language
 export const SUPPORTED_LOCALES = LANGUAGES
-/** `name` is what the language calls itself. `intl` decides how dates and numbers look. */
-export const LOCALES: Record<SupportedLocale, { name: string; intl: string; messages: Record<MessageKey, string> }> = {
+/** A language that is loaded later can lack texts, so that a change does not have to write all of them. They are shown in English. */
+export type Catalog = Partial<Record<MessageKey, string>>
+/** The same as it is in its file. It may have a text that English has no longer, so that one who changes an English text need not touch it. */
+export type LoadedTexts = Record<string, string>
+interface Locale {
+  /** What the language calls itself. */
+  name: string
+  /** Decides how dates and numbers look. */
+  intl: string
+  /** Absent until `load` has brought them. */
+  messages?: Catalog
+  load?: () => Promise<Catalog>
+}
+export const LOCALES: Record<SupportedLocale, Locale> = {
   en: { name: 'English', intl: 'en-US', messages: en },
   ko: { name: '한국어', intl: 'ko-KR', messages: ko },
   ja: { name: '日本語', intl: 'ja-JP', messages: ja },
+  'zh-Hans': { name: '简体中文', intl: 'zh-CN', load: async () => (await import('./locales/zh-Hans')).zhHans },
+  'zh-Hant': { name: '繁體中文', intl: 'zh-TW', load: async () => (await import('./locales/zh-Hant')).zhHant },
+  // `es` alone means the same to Intl. With the region it is the one of SPOKEN, as for the others.
+  es: { name: 'Español', intl: 'es-ES', load: async () => (await import('./locales/es')).es },
+  'pt-BR': { name: 'Português (Brasil)', intl: 'pt-BR', load: async () => (await import('./locales/pt-BR')).ptBR },
+  fr: { name: 'Français', intl: 'fr-FR', load: async () => (await import('./locales/fr')).fr },
+  de: { name: 'Deutsch', intl: 'de-DE', load: async () => (await import('./locales/de')).de },
 }
 export const RTL_LOCALES: readonly string[] = ['ar', 'fa', 'he', 'ur']
 export const languageStorageKey = 'solum.language'
 
 const isLocale = (value: unknown): value is SupportedLocale => (LANGUAGES as readonly unknown[]).includes(value)
 
-/** The app's language for one of the system. The script counts too: zh-TW is written like zh-Hant, not like zh-Hans. */
-function localeFor(tag: string, supported: readonly string[]): string | undefined {
-  try {
-    const { language, script } = new Intl.Locale(tag).maximize()
-    return supported.find(locale => locale === language || locale === `${language}-${script}`)
-  } catch { return undefined }
-}
 export function firstSupported(navigatorLanguages: readonly string[], supported: readonly string[] = LANGUAGES) {
   for (const tag of navigatorLanguages) {
-    const locale = localeFor(tag, supported)
+    const locale = languageFor(tag, supported)
     if (locale) return locale
   }
   return undefined
@@ -40,7 +52,7 @@ export function resolveLocale(preference: LanguagePreference, navigatorLanguages
 }
 
 export function translate(locale: SupportedLocale, key: MessageKey, params: Record<string, string | number> = {}): string {
-  const message = LOCALES[locale].messages[key] || en[key] || key
+  const message = LOCALES[locale].messages?.[key] || en[key] || key
   return message.replace(/\{(\w+)\}/g, (token, name: string) => Object.hasOwn(params, name) ? String(params[name]) : token)
 }
 /** For everything of `Intl`, so that dates and numbers follow the language of the app. */
@@ -66,8 +78,12 @@ export function createI18nController({ storage, root, languages, events }: I18nE
   const read = () => { try { return preferenceOf(storage.getItem(languageStorageKey)) } catch { return 'system' as const } }
   let state = { preference: read(), locale: 'en' as SupportedLocale }
   const listeners = new Set<() => void>()
+  let disposed = false
+  // `locale` is the language that is shown. It becomes the chosen one when its texts are there, and that draws the whole app again.
   const apply = () => {
-    state = { ...state, locale: resolveLocale(state.preference, languages()) }
+    const chosen = resolveLocale(state.preference, languages()), { messages, load } = LOCALES[chosen]
+    state = { ...state, locale: messages ? chosen : 'en' }
+    if (!messages && load) void load().then(loaded => { LOCALES[chosen].messages = loaded; if (!disposed) apply() }, () => { /* It stays in English. */ })
     root.setAttribute('lang', state.locale)
     root.setAttribute('dir', RTL_LOCALES.includes(state.locale) ? 'rtl' : 'ltr')
     listeners.forEach(listener => listener())
@@ -89,7 +105,7 @@ export function createI18nController({ storage, root, languages, events }: I18nE
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
     setPreference,
     syncFromSettings(general: SolumSettings['general']) { setPreference(general.language) },
-    dispose() { events?.removeEventListener('languagechange', onLanguage); events?.removeEventListener('storage', onStorage); listeners.clear() },
+    dispose() { disposed = true; events?.removeEventListener('languagechange', onLanguage); events?.removeEventListener('storage', onStorage); listeners.clear() },
   }
 }
 let controller: ReturnType<typeof createI18nController> | undefined

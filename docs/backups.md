@@ -66,6 +66,8 @@ Every encrypted file must also have the form that a passphrase, or that key, can
 
 Some things show only with the passphrase. What is encrypted in a file proves itself only when it is opened, so without it nobody sees when somebody has changed encrypted bytes and also the sizes and sums in `manifest.json`, which anyone with the folder can write. Such a backup counts as a good one until you restore it, and then it is refused. Damage by a disk or a copy does not look like this, because the sums do not fit then.
 
+The database of a backup also names the files that belong to it. Each has to be in the folder of attachments. A backup whose database names a file elsewhere is refused, because Solum would send, export or remove that file as if it were an attachment. In an encrypted backup, that shows with the passphrase.
+
 The checks also cannot tell whether you still know the passphrase, or whether somebody made the whole backup anew. Only a restore shows that. It compares what anyone can read with what only the key can tell. An old backup whose passphrase you have forgotten counts as a good one, because Solum cannot know.
 
 ### Opening one without Solum
@@ -103,6 +105,7 @@ Some things are changed on purpose:
 - **No device is paired**, and the port for devices is closed, because one of then can be lost by now. Pair them again.
 - **App plugins** are all off, and each needs another look before it can be on. What they have stored is in the backup, their folders are not.
 - **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one. One that this workspace has, but is not using, is not in use after the restore either: the memory in use then stays the one of now.
+- **Statements in the database that run by themselves** (triggers of SQLite) come back only when this workspace has the same ones, or when Solum makes them itself. Another one could switch on again what this list switches off.
 - **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
 - **Chats go to no Memory Forest** until you set that up again under Memory.
 - **Extensions** of both are in the list. A restore touches no settings file and no skill folder of a CLI, so for those that this workspace has, Solum keeps what it knows it has written there, and a skill has the content of now. One that only the backup has is in the list again, and Solum shows which CLIs do not have it or have it in another way. It writes nothing into a CLI until you ask for it. New servers are meant for a CLI only when they were here and in the backup.
