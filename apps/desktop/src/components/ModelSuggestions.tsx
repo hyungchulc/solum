@@ -41,6 +41,12 @@ export interface ModelSuggestionsText {
   baseline: string
   detectionOff: string
   muted: string
+  muteProvider: string
+  resumeProvider: string
+  providerNoticeScope: string
+  saidMuted: string
+  saidResumed: string
+  providerResponseInvalid: string
   summaryError: string
   listError: string
   actionError: string
@@ -118,6 +124,12 @@ export const MODEL_SUGGESTION_TEXT = {
   baseline: 'Solum recorded the models that are here now. From now on it tells you when a new one appears.',
   detectionOff: 'Telling you about new models is switched off in Settings → Models.',
   muted: 'Asking about new models from these providers is muted: {providers}',
+  muteProvider: 'Mute new-model notices for {provider}',
+  resumeProvider: 'Resume new-model notices for {provider}',
+  providerNoticeScope: 'This changes only notices, not the provider connection, model or routing.',
+  saidMuted: 'New-model notices for {provider} are muted.',
+  saidResumed: 'Future new-model notices for {provider} are enabled.',
+  providerResponseInvalid: 'The provider notice change could not be verified. Check again.',
   summaryError: 'Could not check for new models.',
   listError: 'Could not read the new models.',
   actionError: 'That action did not finish.',
@@ -200,6 +212,11 @@ function summaryFor(list: ModelSuggestionsAnswer): ModelSuggestionSummaryAnswer 
     checkedAt: list.checkedAt, enabled: list.enabled, baseline: list.baseline, mutedProviders: list.mutedProviders }
 }
 
+const providerId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200 && value === value.trim() && !/[\u0000-\u001f\u007f]/u.test(value)
+function verifiedMuted(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || !value.every(providerId) || new Set(value).size !== value.length) return undefined
+  return value
+}
 const decisionOf = ({ provider, modelId, fingerprint }: ModelSuggestion): ModelSuggestionDecision => ({ provider, modelId, fingerprint })
 const nameOf = (suggestion: ModelSuggestion) => suggestion.facts.name ?? suggestion.modelId
 
@@ -365,6 +382,8 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
     try {
       const next = await read(signal => api.modelSuggestions(signal))
       if (!live.current || round !== listRound.current) return
+      const muted = verifiedMuted(next.mutedProviders)
+      if (!muted || next.suggestions.some(one => muted.includes(one.provider))) throw new Error(text.providerResponseInvalid)
       setList(next)
       summaryRound.current++; setChecking(false); setSummaryProblem('')
       setSummary(summaryFor(next))
@@ -458,10 +477,36 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
     }
   }
 
+  async function providerNotice(provider: string, mute: boolean) {
+    if (busyRef.current || listLoading || listProblem || actionProblem || !list || !list.enabled || !providerId(provider)) return
+    if (mute ? !list.suggestions.some(item => item.provider === provider && item.actions.includes('mute_provider')) : !list.mutedProviders.includes(provider)) return
+    const mine = ++actionRound.current; busyRef.current = true
+    const current = () => live.current && boundApi.current === api && mine === actionRound.current
+    setActionProblem(''); setSaid(''); setBusy((mute ? 'mute:' : 'resume:') + provider)
+    try {
+      const answer = await read(signal => mute ? api.muteModelNotices(provider, signal) : api.resumeModelNotices(provider, signal))
+      if (!current()) return
+      const muted = verifiedMuted(answer?.state?.mutedProviders)
+      if (!muted || muted.includes(provider) !== mute) throw new Error(text.providerResponseInvalid)
+      // An acknowledged mute removes the provider's waiting cards immediately. Refresh the authoritative catalog;
+      // never recreate a previously muted card locally. No model/default/route change is invoked here.
+      const next = { ...list, mutedProviders: muted, suggestions: list.suggestions.filter(item => !muted.includes(item.provider)) }
+      summaryRound.current++; setChecking(false); setList(next); setSummary(summaryFor(next))
+      setSaid(fill(mute ? text.saidMuted : text.saidResumed, { provider }))
+      await loadList()
+      if (current()) onChanged?.()
+    } catch {
+      if (current()) setActionProblem(text.providerResponseInvalid)
+    } finally {
+      if (current()) { busyRef.current = false; setBusy('') }
+    }
+  }
+
   // While the list is open its undecided cards are the count; closed, only the non-consuming summary counts.
   const count = open && list ? list.suggestions.length : summary?.count ?? 0
   const badgeLabel = fill(text.badgeLabel, { count })
-  const muted = list?.mutedProviders ?? summary?.mutedProviders ?? []
+  const muted = verifiedMuted(list?.mutedProviders ?? summary?.mutedProviders) ?? []
+  const providers = [...new Set(list?.suggestions.filter(item => providerId(item.provider) && item.actions.includes('mute_provider')).map(item => item.provider) ?? [])].filter(provider => !muted.includes(provider))
   const enabled = list ? list.enabled : summary?.enabled
   const baseline = list ? list.baseline : summary?.baseline ?? false
   const summaryPending = checking && !summary && !summaryProblem
@@ -532,6 +577,13 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
           })}
         </ul>}
         {muted.length > 0 && <p className="muted">{fill(text.muted, { providers: muted.join(', ') })}</p>}
+        {list?.enabled && (providers.length > 0 || muted.length > 0) && <div className="space-y-2">
+          <p className="muted">{text.providerNoticeScope}</p>
+          <div className="local-model-actions">
+            {providers.map(provider => <button key={'mute:'+provider} type="button" className="btn" disabled={!!busy || listLoading || !!listProblem || !!actionProblem} onClick={() => void providerNotice(provider, true)}>{fill(text.muteProvider, {provider})}</button>)}
+            {muted.map(provider => <button key={'resume:'+provider} type="button" className="btn" disabled={!!busy || listLoading || !!listProblem || !!actionProblem} onClick={() => void providerNotice(provider, false)}>{fill(text.resumeProvider, {provider})}</button>)}
+          </div>
+        </div>}
         {decided && decided.entries.length > 0 && <div className="model-suggestions-decided">
           <h4>{text.decidedTitle}</h4>
           <ul className="local-models">{decided.entries.map(entry => <li key={entry.provider + ':' + entry.modelId} className="local-model">
