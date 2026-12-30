@@ -423,6 +423,22 @@ describe('HIG design contracts', () => {
     }
   })
 
+  it('keeps whole words in every table, names of views whole and choices readable (#326)', () => {
+    const rule = (selector: string) => css.split('\n').filter(line => line.trimStart().startsWith(selector + ' {')).join(' ')
+    // `anywhere` lets a column shrink to one letter, also when another column has all the room. `break-word` does not.
+    expect(rule('th, td')).toContain('overflow-wrap: break-word')
+    expect(css.match(/^[^\n{]*\b(?:td|th|table)\b(?! \.muted)[^\n{]*\{[^}]*anywhere/gm) ?? []).toEqual([])
+    // A wide table then scrolls in its wrapper and never widens the page.
+    expect(css).toMatch(/\.table-wrap \{ overflow-x: auto; \}/)
+    expect(css).toMatch(/\.markdown-table \{ overflow-x: auto; \}/)
+    for (const file of readdirSync(resolve(sourceDir, 'components')).filter(name => name.endsWith('.tsx'))) {
+      for (const [, before] of source('./components/' + file).matchAll(/([\s\S]{0,160})<table\b/g)) expect(before, file).toMatch(/table-wrap|markdown-table|places\.map/)
+    }
+    expect(rule('.toolbar-heading h1')).toContain('flex-shrink: 0')
+    expect(css).toMatch(/@supports \(field-sizing: content\) \{\s*:is\(\.composer,\.timeline-conversation-compose\) \.home-model-controls \.model-picker \{ field-sizing:content; max-inline-size:100%; \}/)
+    expect(css).toContain('[data-macos-overlay="true"] .timeline > .timeline-header { padding-left: 88px; }')
+  })
+
   it('integrates native traffic lights in the Tauri window', () => {
     const config = JSON.parse(source('../src-tauri/tauri.conf.json'))
     const capability = JSON.parse(source('../src-tauri/capabilities/default.json'))
@@ -436,8 +452,21 @@ describe('HIG design contracts', () => {
     expect(source('./App.tsx')).toContain('pt-9')
   })
 
+  it('lets the timeline window hear that it closes, and nothing more', () => {
+    const capability = JSON.parse(source('../src-tauri/capabilities/timeline.json'))
+    const native = source('../src-tauri/src/native_timeline.rs')
+    expect(native).toContain(`pub const LABEL: &str = "${capability.windows[0]}"`)
+    // The shell asks the hidden window to save its draft with this event, and waits only a short time for the answer.
+    expect(native).toContain('emit_to(LABEL, "solum:timeline-before-close"')
+    expect(source('./components/TimelineConversation.tsx')).toContain("listen<number>('solum:timeline-before-close'")
+    expect(capability.windows).toEqual(['native-timeline'])
+    expect(capability.permissions).toEqual(['core:event:allow-listen', 'core:event:allow-unlisten'])
+  })
+
   it('lets a clicked system notification bring the main window forward', () => {
     const capability = JSON.parse(source('../src-tauri/capabilities/default.json'))
+    // Without these two the plugin refuses the click listener, and nobody hears of a click (#503).
+    for (const permission of ['notification:allow-register-listener', 'notification:allow-remove-listener']) expect(capability.permissions).toContain(permission)
     // Clicking a notice in the OS brings Solum forward, even when closing the window hid it (#77).
     for (const permission of ['core:window:allow-show', 'core:window:allow-unminimize', 'core:window:allow-set-focus']) {
       expect(capability.permissions).toContain(permission)

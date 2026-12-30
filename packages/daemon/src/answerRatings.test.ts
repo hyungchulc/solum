@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import type { ConversationTurn, RatedAnswer, SavedEvalCase, SchedulerJob, SchedulerRunRecord } from "@solum/core";
+import type { ConversationTurn, HomeConversationState, RatedAnswer, SavedEvalCase, SchedulerJob, SchedulerRunRecord } from "@solum/core";
 import { SentLog, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
@@ -33,7 +33,7 @@ beforeEach(async () => {
 afterEach(async () => { await stop(); vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); });
 
 async function call<T>(method: string, route: string, body?: unknown, status = 200): Promise<T> {
-  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }, ...(body !== undefined && { body: JSON.stringify(body) }) });
   const data = await response.json() as T & { error?: string };
   expect(response.status, data.error).toBe(status);
   return data;
@@ -76,6 +76,19 @@ it("takes a rated answer from the chat to a saved case, and its result into the 
   await call("DELETE", `/api/eval-cases/${saved.id}`); await call("DELETE", `/api/eval-cases/${saved.id}`, undefined, 404);
   await call("DELETE", rating);
   expect((await call<Turns>("GET", `/api/conversations/${chat.conversation.id}`)).turns[0]).not.toHaveProperty("rated");
+});
+
+it("has the rating of an answer in the one conversation of Home, also after a restart", async () => {
+  const home = () => call<HomeConversationState>("GET", "/api/home/conversation");
+  const { draft } = await call<{ draft: HomeConversationState["draft"] }>("PATCH", "/api/home/draft", { value: "When does the heron fly?", onDevice: false, modelId: "claude", attachmentIds: [], expectedRevision: (await home()).draft.revision });
+  await call("POST", "/api/home/ask", { message: draft.value, modelId: "claude", attachmentIds: [], onDevice: false, expectedRevision: draft.revision });
+  const { conversation, turns: [turn] } = await home(), rating = `/api/conversations/${conversation!.id}/answers/${turn!.id}/rating`;
+  expect(turn).toMatchObject({ reply: "The heron flies on Monday." }); expect(turn).not.toHaveProperty("rated");
+  const { rated } = await call<{ rated: { id: string } }>("PUT", rating, { rating: "down", reason: "wrong" });
+  await stop(); await start();
+  expect((await home()).turns).toMatchObject([{ id: turn!.id, rated: { id: rated.id, rating: "down", reason: "wrong" } }]);
+  await call("DELETE", rating);
+  expect((await home()).turns[0]).not.toHaveProperty("rated");
 });
 
 it("writes a file for other tools with the words only while the user has them kept", async () => {

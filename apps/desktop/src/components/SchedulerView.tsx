@@ -122,7 +122,7 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
           <tbody>{runs.map(r=><tr key={r.id}>
             <td className="whitespace-nowrap">{stamp(r.finishedAt,locale)}</td><td>{runName(r)}</td>
             <td><StatusPill tone={r.status==='ok'?'success':r.status==='stopped'?'neutral':'destructive'}>{t(r.status==='ok'?'Succeeded':r.status==='stopped'?'Stopped':'Failed')}</StatusPill></td>
-            <td className="whitespace-pre-line">{summaryText(r,locale)}
+            <td className="whitespace-pre-line wrap-anywhere min-w-48">{summaryText(r,locale)}
               {r.late && <p className="muted">{t('Not on time.')} {lateText(r.late,t,locale)}</p>}
               {!!r.steps && <p><button className="btn" aria-label={t('Steps of the run from {date}',{date:stamp(r.finishedAt,locale)})} onClick={()=>setShownRun(r)}>{t('Steps')}</button></p>}</td>
           </tr>)}</tbody>

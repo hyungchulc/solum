@@ -56,7 +56,7 @@ const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
   it('names each place that adds records by itself with the way to its switch',async()=>{
-    vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{enabled:true,calendars:[{chosen:true},{chosen:false},{chosen:true}]},{enabled:false,calendars:[{chosen:true}]}]} as never)
+    vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{enabled:true,calendars:[{chosen:true},{chosen:false}],taskLists:[{chosen:true},{chosen:false}]},{enabled:false,calendars:[{chosen:true}],taskLists:[{chosen:true}]}]} as never)
     vi.spyOn(api,'devices').mockResolvedValue({door:{enabled:false},devices:[{may:['note']}]} as never)
     const openConnections=vi.fn(),permissions=[{name:'records.create' as const,allowed:true}]
     const appPlugins=[{enabled:true,permissions},{enabled:false,permissions},{enabled:true,permissions:[{name:'records.create',allowed:false}]}] as never
@@ -502,8 +502,14 @@ describe('Settings window integration',()=>{
   })
   it('only tells about a missing connection until the user chooses otherwise',async()=>{
     modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
-    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Wait until there is a connection','Only tell me']])
-    fireEvent.change(choice,{target:{value:'wait'}});await saved();expect(stored.models.whenOffline).toBe('wait')
+    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Only tell me']])
+    fireEvent.change(choice,{target:{value:'local'}});await saved();expect(stored.models.whenOffline).toBe('local')
+  })
+  it('shows waiting for a connection only to those who had chosen it, because no chat waits any more',async()=>{
+    stored.models.whenOffline='wait';modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
+    expect([choice.value,[...choice.options].map(option=>option.value)]).toEqual(['wait',['local','wait','tell']])
+    expect(screen.getByText(/^This choice counts only in incognito/)).toBeTruthy()
+    fireEvent.change(choice,{target:{value:'tell'}});await saved();expect([...choice.options].map(option=>option.value)).toEqual(['local','tell'])
   })
   it('confirms section and full resets, and cancels without mutating settings',async()=>{
     stored.appearance.theme='dark';stored.general.language='en';modal('appearance')
