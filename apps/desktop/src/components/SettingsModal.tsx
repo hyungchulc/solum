@@ -9,6 +9,7 @@ import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } 
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { BackupPanel } from './BackupPanel'
+import { IncognitoSettings } from './Incognito'
 import { SyncPanel } from './SyncPanel'
 import { ExportPanel } from './ExportPanel'
 import { PrivacyOverview } from './PrivacyOverview'
@@ -20,6 +21,8 @@ import { PrivateModeTry } from './PrivateModeTry'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
 import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
 import { ShortcutRecorder } from './ShortcutRecorder'
+import { SidebarPresetSettings } from './SidebarPresetSettings'
+import { useSidebarPresetsContext } from '../sidebarPresets'
 import { AssistantIdentitySettings } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
@@ -144,8 +147,9 @@ function NativeNoticeSetting() {
 }
 type Option = { value: string; label: string; disabled?: boolean }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, openPermissions, openSetup, help = () => {} }: {
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openSetup, help = () => {} }: {
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
+  incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
   openSent?: () => void
   openPermissions?: () => void
@@ -156,6 +160,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   help?: (place: HelpPlace) => void
 }) {
   const api = useApi()
+  const sidebarPresets = useSidebarPresetsContext()
   const { t, locale } = useI18n()
   const [tab, setTab] = useState<SettingsSection>(initialTab)
   const [settings, setSettings] = useState(data.settings)
@@ -343,6 +348,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Layout')} hint={t('Saved for the next workspace launch.')}>
           {field('appearance','sidebarDefaultOpen','Open sidebar by default')}{field('appearance','inspectorDefaultOpen','Open inspector by default')}
         </Group>
+        {sidebarPresets&&<Group title={t('Sidebar')}><SidebarPresetSettings sidebar={sidebarPresets}/></Group>}
         <Group title={t('Preferences')}>
           <Row label={t('Reduce motion')} hint={t('System follows the Reduce Motion setting of this computer. On always leaves animations out, and Off keeps them.')}>
             <SegmentedControl label={t('Reduce motion')} value={settings.appearance.reducedMotion} options={options([['system','System'],['on','On'],['off','Off']])} onChange={value => change('appearance','reducedMotion', value as SolumSettings['appearance']['reducedMotion'])}/>
@@ -427,6 +433,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {field('scheduler','evalAlertPct','Tell me when an evaluation scores below (%)',undefined,'By top 1 for retrieval and grounded answers for answers. 0 turns it off.')}
       </Group>
       case 'privacy': return <>
+        {incognito && <IncognitoSettings state={data.incognito} {...incognito}/>}
         <Group title={t('Home chat privacy')}>
           {field('privacy','homeLocalOnly','Keep Home chats on this computer',undefined,'No web search or external tools. Private turns and drafts stay private even after switching this off. Waiting messages are held.')}
           {field('privacy','homeWebSearch','Allow automatic web search in Home',undefined,'Claude and Codex can look up what your message needs. No web search when Home chats stay on this computer.')}

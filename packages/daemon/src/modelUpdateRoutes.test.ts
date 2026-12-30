@@ -13,6 +13,8 @@ interface Tag { name: string; digest: string; context: number }
 let workspaceDir: string, binDir: string, savedPath: string | undefined, savedHost: string | undefined;
 let ctx: SolumContext, server: http.Server;
 let ollama: http.Server, ollamaPort: number, ollamaHits = 0, tags: Tag[] = [];
+/** When set, the fake Ollama holds its list of tags until the test lets it go. */
+let gate: Promise<void> | undefined;
 let tagGate: { arrived: () => void; wait: Promise<void> } | undefined;
 function holdNextTags() {
   let arrived!: () => void, release!: () => void;
@@ -34,8 +36,9 @@ function startOllama(): Promise<http.Server> {
     ollamaHits++;
     const { pathname } = new URL(req.url ?? "/", "http://127.0.0.1");
     if (pathname === "/api/tags") {
-      const gate = tagGate; tagGate = undefined;
-      if (gate) { gate.arrived(); await gate.wait; }
+      const nextTagGate = tagGate; tagGate = undefined;
+      if (nextTagGate) { nextTagGate.arrived(); await nextTagGate.wait; }
+      if (gate) await gate;
       return sendJson(res, { models: tags.map((tag) => ({ name: tag.name, model: tag.name, size: 1000, digest: tag.digest, details: { family: "llama", parameter_size: "8B", quantization_level: "Q4_K_M" }, modified_at: "2026-12-29T00:00:00.000Z" })) });
     }
     if (pathname === "/api/version") return sendJson(res, { version: "0.9.0" });
@@ -67,6 +70,7 @@ beforeEach(async () => {
   tags = [{ name: "qwen3:32b", digest: "sha256:qwen3-a", context: 8192 }];
   ollamaHits = 0;
   tagGate = undefined;
+  gate = undefined;
   ollama = await startOllama();
   ollamaPort = (ollama.address() as { port: number }).port;
   process.env.OLLAMA_HOST = `127.0.0.1:${ollamaPort}`;
@@ -925,6 +929,62 @@ describe("pending suggestion durability across re-open and daemon restart (#527 
   });
 });
 
+describe("a new-model check while Solum is incognito", () => {
+  const enter = async () => {
+    expect((await call("PUT", "/api/incognito", {})).status).toBe(200);
+    return (await call("GET", "/api/incognito")).data.incognito.mark as string;
+  };
+  const leave = async (mark: string) => expect((await call("DELETE", "/api/incognito", { mark })).status).toBe(200);
+
+  it("records no snapshot, decision or snooze, and records again once the session has ended", async () => {
+    expect(existsSync(storeFile())).toBe(false);
+    const mark = await enter();
+    const during = await suggestions();
+    // The answer still says what it would record; the workspace keeps nothing of it.
+    expect(during).toMatchObject({ stored: false, baseline: true, enabled: true });
+    expect(existsSync(storeFile())).toBe(false);
+    // A decision list and a summary read the same way, and record nothing either.
+    expect((await call("GET", "/api/models/suggestions/state")).status).toBe(200);
+    expect((await call("GET", "/api/models/suggestions/summary")).status).toBe(200);
+    expect(existsSync(storeFile())).toBe(false);
+    await leave(mark);
+    expect((await suggestions()).stored).toBe(true);
+    expect(existsSync(storeFile())).toBe(true);
+  });
+
+  it("records nothing when the session begins while the provider check is still reading", async () => {
+    let open: () => void = () => {};
+    gate = new Promise<void>((resolve) => { open = resolve; });
+    // The session is asked again after the asynchronous check, so a check that began before it records nothing either.
+    const pending = suggestions();
+    const mark = await enter();
+    open();
+    const answer = await pending;
+    gate = undefined;
+    expect(answer).toMatchObject({ stored: false, baseline: true });
+    expect(existsSync(storeFile())).toBe(false);
+    // The next check of the live workspace records what it sees, as before.
+    await leave(mark);
+    expect((await suggestions()).stored).toBe(true);
+  });
+
+  it("records nothing for a check that waited in the queue when the session began meanwhile", async () => {
+    let open: () => void = () => {};
+    gate = new Promise<void>((resolve) => { open = resolve; });
+    // Two checks at once: the second waits for the first, and the session begins while both are still reading.
+    const first = suggestions(), second = suggestions();
+    const mark = await enter();
+    open();
+    const answers = await Promise.all([first, second]);
+    gate = undefined;
+    expect(answers.map((answer) => answer.stored)).toEqual([false, false]);
+    expect(existsSync(storeFile())).toBe(false);
+    // The next check of the live workspace records what it sees, once.
+    await leave(mark);
+    expect(await suggestions()).toMatchObject({ stored: true, baseline: true });
+    expect(readModelUpdatesFile(storeFile()).snapshot.providers.ollama).toBeDefined();
+  });
+});
 
 describe("in-flight model notice scope", () => {
   const ownerCall = (signal: AbortSignal = new AbortController().signal) => ({ ctx, params: ["ollama"], body: {}, signal, asked: true, workspaceSeen: ctx.workspaceKey });
@@ -969,4 +1029,46 @@ describe("in-flight model notice scope", () => {
     await gate.reached; ctx.db.setSetting("privacy.homeLocalOnly", true); gate.release();
     await checked; expect(await readFile(storeFile(), "utf8")).toBe(before);
   });
+});
+
+
+it("does not persist or return stale discovery when Incognito begins and detection is switched off during a read", async () => {
+  const held = holdNextTags();
+  const pending = call("GET", "/api/models/suggestions");
+  await held.reached;
+  try {
+    expect((await call("PUT", "/api/incognito", {})).status).toBe(200);
+    // Direct user settings edits remain available during a session.
+    ctx.db.setSetting("models.newModelNotices", false);
+  } finally { held.release(); }
+  const refused = await pending;
+  expect(refused.status).toBe(409);
+  expect(refused.data.suggestions).toBeUndefined();
+  expect(existsSync(storeFile())).toBe(false);
+  const mark = (await call("GET", "/api/incognito")).data.incognito.mark;
+  expect((await call("DELETE", "/api/incognito", {mark})).status).toBe(200);
+  expect(await suggestions()).toMatchObject({enabled:false,stored:false,suggestions:[]});
+});
+
+it("does not record a read that spans a complete Incognito session", async () => {
+  const held = holdNextTags(), pending = call("GET", "/api/models/suggestions");
+  await held.reached;
+  try {
+    expect((await call("PUT", "/api/incognito", {})).status).toBe(200);
+    const mark = (await call("GET", "/api/incognito")).data.incognito.mark;
+    expect((await call("DELETE", "/api/incognito", {mark})).status).toBe(200);
+  } finally { held.release(); }
+  expect((await pending).data).toMatchObject({stored:false});
+  expect(existsSync(storeFile())).toBe(false);
+  expect((await suggestions()).stored).toBe(true);
+});
+
+it("does not record an in-flight model check once daemon shutdown starts", async () => {
+  const held = holdNextTags();
+  const pending = modelSuggestions({ctx,params:[],body:{},asked:true,workspaceSeen:ctx.workspaceKey,signal:new AbortController().signal});
+  const rejected = expect(pending).rejects.toThrow();
+  await held.reached;
+  try { ctx.closing!.abort(); } finally { held.release(); }
+  await rejected;
+  expect(existsSync(storeFile())).toBe(false);
 });

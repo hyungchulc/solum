@@ -8,6 +8,7 @@ import { LlmWikiAdapter } from "./llmWiki.js";
 import type { RetrievalOptions } from "./retrieval.js";
 import { openStore, PluginAdapter, readManifest, type MemoryStore } from "./plugin.js";
 import { isSafeMode } from "../recovery/recovery.js";
+import { IncognitoError } from "../incognito/session.js";
 import { told } from "../texts.js";
 
 function builtIn(kind: MemorySystemKind, rootDir: string, onAudit: MemoryAudit | undefined, workspaceDir: string): MemoryAdapter {
@@ -60,6 +61,8 @@ export class MemoryHub {
   private count = 0;
   /** How to search one system. Asked before each search. Without it, a search goes by words alone. */
   retrieval?: (kind: MemorySystemKind) => RetrievalOptions & { limit: number };
+  /** While Solum is incognito, only what the user writes gets in. Asked right before each proposal. */
+  incognito?: () => boolean;
 
   constructor(
     private readonly workspaceDir: string,
@@ -270,7 +273,10 @@ export class MemoryHub {
   }
   read(...args: Parameters<MemoryAdapter["read"]>) { return this.active.read(...args); }
   timeline(...args: Parameters<MemoryAdapter["timeline"]>) { return this.active.timeline(...args); }
-  proposeWrite(...args: Parameters<MemoryAdapter["proposeWrite"]>) { return this.active.proposeWrite(...args); }
+  async proposeWrite(...args: Parameters<MemoryAdapter["proposeWrite"]>) {
+    if (args[0].provenance !== "user_direct" && this.incognito?.()) throw told(IncognitoError, "Solum is incognito, so this waits until you leave that. Nothing was saved.");
+    return this.active.proposeWrite(...args);
+  }
   commitWrite(...args: Parameters<MemoryAdapter["commitWrite"]>) { return this.active.commitWrite(...args); }
   rejectWrite(...args: Parameters<MemoryAdapter["rejectWrite"]>) { return this.active.rejectWrite(...args); }
   rollback(...args: Parameters<MemoryAdapter["rollback"]>) { return this.active.rollback(...args); }

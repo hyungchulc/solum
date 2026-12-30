@@ -70,6 +70,7 @@ import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatT
 import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
 import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
+import type { Discarded, HeldChat, IncognitoEnded, IncognitoState } from '../../../packages/core/src/incognito/chats'
 import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
@@ -130,6 +131,7 @@ export type { LiveActivity } from '../../../packages/core/src/activity/liveActiv
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView }
 export type { Permission, PermissionList, PermissionLogEntry }
+export type { Discarded, HeldChat, IncognitoEnded, IncognitoState }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
 /** The steps of a job, and what there is to know about each kind. */
 export interface PipelineReply {pipeline:PipelineView; catalog:StepInfo[]}
@@ -299,6 +301,7 @@ export interface Bootstrap {
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
+  incognito: IncognitoState
   /** Running chats, jobs and agent tasks. Missing from older daemons. */
   activity?: LiveActivity
   audit: SecurityAuditEntry[]
@@ -473,6 +476,8 @@ export interface MemoryPage {
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
+  sidebarLayout: (signal?:AbortSignal) => request<unknown>('layouts/sidebar','GET',undefined,signal),
+  resetSidebarPreset: (presetId:import('../../../packages/core/src/settings/layoutPresets').LayoutPresetId,signal?:AbortSignal) => request<unknown>('layouts/sidebar/reset','POST',{presetId},signal,ASKED),
   dashboardSummary: (signal?:AbortSignal) => request<DashboardSummary>('dashboard/summary','GET',undefined,signal),
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
   previewChats: ({workspace,source}:ChatsToImport) => request<{preview:ChatPreview}>('chats/preview','POST',{workspace,...source}),
@@ -660,6 +665,13 @@ export const api = {
   searchServers: (words:string,signal?:AbortSignal) => request<{drafts:ShownDraft[]}>('extensions/search?'+new URLSearchParams({q:words}),'GET',undefined,signal,ASKED),
   resolveServer: (text:string,signal?:AbortSignal) => request<{draft:ShownDraft}>('extensions/resolve','POST',{text},signal,ASKED),
   previewExtension: (wanted:ExtensionRequest) => request<{preview:ExtensionPreview}>('extensions/preview','POST',{request:wanted},undefined,ASKED),
+  /** Only in the memory of solumd. `reads` is whether memory and records may go along. */
+  chatIncognito: (ask:{message:string;modelId?:string;attachmentIds:string[];onDevice:boolean;conversationId?:string;web?:string;reads:boolean;effort?:Effort}) => post<Reply>('chat',{...ask,incognito:true}),
+  incognito: () => request<{incognito:IncognitoState}>('incognito'),
+  /** Also changes `reads` in a session that is on. */
+  enterIncognito: (reads:boolean) => request<{incognito:IncognitoState;ended:IncognitoEnded}>('incognito','PUT',{reads}),
+  /** `mark` comes with what the user has seen and wants to discard. */
+  leaveIncognito: (mark:string) => request<{incognito:IncognitoState;discarded:Discarded}>('incognito','DELETE',{mark}),
   /** `values` are the secrets for the chat of Solum, by name. */
   applyExtension: (wanted:ExtensionRequest,digest:string,values:Record<string,string>) => request<{results:ExtensionResult[]; state:ExtensionsState}>('extensions/apply','POST',{request:wanted,digest,values},undefined,ASKED),
   takeServer: (cli:string,name:string,as:string) => request<{id:string; state:ExtensionsState}>('extensions/take','POST',{cli,name,as},undefined,ASKED),
@@ -744,9 +756,12 @@ export const api = {
   /** Tells solumd that this window sees a connection again. */
   cameOnline: () => post('online'),
   updateConversation: (key:string,patch:{title?:string; pinned?:boolean; forest?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),
-  deleteConversation: (key:string) => request<{deleted:boolean}>('conversations/'+id(key),'DELETE'),
-  upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
-    post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
+  /** `discarded` for an incognito one. */
+  deleteConversation: (key:string) => request<{deleted:boolean;discarded?:Discarded}>('conversations/'+id(key),'DELETE'),
+  upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string, incognito?:boolean) =>
+    post<{attachment:AttachmentMeta}>('upload',{...file,recordId,...(incognito&&{incognito})}),
+  /** One that was attached for an incognito chat and not sent. */
+  dropUpload: (key:string) => request<{removed:boolean}>('upload/'+id(key),'DELETE'),
   /** With a workspace, only there: solumd refuses when it has another one open by now. */
   recordsOf: (ids:string[]) => request<{records:OneDbRecord[]}>('records?'+new URLSearchParams({ids:JSON.stringify(ids)})),
   create: (input:CreateRecordInput,workspace?:string) => post<{record:OneDbRecord}>('records',{...input,...(workspace!==undefined&&{workspace})}),

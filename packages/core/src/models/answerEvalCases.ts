@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
+import { assertNotIncognito, isIncognito } from "../incognito/session.js";
 import { inEnglish, textOf, told, type SolumText } from "../texts.js";
 import { AnswerFeedbackStore, buildAnswerEvalCase, checkedExpectation, MAX_QUESTION, type AnswerEvalCase, type AnswerEvalExpectation, type AnswerFeedback } from "./answerFeedback.js";
 import { LOCAL_MODEL } from "./modelRouter.js";
@@ -92,6 +93,7 @@ export class AnswerEvalCases {
     const feedback: AnswerFeedback | undefined = new AnswerFeedbackStore(this.db).getById(ratingId);
     if (!feedback) throw told(TypeError, "This answer has changed since you rated it. Rate it again first.");
     return this.db.transaction(() => {
+      assertNotIncognito(this.db);
       if (Number(this.db.sqlite.prepare("SELECT COUNT(*) AS n FROM answer_eval_cases").get()!.n) >= MAX_EVAL_CASES) {
         throw told(TypeError, "There are {count} saved cases already. Delete one first.", { count: MAX_EVAL_CASES });
       }
@@ -118,6 +120,7 @@ export class AnswerEvalCases {
     const text = question?.trim();
     if (question !== undefined && (!text || text.length > MAX_QUESTION)) throw new TypeError(`A case needs a question of at most ${MAX_QUESTION} characters.`);
     return this.db.transaction(() => {
+      assertNotIncognito(this.db);
       const changed = this.db.sqlite.prepare("UPDATE answer_eval_cases SET question = coalesce(?, question), expectation = coalesce(?, expectation), run_with = coalesce(?, run_with), updated_at = ? WHERE id = ?")
         .run(text ?? null, expectation === undefined ? null : JSON.stringify(checkedExpectation(expectation)), runWith === undefined ? null : runner(runWith), this.now().toISOString(), id).changes;
       if (!changed) return undefined;
@@ -129,6 +132,7 @@ export class AnswerEvalCases {
 
   remove(id: string): boolean {
     return this.db.transaction(() => {
+      assertNotIncognito(this.db);
       const gone = this.db.sqlite.prepare("DELETE FROM answer_eval_cases WHERE id = ?").run(id).changes > 0;
       if (gone) this.db.markScrubNeeded();
       return gone;
@@ -138,6 +142,8 @@ export class AnswerEvalCases {
   /** Nothing when the case was changed or deleted while the model answered: the result is about another case then. */
   note(tested: SavedEvalCase, { at, outcome, model, answer, problem }: AnswerEvalResult): boolean {
     return this.db.transaction(() => {
+      // An evaluation that was under way when a session began keeps nothing of its result, nor of the answer it got.
+      if (isIncognito(this.db)) return false;
       if (this.db.sqlite.prepare("SELECT updated_at FROM answer_eval_cases WHERE id = ?").get(tested.id)?.updated_at !== tested.updatedAt) return false;
       this.db.sqlite.prepare("INSERT INTO answer_eval_results (case_id, at, outcome, model, answer, problem) VALUES (?, ?, ?, ?, ?, ?)")
         .run(tested.id, at, outcome, model, answer, problem ? JSON.stringify(problem) : null);
@@ -210,6 +216,9 @@ export interface CasesRun { cases: number; passed: number; failed: number; error
  * the model that the user picked for it and to nobody else, and stays on this computer when the question was asked for that.
  */
 export async function runEvalCases({ db, hub, signal, now = () => new Date() }: { db: OneDb; hub: MemoryHub; signal?: AbortSignal; now?: () => Date }): Promise<CasesRun> {
+  const empty: CasesRun = { cases: 0, passed: 0, failed: 0, errors: 0, log: "" };
+  // While Solum is incognito no saved case is asked: the answer would be a model request that nothing of may be kept.
+  if (isIncognito(db)) return empty;
   const store = new AnswerEvalCases(db, now), run: CasesRun = { cases: 0, passed: 0, failed: 0, errors: 0, log: "" }, log: string[] = [];
   for (const { id } of store.list().reverse()) {
     signal?.throwIfAborted();

@@ -1,5 +1,5 @@
 import { createHash,randomUUID } from "node:crypto";
-import { Conversations,installHomeConversationSchema,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort } from "@solum/core";
+import { Conversations,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 
@@ -109,6 +109,8 @@ export class HomeConversationStore {
  }
  finish(id:string,success:boolean):void{
   this.db.transaction(()=>{
+   // While Solum is incognito, nothing of the shared conversation is written. What the session stopped is settled when it is left.
+   if(isIncognito(this.db))return;
    const row=this.row();if(row.active_id!==id)return;
    // If persistence completed just before disconnect/crash, do not restore the already-answered message.
    if(success||this.turnCount(row.conversation_id as string|null)>Number(row.active_turn_count??0))

@@ -481,9 +481,13 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect(whole.forestProposals).toMatchObject({ available: true, pending: 1 });
     expect(whole.layouts).toMatchObject({ available: true, sidebar: { usedDefault: false } });
 
-    // Two stores of this workspace are gone now (their lazy tables were dropped after the stores were made).
+    // Two stores of this workspace are gone now: their tables were replaced by ones the read cannot query. A table that
+    // was never there reads as the empty thing (the read installs none), so a store that cannot be read now has to be
+    // broken rather than absent to fall on its own.
     ctx.db.sqlite.exec("DROP TABLE forest_proposals");
+    ctx.db.sqlite.exec("CREATE TABLE forest_proposals (id TEXT PRIMARY KEY)");
     ctx.db.sqlite.exec("DROP TABLE workspace_layouts");
+    ctx.db.sqlite.exec("CREATE TABLE workspace_layouts (key TEXT PRIMARY KEY)");
     const { status, data } = await call("GET", "/api/dashboard/summary");
     expect(status).toBe(200);
     expect(data.forestProposals).toEqual({ available: false });
@@ -508,10 +512,12 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect((await summary()).connections).toMatchObject({ available: true, activeGrants: 1 });
 
     ctx.db.sqlite.exec("DROP TABLE connection_grants");
+    ctx.db.sqlite.exec("CREATE TABLE connection_grants (id TEXT PRIMARY KEY)");
     // The CLI preset table is replaced by one whose columns the read cannot query: only the cliPermissions section falls.
     ctx.db.sqlite.exec("DROP TABLE cli_permission_presets");
     ctx.db.sqlite.exec("CREATE TABLE cli_permission_presets (id TEXT PRIMARY KEY)");
     ctx.db.sqlite.exec("DROP TABLE task_routing_audit");
+    ctx.db.sqlite.exec("CREATE TABLE task_routing_audit (id TEXT PRIMARY KEY)");
     const { status, data } = await call("GET", "/api/dashboard/summary");
     expect(status).toBe(200);
     expect(data.connections).toEqual({ available: false });
@@ -666,5 +672,40 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
       ctx.recoveryOnly = false;
     }
     expect((await call("GET", "/api/dashboard/summary")).status).toBe(200);
+  });
+});
+
+describe("a summary of a workspace that never used these stores", () => {
+  const tables = () => (ctx.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all() as { name: string }[]).map((row) => row.name);
+
+  it("answers from what is there and installs nothing, so a read is safe while Solum is incognito", async () => {
+    const before = tables();
+    const answer = await summary();
+    // Nothing saved, nothing proposed, nothing routed, nothing connected: the empty answer, not an error.
+    expect(answer.layouts).toEqual({ available: true, sidebar: { usedDefault: true, updatedAt: null }, dashboard: { usedDefault: true, updatedAt: null } });
+    expect(answer.forestProposals).toEqual({ available: true, pending: 0, approved: 0, rejected: 0, stale: 0 });
+    expect(answer.taskRouting).toEqual({ available: true, audit: { total: 0, last24h: 0, last7d: 0, lastDecidedAt: null } });
+    expect(answer.connections).toEqual({
+      available: true, connectedServices: 0, activeGrants: 0,
+      google: { available: true, connected: false, readGrantedCount: 0, totalBuiltServices: expect.any(Number), attentionCount: 0, pickerConfigured: false, pickedCount: 0 },
+    });
+    expect(tables()).toEqual(before);
+    expect(existsSync(storeFile())).toBe(false);
+    // The layout routes read the same way: the default, and no table behind it.
+    expect(await ok("GET", "/api/layouts/sidebar")).toMatchObject({ usedDefault: true, updatedAt: null, layout: createDefaultSidebarLayout() });
+    expect(await ok("GET", "/api/layouts/dashboard")).toMatchObject({ usedDefault: true, updatedAt: null, layout: createDefaultDashboardLayout() });
+    expect(await ok("GET", "/api/layouts/sidebar/export")).toMatchObject({ format: "solum-layout", formatVersion: 1, kind: "sidebar" });
+    expect(tables()).toEqual(before);
+  });
+
+  it("reads a saved layout and a kept routing decision, and still creates nothing", async () => {
+    // A workspace that has them: the same read answers from the rows, without a store on the way.
+    ctx.db.sqlite.exec("CREATE TABLE workspace_layouts (key TEXT PRIMARY KEY CHECK (key IN ('sidebar', 'dashboard')), layout TEXT NOT NULL, updated_at TEXT NOT NULL) WITHOUT ROWID");
+    ctx.db.sqlite.prepare("INSERT INTO workspace_layouts (key, layout, updated_at) VALUES (?, ?, ?)")
+      .run("sidebar", JSON.stringify(createDefaultSidebarLayout()), "2026-12-30T04:00:00.000Z");
+    const before = tables();
+    expect(await ok("GET", "/api/layouts/sidebar")).toMatchObject({ usedDefault: false, repaired: false, updatedAt: "2026-12-30T04:00:00.000Z" });
+    expect((await summary()).layouts).toMatchObject({ available: true, sidebar: { usedDefault: false, updatedAt: "2026-12-30T04:00:00.000Z" }, dashboard: { usedDefault: true, updatedAt: null } });
+    expect(tables()).toEqual(before);
   });
 });

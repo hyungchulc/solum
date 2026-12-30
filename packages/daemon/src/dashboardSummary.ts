@@ -1,16 +1,14 @@
 import {
-  CLI_PERMISSION_CLIS, CLI_PERMISSION_PROBES_LIMITS, connectionGrantStatus, listProbeHistory, normalizeCliPermissionPreset,
-  workspaceKey,
+  CLI_PERMISSION_CLIS, CLI_PERMISSION_PROBES_LIMITS, connectionGrantStatus, connectorDefinition, isIncognito, listProbeHistory, normalizeCliPermissionPreset,
+  readStoredDashboardLayout, readStoredSidebarLayout, workspaceKey,
   type ForestProposalCounts, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { connectionBrokerOf } from "./connectionGrants.js";
 import { connectorsStatus } from "./connectors.js";
-import { summaryForestProposals } from "./forestProposals.js";
+import { forestProposalsOf, summaryForestProposals } from "./forestProposals.js";
 import { googleStatus } from "./googleStatus.js";
-import { layoutStoreOf } from "./layoutRoutes.js";
 import { modelSuggestionSummary } from "./modelUpdateRoutes.js";
-import { taskRoutingOf } from "./taskRouting.js";
 
 /**
  * The daemon's one light, read-only summary for the live landing dashboard (#519, Slice 2):
@@ -37,6 +35,12 @@ import { taskRoutingOf } from "./taskRouting.js";
  * A plain `GET` like every other read route: it changes nothing, starts no program and needs no `X-Solum-Request`
  * header. It sits behind the same local boundary as every `/api/...` route (local host and own origin, the workspace
  * key check, and the recovery-only gate).
+ *
+ * A read of this summary creates nothing either: a table this workspace does not have yet is read as the empty thing it
+ * is — no proposals, no saved layout, no kept routing decision, nothing connected — instead of being created by a lazy
+ * store on the way. The layout rows, the routing audit and the Memory Forest queue are read as stored, and while Solum
+ * is incognito the forest is not reconciled into the queue. That is what lets Home mount this summary (#631) in an
+ * incognito session, where nothing may be written or installed behind the person's back.
  */
 
 const DAY_MS = 86_400_000;
@@ -180,6 +184,14 @@ async function isolated<T extends object>(load: () => T | Promise<T>): Promise<(
 
 /** The same summary the proposal route gives: counts, the last decision time and (when the forest is reachable) stale count. */
 function forestProposalSection(ctx: SolumContext) {
+  // The table is only there once the queue has been used: a workspace without it has nothing proposed, and this read
+  // creates nothing (which is what lets it run while Solum is incognito).
+  if (!hasTable(ctx.db, "forest_proposals")) {
+    const stale = ctx.memoryHub.unavailableDir("memory-forest") ? undefined : 0;
+    return { pending: 0, approved: 0, rejected: 0, ...(stale !== undefined && { stale }) } as ForestProposalCounts & { stale?: number };
+  }
+  // In incognito the queue is counted as it is stored; the forest itself is not reconciled into it (a read may not write).
+  if (isIncognito(ctx.db)) return forestProposalsOf(ctx.db).counts();
   return summaryForestProposals({ ctx });
 }
 
@@ -204,16 +216,41 @@ function googleConnectionSection(ctx: SolumContext): DashboardGoogleConnections 
   };
 }
 
+/**
+ * Whether a store of this workspace has its table at all. A lazy store creates its table when it is made, so a read asks
+ * first and answers from the empty thing instead: a read may create nothing, which is what lets Home mount this summary
+ * while Solum is incognito.
+ */
+function hasStoreTable(db: OneDb, ...names: string[]): boolean {
+  return names.every((name) => hasTable(db, name));
+}
+
+/** Nothing connected yet: the counts a fresh workspace has, with the built Google services counted from the catalog. */
+function emptyConnections(): Omit<DashboardConnections, "available"> {
+  return { connectedServices: 0, activeGrants: 0, google: emptyGoogleConnection() };
+}
+
+function emptyGoogleConnection(): { available: true } & DashboardGoogleConnections {
+  const built = connectorDefinition("google")?.services.filter((service) => service.available.length > 0).length ?? 0;
+  return { available: true, connected: false, readGrantedCount: 0, totalBuiltServices: built, attentionCount: 0, pickerConfigured: false, pickedCount: 0 };
+}
+
 async function connectionSection(ctx: SolumContext): Promise<Omit<DashboardConnections, "available">> {
+  // Each part is read only when the tables it reads are there: the connector account, the connection grants (with the
+  // permission log the broker audits into) and the picked files. Nothing missing is created on the way.
+  if (!hasStoreTable(ctx.db, "connector_accounts", "connector_services")) return emptyConnections();
   const { connectors } = connectorsStatus({ ctx });
   const connectedServices = connectors.flatMap((connector) => connector.services)
     .filter((service) => service.state === "connected" || service.state === "authenticated").length;
   const now = new Date(), workspace = workspaceKey(ctx.db);
-  const activeGrants = connectionBrokerOf(ctx.db).grants.list()
-    .filter((grant) => connectionGrantStatus(grant, now, workspace) === "active").length;
+  const activeGrants = hasStoreTable(ctx.db, "connection_grants", "permission_grants")
+    ? connectionBrokerOf(ctx.db).grants.list().filter((grant) => connectionGrantStatus(grant, now, workspace) === "active").length
+    : 0;
   // Google status has its own stores (connector account, Picker config, picked files): its failure leaves the
   // connection counts above standing and takes only the Google counts to { available: false }.
-  const google = await isolated(() => googleConnectionSection(ctx));
+  const google = hasStoreTable(ctx.db, "drive_picked_files")
+    ? await isolated(() => googleConnectionSection(ctx))
+    : { available: false as const };
   return { connectedServices, activeGrants, google };
 }
 
@@ -265,17 +302,18 @@ function cliPermissionSection(ctx: SolumContext): Omit<DashboardCliPermissions, 
 }
 
 function layoutSection(ctx: SolumContext): Omit<DashboardLayouts, "available"> {
-  const store = layoutStoreOf(ctx.db);
-  const sidebar = store.getSidebar(), dashboard = store.getDashboard();
+  // Read as stored, without the store: a workspace that never saved a layout has the default one, and reading
+  // creates neither the row nor the `workspace_layouts` table.
+  const sidebar = readStoredSidebarLayout(ctx.db), dashboard = readStoredDashboardLayout(ctx.db);
   return {
     sidebar: { usedDefault: sidebar.usedDefault, updatedAt: sidebar.updatedAt },
     dashboard: { usedDefault: dashboard.usedDefault, updatedAt: dashboard.updatedAt },
   };
 }
 
+/** Task routing audit log (#517), read from its table only: a workspace without it has kept no decision. */
 function taskRoutingSection(ctx: SolumContext): Omit<DashboardTaskRouting, "available"> {
-  // The store creates `task_routing_audit` the first time this workspace needs it; the count reads that table only.
-  taskRoutingOf(ctx.db);
+  if (!hasTable(ctx.db, "task_routing_audit")) return { audit: { total: 0, last24h: 0, last7d: 0, lastDecidedAt: null } };
   const now = Date.now();
   const row = ctx.db.sqlite.prepare(
     "SELECT COUNT(*) AS total, MAX(decided_at) AS last, COALESCE(SUM(decided_at >= ?), 0) AS last24h, COALESCE(SUM(decided_at >= ?), 0) AS last7d FROM task_routing_audit",

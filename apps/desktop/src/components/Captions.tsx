@@ -85,7 +85,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
   const interim = playing ? '' : heard.interim, listening = heard.step !== 'off'
 
   const stopTranslating = () => setSession(undefined)
-  const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs, looking: options })
+  const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs, looking: options, session: data.incognito?.session })
   const answered = useRef(asked)
   useEffect(() => { if (answered.current !== asked) { answered.current = asked; help.ask() } })
   const translate = () => setSession({ source, terms, translator: createTranslator((ask, signal) => api.translateCaptions({ ...ask, to, modelId, onDevice: stays }, signal), redraw) })
@@ -158,7 +158,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close, op
         <label className="captions-choice">{t('Length of a pause')}
           <select className="field" value={data.settings.general.answerPauseMs} onChange={event => savePause(Number(event.target.value))}>
             {[...new Set([1000, 2500, 4000, 6000, 10_000, data.settings.general.answerPauseMs])].sort((a, b) => a - b).map(ms => <option key={ms} value={ms}>{t('{count} seconds', { count: formatNumber(locale, ms / 1000) })}</option>)}</select></label>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={help.records} disabled={!listening} onChange={event => help.setRecords(event.target.checked)}/>{t('Use my records and memory')}</label>
+        <label className="flex items-start gap-2"><input type="checkbox" checked={help.records} disabled={!listening || !help.canRead} onChange={event => help.setRecords(event.target.checked)}/>{t('Use my records and memory')}</label>
         <p className="muted">{t('What fits what is said goes to {model} with it, until the listening ends or you change the model.', { model: model?.name ?? modelId })}</p>
         <label className="flex items-start gap-2"><input type="checkbox" checked={help.web} disabled={!listening || !help.canSearch} onChange={event => help.setWeb(event.target.checked)}/>{t('Look it up on the web')}</label>
         <p className="muted">{help.canSearch ? t('{model} searches the web for what was said. The words of the search leave this computer. Your records and memory are never in that request.', { model: model?.name ?? modelId }) : t('Only Claude and Codex can search the web here.')}</p>

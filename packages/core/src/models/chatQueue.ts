@@ -4,6 +4,7 @@ import { hasExcludedWords } from "../captions/withheld.js";
 import { Conversations, type Conversation, type ConversationTurn } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { GENERATION_KEY, keyOf, workspaceKey } from "../db/workspaceKey.js";
+import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { getSettings, isChoosing } from "../settings/settings.js";
 import { reasonOf, textOf, told, type SolumText } from "../texts.js";
@@ -137,7 +138,7 @@ export class ChatQueue {
     const conversations = new Conversations(this.db);
     if (tried) this.notBefore = Math.max(this.notBefore, this.now() + FIRST_WAIT_MS);
     return this.db.transaction(() => {
-      if (!consent || consent !== this.consent()) return null;
+      if (isIncognito(this.db) || !consent || consent !== this.consent()) return null;
       const chat = conversations.touch(conversationId, message, modelId, false);
       if (chat === null) return null;
       const { lastInsertRowid } = this.db.sqlite.prepare(`INSERT INTO chat_queue (conversation_id, message, model, chosen, web, files, consent, reach, state, created_at)
@@ -203,8 +204,14 @@ export class ChatQueue {
     this.tries = this.notBefore = 0;
   }
 
-  /** Sends what waits, in its order, when it is time for another try. */
+  /** For the beginning of an incognito session. What is not out yet waits until its end. */
+  rest(): void {
+    this.current?.stop.abort();
+  }
+
+  /** Sends what waits, in its order, when it is time for another try. Its answers belong into chats that are saved, so nothing goes out in an incognito session. */
   async run(signal: AbortSignal): Promise<void> {
+    if (isIncognito(this.db)) return;
     await this.db.scrubbing;
     if (!this.db.sqlite.prepare("SELECT 1 FROM chat_queue WHERE state <> 'held' LIMIT 1").get()) return;
     // Another Solum on this workspace may be at it.
@@ -219,7 +226,7 @@ export class ChatQueue {
       // Without a network it would only fail. A clock that was set back does not make the wait longer.
       if (!network || (this.now() < this.notBefore && this.notBefore - this.now() <= LONGEST_WAIT_MS)) return;
       const missed = new Set<string>();
-      while (!signal.aborted) {
+      while (!signal.aborted && !isIncognito(this.db)) {
         this.settle();
         const next = this.next(missed);
         if (!next) break;
@@ -246,6 +253,7 @@ export class ChatQueue {
     const current: NonNullable<ChatQueue["current"]> = this.current = { id, conversationId, stop, out: false };
     const mine = "id = ? AND state = 'sending' AND claim = ?";
     const allowed = (texts: readonly string[], to = reach.to[0]) => {
+      if (isIncognito(this.db)) throw new IncognitoError();
       const state=this.consentState();
       if (consent!==state.consent) throw stopped(this.consentReason(consent,state));
       // No row means that the user took it back, or deleted the chat.
@@ -269,7 +277,8 @@ export class ChatQueue {
       await this.answer(queued, { signal: AbortSignal.any([signal, stop.signal]), check, take: () => sqlite.prepare(`DELETE FROM chat_queue WHERE ${mine}`).run(id, claim).changes === 1 });
       return true;
     } catch (error) {
-      if (stop.signal.aborted) hold({ key: current.out ? HELD.midway : stop.signal.reason as typeof HELD.chat });
+      if (error instanceof IncognitoError || isIncognito(this.db)) current.out ? hold({ key: HELD.midway }) : wait();
+      else if (stop.signal.aborted) hold({ key: current.out ? HELD.midway : stop.signal.reason as typeof HELD.chat });
       else if (signal.aborted) current.out ? hold({ key: HELD.midway }) : wait();
       else if (nobodyGot(error)) { wait(); return false; }
       // What stopped it may have come after an earlier request of the same message, such as one of another model in the list of Auto.

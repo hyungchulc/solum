@@ -2,7 +2,7 @@ import { join } from "node:path";
 import {
   assertExecutionAllowed, canDetectProvider, catalogsFromDetectedModels, catalogsFromLocalModels, clearModelDecision,
   compareWithDefaultModel, detectAvailableModels, diffModelCatalogs, dismissModel, dismissModels, forgetSeenModel,
-  getSettings, ignoreModel, listModelSuggestionState, mergePendingModelSuggestions, MODEL_UPDATES_FILE, modelUpdatePolicy,
+  getSettings, ignoreModel, isIncognito, listModelSuggestionState, mergePendingModelSuggestions, MODEL_UPDATES_FILE, modelUpdatePolicy,
   muteProvider, ollamaElsewhere, pruneExpiredSnoozes, readLocalModels, readModelUpdatesFile, reconcilePendingModelSuggestions,
   reopenModelSuggestion, removePendingModelSuggestions, removePendingProviderSuggestions, snoozeModel,
   summarizeModelSuggestions, unmuteProvider, workspaceKey, writeModelUpdatesFile,
@@ -21,7 +21,10 @@ import { asObject, InputError, optString, reqString } from "./validate.js";
  * A check reads free metadata only: which CLI programs are on PATH, OpenCode's compiled-in list, and the tags of the
  * configured Ollama. No model request is sent, nothing is bought, and nothing is switched here — a check only records
  * what it saw in `model-updates.json` and returns the suggestions for what is new. Following Slice 1, the first check
- * only records the models that are already there. The user's decisions (ignore, dismiss, snooze, mute) are stored in
+ * only records the models that are already there. While Solum is incognito a check records nothing at all (the session is
+ * asked again after the provider check, so a session that began meanwhile counts too): the answer still says what it
+ * would suggest, and no snapshot, decision or pruned snooze is left behind. The user's decisions (ignore, dismiss,
+ * snooze, mute) are stored in
  * the same file through the same workspace guard as other model changes. `GET /api/models/suggestions/summary` runs
  * the same check but never records it (a badge that polls cannot swallow a notice), and
  * `POST /api/models/suggestions/dismiss-all` dismisses the suggestions the caller lists in one atomic write.
@@ -56,6 +59,7 @@ function scopeOf({ ctx, signal, workspaceSeen }: Pick<ModelCall, "ctx" | "signal
   const db = ctx.db, dir = ctx.workspaceDir, key = ctx.workspaceKey;
   const check = () => {
     signal.throwIfAborted();
+    ctx.closing?.signal.throwIfAborted();
     if (ctx.recoveryOnly || ctx.db !== db || ctx.workspaceDir !== dir || ctx.workspaceKey !== key ||
         workspaceKey(db) !== key || ((requireKey || workspaceSeen !== undefined) && workspaceSeen !== key)) {
       throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
@@ -136,6 +140,9 @@ async function checkModelUpdates(ctx: SolumContext, signal: AbortSignal, checkSc
  */
 export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestionsAnswer> {
   const { ctx, signal, workspaceSeen } = call, check = scopeOf(call);
+  // Model discovery leaves no snapshot, decision or pruned snooze in Incognito. Check the session again after the
+  // asynchronous metadata read, as well as the captured workspace and current discovery policy.
+  const quiet = isIncognito(ctx.db), incognitoVersion = ctx.incognito.version;
   return serialized(ctx, async () => {
     const { now, store, diff, catalogs } = await checkModelUpdates(ctx, signal, check);
     check();
@@ -143,7 +150,11 @@ export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestion
       return { suggestions: [], baseline: false, checkedAt: now.toISOString(), enabled: false, stored: false, mutedProviders: store.state.mutedProviders };
     }
     const models = getSettings(ctx.db).models;
-    const stored = !ctx.recoveryOnly && workspaceKey(ctx.db) === ctx.workspaceKey && workspaceSeen === ctx.workspaceKey;
+    // Asked again after the read, together with the policy itself: a session that began while the check waited in the
+    // queue or read the providers is a session, and a detection that was switched off meanwhile records nothing either.
+    // Leaving also advances the Incognito version; a read spanning the entire session cannot silently record afterward.
+    const recordable = !quiet && ctx.incognito.version === incognitoVersion && !isIncognito(ctx.db) && modelUpdatePolicy(getSettings(ctx.db)).enabled !== false;
+    const stored = recordable && !ctx.recoveryOnly && workspaceKey(ctx.db) === ctx.workspaceKey && workspaceSeen === ctx.workspaceKey;
     // An expired snooze is announced again by this check; its left-over decision leaves in the same write (#527, Slice 5).
     const { state } = stored ? pruneExpiredSnoozes(store.state, now) : { state: store.state };
     const merged = mergePendingModelSuggestions(store.pending, diff.suggestions, state, now);

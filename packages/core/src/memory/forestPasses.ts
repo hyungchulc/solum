@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hasExcludedWords } from "../captions/withheld.js";
 import type { OneDb } from "../db/oneDb.js";
+import { isIncognito } from "../incognito/session.js";
 import { canUseTools, detectAvailableModels, ModelError } from "../models/providers.js";
 import { runRouted } from "../models/routing.js";
 import { hiddenPart, SentLog } from "../models/sentLog.js";
@@ -214,7 +215,7 @@ export class ForestPasses {
   private async work({ pass, settings, signal, run, done }: PassCall, dir: string): Promise<PassResult> {
     const copy = join(dir, "copy"), baseline = join(dir, "baseline.json"), { modelId } = settings;
     const goOn = () => {
-      if (signal?.aborted) throw told(ModelError, "{name} was stopped.", { name: "Solum" }, "stopped");
+      if (signal?.aborted || isIncognito(this.db)) throw told(ModelError, "{name} was stopped.", { name: "Solum" }, "stopped");
       return this.need(pass, settings);
     };
     const ask = async (...args: string[]) => {

@@ -7,6 +7,7 @@ import type { Routing } from "../models/routing.js";
 import { addColumn, type OneDb } from "./oneDb.js";
 import { holds } from "./searchIndex.js";
 import { told } from "../texts.js";
+import { IncognitoError, isIncognito } from "../incognito/session.js";
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS conversations (
@@ -77,6 +78,8 @@ export interface Conversation {
   unsent?: true;
   /** It began in another app. */
   importedFrom?: ChatOrigin;
+  /** It is only in the memory of solumd, never in here. */
+  incognito?: true;
   createdAt: string;
   updatedAt: string;
 }
@@ -203,26 +206,7 @@ export class Conversations {
    * What goes along with the next message, oldest first. Turns that the user wanted to keep on this computer are left out
    * unless this message stays here too. When it gets too long, the oldest turns are left out.
    */
-  history(id: string, onDevice: boolean): EarlierMessage[] {
-    const turns = this.turns(id).filter((turn) => onDevice || !turn.onDevice).reverse();
-    const kept: ConversationTurn[] = [];
-    let left = HISTORY_CHARS;
-    for (const turn of turns) {
-      const size = turn.message.length + turn.reply.length;
-      if (size > left) {
-        // The last answer is what a follow-up is most likely about, so its start goes along in any case.
-        if (!kept.length) {
-          const message = turn.message.slice(0, HISTORY_CHARS / 2);
-          kept.push({ ...turn, message, reply: turn.reply.slice(0, HISTORY_CHARS - message.length) });
-        }
-        break;
-      }
-      kept.push(turn);
-      left -= size;
-    }
-    return kept.reverse().flatMap(({ message, reply, imported }) => ([{ from: "user", text: message }, { from: "assistant", text: reply }] as const)
-      .flatMap((said): EarlierMessage[] => (imported ? said.text ? [{ ...said, imported }] : [] : [said])));
-  }
+  history(id: string, onDevice: boolean): EarlierMessage[] { return historyOf(this.turns(id), onDevice); }
 
   /** Starts a conversation without an id, or notes what the user has chosen in one. The caller holds the transaction. Null when it is gone. */
   touch(id: string | undefined, message: string, modelId: string | undefined, onDevice: boolean): string | null {
@@ -248,6 +232,7 @@ export class Conversations {
   addInTransaction(id: string | undefined, { modelId, ...turn }: NewTurn, take?: () => boolean, admit?: () => boolean): Conversation | null {
     if(!this.db.sqlite.isTransaction)throw new Error("A conversation receipt requires its owning transaction.");
     const at=this.now().toISOString();
+      if (isIncognito(this.db)) throw told(IncognitoError, "Solum went incognito before this answer was there, so neither it nor your message was saved.");
       if (admit && !admit()) return null;
       if (take && !take()) return null;
       const onDevice = turn.onDevice ? 1 : 0;
@@ -310,6 +295,31 @@ export class Conversations {
     for (const file of files) remove.run(file);
   }
 }
+
+/** `Conversations.history` of turns that are at hand. */
+export function historyOf(all: readonly ConversationTurn[], onDevice: boolean): EarlierMessage[] {
+  const turns = all.filter((turn) => onDevice || !turn.onDevice).reverse();
+  const kept: ConversationTurn[] = [];
+  let left = HISTORY_CHARS;
+  for (const turn of turns) {
+    const size = turn.message.length + turn.reply.length;
+    if (size > left) {
+      // The last answer is what a follow-up is most likely about, so its start goes along in any case.
+      if (!kept.length) {
+        const message = turn.message.slice(0, HISTORY_CHARS / 2);
+        kept.push({ ...turn, message, reply: turn.reply.slice(0, HISTORY_CHARS - message.length) });
+      }
+      break;
+    }
+    kept.push(turn);
+    left -= size;
+  }
+  return kept.reverse().flatMap(({ message, reply, imported }) => ([{ from: "user", text: message }, { from: "assistant", text: reply }] as const)
+    .flatMap((said): EarlierMessage[] => (imported ? said.text ? [{ ...said, imported }] : [] : [said])));
+}
+
+/** The first line of what began it. */
+export const titleOfChat = (message: string) => cut(message.trim().split("\n")[0]!, TITLE_LENGTH);
 
 /** Never in the middle of a character. */
 const cut = (text: string, length: number) => {

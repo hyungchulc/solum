@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
+import { isIncognito } from "../incognito/session.js";
 import type { Destination } from "../models/providers.js";
 import { TaskAdmissions, type TaskAdmissionAuthority, type TaskPlan, type TaskWorkerPlan } from "./taskAdmission.js";
 import { planQueue, type QueueTaskState, type QueueWait } from "./queuePlan.js";
@@ -117,6 +118,9 @@ export class TaskDispatch {
   }
   /** Atomic durable claim and reservation. Multiple independent processes cannot claim the same worker or overbook the run. */
   claim(runId:string, authority:CurrentTaskAuthority): Claim[] {
+    // Nothing new is claimed or reserved while Solum is incognito, in this process or another one: the check sits with
+    // every other dispatch gate, before the transaction that would write the claim.
+    if(isIncognito(this.db)) return [];
     const claims=this.admissions.withCurrent(runId,authority,run=>{
       this.initialize(runId,run.plan.workers);this.settle(runId);
       const rows=this.rows(runId);
@@ -145,6 +149,9 @@ export class TaskDispatch {
    * first. Rechecking a different/unknown destination, lease, cancellation or policy cannot send anything. */
   private beforeSend(claim:Claim,authority:CurrentTaskAuthority,actual:Destination) {
     if(!same(claim.worker.destination,actual)) throw new Error("Task destination changed.");
+    // Asked right before the send: a worker claimed before the session began sends nothing into an incognito one. It is
+    // recorded as refused before dispatch, never as sent, and never replayed afterwards.
+    if(isIncognito(this.db)) throw new Error("Solum is incognito, so no Task is dispatched.");
     const allowed=this.admissions.withCurrent(claim.runId,authority,run=>{
       this.settle(claim.runId);
       const worker=run.plan.workers.find(worker=>worker.id===claim.worker.id),row=this.row(claim);
@@ -233,7 +240,9 @@ export class TaskDispatch {
   }
   snapshot(runId:string):DispatchSnapshot {
     return this.db.transaction(()=>{
-      this.settle(runId);const rows=this.rows(runId),run=this.db.sqlite.prepare("SELECT state,plan FROM task_admissions WHERE id=?").get(runId);
+      // A read settles nothing while Solum is incognito: the session writes no lease away. An expired lease is still
+      // recognised by whoever reads it, so nothing looks live that is not.
+      if(!isIncognito(this.db)) this.settle(runId);const rows=this.rows(runId),run=this.db.sqlite.prepare("SELECT state,plan FROM task_admissions WHERE id=?").get(runId);
       const plan=typeof run?.plan==="string"?JSON.parse(run.plan) as TaskPlan:undefined;
       const waiting=run?.state==="admitted"&&plan&&rows.length?this.queue(runId,plan.workers,plan.maxConcurrent).waiting:[];
       const destinations=new Map(plan?.workers.map(worker=>[worker.id,worker.destination]));

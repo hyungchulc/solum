@@ -1,6 +1,6 @@
 import {
   assertExecutionAllowed, createDashboardPreset, createSidebarPreset, exportLayout, isLayoutKind, LAYOUT_KINDS,
-  LAYOUT_PRESET_IDS, layoutPresetCatalog, validateLayoutImport, WorkspaceLayoutStore,
+  LAYOUT_PRESET_IDS, layoutPresetCatalog, readStoredDashboardLayout, readStoredSidebarLayout, validateLayoutImport, WorkspaceLayoutStore,
   type DashboardLayout, type LayoutExportDocument, type LayoutPresetId, type OneDb, type SidebarLayout,
   type WorkspaceLayoutEntry,
 } from "@solum/core";
@@ -15,7 +15,8 @@ import { InputError, optEnum, type Input } from "./validate.js";
  * `sidebarLayout.ts` and `dashboardLayout.ts`.
  *
  * - `GET /api/layouts/sidebar` and `GET /api/layouts/dashboard` return the stored layout after a safe restore, with
- *   `usedDefault`, `repaired`, `ignored` and `updatedAt`. A read never writes.
+ *   `usedDefault`, `repaired`, `ignored` and `updatedAt`. A read never writes: it creates neither a row nor the
+ *   `workspace_layouts` table itself, so a workspace that never saved a layout has the default one and no table.
  * - `PUT` takes the layout itself as the JSON body and validates it strictly: a wrong shape or version, or a layout
  *   that leaves out a protected sidebar page (Home, Connections, Security) or the dashboard's live-activity card, is
  *   refused with 400 (a TypeError) and nothing is saved. The clean layout is stored as canonical JSON. A protected
@@ -62,9 +63,13 @@ export function layoutStoreOf(db: OneDb): WorkspaceLayoutStore {
   return store;
 }
 
-/** The stored sidebar layout, restored safely: the default with `usedDefault` when nothing is stored or it is unreadable. */
+/**
+ * The stored sidebar layout, restored safely: the default with `usedDefault` when nothing is stored or it is unreadable.
+ * It is read without coming near the store, so a read of a workspace that never saved a layout creates no table and
+ * leaves nothing on disk — the one thing a read may not do while Solum is incognito.
+ */
 export function getSidebarLayout({ ctx }: LayoutCall): WorkspaceLayoutEntry<SidebarLayout> {
-  return layoutStoreOf(ctx.db).getSidebar();
+  return readStoredSidebarLayout(ctx.db);
 }
 
 /** Saves the sidebar layout sent as the body. Invalid or protected-page-removing layouts are refused with 400 and nothing is saved. */
@@ -77,9 +82,9 @@ export function resetSidebarLayout({ ctx }: LayoutCall): WorkspaceLayoutEntry<Si
   return layoutStoreOf(ctx.db).resetSidebar();
 }
 
-/** The stored dashboard layout, restored safely: the default with `usedDefault` when nothing is stored or it is unreadable. */
+/** The stored dashboard layout, restored safely: the default with `usedDefault` when nothing is stored or it is unreadable. Read only. */
 export function getDashboardLayout({ ctx }: LayoutCall): WorkspaceLayoutEntry<DashboardLayout> {
-  return layoutStoreOf(ctx.db).getDashboard();
+  return readStoredDashboardLayout(ctx.db);
 }
 
 /** Saves the dashboard layout sent as the body. Invalid or live-activity-removing layouts are refused with 400 and nothing is saved. */
@@ -134,8 +139,7 @@ export function resetLayoutPreset({ ctx, params, body, asked }: LayoutCall) {
 export function exportWorkspaceLayout({ ctx, params }: LayoutCall): LayoutExportDocument<SidebarLayout | DashboardLayout> {
   const kind = params[0] ?? "";
   if (!isLayoutKind(kind)) throw new InputError(`The layout kind must be one of: ${LAYOUT_KINDS.join(", ")}.`);
-  const store = layoutStoreOf(ctx.db);
-  return kind === "sidebar" ? exportLayout("sidebar", store.getSidebar().layout) : exportLayout("dashboard", store.getDashboard().layout);
+  return kind === "sidebar" ? exportLayout("sidebar", readStoredSidebarLayout(ctx.db).layout) : exportLayout("dashboard", readStoredDashboardLayout(ctx.db).layout);
 }
 
 /**
