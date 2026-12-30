@@ -40,7 +40,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); showWorkspace(undefined); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 const nav = () => screen.getByRole('navigation', { name: 'Workspace navigation' })
-const shown = () => [...nav().querySelectorAll('h2, .source-row')].map(({ textContent }) => textContent)
+const shown = () => [...nav().querySelectorAll('.nav-group h2, .nav-group .source-row')].map(({ textContent }) => textContent)
 const editor = () => within(screen.getByRole('list', { name: 'Arrange the sidebar' }))
 const press = async (name: string) => { await act(async () => { fireEvent.click(editor().getByRole('button', { name })) }) }
 const idle = () => waitFor(() => expect(screen.getByRole<HTMLFieldSetElement>('group', { name: 'Arrange the sidebar' }).disabled).toBe(false))
