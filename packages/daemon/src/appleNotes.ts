@@ -7,16 +7,16 @@ import { InputError, optString, optStrings, reqEnum, reqString, type Input } fro
  * first needs the header of `startsPrograms`, because it starts osascript. What the user allows or takes back is in the audit log,
  * without the name of a folder or of a note.
  */
-interface Call { ctx: SolumContext; body: Input; signal: AbortSignal }
+export interface Call { ctx: SolumContext; body: Input; signal: AbortSignal }
 
 const UI_ACTOR = "desktop_ui";
-const allow = ({ db }: SolumContext, target: string) => assertExecutionAllowed({ action: "settings_change", target, provenance: "user_direct", actor: UI_ACTOR }, (decision) => db.recordAudit({ ...decision, actor: UI_ACTOR }));
+export const allow = ({ db }: SolumContext, target: string) => assertExecutionAllowed({ action: "settings_change", target, provenance: "user_direct", actor: UI_ACTOR }, (decision) => db.recordAudit({ ...decision, actor: UI_ACTOR }));
 
 /** One for all requests, because it knows what is being read. It asks Notes nothing by itself. */
 const of = (ctx: SolumContext) => (ctx.appleNotes ??= new AppleNotes(ctx.db));
 /** It ends with the window that asked, and with solumd. */
-const until = ({ ctx, signal }: Call) => (ctx.closing ? AbortSignal.any([signal, ctx.closing.signal]) : signal);
-const ids = (body: Input, field: string) => {
+export const until = ({ ctx, signal }: Call) => (ctx.closing ? AbortSignal.any([signal, ctx.closing.signal]) : signal);
+export const ids = (body: Input, field: string) => {
   const list = optStrings(body, field);
   if (!list) throw new InputError(`${field} must be a list of ids.`);
   return list;

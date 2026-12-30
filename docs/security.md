@@ -317,12 +317,29 @@ The Memory view shows an author for each entry, and can show one author alone. T
 - What was copied is text from elsewhere, like an imported file: an instruction in it is no wish of the user. The audit log has that folders were chosen and how many, without their names.
 - See [apple-connections.md](apple-connections.md#apple-notes) for the limits, the permission and what a restore does.
 
+## Apple Contacts
+
+- The same way as Apple Notes, with a script and a switch of its own: only after a press of the user in the app, with routes that need `X-Solum-Request`, a constant script, and what the user wrote as data on its stdin. No model, job, agent or plugin has a way to it.
+- What leaves the script is at most 20 people who fit at least two characters of a name or an organization, never the whole address book: name, organization, email addresses, phone numbers and the time of the last change. The script has no word for a photo, a birthday, a postal address, a note or a relation, and none that changes something.
+- To find them, the script does read the names and organizations of all people, inside `osascript`, because Contacts has no search that knows how a Korean name is composed.
+- The answer goes to the window that asked. It is in no database, export, sync or log. The audit log has that it was connected or disconnected, and not what was looked up.
+- Copying a value puts it on the clipboard, where other programs can read it. That is one press for one value.
+
+## Apple Mail
+
+- The same way as Apple Notes and Apple Contacts, with a script and a switch of its own: only after a press of the user in the app, with routes that need `X-Solum-Request`, a constant script, and everything of the user as data on its stdin. No model, job, agent or plugin has a way to it. The database and the files of Mail are never opened.
+- **Nothing is sent.** The script has no word that lets a mail go out: not `send`, and not reply, forward or redirect. A test holds that for the whole text of the script, and the made-up Mail of the tests ends a script that says an unknown word. What it can make is one new mail, which is open in Mail from the beginning. The user looks at it and sends it there, or does not.
+- **Who gets a draft.** Each recipient is checked to be one address, with no name, no second address and no invisible character, in the app and again in solumd. There is no field for Cc or Bcc. After the draft is open, the script reads from Mail who is in it, Bcc too, and the app says when Mail has added somebody by a setting of its own. The address of a sender comes into the draft only by a press, and is shown without the name, because anyone can choose a name.
+- **What is read.** Only mailboxes that were shown to the user can be chosen, and none is chosen to begin with. solumd puts in the chosen ones itself, and opens only a mail that the last search has shown. Attachments are named, never opened. Nothing in Mail is moved, deleted or marked by Solum. Whether Mail itself takes a mail for read when it is asked for its text is checked at the first unread one, and said if it does.
+- A mail is text from elsewhere. It is shown as plain text, so nothing in it runs or loads, and with the warning for text that reads like orders to an AI when that setting is on. It goes to no model.
+- The answer goes to the window that asked. It is in no database, export, sync or log. The audit log has that it was connected or disconnected, how many mailboxes were chosen, and that a draft was opened, without a name, an address or a word of it. solumd remembers the numbers of the last found mails until the next search, and nothing else of them.
+
 ## App plugins
 
 The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-does-not).
 
 - Only the user can add one, after the app has shown its permissions and its files. The yes is for the SHA-256 of exactly these files, and what runs is a copy that was made from the bytes that were checked. With any change it is off until the next yes.
-- It runs in a process of its own with the permission model of Node.js, without `node:sqlite`, with an empty environment, and only while the user wants something from it. solumd checks each of its calls with what the user allows at that moment, and writes records that it makes, refusals and stops to the audit log. Searches are not in the audit log.
+- It runs in a process of its own with the permission model of Node.js, without `node:sqlite`, with an empty environment, and only while the user wants something from it, or, with a permission of its own, at the times of its jobs. solumd checks each of its calls with what the user allows at that moment, and writes records that it makes, refusals and stops to the audit log. Searches are not in the audit log.
 - Each one that is on stands in the list of what is allowed (Security view), with its last use, and can be taken back there.
 - What it wants to show is checked data, which the app draws as text. Nothing of it is HTML or a script, and the window says which plugin it is from.
 - **It is not kept from the network, and so not from the REST API of solumd either** (known limit 1). A plugin that is made to do harm can go around its permissions. The app says so before the yes.
