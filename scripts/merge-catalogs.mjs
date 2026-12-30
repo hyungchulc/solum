@@ -19,13 +19,16 @@ const isRow = (key) => key.startsWith("\"");
 /** What the user has to settle: nothing was written then, or only marked. */
 class ByHand extends Error {}
 
+/** One spelling for each key, as `\u2026` and `…` are the same one. */
+const spelled = (key) => { try { return JSON.stringify(JSON.parse(key)); } catch { return key; } };
+
 /** The rows of a line as `[key, text]`, each text as a line of its own; empty for a line that is anything else. */
 export function rowsOf(line) {
   const rows = [], text = line.trimEnd();
   for (ROW.lastIndex = 0; ROW.lastIndex < text.length;) {
     const match = ROW.exec(text);
     if (!match) return [];
-    rows.push([match[2], `  ${match[1]},${match[3] ?? ""}`]);
+    rows.push([spelled(match[2]), `  ${match[1]},${match[3] ?? ""}`]);
   }
   return rows;
 }

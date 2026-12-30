@@ -228,6 +228,8 @@ test("one row of a merge", () => {
   assert.deepEqual(rowsOf("  \"a \\\" b\": \"c: \\\"d\\\", e\""), [["\"a \\\" b\"", "  \"a \\\" b\": \"c: \\\"d\\\", e\","]]);
   assert.deepEqual(rowsOf("  \"a\": \"b\", \"c\": \"d\", // why").map(([key]) => key), ["\"a\"", "\"c\""]);
   assert.deepEqual(rowsOf("  a: 'b',"), []);
+  // TypeScript takes both spellings for one key, so two branches that add one each have the same row.
+  assert.deepEqual(rowsOf("  \"Wait\\u2026\": \"a\",")[0][0], rowsOf("  \"Wait…\": \"a\",")[0][0]);
 });
 
 test("the catalogs of this repository can be read, and AGENTS.md names the script", () => {
