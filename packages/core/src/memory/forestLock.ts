@@ -39,7 +39,7 @@ async function pythons(): Promise<string[]> {
 const busy = () => told(ForestError, "Something else is writing into the forest right now. Try again later.");
 
 function hold(python: string, file: string, seconds: number): Promise<(() => Promise<void>) | "busy" | undefined> {
-  return new Promise((done) => {
+  return new Promise<(() => Promise<void>) | "busy" | undefined>((done) => {
     const child = startProgram(python, ["-I", "-c", HOLD, file, String(seconds)], { stdio: ["pipe", "pipe", "ignore"] });
     let said = "";
     const gone = new Promise<void>((over) => child.once("close", () => over()));
@@ -51,7 +51,8 @@ function hold(python: string, file: string, seconds: number): Promise<(() => Pro
       else if (said.startsWith("busy")) done("busy");
     });
     child.once("close", () => done(undefined));
-  });
+    // Windows throws at once when the file is no program.
+  }).catch(() => undefined);
 }
 
 /**

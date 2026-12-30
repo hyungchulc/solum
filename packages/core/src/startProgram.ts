@@ -98,7 +98,10 @@ export function startOf(command: string, args: readonly string[], { env = proces
 
 const stoppedBy = (signal: AbortSignal) => Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR", cause: signal.reason });
 
-/** `spawn`, for a program of the user. Whoever ends it early takes `endTree`, not `kill`, so that nothing it has started goes on. */
+/**
+ * `spawn`, for a program of the user. Whoever ends it early takes `endTree`, not `kill`, so that nothing it has started goes on. On Windows
+ * it throws at once when the file is no program, where the other systems report an `error` a moment later.
+ */
 export const startProgram = ((command: string, args: readonly string[], options: SpawnOptions = {}): ChildProcess => {
   const { file, args: words, ...how } = startOf(command, args, { env: options.env });
   return spawn(file, words, { ...options, ...how });
@@ -113,11 +116,14 @@ export function askProgram(command: string, args: readonly string[], { texts, ..
   if (process.platform !== "win32") return void execFile(file, words, { ...options, encoding: "utf8" }, answer);
   const { timeout, signal, killSignal: _, ...rest } = options;
   if (signal?.aborted) return void process.nextTick(answer, stoppedBy(signal), "", "");
-  let why: Error | undefined;
-  const child = execFile(file, words, { ...rest, ...how, encoding: "utf8" }, (error, stdout, stderr) => {
-    clearTimeout(late); signal?.removeEventListener("abort", stop);
-    answer(why ?? error, stdout, stderr);
-  });
+  let why: Error | undefined, child: ChildProcess;
+  // Windows throws at once when the file is no program, and the other systems say it in the answer.
+  try {
+    child = execFile(file, words, { ...rest, ...how, encoding: "utf8" }, (error, stdout, stderr) => {
+      clearTimeout(late); signal?.removeEventListener("abort", stop);
+      answer(why ?? error, stdout, stderr);
+    });
+  } catch (error) { return void process.nextTick(answer, error, "", ""); }
   const end = (reason: Error) => { why ??= reason; endTree(child); };
   const stop = () => end(stoppedBy(signal!)), late = timeout ? setTimeout(() => end(Object.assign(new Error(`Command failed: ${file}`), { killed: true, signal: "SIGTERM" as const })), timeout) : undefined;
   signal?.addEventListener("abort", stop, { once: true });

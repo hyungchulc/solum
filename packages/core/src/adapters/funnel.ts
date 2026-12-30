@@ -321,7 +321,7 @@ export class InboxFunnel {
 
   /** Only for what answers and ends by itself. */
   private run(path: string, args: string[]): Promise<Ran> {
-    return new Promise((resolve) => {
+    return new Promise<Ran>((resolve) => {
       let stdout = "", stderr = "", over = false;
       const child = startProgram(path, args, { cwd: tmpdir(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, env: { ...process.env, TAILSCALE_BE_CLI: "1" } });
       this.asking = child;
@@ -338,7 +338,8 @@ export class InboxFunnel {
       child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; heard(); });
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; heard(); });
       child.on("error", (error) => { stderr += error.message; end(true); }).on("close", (code) => end(code !== 0)).on("exit", () => { if (!over) setTimeout(() => end(child.exitCode !== 0), 500); });
-    });
+      // Windows throws at once when the file is no program.
+    }).catch((error: Error) => ({ failed: true, stdout: "", stderr: error.message }));
   }
 }
 

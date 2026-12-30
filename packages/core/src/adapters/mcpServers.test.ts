@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import { OneDb } from "../db/oneDb.js";
 import { McpServers, watchMcpServers, splitCommand } from "./mcpServers.js";
 
@@ -192,11 +193,9 @@ describe("programs", () => {
     expect([servers.list(), existsSync(join(db.workspaceDir, "credentials-mcp"))]).toEqual([[], false]);
   });
 
-  // Windows has no groups of programs. What this one leaves running there is #758.
-  it.skipIf(process.platform === "win32")("also stops what the program has started", async () => {
+  it("also stops what the program has started", async () => {
     tools(look);
-    const inner = program(), outer = join(dir, "outer.sh");
-    writeFileSync(outer, `#!/bin/sh\n${inner}\n`); chmodSync(outer, 0o755);
+    const inner = program(), outer = runnable(join(dir, "outer"), `#!${process.execPath}\nrequire("node:child_process").spawn(${JSON.stringify(inner)}, { shell: true, stdio: "inherit", windowsHide: true });\n`);
     const { id } = await servers.add({ name: "a", command: `"${outer}"` });
     const session = await servers.open(id);
     expect(isRunning()).toBe(true);

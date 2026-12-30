@@ -406,6 +406,8 @@ it("says whether the tunnel programs are there and signed in, and only asks them
   mkdirSync(bin);
   vi.stubEnv("PATH", bin); TAILSCALE_APP.path = join(dir, "none");
   expect(await checkTunnels()).toEqual([{ program: "tailscale", state: "missing" }, { program: "cloudflared", state: "missing" }]);
+  // Only Windows would take it for a program, and the small programs that keep a port could not start it.
+  writeFileSync(join(bin, "tailscale.cmd"), "@exit\r\n"); expect((await checkTunnels())[0]!.state).toBe("missing");
   const says = (status: object) => `console.log(${JSON.stringify(JSON.stringify(status))})`;
   install("tailscale", says({ BackendState: "Running", Self: { DNSName: "my-mac.tail1234.ts.net." }, Peer: { x: { DNSName: "secret-host.ts.net." } } }));
   install("cloudflared", "console.log('[]')");
