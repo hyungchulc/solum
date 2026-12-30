@@ -10,7 +10,7 @@ import {
   serializeDashboardLayout, setChatPanelMode, setChatPanelWidth, setDashboardCardHidden, type DashboardLayout,
 } from "./dashboardLayout.js";
 import {
-  hasDashboardAnchorCard, missingProtectedSidebarPages, WorkspaceLayoutStore, WORKSPACE_LAYOUT_KEYS,
+  hasDashboardAnchorCard, missingProtectedSidebarPages, readStoredDashboardLayout, readStoredSidebarLayout, WorkspaceLayoutStore, WORKSPACE_LAYOUT_KEYS,
   WORKSPACE_LAYOUT_TABLE, type WorkspaceLayoutEntry,
 } from "./layoutStore.js";
 import {
@@ -90,6 +90,22 @@ describe("workspace_layouts table", () => {
     expect(rows()).toEqual([]);
     void new WorkspaceLayoutStore(db);
     expect(rows()).toEqual([]);
+  });
+
+  it("reads a layout without the table, so a read of a workspace that never saved one installs nothing", () => {
+    const fresh = new OneDb({ workspaceDir: join(dir, "fresh") });
+    const table = () => fresh.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(WORKSPACE_LAYOUT_TABLE);
+    try {
+      expect(table()).toBeUndefined();
+      expect(readStoredSidebarLayout(fresh)).toEqual({ layout: createDefaultSidebarLayout(), usedDefault: true, repaired: false, ignored: 0, updatedAt: null });
+      expect(readStoredDashboardLayout(fresh)).toEqual({ layout: createDefaultDashboardLayout(), usedDefault: true, repaired: false, ignored: 0, updatedAt: null });
+      // Reading is not saving: the table is still not there, and the store makes one only for the writes it serves.
+      expect(table()).toBeUndefined();
+      void new WorkspaceLayoutStore(fresh);
+      expect(table()).toBeDefined();
+    } finally {
+      fresh.close();
+    }
   });
 });
 

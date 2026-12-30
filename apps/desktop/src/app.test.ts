@@ -22,6 +22,7 @@ import {
 import { Disclosure, EmptyState, Mark, MetricWidget, SegmentedControl, StatusDot, StatusPill, colors, dateOf, dayKey, errorMessage, shortDate, statuses } from './components/ui'
 import { api, type Bootstrap, type OneDbRecord } from './api'
 import App from './App'
+import { createSidebarPreset, type LayoutPresetId } from '../../../packages/core/src/settings/layoutPresets'
 import { mockHome } from './homeTestFixture'
 import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
@@ -441,7 +442,8 @@ const fixture = (): Bootstrap => ({
   agentServices: [{ id: 'grok-bot', name: 'Grok Bot', kind: 'mcp-client', connected: false, enabled: true, provenanceRequired: true, description: 'External assistant', configHint: 'Connect MCP' }],
   grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://127.0.0.1:47821/mcp' } } },
   exclusionRules: { excludeApps: ['Diary'], excludeNotifications: { apps: [], keywords: [] } },
-  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
+  incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
+  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, incognito: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
 })
 // Synthetic connected LLM; Solum Local is no longer a selectable chat model.
 const llmFixture = (): Bootstrap => {
@@ -455,6 +457,7 @@ beforeEach(() => {
   // Setup asks this by itself.
   vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:true}})
   mockHome(fixture().workspaceKey)
+  vi.spyOn(api,'sidebarLayout').mockResolvedValue({usedDefault:true,layout:createSidebarPreset('default')})
   vi.clearAllMocks()
   let savedSettings = structuredClone(DEFAULT_SOLUM_SETTINGS)
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
@@ -515,6 +518,37 @@ describe('reusable HIG controls', () => {
 })
 
 describe('desktop workflow preservation', () => {
+  it('applies sidebar presets through Appearance, preserves the footer, and restores the saved navigation on restart', async () => {
+    let selected:LayoutPresetId='default'
+    const entry=()=>({usedDefault:selected==='default',layout:createSidebarPreset(selected)})
+    vi.spyOn(api,'bootstrap').mockResolvedValue(fixture())
+    vi.spyOn(api,'sidebarLayout').mockImplementation(async()=>entry())
+    const save=vi.spyOn(api,'resetSidebarPreset').mockImplementation(async preset=>{selected=preset;return {kind:'sidebar',presetId:preset,...entry()}})
+    const {unmount}=render(h(App)); await screen.findByRole('heading',{name:'Home'})
+    const names=()=>within(screen.getByRole('navigation',{name:'Workspace navigation'})).getAllByRole('button').map(b=>b.textContent)
+    expect(names()).toContain('One DB');expect(names()).not.toContain('Search');expect(names()).not.toContain('Usage')
+    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
+    await screen.findByText('Current sidebar layout: Default')
+    fireEvent.change(screen.getByRole('combobox',{name:'Sidebar layout presets'}),{target:{value:'minimal'}})
+    fireEvent.click(screen.getByRole('button',{name:'Apply sidebar layout'}))
+    expect(save).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Cancel'}))
+    expect(save).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Apply sidebar layout'}))
+    fireEvent.click(screen.getByRole('button',{name:'Confirm sidebar layout'}))
+    await screen.findByText('Current sidebar layout: Minimal sidebar')
+    expect(save).toHaveBeenCalledOnce();expect(save.mock.calls[0]?.[0]).toBe('minimal')
+    fireEvent.keyDown(window,{key:'Escape'});expect(names()).toEqual(['Home','Connections','Security'])
+    expect(document.querySelector('.sidebar-footer .settings-entry')).toBeTruthy()
+    unmount();render(h(App));await screen.findByRole('heading',{name:'Home'})
+    await waitFor(()=>expect(names()).toEqual(['Home','Connections','Security']))
+    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true});fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
+    await screen.findByText('Current sidebar layout: Minimal sidebar')
+    fireEvent.change(screen.getByRole('combobox',{name:'Sidebar layout presets'}),{target:{value:'default'}})
+    fireEvent.click(screen.getByRole('button',{name:'Apply sidebar layout'}));fireEvent.click(screen.getByRole('button',{name:'Confirm sidebar layout'}))
+    await screen.findByText('Current sidebar layout: Default');fireEvent.keyDown(window,{key:'Escape'})
+    expect(names()).toContain('One DB');expect(names()).not.toContain('Search');expect(names()).not.toContain('Usage')
+  })
+
   it('navigates the six views, persists appearance only in Settings, and toggles panes with physical macOS shortcuts', async () => {
     let settings = fixture().settings
     vi.spyOn(api, 'bootstrap').mockImplementation(async () => ({...fixture(), settings: structuredClone(settings)}))
@@ -852,6 +886,34 @@ describe('desktop workflow preservation', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check connection' })) })
     expect(screen.getByText('Unreachable')).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toBe('Could not reach the server.')
+  })
+
+  it('mounts CLI capability checks on Security without starting anything until the user selects Check', async()=>{
+    const history=vi.spyOn(api,'cliProbeHistory').mockResolvedValue({entries:[],limit:50})
+    const probe=vi.spyOn(api,'probeCliCapability').mockResolvedValue({results:[{agentId:'claude',status:'ok',version:'2.1.197',capabilities:{flags:['--permission-mode'],accepts:['auto']},invalidated:true,previousMode:'auto',currentMode:'manual'}]})
+    render(h(SecurityView,{data:fixture(),refresh}))
+    expect(probe).not.toHaveBeenCalled();expect(history).not.toHaveBeenCalled()
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'CLI capability checks'}))})
+    expect(history).toHaveBeenCalledWith(expect.any(AbortSignal));expect(probe).not.toHaveBeenCalled()
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Check CLI capabilities'}))})
+    expect(probe).toHaveBeenCalledExactlyOnceWith('claude',expect.any(AbortSignal))
+    expect(screen.getByText('2.1.197')).toBeTruthy();expect(screen.getByText(/Advertised flags: --permission-mode/)).toBeTruthy()
+    expect(screen.getByText('The outdated stored permission choice was reset to Manual.')).toBeTruthy();expect(history.mock.calls.length).toBeGreaterThan(1)
+})
+
+  it('wires Google Workspace status and explicit read-only consent on Connections',async()=>{
+    const googleStatus=vi.spyOn(api,'googleStatus').mockResolvedValue({connected:false,accountLabel:null,services:[],picker:{configured:false,pickedCount:0}})
+    const googleSetup=vi.spyOn(api,'googleSetup').mockResolvedValue({configured:true,hasClientSecret:false,services:[{serviceId:'gmail',name:'Gmail',state:'discovered',available:['read'],enabledRead:false,readScopes:['https://www.googleapis.com/auth/gmail.readonly']}]})
+    const connect=vi.spyOn(api,'connectGoogleRead').mockResolvedValue({address:'https://accounts.google.com/o/oauth2/v2/auth?state=synthetic',host:'accounts.google.com',scopes:['https://www.googleapis.com/auth/gmail.readonly'],until:'2099-01-01T00:00:00Z'})
+    const link=vi.spyOn(api,'openDesktopLink').mockResolvedValue(true)
+    render(h(ConnectionsView,{data:fixture(),refresh}))
+    expect(googleStatus).not.toHaveBeenCalled();expect(connect).not.toHaveBeenCalled()
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Google Workspace'}))})
+    expect(googleStatus).toHaveBeenCalledWith(expect.any(AbortSignal));expect(googleSetup).toHaveBeenCalledWith(expect.any(AbortSignal));expect(connect).not.toHaveBeenCalled()
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Request read access'}))})
+    expect(connect).toHaveBeenCalledWith('gmail');expect(link).not.toHaveBeenCalled()
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Open Google consent screen'}))})
+    expect(link).toHaveBeenCalledWith('https://accounts.google.com/o/oauth2/v2/auth?state=synthetic','en')
   })
 
   it('keeps the security test and exclusion editor functional with a closed audit log', async () => {

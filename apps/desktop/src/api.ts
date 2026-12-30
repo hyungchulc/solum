@@ -22,6 +22,8 @@ import type {
   Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
+import type { RecordTaskRoutingDecision } from '../../../packages/core/src/db/taskRoutingStore'
+import type { TaskExecutionTargetSpec } from '../../../packages/core/src/db/taskRouting'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { UntouchedRecord as SavedNoteState, PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
@@ -68,6 +70,7 @@ import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatT
 import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
 import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
+import type { Discarded, HeldChat, IncognitoEnded, IncognitoState } from '../../../packages/core/src/incognito/chats'
 import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
@@ -93,6 +96,20 @@ export type StoredPlaces = PlaceList & {mcp:string; added:AddedList}
 export type { AddedEntry, TakenEntry }
 export type { ElsewhereMemory, ExportPlan, ExportState, LeftOut }
 export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
+import type { GoogleStatusView } from './components/GoogleStatusCard'
+import type { GoogleSignIn } from '../../../packages/core/src/connectors/google'
+export interface GoogleSetupService { serviceId:string; name:string; state:string; available:string[]; enabledRead:boolean; readScopes:string[] }
+export interface GoogleSetup { configured:boolean; hasClientSecret:boolean; services:GoogleSetupService[]; accountState?:string }
+type GoogleConnectorResponse={connectors?:{id:string;client?:{configured:boolean;hasClientSecret:boolean};services?:{serviceId:string;name:string;state:string;available:string[];enabled?:{read:boolean};capabilityScopes?:{read?:{scope:string}[]}}[];account?:{state?:string}}[]}
+export function googleSetupOf(response:GoogleConnectorResponse):GoogleSetup {
+  const item=response.connectors?.find(each=>each.id==='google')
+  if(!item||typeof item.client?.configured!=='boolean'||typeof item.client.hasClientSecret!=='boolean'||!Array.isArray(item.services))throw new Error('Google Workspace connection setup is unavailable.')
+  return {configured:item.client.configured,hasClientSecret:item.client.hasClientSecret,services:item.services.filter(service=>service&&typeof service.serviceId==='string'&&typeof service.name==='string'&&typeof service.state==='string'&&Array.isArray(service.available)&&typeof service.enabled?.read==='boolean').map(service=>({serviceId:service.serviceId,name:service.name,state:service.state,available:service.available,enabledRead:service.enabled!.read,readScopes:Array.isArray(service.capabilityScopes?.read)?service.capabilityScopes.read.map(scope=>scope.scope).filter(scope=>typeof scope==='string'):[]})),...(typeof item.account?.state==='string'&&{accountState:item.account.state})}
+}
+import type { CliPermissionCli, CliPermissionPreset } from '../../../packages/core/src/models/cliPermissions'
+import type { CliProbeStatus } from '../../../packages/core/src/models/cliPermissionProbe'
+import type { CliProbeHistoryEntry } from '../../../packages/core/src/models/cliPermissionStore'
+export interface CliCapabilityResult { agentId:CliPermissionCli; status:CliProbeStatus; version:string|null; capabilities:{flags:string[];accepts:string[]}; invalidated:boolean; previousMode:CliPermissionPreset; currentMode:CliPermissionPreset; reason?:string }
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
@@ -114,6 +131,7 @@ export type { LiveActivity } from '../../../packages/core/src/activity/liveActiv
 export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export type { AppPluginInfo, AppPluginPreview, PluginBlock, PluginField, PluginPermission, PluginView }
 export type { Permission, PermissionList, PermissionLogEntry }
+export type { Discarded, HeldChat, IncognitoEnded, IncognitoState }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
 /** The steps of a job, and what there is to know about each kind. */
 export interface PipelineReply {pipeline:PipelineView; catalog:StepInfo[]}
@@ -283,6 +301,7 @@ export interface Bootstrap {
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
+  incognito: IncognitoState
   /** Running chats, jobs and agent tasks. Missing from older daemons. */
   activity?: LiveActivity
   audit: SecurityAuditEntry[]
@@ -457,6 +476,8 @@ export interface MemoryPage {
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
+  sidebarLayout: (signal?:AbortSignal) => request<unknown>('layouts/sidebar','GET',undefined,signal),
+  resetSidebarPreset: (presetId:import('../../../packages/core/src/settings/layoutPresets').LayoutPresetId,signal?:AbortSignal) => request<unknown>('layouts/sidebar/reset','POST',{presetId},signal,ASKED),
   dashboardSummary: (signal?:AbortSignal) => request<DashboardSummary>('dashboard/summary','GET',undefined,signal),
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
   previewChats: ({workspace,source}:ChatsToImport) => request<{preview:ChatPreview}>('chats/preview','POST',{workspace,...source}),
@@ -526,6 +547,14 @@ export const api = {
   sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
   exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
   deleteSent: () => request<{removed:number}>('sent','DELETE'),
+  googleStatus: (signal?:AbortSignal)=>request<GoogleStatusView>('connectors/google/status','GET',undefined,signal),
+  googleSetup: async (signal?:AbortSignal)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors','GET',undefined,signal)),
+  saveInitialGoogleClient: async (clientId:string,clientSecret?:string)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors/google/client','PUT',{clientId,...(clientSecret&&{clientSecret}),initialOnly:true},undefined,ASKED)),
+  connectGoogleRead: async (serviceId:string)=> (await request<{signIn:GoogleSignIn}>('connectors/google/connect','POST',{serviceId,capabilities:['read']},undefined,ASKED)).signIn,
+  disableGoogleRead: async (serviceId:string)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors/google/services/'+id(serviceId)+'/capabilities','POST',{capability:'read',enabled:false},undefined,ASKED)),
+  disconnectGoogle: ()=>request<{revoked:boolean}>('connectors/google/disconnect','POST',{},undefined,ASKED),
+  cliProbeHistory: (signal?:AbortSignal) => request<{entries:CliProbeHistoryEntry[];limit:number}>('cli-permissions/probes','GET',undefined,signal),
+  probeCliCapability: (agentId:CliPermissionCli,signal?:AbortSignal) => request<{results:CliCapabilityResult[]}>('cli-permissions/probe','POST',{agentId},signal,ASKED),
   localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
   localModelReferences: async (model: string) => (await request<{ references: ModelReferenceSummary }>('models/local/'+id(model)+'/references')).references,
   modelDownloads: async() => (await request<{downloads:ModelDownload[]}>('local-models/downloads')).downloads,
@@ -632,6 +661,13 @@ export const api = {
   searchServers: (words:string,signal?:AbortSignal) => request<{drafts:ShownDraft[]}>('extensions/search?'+new URLSearchParams({q:words}),'GET',undefined,signal,ASKED),
   resolveServer: (text:string,signal?:AbortSignal) => request<{draft:ShownDraft}>('extensions/resolve','POST',{text},signal,ASKED),
   previewExtension: (wanted:ExtensionRequest) => request<{preview:ExtensionPreview}>('extensions/preview','POST',{request:wanted},undefined,ASKED),
+  /** Only in the memory of solumd. `reads` is whether memory and records may go along. */
+  chatIncognito: (ask:{message:string;modelId?:string;attachmentIds:string[];onDevice:boolean;conversationId?:string;web?:string;reads:boolean;effort?:Effort}) => post<Reply>('chat',{...ask,incognito:true}),
+  incognito: () => request<{incognito:IncognitoState}>('incognito'),
+  /** Also changes `reads` in a session that is on. */
+  enterIncognito: (reads:boolean) => request<{incognito:IncognitoState;ended:IncognitoEnded}>('incognito','PUT',{reads}),
+  /** `mark` comes with what the user has seen and wants to discard. */
+  leaveIncognito: (mark:string) => request<{incognito:IncognitoState;discarded:Discarded}>('incognito','DELETE',{mark}),
   /** `values` are the secrets for the chat of Solum, by name. */
   applyExtension: (wanted:ExtensionRequest,digest:string,values:Record<string,string>) => request<{results:ExtensionResult[]; state:ExtensionsState}>('extensions/apply','POST',{request:wanted,digest,values},undefined,ASKED),
   takeServer: (cli:string,name:string,as:string) => request<{id:string; state:ExtensionsState}>('extensions/take','POST',{cli,name,as},undefined,ASKED),
@@ -716,15 +752,20 @@ export const api = {
   /** Tells solumd that this window sees a connection again. */
   cameOnline: () => post('online'),
   updateConversation: (key:string,patch:{title?:string; pinned?:boolean; forest?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),
-  deleteConversation: (key:string) => request<{deleted:boolean}>('conversations/'+id(key),'DELETE'),
-  upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
-    post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
+  /** `discarded` for an incognito one. */
+  deleteConversation: (key:string) => request<{deleted:boolean;discarded?:Discarded}>('conversations/'+id(key),'DELETE'),
+  upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string, incognito?:boolean) =>
+    post<{attachment:AttachmentMeta}>('upload',{...file,recordId,...(incognito&&{incognito})}),
+  /** One that was attached for an incognito chat and not sent. */
+  dropUpload: (key:string) => request<{removed:boolean}>('upload/'+id(key),'DELETE'),
   /** With a workspace, only there: solumd refuses when it has another one open by now. */
   recordsOf: (ids:string[]) => request<{records:OneDbRecord[]}>('records?'+new URLSearchParams({ids:JSON.stringify(ids)})),
   create: (input:CreateRecordInput,workspace?:string) => post<{record:OneDbRecord}>('records',{...input,...(workspace!==undefined&&{workspace})}),
   /** With `seen`, what the changed fields were for the user. solumd saves nothing (409) when one is something else by now. */
   update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen})}),
   /** `part` is or is no longer part of `whole`. */
+  taskRouting: async (key:string, signal?:AbortSignal) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing','GET',undefined,signal)).routing,
+  saveTaskRouting: async (key:string, target:TaskExecutionTargetSpec|null, expectedRouting:TaskExecutionTargetSpec|null) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing',target?'PUT':'DELETE',{...target,expectedRouting},undefined,ASKED)).routing,
   linkRecord: (part:string,whole:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(part)+'/part-of/'+id(whole),on?'PUT':'DELETE'),
   /** A part of what was captured: around a moment, next to a frame that is known, or the newest. */
   timeline: (place:{around?:number;before?:{at:number;id:string};after?:{at:number;id:string}}) => {

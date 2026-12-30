@@ -1,5 +1,5 @@
 import {
-  cleanForestPagePath, ForestReadDeniedError, PermissionStore,
+  cleanForestPagePath, ForestReadDeniedError, isIncognito, PermissionStore,
   type ForestPage, type ForestReadGrant, type ForestReadGrants,
   type MemoryLayer, type MemorySearchHit, type MemoryTimelineEntry, type PermissionActor,
 } from "@solum/core";
@@ -66,6 +66,8 @@ export function openForestGate(ctx: Pick<SolumContext, "db">, agent: ForestAgent
   if (state.active) return { ok: true, gate: { agent, store, grant: state.grant, scope: scopeWords(state.grant.scope) } };
   const base = closedReason(agent, state.state), scope = state.grant ? scopeWords(state.grant.scope) : undefined;
   if (state.state === "revoked" || state.state === "disabled") return { ok: false, state: state.state, reason: base, ...(scope && { scope }) };
+  // While Solum is incognito, no ask is recorded: the agent is refused and the question waits until the session is over.
+  if (isIncognito(ctx.db)) return { ok: false, state: state.state, reason: `${base} Solum is incognito, so the ask waits until you leave that.`, ...(scope && { scope }) };
   const decision = store.requestPrompt(agent.id, { agentName: agent.name }), prompt = store.promptOf(agent.id);
   const next = decision.show ? "The user has been asked in Solum to allow it."
     : prompt?.state === "declined" ? "The user declined Memory Forest access for this agent."

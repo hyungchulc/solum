@@ -18,14 +18,14 @@ function kindOf(value:unknown):Kind|undefined {
 }
 
 /** Values of the user's own. Those of a capture belong to what made it, which finds its captures by them. */
-export function RecordProperties({values,change,records,fixed}:{values:Record<string,unknown>;change:(values:Record<string,unknown>)=>void;records:OneDbRecord[];fixed:boolean}) {
+export function RecordProperties({values,change,records,fixed,reserved=[]}:{values:Record<string,unknown>;change:(values:Record<string,unknown>)=>void;records:OneDbRecord[];fixed:boolean;reserved?:readonly string[]}) {
   const {t}=useI18n()
   const [name,setName]=useState('')
   const [kind,setKind]=useState<Kind>('text')
   /** An empty date looks like an empty text, so what was chosen for a new one is kept while the form is open. */
   const [chosen,setChosen]=useState<Record<string,Kind>>({})
-  const names=[...new Set(records.filter(({type})=>type!=='capture').flatMap(record=>Object.keys(record.properties)))].filter(item=>!Object.hasOwn(values,item)).sort()
-  const free=!!name.trim()&&!Object.hasOwn(values,name.trim())
+  const names=[...new Set(records.filter(({type})=>type!=='capture').flatMap(record=>Object.keys(record.properties)))].filter(item=>!Object.hasOwn(values,item)&&!reserved.includes(item)).sort()
+  const free=!!name.trim()&&!Object.hasOwn(values,name.trim())&&!reserved.includes(name.trim())
   const set=(key:string,value:unknown)=>change(Object.fromEntries([...Object.entries(values).map(([own,old])=>[own,own===key?value:old]),...(Object.hasOwn(values,key)?[]:[[key,value]])]))
   function add() {
     if(!free) return

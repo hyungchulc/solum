@@ -43,6 +43,8 @@ beforeEach(() => {
   // The Settings modal now shows the models of Ollama, which asks its own endpoint as soon as it is shown.
   vi.spyOn(api,'localModels').mockResolvedValue({local:{state:'missing',address:'127.0.0.1:11434',elsewhere:false,commandFound:false,version:null,models:[],loadedKnown:false,listedBytes:null,freeBytes:null},downloads:[]})
   vi.spyOn(api,'modelDownloads').mockResolvedValue([])
+  // Settings → Models also reads the non-consuming metadata summary; keep this isolated fixture network-free.
+  vi.spyOn(api,'modelSuggestionsSummary').mockResolvedValue({count:0,byProvider:{},requiresConsent:0,baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,mutedProviders:[]})
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks();act(()=>initializeI18n().syncFromSettings(DEFAULT_SOLUM_SETTINGS.general))})
 const saved=()=>waitFor(()=>expect(document.querySelector('.settings-footer [role="status"]')?.textContent).toMatch(/Saved/))

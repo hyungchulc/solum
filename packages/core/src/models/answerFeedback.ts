@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Conversations } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
+import { assertNotIncognito } from "../incognito/session.js";
 import { getSettings } from "../settings/settings.js";
 import { UsageLog } from "./usage.js";
 
@@ -211,6 +212,7 @@ export class AnswerFeedbackStore {
     const reason = input.rating === "down" && input.reason !== undefined ? input.reason : null;
     const at = this.now().toISOString();
     return this.db.transaction(() => {
+      assertNotIncognito(this.db);
       // The answer must be a turn of this same chat, with a reply that was actually written. Checked in the
       // same step as the write, so a deleted chat or another chat's turn cannot be rated.
       const turn = this.db.sqlite.prepare("SELECT message, model_used, reply, routing, rules FROM conversation_turns WHERE id = ? AND conversation_id = ?")
@@ -267,7 +269,10 @@ export class AnswerFeedbackStore {
 
   /** Removes the rating of one answer. */
   remove(conversationId: string, turnId: number): boolean {
-    return Number(this.db.sqlite.prepare("DELETE FROM answer_feedback WHERE conversation_id = ? AND turn_id = ?").run(conversationId, turnId).changes) > 0;
+    return this.db.transaction(() => {
+      assertNotIncognito(this.db);
+      return Number(this.db.sqlite.prepare("DELETE FROM answer_feedback WHERE conversation_id = ? AND turn_id = ?").run(conversationId, turnId).changes) > 0;
+    });
   }
 
   /** The foreign key does this too when a chat is deleted; here for a caller that removes the rows itself. */

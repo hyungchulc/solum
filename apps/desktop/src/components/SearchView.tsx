@@ -198,12 +198,12 @@ export function SearchView({data,refresh,visible,openMemory,intent,onHandoff,onO
         <label>{t('App')}<input className="field" value={filters.app} onChange={e=>setFilters({...filters,app:e.target.value})}/></label>
         <label>{t('From')}<input className="field" type="date" value={filters.since.slice(0,10)} onChange={e=>setFilters({...filters,since:e.target.value})}/></label>
         <label>{t('To')}<input className="field" type="date" value={filters.until.slice(0,10)} onChange={e=>setFilters({...filters,until:e.target.value})}/></label>
-      </fieldset></details>
-      {custom && memoryReady && <label className="flex items-start gap-2">
-        <input type="checkbox" checked={pluginConsent===memoryScope} disabled={!!busy} onChange={e=>setPluginConsent(e.target.checked?memoryScope:'')}/>
-        <span>{t('Also search {name} (runs its plugin code; it may use the network).',{name:memoryName})}</span>
-      </label>}
-      <p className="muted">{t('Find records and the active built-in memory locally. Ask questions in Home chat.')}</p>
+        </fieldset></details>
+        {custom && memoryReady && <label className="flex items-start gap-2">
+          <input type="checkbox" checked={pluginConsent===memoryScope} disabled={!!busy} onChange={e=>setPluginConsent(e.target.checked?memoryScope:'')}/>
+          <span>{t('Also search {name} (runs its plugin code; it may use the network).',{name:memoryName})}</span>
+        </label>}
+        <p className="muted">{t('Find records and the active built-in memory locally. Ask questions in Home chat.')}{data.incognito?.session && <> {t('Solum is incognito, so this search is not kept.')}</>}</p>
     </form>
     {(failure||error) && <p role="alert">{failure||error}</p>}
     {busy && <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Searching…')}</p>}

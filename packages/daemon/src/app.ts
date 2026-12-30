@@ -23,7 +23,7 @@ import {
   AppPluginError, AppPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
-  type CliProbeRunner,
+  assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner,
   type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
@@ -44,7 +44,7 @@ import { problemReport } from "./problemReport.js";
 import { canonicalWorkspaceFolder, checkAndRecoverDatabase, pinnedWorkspaceId, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, withRestoreLease, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
 import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
-import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
+import { answerHere, queueBehind, sendQueued, unreachedChat, unreachedIncognito, writtenFor } from "./offline.js";
 import { DeviceServer } from "./deviceServer.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
@@ -78,6 +78,7 @@ import {
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { liveActivity } from "./activity.js";
+import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 import { createLocalSearch, getLocalSearch, rememberLocalSearch, requireSearchWorkspace, resolveComposerSearch, type VerifiedComposerSearch } from "./searchSession.js";
 import { homeConversation, existingHomeConversation, sharedHomeOwns } from "./homeConversation.js";
 import { annotationContext, annotationImagePolicy, annotationPrepare, annotationSent } from "./annotationRoutes.js";
@@ -134,6 +135,8 @@ export interface SolumContext {
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
+  /** The chats that are kept nowhere else. */
+  incognito: IncognitoChats;
   /** The user's own phones and other devices. */
   devices: Devices;
   deviceServer: DeviceServer;
@@ -239,6 +242,8 @@ export async function createSolumContext(
   // daemon's current ownership and run marker may be present on a first run.
   const freshForDemo=options.seedDemo===true||(options.seedDemo!==false&&await freshDemoDirectory(workspaceDir));
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
+  /** The folder of a damaged database that this start has replaced. */
+  let damaged: string | undefined;
   let restoredAtStartup=false;
   if (options.finishRestore) {
     const restored = await applyRestore(workspaceDir);
@@ -247,7 +252,8 @@ export async function createSolumContext(
     else if (restored) console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
     // The owner's confirmed restore resolves a waiting recovery through its durable receipt, also when the exchange had
     // already finished before a stop (applyRestore returns null then) or the journal was untrusted.
-    resolveRecoveryAfterRestore(workspaceDir);
+    const waited = waitingRecoveryChoice(workspaceDir)?.damagedDir;
+    if (resolveRecoveryAfterRestore(workspaceDir)) damaged = waited;
   }
   assertNoExchange(workspaceDir);
   if (!options.finishRestore) {
@@ -301,6 +307,8 @@ export async function createSolumContext(
     console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its drive does not take file modes.`);
   }
   let storedRecovery: DatabaseRecovery | undefined;
+  damaged ??= recovery?.damagedDir;
+  if (damaged) carryIncognito(db, path.join(workspaceDir, damaged, "solum.db"));
   try {
     // A restore from a damaged workspace could not read its old settings; the remembered backup folder still applies.
     if (options.finishRestore && !getSettings(db).advanced.backupDir) {
@@ -335,8 +343,9 @@ export async function createSolumContext(
     const deferredForestRecovery=!!options.finishRestore&&!setupReady();
     if (options.finishRestore&&!deferredForestRecovery) await new ForestPasses(db, undefined, { lockSeconds: 2 }).recover().catch((error: Error) => console.error(error.message));
     await scheduler.init();
-    const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db), skipSecureFields: () => getSettings(db).privacy.skipSecureFields });
-    const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model);
+    const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db), skipSecureFields: () => getSettings(db).privacy.skipSecureFields, incognito: () => isIncognito(db) });
+    const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model, () => !isIncognito(db));
+    memoryHub.incognito = () => isIncognito(db);
     memoryHub.retrieval = (kind) => {
       const { memory } = getSettings(db);
       return {
@@ -361,7 +370,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins: new AppPlugins(db),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => setupReady()&&getSettings(db).connections.mcpServerEnabled, connectionToolsOf(db), () => inboxForestToolsOf(ctx)), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => setupReady()&&getSettings(db).connections.mcpServerEnabled, () => isIncognito(db), connectionToolsOf(db), () => inboxForestToolsOf(ctx)), incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -484,7 +493,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     modelDownloads,
     appPlugins,
     places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
-    live: new LiveBoard(), liveCalls: new Map(),
+    live: new LiveBoard(), liveCalls: new Map(), incognito: new IncognitoChats(),
     chatQueue,
     skills: unavailable("skills") as Skills, added: unavailable("added") as AddedEntries,
     workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
@@ -948,6 +957,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
+    incognito: incognitoState(ctx),
     databaseIntegrity: ctx.databaseIntegrity,
     ...(ctx.databaseRecovery && { databaseRecovery: ctx.databaseRecovery }),
     activity: liveActivity(ctx),
@@ -1195,6 +1205,9 @@ function decodeBase64(value: unknown): Buffer {
 
 function upload({ ctx, body }: RouteCall) {
   const recordId = optString(body, "recordId");
+  if (recordId === undefined && (optBoolean(body, "incognito") || isIncognito(ctx.db))) {
+    return { attachment: attachHere(ctx, { name: reqString(body, "name"), mimeType: optString(body, "mimeType"), kind: optEnum(body, "kind", ATTACHMENT_KINDS), bytes: decodeBase64(body.contentBase64) }) };
+  }
   if (recordId !== undefined) found(ctx.db.getRecord(recordId), "Record");
   return {
     attachment: ctx.db.addAttachment({
@@ -1226,11 +1239,14 @@ function attachmentsOf({ db }: SolumContext, ids: string[]): AttachmentMeta[] {
 async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): Promise<string[]> {
   return Promise.all(items.map(async (item) => {
     const label = `Attached ${item.kind}: ${item.name}`;
-    if (!/^text\/|json|xml|yaml/.test(item.mimeType)) return label;
-    const bytes = await readFile(path.join(ctx.workspaceDir, item.relativePath));
-    const excerpt = bytes.subarray(0, ATTACHMENT_EXCERPT_BYTES).toString("utf8").trim();
-    return excerpt ? `${label}\n${excerpt}` : label;
+    return isText(item) ? withExcerpt(label, await readFile(path.join(ctx.workspaceDir, item.relativePath))) : label;
   }));
+}
+
+const isText = ({ mimeType }: AttachmentMeta) => /^text\/|json|xml|yaml/.test(mimeType);
+function withExcerpt(label: string, bytes: Buffer) {
+  const excerpt = bytes.subarray(0, ATTACHMENT_EXCERPT_BYTES).toString("utf8").trim();
+  return excerpt ? `${label}\n${excerpt}` : label;
 }
 
 export interface Question {
@@ -1249,6 +1265,9 @@ export interface Question {
   answered?: string[];
   usedFor?: "chat" | "channel";
   files?: Pick<AttachmentMeta, "name">[];
+  incognito?: boolean;
+  /** Whether what is in memory and in One DB may go along. */
+  reads?: boolean;
   /** Why this model is asked, when the user did not pick it for this moment. */
   because?: string;
   /** Home requests only; channels/meeting answers do not use Home settings. */
@@ -1283,8 +1302,7 @@ type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string;
 };
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, asked }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {
-  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, incognito, reads = true, asked }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1313,12 +1331,11 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,directReply,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
-  // The canonical Home admits every read itself (its own reads carry their citations), so it never runs this
-  // implicit one. A channel message reaches a model outside the app and reads the memory as always. A caller
-  // of the legacy /api/chat without the app's own header has no admission, so it reads nothing.
-  const hits=canonicalHome||home&&!canonicalToken&&!asked&&usedFor!=="channel"?[]:await ctx.memoryHub.search(message,{limit:5});
+  // In a session, memory is searched only when the user allows it (reads). Otherwise main's admission holds: the canonical
+  // Home reads for itself, a legacy /api/chat caller without the app's own header reads nothing, a channel reads as always.
+  const hits=(incognito?!reads:canonicalHome||home&&!canonicalToken&&!asked&&usedFor!=="channel")?[]:await ctx.memoryHub.search(message,{limit:5});
   const contextSnippets=[...attached,...(run?.snippets??hits.map(hit=>hit.excerpt).filter(Boolean))];
-  const recordStats={
+  const recordStats=!reads?{total:0,tasks:0,projects:0,events:0}:{
     total:ctx.db.countRecords(),tasks:ctx.db.countRecords({type:"task"}),projects:ctx.db.countRecords({type:"project"}),events:ctx.db.countRecords({type:"event"}),
   };
   // A successful model decision is not the local write yet; finishChat commits the Task and receipt together.
@@ -1341,7 +1358,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
       ...(findings?[{kind:"tool_answers" as const,names:answered}]:[]),
     ],
     modelId:actualModel,
-  },{signal,...((check||home)&&{check:(to)=>{
+  },{signal, ...(incognito && { incognito }), ...((check||home)&&{check:(to)=>{
     requireCurrent();run?.guard(to);
     if(home&&!isChoosing(actualModel)&&to.model!==actualModel)throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
     check?.([message,...(history??[]).map(({text})=>text),...contextSnippets],to);
@@ -1398,6 +1415,12 @@ function chatReplyKind(result: unknown): "waiting" | "queued" | "done" {
   return "done";
 }
 
+/** Nothing that ends while Solum is incognito stays on the list of what has just finished, also when it began before. */
+function endLive({ db, live }: SolumContext, id: string, status: "done" | "failed" | "waiting"): void {
+  if (isIncognito(db)) live.drop(id);
+  else live.end(id, status);
+}
+
 function refuseLegacyHome(ctx:SolumContext,id:string|undefined,waiting=false):void {
   if(sharedHomeOwns(ctx.db,id,waiting))throw new HttpError(409,"Use the shared Home conversation to change this chat.");
 }
@@ -1405,7 +1428,9 @@ async function chat(call: RouteCall) {
   const { ctx, body } = call;
   if(!call.canonicalToken)refuseLegacyHome(ctx,optString(body,"conversationId"));
   const model = (typeof body.modelId === "string" && body.modelId) || chosenNow(ctx.db, undefined);
-  const id = ctx.live.begin({ kind: "chat", agent: model, model, task: typeof body.message === "string" ? body.message : "Chat", status: "running" });
+  const hidden = isIncognito(ctx.db) || (typeof body.conversationId === "string" && !!ctx.incognito.get(body.conversationId));
+  const id = ctx.live.begin({ kind: "chat", agent: model, model, status: "running", ...(hidden ? { task: "", incognito: true } : { task: typeof body.message === "string" ? body.message : "Chat" }) });
+  const end = (status: "done" | "failed" | "waiting") => { if (hidden) ctx.live.drop(id); else endLive(ctx, id, status); };
   try {
     const result = await answerChatRequest(call);
     const kind = chatReplyKind(result);
@@ -1413,18 +1438,20 @@ async function chat(call: RouteCall) {
       const waiting = (result as { waiting: { id: string; tool: string } }).waiting;
       ctx.live.update(id, { status: "waiting", task: waiting.tool });
       ctx.liveCalls.set(waiting.id, id);
-    } else if (kind === "queued") ctx.live.end(id, "waiting");
-    else ctx.live.end(id, "done");
+    } else end(kind === "queued" ? "waiting" : "done");
     return result;
   } catch (error) {
-    ctx.live.end(id, "failed");
+    end("failed");
     throw error;
   }
 }
 
 async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized }: RouteCall) {
+  const conversationId = optString(body, "conversationId");
+  // Solum is incognito for all of it: a chat is held in memory only, and the shared conversation stays as it is until you leave.
+  if (isIncognito(ctx.db)) return incognitoChat({ ctx, body, signal }, conversationId === undefined ? null : ctx.incognito.get(conversationId) ?? null);
   requireHomePolicy(ctx.db,home);
-  const conversationId = optString(body, "conversationId"), onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
+  const onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
   const tools = onDevice ? undefined : optString(body, "tools");
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
@@ -1451,6 +1478,9 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
 /** Product Home and native overlay use the same admission and draft; the historical API stays compatible. */
 function canonicalOwner(call:RouteCall) {
   if(call.workspaceSeen!==call.ctx.workspaceKey)throw new HttpError(409,"The shared conversation is for another workspace. Refresh it.");
+  // While Solum is incognito the shared conversation stays as it is: nothing of the session goes into it, and it is not opened anew.
+  if(!existingHomeConversation(call.ctx)&&isIncognito(call.ctx.db))
+    throw new HttpError(409,"Solum is incognito, so the shared conversation waits until you leave that. Nothing was saved.");
   if(!existingHomeConversation(call.ctx)&&call.ctx.live.current().some(item=>item.kind==="chat"))
     throw new HttpError(409,"Let the previous chat finish before opening the shared conversation.");
   return homeConversation(call.ctx);
@@ -1461,6 +1491,7 @@ function homeRevision(body:Input):number {
   return revision;
 }
 async function homeDraft(call:RouteCall) {
+  assertNotIncognito(call.ctx.db);
   const owner=canonicalOwner(call),{body}=call;
   const selection=body.modelId===undefined&&body.effort===undefined?undefined:{
     ...(body.modelId!==undefined&&{modelId:body.modelId===null?undefined:optString(body,"modelId")}),
@@ -1476,6 +1507,7 @@ async function homeDraft(call:RouteCall) {
   return {draft:owner.store.saveDraft(optString(body,"value")??"",call.home.localOnly||(optBoolean(body,"onDevice")??false),optStrings(body,"attachmentIds")??[],homeRevision(body),selection)};
 }
 function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
+  if(isIncognito(ctx.db))throw told(IncognitoError,"Solum is incognito, so this waits until you leave that. Nothing was saved.");
   const owner=homeConversation(ctx);
   if(owner.attempt?.id!==id)return result;
   if(chatReplyKind(result)==="waiting"){
@@ -1491,6 +1523,7 @@ function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
   return result;
 }
 async function homeAsk(call:RouteCall) {
+  assertNotIncognito(call.ctx.db);
   const owner=canonicalOwner(call),{ctx,body}=call;
   // A lookup snapshot is not implicitly sent to a model. The shared assistant chooses its actual read tools.
   if(body.localSearchSessionId!==undefined)throw new HttpError(409,"Use the shared assistant to ask about the query without an old lookup attachment.");
@@ -1514,18 +1547,20 @@ async function homeAsk(call:RouteCall) {
     const result=await chat({...call,body:{...body,conversationId:claimed.conversationId},signal:controller.signal,canonicalToken:claimed.id});
     return finishHomeAttempt(ctx,claimed.id,result);
   }catch(error){
-    if(owner.attempt?.id===claimed.id){owner.store.finish(claimed.id,false);owner.attempt=undefined;}
+    // In incognito the row of the shared conversation is not written; leaving incognito settles what the session ended.
+    if(owner.attempt?.id===claimed.id&&!isIncognito(ctx.db)){owner.store.finish(claimed.id,false);owner.attempt=undefined;}
     throw error;
   }
 }
 async function homeDecide(call:RouteCall) {
+  assertNotIncognito(call.ctx.db);
   const owner=canonicalOwner(call),attempt=owner.attempt,id=call.params[0]!;
   if(!attempt||attempt.waiting?.id!==id)throw new HttpError(409,"This shared tool question is no longer open.");
   const waiting=attempt.waiting;
   owner.store.resume(attempt.id,id);attempt.waiting=undefined;
   try { return finishHomeAttempt(call.ctx,attempt.id,await decideCall({...call,signal:attempt.controller.signal})); }
   catch(error){
-    if(owner.attempt?.id===attempt.id){
+    if(owner.attempt?.id===attempt.id&&!isIncognito(call.ctx.db)){
       // A refused standing approval can leave the exact original question open; no new turn can slip in.
       if(call.ctx.toolRuns.has(id)&&!attempt.controller.signal.aborted){owner.store.waiting(attempt.id,id);attempt.waiting=waiting;}
       else {owner.store.finish(attempt.id,false);owner.attempt=undefined;}
@@ -1534,18 +1569,21 @@ async function homeDecide(call:RouteCall) {
   }
 }
 function homeDrop(call:RouteCall) {
+  assertNotIncognito(call.ctx.db);
   const owner=canonicalOwner(call),attempt=owner.attempt;
   if(!attempt||attempt.waiting?.id!==call.params[0])throw new HttpError(409,"This shared tool question is no longer open.");
   owner.store.cancelling(attempt.id);attempt.controller.abort();
   const result=dropCall(call);owner.store.finish(attempt.id,false);owner.attempt=undefined;return result;
 }
 function homeCancel(call:RouteCall) {
+  assertNotIncognito(call.ctx.db);
   const owner=canonicalOwner(call),attempt=owner.attempt,id=reqString(call.body,"id");
   if(!attempt||attempt.id!==id)throw new HttpError(409,"The shared turn is no longer active.");
   if(attempt.waiting){homeDrop({...call,params:[attempt.waiting.id]});return {active:owner.state().active};}
   owner.store.cancelling(attempt.id);attempt.controller.abort();return {active:owner.state().active};
 }
 function homeReset(call:RouteCall) {
+  assertNotIncognito(call.ctx.db);
   const owner=canonicalOwner(call),confirm=optString(call.body,"confirmToken");
   if(confirm===undefined)return owner.resetPreview();
   owner.reset(confirm);return {cleared:true,state:owner.state()};
@@ -1574,10 +1612,54 @@ async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: strin
   return goOn(ctx, { run, finish }, undefined, signal);
 }
 
+/**
+ * A chat that is only in the memory of solumd, while Solum is incognito for all of it. A session that has ended meanwhile makes
+ * nothing of it a saved one. What `reads` leaves out in the session, no message brings back.
+ */
+async function incognitoChat({ ctx, body, signal }: Pick<RouteCall, "ctx" | "body" | "signal">, held: HeldChat | null) {
+  const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, message = reqString(body, "message"), session = incognitoSession(ctx.db);
+  if (conversationId !== undefined && !held) {
+    if (!new Conversations(ctx.db).get(conversationId)) throw refuse(409, "This incognito chat is over, so nothing was sent.");
+    throw refuse(409, "While Solum is incognito, chats that are saved can only be read. Start a new one.");
+  }
+  if (optString(body, "tools")) throw refuse(409, "Tools are off in incognito, because Solum cannot see what a tool or its server keeps.");
+  const noDashboard = () => refuse(409, "Solum keeps a dashboard in One DB, so it makes none in incognito.");
+  if (isDashboardRequest(message)) throw noDashboard();
+  const reads = (session?.reads ?? true) && (optBoolean(body, "reads") ?? true), modelId = optString(body, "modelId") || undefined;
+  const files = (optStrings(body, "attachmentIds") ?? []).map((id) => found(ctx.incognito.file(id), "Attachment"));
+  const asked: ChatQuestion = {
+    message, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: optString(body, "web"), incognito: true, reads, files: files.map(({ meta }) => meta),
+    history: held ? ctx.incognito.history(held.id, onDevice) : [],
+    attached: files.map(({ meta, bytes }) => { const label = `Attached ${meta.kind}: ${meta.name}`; return isText(meta) ? withExcerpt(label, bytes) : label; }),
+  };
+  const question = ctx.incognito.ask(held?.id), either = AbortSignal.any([signal, question.signal]);
+  try {
+    const { reply, modelUsed, usage, routing, rules, web, contextSnippets, generatedDashboard } = await answerQuestion(ctx, asked, either)
+      .catch((error: unknown) => unreachedIncognito(chatPartsOf(ctx), asked, error, either));
+    if (generatedDashboard) throw noDashboard();
+    // It would say that there are no records.
+    if (!reads && modelUsed === LOCAL_MODEL) throw refuse(409, "Solum Local only looks through your memory and records, and those are switched off for incognito. Choose another model.");
+    // Nobody waits for it any more, or the session is over.
+    if (!question.signal.aborted) signal.throwIfAborted();
+    const conversation = question.answer({ message, reply, modelId, modelUsed, routing, rules, web, onDevice, context: contextSnippets, files: files.map(({ meta: { id, name } }) => ({ id, name })) });
+    if (!conversation) throw endedMeanwhile();
+    return { reply, modelUsed, usage, routing, rules, web, contextSnippets, conversation };
+  } catch (error) {
+    throw question.signal.aborted ? endedMeanwhile() : error;
+  } finally {
+    question.close();
+  }
+}
+
+const endedMeanwhile = () => refuse(409, "This incognito chat was ended while Solum was answering, so nothing of the answer was kept.");
+
 /** About what was said last in a meeting. Nothing of it is stored. */
 async function answerCaptions({ ctx, body, signal }: RouteCall) {
   const turn = captionLines(body), modelId = reqString(body, "modelId"), onDevice = optBoolean(body, "onDevice");
-  const question = { ...turn, modelId, onDevice, records: optBoolean(body, "records"), web: optBoolean(body, "web") };
+  // In a session that leaves them alone, records and memory stay out whatever the window says.
+  const session = incognitoSession(ctx.db), records = optBoolean(body, "records") && (session?.reads ?? true);
+  if (session && optBoolean(body, "tools")) throw refuse(409, "Tools are off in incognito, because Solum cannot see what a tool or its server keeps.");
+  const question = { ...turn, modelId, onDevice, records, web: optBoolean(body, "web") };
   const finish = async (tools: ToolRun | undefined, signal: AbortSignal) => ({
     help: await answerTurn(ctx.db, question, { signal, tools, memory: (words, limit) => ctx.memoryHub.search(words, { limit }) }),
   });
@@ -1605,7 +1687,7 @@ async function goOn(ctx: SolumContext, { run, finish }: Pick<WaitingChat, "run" 
   }
 }
 
-function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined {
+export function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined {
   const chat = toolRuns.get(id);
   clearTimeout(chat?.timer);
   toolRuns.delete(id);
@@ -1613,13 +1695,13 @@ function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined 
 }
 
 /** The question is no longer open, so the chat must not stay waiting on the Dashboard. */
-function expireCall(ctx: SolumContext, id: string): void {
+export function expireCall(ctx: SolumContext, id: string): void {
   letGo(ctx, id)?.run.close();
   const owner=existingHomeConversation(ctx);
   if(owner?.attempt?.waiting?.id===id){owner.store.finish(owner.attempt.id,false);owner.attempt=undefined;}
   const live = ctx.liveCalls.get(id);
   ctx.liveCalls.delete(id);
-  if (live) ctx.live.end(live, "failed");
+  if (live) endLive(ctx, live, "failed");
 }
 
 /** Taken away first, so that no call is made twice. */
@@ -1647,10 +1729,10 @@ async function decideCall(call: RouteCall) {
         ctx.live.update(live, { status: "waiting", task: waiting.tool });
         ctx.liveCalls.set(waiting.id, live);
       }
-    } else if (live) ctx.live.end(live, "done");
+    } else if (live) endLive(ctx, live, "done");
     return result;
   } catch (error) {
-    if (live) ctx.live.end(live, "failed");
+    if (live) endLive(ctx, live, "failed");
     throw error;
   }
 }
@@ -1659,7 +1741,7 @@ function dropCall({ ctx, params }: RouteCall) {
   const chat = letGo(ctx, params[0]!);
   const live = ctx.liveCalls.get(params[0]!);
   ctx.liveCalls.delete(params[0]!);
-  if (live) ctx.live.end(live, "failed");
+  if (live) endLive(ctx, live, "failed");
   chat?.run.close();
   return { dropped: !!chat };
 }
@@ -1774,10 +1856,10 @@ async function answerMessage(ctx: SolumContext, { text }: Parameters<AnswerMessa
   const id = ctx.live.begin({ kind: "channel", agent: "Solum", task: text, status: "running" });
   try {
     const result = await answerChannel(ctx, text, signal);
-    ctx.live.end(id, "done");
+    endLive(ctx, id, "done");
     return result;
   } catch (error) {
-    ctx.live.end(id, "failed");
+    endLive(ctx, id, "failed");
     throw error;
   }
 }
@@ -2185,6 +2267,7 @@ function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
 }
 
 function startRepriseImport({ ctx, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
   const sourcePath = reqString(body, "sourcePath");
   if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
   const request = { sourcePath, recoveryKey: optString(body, "recoveryKey"), withFiles: optBoolean(body, "withFiles") ?? false };
@@ -2201,6 +2284,7 @@ async function clearSamples(workspaceDir: string): Promise<void> {
 
 /** A few lines to try it with. */
 async function migrateSample({ ctx, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
   const sample = reqString(body, "sampleJsonl");
   const tempFile = path.join(ctx.workspaceDir, `.reprise-sample-${crypto.randomUUID()}.jsonl`);
   try {
@@ -2217,11 +2301,13 @@ async function searchRecords({ ctx, body }: RouteCall) {
   const filters = searchFilters(body);
   const search = new RecordSearch(ctx.db);
   const hits = await search.search(query, { ...filters, limit: optCount(body, "limit") });
-  return { hits, ...(optBoolean(body, "save") && { search: search.save(query, filters, hits) }) };
+  const kept = optBoolean(body, "save") && search.save(query, filters, hits);
+  return { hits, ...(kept && { search: kept }) };
 }
 
 /** The records that are found go to the chosen model, so it is always the user's own request, never an agent's. */
 function askRecords({ ctx, body, signal }: RouteCall) {
+  if (incognitoSession(ctx.db)?.reads === false) throw refuse(409, "Your memory and records are switched off for incognito, so nothing was asked.");
   const defaultModel = defaultModelOf(getSettings(ctx.db).models);
   const picked = optString(body, "modelId");
   // The app says before a question which model gets the records. The default can change after it has said so.
@@ -2427,6 +2513,7 @@ const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string, na
 };
 
 function postInboxTask({ ctx, params, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
   const { id, name } = found(ctx.inbox.agent(params[0]!), "Agent"), text = reqString(body, "text"), key = reqString(body, "key");
   authorizeUserAction(ctx, "agent_service_call", `a task for ${name}`);
   found(ctx.inbox.post(id, { text, key }), "Agent");
@@ -2724,6 +2811,11 @@ const ROUTES: Route[] = [
     forgotten: found(new RecordSearch(ctx.db).forget(params[0]!) || null, "Search"),
   })),
   route("POST", "/api/upload", upload),
+  // Only one that an incognito chat has not used yet. Any other upload belongs to the workspace.
+  route("DELETE", "/api/upload/:id", ({ ctx, params }) => ({ removed: ctx.incognito.detach(params[0]!) > 0 })),
+  route("GET", "/api/incognito", ({ ctx }) => ({ incognito: incognitoState(ctx) })),
+  route("PUT", "/api/incognito", enterIncognito),
+  route("DELETE", "/api/incognito", leaveIncognito),
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
   route("GET", "/api/home/models", startsPrograms(homeModelChoices)),
@@ -2756,6 +2848,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/online", ({ ctx }) => { ctx.chatQueue.hint(); ctx.channels.hint(); return {}; }),
   route("GET", "/api/conversations", ({ ctx, query }) => ({ conversations: new Conversations(ctx.db).list(optString(query, "q")) })),
   route("GET", "/api/conversations/:id", ({ ctx, params }) => {
+    const held = ctx.incognito.get(params[0]!);
+    if (held) return { conversation: held, turns: ctx.incognito.turns(held.id), queue: [] };
     const conversations = new Conversations(ctx.db);
     return { conversation: found(conversations.get(params[0]!), "Chat"), turns: withRatings(ctx, params[0]!, conversations.turns(params[0]!)), queue: ctx.chatQueue.of(params[0]!) };
   }),
@@ -2770,16 +2864,25 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/eval-cases/:id", ({ ctx, params }) => ({ deleted: found(new AnswerEvalCases(ctx.db).remove(params[0]!) || null, "Case") })),
   route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => {
     const forest = optBoolean(body, "forest");
+    if (ctx.incognito.get(params[0]!)) {
+      if (forest !== undefined || body.pinned !== undefined) throw refuse(400, "An incognito chat is not kept, so it can neither be pinned nor go to a forest.");
+      return { conversation: ctx.incognito.rename(params[0]!, reqString(body, "title")) };
+    }
     if (forest && ctx.forest.info()?.conversations !== "asked") throw refuse(409, "No forest takes chats that you mark.");
     const conversation = found(new Conversations(ctx.db).update(params[0]!, { title: optString(body, "title"), pinned: optBoolean(body, "pinned"), forest }), "Chat");
     if (conversation.forest) bringToForest(ctx);
     return { conversation };
   }),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => {
+    const discarded = ctx.incognito.discard(params[0]!);
+    if (discarded) return { deleted: true, discarded };
     refuseLegacyHome(ctx,params[0]);
     return { deleted: found(new Conversations(ctx.db).delete(params[0]!,()=>refuseLegacyHome(ctx,params[0])) || null, "Chat") };
   }),
-  route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
+  route("DELETE", "/api/conversations/:id", ({ ctx, params }) => {
+    const discarded = ctx.incognito.discard(params[0]!);
+    return discarded ? { deleted: true, discarded } : { deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") };
+  }),
   route("GET", "/api/local-models", ({ ctx, signal,workspaceSeen }) => localModels(ctx, signal,workspaceSeen)),
   route("GET", "/api/models/local/:id/references", localModelReferences),
   route("GET", "/api/local-models/downloads", ({ ctx }) => ({ downloads: ctx.modelDownloads.list() })),
@@ -2831,7 +2934,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/forest/keeper/preview", startsPrograms(async ({ ctx }) => ({ preview: await ctx.forest.previewKeeper() }))),
   route("POST", "/api/forest/keeper", startsPrograms(keepForest)),
   route("POST", "/api/forest/doctor", startsPrograms(async ({ ctx, body }) => ({ report: await ctx.forest.doctor(optBoolean(body, "phrase")) }))),
-  route("POST", "/api/forest/bring", startsPrograms(async ({ ctx }) => ({ brought: await ctx.forest.bring() }))),
+  route("POST", "/api/forest/bring", startsPrograms(async ({ ctx }) => { assertNotIncognito(ctx.db); return { brought: await ctx.forest.bring() }; })),
   route("DELETE", "/api/forest", startsPrograms(leaveForest)),
   route("POST", "/api/memory/propose", proposeMemory),
   route("POST", "/api/memory/commit", commitMemory),
@@ -3064,6 +3167,7 @@ async function readBody(req: http.IncomingMessage,limit=MAX_BODY_BYTES): Promise
 
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
+  if (error instanceof IncognitoError) return 409;
   if ([StalePageError, StaleBackupError, StaleImportError, StaleAppPluginError].some((Kind) => error instanceof Kind)) return 409;
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
@@ -3217,8 +3321,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   res.on("close", () => gone.abort());
   const answer = async () => {
     if (!ctx.recoveryOnly) await ctx.followSettings();
+    // What begins in an incognito session ends with it, so that no later part of it is written down like any other request.
+    const signal = !ctx.recoveryOnly && isIncognito(ctx.db) ? AbortSignal.any([gone.signal, ctx.incognito.signal]) : gone.signal;
     try {
-      return await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", workspaceSeen: typeof seen === "string" ? seen : undefined, waiting, home, taskAuthorized });
+      return await match.handler({ ctx, params, query, body, signal, asked: req.headers["x-solum-request"] === "1", workspaceSeen: typeof seen === "string" ? seen : undefined, waiting, home, taskAuthorized });
     } finally {
       // A look at a server can end what was allowed before, and that is not the user's doing.
       if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");

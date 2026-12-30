@@ -8,6 +8,7 @@ import {
 } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { probeCliPermissions } from "./cliPermissions.js";
 
 let workspaceDir: string, bin: string;
 let ctx: SolumContext;
@@ -208,6 +209,28 @@ echo ' --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto",
     ctx.cliProbe = async () => outcome("claude", "ok", claudeAuto("2.1.197"));
     const wrongCli = await probe({ agentId: "opencode" });
     expect(wrongCli.results[0]).toMatchObject({ agentId: "opencode", status: "probe_failed" });
+  });
+
+  it("does not apply an aborted, replaced-workspace or superseded capability check", async () => {
+    const saved = store(); saved.setPreset("claude","auto");
+    const body={agentId:"claude"}, controller=new AbortController();
+    ctx.cliProbe=async()=>outcome("claude","probe_failed");
+    const aborted=probeCliPermissions({ctx,params:[],query:{},body,asked:true,signal:controller.signal,workspaceSeen:ctx.workspaceKey});
+    controller.abort(); await expect(aborted).rejects.toMatchObject({name:"AbortError"});
+    expect(saved.getPreset("claude")).toBe("auto");expect(saved.listProbes()).toEqual([]);
+    const replaced={...ctx};
+    const stale=probeCliPermissions({ctx:replaced,params:[],query:{},body,asked:true,workspaceSeen:ctx.workspaceKey});
+    replaced.workspaceKey="other";await expect(stale).rejects.toMatchObject({status:409});
+    expect(saved.getPreset("claude")).toBe("auto");expect(saved.listProbes()).toEqual([]);
+    let release!: (value:CliProbeOutcome)=>void;
+    ctx.cliProbe=()=>new Promise(resolve=>{release=resolve});
+    const old=probeCliPermissions({ctx,params:[],query:{},body,asked:true});
+    await Promise.resolve();
+    ctx.cliProbe=async()=>outcome("claude","ok",claudeAuto("2.1.197"));
+    const latest=await probeCliPermissions({ctx,params:[],query:{},body,asked:true});
+    expect(latest.results[0]).toMatchObject({version:"2.1.197",currentMode:"auto"});
+    release(outcome("claude","missing"));await expect(old).rejects.toMatchObject({status:409});
+    expect(saved.getPreset("claude")).toBe("auto");expect(saved.listProbes()).toHaveLength(1);
   });
 
   it("answers a real CLI timeout with 200 and probe_failed, and never leaks raw output, stderr or tokens", async () => {

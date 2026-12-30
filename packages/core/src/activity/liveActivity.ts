@@ -11,6 +11,8 @@ export interface LiveWork {
   agent: string;
   model?: string;
   task: string;
+  /** Of an incognito chat. Then `task` is empty. */
+  incognito?: true;
   status: LiveStatus;
   projectId?: string;
   projectTitle?: string;
@@ -93,7 +95,8 @@ export function groupLiveWork(items: readonly LiveWork[], projects: readonly Liv
 
 export function assembleLiveActivity(live: readonly LiveWork[], recent: readonly LiveWork[], projects: readonly LiveProject[]): LiveActivity {
   // Foreground conversations, their tool calls and queued messages belong to Home, not delegated work.
-  const items = live.filter(item=>!["chat","tool","queue"].includes(item.kind)).map((item) => withProject(item, projects));
+  // An incognito chat is shown as "Incognito" with its model while it is answered; its words are not there.
+  const items = live.filter(item=>item.incognito===true||!["chat","tool","queue"].includes(item.kind)).map((item) => withProject(item, projects));
   const background=(item:LiveWork)=>item.kind==="task_worker"||item.kind==="job"||item.kind==="inbox";
   const done = recent.filter(item=>background(item)&&(item.kind!=="task_worker"||item.actuallyStarted===true)).map((item) => withProject(item, projects)).sort((a,b)=>(b.finishedAt??"").localeCompare(a.finishedAt??"")).slice(0,12);
   const runningProjects=new Set(items.filter(item=>background(item)&&item.status==="running"&&item.projectMatch==="link").map(item=>item.projectId));
@@ -122,6 +125,7 @@ export class LiveBoard {
       id, kind: input.kind, agent: input.agent, task: clipTask(input.task), status: input.status,
       startedAt: input.startedAt ?? new Date().toISOString(),
       ...(input.model && { model: input.model }),
+      ...(input.incognito && { incognito: true as const }),
       ...(input.projectId && { projectId: input.projectId }),
       ...(input.projectTitle && { projectTitle: input.projectTitle }),
     });
@@ -141,6 +145,11 @@ export class LiveBoard {
     if (status === "waiting") return;
     this.finished.unshift({ ...item, status, finishedAt: now.toISOString() });
     if (this.finished.length > RECENT) this.finished.length = RECENT;
+  }
+
+  /** Without a trace among what has just finished. */
+  drop(id: string): void {
+    this.live.delete(id);
   }
 
   current(): LiveWork[] {

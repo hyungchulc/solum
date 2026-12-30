@@ -21,6 +21,8 @@ export interface RepriseCaptureStatus {
   platform: string;
   platformSupported: boolean;
   nativeBackendAvailable: boolean;
+  /** Solum is incognito. Nothing may be captured until the user leaves that, whatever `enabled` says. */
+  incognito: boolean;
   requiredPermissions: string[];
   note: string;
   config: RepriseCaptureConfig;
@@ -31,6 +33,8 @@ export interface RepriseCaptureOptions {
   getRules: () => ExclusionRules;
   /** Whether a capture is left out while a password field is active. Without it, it is. */
   skipSecureFields?: () => boolean;
+  /** Read on every check too, and before any other one. */
+  incognito?: () => boolean;
   config?: Partial<RepriseCaptureConfig>;
   platform?: string;
 }
@@ -53,11 +57,13 @@ export class RepriseCaptureController {
   private config: RepriseCaptureConfig;
   private readonly getRules: () => ExclusionRules;
   private readonly skipSecureFields: () => boolean;
+  private readonly incognito: () => boolean;
   private readonly platform: string;
 
   constructor(options: RepriseCaptureOptions) {
     this.getRules = options.getRules;
     this.skipSecureFields = options.skipSecureFields ?? (() => true);
+    this.incognito = options.incognito ?? (() => false);
     this.platform = options.platform ?? process.platform;
     this.config = { ...DEFAULT_CONFIG };
     this.updateConfig(options.config ?? {});
@@ -82,6 +88,7 @@ export class RepriseCaptureController {
 
   /** A backend must call this before reading pixels or audio from the source app. */
   shouldCapture(candidate: CapturePreflight): IngestFilterResult {
+    if (this.incognito()) return { allowed: false, matchedRule: "capture:incognito" };
     if (!this.config.enabled) return { allowed: false, matchedRule: "capture:disabled" };
     const secureField = checkSecureField(candidate.secureFieldActive, this.skipSecureFields());
     return secureField.allowed ? evaluateIngestFilter({ ...candidate, kind: "capture" }, this.getRules()) : secureField;
@@ -96,6 +103,7 @@ export class RepriseCaptureController {
       platform: this.platform,
       platformSupported: permissions !== undefined,
       nativeBackendAvailable: false,
+      incognito: this.incognito(),
       requiredPermissions: [...(permissions ?? [])],
       note: permissions
         ? "Native capture is not available in this build. Preferences are kept, but nothing is recorded."
