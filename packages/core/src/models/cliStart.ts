@@ -73,8 +73,11 @@ export const CLI_RAN_WITH = {
 /** How a program ran, as the reasons of an answer say it. */
 export const CLI_RUN_TEXTS: ReadonlySet<string> = new Set([...Object.values(MANUAL), ...Object.values(CLI_RAN_WITH)]);
 
-/** Whether the stored choice lets this program do more for this message. The start itself decides again. */
-export const mayAct = (db: OneDb, cli: string, turn: CliTurn): boolean => new CliStart(db, cli, turn).wanted;
+/** Whether the stored choice lets this program do more for this message, and what to tell when something stands above it. The start itself decides again. */
+export function mayAct(db: OneDb, cli: string, turn: CliTurn): { acts: boolean; said?: SolumText } {
+  const { preset, above } = new CliStart(db, cli, turn).chosen();
+  return { acts: preset !== "manual" && !above, ...(above && { said: above }) };
+}
 
 /**
  * One start of a program for the chat: how it may run by the choice that is stored at that moment. Without one of these, or whenever
@@ -101,7 +104,7 @@ export class CliStart {
   }
 
   /** The stored choice as it is now, and what of Solum stands above it. Incognito says nothing of itself. */
-  private chosen(): { preset: CliPermissionPreset; above?: SolumText } {
+  chosen(): { preset: CliPermissionPreset; above?: SolumText } {
     const { store, turn, cli, db } = this;
     if (!store || !turn || isIncognito(db)) return { preset: "manual" };
     const preset = store.getPreset(cli);

@@ -110,8 +110,9 @@ export function googleSetupOf(response:GoogleConnectorResponse):GoogleSetup {
 }
 import type { CliPermissionCli, CliPermissionPreset } from '../../../packages/core/src/models/cliPermissions'
 import type { CliProbeStatus } from '../../../packages/core/src/models/cliPermissionProbe'
+import type { CliPresetOffer } from '../../../packages/core/src/models/cliStart'
 import type { CliProbeHistoryEntry } from '../../../packages/core/src/models/cliPermissionStore'
-export interface CliCapabilityResult { agentId:CliPermissionCli; status:CliProbeStatus; version:string|null; capabilities:{flags:string[];accepts:string[]}; invalidated:boolean; previousMode:CliPermissionPreset; currentMode:CliPermissionPreset; reason?:string }
+export interface CliCapabilityResult { agentId:CliPermissionCli; status:CliProbeStatus; version:string|null; capabilities:{flags:string[];accepts:string[]}; invalidated:boolean; previousMode:CliPermissionPreset; currentMode:CliPermissionPreset; reason?:string; offers?:Record<'auto'|'bypass',CliPresetOffer> }
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
@@ -597,6 +598,10 @@ export const api = {
   disconnectGoogle: ()=>request<{revoked:boolean}>('connectors/google/disconnect','POST',{},undefined,ASKED),
   cliProbeHistory: (signal?:AbortSignal) => request<{entries:CliProbeHistoryEntry[];limit:number}>('cli-permissions/probes','GET',undefined,signal),
   probeCliCapability: (agentId:CliPermissionCli,signal?:AbortSignal) => request<{results:CliCapabilityResult[]}>('cli-permissions/probe','POST',{agentId},signal,ASKED),
+  cliPermissions: (signal?:AbortSignal) => request<{clis:{cli:CliPermissionCli;preset:CliPermissionPreset}[]}>('cli-permissions','GET',undefined,signal),
+  setCliPreset: (cli:CliPermissionCli,preset:'manual'|'auto') => request<{preset:CliPermissionPreset}>('cli-permissions/'+cli+'/preset','PUT',{preset},undefined,ASKED),
+  /** With exactly what the warning has shown. */
+  acceptCliBypass: (cli:CliPermissionCli,yes:{cliVersion:string;capabilityFingerprint:string;termsVersion:number;affirmative:true}) => request<{consent:object}>('cli-permissions/'+cli+'/accept-bypass','POST',yes,undefined,ASKED),
   localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
   localModelReferences: async (model: string) => (await request<{ references: ModelReferenceSummary }>('models/local/'+id(model)+'/references')).references,
   modelDownloads: async() => (await request<{downloads:ModelDownload[]}>('local-models/downloads')).downloads,

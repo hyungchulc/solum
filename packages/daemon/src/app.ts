@@ -1357,7 +1357,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const directReply=!!canonicalToken&&!attached.length&&!files.length&&!findings&&!answered.length;
   // Only here can a program of the user get more than Manual, by what they chose for it in Security. The core decides that at the start.
   const turn=direct&&canonicalHome&&taskAuthorized&&!check?{picked:!isChoosing(chosen),outside:!!findings||!!answered.length}:undefined;
-  const answerApart=turn&&((id:string)=>mayAct(ctx.db,providerOfChoice(id),turn));
+  const answerApart=turn&&((id:string)=>mayAct(ctx.db,providerOfChoice(id),turn).acts);
   const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
@@ -1401,6 +1401,9 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     const thinking=answer.routing.why?.filter(part=>part.key==="Thinking: {level}."||part.key==="Thinking: {level}, because it has no level “{asked}”."||CLI_RUN_TEXTS.has(part.key))??[];
     answer.routing={...run.routing,why:[...run.routing.why??[],...thinking],reason:[run.routing.reason,...thinking.map(inEnglish)].join(" ")};
   }
+  // The plan has answered itself. When the user has chosen more for the program, this says why it was not used.
+  const kept=turn&&run?.directReply&&answer.routing?mayAct(ctx.db,providerOfChoice(answer.modelUsed),turn).said:undefined;
+  if(kept)answer.routing={...answer.routing!,why:[...answer.routing!.why??[],kept],reason:`${answer.routing!.reason} ${inEnglish(kept)}`};
   const recordSources=run?.records.map(r=>({...r.source}))??[],memorySources=run?.memories.flatMap(x=>x.citations)??[];
   // The memory pages that went along, by path, for a rating of this answer. The canonical Home reads carry their own.
   const pages=(run?.memories.flatMap(x=>x.citations.map(c=>c.path))??hits.filter(({excerpt})=>excerpt).map((hit)=>hit.path)).filter((value,index,list)=>list.indexOf(value)===index);
