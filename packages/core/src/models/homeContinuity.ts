@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { EarlierMessage } from "../db/conversations.js";
+import { replyFor, type EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { earlierBudget, tokensOf, type ModelWindow } from "./modelWindow.js";
@@ -22,7 +22,7 @@ CREATE TRIGGER IF NOT EXISTS home_summary_turn_changed AFTER UPDATE OF message,r
 BEGIN DELETE FROM home_conversation_summaries WHERE conversation_id IN (OLD.conversation_id,NEW.conversation_id); END;`;
 /** Idempotent schema only, without reading or sending any conversation. */
 export function installHomeContinuitySchema(db:OneDb):void {db.sqlite.exec(TABLE);}
-type Row={id:number;message:string;reply:string;model_used:string;created_at:string;imported:number;on_device:number};
+type Row={id:number;message:string;reply:string;model_used:string;created_at:string;imported:number;on_device:number;unfinished?:string|null};
 type Cached={first_id:number;through_id:number;covered_count:number;source_digest:string;summary:string;model:string};
 const clipped=(value:string,limit:number)=>{
   if(limit<=0)return "";
@@ -35,9 +35,9 @@ function rows(db:OneDb,id:string,localOnly:boolean,after=0,before=Number.MAX_SAF
   // Bound materialization of oversized turns at the SQL boundary; keep the
   // ending as well as beginning (e.g. a question the user is answering).
   const short=(column:string)=>`CASE WHEN length(${column})>12000 THEN substr(${column},1,5980)||char(10)||'[earlier text clipped]'||char(10)||substr(${column},-5980) ELSE ${column} END AS ${column}`;
-  return db.sqlite.prepare(`SELECT id,${short("message")},${short("reply")},model_used,created_at,imported,on_device
+  return (db.sqlite.prepare(`SELECT id,${short("message")},${short("reply")},model_used,created_at,imported,on_device,unfinished
     FROM conversation_turns WHERE conversation_id=? AND (?=1 OR on_device=0) AND id>? AND id<? ORDER BY id ${ascending?"ASC":"DESC"} LIMIT ?`)
-    .all(id,Number(localOnly),after,before,MAX_ROWS) as unknown as Row[];
+    .all(id,Number(localOnly),after,before,MAX_ROWS) as unknown as Row[]).map(({unfinished,...row})=>({...row,reply:replyFor(row.reply,unfinished)}));
 }
 const digest=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
 /** In characters while the window of the model is not known, else in tokens of it. */

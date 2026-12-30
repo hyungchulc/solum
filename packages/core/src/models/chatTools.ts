@@ -133,6 +133,7 @@ export class ToolRun {
   /** The call that is under way, and what ends it. */
   private running: { offered: Offered; stop: AbortController } | undefined;
   private readonly unwatch: () => void = () => {};
+  private live?: CallOptions["live"];
 
   constructor(
     private readonly db: OneDb,
@@ -182,7 +183,9 @@ export class ToolRun {
   }
 
   /** Goes on until a call needs the user or nothing is left to call. `answer` is what the user said to the call that waited. */
-  async next(answer?: { id: string; approved: boolean }, options: CallOptions = {}): Promise<ToolCall | undefined> {
+  async next(answer?: { id: string; approved: boolean }, { live, ...options }: CallOptions = {}): Promise<ToolCall | undefined> {
+    // It hears of the calls. What a model says to choose one is no answer.
+    this.live = live;
     const { waiting } = this;
     if (waiting || answer) {
       if (!waiting || waiting.call.id !== answer?.id) throw told(Error, "Stale question: this call does not wait for an answer any more.");
@@ -382,6 +385,8 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     const log = new SentLog(this.db), entry = log.begin({ usedFor: "tool", name: `${server.name}: ${tool.name}`, place: placeOfServer(server), parts: [{ kind: "input" }], text: { input } });
     this.note("used", offered);
     this.heard.add(server.id);
+    this.live?.acts();
+    this.live?.doing({ kind: "tool", name: `${server.name}: ${tool.name}` });
     let refusal: unknown, asks = false, left = false;
     const check = () => {
       try { asks = !allowed(); } catch (error) { refusal = error; throw error; }
@@ -402,6 +407,8 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       // The program or the connection has ended, unless the server itself refused or is only slow. The next call starts it again.
       if (!(error instanceof McpRpcError) && !late.aborted) { session.close(); this.sessions.delete(server.id); }
       this.steps.push(stopped.aborted ? { ...step, outcome: "failed", text: "", takenBack: true } : { ...step, outcome: "failed", text: late.aborted ? "No answer in time." : (error as Error).message });
+    } finally {
+      this.live?.doing(undefined);
     }
     return true;
   }

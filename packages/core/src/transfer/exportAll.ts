@@ -480,6 +480,7 @@ class Export {
       const files = read<{ id: string; name: string }[]>(row.files) ?? [], pages = read<ChatWeb>(row.web)?.pages ?? [], tools = read<ToolStep[]>(row.tools) ?? [];
       if (row.message || files.length) yield `\n## ${words.you}, ${row.created_at}\n\n${row.message}\n${files.length ? `\n${words.files}:\n\n${files.map(fileLine).join("\n")}\n` : ""}`;
       if (row.reply) yield `\n## ${line(String(row.model_used))}\n\n${row.reply}\n`;
+      if (row.unfinished) yield `\n${words.unfinished}\n`;
       if (pages.length) yield `\n${words.sources}:\n\n${pages.map(({ number: n, title, url }) => `- [${n}] ${line(title)}: ${url}`).join("\n")}\n`;
       if (tools.length) yield `\n${words.tools}:\n\n${tools.map(({ server, tool, outcome }) => `- ${line(server)}: ${line(tool)} (${outcome})`).join("\n")}\n`;
     }

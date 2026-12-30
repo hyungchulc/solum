@@ -27,9 +27,10 @@ import {
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, providerOfChoice,
   type AppleContacts, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
+  liveThrough, type AnswerLive,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
-import { runHomeReadTools } from "./homeReadTools.js";
+import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import { sourceRules } from "./homeSources.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
@@ -1369,6 +1370,8 @@ export interface Question {
   because?: string;
   /** Home requests only; channels/meeting answers do not use Home settings. */
   home?: HomePolicy;
+  /** Shows the answer while it is written. */
+  live?:AnswerLive;
   /** In-memory verified local lookup attachment; never persisted or automatically used as a model prompt. */
   localSearchSession?: VerifiedComposerSearch;
   /** Only canonical shared assistant turns carry this durable admission claim. */
@@ -1400,8 +1403,18 @@ type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   contextSnippets:string[]; recordStats:ChatRequest["recordStats"];
   recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string; project?:ProjectDecision;
 };
+/** The labels of sources in an answer, without those of sources that nobody has given it. */
+function withLabels(text:string,{records,memories}:HomeReadResult,cited?:(record:number)=>void):string{
+  const memorySources=memories.reduce((sum,{citations})=>sum+citations.length,0);
+  return text.replace(/\[([RM])(\d+)\]/g,(label,kind:string,n:string)=>{
+    const index=Number(n)-1;
+    if(!Number.isSafeInteger(index)||index<0||index>=(kind==="R"?records.length:memorySources))return "[?]";
+    if(kind==="R")cited?.(index);
+    return label;
+  });
+}
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, incognito, reads = true, asked, direct }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, incognito, reads = true, asked, direct, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1438,7 +1451,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // Only here can a program of the user get more than Manual, by what they chose for it in Security. The core decides that at the start.
   const turn=direct&&canonicalHome&&taskAuthorized&&!check?{picked:!isChoosing(chosen),outside:!!findings||!!answered.length}:undefined;
   const answerApart=turn&&((id:string)=>mayAct(ctx.db,providerOfChoice(id),turn).acts);
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,live},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
   // In a session, memory is searched only when the user allows it (reads). Otherwise main's admission holds: the canonical
@@ -1469,7 +1482,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
       ...(findings?[{kind:"tool_answers" as const,names:answered}]:[]),
     ],
     modelId:actualModel,
-  },{signal, ...(incognito && { incognito }), ...(turn&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested}}), ...((check||home)&&{check:(to)=>{
+  },{signal, live:live&&run?liveThrough(live,text=>withLabels(text,run)):live, ...(incognito && { incognito }), ...(turn&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested}}), ...((check||home)&&{check:(to)=>{
     requireCurrent();run?.guard(to);
     if(home&&!isChoosing(actualModel)&&to.model!==actualModel)throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
     check?.([message,...(history??[]).map(({text})=>text),...contextSnippets],to);
@@ -1489,12 +1502,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // The memory pages that went along, by path, for a rating of this answer. The canonical Home reads carry their own.
   const pages=(run?.memories.flatMap(x=>x.citations.map(c=>c.path))??hits.filter(({excerpt})=>excerpt).map((hit)=>hit.path)).filter((value,index,list)=>list.indexOf(value)===index);
   if(run&&!answer.generatedDashboard){
-    answer.reply=answer.reply.replace(/\[([RM])(\d+)\]/g,(label,kind:string,n:string)=>{
-      const index=Number(n)-1,sources=kind==="R"?recordSources:memorySources;
-      if(!Number.isSafeInteger(index)||index<0||index>=sources.length)return "[?]";
-      if(kind==="R")recordSources[index]!.cited=true;
-      return label;
-    });
+    answer.reply=withLabels(answer.reply,run,index=>{recordSources[index]!.cited=true;});
   }
   const memoryContext=memorySources.length&&!answer.generatedDashboard?checkedChatMemoryContext({revision:run!.memories[0]!.revision,sources:memorySources}):undefined;
   const recordContext=recordSources.length&&!answer.generatedDashboard?checkedChatRecordContext({sources:recordSources}):undefined;
@@ -1514,6 +1522,7 @@ interface WaitingChat {
   run: ToolRun;
   /** Writes the answer when nothing is left to call. */
   finish: (run: ToolRun, signal: AbortSignal) => Promise<object>;
+  live?: AnswerLive;
   timer: NodeJS.Timeout;
 }
 
@@ -1577,7 +1586,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   const question: ChatQuestion = {
     message, localSearchSession, canonicalToken,taskAuthorized, asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
-    attached: await attachmentSnippets(ctx, files),
+    attached: await attachmentSnippets(ctx, files), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
   };
   requireHomePolicy(ctx.db,home);
   const written = await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
@@ -1651,17 +1660,17 @@ function homeMoment(call:RouteCall) {
 }
 function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
   if(isIncognito(ctx.db))throw told(IncognitoError,"Solum is incognito, so this waits until you leave that. Nothing was saved.");
-  const owner=homeConversation(ctx);
-  if(owner.attempt?.id!==id)return result;
+  const owner=homeConversation(ctx),{attempt}=owner;
+  if(attempt?.id!==id)return result;
   if(chatReplyKind(result)==="waiting"){
     const waiting=(result as {waiting:ToolCall}).waiting;
-    if(owner.attempt.controller.signal.aborted){
-      dropCall({ctx,params:[waiting.id]} as RouteCall);owner.store.finish(id,false);owner.attempt=undefined;
+    if(attempt.controller.signal.aborted){
+      dropCall({ctx,params:[waiting.id]} as RouteCall);owner.end(attempt,false);
       throw new HttpError(409,"The shared turn was cancelled.");
     }
-    owner.store.waiting(id,waiting.id);owner.attempt.waiting=waiting;owner.attempt.tools=(result as {tools?:ToolStep[]}).tools;
+    owner.store.waiting(id,waiting.id);attempt.waiting=waiting;attempt.tools=(result as {tools?:ToolStep[]}).tools;
   }else{
-    owner.store.finish(id,chatReplyKind(result)==="done");owner.attempt=undefined;
+    owner.end(attempt,chatReplyKind(result)==="done");
   }
   return result;
 }
@@ -1683,15 +1692,14 @@ async function homeAsk(call:RouteCall) {
   if(!owner.attempt&&ctx.live.current().some(item=>item.kind==="chat"))
     throw new HttpError(409,"Let the previous chat finish before sending a shared turn.");
   const claimed=owner.store.claim(message,onDevice,files,homeRevision(body),modelId,chosenNow(ctx.db,modelId),effort);
-  const controller=new AbortController();
-  owner.attempt={id:claimed.id,controller};
+  const attempt=owner.begin(claimed.id);
   try {
     // The accepted explicit send outlives a response connection closing. Only the shared cancel action aborts it.
-    const result=await chat({...call,body:{...body,conversationId:claimed.conversationId},signal:controller.signal,canonicalToken:claimed.id});
+    const result=await chat({...call,body:{...body,conversationId:claimed.conversationId},signal:attempt.controller.signal,canonicalToken:claimed.id});
     return finishHomeAttempt(ctx,claimed.id,result);
   }catch(error){
     // In incognito the row of the shared conversation is not written; leaving incognito settles what the session ended.
-    if(owner.attempt?.id===claimed.id&&!isIncognito(ctx.db)){owner.store.finish(claimed.id,false);owner.attempt=undefined;}
+    if(owner.attempt===attempt&&!isIncognito(ctx.db))owner.end(attempt,false,error);
     throw error;
   }
 }
@@ -1706,7 +1714,7 @@ async function homeDecide(call:RouteCall) {
     if(owner.attempt?.id===attempt.id&&!isIncognito(call.ctx.db)){
       // A refused standing approval can leave the exact original question open; no new turn can slip in.
       if(call.ctx.toolRuns.has(id)&&!attempt.controller.signal.aborted){owner.store.waiting(attempt.id,id);attempt.waiting=waiting;}
-      else {owner.store.finish(attempt.id,false);owner.attempt=undefined;}
+      else owner.end(attempt,false,error);
     }
     throw error;
   }
@@ -1716,7 +1724,7 @@ function homeDrop(call:RouteCall) {
   const owner=canonicalOwner(call),attempt=owner.attempt;
   if(!attempt||attempt.waiting?.id!==call.params[0])throw new HttpError(409,"This shared tool question is no longer open.");
   owner.store.cancelling(attempt.id);attempt.controller.abort();
-  const result=dropCall(call);owner.store.finish(attempt.id,false);owner.attempt=undefined;return result;
+  const result=dropCall(call);owner.end(attempt,false);return result;
 }
 function homeCancel(call:RouteCall) {
   assertNotIncognito(call.ctx.db);
@@ -1724,6 +1732,13 @@ function homeCancel(call:RouteCall) {
   if(!attempt||attempt.id!==id)throw new HttpError(409,"The shared turn is no longer active.");
   if(attempt.waiting){homeDrop({...call,params:[attempt.waiting.id]});return {active:owner.state().active};}
   owner.store.cancelling(attempt.id);attempt.controller.abort();return {active:owner.state().active};
+}
+/** What there is of the running answer, as soon as it is more than `after`. It neither opens the conversation nor writes anything. */
+async function homeLive({ctx,query,signal,workspaceSeen}:RouteCall) {
+  if(workspaceSeen!==ctx.workspaceKey)throw new HttpError(409,"The shared conversation is for another workspace. Refresh it.");
+  const turn=reqString(query,"turn"),after=optCount(query,"after")??0,live=existingHomeConversation(ctx)?.attempt?.live;
+  if(live?.turn!==turn)return {turn,at:after,partial:"",ended:true};
+  return live.next(after,signal);
 }
 function homeReset(call:RouteCall) {
   assertNotIncognito(call.ctx.db);
@@ -1752,7 +1767,7 @@ async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: strin
     }, signal);
     return finishChat(ctx, question, { contextSnippets: [], ...reply }, run.steps);
   };
-  return goOn(ctx, { run, finish }, undefined, signal);
+  return goOn(ctx, { run, finish, live: question.live }, undefined, signal);
 }
 
 /**
@@ -1812,16 +1827,16 @@ async function answerCaptions({ ctx, body, signal }: RouteCall) {
 }
 
 /** Until the answer is there, or until the user has to decide about a call. */
-async function goOn(ctx: SolumContext, { run, finish }: Pick<WaitingChat, "run" | "finish">, answer: { id: string; approved: boolean } | undefined, signal: AbortSignal) {
+async function goOn(ctx: SolumContext, { run, finish, live }: Pick<WaitingChat, "run" | "finish" | "live">, answer: { id: string; approved: boolean } | undefined, signal: AbortSignal) {
   let waiting = false;
   try {
-    const call = await run.next(answer, { signal });
+    const call = await run.next(answer, { signal, live });
     if (call) {
       signal.throwIfAborted();
       waiting = true;
       const timer = setTimeout(() => expireCall(ctx, call.id), DECIDE_MS);
       timer.unref();
-      ctx.toolRuns.set(call.id, { run, finish, timer });
+      ctx.toolRuns.set(call.id, { run, finish, live, timer });
       return { waiting: call, tools: run.steps };
     }
     return await finish(run, signal);
@@ -1841,7 +1856,7 @@ export function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | und
 export function expireCall(ctx: SolumContext, id: string): void {
   letGo(ctx, id)?.run.close();
   const owner=existingHomeConversation(ctx);
-  if(owner?.attempt?.waiting?.id===id){owner.store.finish(owner.attempt.id,false);owner.attempt=undefined;}
+  if(owner?.attempt?.waiting?.id===id)owner.end(owner.attempt,false);
   const live = ctx.liveCalls.get(id);
   ctx.liveCalls.delete(id);
   if (live) endLive(ctx, live, "failed");
@@ -3192,6 +3207,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/home/calls/:id", startsPrograms(homeDecide)),
   route("DELETE", "/api/home/calls/:id", startsPrograms(homeDrop)),
   route("POST", "/api/home/cancel", startsPrograms(homeCancel)),
+  route("GET", "/api/home/live", startsPrograms(homeLive)),
   route("POST", "/api/home/reset", startsPrograms(homeReset)),
   route("POST", "/api/chat", chat),
   // A "Use once" for a model whose terms say that what is sent to it may learn from it. Kept in memory only, for the next request.
@@ -3613,7 +3629,7 @@ async function send(res: http.ServerResponse, status: number, body?: unknown) {
 }
 
 /** What the app shows. These only read, so they answer while the database is compacted. SQLite would hold them all up while one that writes waits. */
-const ONLY_READS = /^\/(health|api\/(bootstrap|activity|tray-status|settings|records|tasks|attachments|recording|timeline|dashboards|conversations|memory|usage|scheduler))(\/|$)/;
+const ONLY_READS = /^\/(health|api\/(home\/live|bootstrap|activity|tray-status|settings|records|tasks|attachments|recording|timeline|dashboards|conversations|memory|usage|scheduler))(\/|$)/;
 
 async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   if (req.method !== "POST") {

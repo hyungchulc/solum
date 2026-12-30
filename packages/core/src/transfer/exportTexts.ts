@@ -6,12 +6,14 @@ export interface ExportWords {
   files: string;
   sources: string;
   tools: string;
+  /** Below an answer that was stopped or broke off. */
+  unfinished: string;
   readme(facts: { date: string; elsewhere: string[] }): string;
 }
 
 export const EXPORT_WORDS: Record<Language, ExportWords> = {
   en: {
-    you: "You", files: "Files", sources: "Sources", tools: "Tools",
+    you: "You", files: "Files", sources: "Sources", tools: "Tools", unfinished: "This answer is not complete.",
     readme: ({ date, elsewhere }) => `# Everything from Solum, ${date}
 
 This folder is not encrypted. Anyone who can open it can read all of it.
@@ -37,7 +39,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   ko: {
-    you: "나", files: "파일", sources: "출처", tools: "도구",
+    you: "나", files: "파일", sources: "출처", tools: "도구", unfinished: "완성되지 않은 답변입니다.",
     readme: ({ date, elsewhere }) => `# Solum에서 내보낸 모든 데이터, ${date}
 
 이 폴더는 암호화되어 있지 않습니다. 열 수 있는 사람은 모두 내용을 읽을 수 있습니다.
@@ -63,7 +65,7 @@ ${elsewhere.join("\n")}` : ""}
 `,
   },
   ja: {
-    you: "自分", files: "ファイル", sources: "出典", tools: "ツール",
+    you: "自分", files: "ファイル", sources: "出典", tools: "ツール", unfinished: "この回答は完成していません。",
     readme: ({ date, elsewhere }) => `# Solum から書き出したすべてのデータ、${date}
 
 このフォルダは暗号化されていません。開ける人は誰でも中身を読めます。

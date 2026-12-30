@@ -9,6 +9,7 @@ import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type Sol
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
+import { reporter, type AnswerLive, type Written } from "./liveAnswer.js";
 import { API_VENDORS, apiChoice } from "./apiVendors.js";
 import type { CliStart, CliTurn } from "./cliStart.js";
 import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } from "./namedChoices.js";
@@ -157,6 +158,12 @@ interface CliProvider {
    * flags of the choice take their place. Whatever else is in `args` stays. Missing for a program that never gets more.
    */
   raise?: { out: readonly (readonly string[])[]; at?: number };
+  /**
+   * For an answer that is shown while it is written: `args` makes the program report its pieces, `extra` are the events that come only
+   * because of that, and `read` takes one event. None of it decides about the answer, which is what `parse` makes of the same output as
+   * always. Missing for a program that is only waited for.
+   */
+  live?: { args?: string[]; extra?(event: Json): boolean; read(event: Json, written: Written): void };
   /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
   parse(stdout: string): ModelAnswer | null;
   /** What the output says about limits. A form that is not known gives nothing. `began` is when the command was started. */
@@ -294,6 +301,19 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       return typeof result?.result === "string" ? { text: result.result, ...(usage && { usage }) } : null;
     },
     limits: (events, _began, now) => claudeLimits(events, now),
+    live: {
+      args: ["--include-partial-messages"],
+      extra: ({ type }) => type === "stream_event",
+      read({ type, event }, written) {
+        if (type !== "stream_event") return;
+        const { content_block: block, delta } = (event ?? {}) as Json;
+        // Its answer is the last text that it writes, and not what it says between two tools.
+        if (event?.type === "message_start" || block?.type === "text") written.text = "";
+        if (/thinking/.test(block?.type)) written.doing = { kind: "thinking" };
+        else if (block?.type === "tool_use") written.doing = block.name === "WebSearch" ? { kind: "web" } : { kind: "tool", name: String(block.name) };
+        if (delta?.type === "text_delta" && typeof delta.text === "string") written.text += delta.text;
+      },
+    },
   },
   // It has no `once`: it always tries again by itself, begins its turn before it connects, and says the same of a connection that broke off.
   codex: {
@@ -355,6 +375,15 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       return null;
     },
     limits: codexLimits,
+    // It reports whole items, so its steps are shown as they come, and its text only when it is there.
+    live: {
+      read({ type, item }, written) {
+        if (item?.type === "agent_message") { if (type === "item.completed" && typeof item.text === "string") written.text = item.text; return; }
+        const step = item?.type === "web_search" ? { kind: "web" } as const : item?.type === "mcp_tool_call" ? { kind: "tool", name: String(item.tool) } as const
+          : ["command_execution", "file_change"].includes(item?.type) ? { kind: "tool" } as const : item?.type === "reasoning" ? { kind: "thinking" } as const : undefined;
+        if (step) written.doing = type === "item.completed" && step.kind !== "thinking" ? undefined : step;
+      },
+    },
   },
   grok: {
     name: "Grok",
@@ -430,6 +459,16 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       };
     },
     limits: () => [],
+    live: {
+      read({ event, step_update: step }, written) {
+        if (event !== "step_update" || !step) return;
+        if (step.step_type === "tool") written.doing = step.state === "DONE" ? undefined : { kind: "tool", ...(typeof step.tool_name === "string" && { name: step.tool_name }) };
+        if (step.step_type !== "agent_response") return;
+        if (written.step !== step.step_index) { written.step = step.step_index; written.text = ""; }
+        // The last piece of a step is only the rest of it.
+        if (typeof step.text_delta === "string") written.text += step.text_delta;
+      },
+    },
   },
   // Version 2. Version 1 knows no --standalone and stops there, before it reads the message.
   opencode: {
@@ -474,6 +513,12 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
     // It says that a limit was reached, and neither how much is used nor when it resets.
     limits: (events) => (events.some(({ type, error }) => (type === "error" || type === "retry") && OPENCODE_LIMITS.has(error?.type)) ? [{ reached: true }] : []),
+    live: {
+      read({ type, part }, written) {
+        if (type === "reasoning") written.doing = { kind: "thinking" };
+        if (type === "text" && typeof part?.text === "string") written.text += part.text;
+      },
+    },
   },
 };
 
@@ -513,6 +558,8 @@ export interface CallOptions {
   incognito?: boolean;
   /** The user has sent this in the chat just now, so what they let the program do counts. Everything else starts it locked down. */
   turn?: CliTurn;
+  /** Its text is shown while it is written. Only for the request whose text becomes the answer. */
+  live?: AnswerLive;
 }
 
 /** A model, and where a request to it goes. */
@@ -658,8 +705,8 @@ async function clearLeftovers(): Promise<void> {
 const LOOPBACK = "127.0.0.1";
 const direct = (env: NodeJS.ProcessEnv) => Object.fromEntries(["NO_PROXY", "no_proxy"].map((name) => [name, [env[name] ?? env.NO_PROXY ?? env.no_proxy, LOOPBACK].filter(Boolean).join(",")]));
 
-async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"], namedMetadataProvider?: "claude" | "agy", start?: CliStart): Promise<ModelAnswer> {
-  const { tools } = request;
+async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"], namedMetadataProvider?: "claude" | "agy", start?: CliStart, live?: AnswerLive): Promise<ModelAnswer> {
+  const { tools } = request, shown = live && provider.live;
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
   let executable=path,metadata:CatalogIdentity|undefined;
@@ -700,18 +747,21 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
       request = { ...request, system: start.system(request.system) };
       if (provider.systemFile) writeFileSync(join(cwd, SYSTEM_FILE), request.system);
       start.start(cwd);
+      live?.acts();
     }
     began = new Date();
     // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
     const base = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web!.args(provider.args) : raised ? raisedArgs(provider, raised.args) : provider.args;
     const chosen = model ?? request.model;
-    const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]));
+    const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]), ...(shown?.args ?? []));
     const extra = tools ? { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token } : undefined;
     let seen = 0;
+    // What comes only because the pieces are shown is taken out again, so that the answer, its usage and its limits are read from the same output as without.
+    const pieces = shown && live && linesOf(shown, live);
     const { code, stderr } = await runProgram(executable, args, {
       cwd, env: raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra), input: provider.input(request), signal,
       read: (chunk) => {
-        if ((stdout += chunk).length > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
+        if ((stdout += pieces ? pieces.read(chunk) : chunk).length + (pieces?.size() ?? 0) > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
         if (!tools) return;
         // A tool of its own ends the run at once, and nothing that came before it counts.
         const end = stdout.lastIndexOf("\n") + 1, stray = eventsOf(stdout.slice(seen, end)).map((event) => provider.tools!.stray(event, tools)).find(Boolean);
@@ -719,6 +769,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
         if (stray) throw told(ModelError, "It has another tool than those of Solum ({tool}), so it was stopped and nothing of its work was kept.", { tool: stray.slice(0, 80) });
       },
     });
+    if (pieces) stdout += pieces.rest();
     if (start) start.exitCode = code;
     const events = eventsOf(stdout);
     limits = provider.limits(events, began, new Date());
@@ -753,6 +804,28 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   }
 }
 
+/** Reads the output of a program line by line while it comes, and gives back what it would have been without the pieces. */
+function linesOf({ extra, read }: NonNullable<CliProvider["live"]>, live: AnswerLive) {
+  const report = reporter(live), { written } = report;
+  let part = "";
+  return {
+    size: () => part.length + written.text.length,
+    rest: () => part,
+    read(chunk: string): string {
+      part += chunk;
+      let kept = "", at = 0;
+      for (let end = part.indexOf("\n"); end >= 0; end = part.indexOf("\n", at)) {
+        const line = part.slice(at, end + 1), event = parseJson(line);
+        at = end + 1;
+        if (!event || !extra?.(event)) kept += line;
+        if (event) { read(event, written); report.tell(); }
+      }
+      part = part.slice(at);
+      return kept;
+    },
+  };
+}
+
 /** The one address of Ollama that Solum talks to. */
 export function ollamaUrl(path: string) {
   const host = process.env.OLLAMA_HOST || "127.0.0.1:11434";
@@ -781,7 +854,32 @@ async function localTagAt(url: URL, model: string, signal: AbortSignal): Promise
   } catch { return false; }
 }
 
-async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void, localOnly: boolean): Promise<ModelAnswer> {
+/** The same as the whole answer of Ollama: its text in one, with what the last piece says. An error can also come in the middle. */
+async function piecesOf(response: Response, live: AnswerLive): Promise<Json | null> {
+  const report = reporter(live), { written } = report, decoder = new TextDecoder();
+  let rest = "", size = 0, last: Json | undefined;
+  const take = (line: string) => {
+    const piece = parseJson(line);
+    if (!piece || last) return;
+    const { content, thinking } = (piece.message ?? {}) as Json;
+    if (thinking) written.doing = { kind: "thinking" };
+    if (typeof content === "string") written.text += content;
+    // Every piece but the last one says that it is not the last.
+    if (piece.done !== false) last = piece;
+    report.tell();
+  };
+  for await (const chunk of (response.body ?? []) as AsyncIterable<Uint8Array>) {
+    if ((size += chunk.length) > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
+    const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+    rest = lines.pop()!;
+    lines.forEach(take);
+  }
+  take(rest);
+  if (!last) throw new TypeError("The answer has no end.");
+  return typeof last.error === "string" ? last : { ...last, message: { content: written.text } };
+}
+
+async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void, localOnly: boolean, live?: AnswerLive): Promise<ModelAnswer> {
   const configured = ollamaUrl("/api/chat"), destination = localOnly ? localOllamaUrl(configured) : configured;
   // Verify the selected tag at the exact origin about to receive the text. Unknown, changed, malformed and remote-only
   // tags are not proof of locality. No body is sent before this metadata-only probe and the caller's final check.
@@ -793,13 +891,13 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      model, stream: false, messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+      model, stream: !!live, messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
     }),
     signal,
     // Another address would get the text too, and its refusal would say nothing about the first one.
     redirect: "error",
   });
-  const body = parseJson(await response.text());
+  const body = live && response.ok ? await piecesOf(response, live) : parseJson(await response.text());
   const text = body?.message?.content;
   if (!response.ok || typeof text !== "string" || !text.trim()) {
     // One on this computer may only pass on that its cloud was not reached.
@@ -858,7 +956,7 @@ export const canUseTools = (modelId: string) => CLI_PROVIDERS[providerOfChoice(m
 export async function askModel(
   modelId: string,
   request: ModelRequest,
-  { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false, start }: AskOptions = {},
+  { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false, start, live }: AskOptions = {},
 ): Promise<ModelAnswer> {
   const exact=namedChoice(modelId);
   // Command help/metadata and ordinary account status are not isolation proof.
@@ -894,8 +992,8 @@ export async function askModel(
   try {
     if (localOnly && runner) throw told(ModelError, "It does not run on this computer.");
     return runner
-      ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined, start)
-      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly);
+      ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined, start, live)
+      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly, live);
   } catch (error) {
     // Not the fault of the model.
     if (refused) throw refused.error;
