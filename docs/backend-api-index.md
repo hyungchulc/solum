@@ -347,7 +347,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/forest-proposals/:id/approve` | — | write | — | **#524** · #564 | The user's yes: the body carries `reviewedDigest` (SHA-256 hex of the exact reviewed change — `forestProposalReviewDigest`; missing/malformed is 400); the Memory Forest is read at the commit boundary — queued row vs pending adapter proposal mismatch (409 `queue mismatch`), digest mismatch (409 `review mismatch`), stale (409) / already decided (409) / no longer pending (409); claim `pending → approved`, the agent's grant is re-checked as the last authorization boundary (active, `propose`, page in scope → 403, claim put back); the adapter verifies the same digest again inside its commit lock (`MarkdownAdapter.commitWrite(..., review)`) before gate/page write and commits to the Memory Forest (409 + claim put back + no success audit on mismatch); returns `{ proposal, revisionId }`. The `memory_commit_upper` audit entry is written only on success. If the commit fails the claim is put back |
 | POST | `/api/forest-proposals/:id/reject` | — | write | — | **#524** · #564 | The user's no: `pending → rejected` atomically, the Memory Forest forgets the proposal; 404 unknown, 409 already decided |
 
-### 3.9 Calendars, Apple Notes, Apple Contacts, MCP servers, extensions & skills (30, and 8 of #491 and 5 of #490 that came after the count above)
+### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, MCP servers, extensions & skills (30, and 8 of #491, 5 of #490 and 8 of #489 that came after the count above)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -370,6 +370,14 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/apple-contacts/connect` | yes | starts | — | #490 | Asks Contacts only how many people it has (`all`); the first time, macOS asks the user. 502 with a text when it refuses or does not answer |
 | POST | `/api/apple-contacts/search` | yes | starts | names, addresses, numbers | #490 | At most 20 people with `query` (2 characters or more) in the name or the organization. Stored and logged nowhere |
 | POST | `/api/apple-contacts/stop` | yes | — | — | #490 | Ends a lookup |
+| GET | `/api/apple-mail` | — | read | — | #489 | What Solum knows of the connection: `state`, when, `on`, chosen mailboxes. Never asks Mail |
+| DELETE | `/api/apple-mail` | yes | write | — | #489 | Ends what is being asked and forgets the chosen mailboxes |
+| POST | `/api/apple-mail/mailboxes` | yes | starts | mailbox names | #489 | Asks Mail for its accounts and mailboxes; the first time, macOS asks the user. 502 with a text when it refuses or does not answer |
+| PUT | `/api/apple-mail/mailboxes` | yes | write | — | #489 | Chooses mailboxes by the ids of the last answer (`mailboxes`) |
+| POST | `/api/apple-mail/search` | yes | starts | senders, subjects | #489 | At most 20 mails of the chosen mailboxes, the newest or those with the words of `query`, and how many were not looked at. Stored and logged nowhere |
+| POST | `/api/apple-mail/open` | yes | starts | mail text | #489 | The text of one mail (`id`) that the last search has shown, and the names of its attachments. Stored and logged nowhere |
+| POST | `/api/apple-mail/draft` | yes | starts | addresses, text | #489 | Opens a draft in Mail with `to` (1–20, one address each), `subject` and `text`, and says whether Mail has exactly that. Sends nothing |
+| POST | `/api/apple-mail/stop` | yes | — | — | #489 | Ends what is being asked |
 | GET | `/api/mcp/servers` | — | read | no secrets | — | Lists MCP servers (secrets as **names** only) and current grants |
 | POST | `/api/mcp/servers` | yes | write | — | — | Adds an MCP server (starts/asks it once) |
 | POST | `/api/mcp/servers/:id/refresh` | yes | write | — | — | Refreshes an MCP server's tools |
