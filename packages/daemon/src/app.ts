@@ -20,12 +20,12 @@ import {
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  FolderSync, tryPrivateMode, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, providerOfChoice,
-  type AppleContacts, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
+  type AppleContacts, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
@@ -58,6 +58,7 @@ import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDelet
 import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { appleContactsStatus, connectAppleContacts, disconnectAppleContacts, searchAppleContacts, stopAppleContacts } from "./appleContacts.js";
+import { appleMailboxes, appleMailStatus, chooseAppleMailboxes, disconnectAppleMail, draftInAppleMail, openAppleMail, searchAppleMail, stopAppleMail } from "./appleMail.js";
 import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyAppleNotes, disconnectAppleNotes, previewAppleNotes, searchAppleNotes, stopAppleNotes } from "./appleNotes.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { NotionImport } from "./notionImport.js";
@@ -128,6 +129,8 @@ export interface SolumContext {
   appleNotes?: AppleNotes;
   /** The same for Contacts. */
   appleContacts?: AppleContacts;
+  /** And for Mail. */
+  appleMail?: AppleMail;
   /** Agents that wait to hear of changes. */ mcpListeners: McpListeners;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
@@ -2426,6 +2429,19 @@ async function summarize({ ctx, params, body, signal }: RouteCall) {
   return { summary: await summarizeMeeting(ctx.db, { title: record.title, lines, modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal }) };
 }
 
+/** Only those that the user has ticked, and only in words that are in the summary now. */
+function meetingTasks({ ctx, params, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
+  return found(makeMeetingTasks(ctx.db, params[0]!, optStrings(body, "todos") ?? []), "Meeting");
+}
+
+function undoTasks({ ctx, params, body }: RouteCall) {
+  const ids = optStrings(body, "ids") ?? [], times = optStrings(body, "updatedAt") ?? [];
+  if (ids.length !== times.length || ids.length > 50) throw new InputError("Each task needs the time at which it was made.");
+  authorizeUserAction(ctx, "delete_record", params[0]!);
+  return undoMeetingTasks(ctx.db, params[0]!, ids.map((id, index) => ({ id, updatedAt: times[index]! })), UI_ACTOR);
+}
+
 async function modelSignIn({ params, signal }: RouteCall) {
   return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
 }
@@ -2554,10 +2570,35 @@ function addCalendar({ ctx, body, signal }: RouteCall) {
 
 /** One change at a time, so the log says what it was. */
 async function changeCalendar({ ctx, params, body, signal }: RouteCall) {
-  const id = params[0]!, { name, calendars } = found(ctx.calendars.get(id), "Calendar"), enabled = optBoolean(body, "enabled"), chosen = optBoolean(body, "chosen");
+  const id = params[0]!, { name, calendars, taskLists } = found(ctx.calendars.get(id), "Calendar"), enabled = optBoolean(body, "enabled"), chosen = optBoolean(body, "chosen");
   if (enabled !== undefined) {
     authorizeUserAction(ctx, "settings_change", `switch the calendars of ${name} ${enabled ? "on" : "off"}`);
     return ctx.calendars.setEnabled(id, enabled);
+  }
+  if (body.taskList !== undefined) {
+    const list = found(taskLists.find((one) => one.id === reqString(body, "taskList")), "Task list"), where = `the task list ${list.name} of ${name}`;
+    const writes = optBoolean(body, "writes"), takesNew = optBoolean(body, "takesNew");
+    if (chosen !== undefined) {
+      authorizeUserAction(ctx, "settings_change", `${chosen ? "read" : "stop reading"} ${where}`);
+      return ctx.calendars.changeTasks(id, list.id, { chosen });
+    }
+    if (writes !== undefined) {
+      authorizeUserAction(ctx, "settings_change", `${writes ? "write changes to" : "stop writing to"} ${where}`);
+      return ctx.calendars.changeTasks(id, list.id, { writes });
+    }
+    if (takesNew !== undefined) {
+      authorizeUserAction(ctx, "settings_change", `${takesNew ? "put new tasks into" : "put no new tasks into"} ${where}`);
+      return ctx.calendars.changeTasks(id, list.id, { takesNew });
+    }
+    if (body.missing !== undefined) {
+      const missing = reqEnum(body, "missing", ["trash", "keep"] as const);
+      authorizeUserAction(ctx, "settings_change", `${missing === "keep" ? "keep" : "put into the trash"} the ${list.missing} tasks that are missing in ${where}`);
+      return ctx.calendars.changeTasks(id, list.id, { missing });
+    }
+    // One task at a time. Its title is not the log's business, so it is named by its id here.
+    const task = found(list.asks.find((one) => one.id === reqString(body, "task")), "Task").id, there = reqEnum(body, "there", ["delete", "keep"] as const);
+    authorizeUserAction(ctx, there === "delete" ? "delete_record" : "settings_change", `${there} the task ${task} in ${where}`);
+    return ctx.calendars.changeTasks(id, list.id, { task, there });
   }
   if (chosen !== undefined) {
     const calendar = found(calendars.find((one) => one.id === reqString(body, "calendar")), "Calendar");
@@ -2565,7 +2606,7 @@ async function changeCalendar({ ctx, params, body, signal }: RouteCall) {
     return ctx.calendars.choose(id, calendar.id, chosen);
   }
   const address = optString(body, "address"), password = optString(body, "password");
-  if (address === undefined && password === undefined) throw new InputError("Give enabled, calendar and chosen, address, or password.");
+  if (address === undefined && password === undefined) throw new InputError("Give enabled, calendar and chosen, taskList and what changes about it, address, or password.");
   authorizeUserAction(ctx, "settings_change", `use another ${address === undefined ? "password" : "address"} for the calendars of ${name}`);
   return ctx.calendars.renew(id, { address, password }, signal);
 }
@@ -2820,6 +2861,14 @@ const ROUTES: Route[] = [
   route("POST", "/api/apple-contacts/connect", startsPrograms(connectAppleContacts)),
   route("POST", "/api/apple-contacts/search", startsPrograms(searchAppleContacts)),
   route("POST", "/api/apple-contacts/stop", startsPrograms(stopAppleContacts)),
+  route("GET", "/api/apple-mail", appleMailStatus),
+  route("DELETE", "/api/apple-mail", startsPrograms(disconnectAppleMail)),
+  route("POST", "/api/apple-mail/mailboxes", startsPrograms(appleMailboxes)),
+  route("PUT", "/api/apple-mail/mailboxes", startsPrograms(chooseAppleMailboxes)),
+  route("POST", "/api/apple-mail/search", startsPrograms(searchAppleMail)),
+  route("POST", "/api/apple-mail/open", startsPrograms(openAppleMail)),
+  route("POST", "/api/apple-mail/draft", startsPrograms(draftInAppleMail)),
+  route("POST", "/api/apple-mail/stop", startsPrograms(stopAppleMail)),
   route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
   route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await ctx.mcpServers.refresh(params[0]!, signal), "MCP server") }))),
@@ -2916,6 +2965,8 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/records/:id", updateRecord),
   route("DELETE", "/api/records/:id", deleteRecord),
   route("POST", "/api/records/:id/summary", summarize),
+  route("POST", "/api/records/:id/todos", meetingTasks),
+  route("POST", "/api/records/:id/todos/undo", undoTasks),
   route("GET", "/api/records/:id/auto-summary", ({ctx,params})=>meetingSpeechStatus(ctx,params[0]!)),
   route("POST", "/api/records/:id/auto-summary/cancel", ({ctx,params})=>{
     const id=params[0]!;(ctx.nativeSpeech??new MeetingCompletion(ctx.db)).cancel(id);

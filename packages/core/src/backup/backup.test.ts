@@ -9,6 +9,7 @@ import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { McpServers } from "../adapters/mcpServers.js";
 import { Calendars } from "../calendar/calendars.js";
 import { APPLE_CONTACTS_KEY, AppleContacts } from "../connectors/appleContacts.js";
+import { APPLE_MAIL_KEY, AppleMail } from "../connectors/appleMail.js";
 import { APPLE_NOTES_KEY, AppleNotes } from "../connectors/appleNotes.js";
 import { PermissionStore } from "../security/permissions.js";
 import { OneDb } from "../db/oneDb.js";
@@ -603,6 +604,7 @@ describe("a restore", () => {
     db.setSetting(MODEL_DOWNLOADS_KEY, [{ id: "a", state: "running" }]);
     db.setSetting(APPLE_NOTES_KEY, { state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [{ id: "f", name: "Work", account: "iCloud", within: [] }] });
     db.setSetting(APPLE_CONTACTS_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z" });
+    db.setSetting(APPLE_MAIL_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [{ id: "[\"A\",\"INBOX\"]", name: "INBOX", account: "iCloud", within: [] }] });
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
     const { name } = await createBackup(db, folder);
@@ -614,8 +616,9 @@ describe("a restore", () => {
     expect(db.getSetting(CONNECTED_DIRS_KEY)).toEqual({ "llm-wiki": "/mine/wiki" });
     expect(db.getSetting(FOREST_AGENT_KEY) ?? null).toBeNull();
     expect(db.getSetting(MODEL_DOWNLOADS_KEY) ?? null).toBeNull();
-    // Apple Notes and Apple Contacts are connected again by the user, or not at all.
+    // Apple Notes, Apple Contacts and Apple Mail are connected again by the user, or not at all.
     expect(new AppleContacts(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", on: false, running: false });
+    expect(new AppleMail(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", on: false, chosen: [], running: false });
     expect(new AppleNotes(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", chosen: [], running: false });
     expect(getSettings(db).advanced.backupDir).toBe(folder);
     expect(db.sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all()).toEqual([{ id: "a" }]);
@@ -626,6 +629,8 @@ describe("a restore", () => {
     const calendars = () => new Calendars(db, () => ({ excludeApps: [], excludeNotifications: { apps: [], keywords: [] } })).list();
     void calendars();
     db.sqlite.exec("INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'file', 1, '', NULL, 0, '2026-01-01', NULL)");
+    db.sqlite.exec(`INSERT INTO calendar_task_lists (id, account_id, href, name, chosen, writes, new_since, mark, missing, missing_go) VALUES ('l', 'c', 'https://calendar.example/t/', 'Errands', 1, 1, '2026-01-01T00:00:00.000Z', 'm', 3, 'trash');
+      INSERT INTO calendar_tasks (list_id, uid, href, record_id, seen, wish) VALUES ('l', 'a', '/t/a.ics', 'a', '{}', 'delete'), ('l', 'b', '/t/b.ics', 'b', '{}', 'keep')`);
     const tools = [{ name: "send", mode: "free", warned: true }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
     db.sqlite.prepare("INSERT INTO mcp_servers (id, name, secrets, enabled, tools, last_check) VALUES ('m', 'Mail', '[]', 1, ?, '{\"ok\":true}')").run(JSON.stringify(tools));
     updateSettings(db, { models: { defaultProvider: "claude", routingMode: "auto" }, connections: { repriseCaptureEnabled: true }, privacy: { privateNames: ["Heron"] } });
@@ -640,7 +645,9 @@ describe("a restore", () => {
     expect(privacy).toMatchObject({ privateMode: true, privateLocalOnly: false, privateNames: ["Fern", "Heron"] });
     expect(new McpServers(db).get("m")).toMatchObject({ enabled: false, tools: [{ name: "send", mode: "ask" }, { name: "find", mode: "ask" }, { mode: "ask" }, { mode: "off" }] });
     expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("warned");
-    expect(calendars()).toMatchObject([{ name: "Team", enabled: false }]);
+    // A list of tasks is only read again, and what the user had allowed to delete there is a question again.
+    expect(calendars()).toMatchObject([{ name: "Team", enabled: false, taskLists: [{ chosen: true, writes: false, takesNew: false, missing: 0 }] }]);
+    expect(db.sqlite.prepare("SELECT (SELECT missing_go FROM calendar_task_lists) AS go, group_concat(COALESCE(wish, '-')) AS wishes FROM calendar_tasks").get()).toEqual({ go: null, wishes: "-,keep" });
   });
 
   it("keeps explicitly allowed settings when the prior database is readable, but treats an unreadable consent setting as off", async () => {

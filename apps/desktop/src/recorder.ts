@@ -1,5 +1,6 @@
 import { watchWorkspace, WorkspaceGone, type Api } from './api'
 import type { OneDbRecord } from '../../../packages/core/src/types'
+import { microphone as owner, type MicrophoneEnd } from './microphone'
 
 /** The same as `AUDIO` and `RECORDING_LIMITS` in the core, which needs Node. */
 export const RATE = 16_000
@@ -9,22 +10,25 @@ const SEND_EVERY_MS = 2000, HERE_EVERY_MS = 15_000, QUIET_MS = 10_000
 const WAITING_BYTES = 10 * 60 * BYTES_PER_SECOND
 /** A request without an answer is made again after this. solumd is on this computer, so it has hung. */
 const ANSWER_MS = 10_000
+/** Less than this between the time that has passed and what came from the microphone is only how sound comes, in pieces and by another clock. */
+const GAP_MS = 5000
 
-/** Gives out samples from -1 to 1 until it is closed, or until the signal, which can come while it opens. `ended` when the microphone is gone, such as unplugged. */
-export type OpenMicrophone = (samples: (samples: Float32Array) => void, ended: () => void, signal: AbortSignal) => Promise<{ rate: number; close: () => void }>
+/** Gives out samples from -1 to 1 until it is closed, or until the signal, which can come while it opens. `ended` when it was taken away, which is the end of it. */
+export type OpenMicrophone = (samples: (samples: Float32Array) => void, ended: (why?: MicrophoneEnd) => void, signal: AbortSignal) => Promise<{ rate: number; close: () => void }>
 
 export const openMicrophone: OpenMicrophone = async (samples, ended, signal) => {
   if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') throw new RecorderProblem('This app cannot use a microphone here.')
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } }).catch((error: DOMException) => {
+  signal.throwIfAborted()
+  const hold = owner.hold('recording', false, ended)
+  let context: AudioContext | undefined
+  const close = () => { hold.release(); void context?.close().catch(() => undefined) }
+  // At once, also while the user is still asked for the microphone.
+  signal.addEventListener('abort', close, { once: true })
+  const stream = await hold.stream().catch((error: DOMException) => {
+    close()
     throw new RecorderProblem(error.name === 'NotAllowedError' ? 'Solum may not use the microphone. Allow it in the settings of your computer, and try again.'
       : error.name === 'NotFoundError' ? 'No microphone was found.' : 'The microphone could not be opened.')
   })
-  let context: AudioContext | undefined
-  const close = () => { stream.getTracks().forEach(track => { track.onended = null; track.stop() }); void context?.close().catch(() => undefined) }
-  // The answer to the question for the microphone can come after the user has changed their mind.
-  if (signal.aborted) close()
-  signal.throwIfAborted()
-  signal.addEventListener('abort', close, { once: true })
   try {
     context = new AudioContext({ sampleRate: RATE })
     // The system suspends it, such as when the computer sleeps, and then no sound comes any more until it is told to go on.
@@ -34,7 +38,6 @@ export const openMicrophone: OpenMicrophone = async (samples, ended, signal) => 
     const node = new AudioWorkletNode(context, 'recorder', { numberOfOutputs: 0 })
     node.port.onmessage = ({ data }) => samples(data as Float32Array)
     context.createMediaStreamSource(stream).connect(node)
-    stream.getTracks().forEach(track => { track.onended = ended })
     await context.resume()
     return { rate: context.sampleRate, close }
   } catch {
@@ -48,6 +51,7 @@ const PROBLEMS = [
   'The microphone could not be opened.', 'The microphone is gone. What was recorded until then is kept.', 'solumd could not be reached for too long. What was recorded until then is kept.',
   'Another workspace was opened. What was recorded until then is kept in the one from before.', 'A recording can be 4 hours long. What was recorded until then is kept.',
   'solumd did not answer, so nothing was recorded.',
+  'Solum may not use the microphone any more. What was recorded until then is kept.',
 ] as const
 const GONE = 'Another workspace was opened. What was recorded until then is kept in the one from before.'
 /** One of the texts above, for the user to read in their language. */
@@ -88,6 +92,8 @@ export interface RecorderState {
   quiet: boolean
   /** solumd does not answer. It is tried again on its own. */
   waiting: boolean
+  /** For how long the microphone gave nothing at all, such as while the computer slept. It is not in the sound, so what comes after it is that much too early. */
+  gapMs?: number
   problem?: unknown
   /** With a problem: how much at the end solumd did not say that it has. */
   lostMs?: number
@@ -117,6 +123,8 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     asked?: boolean
     /** Explicit normal user Stop, never a microphone fault or abandoned startup. */
     completed?:boolean
+    /** How long it has recorded without the pauses: until it was paused or began to end, and since when it goes on. */
+    ran: number; since?: number
     language?: string
     unwatch: () => void
     ended?: (record: OneDbRecord | null) => void
@@ -129,6 +137,12 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
   const set = (next: Partial<RecorderState>) => { state = { ...state, ...next }; listeners.forEach(listener => listener()) }
   const msOf = (bytes: number) => Math.floor(bytes / BYTES_PER_SECOND * 1000)
 
+  const rest = (mine: Run) => { if (mine.since !== undefined) { mine.ran += Date.now() - mine.since; mine.since = undefined } }
+  const gapOf = (mine: Run) => {
+    const gapMs = mine.ran + (mine.since === undefined ? 0 : Date.now() - mine.since) - msOf(mine.made)
+    return { gapMs: gapMs > GAP_MS ? gapMs : undefined }
+  }
+
   const closeMicrophone = () => { microphone?.close(); microphone = undefined }
   const finish = (record: OneDbRecord | null, problem?: unknown) => {
     const mine = run
@@ -136,7 +150,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     closeMicrophone(); clearTimeout(timer); mine?.unwatch(); mine?.stop.abort()
     const lostMs = mine ? msOf(mine.made - mine.sent) : 0
     state = OFF
-    set({ problem, ...(problem !== undefined && lostMs > 0 && { lostMs }) })
+    set({ problem, ...(problem !== undefined && lostMs > 0 && { lostMs }), ...(mine?.made && gapOf(mine)) })
     if (mine?.record) mine.ended?.(record)
   }
   const plan = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => void send(), ms) }
@@ -206,6 +220,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
   function end(problem?: unknown, completed=false) {
     if (!run || state.step === 'ending') return
     run.completed=completed&&problem===undefined
+    rest(run)
     closeMicrophone()
     set({ step: 'ending', quiet: false, problem })
     plan(0)
@@ -218,6 +233,8 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     try { mine.api.endRecording({ lease: mine.lease }).catch(() => undefined) } catch { /* The workspace is gone. Without sound, solumd forgets it with the next recording. */ }
   }
 
+  const stopNow = () => { if (state.step === 'starting') giveUpStarting(); else end(undefined,true) }
+
   return {
     get: () => state,
     watch: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
@@ -226,7 +243,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
       if (state.step !== 'off') return
       const stop = new AbortController()
       const mine: Run = {
-        api, workspace, stop, ended, language, pieces: [], sent: 0, made: 0, lease: crypto.randomUUID() + crypto.randomUUID(),
+        api, workspace, stop, ended, language, pieces: [], sent: 0, made: 0, ran: 0, lease: crypto.randomUUID() + crypto.randomUUID(),
         // Not with the next request, because the microphone would stay open until that has an answer.
         unwatch: watchWorkspace(key => { if (run === mine && key !== workspace) finish(null, new RecorderProblem(GONE)) }),
       }
@@ -247,13 +264,15 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
             const bytes = new Uint8Array(convert(samples).slice().buffer).subarray(0, room)
             mine.pieces.push(bytes)
             mine.made += bytes.length
-            set({ ms: msOf(mine.made), quiet: now - heardAt > QUIET_MS })
+            set({ ms: msOf(mine.made), quiet: now - heardAt > QUIET_MS, ...gapOf(mine) })
             if (mine.made >= MOST_BYTES) end(new RecorderProblem('A recording can be 4 hours long. What was recorded until then is kept.'))
             else if (bytes.length === room) end(new RecorderProblem('solumd could not be reached for too long. What was recorded until then is kept.'))
-          }, () => {
+          }, why => {
             if (run !== mine) return
-            if (state.step === 'starting') giveUpStarting(new RecorderProblem('The microphone could not be opened.'))
-            else end(new RecorderProblem('The microphone is gone. What was recorded until then is kept.'))
+            // solumd has ended it already, and says so.
+            if (why === 'incognito') stopNow()
+            else if (state.step === 'starting') giveUpStarting(new RecorderProblem(why === 'denied' ? 'Solum may not use the microphone. Allow it in the settings of your computer, and try again.' : 'The microphone could not be opened.'))
+            else end(new RecorderProblem(why === 'denied' ? 'Solum may not use the microphone any more. What was recorded until then is kept.' : 'The microphone is gone. What was recorded until then is kept.'))
           }, stop.signal).then(found => { if (run !== mine) found.close(); resolve(found) }, reject)
         })
         if (run !== mine) return
@@ -262,7 +281,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
         if (run !== mine) return
         convert = createConverter(opened.rate)
         mine.record = record
-        heardAt = toldAt = Date.now(); tries = 0
+        heardAt = toldAt = mine.since = Date.now(); tries = 0
         set({ step: 'recording', record })
         plan(SEND_EVERY_MS)
       } catch (error) {
@@ -274,13 +293,13 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
       }
     },
     /** The microphone stays open, so that going on needs no question for it, and what it hears is dropped. */
-    pause() { if (state.step === 'recording') set({ step: 'paused', quiet: false }) },
-    resume() { if (state.step === 'paused') { heardAt = Date.now(); set({ step: 'recording' }) } },
+    pause() { if (state.step === 'recording') { rest(run!); set({ step: 'paused', quiet: false }) } },
+    resume() { if (state.step === 'paused') { heardAt = run!.since = Date.now(); set({ step: 'recording' }) } },
     /** Ends it when solumd has everything. While it starts, that is at once. */
-    stop: () => { if (state.step === 'starting') giveUpStarting(); else end(undefined,true) },
+    stop: stopNow,
     /** Ends it without what solumd does not have, when it does not answer. */
     leaveRest: () => { if (state.step === 'ending' && state.waiting) finish(null, state.problem ?? new RecorderProblem('solumd could not be reached for too long. What was recorded until then is kept.')) },
-    seen: () => { if (state.problem && state.step === 'off') set({ problem: undefined, lostMs: undefined }) },
+    seen: () => { if ((state.problem || state.gapMs) && state.step === 'off') set({ problem: undefined, lostMs: undefined, gapMs: undefined }) },
   }
 }
 

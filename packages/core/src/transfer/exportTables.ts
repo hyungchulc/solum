@@ -134,6 +134,9 @@ export const EXPORTED: Record<string, Kept> = {
   calendars: { file: "calendars", plain: "id account_id name synced_at", flags: "chosen", not: "href token" },
   // Which event became which record.
   calendar_events: { file: "calendar-events", plain: "calendar_id uid day record_id", flags: "gone", not: "href starts seen" },
+  // The lists of tasks, what the user has allowed for each, and which task became which record.
+  calendar_task_lists: { file: "calendar-task-lists", plain: "id account_id name new_since synced_at", flags: "chosen writes readonly", not: "href mark unread withheld missing missing_go" },
+  calendar_tasks: { file: "calendar-tasks", plain: "list_id uid record_id", flags: "gone", not: "href etag seen record_at sent held wish" },
   // A rating of an answer in a chat, and the fixed reason for a down vote. The hash that matches it to the answer stays.
   answer_feedback: { file: "answer-feedback", plain: "id conversation_id turn_id rating reason model task created_at updated_at", json: "rules", not: "answer_revision" },
   // The questions that the user saved from rated answers, what a right answer must do, and how each went. The edit revision is this computer's.
@@ -188,6 +191,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   "appleNotes.choice",
   // That Solum may look people up in Apple Contacts on this Mac: the same.
   "appleContacts.connection",
+  // Which mailboxes of Apple Mail Solum may look in on this Mac: the same.
+  "appleMail.connection",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.
   MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.

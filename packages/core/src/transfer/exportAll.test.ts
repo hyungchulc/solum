@@ -152,13 +152,14 @@ describe("what somebody has decided about", () => {
     db.setSetting("ollama.downloads", []);
     db.setSetting("appleNotes.choice", { state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [] });
     db.setSetting("appleContacts.connection", { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z" });
+    db.setSetting("appleMail.connection", { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [] });
     updateSettings(db, { appearance: { theme: "dark" } });
     const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
     expect(rows.sort()).toEqual([...OTHER_SETTINGS, ...LEFT_SETTINGS].sort());
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"privacy.meetingAutoSummary"', '"workspace.id"', "APPLE_CONTACTS_KEY", "APPLE_NOTES_KEY", "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "INCOGNITO_KEY", "KEPT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"privacy.meetingAutoSummary"', '"workspace.id"', "APPLE_CONTACTS_KEY", "APPLE_MAIL_KEY", "APPLE_NOTES_KEY", "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "INCOGNITO_KEY", "KEPT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
@@ -297,7 +298,9 @@ describe("an export of everything", () => {
     put(join(workspace, "credentials-calendar/one"), "SECRET-calendar");
     db.sqlite.exec(`INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'SECRET-file', 1, '', NULL, 1, NULL, '{"error":"SECRET-problem"}');
       INSERT INTO calendars VALUES ('d', 'c', 'https://calendar.example/SECRET-href', 'Team', 1, 'SECRET-token', NULL);
-      INSERT INTO calendar_files VALUES ('d', 'SECRET-href', 'SECRET-etag', NULL, 0, 0); INSERT INTO calendar_events VALUES ('d', 'u', '', 'SECRET-href', 'm', 0, 'SECRET-seen', 0);`);
+      INSERT INTO calendar_files VALUES ('d', 'SECRET-href', 'SECRET-etag', NULL, 0, 0); INSERT INTO calendar_events VALUES ('d', 'u', '', 'SECRET-href', 'm', 0, 'SECRET-seen', 0);
+      INSERT INTO calendar_task_lists (id, account_id, href, name, chosen, mark) VALUES ('l', 'c', 'https://calendar.example/SECRET-href', 'Errands', 1, 'SECRET-mark');
+      INSERT INTO calendar_tasks (list_id, uid, href, etag, record_id, seen) VALUES ('l', 'u', '/SECRET-href', 'SECRET-etag', 'm', 'SECRET-seen');`);
     for (const target of ["add the MCP server Mail: https://tools.example/s/SECRET-path/mcp", "add the MCP server Files: npx server --token SECRET-argument"]) {
       db.recordAudit({ allowed: true, reason: "", provenance: "user_direct", action: "settings_change", target, checkedAt: "" });
     }
@@ -317,6 +320,7 @@ describe("an export of everything", () => {
       { name: "Mail", enabled: true, server: "https://tools.example", program: null, namesOfSecrets: ["Authorization"], tools: [{ name: "find", mode: "ask" }], account: null },
       { name: "Files", enabled: true, server: null, program: "npx", namesOfSecrets: ["TOKEN"], tools: [{ name: "find", mode: "ask" }], account: null },
     ]);
+    expect([json(out, "data/calendar-task-lists.json")[0], json(out, "data/calendar-tasks.json")]).toMatchObject([{ name: "Errands", chosen: true, writes: false }, [{ uid: "u", recordId: "m" }]]);
     expect(json(out, "data/messengers.json")).toEqual([{ channel: "imessage", since: 5, enabled: true, chat: { id: "chat", name: "Me" }, names: ["Me"], server: "https://bubbles.example" }]);
     expect(json(out, "data/audit-log.json").map(({ target }: any) => target)).toEqual(["add the MCP server Mail: …", "add the MCP server Files: …"]);
     expect(json(out, "data/settings.json").memoryForest).toEqual({ folder: "/forest", name: "Solum", main: true, conversations: "all", keeper: "other" });

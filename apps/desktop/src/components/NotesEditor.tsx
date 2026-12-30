@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { Code, Heading1, Heading2, Heading3, Link2, List, ListChecks, ListOrdered, Minus, Quote, Table2, type LucideIcon } from 'lucide-react'
 import type { OneDbRecord } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
+import { isImeEvent } from '../commandPalette'
 import { pressed } from '../shortcuts'
 import { blockKinds, continueLine, insertBlock, insertRecordLink, slashAt, toggleLink, toggleMark, type BlockKind, type Edit } from '../markdown/editing'
 
@@ -89,7 +90,7 @@ export function NotesEditor({value:given,change,records,own}:{value:string;chang
   }
   function onKeyDown(event:KeyboardEvent<HTMLTextAreaElement>) {
     // While a syllable is made, Enter and the arrows belong to the input method. Safari says so only with the code.
-    if(composing.current||event.nativeEvent.isComposing||event.keyCode===229) return
+    if(composing.current||isImeEvent(event)) return
     const {selectionStart:from,selectionEnd:to}=event.currentTarget
     if(open) {
       if(event.key==='ArrowDown'||event.key==='ArrowUp') {event.preventDefault();if(items.length) setActive((active+(event.key==='ArrowDown'?1:items.length-1))%items.length);return}

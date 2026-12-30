@@ -75,7 +75,7 @@ export const RESTORED: {
 } = {
   settings: {
     general: {
-      launchAtLogin: offWins, defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
+      defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
       // What Solum calls itself, and how it looks. Neither lets it do anything.
       assistantName: "back", assistantIcon: "back",
@@ -185,6 +185,8 @@ export const RESTORED: {
     "appleNotes.choice": "narrower",
     // The same for looking people up in Apple Contacts.
     "appleContacts.connection": "narrower",
+    // And for Apple Mail with the chosen mailboxes.
+    "appleMail.connection": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.
     "devices.door": "now",
     // The folder of device sync and the list of downloaded models are of this computer. A restore ends no sync and downloads nothing.
@@ -241,6 +243,8 @@ export const RESTORED: {
     speech_copy: "now",
     // A calendar account is off until the user connects it again, because its password is in no backup. What was read from its calendars comes back.
     calendar_accounts: "narrower", calendars: "narrower", calendar_files: "back", calendar_events: "back",
+    // A list of tasks comes back as one that is only read, and a yes to delete something there is over.
+    calendar_task_lists: "narrower", calendar_tasks: "narrower",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.
     connection_grants: "narrower", connector_accounts: "narrower", connector_services: "narrower", drive_picked_files: "narrower",
     // The Home thread comes back with what the user wrote, without the model of its draft and without the turn that was running.
