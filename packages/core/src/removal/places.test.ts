@@ -556,7 +556,12 @@ describe("what this list goes by", () => {
     expect(native.flatMap((path) => {
       const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
       return references.length ? [[basename(path), references]] : [];
-    })).toEqual([["managed_daemon.rs", [
+    })).toEqual([["linux_instance.rs", [
+      // One Solum at a time on Linux: an empty lock and a socket in the runtime folder of the session, which the system clears at the end of the session.
+      // Without such a folder they are in `solum-<number of the user>` in the temporary one. The writes after that are test fixtures.
+      "fs::{self, DirBuilder, File, OpenOptions}", "fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}", "fs::remove_file", "fs::remove_file", "fs::symlink_metadata",
+      "fs::remove_dir_all", "fs::symlink_metadata", "fs::set_permissions", "fs::Permissions", "fs::PermissionsExt",
+    ]], ["managed_daemon.rs", [
       "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata",
       // Fixed packaged speech binary metadata + no-follow bounded Mach-O header read.
       "fs::{MetadataExt, OpenOptionsExt}", "fs::OpenOptions", "fs::symlink_metadata", "fs::symlink_metadata",
@@ -602,6 +607,10 @@ describe("what this list goes by", () => {
     // Quick write tells Solum's own windows from the app in front by the same read-only number, and starts nothing.
     const writes = native.find((path) => basename(path) === "quick_write.rs")!;
     expect([...readFileSync(writes, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()"]);
+    // These name a file or a test folder by their own number, or add variables to the start of solumd. They start nothing.
+    const named = new Set(["linux_instance.rs"]);
+    const session = native.find((path) => basename(path) === "linux_session.rs")!;
+    expect(readFileSync(session, "utf8").split("#[cfg(test)]")[0]).not.toMatch(/Command::new|\.(?:spawn|status|output)\(/);
     const writerFixture = native.find((path) => basename(path) === "native_capture_writer_bridge.rs")!;
     const writerSource=readFileSync(writerFixture,"utf8");
     const [writerProduction,writerTests]=writerSource.split("#[cfg(test)]");
@@ -613,9 +622,9 @@ describe("what this list goes by", () => {
     expect([...quickSource.matchAll(/Command::new\("([^"]+)"\)/g)].map((match)=>match[1])).toEqual(["/usr/bin/plutil","/usr/bin/open"]);
     expect([...quickSource.matchAll(/\bprocess::\w+|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Stdio","process::Stdio","process::id"]);
     expect(native.filter((path) => {
-      if(path===quick)return false;
+      if(path===quick||path===session)return false;
       const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
-      return /\bprocess::|Command::new/.test(path === timeline || path === writes ? source.replace(selfPid, "") : source);
+      return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
   });
 });
