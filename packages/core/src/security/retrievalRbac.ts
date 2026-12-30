@@ -89,7 +89,8 @@ const WILDCARD = /[*?]/;
 const POLICY_KEYS = new Set(["roleHierarchy", "allow", "explicitDeny"]);
 const RULE_KEYS = new Set(["folders", "tags", "allowedRoles", "allowedGroups", "minRole"]);
 
-const REASON = {
+/** The fixed wording of every decision the filter gives. No decision carries an id, path, tag or text of an item. */
+export const RETRIEVAL_RBAC_REASONS = {
   invalidPrincipal: "Denied: the retrieval principal is missing, empty or malformed.",
   malformedPolicy: "Denied: the retrieval access policy is malformed.",
   malformedItem: "Denied: the item metadata is missing or malformed.",
@@ -339,17 +340,17 @@ function ruleMatches(rule: CleanRule, principal: CleanPrincipal, item: CleanItem
 
 function decideCleanItem(principal: CleanPrincipal, policy: CleanPolicy, value: unknown): RetrievalDecision {
   const item = cleanItem(value);
-  if (!item) return { allowed: false, reason: REASON.malformedItem };
-  if (!item.path && !item.tags) return { allowed: false, reason: REASON.noMetadata };
-  if (policy.needsPath && !item.path) return { allowed: false, reason: REASON.missingMetadata };
-  if (policy.needsTags && !item.tags) return { allowed: false, reason: REASON.missingMetadata };
+  if (!item) return { allowed: false, reason: RETRIEVAL_RBAC_REASONS.malformedItem };
+  if (!item.path && !item.tags) return { allowed: false, reason: RETRIEVAL_RBAC_REASONS.noMetadata };
+  if (policy.needsPath && !item.path) return { allowed: false, reason: RETRIEVAL_RBAC_REASONS.missingMetadata };
+  if (policy.needsTags && !item.tags) return { allowed: false, reason: RETRIEVAL_RBAC_REASONS.missingMetadata };
   for (const [index, rule] of policy.explicitDeny.entries()) {
     if (ruleMatches(rule, principal, item, policy.hierarchy)) return { allowed: false, reason: `Denied: matched explicit deny rule ${index}.` };
   }
   for (const [index, rule] of policy.allow.entries()) {
     if (ruleMatches(rule, principal, item, policy.hierarchy)) return { allowed: true, reason: `Allowed: matched allow rule ${index}.` };
   }
-  return { allowed: false, reason: REASON.noAllow };
+  return { allowed: false, reason: RETRIEVAL_RBAC_REASONS.noAllow };
 }
 
 /**
@@ -358,9 +359,9 @@ function decideCleanItem(principal: CleanPrincipal, policy: CleanPolicy, value: 
  */
 export function canRetrieveItem(principal: RetrievalPrincipal, itemMeta: RetrievalItemMeta, policy: RetrievalAccessPolicy): RetrievalDecision {
   const cleanP = cleanPrincipal(principal);
-  if (!cleanP) return { allowed: false, reason: REASON.invalidPrincipal };
+  if (!cleanP) return { allowed: false, reason: RETRIEVAL_RBAC_REASONS.invalidPrincipal };
   let cleanPol: CleanPolicy;
-  try { cleanPol = cleanPolicy(policy); } catch { return { allowed: false, reason: REASON.malformedPolicy }; }
+  try { cleanPol = cleanPolicy(policy); } catch { return { allowed: false, reason: RETRIEVAL_RBAC_REASONS.malformedPolicy }; }
   return decideCleanItem(cleanP, cleanPol, itemMeta);
 }
 
@@ -370,6 +371,16 @@ export function canRetrieveItem(principal: RetrievalPrincipal, itemMeta: Retriev
  */
 export function validateRetrievalPolicy(policy: unknown): void {
   cleanPolicy(policy);
+}
+
+/**
+ * Checks the metadata of one retrieval candidate (its id, and its path and tags when given) the way `canRetrieveItem`
+ * reads it and throws a TypeError when it could not be read: a blank or over-long id, a path or tag the filter
+ * refuses, or a shape it does not understand. A candidate whose metadata fails this check is kept back by the filter
+ * whatever the policy says (#159). Nothing is changed.
+ */
+export function validateRetrievalItemMeta(itemMeta: unknown): void {
+  if (!cleanItem(itemMeta)) throw new TypeError("The item metadata is missing or malformed.");
 }
 
 /**
