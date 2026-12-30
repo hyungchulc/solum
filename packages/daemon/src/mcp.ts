@@ -387,11 +387,12 @@ const TOOLS: Record<string, Tool> = {
     },
   },
   scheduler_list: {
-    description: "List scheduled jobs and recent runs.",
+    description: "List the scheduled jobs of Solum and their recent runs. The user's own jobs are not here.",
     properties: {},
+    // What a user has named a job of their own can say more than any agent has to know.
     run: async (_args, ctx) => ({
-      jobs: await ctx.scheduler.listJobs(),
-      runs: await ctx.scheduler.listRuns(20),
+      jobs: (await ctx.scheduler.listJobs()).filter(({ type }) => type !== "own"),
+      runs: (await ctx.scheduler.listRuns(100)).filter(({ jobType }) => jobType !== "own").slice(0, 20),
     }),
   },
   scheduler_run: {
@@ -401,6 +402,7 @@ const TOOLS: Record<string, Tool> = {
     required: ["jobId"],
     run: async (args, ctx, actor, caller) => {
       const id = reqString(args, "jobId");
+      if ((await ctx.scheduler.getJob(id))?.type === "own") throw new Error("Unknown scheduler job: " + id);
       assertStandard(ctx, "run_job", actor, id, `scheduler_run ${id}`);
       return changeFor(ctx, "scheduler_run", { jobId: id }, actor, caller.name ?? optLabel(args, "agent"));
     },
