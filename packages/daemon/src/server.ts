@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
+import { REMOVING, startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -122,7 +122,10 @@ try {
   });
   const workspace = path.resolve(process.env.SOLUM_WORKSPACE_DIR || path.join(os.homedir(), ".solum"));
   if (!stopping) release = await acquireDaemonWorkspace(workspace, progress && { ms: 10_000, waiting: () => progress({ step: "lock" }), stopped: () => stopping });
-  if (!stopping && calledOff) await callOffRestore(workspace, calledOff);
+  if (!stopping && calledOff) {
+    progress!({ step: "open", quiet: REMOVING });
+    await callOffRestore(workspace, calledOff);
+  }
   if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed, progress });
   if (ctx) stopAiInstaller = bindAiInstallerShutdown(ctx);
   if (!stopping && ctx) {

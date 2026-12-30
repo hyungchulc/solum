@@ -13,7 +13,7 @@ import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
-  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
+  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -365,14 +365,15 @@ export async function createSolumContext(
       await clearSamples(workspaceDir);
       await tidySpeechCopies(db);
       new SentLog(db).tidy();
+      options.progress?.({ step: "open", quiet: REMOVING });
       await clearBackupLeftovers(workspaceDir).catch((error: Error) => console.error(`What a backup or a restore has left in the workspace could not be removed yet: ${error.message}`));
       // On a slow or missing disk this can take long, and nothing waits for it.
       void removeCutOff(db);
     }
-    options.progress?.({ step: "memory" });
+    options.progress?.({ step: "memory", quiet: 120 });
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
-    options.progress?.({ step: "start" });
+    options.progress?.({ step: "start", quiet: 60 });
     const scheduler = new SchedulerEngine(db);
     // Before anybody reads how far the last run came. What cannot go back now is tried again before the next pass, and the page says so.
     const setupReady=()=>!options.deferUntilOnboarding||managedSetupReady(db);

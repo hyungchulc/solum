@@ -8,7 +8,7 @@ export interface StartProgress {
   done?: number;
   total?: number;
   percent?: number;
-  /** How much was read, or how large the database is. */
+  /** What was found and read so far, or how large the database is. The app takes a number that moves for a sign of life. */
   bytes?: number;
   /** For so many seconds at most this step cannot say how far it is, because SQLite tells nothing until it is done. */
   quiet?: number;
@@ -17,6 +17,9 @@ export type OnStart = (progress: StartProgress) => void;
 
 /** A slow disk reads 5 MB a second. */
 const quietFor = (bytes: number) => Math.min(1800, 60 + Math.ceil(bytes / 5_000_000));
+
+/** A copy with hundreds of thousands of files takes minutes to remove, and nothing counts them. */
+export const REMOVING = 900;
 
 /** For a step that works on whole databases. One that is not there counts nothing. */
 export function onDatabase(step: StartStep, ...paths: string[]): StartProgress {
@@ -28,11 +31,17 @@ export function onDatabase(step: StartStep, ...paths: string[]): StartProgress {
 export class FileCount {
   private done = 0;
   private read = 0;
+  private seen = 0;
   private readonly all: number;
   constructor(private readonly files: readonly { bytes: number }[], private readonly tell: (progress: Omit<StartProgress, "step">) => void) {
     this.all = files.reduce((sum, { bytes }) => sum + bytes + FileCount.EACH, 0);
   }
   private static readonly EACH = 64 * 1024;
+  /** A file was found, before any is read. That moves no percentage, and shows that something goes on. */
+  found(): void {
+    this.seen++;
+    this.say();
+  }
   bytes(more: number): void {
     this.read += more;
     this.say();
@@ -47,6 +56,6 @@ export class FileCount {
   }
   private say(quiet?: number): void {
     const percent = Math.min(100, Math.floor((this.read + this.done * FileCount.EACH) / this.all * 100));
-    this.tell({ done: this.done, total: this.files.length, percent, bytes: this.read, ...(quiet && { quiet }) });
+    this.tell({ done: this.done, total: this.files.length, percent, bytes: this.seen + this.read, ...(quiet && { quiet }) });
   }
 }

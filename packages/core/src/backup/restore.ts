@@ -21,7 +21,7 @@ import {
   type BackupSummary, type OpenedBackup,
 } from "./backup.js";
 import { ENCRYPTION_KEY, isKey } from "./encryption.js";
-import { FileCount, onDatabase, type OnStart } from "./progress.js";
+import { FileCount, onDatabase, REMOVING, type OnStart } from "./progress.js";
 import { narrower } from "./restoredSettings.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
@@ -256,6 +256,7 @@ export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: st
     const manifest = await verifyFolder(from, { tell });
     if (shown.digest !== manifest.digest) throw stale();
     const copy = `ready-${randomUUID()}`, dir = join(home(workspaceDir), copy);
+    tell?.({ quiet: REMOVING });
     await removeLeftovers(workspaceDir);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     try {

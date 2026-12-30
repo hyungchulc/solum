@@ -6,4 +6,4 @@ export { encryptBackups, encryptionId, stopEncryptingBackups } from "./encryptio
 export * from "./restore.js";
 export { NARROWED_SETTINGS, RESTORED } from "./restoredSettings.js";
 export type { OnStart, StartProgress, StartStep } from "./progress.js";
-export { onDatabase } from "./progress.js";
+export { onDatabase, REMOVING } from "./progress.js";

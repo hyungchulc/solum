@@ -100,7 +100,7 @@ export async function hashFile(path: string, signal?: AbortSignal, read?: (bytes
 const isOfSystem = (name: string, beside: (name: string) => boolean) => /^(\.DS_Store|desktop\.ini|Thumbs\.db)$/i.test(name) || (name.startsWith("._") && beside(name.slice(2)));
 
 /** Every regular file under a folder, in a fixed order, and the links, which are not followed. Not what the system has left there. */
-async function listFiles(root: string): Promise<{ files: string[]; links: string[]; state: string }> {
+async function listFiles(root: string, found?: () => void): Promise<{ files: string[]; links: string[]; state: string }> {
   const files: string[] = [], links: string[] = [], state: string[] = [];
   const walk = async (dir: string) => {
     const entries = (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1)), names = new Set(entries.map(({ name }) => name));
@@ -111,6 +111,7 @@ async function listFiles(root: string): Promise<{ files: string[]; links: string
       else if (entry.isFile()) {
         const { size, mtimeMs } = await lstat(path);
         files.push(path);
+        found?.();
         state.push(`${path}\n${size}\n${mtimeMs}`);
       } else links.push(path);
     }
@@ -648,10 +649,12 @@ const SOUND = "/sound";
  * checked before and has not changed since is not read again.
  */
 export async function verifyFolder(dir: string, { tell, keep }: { tell?: (progress: Omit<StartProgress, "step">) => void; keep?: { file: string; copy: string } } = {}): Promise<StoredManifest> {
+  // Reading the lists themselves takes seconds with hundreds of thousands of files.
+  tell?.({ quiet: 120 });
   const manifest = await readManifest(dir);
   const checked = keep && !manifest.encrypted ? new CheckedFiles(keep.file, keep.copy, manifest.digest) : undefined;
   const count = tell && new FileCount(manifest.files, tell);
-  const { files, links } = await listFiles(dir);
+  const { files, links } = await listFiles(dir, count && (() => count.found()));
   const found = new Set(files.map((path) => posix(relative(dir, path))));
   found.delete(MANIFEST);
   for (const { path, bytes, sha256 } of manifest.files) {
