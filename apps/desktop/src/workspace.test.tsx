@@ -34,6 +34,16 @@ it('sends the workspace of the caller with every request, and only asks which on
   expect([late.status, now.status, headers()]).toEqual(['rejected', 'fulfilled', { 'X-Solum-Workspace': 'two' }])
 })
 
+it('reads CLI probe history and sends an explicitly requested per-CLI probe in the correct workspace',async()=>{
+  const send=sends(()=>new Response('{}'));showWorkspace('one');const one=apiOf('one');const controller=new AbortController()
+  await one.cliProbeHistory(controller.signal);await one.probeCliCapability('claude',controller.signal)
+  expect(send.mock.calls).toEqual([
+    ['/api/cli-permissions/probes',expect.objectContaining({method:'GET',signal:controller.signal,headers:{'X-Solum-Workspace':'one'}})],
+    ['/api/cli-permissions/probe',expect.objectContaining({method:'POST',signal:controller.signal,headers:{'X-Solum-Workspace':'one','X-Solum-Request':'1','Content-Type':'application/json'},body:JSON.stringify({agentId:'claude'})})],
+  ])
+  showWorkspace('two');await expect(one.probeCliCapability('codex')).rejects.toBeInstanceOf(WorkspaceGone);expect(send).toHaveBeenCalledTimes(2)
+})
+
 it('sends the request guard when adding or reloading a memory plugin', async () => {
   const send = sends()
   showWorkspace('one')

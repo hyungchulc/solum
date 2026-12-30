@@ -854,6 +854,19 @@ describe('desktop workflow preservation', () => {
     expect(screen.getByRole('alert').textContent).toBe('Could not reach the server.')
   })
 
+  it('mounts CLI capability checks on Security without starting anything until the user selects Check', async()=>{
+    const history=vi.spyOn(api,'cliProbeHistory').mockResolvedValue({entries:[],limit:50})
+    const probe=vi.spyOn(api,'probeCliCapability').mockResolvedValue({results:[{agentId:'claude',status:'ok',version:'2.1.197',capabilities:{flags:['--permission-mode'],accepts:['auto']},invalidated:true,previousMode:'auto',currentMode:'manual'}]})
+    render(h(SecurityView,{data:fixture(),refresh}))
+    expect(probe).not.toHaveBeenCalled();expect(history).not.toHaveBeenCalled()
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'CLI capability checks'}))})
+    expect(history).toHaveBeenCalledWith(expect.any(AbortSignal));expect(probe).not.toHaveBeenCalled()
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Check CLI capabilities'}))})
+    expect(probe).toHaveBeenCalledExactlyOnceWith('claude',expect.any(AbortSignal))
+    expect(screen.getByText('2.1.197')).toBeTruthy();expect(screen.getByText(/Advertised flags: --permission-mode/)).toBeTruthy()
+    expect(screen.getByText('The outdated stored permission choice was reset to Manual.')).toBeTruthy();expect(history.mock.calls.length).toBeGreaterThan(1)
+  })
+
   it('keeps the security test and exclusion editor functional with a closed audit log', async () => {
     const testGate = vi.spyOn(api, 'testGate').mockResolvedValue({ allowed: false, reason: 'Untrusted source', provenance: 'web', action: 'send_message', target: 'team-chat', checkedAt: '' })
     const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })
