@@ -173,6 +173,23 @@ it('goes from the notice of a job to that run, with what it did and why it was n
   expect(screen.queryByRole('dialog', { name: 'What this run did' })).toBeNull()
 })
 
+it('goes from the answer of a job of the user to that run, which has no list of steps to ask for', async () => {
+  const at = '2026-12-01T09:00:00Z', job = { id: 'own-1', type: 'own' as const, name: 'Plan of the day' }
+  vi.spyOn(api, 'notices').mockResolvedValue({ notices: [{ id: 'run:run-1', at, seen: true, kind: 'job_done', run: 'run-1', job }], unchecked: [] })
+  const run = { id: 'run-1', jobId: 'own-1', jobName: job.name, jobType: 'own' as const, owner: 'solum_daemon' as const, startedAt: at, finishedAt: at, status: 'ok' as const, summary: 'claude answered with 10 characters.', metrics: {}, steps: 1, late: { due: '2026-12-01T08:00:00Z' } }
+  const detail = vi.spyOn(api, 'jobRun').mockResolvedValue({ detail: { id: 'run-1', startedAt: at, run, steps: [{ kind: 'prompt', name: job.name, state: 'ok', summary: run.summary, metrics: {}, log: 'THE ANSWER', hasLog: true }] } } as never)
+  const steps = vi.spyOn(api, 'pipeline').mockRejectedValue(new Error('No steps')), now = await api.bootstrap()
+  vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...now, jobs: [...now.jobs, { ...job, schedule: '@once 2026-12-01T09:00', owner: 'solum_daemon', enabled: false, description: '' }] })
+  vi.spyOn(api, 'ownJobs').mockResolvedValue([])
+  await openApp()
+  fireEvent.click(screen.getByRole('button', { name: /^Notices/ })); fireEvent.click(await screen.findByRole('button', { name: 'Open Scheduler' }))
+  const dialog = await screen.findByRole('dialog', { name: 'What this run did' })
+  expect(await within(dialog).findByText('THE ANSWER')).toBeTruthy()
+  expect(within(dialog).getByText(/^Not on time\. Planned for .* Solum does not know why\.$/)).toBeTruthy()
+  expect(within(dialog).queryByRole('alert')).toBeNull()
+  expect(detail).toHaveBeenCalledWith('own-1', 'run-1'); expect(steps).not.toHaveBeenCalledWith('own-1')
+})
+
 describe('command palette in the app', () => {
   it('opens with Cmd+K from a text field, toggles closed, and restores focus', async () => {
     await openApp()

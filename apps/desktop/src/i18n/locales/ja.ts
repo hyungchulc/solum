@@ -2311,7 +2311,6 @@ export const ja = {
   "It is with the runs of the job, in the Scheduler.": "スケジューラの、ジョブの実行履歴にあります。",
   "Once, on {date}": "{date} に 1 回",
   "Monday to Friday at {time}": "月曜日から金曜日まで {time}",
-  "It ran later than planned, because Solum was not running or had other work at that time.": "その時刻に Solum が動いていなかったか、ほかの作業中だったため、予定より遅れて実行しました。",
   "The answer is a new note in One DB.": "答えは One DB の新しいノートにあります。",
   "The memory could not be read, so the answer is without it.": "メモリを読めなかったため、メモリなしで答えました。",
   "Kept back because of words that you exclude, or because it looks like a secret: {count}.": "除外した言葉があるか、秘密の情報に見えるため送らなかったもの: {count} 件。",

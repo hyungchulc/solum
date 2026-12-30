@@ -351,7 +351,8 @@ it('says why jobs did not run on time, as far as Solum knows, and leads to the r
   ])
   fireEvent.click(screen.getAllByRole('button',{name:'Open Scheduler'})[1]!); await settle()
   expect(go).toHaveBeenLastCalledWith('Scheduler')
-  fireEvent.click(button(/^Notices/));await settle()})
+  fireEvent.click(button(/^Notices/));await settle()
+})
 
 it('tells of new models by name, together when one check has found several, and leads to them',async()=>{
   const found=(id:string,...names:string[]):Notice=>({id,at,seen:false,kind:'new_models',models:names.map(name=>({provider:'codex',name}))})
@@ -364,4 +365,5 @@ it('tells of new models by name, together when one check has found several, and 
   expect(openedModels.take()).toBe(false)
   fireEvent.click(screen.getAllByRole('button',{name:'Look at them'})[0]!); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Models'); expect(see).toHaveBeenCalledExactlyOnceWith(['new-models:2'])
-  expect([openedModels.take(),openedModels.take()]).toEqual([true,false])})
+  expect([openedModels.take(),openedModels.take()]).toEqual([true,false])
+})

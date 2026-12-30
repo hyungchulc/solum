@@ -27,6 +27,9 @@ const highlights = [
 ] as const satisfies readonly {type:string;title:MessageKey;Icon:unknown;metrics:readonly (readonly [string,MessageKey])[]}[]
 const owners = {solum_daemon:'Solum daemon', external_mcp:'External MCP', disabled:'Unassigned'} satisfies Record<SchedulerJob['owner'],MessageKey>
 
+/** A job of the user has one step, which says all of itself. */
+const catalogOf = (type?:SchedulerJob['type']) => type==='own'?[]:undefined
+
 function metric(run:SchedulerRunRecord|undefined,key:string) {
   const value = run?.metrics[key]
   return value===undefined ? '—' : value+(key.endsWith('Pct')?'%':'')
@@ -132,8 +135,8 @@ export function SchedulerView({data,refresh,opened,closeOpened}:ViewProps & {ope
         </table> : <p className="empty">{t('Run a job to see its results here.')}</p>}</div>
       </Disclosure>
     </div>
-    {opened && <RunView key={opened.runId} jobId={opened.jobId} runId={opened.runId} models={data.models} close={()=>closeOpened?.()}/>}
-    {shownRun && <RunView jobId={shownRun.jobId} runId={shownRun.id} catalog={shownRun.jobType==='own'?[]:undefined} models={data.models} close={()=>setShownRun(undefined)}/>}
+    {opened && <RunView key={opened.runId} jobId={opened.jobId} runId={opened.runId} catalog={catalogOf(jobs.find(job=>job.id===opened.jobId)?.type)} models={data.models} close={()=>closeOpened?.()}/>}
+    {shownRun && <RunView jobId={shownRun.jobId} runId={shownRun.id} catalog={catalogOf(shownRun.jobType)} models={data.models} close={()=>setShownRun(undefined)}/>}
     {editing && <ScheduleForm job={editing} timeZone={data.schedulerTimeZone} busy={!!busy} error={error} close={()=>{clear();setEditing(undefined)}}
       save={async schedule=>{if (await run('schedule/'+editing.id,()=>api.schedule(editing.id,schedule))) setEditing(undefined)}}/>}
   </>
