@@ -7,6 +7,7 @@ import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM
 
 import type { DoctorCheck, DoctorMessage, DoctorReport } from "@solum/core";
 export type { DoctorCheck, DoctorReport } from "@solum/core";
+import { speechCopiesLeft } from "./speechCopies.js";
 export interface DoctorOptions {
   workspaceDir?: string; port?: number; full?: boolean;
   /** Supplied only by the daemon route, never by an HTTP body or CLI flag. */
@@ -211,6 +212,8 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
       filesystem = { kind: "unknown", reason: "filesystem type could not be read" };
     }
     checks.push(filesystemCheck(filesystem));
+    // Only a leftover is worth a line. The names stay out of this report, which can be shared.
+    if (await speechCopiesLeft(workspace).catch(() => 0)) checks.push(row("speech.copies", "warn", "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected."));
   }
   const config = workspaceOk ? await database(workspace, checks) : workspaceMissing ? freshConfig() : null;
   checks.push(options.running ? row("port", "pass", "This Solum daemon is responding on the loopback port.") : await portCheck(port));

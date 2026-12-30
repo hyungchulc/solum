@@ -13,7 +13,7 @@ type Detail={kind:'task';receipt:Receipt}|{kind:'inbox';task:Inbox}|{kind:'job';
 
 /** The live row is only a pointer. Read exact local records on user click,
  * never automatically send work, and never retry uncertain execution. */
-export function LiveActivityDetail({item,modelName,onOpenModelSettings}:{item:LiveWork;modelName:(id:string)=>string;onOpenModelSettings?:()=>void}){
+export function LiveActivityDetail({item,modelName,onOpenModelSettings,onOpenRecord}:{item:LiveWork;modelName:(id:string)=>string;onOpenModelSettings?:()=>void;onOpenRecord?:(id:string)=>Promise<unknown>|void}){
   const api=useApi(),{t}=useI18n(),[detail,setDetail]=useState<Detail>(),[problem,setProblem]=useState(''),[valid,setValid]=useState(false),[busy,setBusy]=useState(false),[actionError,setActionError]=useState('')
   const translate=useRef(t);translate.current=t
   const alive=useRef(false),request=useRef<AbortController|undefined>(undefined),actionLock=useRef(false),latest=useRef(item);latest.current=item
@@ -44,23 +44,23 @@ export function LiveActivityDetail({item,modelName,onOpenModelSettings}:{item:Li
     const now=latest.current
     actionLock.current=true;setBusy(true);setValid(false);setActionError('')
     try{
-      if(detail.kind==='inbox'&&now.inboxTaskId===detail.task.id&&(detail.task.state==='claimed'||detail.task.state==='waiting'))await api.cancelInboxTask(detail.task.id)
+      if(detail.kind==='inbox'&&now.inboxTaskId===detail.task.id&&['waiting','claimed','silent'].includes(detail.task.state))await api.cancelInboxTask(detail.task.id)
       else if(detail.kind==='job'&&now.jobId&&now.jobRunId===detail.job.id&&!detail.job.run&&now.status==='running'&&now.stoppable===true)await api.stopExactRun(now.jobId,detail.job.id)
     }catch(error){if(alive.current)setActionError(errorMessage(error))}
     finally{actionLock.current=false;if(alive.current){setBusy(false);await read()}}
   }
-  const canStop=valid&&(detail?.kind==='inbox'&&['waiting','claimed'].includes(detail.task.state)||detail?.kind==='job'&&!detail.job.run&&item.status==='running'&&item.stoppable===true)
+  const canStop=valid&&(detail?.kind==='inbox'&&['waiting','claimed','silent'].includes(detail.task.state)||detail?.kind==='job'&&!detail.job.run&&item.status==='running'&&item.stoppable===true)
   const date=(at:string|undefined)=>at&&new Date(at).toLocaleString()
   if(detail?.kind==='task'&&valid){
     const {run}=detail.receipt
-    return <TaskReceipt proposal={{runId:run.id,recordId:run.recordId,title:item.task,workers:run.plan?.workers.length??detail.receipt.dispatch.workers.length,state:'admitted',start:'not_started'}} detailed onOpenModelSettings={onOpenModelSettings}/>
+    return <TaskReceipt proposal={{runId:run.id,recordId:run.recordId,title:item.task,workers:run.plan?.workers.length??detail.receipt.dispatch.workers.length,state:'admitted',start:'not_started'}} detailed onOpenModelSettings={onOpenModelSettings} onOpenRecord={onOpenRecord}/>
   }
   return <div className="activity-detail-body">
     <p><strong>{t('Model')}:</strong> {item.model?modelName(item.model):item.agent}</p>
-    <p className="muted">{date(item.startedAt)}{item.finishedAt&&' · '+date(item.finishedAt)}</p>
+    <p className="muted">{t('Began')}: <time dateTime={item.startedAt}>{date(item.startedAt)}</time>{item.finishedAt&&<> · {t('Finished')}: <time dateTime={item.finishedAt}>{date(item.finishedAt)}</time></>}</p>
     {!valid&&<p role="status">{t(detail?'Activity status not verified.':'No detailed receipt available yet.')}</p>}
     {(problem||actionError)&&<p role="alert">{problem||actionError}</p>}
-    {detail?.kind==='inbox'&&<><h3>{t('Instructions')}</h3><pre>{detail.task.text}</pre><p>{t('Status')}: {t(detail.task.state==='claimed'?'Running':detail.task.state==='waiting'?'Waiting':detail.task.state==='done'?'Done':detail.task.state==='cancelled'?'Cancelled':'Failed')}</p>
+    {detail?.kind==='inbox'&&<><h3>{t('Instructions')}</h3><pre>{detail.task.text}</pre><p>{t('Status')}: {t(detail.task.state==='claimed'?'Running':detail.task.state==='waiting'?'Waiting':detail.task.state==='silent'?'No word from the agent':detail.task.state==='done'?'Done':detail.task.state==='cancelled'?'Cancelled':'Failed')}</p>
       {!!detail.task.notes.length&&<><h3>{t('Log')}</h3>{detail.task.notes.map((note,index)=><div key={index}><time>{date(note.at)}</time><pre>{note.text}</pre></div>)}</>}
       {detail.task.answer&&<><h3>{t('Results')}</h3><pre>{detail.task.answer.text}</pre></>}
       {!!detail.task.late.length&&<><h3>{t('Late answers')}</h3>{detail.task.late.map((answer,index)=><div key={index}><time>{date(answer.at)}</time><pre>{answer.text}</pre></div>)}</>}

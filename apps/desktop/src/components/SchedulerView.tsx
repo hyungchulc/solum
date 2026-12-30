@@ -57,7 +57,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
 
   return <>
     <div className="page">
-      {paused && <div className="warning rounded-lg p-3 flex flex-wrap items-center gap-3"><p className="me-auto">{t('The schedule of Solum is paused. Its jobs run only when you start them. A job that was already running goes on, and other programs keep their own schedule.')}</p>
+      {paused && <div className="warning rounded-lg p-3 flex flex-wrap items-center gap-3"><p className="me-auto">{t('The schedule of Solum is paused. Its jobs run only when you start them. A job that was already running goes on, except one of an app plugin, and other programs keep their own schedule.')}</p>
         <button className="btn" disabled={!!busy} onClick={()=>void switchAll(true)}><Play/>{t('Go on with the schedule')}</button></div>}
       {error && !editing && <p role="alert">{error}</p>}
       <div className="metric-grid">

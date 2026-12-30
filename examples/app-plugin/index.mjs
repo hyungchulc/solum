@@ -7,6 +7,13 @@ async function makeTask(solum, title) {
   await solum.storage.set("entries", (await entries(solum)).filter((entry) => entry !== title));
 }
 
+async function next(solum) {
+  const [title] = await entries(solum);
+  if (title === undefined) return { message: "Nothing on the list yet." };
+  await makeTask(solum, title);
+  return { message: `Made a task: Read: ${title}` };
+}
+
 /** What the panel shows: always all of it, made anew from what is stored. */
 async function view(solum, note, related = []) {
   const all = await entries(solum);
@@ -33,13 +40,10 @@ async function view(solum, note, related = []) {
 export default {
   commands: {
     open: () => ({ panel: "list" }),
-    async next(solum) {
-      const [title] = await entries(solum);
-      if (title === undefined) return { message: "Nothing on the list yet." };
-      await makeTask(solum, title);
-      return { message: `Made a task: Read: ${title}` };
-    },
+    next,
   },
+  // Every morning, while the user lets the plugin run by itself. The message goes into the history of the scheduler.
+  jobs: { morning: next },
   panels: {
     list: {
       open: (solum) => view(solum),

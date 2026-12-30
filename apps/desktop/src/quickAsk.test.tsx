@@ -43,6 +43,13 @@ describe('Quick Ask compact presentation',()=>{
     expect(await screen.findByText('Fixture question')).toBeTruthy()
     expect(screen.queryByText('Old question')).toBeNull()
   })
+  it('shows the chosen name and icon of the assistant',async()=>{
+    mockHome('key')
+    render(<QuickAskOverlay workspaceKey="key" identity={{assistantName:'Mochi',assistantIcon:'rabbit'}} policyLocalOnly={false} modelDefault="auto" close={vi.fn()}/>)
+    const ask=screen.getByRole('button',{name:'Ask Mochi'})
+    expect(ask.querySelector('[data-assistant-icon="rabbit"]')).toBeTruthy()
+    expect(await screen.findByRole('textbox',{name:'Message Mochi'})).toBeTruthy()
+  })
   it('searches only explicit Apps mode and launches the exactly selected result after syncing draft',async()=>{
     const daemon=mockHome('key')
     mount()

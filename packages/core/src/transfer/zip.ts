@@ -34,6 +34,34 @@ export function safeRelativePath(raw: string): string {
   return parts.join("/").normalize("NFC");
 }
 
+/** A syllable of Korean among letters of two bytes. Japanese has no letter that begins like it. */
+const HANGUL = /^(?:[\x00-\x7f]|[\x81-\xfe][\x00-\xff])*?[\xb0-\xc8][\xa1-\xfe]/;
+const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー]{2}/u;
+
+/**
+ * The names in a zip. The Explorer of a Korean or Japanese Windows writes them in the letters of that system, and leaves out the mark
+ * for UTF-8. A Mac leaves it out too, but writes UTF-8. So the names without the mark are looked at together, because a short one can
+ * be read in more than one way. What cannot be read stays with signs for that.
+ */
+function namesOf(raw: { bytes: Buffer; marked: boolean }[]): string[] {
+  const bare = raw.flatMap(({ bytes, marked }) => (marked ? [] : [bytes]));
+  const fits = (encoding: string) => {
+    const decoder = new TextDecoder(encoding, { fatal: true });
+    try {
+      return bare.map((name) => decoder.decode(name));
+    } catch {
+      return undefined;
+    }
+  };
+  let encoding = "utf-8";
+  if (!fits(encoding)) {
+    if (bare.some((name) => HANGUL.test(name.toString("latin1")))) encoding = "euc-kr";
+    else if (fits("shift_jis")?.some((name) => JAPANESE.test(name))) encoding = "shift_jis";
+  }
+  const decoder = new TextDecoder(encoding);
+  return raw.map(({ bytes, marked }) => (marked ? bytes.toString("utf8") : decoder.decode(bytes)));
+}
+
 const EOCD = 0x06054b50;
 const CENTRAL = 0x02014b50;
 const LOCAL = 0x04034b50;
@@ -56,9 +84,14 @@ export function readZip(data: Uint8Array, odd: string[] = [], budget = { entries
   const count = view.getUint16(end + 10, true);
   let at = view.getUint32(end + 16, true);
   if (count === 0xffff || at === 0xffffffff) throw unreadable();
-  const files: BundleFile[] = [], paths = new Set<string>();
+  const files: BundleFile[] = [], paths = new Set<string>(), raw: { bytes: Buffer; marked: boolean }[] = [];
+  for (let i = 0, next = at; i < count; i++) {
+    if (next + 46 > view.byteLength || view.getUint32(next, true) !== CENTRAL) throw damaged();
+    raw.push({ bytes: Buffer.from(data.subarray(next + 46, next + 46 + view.getUint16(next + 28, true))), marked: !!(view.getUint16(next + 8, true) & 0x800) });
+    next += 46 + view.getUint16(next + 28, true) + view.getUint16(next + 30, true) + view.getUint16(next + 32, true);
+  }
+  const names = namesOf(raw);
   for (let i = 0; i < count; i++) {
-    if (at + 46 > view.byteLength || view.getUint32(at, true) !== CENTRAL) throw damaged();
     const flags = view.getUint16(at + 8, true);
     const method = view.getUint16(at + 10, true);
     const crc = view.getUint32(at + 16, true);
@@ -69,7 +102,7 @@ export function readZip(data: Uint8Array, odd: string[] = [], budget = { entries
     const commentLength = view.getUint16(at + 32, true);
     const external = view.getUint32(at + 38, true);
     const localAt = view.getUint32(at + 42, true);
-    const rawName = Buffer.from(data.subarray(at + 46, at + 46 + nameLength)).toString("utf8");
+    const rawName = names[i]!;
     at += 46 + nameLength + extraLength + commentLength;
     if (rawName.endsWith("/") || (wanted && !wanted(rawName))) continue;
     // Unix symbolic links are stored as files whose content is the target. They are left out.

@@ -79,6 +79,8 @@ export const RESTORED: {
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
       // What Solum calls itself, and how it looks. Neither lets it do anything.
       assistantName: "back", assistantIcon: "back",
+      // How One DB opens.
+      defaultRecordView: "back",
       // Setup is about this computer, and asks what nobody has answered here.
       onboardingCompleted: "now",
     },
@@ -179,6 +181,10 @@ export const RESTORED: {
     "agentInbox.door": "narrower", "agentInbox.keptPorts": "now",
     // The CLIs that new servers are meant for.
     "extensions.choices": "narrower",
+    // Which folders of Apple Notes may be read is a yes for one Mac. No restore brings one back, and the one of now ends with it.
+    "appleNotes.choice": "narrower",
+    // The same for looking people up in Apple Contacts.
+    "appleContacts.connection": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.
     "devices.door": "now",
     // The folder of device sync and the list of downloaded models are of this computer. A restore ends no sync and downloads nothing.
@@ -231,6 +237,8 @@ export const RESTORED: {
     app_plugins: "narrower", app_plugin_storage: "back",
     // A note beside the workspace about a backup that was cut off. It is about this very disk.
     unfinished_backup: "now",
+    // Only in a file of `locks`, which no restore touches. It says which working copy of a recording is Solum's own.
+    speech_copy: "now",
     // A calendar account is off until the user connects it again, because its password is in no backup. What was read from its calendars comes back.
     calendar_accounts: "narrower", calendars: "narrower", calendar_files: "back", calendar_events: "back",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.
@@ -247,12 +255,17 @@ export const RESTORED: {
     agent_asks: "narrower", forest_read_grants: "narrower", forest_read_prompts: "narrower", forest_proposals: "narrower",
     // Every CLI goes back to Manual, see `clearRestoredCliPermissions`. What was probed of it stays as a record.
     cli_permission_presets: "narrower", cli_bypass_consents: "narrower", cli_permission_probes: "back", cli_bypass_audit: "back",
+    // No key for a model company comes back, and no yes to its bill, see `clearRestoredApiKeys`.
+    model_api_keys: "narrower",
     // No start, token, reservation or attempt of the backup comes back, so that no Task runs again or waits for a run that is over.
     task_dispatch_workers: "narrower", task_api_starts: "narrower", task_api_tokens: "narrower", task_api_policy: "now",
     // How the sidebar and the dashboard are laid out. That is only how it looks.
     workspace_layouts: "back",
     // Device sync is not in this build. What it wrote comes back, and it runs nothing.
     sync_links: "back", sync_changed: "back", sync_items: "back", sync_devices: "back", sync_conflicts: "back",
+    // The first-run agent-history bootstrap: staging of this computer's import and what it handed to a local Memory Forest.
+    // Like an import in progress it is not in a backup, and a restore leaves what is here as it is (#622).
+    agent_history_imports: "now", agent_history_records: "now", agent_history_imported: "now",
     // Somebody reads only what both the backup and the workspace of before let them read, see `restoreRights`.
     team_people: "narrower", team_identities: "narrower", team_members: "narrower", team_sources: "narrower", team_entries: "narrower",
     team_made_from: "narrower", team_groups: "narrower", team_access: "narrower", team_checks: "narrower",
