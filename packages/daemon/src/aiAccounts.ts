@@ -1,22 +1,12 @@
 import {
   ACCOUNT_PROGRAMS, accountById, accountIn, accountInUse, accounts, accountStatus, addAccount, chooseAccount, chosenAccount, findExecutable, forgetAccountCheck, getSettings, isAccountProgram,
-  assertExecutionAllowed, OWN_LOGIN, PROGRAM_NAMES, removeAccount, renameAccount, signOutAccount, tidyAccounts, updateSettings, workspaceKey, type AccountProgram, type AccountStatus, type AiAccount, type AiInstallState, type ModelRole, type OneDb,
+  assertExecutionAllowed, OWN_LOGIN, PROGRAM_NAMES, removeAccount, renameAccount, signOutAccount, tidyAccounts, updateSettings, workspaceKey, type AccountStatus, type AiAccount, type AiAccountsOf, type AiInstallState, type ModelRole, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
 import { InputError, reqString, type Input } from "./validate.js";
 
 interface Call { ctx: SolumContext; params: string[]; body: Input; signal: AbortSignal; asked: boolean; taskAuthorized?: boolean }
-
-/** One program with its accounts, as the settings show them. No name or address of the person is in it: only `aiAccountStatus` asks for that. */
-export interface AiAccountsOf {
-  program: AccountProgram;
-  product: string;
-  installed: boolean;
-  /** Which one answers: an id, or "claude@login" for the login of this computer. Null when that cannot be read, and then none does. */
-  answers: string | null;
-  accounts: AiAccount[];
-}
 
 const UI = "desktop_ui";
 /** Only the window itself. Whoever else is on this computer must not lead what the user writes to another account. */

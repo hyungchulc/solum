@@ -19,6 +19,16 @@ export interface AiAccount {
   createdAt: string;
 }
 
+/** One program with its accounts, as the settings show them. No name or address of the person is in it: only `aiAccountStatus` asks for that. */
+export interface AiAccountsOf {
+  program: AccountProgram;
+  product: string;
+  installed: boolean;
+  /** Which one answers: an id, or "claude@login" for the login of this computer. Null when that cannot be read, and then none does. */
+  answers: string | null;
+  accounts: AiAccount[];
+}
+
 const FOLDER = /^(claude|codex)-([0-9a-f]{8})$/, GONE = /^(?:claude|codex)-[0-9a-f]{8}\.gone$/;
 export const ACCOUNT_NAME_MAX = 40;
 

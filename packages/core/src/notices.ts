@@ -1,3 +1,5 @@
+import { accountIn } from "./models/accountIds.js";
+import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
 import type { OneDb } from "./db/oneDb.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
@@ -174,6 +176,6 @@ export class Notices {
     if (!limitWarnings) return [];
     return new LimitLog(this.db).list(now).flatMap(({ model, window, usedPct, reached, resetsAt, at, over, knownAs }): Fresh[] =>
       over || !knownAs || !(reached || (usedPct ?? 0) >= limitWarningPct) ? []
-        : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model, window, usedPct, reached, resetsAt }]);
+        : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model: accountIn(model) ? accountPlace(model, accountIn(model)!.program === "claude" ? "Claude" : "Codex") : model, window, usedPct, reached, resetsAt }]);
   }
 }

@@ -9,6 +9,7 @@ import { useApi } from '../workspace'
 import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
+import { modelName } from '../modelChoice'
 import { errorMessage } from './ui'
 
 interface Given { id: number; about: string; answer: string; modelUsed: string; withheld: number; rules: number[]; sources: TurnSource[]; searched?: string[]; tools: ToolStep[]; leftOut: number }
@@ -126,7 +127,7 @@ export function AnswerSources({ sources, searched, openRecord = () => {} }: { so
 }
 
 export function TurnAnswers({ help, models, openRecord }: { help: ReturnType<typeof useTurnHelp>; models: Bootstrap['models']; openRecord: (id: string) => void }) {
-  const { t, locale } = useI18n(), name = (model: string) => models.find(({ id }) => id === model)?.name ?? model
+  const { t, locale } = useI18n(), name = (model: string) => modelName(models, model, t)
   const show = (item: Given) => <>
     <p className="muted">{t('About “{text}”', { text: item.about.length > 80 ? item.about.slice(0, 80) + '…' : item.about })} · {name(item.modelUsed)}</p>
     <Markdown text={item.answer}/>

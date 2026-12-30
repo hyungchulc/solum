@@ -80,6 +80,8 @@ import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { OnboardingConnections } from '../../../packages/core/src/onboarding/connections'
 import type { AiInstallState } from '../../../packages/core/src/onboarding/install'
+import type { AiAccountsOf } from '../../../packages/core/src/models/aiAccounts'
+import type { AccountStatus } from '../../../packages/core/src/models/accountStatus'
 /** What becomes of a recording by itself. `canAsk` is for one that Solum may still transcribe, while nothing else is transcribed. */
 export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; speech:{here:boolean;canAsk:boolean;progress?:{doneMs:number;totalMs:number}} }
 export type { OnboardingConnections }
@@ -630,6 +632,13 @@ export const api = {
   resumeModelNotices: (provider:string, signal?:AbortSignal) => request<{state:ModelUpdateState}>('models/providers/'+id(provider)+'/mute','DELETE',undefined,signal,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
+  aiAccounts: async (signal?:AbortSignal) => (await request<{programs:AiAccountsOf[]}>('ai-accounts','GET',undefined,signal,ASKED)).programs,
+  addAiAccount: (program:string,name:string) => request<{added:string;programs:AiAccountsOf[]}>('ai-accounts','POST',{program,name},undefined,ASKED),
+  renameAiAccount: async (account:string,name:string) => (await request<{programs:AiAccountsOf[]}>('ai-accounts/'+id(account),'PATCH',{name},undefined,ASKED)).programs,
+  chooseAiAccount: async (account:string) => (await request<{programs:AiAccountsOf[]}>('ai-accounts/choice','POST',{account},undefined,ASKED)).programs,
+  aiAccountStatus: async (account:string,signal?:AbortSignal) => (await request<{status:AccountStatus}>('ai-accounts/'+id(account)+'/status','POST',{},signal,ASKED)).status,
+  signInAiAccount: (account:string) => request<{install:AiInstallState}>('ai-accounts/'+id(account)+'/sign-in','POST',{},undefined,ASKED),
+  removeAiAccount: (account:string) => request<{signedOut:boolean;programs:AiAccountsOf[]}>('ai-accounts/'+id(account),'DELETE',undefined,undefined,ASKED),
   installState: (signal?:AbortSignal) => request<{install:AiInstallState|null}>('onboarding/install','GET',undefined,signal,ASKED),
   installAi: (ai:string) => request<{install:AiInstallState}>('onboarding/install','POST',{id:ai},undefined,ASKED),
   /** Opens the maker's page in the browser, through the program itself. */

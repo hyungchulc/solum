@@ -6,6 +6,7 @@ import { useApi } from '../workspace'
 import { REASONS } from './AnswerRating'
 import { Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
+import { modelName } from '../modelChoice'
 import { Disclosure, errorMessage, Modal, stamp, useAction } from './ui'
 
 /** The answers that the user did not like, with what they were made from, so that it shows whether the model, the rules or the memory was at fault. */
@@ -32,7 +33,7 @@ export function RatedAnswers({ models, open, close }: { models: Bootstrap['model
     {(failure || error) && <p role="alert">{failure || error}</p>}
     {!answers ? !failure && <p role="status">{t('Loading…')}</p> : !answers.length ? <p className="muted">{t('Answers that you give a thumbs down in a chat are listed here.')}</p> : <>
       <ul className="space-y-3">{answers.map(answer => <li key={answer.id} className="card space-y-2">
-        <p className="muted">{[models.find(({ id }) => id === answer.model)?.name ?? answer.model, stamp(answer.updatedAt, locale), answer.reason && t(REASONS[answer.reason])].filter(Boolean).join(' · ')}</p>
+        <p className="muted">{[modelName(models, answer.model, t), stamp(answer.updatedAt, locale), answer.reason && t(REASONS[answer.reason])].filter(Boolean).join(' · ')}</p>
         <p className="font-medium break-words">{answer.question}</p>
         <Disclosure title={t('Answer')}><Markdown text={answer.answer}/></Disclosure>
         {!!answer.pages.length && <Disclosure title={t('Memory pages ({count})', { count: answer.pages.length })}><ul>{answer.pages.map(page => <li key={page} className="break-all">{page}</li>)}</ul></Disclosure>}
