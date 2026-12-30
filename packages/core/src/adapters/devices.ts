@@ -7,6 +7,7 @@ import { applyView, beginsAt, DEFAULT_VIEW, isWithinDays } from "../db/recordVie
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import type { OneDbRecord, RecordStatus } from "../types.js";
+import { DEVICE_FILE_LIMITS, deviceNoteId, DeviceFiles, type DeviceFileState, type NewDeviceFile } from "./deviceFiles.js";
 
 /**
  * The user's own phones and other devices, and how one is let in:
@@ -55,7 +56,7 @@ export const DEVICE_LIMITS = {
 } as const;
 
 /** All that a device can be allowed. Nothing else has a route on its port. */
-export const DEVICE_RIGHTS = ["note", "today", "done", "ahead"] as const;
+export const DEVICE_RIGHTS = ["note", "today", "done", "ahead", "files"] as const;
 export type DeviceRight = typeof DEVICE_RIGHTS[number];
 
 export interface DeviceDoor { enabled: boolean; port: number; /** The https address that leads to the port, such as from Tailscale Serve. */ address: string }
@@ -101,6 +102,8 @@ const nameOf = (text: string) => text.replace(/[\p{C}\p{Z}\s]+/gu, " ").trim();
 export class Devices {
   private code?: { hash: Buffer; from: number };
   private readonly asked = new Map<string, WaitingDevice & { hash: Buffer; from: number }>();
+  /** What devices send with a note. */
+  readonly files: DeviceFiles;
   /** One for each device, by its id. */
   private readonly wished = new Map<string, { id: string; more: DeviceRight[]; from: number }>();
   /** Since when the user is not asked, by the device and the right. */
@@ -110,6 +113,7 @@ export class Devices {
     db.sqlite.exec(TABLES);
     // Since when it has each right, as JSON, and null for one that it only has asked for. A device of before has none, and has had all since it was paired.
     addColumn(db, "devices", "rights", "TEXT");
+    this.files = new DeviceFiles(db, now, (device) => this.used(device));
   }
 
   // The user, in the app
@@ -160,7 +164,12 @@ export class Devices {
   refuse(id: string): boolean { return this.asked.delete(id); }
 
   /** Its token is worth nothing from this moment on. */
-  end(id: string): boolean { this.wished.delete(id); return this.db.sqlite.prepare("DELETE FROM devices WHERE id = ?").run(id).changes > 0; }
+  end(id: string): boolean {
+    this.wished.delete(id);
+    const ended = this.db.sqlite.prepare("DELETE FROM devices WHERE id = ?").run(id).changes > 0;
+    this.files.sweep();
+    return ended;
+  }
 
   /** What devices that are let in ask for. */
   wishes(): DeviceWish[] {
@@ -194,7 +203,9 @@ export class Devices {
     const device = this.get(id);
     if (!device) return null;
     if (on && !device.may.includes(right) && !device.mayNot.includes(right)) throw new TypeError("This device has not asked for that.");
-    return this.change(id, [right], on);
+    const changed = this.change(id, [right], on);
+    if (!on && right === "files") this.files.sweep();
+    return changed;
   }
 
   private change(id: string, rights: readonly DeviceRight[], on: boolean): Device | null {
@@ -279,7 +290,7 @@ export class Devices {
     if (text.length > DEVICE_LIMITS.note) throw new TypeError(`A note can have at most ${DEVICE_LIMITS.note} characters.`);
     const note = buildQuickCaptureRecord({ type: "note", text: text.replaceAll("\0", "") });
     if (!note) throw new TypeError("text must not be empty.");
-    const id = `device-${hash(JSON.stringify([device, key, text])).toString("hex").slice(0, 32)}`;
+    const id = deviceNoteId(device, key, text);
     this.db.transaction(() => {
       const { sqlite } = this.db;
       if (sqlite.prepare("SELECT 1 FROM records WHERE id = ?1 UNION ALL SELECT 1 FROM trash WHERE json_extract(record, '$.id') = ?1").get(id)) return;
@@ -287,6 +298,15 @@ export class Devices {
       this.used({ id: device, name });
     });
     return { saved: id };
+  }
+
+  /** The beginning of a file, see `DeviceFiles`. Its note is like the one of `writeNote`, and the same one when key and text are the same. */
+  startFile(device: Pick<Device, "id" | "name">, file: NewDeviceFile): DeviceFileState {
+    checkKey(file.key);
+    if (file.note !== undefined) checkKey(file.note);
+    if ((file.text?.length ?? 0) > DEVICE_LIMITS.note) throw new TypeError(`A note can have at most ${DEVICE_LIMITS.note} characters.`);
+    if (!file.name.trim() || file.name.length > DEVICE_FILE_LIMITS.name) throw new TypeError(`name must have 1 to ${DEVICE_FILE_LIMITS.name} characters.`);
+    return this.files.start(device, file);
   }
 
   /** Open tasks and events up to the end of this day, by the clock of this computer. Titles and times only. */
@@ -384,7 +404,7 @@ export class Devices {
 /** In a database that a restore has put in place. A device of then can have been ended since, so none is let in, and the door is closed. */
 export function endRestoredDevices(sqlite: DatabaseSync): void {
   sqlite.prepare("DELETE FROM settings WHERE key = ?").run(DOOR_KEY);
-  for (const table of ["device_requests", "devices"]) if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table)) sqlite.exec(`DELETE FROM ${table}`);
+  for (const table of ["device_uploads", "device_requests", "devices"]) if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table)) sqlite.exec(`DELETE FROM ${table}`);
 }
 
 /** Without a path, because the routes of the device are put behind it. */

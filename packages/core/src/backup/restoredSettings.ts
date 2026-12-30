@@ -242,7 +242,7 @@ export const RESTORED: {
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",
     // A phone or another device is let in again by hand, see `endRestoredDevices`.
-    devices: "narrower", device_requests: "narrower",
+    devices: "narrower", device_requests: "narrower", device_uploads: "narrower",
     // App plugins are all off until the user has looked at each of them again. What they have stored comes back.
     app_plugins: "narrower", app_plugin_storage: "back",
     // A note beside the workspace about a backup that was cut off. It is about this very disk.

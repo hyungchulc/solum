@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
 import http from "node:http";
 import type { Socket } from "node:net";
-import { BRIDGE_PORT, DEVICE_RIGHTS, reasonOf, textOf, told, type DeviceDoor, type DeviceRight, type Devices, type SolumText } from "@solum/core";
+import { BRIDGE_PORT, DEVICE_RIGHTS, DeviceFileRefusal, reasonOf, textOf, told, type DeviceDoor, type DeviceFileWhy, type DeviceRight, type Devices, type SolumText } from "@solum/core";
 import { Brake, INBOX_SERVER_LIMITS, readBody, Refused } from "./inboxServer.js";
-import { asObject, InputError, optBoolean, optStrings, reqString, type Input } from "./validate.js";
+import { asObject, InputError, optBoolean, optString, optStrings, reqString, type Input } from "./validate.js";
 
 /** Connections, times and tries are those of the inbox for agents. */
 const { connections: MOST, headersMs, requestMs, connectionMs, wrong, requests } = INBOX_SERVER_LIMITS;
+/** Only for a part of a file, and only when its token is good. It may take long, but not stand still. */
+export const FILE_PART_MS = { whole: 10 * 60_000, still: 30_000 } as const;
+const HOUR = 60 * 60_000;
 type Known = NonNullable<ReturnType<Devices["whose"]>>;
 
 /** All that a paired device can do, each with the right that it needs. What is not here does not exist for it. */
@@ -14,6 +17,13 @@ const ROUTES: Record<string, { method: "GET" | "POST"; right: DeviceRight; run(d
   "/v1/note": { method: "POST", right: "note", run: (devices, device, body) => devices.writeNote(device, { text: reqString(body, "text"), key: reqString(body, "key") }) },
   "/v1/today": { method: "GET", right: "today", run: (devices, device) => devices.dueToday(device) },
   "/v1/ahead": { method: "GET", right: "ahead", run: (devices, device) => devices.ahead(device) },
+  "/v1/files": {
+    method: "POST", right: "files", run: (devices, device, body) => {
+      const { size } = body;
+      if (typeof size !== "number") throw new InputError("size must be a number.");
+      return devices.startFile(device, { key: reqString(body, "key"), name: reqString(body, "name"), size, text: optString(body, "text"), note: optString(body, "note"), keepPlace: optBoolean(body, "keepPlace") });
+    },
+  },
   "/v1/done": {
     method: "POST", right: "done", run: (devices, device, body) => {
       const done = optBoolean(body, "done");
@@ -22,6 +32,10 @@ const ROUTES: Record<string, { method: "GET" | "POST"; right: DeviceRight; run(d
     },
   },
 };
+
+/** One file that is on its way: how far it is, the next part of it, its end, or that it is not to come any more. */
+const FILE = /^\/v1\/files\/([0-9a-f]{32})(\/done)?$/;
+const FILE_STATUS: Record<DeviceFileWhy, number> = { gone: 404, offset: 409, damaged: 409, too_large: 413, place: 415, too_many: 429, day_full: 429, no_room: 507 };
 
 /** An app that is newer than this Solum hears what it can ask for. */
 class UnknownRight extends InputError {}
@@ -58,6 +72,11 @@ export class DeviceServer {
   private readonly brakes = new Map<string, Brake>();
   /** The connections, oldest first, and the device that has shown its token on one. */
   private readonly connections = new Map<Socket, string | undefined>();
+  /** When a connection is cut off: `whole`, and `asked` while its request is still coming. */
+  private readonly clocks = new WeakMap<Socket, { whole?: NodeJS.Timeout; asked?: NodeJS.Timeout }>();
+  private tidy?: NodeJS.Timeout;
+  /** Tests wait shorter. */
+  partMs: { whole: number; still: number } = FILE_PART_MS;
 
   constructor(private readonly devices: Devices, /** The port of the app. */ private readonly taken: () => number) {}
 
@@ -68,6 +87,9 @@ export class DeviceServer {
 
   /** Only solumd calls this, when it starts. A problem is shown to the user and stops nothing else. */
   start(): Promise<void> {
+    // Also while the door is closed. After a restore, this is where files go that were on their way before it.
+    const sweep = () => { try { this.devices.files.sweep(); } catch (error) { console.error(`Files that devices did not finish could not be removed yet: ${(error as Error).message}`); } };
+    if (!this.closed) { sweep(); this.tidy ??= setInterval(sweep, HOUR).unref(); }
     return this.oneByOne(async () => {
       const { enabled, port } = this.devices.door();
       if (enabled) await this.open(port).catch((error: Error) => { this.problem = error; });
@@ -96,6 +118,7 @@ export class DeviceServer {
 
   async close(): Promise<void> {
     this.closed = true;
+    clearInterval(this.tidy);
     this.shut();
     await this.last;
     this.shut();
@@ -116,7 +139,8 @@ export class DeviceServer {
   private async open(port: number) {
     const address = this.server?.address();
     if (address && typeof address === "object" && address.port === port) return;
-    const server = http.createServer({ headersTimeout: headersMs, requestTimeout: requestMs, connectionsCheckingInterval: 1_000, maxHeaderSize: 16_384 });
+    // Node has one time for all requests, so it is the one of a part of a file. `take` and `handle` cut off every other one much earlier.
+    const server = http.createServer({ headersTimeout: headersMs, requestTimeout: this.partMs.whole, connectionsCheckingInterval: 1_000, maxHeaderSize: 16_384 });
     // So that a tunnel that keeps connections cannot mix two devices, and ending one cuts off only its own.
     server.maxRequestsPerSocket = 1;
     server.on("connection", (socket) => this.take(socket)).on("request", (req, res) => void this.handle(req, res, server));
@@ -139,20 +163,36 @@ export class DeviceServer {
       this.connections.delete(oldest);
     }
     this.connections.set(socket, undefined);
-    const timer = setTimeout(() => socket.destroy(), connectionMs);
-    socket.on("error", () => {}).on("close", () => { clearTimeout(timer); this.connections.delete(socket); });
+    const clocks = { whole: setTimeout(() => socket.destroy(), connectionMs), asked: undefined };
+    this.clocks.set(socket, clocks);
+    socket.on("error", () => {}).on("close", () => { clearTimeout(clocks.whole); clearTimeout(clocks.asked); this.connections.delete(socket); });
+  }
+
+  /** Another end for this connection. `still` is how long nothing may come. */
+  private clock(socket: Socket, whole: number, still = 0) {
+    const clocks = this.clocks.get(socket)!;
+    clearTimeout(clocks.whole); clearTimeout(clocks.asked);
+    clocks.whole = setTimeout(() => socket.destroy(), whole);
+    socket.setTimeout(still, still ? () => socket.destroy() : undefined);
   }
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse, server: http.Server) {
     let status = 200, body: object, headers: http.OutgoingHttpHeaders = {};
+    const clocks = this.clocks.get(req.socket)!, over = setTimeout(() => req.socket.end("HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n", () => req.socket.destroy()), requestMs);
+    clocks.asked = over;
+    req.once("end", () => clearTimeout(over));
     try {
       body = await this.answer(req, server);
     } catch (error) {
       if (this.server !== server || req.socket.destroyed) { req.socket.destroy(); return; }
       if (error instanceof Refused) ({ status, headers } = error);
-      else if (error instanceof InputError || error instanceof TypeError) status = 400;
+      else if (error instanceof DeviceFileRefusal) {
+        status = FILE_STATUS[error.why];
+        if (error.more.again !== undefined) headers = { "Retry-After": `${Math.ceil(error.more.again / 1000)}` };
+      } else if (error instanceof InputError || error instanceof TypeError) status = 400;
       else { console.error(error); status = 500; }
-      body = { error: status === 500 ? "Internal error." : (error as Error).message, ...(error instanceof UnknownRight && { knows: DEVICE_RIGHTS }) };
+      body = { error: status === 500 ? "Internal error." : (error as Error).message, ...(error instanceof UnknownRight && { knows: DEVICE_RIGHTS }),
+        ...(error instanceof DeviceFileRefusal && { why: error.why, ...(error.more.at !== undefined && { at: error.more.at }) }) };
     }
     const text = JSON.stringify(body), always = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" };
     // The device has kept the answer with this mark, so it need not come again over a phone line when nothing is different.
@@ -187,19 +227,49 @@ export class DeviceServer {
       return device.waits ? { state: "waiting" } : this.standing(device);
     }
     if (device.waits) throw new Refused(403, "The user has not said yes yet.");
+    const file = FILE.exec(path);
+    if (file) return this.file(req, server, token!, device, file[1]!, !!file[2]);
     const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : undefined, wishes = path === "/v1/rights";
     if (!route && !wishes) throw new Refused(404, "There is nothing here.");
     only(req, route?.method ?? "POST");
     const body = req.method === "POST" ? jsonOf(await readBody(req)) : {};
-    // The user can have ended the device or closed the door meanwhile. After this line, nothing waits before it is done.
+    // After this line, nothing waits before it is done. Asking for a right needs none.
+    const now = this.isStill(server, token!, device, route?.right);
+    return route ? route.run(this.devices, now, body) : this.wish(now, body);
+  }
+
+  /** The user can have ended the device, taken the right or closed the door since the request began. */
+  private isStill(server: http.Server, token: string, { id }: Known, right?: DeviceRight): Known {
     if (this.server !== server) throw new Refused(503, "The door for devices is closed.");
-    const now = this.devices.whose(token!);
-    if (now?.id !== device.id) throw this.stranger();
-    // Asking for a right needs none.
-    if (!route) return this.wish(now, body);
-    if (!now.may.includes(route.right)) throw new Refused(403, "The user has not allowed this device to do that.");
-    this.devices.seen(now.id);
-    return route.run(this.devices, now, body);
+    const now = this.devices.whose(token);
+    if (now?.id !== id) throw this.stranger();
+    if (right && !now.may.includes(right)) throw new Refused(403, "The user has not allowed this device to do that.");
+    if (right) this.devices.seen(id);
+    return now;
+  }
+
+  private async file(req: http.IncomingMessage, server: http.Server, token: string, device: Known, id: string, done: boolean): Promise<object> {
+    const { files } = this.devices, { socket } = req;
+    if (done) {
+      only(req, "POST");
+      const body = jsonOf(await readBody(req)), { size } = body, sha256 = reqString(body, "sha256");
+      if (typeof size !== "number" || !/^[0-9a-f]{64}$/i.test(sha256)) throw new InputError("size and sha256 must be those of the whole file.");
+      const now = this.isStill(server, token, device, "files");
+      // To read a large file once more takes a moment.
+      this.clock(socket, this.partMs.whole);
+      return files.finish(now, id, { size, sha256 }, () => this.server === server);
+    }
+    only(req, "GET", "PUT", "DELETE");
+    const now = this.isStill(server, token, device, "files");
+    if (req.method === "GET") return files.state(now, id);
+    if (req.method === "DELETE") { files.cancel(now, id); return { id, state: "gone" }; }
+    const at = Number(/^\d{1,12}$/.exec(new URL(`http://127.0.0.1${req.url}`).searchParams.get("at") ?? "")?.[0] ?? NaN);
+    if (Number.isNaN(at)) throw new InputError("at must say from which byte on this is.");
+    this.clock(socket, this.partMs.whole, this.partMs.still);
+    try {
+      // The connection stays when a part is refused, so that the device hears why.
+      return await files.take(now, id, at, { bytes: req.iterator({ destroyOnReturn: false }), stop: () => socket.destroy() });
+    } finally { this.clock(socket, connectionMs); }
   }
 
   /** How it stands with a device that is let in. */
@@ -236,8 +306,8 @@ export class DeviceServer {
   }
 }
 
-function only({ method: used }: http.IncomingMessage, method: string) {
-  if (used !== method) throw new Refused(405, `Use ${method}.`, { Allow: method });
+function only({ method: used }: http.IncomingMessage, ...methods: string[]) {
+  if (!methods.includes(used!)) throw new Refused(405, `Use ${methods.join(" or ")}.`, { Allow: methods.join(", ") });
 }
 
 /** A proxy on the way that packs answers marks an ETag as weak. */

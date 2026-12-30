@@ -263,6 +263,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes",
   // By which a request that a paired device sends again is known: hashes, and nothing for the user. What came of each is in the history of its record.
   "device_requests",
+  // Files that a paired device is sending: what is not whole yet, and by which one is known that is sent again. What was saved is a file of its note.
+  "device_uploads",
   // For which model companies there is a key, by the name of the key in the keychain, and which of their models were chosen. The yes to the bill counts only here (#516).
   "model_api_keys",
   // Connector states and granted scopes. Tokens are not in a backup either, and a restore starts the connector over (#521).

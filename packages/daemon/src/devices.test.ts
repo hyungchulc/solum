@@ -1,16 +1,17 @@
-import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { DEVICE_LIMITS, Devices, OneDb, type PermissionList, type PermissionLogEntry } from "@solum/core";
+import { DEVICE_FILE_LIMITS, DEVICE_LIMITS, Devices, OneDb, type PermissionList, type PermissionLogEntry } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { INBOX_SERVER_LIMITS } from "./inboxServer.js";
 
 const NAME = "my-mac.tail1234.ts.net", ADDRESS = `https://${NAME}:9443`;
 /** All that a device can ask for. */
-const KNOWS = ["note", "today", "done", "ahead"];
+const KNOWS = ["note", "today", "done", "ahead", "files"];
 let workspaceDir: string, ctx: SolumContext, server: http.Server, port: number, said: string[];
 const freePort = () => new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
 
@@ -53,7 +54,7 @@ function device(method: string, route: string, { token, body, headers = {} }: { 
       let raw = ""; res.setEncoding("utf8").on("data", (chunk) => { raw += chunk; }).on("end", () => resolve({ status: res.statusCode!, headers: res.headers, data: raw ? JSON.parse(raw) : undefined }));
     });
     req.on("error", reject);
-    req.end(body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body));
+    req.end(body === undefined ? undefined : typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body));
   });
 }
 const open = () => ok("PATCH", "devices", { enabled: true, port, address: `${ADDRESS}/` });
@@ -503,5 +504,252 @@ describe("the user's own devices", () => {
     expect([kept(), devices.checkOff(phone, { id: task.id, done: true, key: "k" }).state, kept()]).toEqual([DEVICE_LIMITS.requests, "done", DEVICE_LIMITS.requests]);
     devices.end("d1"); expect(kept()).toBe(0);
     db.close();
+  });
+});
+
+/** 8 by 8 points on their side, with a made-up place in Exif, XMP and a comment. */
+const PHOTO = Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/4QB4RXhpZgAATU0AKgAAAAgAAwEOAAIAAAAHAAAAMgESAAMAAAABAAYAAIglAAQAAAABAAAAOgAAAABTRUNSRVQAAAACAAEAAgAAAAJOAAAAAAIABQAAAAMAAABYAAAAAAAAADsAAAABAAAAEwAAAAEAAAAtAAAAAf/hAHpodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvADx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iPjxleGlmOkdQU0xhdGl0dWRlPlNFQ1JFVDwvZXhpZjpHUFNMYXRpdHVkZT48L3g6eG1wbWV0YT7//gAIU0VDUkVU/9sAQwAQCwwODAoQDg0OEhEQExgoGhgWFhgxIyUdKDozPTw5Mzg3QEhcTkBEV0U3OFBtUVdfYmdoZz5NcXlwZHhcZWdj/9sAQwEREhIYFRgvGhovY0I4QmNjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2Nj/8AAEQgACAAIAwEiAAIRAQMRAf/EABUAAQEAAAAAAAAAAAAAAAAAAAAE/8QAGBABAAMBAAAAAAAAAAAAAAAAAAQFIjH/xAAVAQEBAAAAAAAAAAAAAAAAAAACBP/EABsRAAIBBQAAAAAAAAAAAAAAAAMEAAESEyEx/9oADAMBAAIRAxEAPwCSBScyAnKwS7saLRcNNz//2Q==", "base64");
+/** The same with `size` bytes: what a phone puts into a photo goes on after the tables. */
+function photoOf(size: number): Buffer {
+  const at = PHOTO.indexOf(Buffer.from([0xff, 0xda])) + 14, more = Buffer.alloc(size - PHOTO.length);
+  // No 0xff in it, which would be a marker.
+  for (let i = 0; i < more.length; i++) more[i] = (i * 31 + (i >> 8)) % 255;
+  return Buffer.concat([PHOTO.subarray(0, at), more, PHOTO.subarray(at)]);
+}
+
+describe("photos and files from a device", () => {
+  const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex"), incoming = () => readdir(path.join(workspaceDir, "incoming")).catch(() => [] as string[]);
+  const begin = (token: string, bytes: Buffer | number, more: object = {}) => device("POST", "/v1/files", { token, body: { key: crypto.randomUUID(), name: "IMG_1.jpg", size: typeof bytes === "number" ? bytes : bytes.length, ...more } });
+  const part = (token: string, id: string, at: number, bytes: Buffer) => device("PUT", `/v1/files/${id}?at=${at}`, { token, body: bytes });
+  const end = (token: string, id: string, bytes: Buffer) => device("POST", `/v1/files/${id}/done`, { token, body: { size: bytes.length, sha256: sha(bytes) } });
+  const look = (token: string, id: string) => device("GET", `/v1/files/${id}`, { token });
+  async function send(token: string, bytes: Buffer, more: object = {}) {
+    const { data, status } = await begin(token, bytes, more);
+    if (status !== 200 || data.state === "saved") return { status, data };
+    const sent = await part(token, data.id, data.at, bytes);
+    return sent.status === 200 ? end(token, data.id, bytes) : sent;
+  }
+  const kept = async (note: string) => Promise.all(ctx.db.getRecord(note)!.attachments.map(async ({ name, mimeType, kind, sizeBytes, relativePath }) => ({ name, mimeType, kind, sizeBytes, relativePath, bytes: await readFile(path.join(workspaceDir, relativePath)) })));
+  /** A part of which only `until` bytes are sent, and then the connection is gone. */
+  async function breaks(token: string, id: string, at: number, bytes: Buffer, until: number) {
+    const socket = net.connect(port, "127.0.0.1").on("error", () => {});
+    socket.write(`PUT /v1/files/${id}?at=${at} HTTP/1.1\r\nHost: ${NAME}\r\nAuthorization: Bearer ${token}\r\nContent-Length: ${bytes.length - at}\r\n\r\n`);
+    socket.write(bytes.subarray(at, until));
+    await vi.waitFor(async () => expect((await stat(path.join(workspaceDir, "incoming", `${id}.part`))).size).toBe(until));
+    return socket;
+  }
+
+  it("has a photo of 10 MB once and whole after three broken connections, without its place, in the note that was written with it", async () => {
+    await open();
+    const { token } = await pair({ may: ["files"] }), bytes = photoOf(10_000_000), said = { key: "k1", text: "The harbor #trip\nat noon" };
+    const { data: { id, at, until } } = await begin(token, bytes, said);
+    expect([at, Date.parse(until) - Date.now() > 23 * 3_600_000]).toEqual([0, true]);
+    let from = 0;
+    for (const to of [3_000_001, 3_000_002, 7_500_000]) {
+      const socket = await breaks(token, id, from, bytes, to);
+      // Once the phone comes again before solumd has noticed anything.
+      if (to !== 7_500_000) socket.destroy();
+      from = (await look(token, id)).data.at;
+      expect(from).toBe(to);
+    }
+    // The answer to the start says the same, and a part for another place is not taken.
+    expect((await begin(token, bytes, said)).data).toMatchObject({ id, state: "open", at: from });
+    expect(await part(token, id, 5, Buffer.from("x"))).toMatchObject({ status: 409, data: { why: "offset", at: from } });
+    expect((await end(token, id, bytes)).data).toMatchObject({ why: "offset", at: from });
+    expect((await part(token, id, from, bytes.subarray(from))).data).toMatchObject({ state: "open", at: bytes.length });
+    // Its end, twice at once, and all of it once more from a queue that has heard nothing.
+    const [first, twice] = await Promise.all([end(token, id, bytes), end(token, id, bytes)]), again = [await end(token, id, bytes), await begin(token, bytes, said), await part(token, id, 0, bytes)];
+    expect(first).toMatchObject({ status: 200, data: { id, state: "saved", at: bytes.length } });
+    for (const answer of [twice, ...again]) expect(answer.data).toEqual(first.data);
+    const [note, ...others] = notes(); expect(others).toEqual([]);
+    expect(note).toMatchObject({ id: first.data.saved, title: "The harbor", body: "at noon", tags: ["trip"], status: "inbox", provenance: "user_direct", properties: { device: "Phone" } });
+    const [file, ...more] = await kept(note!.id); expect(more).toEqual([]);
+    expect(file).toMatchObject({ name: "IMG_1.jpg", mimeType: "image/jpeg", kind: "image", sizeBytes: file!.bytes.length, relativePath: expect.stringMatching(/^uploads\/[\w-]{36}-from-device\.jpg$/) });
+    // The picture is every byte of it, and the place is in none.
+    const scan = (b: Buffer) => b.subarray(b.indexOf(Buffer.from([0xff, 0xda])));
+    expect(scan(file!.bytes).equals(scan(bytes))).toBe(true);
+    // The last one is where the GPS part begins in Exif.
+    for (const place of ["SECRET", "GPS", "xmpmeta", "\x88\x25\0\x04"]) expect([place, bytes.includes(place, 0, "latin1"), file!.bytes.includes(place, 0, "latin1")]).toEqual([place, true, false]);
+    expect(await incoming()).toEqual([]);
+    // The app shows it as every picture.
+    const shown = JSON.stringify(await ok("GET", `attachments/${ctx.db.getRecord(note!.id)!.attachments[0]!.id}/image`));
+    expect([shown.includes("image/jpeg"), shown.includes(file!.bytes.toString("base64"))]).toEqual([true, true]);
+    // The text of the note is not kept a second time.
+    expect(ctx.db.sqlite.prepare("SELECT name, note, text FROM device_uploads").all().map((row) => ({ ...row }))).toEqual([{ name: "", note: "", text: "" }]);
+  });
+
+  it("takes a file once more from the beginning when it is not the one that was sent", async () => {
+    await open();
+    const { token } = await pair({ may: ["files"] }), { data: { id } } = await begin(token, PHOTO), wrong = Buffer.from(PHOTO); wrong[300]! ^= 1;
+    await part(token, id, 0, wrong);
+    expect(await end(token, id, PHOTO)).toMatchObject({ status: 409, data: { why: "damaged", at: 0 } });
+    expect(notes()).toEqual([]);
+    await part(token, id, 0, PHOTO);
+    expect((await end(token, id, PHOTO)).data.state).toBe("saved");
+    expect(notes()).toMatchObject([{ title: "IMG_1.jpg", body: "" }]);
+  });
+
+  it("puts several files into one note, also one that was sent before, and loses none when that note was deleted", async () => {
+    await open();
+    const { token } = await pair({ may: ["note", "files"] }), said = { text: "Receipts", note: "n1" }, written = (await note(token, "Receipts", "n1")).data.saved;
+    const all = [await send(token, PHOTO, { ...said, key: "a" }), await send(token, Buffer.from("%PDF-1.7 a bill"), { ...said, key: "b", name: "bill.pdf" })];
+    expect(all.map(({ data }) => data.saved)).toEqual([written, written]);
+    expect((await kept(written)).map(({ name, mimeType, kind }) => [name, mimeType, kind])).toEqual([["IMG_1.jpg", "image/jpeg", "image"], ["bill.pdf", "application/pdf", "file"]]);
+    await ok("DELETE", `records/${written}`);
+    const late = (await send(token, PHOTO, { ...said, key: "c" })).data.saved;
+    expect([late === written, notes().map(({ id, title }) => [id, title]), (await kept(late)).length]).toEqual([false, [[late, "Receipts"]], 1]);
+    // And one that is sent again after its note is gone does not come back.
+    await ok("DELETE", `records/${late}`);
+    expect((await send(token, PHOTO, { ...said, key: "c" })).data).toMatchObject({ state: "saved", saved: late });
+    expect(notes()).toEqual([]);
+  });
+
+  it("says why it does not take a file, and leaves nothing of it", async () => {
+    await open();
+    const { token } = await pair({ may: ["files"] }), { files } = ctx.devices, disk = { ...files.disk };
+    expect(await begin(token, DEVICE_FILE_LIMITS.file + 1)).toMatchObject({ status: 413, data: { why: "too_large" } });
+    for (const body of [{ size: 0 }, { size: 1.5 }, { size: "9" }, { name: " " }, { name: "x".repeat(201) }, { key: "" }, { note: " " }, { text: "x".repeat(DEVICE_LIMITS.note + 1) }, { keepPlace: "yes" }]) expect((await begin(token, PHOTO, body)).status, JSON.stringify(body).slice(0, 60)).toBe(400);
+    // A disk that is full at the start, one that gets full in the middle, and one that is full when the photo is written without its place.
+    files.disk.free = () => DEVICE_FILE_LIMITS.room + 2 * PHOTO.length - 1;
+    expect(await begin(token, PHOTO)).toMatchObject({ status: 507, data: { why: "no_room" } });
+    files.disk.free = disk.free;
+    const large = photoOf(3_000_000), { data: { id } } = await begin(token, large);
+    files.disk.write = async (file, bytes, at) => { if (at > 1_000_000) throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" }); return disk.write(file, bytes.subarray(0, 10_000), at); };
+    expect(await part(token, id, 0, large)).toMatchObject({ status: 507, data: { why: "no_room", error: "There is not enough free space on the computer." } });
+    files.disk.write = disk.write;
+    expect([await incoming(), (await look(token, id)).status]).toEqual([[], 404]);
+    const second = (await begin(token, large)).data.id; await part(token, second, 0, large);
+    files.disk.free = () => 0;
+    expect([(await end(token, second, large)).data.why, await incoming(), await readdir(path.join(workspaceDir, "uploads")).catch(() => [])]).toEqual(["no_room", [], []]);
+    files.disk.free = disk.free;
+    // More than was said, and more at once than a device can have.
+    const third = (await begin(token, 10)).data.id;
+    expect((await part(token, third, 0, large)).data.why).toBe("too_large");
+    await device("DELETE", `/v1/files/${third}`, { token }); expect((await look(token, third)).status).toBe(404);
+    for (let i = 0; i < DEVICE_FILE_LIMITS.open; i++) expect((await begin(token, 10)).status).toBe(200);
+    expect(await begin(token, 10)).toMatchObject({ status: 429, data: { why: "too_many" } });
+    expect(notes()).toEqual([]);
+    expect(said.join()).not.toContain("space");
+  });
+
+  it("takes only so much from one device in a day, and says when there is more", async () => {
+    await open();
+    const { id, token } = await pair({ may: ["files"] }), other = await pair({ name: "Tablet", may: ["files"] }), hour = 3_600_000, now = Date.now();
+    const add = ctx.db.sqlite.prepare("INSERT INTO device_uploads (id, device_id, size, started_at, name, note, text, keep_place, saved) VALUES (?, ?, ?, ?, '', '', '', 0, 'n')");
+    add.run("a".repeat(32), id, 600_000_000, now - 20 * hour); add.run("b".repeat(32), id, 390_000_000, now - 10 * hour); add.run("c".repeat(32), id, 900_000_000, now - 25 * hour);
+    expect((await begin(token, 10_000_000)).status).toBe(200);
+    const full = await begin(token, 1);
+    expect(full).toMatchObject({ status: 429, data: { why: "day_full" } }); expect(Math.abs(Number(full.headers["retry-after"]) - 4 * 3_600)).toBeLessThan(60);
+    expect((await begin(other.token, 1)).status).toBe(200);
+  });
+
+  it("keeps the place only when the person wants that, and refuses a film rather than keeping it unasked", async () => {
+    await open();
+    const { token } = await pair({ may: ["files"] }), film = Buffer.concat([Buffer.from("\0\0\0\x18ftypqt  \0\0\0\0"), Buffer.alloc(200_000, "SECRET")]);
+    const bytes = async ({ data }: { data: any }) => (await kept(data.saved))[0]!;
+    expect((await bytes(await send(token, PHOTO, { keepPlace: true }))).bytes.equals(PHOTO)).toBe(true);
+    const { data: { id } } = await begin(token, film, { name: "film.mov" });
+    expect(await part(token, id, 0, film)).toMatchObject({ status: 415, data: { why: "place" } });
+    // Also when its beginning comes byte by byte, and a photo that nobody can read.
+    const slow = (await begin(token, film, { name: "film.mov" })).data.id; await part(token, slow, 0, film.subarray(0, 3)); await part(token, slow, 3, film.subarray(3));
+    expect((await end(token, slow, film)).data.why).toBe("place");
+    expect((await send(token, Buffer.concat([PHOTO.subarray(0, 100), Buffer.from("SECRET")]))).data.why).toBe("place");
+    expect([await incoming(), notes().length]).toEqual([[], 1]);
+    expect(await bytes(await send(token, film, { name: "film.mov", keepPlace: true }))).toMatchObject({ mimeType: "video/quicktime", kind: "file", sizeBytes: film.length });
+  });
+
+  it("knows a file by its content, cleans its name, and starts nothing", async () => {
+    await open();
+    const { token } = await pair({ may: ["files"] }), page = "<script>alert(1)</script>";
+    const names = []; for (const [name, bytes] of [["../../.ssh/authorized_keys", Buffer.from("ssh words")], ["C:\\Windows\\run.exe", PHOTO], ["page.html", Buffer.from(page)], ["photo\u202egnp.exe", Buffer.from("MZ\0\x01")], ["a.jpg", Buffer.from("#!/bin/sh\nrm -rf ~")], ["...", PHOTO], [`${"long ".repeat(39)}.jpg`, PHOTO]] as const) {
+      const { data } = await send(token, bytes, { name, text: "x" }), [file] = await kept(data.saved);
+      names.push([file!.name, file!.mimeType, file!.kind]);
+      expect(file!.relativePath).toMatch(/^uploads\/[\w-]{36}-from-device(\.jpg)?$/);
+      if (process.platform !== "win32") expect((await stat(path.join(workspaceDir, file!.relativePath))).mode & 0o777).toBe(0o600);
+    }
+    expect(names).toEqual([["authorized_keys", "text/plain", "file"], ["run.exe.jpg", "image/jpeg", "image"], ["page.html", "text/plain", "file"], ["photo gnp.exe", "application/octet-stream", "file"], ["a.jpg", "text/plain", "file"], ["file.jpg", "image/jpeg", "image"], [`${"long ".repeat(20).trim()}.jpg`, "image/jpeg", "image"]]);
+  });
+
+  it("is a right of its own, and a file is only of the device that sends it", async () => {
+    await open();
+    const { token } = await pair({ may: ["files"] }), other = await pair({ name: "Tablet", may: ["files"] }), without = await pair({ name: "Watch", may: ["note", "today", "done", "ahead"] });
+    const { data: { id } } = await begin(token, PHOTO);
+    expect([(await note(token, "A note alone")).status, (await begin(without.token, PHOTO)).status, (await part(without.token, id, 0, PHOTO)).status, (await look(without.token, id)).status]).toEqual([403, 403, 403, 403]);
+    const strange = [await look(other.token, id), await part(other.token, id, 0, PHOTO), await end(other.token, id, PHOTO), await device("DELETE", `/v1/files/${id}`, { token: other.token })];
+    for (const { status, data } of strange) expect([status, data]).toEqual([404, (await look(other.token, "0".repeat(32))).data]);
+    expect((await part("solum_device_" + "x".repeat(43), id, 0, PHOTO)).status).toBe(401);
+    for (const route of [`/v1/files/${id}/`, "/v1/files/../note", `/v1/files/${id.slice(1)}`, "/v1/files/..%2f..%2fsolum.db"]) expect((await device("PUT", route, { token, body: PHOTO })).status, route).toBe(route.includes("..") && !route.includes("%") ? 405 : 404);
+    for (const at of ["", "?at=-1", "?at=x", "?at=1e3"]) expect((await device("PUT", `/v1/files/${id}${at}`, { token, body: PHOTO })).status).toBe(400);
+    for (const body of [{}, { size: PHOTO.length }, { size: PHOTO.length, sha256: "abc" }]) expect((await device("POST", `/v1/files/${id}/done`, { token, body })).status).toBe(400);
+    expect((await device("POST", `/v1/files/${id}`, { token, body: {} })).headers.allow).toBe("GET, PUT, DELETE");
+    expect((await look(token, id)).data.at).toBe(0);
+  });
+
+  it("stops and is gone at once when the right is taken away or the device is ended, and leaves the others alone", async () => {
+    await open();
+    const { id: phone, token } = await pair({ may: ["files", "today"] }), other = await pair({ name: "Tablet", may: ["files"] }), bytes = photoOf(100_000);
+    const mine = (await begin(token, bytes)).data.id, waits = (await begin(token, bytes)).data.id, theirs = (await begin(other.token, bytes)).data.id;
+    const socket = await breaks(token, mine, 0, bytes, 40_000), heard = new Promise<string>((resolve) => { let all = ""; socket.on("data", (chunk) => { all += chunk; }).on("close", () => resolve(all)); });
+    await part(token, waits, 0, bytes.subarray(0, 50)); await part(other.token, theirs, 0, bytes.subarray(0, 60));
+    await ok("PATCH", `devices/${phone}`, { right: "files", allowed: false });
+    socket.write(bytes.subarray(40_000));
+    expect(await heard).toMatch(/^HTTP\/1\.1 404 /);
+    expect([await incoming(), (await device("GET", "/v1/today", { token })).status, (await look(token, waits)).status]).toEqual([[`${theirs}.part`], 200, 403]);
+    // Given back, it begins anew.
+    await ok("PATCH", `devices/${phone}`, { right: "files", allowed: true });
+    expect([(await look(token, waits)).status, (await send(token, PHOTO)).data.state]).toEqual([404, "saved"]);
+    // An end cuts off the connection, and what was saved stays with its note.
+    const last = (await begin(token, bytes)).data.id, cut = await breaks(token, last, 0, bytes, 40_000), closed = new Promise((resolve) => cut.on("close", resolve));
+    await ok("DELETE", `devices/${phone}`); await closed;
+    await vi.waitFor(async () => expect(await incoming()).toEqual([`${theirs}.part`]));
+    expect([(await part(other.token, theirs, 60, bytes.subarray(60))).data.at, notes().length, (await kept(notes()[0]!.id)).length]).toEqual([bytes.length, 1, 1]);
+  });
+
+  it("goes on after a restart, and is gone after a day or a restore", async () => {
+    const folder = path.join(workspaceDir, "../backups"); await mkdir(folder);
+    await open();
+    const { token } = await pair({ may: ["files"] }), bytes = photoOf(1_000), sent = (await send(token, PHOTO)).data.saved, half = async () => { const { data: { id } } = await begin(token, bytes); await part(token, id, 0, bytes.subarray(0, 500)); return id as string; };
+    const id = await half();
+    await writeFile(path.join(workspaceDir, "incoming", `${"0".repeat(32)}.part`), "left by a crash"); await writeFile(path.join(workspaceDir, "incoming", "theirs.txt"), "somebody else's");
+    await stop(); await start();
+    expect([(await look(token, id)).data.at, (await incoming()).sort()]).toEqual([500, [`${id}.part`, "theirs.txt"].sort()]);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + DEVICE_FILE_LIMITS.openMs - 60_000 });
+    ctx.devices.files.sweep(); expect((await look(token, id)).data.at).toBe(500);
+    vi.setSystemTime(Date.now() + 60_000);
+    ctx.devices.files.sweep(); expect([(await look(token, id)).status, await incoming()]).toEqual([404, ["theirs.txt"]]);
+    vi.useRealTimers();
+    // A backup has the photo of the note, and not what is on its way.
+    await half(); await ok("PATCH", "settings", { advanced: { backupDir: folder } });
+    const { backup } = await ok("POST", "backups");
+    expect((await readdir(path.join(folder, backup.name), { recursive: true })).filter((name) => /incoming|\.part$/.test(name))).toEqual([]);
+    await ok("POST", "backups/restore", { workspace: ctx.workspaceDir, folder, name: backup.name, digest: backup.digest, confirm: true });
+    await stop(); await start(true);
+    expect([await incoming(), ctx.db.sqlite.prepare("SELECT count(*) AS n FROM device_uploads").get()!.n, (await kept(sent)).length]).toEqual([["theirs.txt"], 0, 1]);
+  });
+
+  it("may take long for a part of a file, but not stand still, and everything else is as short as before", async () => {
+    await open();
+    const { token } = await pair({ may: ["files", "note"] }), bytes = photoOf(50_000), { data: { id } } = await begin(token, bytes);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const closed = (socket: net.Socket) => { const state = { over: false, text: "" }; socket.on("data", (chunk) => { state.text += chunk; }).on("close", () => { state.over = true; }); return state; }, real = () => new Promise((resolve) => setImmediate(resolve));
+    const until = async (fine: () => boolean) => { for (let i = 0; i < 5_000 && !fine(); i++) await real(); expect(fine()).toBe(true); };
+    const seen = async () => (await stat(path.join(workspaceDir, "incoming", `${id}.part`)).catch(() => ({ size: 0 }))).size;
+    const file = net.connect(port, "127.0.0.1").on("error", () => {}), slow = net.connect(port, "127.0.0.1").on("error", () => {}), one = closed(file), two = closed(slow);
+    file.write(`PUT /v1/files/${id}?at=0 HTTP/1.1\r\nHost: ${NAME}\r\nAuthorization: Bearer ${token}\r\nContent-Length: ${bytes.length}\r\n\r\n`); file.write(bytes.subarray(0, 10_000));
+    slow.write(`POST /v1/note HTTP/1.1\r\nHost: ${NAME}\r\nAuthorization: Bearer ${token}\r\nContent-Length: 50\r\n\r\n{`);
+    for (let i = 0; i < 5_000 && await seen() < 10_000; i++) await real();
+    await until(() => [...(ctx.deviceServer as any).connections.values()].filter(Boolean).length === 2);
+    await vi.advanceTimersByTimeAsync(INBOX_SERVER_LIMITS.requestMs);
+    await until(() => two.over);
+    await vi.advanceTimersByTimeAsync(INBOX_SERVER_LIMITS.connectionMs * 2);
+    await real(); expect([two.text, one.over]).toEqual([expect.stringContaining("408"), false]);
+    file.write(bytes.subarray(10_000)); await until(() => one.over);
+    vi.useRealTimers();
+    expect([one.text.slice(9, 12), (await look(token, id)).data.at]).toEqual(["200", bytes.length]);
+    // Nothing for a while.
+    ctx.deviceServer.partMs = { whole: 60_000, still: 200 };
+    const next = (await begin(token, bytes)).data.id, still = await breaks(token, next, 0, bytes, 1_000);
+    await new Promise((resolve) => still.on("close", resolve));
+    expect((await look(token, next)).data.at).toBe(1_000);
   });
 });
