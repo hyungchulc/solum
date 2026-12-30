@@ -76,9 +76,11 @@ export const RESTORED: {
   settings: {
     general: {
       launchAtLogin: offWins, defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
-      answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back", defaultRecordView: "back",
+      answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
       // What Solum calls itself, and how it looks. Neither lets it do anything.
       assistantName: "back", assistantIcon: "back",
+      // How One DB opens.
+      defaultRecordView: "back",
       // Setup is about this computer, and asks what nobody has answered here.
       onboardingCompleted: "now",
     },
