@@ -9,6 +9,7 @@ import { createBackup } from "../backup/backup.js";
 import { applyRestore, prepareRestore } from "../backup/restore.js";
 import { OneDb } from "../db/oneDb.js";
 import { FOREST_AGENT_KEY, ForestAgent } from "../memory/forestAgent.js";
+import { changesBetween, ForestUndo, snapshot } from "../memory/forestCopy.js";
 import { ForestPasses, yesTo } from "../memory/forestPasses.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { AnswerEvalCases } from "../models/answerEvalCases.js";
@@ -443,6 +444,32 @@ describe.skipIf(!python)("a pass in the forest", { timeout: 20_000 }, () => {
     expect(failed).toMatchObject({ status: "error", summary: expect.stringContaining("made something in the forest worse") });
     expect(engine.runDetail(NIGHTLY, failed.id)!.steps[0]).toMatchObject({ state: "error", problem: { params: { count: 1 } }, log: expect.stringContaining("wikilink_not_up  04 stm/kiln.md") });
     expect(readFileSync(join(root, "04 stm/kiln.md"), "utf8")).toBe("Red.\n");
+  });
+
+  it("keeps saying what its finished parts have brought when a later one is stopped or cut off", async () => {
+    // Eight days, so that there is a second part. The model hangs in it.
+    const days = Array.from({ length: 8 }, (_, index) => `2027-01-0${index + 1}`);
+    for (const day of days) writeFileSync(join(root, `05 daily/${day}.md`), `${day}\n`);
+    act('if (fs.existsSync(dir + "/began")) { fs.writeFileSync(dir + "/again", ""); setInterval(() => {}, 1000); await new Promise(() => {}); } fs.writeFileSync(dir + "/began", ""); await write("04 stm/kiln.md", "Red.\\n"); end("Filed.");');
+    save([filing()]);
+    const running = run();
+    await vi.waitFor(() => expect(existsSync(join(bin, "again"))).toBe(true), { timeout: 15_000 });
+    engine.stopRun(NIGHTLY);
+    const stopped = await running, first = { summary: "Added 1 pages, changed 1 and took out 0.\n7 of 8 days are done. It goes on the next time.", metrics: { pagesAdded: 1, pagesChanged: 1, pagesRemoved: 0, daysLeft: 1 } };
+    expect(stopped.status).toBe("stopped");
+    expect(engine.runDetail(NIGHTLY, stopped.id)!.steps[0]).toMatchObject({ state: "stopped", ...first, log: "Filed.", pages: [{ path: "03 mtm/board.md" }, { path: "04 stm/kiln.md" }] });
+    // The last day alone is left. That part is cut off in the middle, and goes back by itself.
+    act('await write("04 stm/kiln.md", "Green.\\n"); end("Filed.");');
+    const real = join(root, "04 stm/kiln.md"), copy = join(dir, "copy"), undo = new ForestUndo(workspace);
+    cpSync(root, copy, { recursive: true }); writeFileSync(join(copy, "04 stm/kiln.md"), "Green.\n");
+    const changes = changesBetween(await snapshot(root), await snapshot(copy)), spy = vi.spyOn(undo as unknown as { end(): void }, "end").mockImplementation(() => {});
+    undo.put(root, copy, changes, { runId: stopped.id, position: 0, before: first }, () => {});
+    spy.mockRestore();
+    expect(readFileSync(real, "utf8")).toBe("Green.\n");
+    await new ForestPasses(db).recover();
+    expect(readFileSync(real, "utf8")).toBe("Red.\n");
+    expect(engine.runDetail(NIGHTLY, stopped.id)!.steps[0]).toMatchObject({ state: "interrupted", metrics: first.metrics, summary: `Earlier parts of this pass stayed.\n${first.summary}\nSolum was stopped while it put the pages into the forest. All of them are as they were before.` });
+    expect((await run()).summary).toBe("Added 0 pages, changed 1 and took out 0.");
   });
 
   it("is told as cut off when Solum ends while the pages are put in place, and stopped by the user as no failure", async () => {

@@ -224,7 +224,12 @@ export class Pipelines {
     this.db.sqlite.prepare("UPDATE scheduler_run_steps SET state = 'running', started_at = ? WHERE run_id = ? AND position = ?").run(now(), runId, position);
   }
 
-  end(runId: string, position: number, { state, summary, problem, metrics = {}, log, pages }: StepEnd): void {
+  /** "running" writes down what there is up to now. A step that is cut off after that says nothing new, so it stays. */
+  end(runId: string, position: number, { state, summary, problem, metrics = {}, log, pages }: Omit<StepEnd, "state"> & { state: StepEnd["state"] | "running" }): void {
+    if (summary === undefined && (state === "stopped" || state === "interrupted")) {
+      this.db.sqlite.prepare("UPDATE scheduler_run_steps SET state = ?, finished_at = ? WHERE run_id = ? AND position = ?").run(state, now(), runId, position);
+      return;
+    }
     this.db.sqlite.prepare("UPDATE scheduler_run_steps SET state = ?, finished_at = CASE WHEN started_at IS NULL THEN NULL ELSE ? END, summary = ?, problem = ?, metrics = ?, log = ?, pages = ? WHERE run_id = ? AND position = ?")
       .run(state, now(), summary ?? null, problem ? JSON.stringify(problem) : null, JSON.stringify(metrics), log ?? null, pages ? JSON.stringify(pages) : null, runId, position);
   }

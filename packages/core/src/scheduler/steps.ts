@@ -75,7 +75,8 @@ export interface StepCall {
   own?: (call: StepCall) => Promise<StepResult>;
   /** The step in its run, and what writes its end down before `run` returns. */
   run?: { runId: string; position: number };
-  done?: (result: StepResult) => void;
+  /** With `goesOn`, it is what there is up to now. */
+  done?: (result: StepResult, goesOn?: boolean) => void;
 }
 
 /** All that there is to know about a kind of step. The app describes a step by this alone. */
@@ -117,7 +118,7 @@ const plain = { model: "none", twice: false, memory: false } as const;
 /** `memory` is about the memory in use. These go by the forest that Solum is an agent of, and check for themselves who keeps it. */
 const forestPass = (pass: ForestPass) => ({
   ...plain, model: "chosen", pass, reads: ["The raw turns of every agent and the pages of the forest. They go to the model."], unset: "Skipped. Solum is not set up in a forest.",
-  counts: { pagesAdded: "Pages added", pagesChanged: "Pages changed", pagesRemoved: "Pages taken out", keptBack: "Kept back from the model" },
+  counts: { pagesAdded: "Pages added", pagesChanged: "Pages changed", pagesRemoved: "Pages taken out", keptBack: "Kept back from the model", daysLeft: "Days still to do" },
   run: async ({ db, pass: settings, signal, run, done }: StepCall) => new ForestPasses(db).pass({ pass, settings: settings!, signal, run, done }),
 }) satisfies Partial<StepDefinition>;
 
@@ -190,12 +191,12 @@ export const STEPS: Record<StepKind, StepDefinition> = {
   },
   forest_daily: {
     ...forestPass("daily"), kind: "forest_daily", title: "Write the daily record of the forest", before: "forest_filing",
-    does: "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+    does: "Has the model write what was said and done into the page of its day in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.",
     writes: ["Pages of days in the forest"],
   },
   forest_filing: {
     ...forestPass("filing"), kind: "forest_filing", title: "File the daily record of the forest",
-    does: "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages only when the forest finds nothing worse than before.",
+    does: "Has the model put what the pages of the days say into the pages about each subject in your Memory Forest. It works on a copy, which takes the place of the pages, a few days at a time, only when the forest finds nothing worse than before. What does not fit into a night goes on in the next one.",
     writes: ["Pages about subjects in the forest"],
   },
   forest_upkeep: {
