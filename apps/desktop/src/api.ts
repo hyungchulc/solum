@@ -811,6 +811,7 @@ export const api = {
   renewInboxToken: (agent:string) => post<InboxState&{id:string;token:string}>('inbox/agents/'+id(agent)+'/token'),
   revokeInboxToken: (agent:string) => post<InboxState>('inbox/agents/'+id(agent)+'/revoke'),
   removeInboxAgent: (agent:string) => request<InboxState>('inbox/agents/'+id(agent),'DELETE'),
+  finishedActivity: (before?:string) => request<import('../../../packages/core/src/activity/finishedWork').FinishedPage>('activity/finished'+(before?'?before='+encodeURIComponent(before):'')),
   inboxTask: (task:string,signal?:AbortSignal) => request<{task:import('../../../packages/core/src/adapters/agentInbox').InboxTask}>('inbox/tasks/'+id(task),'GET',undefined,signal,ASKED),
   inboxTasks: (agent:string,before:number) => request<InboxTasks>('inbox/agents/'+id(agent)+'/tasks?before='+before),
   /** The same `key` again leaves one task. */
