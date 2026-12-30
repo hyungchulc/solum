@@ -83,7 +83,8 @@ const remoteOf = (fields: Fields, calendar: string) => eventFields({ ...fields, 
 
 /** What goes from One DB into the calendars of an account. `Calendars` reads them, and nothing here happens in one before the user has said so for that calendar. */
 export class EventWriting {
-  constructor(private readonly db: OneDb, /** `own`: it is on its way out, so the exclusion rules, which are about what comes in, do not count. */ private readonly read: (text: string, etag: string | null | undefined, calendar: CalendarPlace, own?: boolean) => Written, private readonly options: { now: () => Date; zone: () => string; actor: string }) {
+  /** `read` says what is in a file. With `own` it is on its way out, so the exclusion rules, which are about what comes in, do not count. */
+  constructor(private readonly db: OneDb, private readonly read: (text: string, etag: string | null | undefined, calendar: CalendarPlace, own?: boolean) => Written, private readonly options: { now: () => Date; zone: () => string; actor: string }) {
     db.sqlite.exec(EVENT_WRITING_TABLES);
   }
 
