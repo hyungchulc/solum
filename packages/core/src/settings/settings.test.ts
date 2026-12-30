@@ -101,20 +101,13 @@ describe("settings", () => {
     expect(storedKeys()).toEqual(["memory.connectedDirs"]);
   });
 
-  it("opens One DB with what was used last until the user picks a view", () => {
-    expect(defaults.general.oneDbOpensWith).toBe("last");
-    for (const oneDbOpensWith of ["Table", "Board", "Gallery", "Calendar", "Dashboard", "last"] as const) {
-      expect(updateSettings(db, { general: { oneDbOpensWith } }).general.oneDbOpensWith).toBe(oneDbOpensWith);
-    }
-  });
-
   it("does not ask for Setup again after the General tab is reset", () => {
     updateSettings(db, { general: { onboardingCompleted: true, language: "ko" } });
     expect(resetSettings(db, "general").general).toEqual({ ...defaults.general, onboardingCompleted: true });
   });
 
   it.each([
-    [null], [[]], ["dark"], [{ appearance: null }], [{ appearance: { theme: "sepia" } }], [{ general: { language: "" } }], [{ general: { oneDbOpensWith: "Timeline" } }], [{ general: { oneDbOpensWith: "" } }],
+    [null], [[]], ["dark"], [{ appearance: null }], [{ appearance: { theme: "sepia" } }], [{ general: { language: "" } }],
     [{ models: { defaultProvider: " " } }], [{ models: { accessToken: "not-a-real-token" } }], [{ models: { taskOverrides: { other: "codex" } } }],
     [{ models: { monthlyBudgetUsd: -1 } }], [{ models: { monthlyBudgetUsd: NaN } }], [{ advanced: { dataRetentionDays: 1.5 } }], [{ advanced: { daemonPort: 1 } }], [{ privacy: { gateStrictness: "off" } }],
     [{ connections: { captureIntervalSec: 0 } }], [{ connections: { repriseCaptureEnabled: "true" } }], [{ privacy: { excludeApps: "Notes" } }],

@@ -3,9 +3,6 @@ import type { OneDbRecord, RecordStatus, RecordType } from "../types.js";
 // No Node modules here: the app filters and counts with this too.
 
 export const VIEW_MODES = ["Table", "Board", "Gallery", "Calendar"] as const;
-/** What One DB can open with. The dashboard shows other things than records, so no saved view has it as its mode. */
-export const ONE_DB_SCREENS = [...VIEW_MODES, "Dashboard"] as const;
-export type OneDbScreen = (typeof ONE_DB_SCREENS)[number];
 export const VIEW_DUE = ["any", "overdue", "today", "week", "none"] as const;
 export const VIEW_GROUPS = ["status", "priority", "type"] as const;
 const TYPES: readonly RecordType[] = ["task", "event", "note", "project", "artifact", "capture", "dashboard"];

@@ -119,17 +119,14 @@ describe('automated accessibility check', () => {
     }
   }, AGGREGATE_AXE_TIMEOUT_MS)
 
-  it('finds no violations in One DB, whichever view it opens with', async () => {
+  it('finds no violations in the views of One DB', async () => {
     const plugin: OneDbRecord = { ...record, id: 'task-2', title: 'Water the plants', status: 'inbox', provenance: 'tool_output', properties: { plugin: 'garden' } }
     vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...fixture(), records: [{ ...record, dueAt: '2026-12-30' }, plugin] })
     render(<App />)
     await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'One DB' }))
     for (const mode of ['Board', 'Gallery', 'Calendar', 'Dashboard', 'Table']) {
-      fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'One DB' }))
       fireEvent.click(await screen.findByRole('radio', { name: mode }))
-      fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Home' }))
-      fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'One DB' }))
-      expect((await screen.findByRole('radio', { name: mode })).getAttribute('aria-checked')).toBe('true')
       await settle()
       await expectNoViolations(`One DB > ${mode}`)
     }

@@ -36,12 +36,11 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 
 What was decided while building it: a workspace that had Auto before keeps it as it was (`autoDifficulty` is off) until its user chooses Auto or a preset again. "Take turns" is a switch of its own. With "Auto-fallback" off, Quota still begins with who has something left, but never goes on to another program after a limit. Solum has one login for each program, so "which login" means which program. A message that stays on this computer — by the switch, or because Auto or Quota picked a model of this computer under the preset "here" — is held back unless the models of Ollama say right before the call that it runs here: what cannot be said to be here now is not sent anywhere.
 
-## What One DB Opens With, and What Adds to It (2026-12-30, issue 517)
+## What Adds Records to One DB (2026-12-30, issue 517)
 
 | Decision | Impact on Solum |
 |---|---|
-| **One DB opens with the view that was used last** | Table, Board, Gallery, Calendar or Dashboard, and the columns of the board, for each workspace on this computer (`oneDbScreen.ts`). Filters and search words are not kept. **Settings → General → One DB opens with** fixes one view instead (`general.oneDbOpensWith`, `last` at first). A saved view keeps its own, and opening one does not count as use. |
-| **The table comes first where nothing was used yet, not the board** | See the reasons below. One press on **Board** makes it the first view from then on. |
+| **The board is not the first view for everybody** | A table comes first, for the reasons below. |
 | **"Made by" is worked out, not stored** | `madeBy` in `recordViews.ts` reads the provenance first, which nobody can change later, and then what each source writes into its records. It is a filter, an order and, while asked for, a column. |
 | **No second switch for a source** | **Settings → Connections → What adds records by itself** says how each source stands and leads to its own switch. |
 
@@ -53,7 +52,7 @@ Why the board is not the default for everybody:
 - In a narrow window the board has two columns of about 230 px and the other two are below them, after everything in the first two. The table scrolls sideways in its own area.
 - Both pass the automated accessibility check and work with the keyboard: cards move with buttons that name the column. The table also has headers that say the order, which a screen reader can go through by column.
 
-For somebody who works with tasks the board is the better first view, and then it is, after the first use.
+For somebody who works with tasks the board is the better first view, so it has to be a choice (#683).
 
 What makes records without a press for each one:
 

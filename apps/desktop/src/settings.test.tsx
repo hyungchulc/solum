@@ -55,14 +55,12 @@ const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('comb
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
-  it('keeps which view One DB opens with, and names each place that adds records by itself with the way to its switch',async()=>{
+  it('names each place that adds records by itself with the way to its switch',async()=>{
     vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{enabled:true,calendars:[{chosen:true},{chosen:false},{chosen:true}]},{enabled:false,calendars:[{chosen:true}]}]} as never)
     vi.spyOn(api,'devices').mockResolvedValue({door:{enabled:false},devices:[{may:['note']}]} as never)
     const openConnections=vi.fn(),permissions=[{name:'records.create' as const,allowed:true}]
     const appPlugins=[{enabled:true,permissions},{enabled:false,permissions},{enabled:true,permissions:[{name:'records.create',allowed:false}]}] as never
     render(<SettingsModal data={{...fixture(),appPlugins}} close={vi.fn()} onSettings={vi.fn()} openConnections={openConnections}/>)
-    select('One DB opens with','Board');await saved()
-    expect(stored.general.oneDbOpensWith).toBe('Board')
     tab('Connections')
     const row=(name:string)=>screen.getByText(name,{selector:'label'}).closest<HTMLElement>('.settings-row')!,state=(name:string)=>row(name).querySelector('.status-pill')!.textContent
     await waitFor(()=>expect(state('Calendar')).toBe('On: 2'))

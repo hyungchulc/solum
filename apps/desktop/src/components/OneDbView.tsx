@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type DragEvent, type PointerEvent } from '
 import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, Images, LayoutDashboard, Paperclip, Plus, Search, Star, Table2, Trash2 } from 'lucide-react'
 import { type OneDbRecord, type RecordStatus, type SavedView } from '../api'
 import { useApi } from '../workspace'
-import { applyView, DEFAULT_VIEW, partsOf, propertyText, rollup, type OneDbScreen, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
+import { applyView, DEFAULT_VIEW, partsOf, propertyText, rollup, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
 import { formatNumber, intlLocale, useI18n, type MessageKey } from '../i18n'
 import { colors, dateOf, dayKey, EmptyState, priorities, recordTypes, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
 import { fields, hiddenFilters, sortName, ViewBar } from './ViewBar'
@@ -13,11 +13,11 @@ import { BookmarkButton } from './BookmarkButton'
 import { NoteTransfer } from './NoteTransfer'
 import { TrashView } from './TrashView'
 import { useUploads } from './uploads'
-import { lastOneDb, oneDbStart, rememberOneDb, type OneDbStart } from '../oneDbScreen'
 import { sourceText } from '../recordSources'
 import { DashboardPicker } from './Dashboard'
 
-const modes={Table:Table2,Board:Columns3,Gallery:Images,Calendar:CalendarDays,Dashboard:LayoutDashboard} satisfies Record<OneDbScreen,unknown>
+const modes={Table:Table2,Board:Columns3,Gallery:Images,Calendar:CalendarDays,Dashboard:LayoutDashboard}
+type Mode=keyof typeof modes
 const columns:RecordStatus[]=['inbox','todo','in_progress','done']
 /** Which columns the board has, and what moving a card into one changes. A type is not a step, and an event has other dates, so cards stay there. */
 const boards={
@@ -80,11 +80,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
   const api=useApi()
   const {t,locale}=useI18n()
   const saved=data.savedViews.find(({id})=>id===savedId)
-  /** Where One DB begins without a saved view. Read once, so what is used here meanwhile changes nothing on the screen. */
-  const [start]=useState(()=>oneDbStart(data.workspaceKey,data.settings.general.oneDbOpensWith))
-  /** All records, with the columns of the board that were used last. Those of a saved view stay with it. */
-  const allRecords=(mode:RecordViewSpec['mode']):RecordViewSpec=>({...DEFAULT_VIEW,mode,group:lastOneDb(data.workspaceKey).group})
-  const [view,setView]=useState<RecordViewSpec>(()=>saved?.view??allRecords(start.screen==='Dashboard'?DEFAULT_VIEW.mode:start.screen))
+  const [view,setView]=useState<RecordViewSpec>(saved?.view??{...DEFAULT_VIEW})
   /** The open view as it was last there. Another window can delete it. Its filters would then hide records under "All records". */
   const known=useRef(saved?.id)
   useEffect(()=>{
@@ -92,17 +88,12 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
     else if(savedId&&known.current===savedId) {
       known.current=undefined
       setSavedId(undefined)
-      setView(now=>allRecords(now.mode))
+      setView(now=>({...DEFAULT_VIEW,mode:now.mode}))
     }
   },[saved,savedId,setSavedId])
-  const [dashboard,setDashboard]=useState(!saved&&start.screen==='Dashboard')
-  /** Only what the user picks here counts as used. To open a saved view says nothing about all the other records. */
-  const used=(what:Partial<OneDbStart>)=>rememberOneDb(data.workspaceKey,{...lastOneDb(data.workspaceKey),...what})
-  const change=(patch:Partial<RecordViewSpec>)=>{
-    setView(now=>({...now,...patch}))
-    if(patch.group&&patch.group!==view.group) used({group:patch.group})
-  }
-  const mode:OneDbScreen=dashboard?'Dashboard':view.mode
+  const change=(patch:Partial<RecordViewSpec>)=>setView(now=>({...now,...patch}))
+  const [dashboard,setDashboard]=useState(false)
+  const mode:Mode=dashboard?'Dashboard':view.mode
   const [uploadRecord,setUploadRecord]=useState('')
   const uploadTarget=data.records.some(record=>record.id===uploadRecord)?uploadRecord:''
   const [editing,setEditing]=useState<OneDbRecord|'new'>()
@@ -215,13 +206,13 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
     <div className="view-actions"><button className="btn ml-auto" onClick={()=>setTransfer(true)}><ArrowLeftRight/>{t('Import or export')}</button><button className="btn" onClick={()=>setTrash(true)}><Trash2/>{t('Trash')}</button><button className="btn primary" onClick={()=>setEditing('new')}><Plus/>{t('New Record')}</button></div>
     <div className="page">
       <div className="flex flex-wrap gap-3 justify-between items-center">
-        <SegmentedControl label={t('Database view')} value={mode} onChange={next=>{setDashboard(next==='Dashboard');if(next!=='Dashboard') change({mode:next});used({screen:next})}} options={(Object.keys(modes) as OneDbScreen[]).map(m=>{
+        <SegmentedControl label={t('Database view')} value={mode} onChange={next=>{setDashboard(next==='Dashboard');if(next!=='Dashboard') change({mode:next})}} options={(Object.keys(modes) as Mode[]).map(m=>{
           const Icon=modes[m]
           return {value:m,label:<><Icon/>{t(m)}</>}
         })}/>
         {mode!=='Dashboard'&&<span className="muted">{uploads.pending?t('Uploading…'):t('Records: {count}',{count:records.length})+' · '+t('Drop files onto a record')}</span>}
       </div>
-      {mode!=='Dashboard'&&<ViewBar view={view} change={change} saved={data.savedViews} current={saved} busy={!!busy} run={run} records={data.records} open={(next?:SavedView)=>{setSavedId(next?.id);setView(next?.view??allRecords(view.mode));if(!next) used({screen:view.mode})}}/>}
+      {mode!=='Dashboard'&&<ViewBar view={view} change={change} saved={data.savedViews} current={saved} busy={!!busy} run={run} records={data.records} open={(next?:SavedView)=>{setSavedId(next?.id);setView(next?.view??{...DEFAULT_VIEW,mode:view.mode})}}/>}
       {mode!=='Dashboard'&&<div className="flex flex-wrap gap-3 items-center">
         <div className="relative flex-1 min-w-40"><Search className="absolute left-3 top-2 text-tertiary"/>
           <input className="field pl-9" type="search" aria-label={t('Search records')} placeholder={t('Search records…')} maxLength={200} value={view.text} onChange={e=>change({text:e.target.value})}/>
