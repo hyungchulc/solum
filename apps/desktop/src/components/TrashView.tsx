@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { type TrashItem, type TrashList } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, useI18n } from '../i18n'
+import { dialogPart } from './Part'
 import { errorMessage, Modal, recordTypes, stamp, useAction, type ViewProps } from './ui'
 
 const PAGE=100, MOST=500
 
 /** Deleted records. They come back whole, or go for good after the user has said so. */
-export function TrashView({close,refresh}:{close:()=>void;refresh:ViewProps['refresh']}) {
+export const TrashView = dialogPart(function TrashView({close,refresh}:{close:()=>void;refresh:ViewProps['refresh']}) {
   const api=useApi()
   const {t,locale}=useI18n()
   const [trash,setTrash]=useState<TrashList>()
@@ -72,4 +73,4 @@ export function TrashView({close,refresh}:{close:()=>void;refresh:ViewProps['ref
       </>}
     </div>
   </Modal>
-}
+})

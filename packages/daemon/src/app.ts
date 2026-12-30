@@ -15,22 +15,24 @@ import {
   AddedEntries, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
+  PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
-  assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf,
-  type AppleContacts, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
+  assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf, providerOfChoice,
+  type AppleContacts, type AppleLocation, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
   liveThrough, type AnswerLive,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
+import { makeChange, type HomeChange } from "./homeChanges.js";
 import { sourceRules } from "./homeSources.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
@@ -38,15 +40,16 @@ import { mayKeepProjects } from "./homeProjects.js";
 import { placeInProject,projectView } from "./projectRoutes.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
-import { SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
+import { computerAbilities, SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
 import { removeCutOff, unknownUnfinished } from "@solum/core";
-import { diagnose } from "./doctor.js";
+import { diagnose, sharedReport } from "./doctor.js";
 import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { privacyOverview } from "./privacyOverview.js";
 import { problemReport } from "./problemReport.js";
+import { chooseProgram, programs } from "./programRoutes.js";
 import { canonicalWorkspaceFolder, checkAndRecoverDatabase, hasWorkspaceIdentityFile, pinnedWorkspaceId, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, withRestoreLease, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
 import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
@@ -63,6 +66,7 @@ import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSugges
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { appleContactsStatus, connectAppleContacts, disconnectAppleContacts, searchAppleContacts, stopAppleContacts } from "./appleContacts.js";
 import { appleMailboxes, appleMailStatus, chooseAppleMailboxes, disconnectAppleMail, draftInAppleMail, openAppleMail, searchAppleMail, stopAppleMail } from "./appleMail.js";
+import { appleLocationStatus, locationOf, setAppleLocation, WhereQuestion, type AskWhere, type WaitingRun } from "./homeLocation.js";
 import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyAppleNotes, disconnectAppleNotes, previewAppleNotes, searchAppleNotes, stopAppleNotes } from "./appleNotes.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { NotionImport } from "./notionImport.js";
@@ -140,6 +144,7 @@ export interface SolumContext {
   appleContacts?: AppleContacts;
   /** And for Mail. */
   appleMail?: AppleMail;
+  appleLocation?: AppleLocation;
   /** Agents that wait to hear of changes. */ mcpListeners: McpListeners;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
@@ -565,6 +570,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
 function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent, nativeCapture:NativeCaptureRuntime, setupReady:()=>boolean=()=>true, setupOpen:()=>void=()=>{}): () => Promise<void> {
   const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
+    usePrograms(db.getSetting(PROGRAMS_KEY));
     if(!setupReady()){setupOpen();return;}
     nativeCapture.reconcile();
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
@@ -1047,6 +1053,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
     incognito: incognitoState(ctx),
+    computer: computerAbilities(process.platform, process.env),
     // This Mac can write down a spoken message by itself. Which language is another question.
     ...(ctx.nativeSpeech?.hears && { speaksHere: true }),
     databaseIntegrity: ctx.databaseIntegrity,
@@ -1126,6 +1133,21 @@ const undoSavedNote: Handler = ({ ctx, params,body,workspaceSeen }) => {
   authorizeUserAction(ctx, "delete_record", params[0]!);
   const now = new RecordTrash(ctx.db).putUntouched(params[0]!,reqString(body,"receipt"), UI_ACTOR);
   if (now.state === "changed") throw refuse(409, "This note was changed since it was saved, so it was not removed. Open it to delete it.");
+  return now;
+};
+
+const sameWorkspace = ({ ctx, workspaceSeen }: RouteCall) => {
+  if (workspaceSeen !== ctx.workspaceKey) throw new HttpError(409, "The shared conversation is for another workspace. Refresh it.");
+};
+/** What has become of a change by the assistant or an agent. */
+const recordChange: Handler = (call) => { sameWorkspace(call); return new ChangeReceipts(call.ctx.db).look(call.params[0]!, call.params[1]!); };
+/** Takes exactly that change back, and only while the record is as the change left it. What it says then is the state after that. */
+const undoRecordChange: Handler = (call) => {
+  sameWorkspace(call);
+  const { ctx, params: [id, receipt] } = call, receipts = new ChangeReceipts(ctx.db);
+  if (receipts.look(id!, receipt!).made === "create") authorizeUserAction(ctx, "delete_record", id!);
+  const now = receipts.undo(id!, receipt!, UI_ACTOR);
+  if (now.state === "changed" || now.state === "unverified") throw refuse(409, "This was changed after that, so it was not undone. Look at what differs.");
   return now;
 };
 
@@ -1266,8 +1288,8 @@ function emptyTrash({ ctx, query }: RouteCall) {
 }
 
 function recordHistory({ ctx, params }: RouteCall) {
-  const { createdAt, provenance } = found(ctx.db.getRecord(params[0]!), "Record");
-  return { changes: new RecordTrash(ctx.db).history(params[0]!), createdAt, provenance };
+  const id = params[0]!, { createdAt, provenance } = found(ctx.db.getRecord(id), "Record"), receipts = new ChangeReceipts(ctx.db);
+  return { changes: new RecordTrash(ctx.db).history(id).map((change) => ({ ...change, ...(change.receipt && { receipt: { ...change.receipt, state: receipts.look(id, change.receipt.id).state } }) })), createdAt, provenance };
 }
 
 function revertRecord({ ctx, params, body }: RouteCall) {
@@ -1392,10 +1414,12 @@ export interface Question {
   taskAuthorized?:boolean;
   /** The request came from the app (X-Solum-Request), not an outside caller. */
   asked?:boolean;
-  /** This is the answer to the message as the user has just sent it from the app. One that waits, is tried again or comes another way has not got this. */
+  /** This is the answer to the message as the user has just sent it from the app. One that waits, is tried again or comes another way has not got this. Nor does one that has waited for the yes to where the user is. */
   direct?:boolean;
   /** Stable app conversation ID, independent of selected provider. */
   conversationId?:string;
+  /** Asks the user for a yes to where they are. Only for a turn of the Home conversation, and only when that is switched on. */
+  askWhere?:AskWhere;
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
@@ -1413,7 +1437,7 @@ async function noAiReason(ctx:SolumContext,chosen:string):Promise<keyof typeof N
 
 type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   contextSnippets:string[]; recordStats:ChatRequest["recordStats"];
-  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string; project?:ProjectDecision;
+  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string; change?:HomeChange; project?:ProjectDecision;
 };
 /** The labels of sources in an answer, without those of sources that nobody has given it. */
 function withLabels(text:string,{records,memories}:HomeReadResult,cited?:(record:number)=>void):string{
@@ -1426,7 +1450,7 @@ function withLabels(text:string,{records,memories}:HomeReadResult,cited?:(record
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, incognito, reads = true, asked, direct, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, incognito, reads = true, asked, direct, askWhere, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1465,7 +1489,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // By account, because one that was added always runs in Manual.
   const actsFor=(id:string)=>turn&&mayAct(ctx.db,ledgerOf(atAccount(id)),turn);
   const answerApart=turn&&((id:string)=>!!actsFor(id)?.acts);
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,live},signal,requireCurrent,check):undefined;
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
   // In a session, memory is searched only when the user allows it (reads). Otherwise main's admission holds: the canonical
@@ -1479,6 +1503,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   if(run?.taskProposal)return {reply:"",modelUsed:run.modelId,routing:run.routing,contextSnippets:[],recordStats,taskProposal:run.taskProposal,...(run.project&&{project:run.project})};
   // Not saved yet either.
   if(run?.note!==undefined)return {reply:"Saved as a note.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,note:run.note};
+  if(run?.change)return {reply:HOME_CHANGE_TEXTS[run.change.made==="create"?"created":"edited"],modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,change:run.change};
   if(run?.jobProposal)return {reply:"This is the job as Solum would save it. Nothing is saved before your yes.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:[...run.steps,{server:"Solum",tool:"plan_job",input:{title:run.jobProposal.name},outcome:"answered",text:"",jobProposal:{id:crypto.randomUUID(),job:run.jobProposal}}]};
   if(run?.dashboard)return {reply:`Created “${run.dashboard.title}” with live One DB queries.`, modelUsed:run.modelId,generatedDashboard:run.dashboard,contextSnippets:[],recordStats,readSteps:run.steps};
   const actualModel=run?.modelId??chosen;
@@ -1487,16 +1512,17 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const citationRules=run&&sourceRules(run);
   await run?.revalidate();
   const answer:Awaited<ReturnType<typeof answerChatFromWeb>>=run?.directReply??await((canonicalHome?run?.webRequested:web)?answerChatFromWeb:answerChat)(ctx.db,{
-    onDevice:run?.onDevice??onDevice,message,history,contextSnippets,recordStats,findings:[findings,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
+    onDevice:run?.onDevice??onDevice,message,history,contextSnippets,recordStats,place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
     noImplicitDashboard:canonicalHome&&chosen!==LOCAL_MODEL,
     about:[
       {kind:"files",names:files.map(({name})=>name)},
       {kind:"memory",names:run?run.memories.flatMap(x=>x.citations.map(c=>c.title)):hits.filter(({excerpt})=>excerpt).map(({title})=>title)},
       ...(run?.records.length?[{kind:"records" as const,names:run.records.map(x=>x.source.title)}]:[]),
       ...(findings?[{kind:"tool_answers" as const,names:answered}]:[]),
+      ...(run?.where?.about?[run.where.about]:[]),
     ],
     modelId:actualModel,
-  },{signal, live:live&&run?liveThrough(live,text=>withLabels(text,run)):live, ...(incognito && { incognito }), ...(turn&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested}}), ...((check||home)&&{check:(to)=>{
+  },{signal, live:live&&run?liveThrough(live,text=>withLabels(text,run)):live, ...(incognito && { incognito }), ...(turn&&!run?.where&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested}}), ...((check||home)&&{check:(to)=>{
     requireCurrent();run?.guard(to);
     if(home&&!isChoosing(actualModel)&&to.model!==atAccount(actualModel))throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
     check?.([message,...(history??[]).map(({text})=>text),...contextSnippets],to);
@@ -1533,9 +1559,9 @@ export interface ChatQuestion extends Question {
 /** The programs of the tools go on while the user decides, so not for ever. */
 const DECIDE_MS = 15 * 60_000;
 interface WaitingChat {
-  run: ToolRun;
+  run: WaitingRun;
   /** Writes the answer when nothing is left to call. */
-  finish: (run: ToolRun, signal: AbortSignal) => Promise<object>;
+  finish: (signal: AbortSignal) => Promise<object>;
   live?: AnswerLive;
   timer: NodeJS.Timeout;
 }
@@ -1771,17 +1797,25 @@ export type ChatParts = ReturnType<typeof chatPartsOf>;
 
 async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal) {
   if (question.home) requireHomePolicy(ctx.db,question.home);
-  if (!tools || !question.canonicalToken && isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, { ...question, direct: true }, signal));
+  if (!tools || !question.canonicalToken && isDashboardRequest(question.message))
+    return mayAskWhere(ctx, question, [], signal, async (askWhere, signal) => finishChat(ctx, question, await answerQuestion(ctx, { ...question, askWhere, direct: true }, signal)));
   const { message, history, onDevice } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
   const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId), question.home ? () => requireHomePolicy(ctx.db,question.home!) : undefined);
-  const finish: WaitingChat["finish"] = async (run, signal) => {
+  const finish: WaitingChat["finish"] = (signal) => mayAskWhere(ctx, question, run.steps, signal, async (askWhere, signal) => {
     const reply = await run.answer((findings) => {
-      const told = { ...question, findings, answered: run.answered(),taskAuthorized:question.taskAuthorized&&!run.steps.length };
+      const told = { ...question, askWhere, findings, answered: run.answered(),taskAuthorized:question.taskAuthorized&&!run.steps.length };
       return answerQuestion(ctx, { ...told, direct: true }, signal).catch((error: unknown) => answerHere(chatPartsOf(ctx), told, false, error, signal));
     }, signal);
     return finishChat(ctx, question, { contextSnippets: [], ...reply }, run.steps);
-  };
+  });
   return goOn(ctx, { run, finish, live: question.live }, undefined, signal);
+}
+
+/** When the user has switched it on, the model of a Home turn can ask once where they are, and what is being written waits for the yes (#490). */
+function mayAskWhere(ctx: SolumContext, { canonicalToken }: ChatQuestion, steps: ToolStep[], signal: AbortSignal, write: (askWhere: AskWhere | undefined, signal: AbortSignal) => Promise<object>) {
+  if (!canonicalToken || !locationOf(ctx).status().on) return write(undefined, signal);
+  const run = new WhereQuestion(ctx, steps, signal, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId), write);
+  return goOn(ctx, { run, finish: () => run.work }, undefined, signal);
 }
 
 /**
@@ -1837,7 +1871,7 @@ async function answerCaptions({ ctx, body, signal }: RouteCall) {
   });
   if (!optBoolean(body, "tools")) return finish(undefined, signal);
   const run = new ToolRun(ctx.db, allowedTools(ctx, body, "meeting"), { said: saidForTools(ctx.db, turn), modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId));
-  return goOn(ctx, { run, finish }, undefined, signal);
+  return goOn(ctx, { run, finish: (signal) => finish(run, signal) }, undefined, signal);
 }
 
 /** Until the answer is there, or until the user has to decide about a call. */
@@ -1853,7 +1887,7 @@ async function goOn(ctx: SolumContext, { run, finish, live }: Pick<WaitingChat, 
       ctx.toolRuns.set(call.id, { run, finish, live, timer });
       return { waiting: call, tools: run.steps };
     }
-    return await finish(run, signal);
+    return await finish(signal);
   } finally {
     if (!waiting) run.close();
   }
@@ -1883,6 +1917,7 @@ async function decideCall(call: RouteCall) {
   if (approved === undefined) throw new InputError("approved must be true or false.");
   const id = params[0]!;
   // First, so that a refused one leaves the question open. It is bound to the tool as it was shown.
+  ctx.toolRuns.get(id)?.run.take?.(id, approved, body);
   if (approved && optBoolean(body, "always")) {
     ctx.toolRuns.get(id)?.run.allowAlways(id, optBoolean(body, "warned") ?? false);
     notePermissions(ctx, "user");
@@ -1918,6 +1953,14 @@ function dropCall({ ctx, params }: RouteCall) {
   return { dropped: !!chat };
 }
 
+/** The caller holds the transaction. */
+function noteStep(ctx: SolumContext, text: string): ToolStep {
+  const draft = buildQuickCaptureRecord({ text, type: "note" });
+  if (!draft) throw new HttpError(400, "There is no text to save as a note.");
+  const { id: recordId, title } = ctx.db.createRecord(draft);
+  return { server: "Solum", tool: "save_note", input: { title }, outcome: "answered", text: "", savedNote: { recordId, title, receiptId: crypto.randomUUID() } };
+}
+const changeStep = (change: NonNullable<ToolStep["change"]>): ToolStep => ({ server: "Solum", tool: "change_record", input: { title: change.title }, outcome: "answered", text: "", change });
 const TASK_PROPOSED: Record<Language, string> = {
   en: "Created a Task proposal. No workers have started. Review and approve the exact worker payloads and recipients before running it.",
   ko: "작업 제안을 Tasks에 만들었어. 아직 어떤 작업자도 시작하지 않았어. 실행하려면 정확한 작업 내용과 수신 대상을 검토하고 승인해야 해.",
@@ -1955,25 +1998,22 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
     return result;
   }
   const { reply, modelUsed, usage, usageId, pages, routing, rules, web, generatedDashboard, contextSnippets, memoryContext, recordContext, readSteps } = answer, allSteps=[...steps,...(readSteps??[])];
-  if (answer.note !== undefined) {
-    if (!canonicalToken || !conversationId || take || onDevice || steps.length || files.length || ctx.recoveryOnly || !homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message))
-      throw new HttpError(409, "The note is no longer part of a direct current turn. Nothing was saved.");
-    if(getSettings(ctx.db).privacy.homeLocalOnly)throw new HttpError(409,"The note is no longer part of a direct current turn. Nothing was saved.");
-    // The note and the turn that shows it are saved together or not at all, so a message that is sent once makes one note.
+  if (answer.note !== undefined || answer.change) {
+    const over = () => new HttpError(409, answer.change ? "The change is no longer part of a direct current turn. Nothing was changed." : "The note is no longer part of a direct current turn. Nothing was saved.");
+    if (!canonicalToken || !conversationId || take || onDevice || steps.length || files.length || ctx.recoveryOnly || !homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)) throw over();
+    if(getSettings(ctx.db).privacy.homeLocalOnly)throw over();
+    // What is saved or changed and the turn that shows it are stored together or not at all, so a message that is sent once does it once.
     const saved = ctx.db.transaction(() => {
-      if(!home||home.localOnly||getSettings(ctx.db).privacy.homeLocalOnly||!homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message))throw new HttpError(409,"The note is no longer part of a direct current turn. Nothing was saved.");
+      if(!home||home.localOnly||getSettings(ctx.db).privacy.homeLocalOnly||!homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message))throw over();
       requireHomePolicy(ctx.db,home);
-      const draft = buildQuickCaptureRecord({ text: answer.note!, type: "note" });
-      if (!draft) throw new HttpError(400, "There is no text to save as a note.");
-      const { id: recordId, title } = ctx.db.createRecord(draft);
-      const receiptId=crypto.randomUUID();
-      const withNote: ToolStep[] = [...allSteps, { server: "Solum", tool: "save_note", input: { title }, outcome: "answered", text: "", savedNote: { recordId, title, receiptId } }];
-      const conversation = new Conversations(ctx.db).addInTransaction(conversationId, { message, reply, modelId, modelUsed, routing, tools: withNote, onDevice, context: [], files: [] }, undefined,
+      const step = answer.change ? changeStep(makeChange(ctx.db, answer.change)) : noteStep(ctx, answer.note!), withReceipt: ToolStep[] = [...allSteps, step];
+      const chats = new Conversations(ctx.db), conversation = chats.addInTransaction(conversationId, { message, reply, modelId, modelUsed, routing, tools: withReceipt, onDevice, context: [], files: [] }, undefined,
         () => homeConversation(ctx).store.canPlan(canonicalToken, conversationId,message));
-      // Thrown and not returned, so that the note goes too.
+      // Thrown and not returned, so that the note or the change goes too.
       if (!conversation) throw new HttpError(409, "The shared turn was cancelled. No answer was stored.");
-      new RecordTrash(ctx.db).registerSavedNote(recordId,receiptId,conversationId);
-      return { conversation, tools: withNote };
+      if (step.savedNote) new RecordTrash(ctx.db).registerSavedNote(step.savedNote.recordId,step.savedNote.receiptId,conversationId);
+      if (step.change) new ChangeReceipts(ctx.db).bindTurn(step.change.recordId, step.change.receiptId, chats.lastTurn(conversationId)!);
+      return { conversation, tools: withReceipt };
     });
     bringToForest(ctx);
     return { reply, modelUsed, routing, contextSnippets, ...saved };
@@ -3002,6 +3042,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/apple-notes/preview", startsPrograms(previewAppleNotes)),
   route("POST", "/api/apple-notes/copy", startsPrograms(copyAppleNotes)),
   route("POST", "/api/apple-notes/stop", startsPrograms(stopAppleNotes)),
+  route("GET", "/api/apple-location", appleLocationStatus),
+  route("PUT", "/api/apple-location", startsPrograms(setAppleLocation)),
   route("GET", "/api/apple-contacts", appleContactsStatus),
   route("DELETE", "/api/apple-contacts", startsPrograms(disconnectAppleContacts)),
   route("POST", "/api/apple-contacts/connect", startsPrograms(connectAppleContacts)),
@@ -3136,6 +3178,8 @@ const ROUTES: Route[] = [
   route("PUT", "/api/project-receipts/:id", placeInProject),
   route("GET", "/api/records/:id/saved-note", savedNote),
   route("POST", "/api/records/:id/saved-note/undo", undoSavedNote),
+  route("GET", "/api/records/:id/changes/:receipt", recordChange),
+  route("POST", "/api/records/:id/changes/:receipt/undo", undoRecordChange),
   route("GET", "/api/records/:id/history", recordHistory),
   route("POST", "/api/records/:id/revert", revertRecord),
   // One DB task execution target routing (#517): the selector on a task, its decision, a plan for waiting tasks and the audit log.
@@ -3320,6 +3364,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/models/providers/:id/mute", muteModelProvider),
   route("DELETE", "/api/models/providers/:id/mute", unmuteModelProvider),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
+  route("GET", "/api/programs", startsPrograms(programs)),
+  route("PUT", "/api/programs/:command", startsPrograms((call) => chooseProgram({ ...call, authorize: (target) => authorizeUserAction(call.ctx, "settings_change", target) }))),
   route("GET", "/api/onboarding", onboardingConnections),
   route("GET", "/api/onboarding/sign-in", startsPrograms(onboardingSignIn)),
   route("GET", "/api/onboarding/install", readInstaller),
@@ -3472,7 +3518,11 @@ const ROUTES: Route[] = [
   route("GET", "/api/harness/versions", harnessVersions),
   route("POST", "/api/harness/versions/:id/restore", restoreHarness),
   route("POST", "/api/harness/preview", previewHarness),
-  route("GET", "/api/doctor", startsPrograms(async ({ ctx, signal }) => ({ report: await checkSetup(ctx, signal) }))),
+  route("GET", "/api/doctor", startsPrograms(async ({ ctx, signal }) => {
+    // The report itself can be passed on. Whole paths are only for the app, beside it.
+    const report = await checkSetup(ctx, signal);
+    return { report: sharedReport(report), programs: report.programs };
+  })),
   route("POST", "/api/problem-report", startsPrograms(async ({ ctx, body, signal }) => ({
     report: await problemReport({
       db: ctx.db, version: VERSION, description: optString(body, "description") ?? "", parts: reportParts(body), doctor: () => checkSetup(ctx, signal),

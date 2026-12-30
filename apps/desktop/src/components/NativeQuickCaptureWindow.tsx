@@ -5,6 +5,7 @@ import { useI18n } from '../i18n'
 import { nativeQuickCapture } from '../nativeQuickCapture'
 import { QuickCapture } from './QuickCapture'
 import { syncSettingsPresentation } from './SettingsModal'
+import { Part } from './Part'
 import { errorMessage } from './ui'
 
 /** The one native capture webview. Hiding unmounts only the dialog, not its workspace-scoped draft store. */
@@ -50,7 +51,7 @@ export function NativeQuickCaptureWindow() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[])
   return <main className="native-quick-capture-window">
-    {visible&&data&&<WorkspaceApi value={apiOf(data.workspaceKey)}><QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={asked} close={close} onSaved={()=>void refresh()} onFailed={problem=>{if((problem as {status?:number}).status===409)void refresh()}}/></WorkspaceApi>}
+    {visible&&data&&<WorkspaceApi value={apiOf(data.workspaceKey)}><Part key={data.workspaceKey} kind="window" close={close}><QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={asked} close={close} onSaved={()=>void refresh()} onFailed={problem=>{if((problem as {status?:number}).status===409)void refresh()}}/></Part></WorkspaceApi>}
     {visible&&!data&&<div className="card space-y-3"><p role={error?'alert':'status'}>{error||t('Loading…')}</p><button className="btn" onClick={()=>void refresh()}>{t('Retry')}</button><button className="btn" onClick={close}>{t('Close')}</button></div>}
   </main>
 }
