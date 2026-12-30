@@ -211,7 +211,7 @@ function OtherWay({door,shown}:{door:Door;shown:Shown}) {
 
 const MAC_NOTE = 'On a Mac it depends on which Tailscale is installed. The open source one (brew install tailscale) can do it, as Tailscale describes it.' satisfies MessageKey
 const ASKS = 'For this, Solum asks two public name servers (1.1.1.1 of Cloudflare and 8.8.8.8 of Google) for the name, goes to the address as an agent would, and sees whether its own request comes in.' satisfies MessageKey
-const LASTS = 'It is there only while the inbox is open. Solum does not open it again by itself after a restart: press Open it again when you want it.' satisfies MessageKey
+const LASTS = 'It is there only while Solum runs and the inbox is open. When Solum starts again, it opens this address again by itself, until you switch it off or close the inbox.' satisfies MessageKey
 const NOT_READY = {
   missing: 'Tailscale is not on this computer. Install it from tailscale.com, sign in there, and look again.',
   signed_out: 'Tailscale is installed, but not signed in. Open it, sign in, and look again.',
@@ -324,6 +324,7 @@ function DoorCard({state,shown}:{state:InboxState;shown:Shown}) {
           <p>{t('Solum then takes requests on a second port of this computer. Only this inbox is there. Your notes, chats, memory and the app are not.')}</p>
           <p>{t('Whoever has the token of an agent can take the tasks that you leave for that agent, and answer them. Without a token there is nothing to see.')}</p>
           <p>{t('It is on the internet only once it has a public address. That is the next step.')}</p>
+          <p>{t('It opens again by itself when Solum starts, until you close it.')}</p>
           <label className="block space-y-1"><span>{t('Port on this computer')}</span><input className="field" autoFocus inputMode="numeric" required pattern="[0-9]{4,5}" value={port} disabled={!!busy} onChange={e=>setPort(e.target.value)}/></label>
           <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button><button className="btn primary" disabled={!!busy||!/^\d{4,5}$/.test(port)}>{t('Open the inbox')}</button></div>
         </form>}
