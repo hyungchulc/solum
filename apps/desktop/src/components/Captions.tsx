@@ -104,6 +104,7 @@ export function Captions({ data, defaultModel, asked, overApps = false, save, sa
     lines: lines.map(line => ({ ...line, other: translator?.of(line) })), interim, problem: heard.problem, translationProblem: problem === undefined ? undefined : errorMessage(problem),
     unseen: document.visibilityState === 'hidden',
     listen: listening || playing ? undefined : !speech.supported() ? 'never' : local === undefined ? 'wait' : !listened.before ? 'first' : local ? 'here' : 'away',
+    beside,
     ready: help.ready, asking: help.asking, deciding: !!help.deciding, answerProblem: help.problem === undefined ? undefined : errorMessage(help.problem),
     answer: newest && { id: newest.id, about: newest.about.slice(0, 80) + (newest.about.length > 80 ? '…' : ''), text: newest.answer, model: data.models.find(({ id }) => id === newest.modelUsed)?.name ?? newest.modelUsed, withheld: newest.withheld, leftOut: newest.leftOut },
   }, action => {
