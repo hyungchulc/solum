@@ -1,6 +1,8 @@
 import { Mark } from './ui'
+import { useEffect, useState } from 'react'
 import { formatElapsed, formatNumber, useI18n, type MessageKey } from '../i18n'
-import { cancelWaitingRestore, endEarlierService, type ManagedStatus, type ManagedReason, type StartStep } from '../daemonConnection'
+import { cancelWaitingRestore, endEarlierService, managedLastError, type LastError, type ManagedStatus, type ManagedReason, type StartStep } from '../daemonConnection'
+import { placeWords } from './RecoveryPanel'
 import { stamp } from './ui'
 const detail:Record<ManagedReason,MessageKey>={
   'not-bundled':'The packaged service files were not found.',
@@ -27,6 +29,8 @@ const detail:Record<ManagedReason,MessageKey>={
   'exited':'The local service exited.',
   'unsupported':'This window cannot start the packaged service.',
 }
+/** solumd was there and ended, so it can have noted why. */
+const ENDED = new Set<ManagedReason>(['startup-failed','child-exited','exited'])
 
 const doing:Record<StartStep,MessageKey>={
   lock:'Waiting for an earlier Solum service to end…',
@@ -45,6 +49,13 @@ const LONG_SECONDS=15
 export function PackagedConnectionUnavailable({starting=false,reason,retry,progress,earlier,restore}:{starting?:boolean;reason?:ManagedReason;retry?:()=>void}&Pick<ManagedStatus,'progress'|'earlier'|'restore'>) {
   const { t, locale } = useI18n()
   const held = reason==='already-running', share = starting?progress?.percent:undefined
+  const [error,setError] = useState<LastError>()
+  useEffect(()=>{
+    let here = true
+    setError(undefined)
+    if (!starting&&retry&&reason&&ENDED.has(reason)) void managedLastError().then(found=>{ if (here) setError(found) })
+    return ()=>{ here = false }
+  },[starting,reason,!!retry])
   return <main className="loading-screen" data-tauri-drag-region>
     <Mark width={40}/>
     <h1>{t(starting?'Connecting to the packaged daemon…':'Packaged workspace connection unavailable')}</h1>
@@ -53,6 +64,7 @@ export function PackagedConnectionUnavailable({starting=false,reason,retry,progr
     {starting&&progress&&share===undefined&&progress.seconds>=LONG_SECONDS&&<p className="muted tabular-nums">{t('This step has taken {time} so far.',{time:formatElapsed(locale,progress.seconds)})}</p>}
     {!starting&&reason&&<p className="muted">{t(detail[reason])}</p>}
     {!starting&&progress&&!held&&<p className="muted">{t('It stopped at this step: {step}',{step:t(doing[progress.step])})}</p>}
+    {!starting&&error&&<p className="muted">{t('The last error, {time}: {error}',{time:stamp(error.at,locale),error:placeWords(error)})}</p>}
     {held&&<p className="muted">{earlier?.canEnd
       ?t('It belongs to a Solum that was closed without its service, and has been running since {time}. Ending it stops what it is still working on.',{time:stamp(earlier.since,locale)})
       :t('Solum cannot tell for certain that it was started by this app, so it does not end it. Close the other Solum, or end the service where you started it. If you do not know of any, restart the computer.')}</p>}

@@ -125,6 +125,17 @@ fn synthetic_child() {
             emit(std::process::id());
             thread::sleep(Duration::from_secs(30));
         }
+        "asked" => {
+            // SAFETY: test-child-local disposition; handler only sets a flag.
+            unsafe { libc::signal(libc::SIGTERM, note_term as *const () as libc::sighandler_t) };
+            say("\"step\":\"open\"");
+            while !TERM_RECEIVED.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(5));
+            }
+            std::fs::write(std::env::var("SOLUM_TEST_ASKED_FILE").unwrap(), b"fixture").unwrap();
+            // Its end can take longer than anybody waits for it.
+            thread::sleep(Duration::from_secs(30));
+        }
         "lifeline" => {
             let dir = std::path::PathBuf::from(std::env::var("SOLUM_TEST_DESCENDANT_DIR").unwrap());
             // A program that the child starts has all that the child has, and
@@ -359,6 +370,26 @@ fn the_same_progress_again_is_silence() {
 fn a_step_can_ask_for_a_longer_silence() {
     let mut child = start_owned(&mut fake("quiet"), PORT, Duration::from_secs(1)).unwrap();
     child.terminate().unwrap();
+}
+
+#[test]
+fn a_start_that_is_called_off_is_asked_to_end_first() {
+    let scratch = Scratch::new();
+    let asked = scratch.0.join("asked");
+    let mut command = fake("asked");
+    command.env("SOLUM_TEST_ASKED_FILE", &asked);
+    let cancel = AtomicBool::new(false);
+    let start = Instant::now();
+    let result = start_owned_authenticated_cancellable(
+        &mut command,
+        PORT,
+        Duration::from_secs(10),
+        &cancel,
+        &mut |_| cancel.store(true, Ordering::Release),
+    );
+    assert!(matches!(result, Err(StartupError::Cancelled)));
+    assert!(asked.exists());
+    assert!(start.elapsed() < Duration::from_secs(5));
 }
 
 /// Stands for the app: owns one child and does nothing until it is killed.

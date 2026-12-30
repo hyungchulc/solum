@@ -643,6 +643,24 @@ function requireSound(database: string, key: SolumText["key"]): void {
 const SOUND = "/sound";
 
 /**
+ * Solum gives every file a name of its own right below these folders. The database of a backup that somebody else has made or changed
+ * could name any other file of the user, and Solum would then send it with a chat, export it, or remove it with its record.
+ */
+function requireOwnFiles(database: string): void {
+  const copy = new DatabaseSync(database, { readOnly: true });
+  try {
+    const has = (table: string) => copy.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(table) !== undefined;
+    const own = (path: unknown) => typeof path === "string" && isPlain(path) && path.split("/").length === 2 && path.startsWith(`${UPLOADS}/`) && !(process.platform === "win32" && /[\\:]/.test(path));
+    const recorded = !has("recordings") ? [] : copy.prepare("SELECT attachment_id AS id FROM recordings").all().map(({ id }) => `${UPLOADS}/${id as string}`);
+    const removed = !has("deleted_files") ? [] : copy.prepare("SELECT relative_path AS path FROM deleted_files").all().map(({ path }) => path);
+    const other = [...attachmentPaths(copy), ...recorded, ...removed].find((path) => !own(path));
+    if (other !== undefined) throw told(BackupError, "This backup was changed: {path} does not belong to it.", { path: String(other) });
+  } finally {
+    copy.close();
+  }
+}
+
+/**
  * Checks that every file is there and as it was, that nothing was added, and that the database is sound. Changes nothing. Of an
  * encrypted backup it checks the encrypted files, and needs no passphrase. It refuses all that a restore refuses before the passphrase
  * matters. Only the passphrase shows whether what is in them is right. With `keep`, which is for the copy of a restore, a file that was
@@ -680,6 +698,8 @@ export async function verifyFolder(dir: string, { tell, keep }: { tell?: (progre
       requireSound(at, "This backup is damaged: its database is not sound.");
       checked?.add(SOUND, sha256, at, now, since);
     }
+    // Always, because it costs little and the copy may have been prepared by an older version.
+    requireOwnFiles(at);
   }
   checked?.write();
   return manifest;

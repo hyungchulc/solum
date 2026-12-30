@@ -9,7 +9,7 @@ import { homeSnapshot } from './homeTestFixture'
 import { reportDraft } from './components/ReportProblem'
 import { settingsTabs } from './components/SettingsModal'
 import { helpTopics } from './help'
-import { initializeI18n, SUPPORTED_LOCALES, translate } from './i18n'
+import { initializeI18n, LOCALES, SUPPORTED_LOCALES } from './i18n'
 import { en, type MessageKey } from './i18n/locales/en'
 import { initializeTheme } from './theme'
 
@@ -63,15 +63,18 @@ describe('the topics of Help', () => {
     expect(helpTopics.filter(({ id }) => id.startsWith('view:')).map(({ id }) => id)).toEqual([...navigation.map(({ label }) => 'view:' + label), 'view:Dashboard'])
     expect(helpTopics.filter(({ id }) => id.startsWith('settings:')).map(({ id, title }) => [id, title])).toEqual(settingsTabs.map(({ id, title }) => ['settings:' + id, title]))
   })
-  it('are short, in every language, and call what is on the screen as it is called there', () => {
+  it('are short, in every language, and call what is on the screen as it is called there', async () => {
     const quoted = /“([^”]+)”/g
     for (const { id, text } of helpTopics) {
       expect(text.join(' ').length, id).toBeLessThan(700)
       for (const part of text) for (const locale of SUPPORTED_LOCALES) {
-        if (locale !== 'en') expect(translate(locale, part), id).not.toBe(part)
+        const { messages, load } = LOCALES[locale], texts = messages ?? await load!(), said = texts[part]
+        // One that is loaded when it is chosen can lack a text, and shows it in English.
+        if (load && said === undefined) continue
+        if (locale !== 'en') expect(said, id).not.toBe(part)
         for (const [, name] of part.matchAll(quoted)) {
           expect(Object.hasOwn(en, name!), `${id}: ${name}`).toBe(true)
-          expect(translate(locale, part), id).toContain(translate(locale, name as MessageKey))
+          expect(said, `${id} ${locale}`).toContain(texts[name as MessageKey] ?? name)
         }
       }
     }
@@ -182,7 +185,7 @@ describe('the report about a problem', () => {
     fireEvent.click(inHelp().getByRole('checkbox', { name: /^Setup health/ })); fireEvent.click(inHelp().getByRole('checkbox', { name: /^Settings/ }))
     expect(reports()).toEqual([])
     await show()
-    expect(reports()).toEqual([{ headers: { 'Content-Type': 'application/json', 'X-Solum-Workspace': 'key', 'X-Solum-Request': '1' }, description: 'It stopped.', parts: ['system', 'counts', 'jobs'] }])
+    expect(reports()).toEqual([{ headers: { 'Content-Type': 'application/json', 'X-Solum-Workspace': 'key', 'X-Solum-Request': '1' }, description: 'It stopped.', parts: ['system', 'counts', 'jobs', 'stops'] }])
     expect(document.activeElement).toBe(text())
     // To solumd and nowhere else, before and after it was shown.
     fireEvent.click(inHelp().getByRole('button', { name: 'Copy' }))

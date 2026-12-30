@@ -23,6 +23,8 @@ const CHUNK: usize = 8192;
 const STDERR_LIMIT: usize = 64 * 1024;
 const TICK: Duration = Duration::from_millis(5);
 const MAX_GRACE: Duration = Duration::from_secs(30);
+/// For a start that is called off. It has nothing to finish.
+const CANCEL_GRACE: Duration = Duration::from_millis(500);
 /// The longest silence that a step can ask for.
 const MAX_QUIET: Duration = Duration::from_secs(30 * 60);
 
@@ -453,6 +455,8 @@ fn start_owned_with_cancel(
 
     loop {
         if cancelled() {
+            // Asked first, so that the child can note that this is no crash.
+            let _ = owned.shutdown_gracefully(CANCEL_GRACE);
             return Err(StartupError::Cancelled);
         }
         if Instant::now() >= deadline {

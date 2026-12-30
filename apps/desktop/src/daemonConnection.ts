@@ -74,6 +74,20 @@ export async function refreshManagedDaemon():Promise<void> {
   finally{clearTimeout(timer)}
 }
 
+export type LastError={kind:string;code?:string;place:string;version:string;at:string}
+/** What solumd has noted about the error that ended it, for the window that says that it could not start. solumd cannot be asked then.
+ * Only words of the fixed form are taken: a kind, a place in the code, a version and a time, never a message or a path. */
+export async function managedLastError():Promise<LastError|undefined> {
+  if(!usesManagedDaemon())return undefined
+  try{
+    const value=await invokeNative().then(invoke=>invoke<unknown>('managed_daemon_last_error'))
+    if(!value||typeof value!=='object')return undefined
+    const {kind,code,place,version,at}=value as Record<string,unknown>,is=(word:unknown,form:RegExp):word is string=>typeof word==='string'&&form.test(word)
+    if(!is(kind,/^[A-Z][A-Za-z0-9]{0,59}$/)||!is(place,/^(?!.*\.\.)[A-Za-z0-9_$][\w$./-]{0,119}(?::\d{1,7}){0,2}$/)||!is(version,/^\d+\.\d+\.\d+(?:-[\w.]{1,30})?$/)||!is(at,/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/))return undefined
+    return {kind,...(is(code,/^[A-Z][A-Z0-9_]{1,59}$/)&&{code}),place,version,at}
+  }catch{return undefined}
+}
+
 /** Explicit main-window retry. Native refuses a live or already starting
  * host, and repeats its owned launch / receipt / proof with a new secret. */
 export const retryManagedDaemon=()=>startAgain('managed_daemon_retry')

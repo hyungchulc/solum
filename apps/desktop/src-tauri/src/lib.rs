@@ -81,6 +81,12 @@ fn generic_notice_body(locale: &str) -> &'static str {
     match locale {
         "ko" => "새 알림이 있습니다. Solum에서 확인하세요.",
         "ja" => "新しいお知らせがあります。Solum で確認してください。",
+        "zh-Hans" => "有新的提醒。请在 Solum 中查看。",
+        "zh-Hant" => "有新的通知。請在 Solum 中查看。",
+        "es" => "Hay avisos nuevos. Abre Solum para verlos.",
+        "pt-BR" => "Há avisos novos. Abra o Solum para vê-los.",
+        "fr" => "Il y a de nouvelles notifications. Ouvrez Solum pour les consulter.",
+        "de" => "Es gibt neue Mitteilungen. Öffne Solum, um sie anzusehen.",
         _ => "New notices are available. Open Solum to review them.",
     }
 }
@@ -122,6 +128,13 @@ mod tests {
             generic_notice_body("en"),
             "New notices are available. Open Solum to review them."
         );
+        let mut seen = std::collections::HashSet::new();
+        for locale in [
+            "en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de",
+        ] {
+            let body = generic_notice_body(locale);
+            assert!(body.contains("Solum") && seen.insert(body), "{locale}");
+        }
         assert_eq!(
             generic_notice_body("secret-page-name"),
             generic_notice_body("en")
@@ -167,6 +180,8 @@ pub fn run() {
             managed_daemon::managed_daemon_end_earlier,
             #[cfg(target_os = "macos")]
             managed_daemon::managed_daemon_cancel_restore,
+            #[cfg(target_os = "macos")]
+            managed_daemon::managed_daemon_last_error,
             #[cfg(target_os = "macos")]
             managed_daemon::native_capture_host_identity_status,
             #[cfg(target_os = "macos")]

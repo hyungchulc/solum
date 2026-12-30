@@ -2,10 +2,11 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { REMOVING, startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
+import { isIncognito, noteQuit, REMOVING, startCalendars, startChannels, startChatQueue, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
+import { keepErrors } from "./errorLog.js";
 import { allowManagedHttp, announceManagedReady, managedProgress, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
 import { callOffRestore } from "./callOffRestore.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
@@ -15,6 +16,7 @@ import { withProgramFolders } from "./programFolders.js";
 import { bindAiInstallerShutdown } from "./aiInstallerShutdown.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
+const workspace = path.resolve(process.env.SOLUM_WORKSPACE_DIR || path.join(os.homedir(), ".solum"));
 // Own the port before constructing a database, applying a restore, loading
 // plugins, creating directories or otherwise touching a workspace.
 let managed: ManagedLaunch | undefined;
@@ -31,6 +33,7 @@ const starting: http.RequestListener = (req, res) => {
 const server = http.createServer(starting);
 let ctx: SolumContext | undefined;
 let release: (() => void) | undefined;
+let errors: ReturnType<typeof keepErrors> | undefined;
 let stopScheduler = async () => {};
 let stopChannels = async () => {};
 let stopChatQueue = async () => {};
@@ -55,6 +58,8 @@ function exitDaemon(code: number): never {
 
 function shutdown() {
   stopping = true;
+  // Only for the owner of the workspace. If this end takes too long, the next start does not take it for a crash.
+  if (release && !cutOff) try { noteQuit(workspace); } catch { /* The end goes on. */ }
   if (!ready) {
     // If a plugin or restore hangs during startup, the launcher must not be
     // left with an indefinitely unresponsive child. The restore journal and
@@ -120,8 +125,8 @@ try {
       resolve();
     });
   });
-  const workspace = path.resolve(process.env.SOLUM_WORKSPACE_DIR || path.join(os.homedir(), ".solum"));
   if (!stopping) release = await acquireDaemonWorkspace(workspace, progress && { ms: 10_000, waiting: () => progress({ step: "lock" }), stopped: () => stopping });
+  if (release) errors = keepErrors(workspace, () => !ctx || ctx.recoveryOnly || !isIncognito(ctx.db));
   if (!stopping && calledOff) {
     progress!({ step: "open", quiet: REMOVING });
     await callOffRestore(workspace, calledOff);
@@ -189,6 +194,7 @@ try {
 } catch (error) {
   clearTimeout(startupDeadline);
   managed?.captureWriter?.close();
+  errors?.fatal(error);
   console.error(`Solum daemon could not start: ${(error as Error).message}`);
   ctx?.closing?.abort();
   let installerDeadline: ReturnType<typeof setTimeout> | undefined;

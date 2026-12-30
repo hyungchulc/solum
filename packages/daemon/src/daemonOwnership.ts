@@ -3,7 +3,10 @@ import { mkdir, realpath } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
-import { beginRun, endRun } from "@solum/core";
+import { beginRun, endRun, keepAlive } from "@solum/core";
+
+/** How exactly the next start can tell when this run was ended by force. */
+const ALIVE_MS = 60_000;
 
 /** For a start of the app: the solumd of an app that has just gone may still be ending (#725). */
 export interface LockPatience { ms: number; waiting: () => void; stopped: () => boolean }
@@ -57,10 +60,13 @@ export async function acquireDaemonWorkspace(workspace: string, patience?: LockP
     db.close();
     throw error;
   }
+  const alive = setInterval(() => keepAlive(root), ALIVE_MS);
+  alive.unref();
   let closed = false;
   return () => {
     if (closed) return;
     closed = true;
+    clearInterval(alive);
     endRun(root, process.pid);
     db.close();
   };
