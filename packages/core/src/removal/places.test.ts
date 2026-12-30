@@ -451,6 +451,8 @@ describe("what this list goes by", () => {
       "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts",
       // Writes the keyring index in the workspace; the secrets themselves stay in the system keyring.
       "packages/core/src/security/secretService.ts",
+      // Writes the credential index and sealed files in the workspace; the secrets themselves stay in Windows Credential Manager.
+      "packages/core/src/security/windowsCredentialManager.ts",
       // Writes into a folder of its own in the sync folder that the user has chosen.
       "packages/core/src/sync/folder.ts",
       // Writes old capture pictures half the size inside the workspace uploads/ folder, with a private .shrink- temporary folder there (#135).
@@ -484,7 +486,7 @@ describe("what this list goes by", () => {
       "packages/core/src/adapters/portKeeper.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
       // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421).
       "packages/core/src/onboarding/install.ts",
-      "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/timeline/pictureStorage.ts",
+      "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/security/windowsCredentialManager.ts", "packages/core/src/timeline/pictureStorage.ts",
       // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
       "packages/daemon/src/nativeCaptureOwner.ts",
       // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
