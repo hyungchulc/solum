@@ -178,6 +178,13 @@ it('ends with an answer that proposes work to start', async () => {
   expect([on(), said().includes('Something waits for your yes.'), synth.said.map(({ text }) => text), microphone.used()]).toEqual([false, true, ['Shall I?'], false])
 })
 
+it('ends with an answer that proposes a job at set times', async () => {
+  await home(aloud); await begin(); const one = later(); await sentence()
+  const job = { name: 'Plan', prompt: 'Sort my plans.', modelId: 'claude', onDevice: false, schedule: '0 8 * * *', timeZone: 'Asia/Seoul', reads: { records: true, memory: false }, result: { note: true, notice: true } }
+  await one.answer({ reply: 'This is the job as Solum would save it. Nothing is saved before your yes.', tools: [{ server: 'Solum', tool: 'plan_job', input: {}, text: '', outcome: 'answered', jobProposal: { id: 'one', job } }] as never })
+  expect([on(), said().includes('Something waits for your yes.'), microphone.used()]).toEqual([false, true, false])
+})
+
 it('ends when there is no answer, and leaves the message where it is', async () => {
   await home(aloud); await begin(); const one = later(); await sentence(); await one.fail()
   expect([on(), said().includes('There was no answer to your message.'), screen.getByRole('alert').textContent, field().value, synth.said.length, open()]).toEqual([false, true, 'The provider is not reached.', 'what is on today', 0, 0])
