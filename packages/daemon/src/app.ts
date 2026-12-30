@@ -15,6 +15,7 @@ import {
   AddedEntries, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
+  PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -40,13 +41,14 @@ import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
 import { computerAbilities, SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
 import { removeCutOff, unknownUnfinished } from "@solum/core";
-import { diagnose } from "./doctor.js";
+import { diagnose, sharedReport } from "./doctor.js";
 import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { privacyOverview } from "./privacyOverview.js";
 import { problemReport } from "./problemReport.js";
+import { chooseProgram, programs } from "./programRoutes.js";
 import { canonicalWorkspaceFolder, checkAndRecoverDatabase, hasWorkspaceIdentityFile, pinnedWorkspaceId, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, withRestoreLease, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
 import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
@@ -567,6 +569,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
 function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent, nativeCapture:NativeCaptureRuntime, setupReady:()=>boolean=()=>true, setupOpen:()=>void=()=>{}): () => Promise<void> {
   const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
+    usePrograms(db.getSetting(PROGRAMS_KEY));
     if(!setupReady()){setupOpen();return;}
     nativeCapture.reconcile();
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
@@ -3345,6 +3348,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/models/providers/:id/mute", muteModelProvider),
   route("DELETE", "/api/models/providers/:id/mute", unmuteModelProvider),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
+  route("GET", "/api/programs", startsPrograms(programs)),
+  route("PUT", "/api/programs/:command", startsPrograms((call) => chooseProgram({ ...call, authorize: (target) => authorizeUserAction(call.ctx, "settings_change", target) }))),
   route("GET", "/api/onboarding", onboardingConnections),
   route("GET", "/api/onboarding/sign-in", startsPrograms(onboardingSignIn)),
   route("GET", "/api/onboarding/install", readInstaller),
@@ -3497,7 +3502,11 @@ const ROUTES: Route[] = [
   route("GET", "/api/harness/versions", harnessVersions),
   route("POST", "/api/harness/versions/:id/restore", restoreHarness),
   route("POST", "/api/harness/preview", previewHarness),
-  route("GET", "/api/doctor", startsPrograms(async ({ ctx, signal }) => ({ report: await checkSetup(ctx, signal) }))),
+  route("GET", "/api/doctor", startsPrograms(async ({ ctx, signal }) => {
+    // The report itself can be passed on. Whole paths are only for the app, beside it.
+    const report = await checkSetup(ctx, signal);
+    return { report: sharedReport(report), programs: report.programs };
+  })),
   route("POST", "/api/problem-report", startsPrograms(async ({ ctx, body, signal }) => ({
     report: await problemReport({
       db: ctx.db, version: VERSION, description: optString(body, "description") ?? "", parts: reportParts(body), doctor: () => checkSetup(ctx, signal),

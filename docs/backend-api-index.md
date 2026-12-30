@@ -134,7 +134,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
 | GET | `/api/notices` | — | read | — | — | Notices list |
 | POST | `/api/notices/seen` | — | write | — | — | Marks notices seen |
-| GET | `/api/doctor` | yes | read | — | — | Setup doctor: runs checks (may start programs) and returns the report |
+| GET | `/api/doctor` | yes | read | — | — | Setup doctor: runs checks (may start programs) and returns the report, and beside it the whole paths of the AI programs |
 | POST | `/api/problem-report` | yes | pure | — | — | Builds the problem report text from the selected parts |
 | GET | `/api/privacy-overview` | yes | read | — | #384 | Privacy at a glance: what is here, what can leave, how long kept |
 | GET | `/api/settings` | — | read | — | — | `{ settings }` |
@@ -156,6 +156,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/onboarding/sign-in` | yes | starts | — | #341 | Asks each installed CLI whether it is signed in (starts programs) |
 | POST | `/api/agents/check` | — | read | — | — | Read-only MCP server check and tool discovery |
 | GET | `/api/models/:id/sign-in` | yes | starts | — | — | Checks a model's sign-in (starts the CLI); a GET with `startsPrograms` since #404 |
+| GET | `/api/programs` | yes | starts | — | #752 | Each AI program on this computer: where it is, what it says that it is, its version, the chosen one. Starts each for `--version` |
+| PUT | `/api/programs/:command` | yes | write | — | #752 | Which found `path` Solum uses, or null for the first one. 409 for one that is gone or is another program |
 | POST | `/api/private-mode/try` | — | pure | — | #292 | Shows what private mode would strip from a text; sends and stores nothing |
 | GET | `/api/recovery` | — | read | — | — | Safe mode, unclean-stop marker, what the last stop has cut off, crash log and log of errors |
 | PUT | `/api/recovery/safe-mode` | — | write | — | — | Turns safe mode on/off |

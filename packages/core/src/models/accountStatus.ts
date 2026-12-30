@@ -7,6 +7,7 @@ import { accountIn, withoutAccount, type AccountProgram } from "./accountIds.js"
 import { accountById, accountIsThere, accountMark, accountRun, sameAccountAs, seeAccount, type AccountRun } from "./aiAccounts.js";
 import { ACCOUNT_KINDS, type AccountWho } from "./accountPrograms.js";
 import { catalogIdentity, findExecutable } from "./catalogProcess.js";
+import { programProblem } from "./programs.js";
 import type { SignInCheck } from "./providers.js";
 
 export interface AccountStatus {
@@ -64,6 +65,8 @@ export async function accountStatus(id: string, { signal, timeoutMs = 15_000, pr
   const { program } = accountIn(id) ?? { program: withoutAccount(id) as AccountProgram }, run = accountRun(id, env);
   if (run && !accountIsThere(run)) return { signedIn: false, problem: { key: "This account is not here any more." } };
   const kind = ACCOUNT_KINDS[program], { product } = kind, path = given ?? await findExecutable(program);
+  const wrong = given ? undefined : await programProblem(program);
+  if (wrong) return { signedIn: null, problem: wrong };
   if (!path) return { signedIn: null, problem: { key: "The {command} command was not found on PATH.", params: { command: program } } };
   const deadline = AbortSignal.timeout(timeoutMs), bounded = signal ? AbortSignal.any([signal, deadline]) : deadline, ledger = run?.id ?? program, from = run?.env ?? env ?? process.env;
   if (!await lists(program, path, from, bounded)) return { signedIn: null, ...(!bounded.aborted && { problem: { key: "This version of {product} does not name the commands that Solum needs for its accounts. Update {product}, and check again.", params: { product } } }) };
@@ -82,7 +85,7 @@ export async function accountStatus(id: string, { signal, timeoutMs = 15_000, pr
 export async function signOutAccount(run: AccountRun, timeoutMs = 20_000): Promise<boolean> {
   const { program } = accountIn(run.id)!, path = await findExecutable(program);
   const signal = AbortSignal.timeout(timeoutMs);
-  if (!path || !await lists(program, path, run.env, signal)) return false;
+  if (!path || await programProblem(program) || !await lists(program, path, run.env, signal)) return false;
   return (await command(path, [...run.args, ...ACCOUNT_KINDS[program].signOut], run.env, signal)).code === 0;
 }
 

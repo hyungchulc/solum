@@ -14,9 +14,9 @@ if (command === "--help" || command === "-h" || (command === "doctor" && flags.i
       console.log(flags.includes("--json") ? JSON.stringify(report) : "FAIL node: Install Node 22.13 or newer.");
       process.exitCode = 1;
     } else {
-      const { diagnose, doctorExitCode, formatDoctorReport } = await import("./doctor.js");
+      const { diagnose, doctorExitCode, formatDoctorReport, sharedReport } = await import("./doctor.js");
       const report = await diagnose({ full: flags.includes("--full") });
-      console.log(flags.includes("--json") ? JSON.stringify(report, null, 2) : formatDoctorReport(report));
+      console.log(flags.includes("--json") ? JSON.stringify(flags.includes("--full") ? report : sharedReport(report), null, 2) : formatDoctorReport(report));
       process.exitCode = doctorExitCode(report);
     }
   } catch {
