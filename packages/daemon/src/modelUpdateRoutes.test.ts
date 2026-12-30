@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { getSettings, modelFingerprint, readModelUpdatesFile, type ModelChangedField, type ModelDefaultComparison, type ModelUpdateSuggestion } from "@solum/core";
+import { getSettings, modelFingerprint, readModelUpdatesFile, writeModelUpdatesFile, type ModelChangedField, type ModelDefaultComparison, type ModelUpdateSuggestion } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -282,10 +282,17 @@ describe("new model detection daemon API (#527 Slice 2)", () => {
     process.env.OLLAMA_HOST = "192.0.2.1:11434";
     const started = Date.now();
     const remote = await suggestions();
-    expect(remote).toMatchObject({ enabled: true });
-    // The undecided pending card survives an unavailable provider and is still returned once, without a fresh diff.
-    expect(remote.suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen4:72b"]);
+    // The pending card is hidden while its provider is not eligible, but it stays stored for when it is back.
+    expect(remote).toMatchObject({ enabled: true, suggestions: [] });
+    expect(readModelUpdatesFile(storeFile()).pending.map((s) => s.modelId)).toEqual(["ollama/qwen4:72b"]);
+    const beforeRemoteSummary = await readFile(storeFile(), "utf8");
+    expect(await summary()).toMatchObject({ count: 0, byProvider: {} });
+    expect(await readFile(storeFile(), "utf8")).toBe(beforeRemoteSummary);
     expect(Date.now() - started).toBeLessThan(1500);
+
+    // Back on the local Ollama, the same undecided card is actionable again, without a duplicate.
+    process.env.OLLAMA_HOST = `127.0.0.1:${ollamaPort}`;
+    expect((await suggestions()).suggestions.map((s) => s.modelId)).toEqual(["ollama/qwen4:72b"]);
   });
 });
 
@@ -825,5 +832,83 @@ describe("pending suggestion durability across re-open and daemon restart (#527 
     expect((await suggestions()).suggestions).toEqual([]);
     expect((await call("DELETE", "/api/models/providers/ollama/mute")).status).toBe(200);
     expect((await suggestions()).suggestions).toEqual([]);
+  });
+
+  it("hides pending through an outage or model removal without deleting it, refreshes same-fingerprint facts, and restores it", async () => {
+    await suggestions();
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const first = (await suggestions()).suggestions[0]!;
+    expect(first).toBeDefined();
+
+    // Change only non-fingerprinted facts stored on the pending card; the current verified catalog refreshes them.
+    const store = readModelUpdatesFile(storeFile());
+    expect(store.pending).toHaveLength(1);
+    store.pending[0]!.facts = { ...store.pending[0]!.facts, name: "Stale display name", pricingNote: "$0 stale" };
+    writeModelUpdatesFile(storeFile(), store);
+    const refreshed = await suggestions();
+    expect(refreshed.suggestions).toHaveLength(1);
+    expect(refreshed.suggestions[0]).toMatchObject({
+      id: first.id, fingerprint: first.fingerprint, discoveredAt: first.discoveredAt,
+      facts: { name: "qwen4:72b", pricingNote: null },
+    });
+    expect(readModelUpdatesFile(storeFile()).pending[0]!.facts).toMatchObject({ name: "qwen4:72b", pricingNote: null });
+
+    // A temporary outage hides the card from active suggestions and the summary but leaves it on disk.
+    process.env.OLLAMA_HOST = "127.0.0.1:1";
+    expect((await suggestions()).suggestions).toEqual([]);
+    expect(readModelUpdatesFile(storeFile()).pending).toHaveLength(1);
+    expect(await summary()).toMatchObject({ count: 0, byProvider: {} });
+    process.env.OLLAMA_HOST = `127.0.0.1:${ollamaPort}`;
+    const afterOutage = await suggestions();
+    expect(afterOutage.suggestions).toHaveLength(1);
+    expect(afterOutage.suggestions[0]).toMatchObject({ id: first.id, fingerprint: first.fingerprint, discoveredAt: first.discoveredAt });
+
+    // Removing the model hides it without deleting the durable entry; putting it back restores the same card.
+    const saved = tags.find((tag) => tag.name === "qwen4:72b")!;
+    tags = tags.filter((tag) => tag.name !== "qwen4:72b");
+    expect((await suggestions()).suggestions).toEqual([]);
+    expect(readModelUpdatesFile(storeFile()).pending).toHaveLength(1);
+    tags.push(saved);
+    const restored = await suggestions();
+    expect(restored.suggestions).toHaveLength(1);
+    expect(restored.suggestions[0]).toMatchObject({ id: first.id, fingerprint: first.fingerprint, discoveredAt: first.discoveredAt });
+  });
+
+  it("hides pending CLI cards under local-only or a removed CLI without deleting them, and restores them when eligible", async () => {
+    await suggestions();
+    const opencode = path.join(binDir, "opencode");
+    const installOpenCode = async () => {
+      await writeFile(opencode, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      await chmod(opencode, 0o755);
+    };
+    await installOpenCode();
+
+    const discovered = await suggestions();
+    const open = discovered.suggestions.filter((s) => s.provider !== "ollama");
+    expect(open.length).toBeGreaterThan(0);
+    const one = open[0]!;
+    expect(readModelUpdatesFile(storeFile()).pending.filter((s) => s.provider !== "ollama")).toHaveLength(open.length);
+
+    // Local-only settings exclude the CLI catalog: its pending cards are hidden but retained on disk.
+    expect((await call("PATCH", "/api/settings", { privacy: { homeLocalOnly: true } })).status).toBe(200);
+    expect((await suggestions()).suggestions).toEqual([]);
+    expect(readModelUpdatesFile(storeFile()).pending.filter((s) => s.provider !== "ollama")).toHaveLength(open.length);
+    const localOnlyStore = await readFile(storeFile(), "utf8");
+    expect(await summary()).toMatchObject({ count: 0, byProvider: {} });
+    expect(await readFile(storeFile(), "utf8")).toBe(localOnlyStore);
+
+    // Leaving local-only brings back the same cards with their original identity, without duplicates.
+    expect((await call("PATCH", "/api/settings", { privacy: { homeLocalOnly: false } })).status).toBe(200);
+    const restored = (await suggestions()).suggestions.filter((s) => s.provider !== "ollama");
+    expect(restored.map((s) => s.id).sort()).toEqual(open.map((s) => s.id).sort());
+    expect(restored.find((s) => s.id === one.id)).toMatchObject({ fingerprint: one.fingerprint, discoveredAt: one.discoveredAt });
+
+    // Removing the CLI hides the cards and keeps them; installing it again restores them.
+    await rm(opencode);
+    expect((await suggestions()).suggestions.filter((s) => s.provider !== "ollama")).toEqual([]);
+    expect(readModelUpdatesFile(storeFile()).pending.filter((s) => s.provider !== "ollama")).toHaveLength(open.length);
+    await installOpenCode();
+    const backAgain = (await suggestions()).suggestions.filter((s) => s.provider !== "ollama");
+    expect(backAgain.map((s) => s.id).sort()).toEqual(open.map((s) => s.id).sort());
   });
 });

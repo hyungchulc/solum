@@ -788,10 +788,12 @@ function pendingSuppressed(suggestion: ModelUpdateSuggestion, state: ModelUpdate
 }
 
 /**
- * Reconciles stored pending suggestions with the suggestions a fresh check found (#527, Slice FQ). One entry is kept
- * per provider + model id: a newer announcement replaces the older pending entry in place, so a changed version never
- * duplicates the card. Pending entries already covered by an ignore/dismiss decision, a running snooze or a muted
- * provider are dropped. Pure: inputs are not mutated, and the order is the stored order with new models appended.
+ * Merges stored pending suggestions with the suggestions a fresh check found (#527, Slice FQ), for storage. One entry
+ * is kept per provider + model id: a newer announcement replaces the older pending entry in place, so a changed
+ * version never duplicates the card. Pending entries already covered by an ignore/dismiss decision, a running snooze
+ * or a muted provider are dropped. Pure: inputs are not mutated, and the order is the stored order with new models
+ * appended. This keeps entries that are not currently actionable; use `reconcilePendingModelSuggestions` before
+ * presenting them.
  */
 export function mergePendingModelSuggestions(
   pending: readonly ModelUpdateSuggestion[] | null | undefined,
@@ -834,6 +836,94 @@ export function removePendingProviderSuggestions(
 ): ModelUpdateSuggestion[] {
   const id = provider.trim();
   return pending.filter((suggestion) => suggestion.provider !== id).map(cloneSuggestion);
+}
+
+interface CurrentCatalogModel {
+  catalog: ProviderCatalog;
+  model: CatalogModel;
+  fingerprint: string;
+}
+
+/** First catalog/model per provider + model id, the same entries `diffModelCatalogs` reads. */
+function currentCatalogModels(catalogs: readonly ProviderCatalog[]): Map<string, CurrentCatalogModel> {
+  const models = new Map<string, CurrentCatalogModel>(), providers = new Set<string>();
+  for (const catalog of catalogs) {
+    if (providers.has(catalog.provider)) continue;
+    providers.add(catalog.provider);
+    const seen = new Set<string>();
+    for (const raw of catalog.models) {
+      const id = nonEmptyText(raw.id);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const model: CatalogModel = { ...raw, id };
+      models.set(`${catalog.provider}\u0000${id}`, {
+        catalog, model, fingerprint: modelFingerprint(catalog.provider, model),
+      });
+    }
+  }
+  return models;
+}
+
+function refreshedPendingSuggestion(
+  entry: ModelUpdateSuggestion, catalog: ProviderCatalog, model: CatalogModel, fingerprint: string,
+): ModelUpdateSuggestion {
+  const facts = factsOf(model), requiresConsent = facts.learns;
+  return {
+    id: `model-update:${catalog.provider}:${entry.modelId}:${fingerprint}`,
+    provider: catalog.provider,
+    providerName: nonEmptyText(catalog.name),
+    providerKind: catalog.kind,
+    modelId: entry.modelId,
+    fingerprint,
+    discoveredAt: entry.discoveredAt,
+    facts,
+    options: { reasoning: facts.efforts.length > 0, fast: facts.fast === true },
+    autoSwitched: false,
+    requiresConsent,
+    consent: requiresConsent ? "learns-training" : null,
+    actions: MODEL_UPDATE_ACTIONS,
+    ...(entry.previousFingerprint ? { previousFingerprint: entry.previousFingerprint } : {}),
+    ...(entry.changedFields ? { changedFields: entry.changedFields.map(cloneChangedField) } : {}),
+  };
+}
+
+export interface ReconciledPendingModelSuggestions {
+  /** Undecided entries to keep on disk, including models temporarily absent from the eligible catalogs. */
+  pending: ModelUpdateSuggestion[];
+  /** Entries actionable now: present in an eligible current catalog with the same fingerprint and refreshed facts. */
+  suggestions: ModelUpdateSuggestion[];
+}
+
+/**
+ * Reconciles pending suggestions with the catalogs eligible under the current settings (#527, Slice FQ).
+ *
+ * An entry is actionable only when the current eligible catalog still lists that provider + model id with the same
+ * fingerprint; its verified facts are refreshed from that catalog (for example a changed price note or display name
+ * that is not part of the fingerprint), while its discovered time and change reason stay. An entry whose provider or
+ * model is not in the current eligible catalogs (offline/local-only policy, a removed CLI or model, or a temporarily
+ * unreachable provider) stays in `pending` so a later check can bring it back, but is left out of `suggestions` and the
+ * summary count. An entry the eligible catalog confirms has been superseded by another fingerprint is dropped rather
+ * than offered as the old version. Pure: nothing is mutated.
+ */
+export function reconcilePendingModelSuggestions(
+  pending: readonly ModelUpdateSuggestion[],
+  catalogs: readonly ProviderCatalog[],
+  state: ModelUpdateState | null = null,
+  now: Date = new Date(),
+): ReconciledPendingModelSuggestions {
+  const current = currentCatalogModels(catalogs), kept: ModelUpdateSuggestion[] = [], actionable: ModelUpdateSuggestion[] = [];
+  for (const entry of mergePendingModelSuggestions(pending, [], state, now)) {
+    const listed = current.get(`${entry.provider}\u0000${entry.modelId}`);
+    if (!listed) {
+      kept.push(entry);
+      continue;
+    }
+    if (listed.fingerprint !== entry.fingerprint) continue;
+    const refreshed = refreshedPendingSuggestion(entry, listed.catalog, listed.model, listed.fingerprint);
+    kept.push(refreshed);
+    actionable.push(cloneSuggestion(refreshed));
+  }
+  return { pending: kept, suggestions: actionable };
 }
 
 function parseSnapshot(value: unknown): ModelCatalogSnapshot {

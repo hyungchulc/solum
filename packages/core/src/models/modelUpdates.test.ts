@@ -6,10 +6,10 @@ import {
   DEFAULT_SNOOZE_MS, MODEL_UPDATES_FILE, canDetectProvider, canSwitchModel, changedModelFields, clearModelDecision,
   compareModels, compareWithDefaultModel, diffModelCatalogs, dismissModel, dismissModels, eligibleCatalogs,
   emptyModelUpdatesStore, forgetSeenModel, ignoreModel, listModelSuggestionState, mergePendingModelSuggestions,
-  modelFingerprint, modelUpdateStatus, muteProvider, pruneExpiredSnoozes, readModelUpdatesFile, reopenModelSuggestion,
-  removePendingModelSuggestions, removePendingProviderSuggestions, snoozeModel, summarizeModelSuggestions,
-  unmuteProvider, writeModelUpdatesFile, type CatalogModel, type ModelCatalogSnapshot, type ModelUpdateState,
-  type ModelUpdateSuggestion, type ProviderCatalog,
+  modelFingerprint, modelUpdateStatus, muteProvider, pruneExpiredSnoozes, readModelUpdatesFile,
+  reconcilePendingModelSuggestions, reopenModelSuggestion, removePendingModelSuggestions,
+  removePendingProviderSuggestions, snoozeModel, summarizeModelSuggestions, unmuteProvider, writeModelUpdatesFile,
+  type CatalogModel, type ModelCatalogSnapshot, type ModelUpdateState, type ModelUpdateSuggestion, type ProviderCatalog,
 } from "./modelUpdates.js";
 
 const at = (iso = "2026-12-30T00:00:00.000Z") => new Date(iso);
@@ -657,6 +657,48 @@ describe("pending suggestion durability (#527 Slice FQ)", () => {
     ]).map((suggestion) => suggestion.modelId)).toEqual(["gpt-5.4"]);
     expect(removePendingProviderSuggestions(found, " openai ")).toEqual([]);
     expect(newer.modelId).toBe("gpt-5.4");
+  });
+
+  it("shows pending suggestions only while eligible catalogs list the same fingerprint, refreshes non-fingerprinted facts, and keeps unavailable entries on disk", () => {
+    const baseModels = [model("gpt-5.2")], localBase = [model("qwen3:32b", { fast: false })];
+    const snapshot = baseline([apiCatalog(baseModels), localCatalog(localBase)]);
+    const catalogs = [
+      apiCatalog([...baseModels, model("gpt-5.3")]),
+      localCatalog([...localBase, model("qwen4:72b", { fast: false })]),
+    ];
+    const discovered = diffModelCatalogs({ catalogs, snapshot, now: at() }).suggestions;
+    const pending = mergePendingModelSuggestions([], discovered, emptyState(), at());
+    expect(pending.map((suggestion) => suggestion.modelId)).toEqual(["gpt-5.3", "qwen4:72b"]);
+
+    // Under local-only, the API-provider entry is kept for later but neither actionable nor counted as active.
+    const localOnly = reconcilePendingModelSuggestions(pending, [catalogs[1]!], emptyState(), at());
+    expect(localOnly.suggestions.map((suggestion) => suggestion.modelId)).toEqual(["qwen4:72b"]);
+    expect(localOnly.pending.map((suggestion) => suggestion.modelId)).toEqual(["gpt-5.3", "qwen4:72b"]);
+
+    // A temporary outage (no catalog for a provider) likewise keeps the entry on disk and hides it while unavailable.
+    const outage = reconcilePendingModelSuggestions(pending, [catalogs[0]!], emptyState(), at());
+    expect(outage.suggestions.map((suggestion) => suggestion.modelId)).toEqual(["gpt-5.3"]);
+    expect(outage.pending.map((suggestion) => suggestion.modelId)).toEqual(["gpt-5.3", "qwen4:72b"]);
+
+    // The same fingerprint with a changed display name/pricing note stays the same card and refreshes its verified facts.
+    const renamed = reconcilePendingModelSuggestions(pending, [
+      apiCatalog([...baseModels, model("gpt-5.3", { name: "GPT-5.3 Pro", pricingNote: "$9/$27", releasedAt: "2026-12-02" })]),
+      localCatalog([...localBase, model("qwen4:72b", { fast: false })]),
+    ], emptyState(), at());
+    expect(renamed.suggestions).toHaveLength(2);
+    expect(renamed.suggestions[0]).toMatchObject({
+      id: pending[0]!.id, fingerprint: pending[0]!.fingerprint, discoveredAt: pending[0]!.discoveredAt,
+      facts: { name: "GPT-5.3 Pro", pricingNote: "$9/$27", releasedAt: "2026-12-02T00:00:00.000Z" },
+    });
+    expect(renamed.pending[0]!.facts.pricingNote).toBe("$9/$27");
+
+    // A confirmed newer fingerprint supersedes the old pending entry when no fresh announcement could replace it.
+    const superseded = reconcilePendingModelSuggestions(pending, [
+      apiCatalog([...baseModels, model("gpt-5.3", { contextLength: 400_000 })]),
+      localCatalog([...localBase, model("qwen4:72b", { fast: false })]),
+    ], emptyState(), at());
+    expect(superseded.pending.map((suggestion) => suggestion.modelId)).toEqual(["qwen4:72b"]);
+    expect(superseded.suggestions.map((suggestion) => suggestion.modelId)).toEqual(["qwen4:72b"]);
   });
 });
 

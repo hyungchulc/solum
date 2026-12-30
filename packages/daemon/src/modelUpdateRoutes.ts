@@ -3,9 +3,9 @@ import {
   assertExecutionAllowed, canDetectProvider, catalogsFromDetectedModels, catalogsFromLocalModels, clearModelDecision,
   compareWithDefaultModel, detectAvailableModels, diffModelCatalogs, dismissModel, dismissModels, forgetSeenModel,
   getSettings, ignoreModel, listModelSuggestionState, mergePendingModelSuggestions, MODEL_UPDATES_FILE, modelUpdatePolicy,
-  muteProvider, ollamaElsewhere, pruneExpiredSnoozes, readLocalModels, readModelUpdatesFile, reopenModelSuggestion,
-  removePendingModelSuggestions, removePendingProviderSuggestions, snoozeModel, summarizeModelSuggestions, unmuteProvider,
-  workspaceKey, writeModelUpdatesFile,
+  muteProvider, ollamaElsewhere, pruneExpiredSnoozes, readLocalModels, readModelUpdatesFile, reconcilePendingModelSuggestions,
+  reopenModelSuggestion, removePendingModelSuggestions, removePendingProviderSuggestions, snoozeModel,
+  summarizeModelSuggestions, unmuteProvider, workspaceKey, writeModelUpdatesFile,
   type ModelDefaultComparison, type ModelProviderInfo, type ModelSuggestionStateView, type ModelUpdateState,
   type ModelUpdateSuggestion, type ModelUpdateSummary, type ModelUpdatesStore, type ProviderCatalog,
 } from "@solum/core";
@@ -106,11 +106,14 @@ async function checkModelUpdates(ctx: SolumContext, signal: AbortSignal) {
 }
 
 /**
- * Checks the configured providers against the last snapshot and returns every waiting suggestion: the newly
- * announced ones plus the still-undecided `pending` ones stored in `model-updates.json` (#527, Slice FQ). Only a
- * client of this workspace records what it saw: a call without the workspace key gets suggestions but cannot persist
- * or silence a notice for it. A pending suggestion stays actionable across re-open, unmount and daemon restart until
- * ignore, dismiss, dismiss-all or snooze removes it; a newer provider + model version replaces the old pending entry.
+ * Checks the configured providers against the last snapshot and returns waiting suggestions: the newly announced
+ * ones plus the still-undecided `pending` ones stored in `model-updates.json` that are present in the eligible current
+ * catalogs (#527, Slice FQ). Only a client of this workspace records what it saw: a call without the workspace key
+ * gets suggestions but cannot persist or silence a notice for it. A pending suggestion stays actionable across
+ * re-open, unmount and daemon restart until ignore, dismiss, dismiss-all or snooze removes it; a newer provider +
+ * model version replaces the old pending entry. A pending entry whose provider/model is temporarily unavailable or
+ * excluded by offline/local-only policy is kept on disk but hidden from active suggestions and summary counts until
+ * it is eligible again.
  *
  * Each suggestion carries additive comparison metadata (#527, Slice 4): `comparison` with the current manual
  * default model, and — when the model was recorded before with other verified facts — `previousFingerprint` and
@@ -127,12 +130,13 @@ export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestion
     const stored = !ctx.recoveryOnly && workspaceKey(ctx.db) === ctx.workspaceKey && workspaceSeen === ctx.workspaceKey;
     // An expired snooze is announced again by this check; its left-over decision leaves in the same write (#527, Slice 5).
     const { state } = stored ? pruneExpiredSnoozes(store.state, now) : { state: store.state };
-    const pending = mergePendingModelSuggestions(store.pending, diff.suggestions, state, now);
-    const suggestions: ComparedModelSuggestion[] = pending.map((suggestion) => ({
+    const merged = mergePendingModelSuggestions(store.pending, diff.suggestions, state, now);
+    const reconciled = reconcilePendingModelSuggestions(merged, catalogs, state, now);
+    const suggestions: ComparedModelSuggestion[] = reconciled.suggestions.map((suggestion) => ({
       ...suggestion, comparison: compareWithDefaultModel(suggestion, models, catalogs),
     }));
     if (stored) {
-      writeModelUpdatesFile(storePath(ctx), { snapshot: diff.snapshot, state, pending });
+      writeModelUpdatesFile(storePath(ctx), { snapshot: diff.snapshot, state, pending: reconciled.pending });
     }
     return {
       suggestions, baseline: diff.baseline, checkedAt: now.toISOString(), enabled: true, stored,
@@ -154,13 +158,14 @@ export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
  * A light count for a badge or a dashboard: how many new-model suggestions wait, by provider, and how many need the
  * #302 terms consent first. It runs the same read-only check as `GET /api/models/suggestions` but never records it,
  * so a badge that keeps asking cannot swallow a notice: the next `GET /api/models/suggestions` of this workspace
- * still announces what is new. It also counts the persisted `pending` suggestions (#527, Slice FQ) without changing
- * them. No setting, default, role or Auto route is changed here either.
+ * still announces what is new. It also counts the persisted `pending` suggestions that are present in the eligible
+ * current catalogs (#527, Slice FQ) without changing them. No setting, default, role or Auto route is changed here either.
  */
 export async function modelSuggestionSummary({ ctx, signal }: Pick<ModelCall, "ctx" | "signal">): Promise<ModelSuggestionSummaryAnswer> {
   return serialized(ctx, async () => {
-    const { now, store, diff } = await checkModelUpdates(ctx, signal);
-    const waiting = diff ? mergePendingModelSuggestions(store.pending, diff.suggestions, store.state, now) : [];
+    const { now, store, diff, catalogs } = await checkModelUpdates(ctx, signal);
+    const merged = diff ? mergePendingModelSuggestions(store.pending, diff.suggestions, store.state, now) : [];
+    const waiting = diff ? reconcilePendingModelSuggestions(merged, catalogs, store.state, now).suggestions : [];
     return {
       ...summarizeModelSuggestions(waiting), baseline: diff?.baseline ?? false,
       checkedAt: now.toISOString(), enabled: diff !== null, mutedProviders: [...store.state.mutedProviders],
