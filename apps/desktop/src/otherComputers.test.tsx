@@ -60,7 +60,7 @@ describe('what only a Mac has', () => {
   const guarded: Record<string, string> = {
     'desktop/components/AppleConnections.tsx': 'Connections shows it only where Apple apps are', 'desktop/components/AppleContacts.tsx': 'the same', 'desktop/components/AppleLocation.tsx': 'the same', 'desktop/components/AppleMail.tsx': 'the same', 'desktop/components/AppleNotes.tsx': 'the same',
     'core/connectors/appleContacts.ts': 'refuses with “only on a Mac” first', 'core/connectors/appleMail.ts': 'the same', 'core/connectors/appleNotes.ts': 'the same', 'core/texts.ts': 'the list of the texts of those three',
-    'desktop/macSpeech.ts': 'only with the helper of the Mac app', 'desktop/components/VoiceInput.tsx': 'only after a problem of that helper', 'desktop/components/MeetingSpeech.tsx': 'only where solumd has that helper',
+    'desktop/macSpeech.ts': 'only with the helper of the Mac app', 'desktop/components/voiceParts.tsx': 'only after a problem of that helper', 'desktop/components/MeetingSpeech.tsx': 'only where solumd has that helper',
     'desktop/components/DevicePermissions.tsx': 'only on a Mac', 'desktop/components/PositionFound.tsx': 'the answers of the location helper, which only a Mac has', 'desktop/components/QuickWriteSettings.tsx': 'only in the Mac app, where it says so in Settings', 'desktop/components/RemovalPanel.tsx': 'goes by the platform that solumd tells', 'desktop/components/SettingsModal.tsx': 'the hint of a Mac, and the login item of the Mac app',
   }
   it('is named only where it is known that this is a Mac', () => {

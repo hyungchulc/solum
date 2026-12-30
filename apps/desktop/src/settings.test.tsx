@@ -220,6 +220,19 @@ describe('Settings window integration',()=>{
     await waitFor(()=>expect((away as HTMLButtonElement).closest('fieldset')?.disabled??false).toBe(false))
     fireEvent.click(away);await waitFor(()=>expect(stored.general.voiceElsewhere).toBe(true))
   })
+  it('reads no answer aloud until that is switched on, and offers only the voices of this computer',async()=>{
+    const synth=Object.assign(new EventTarget(),{getVoices:()=>[{voiceURI:'far',name:'Far',lang:'en-US',localService:false},{voiceURI:'near',name:'Near',lang:'en_US',localService:true},{voiceURI:'odd',name:'Odd',lang:'not a language',localService:true}],cancel(){},speak(){}})
+    vi.stubGlobal('speechSynthesis',synth)
+    try{
+      modal()
+      const read=screen.getByRole('switch',{name:'Read answers to spoken messages aloud'});expect(read.getAttribute('aria-checked')).toBe('false')
+      const voice=screen.getByRole<HTMLSelectElement>('combobox',{name:'Voice'});expect([...voice.options].map(option=>option.text)).toEqual(['By the language of the answer','Near · American English','Odd · not a language'])
+      select('Voice','near');await waitFor(()=>expect(stored.general.voiceAnswerVoice).toBe('near'))
+      select('Speed of the voice','fast');await waitFor(()=>expect(stored.general.voiceAnswerSpeed).toBe('fast'))
+      expect(stored.general.voiceAnswers).toBe(false);fireEvent.click(read);await waitFor(()=>expect(stored.general.voiceAnswers).toBe(true))
+      screen.getByRole('button',{name:'Test the microphone'})
+    }finally{vi.unstubAllGlobals()}
+  })
   it('keeps the panels off the content of a narrow window, until they are asked for',async()=>{
     const queries=new Map<string,EventTarget & {matches:boolean}>()
     const set=(width:number)=>act(()=>{for(const [query,list] of queries){const matches=width<=Number(/max-width: (\d+)px/.exec(query)?.[1]??-1);if(matches!==list.matches){list.matches=matches;list.dispatchEvent(new Event('change'))}}})
