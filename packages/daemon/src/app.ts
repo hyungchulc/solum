@@ -51,7 +51,7 @@ import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
-import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider } from "./modelUpdateRoutes.js";
+import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider, useSuggestion } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
@@ -3028,6 +3028,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/models/suggestions", modelSuggestions),
   route("GET", "/api/models/suggestions/summary", modelSuggestionSummary),
   route("GET", "/api/models/suggestions/state", modelSuggestionState),
+  route("POST", "/api/models/suggestions/use", useSuggestion),
   route("POST", "/api/models/suggestions/ignore", ignoreSuggestion),
   route("POST", "/api/models/suggestions/dismiss", dismissSuggestion),
   route("POST", "/api/models/suggestions/dismiss-all", dismissAllSuggestions),

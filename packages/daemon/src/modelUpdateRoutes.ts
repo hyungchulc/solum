@@ -1,13 +1,14 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
-  assertExecutionAllowed, canDetectProvider, catalogsFromDetectedModels, catalogsFromLocalModels, clearModelDecision,
-  compareWithDefaultModel, detectAvailableModels, diffModelCatalogs, dismissModel, dismissModels, forgetSeenModel,
-  getSettings, ignoreModel, isIncognito, listModelSuggestionState, mergePendingModelSuggestions, MODEL_UPDATES_FILE, modelUpdatePolicy,
-  muteProvider, ollamaElsewhere, pruneExpiredSnoozes, readLocalModels, readModelUpdatesFile, reconcilePendingModelSuggestions,
+  assertExecutionAllowed, canDetectProvider, catalogIdentity, catalogsFromDetectedModels, catalogsFromLocalModels, clearModelDecision, codexCatalog,
+  compareWithDefaultModel, detectAvailableModels, diffModelCatalogs, dismissModel, dismissModels, findExecutable, forgetSeenModel,
+  getSettings, ignoreModel, isIncognito, listModelSuggestionState, modelFingerprint, mergePendingModelSuggestions, MODEL_UPDATES_FILE, modelSwitches, modelUpdatePolicy,
+  muteProvider, namedModelRows, ollamaElsewhere, pruneExpiredSnoozes, readLocalModels, readModelUpdatesFile, reconcilePendingModelSuggestions,
   reopenModelSuggestion, removePendingModelSuggestions, removePendingProviderSuggestions, snoozeModel,
-  summarizeModelSuggestions, unmuteProvider, workspaceKey, writeModelUpdatesFile,
-  type ModelDefaultComparison, type ModelProviderInfo, type ModelSuggestionStateView, type ModelUpdateState,
-  type ModelUpdateSuggestion, type ModelUpdateSummary, type ModelUpdatesStore, type ProviderCatalog,
+  summarizeModelSuggestions, unmuteProvider, updateSettings, workspaceKey, writeModelUpdatesFile,
+  type ModelDefaultComparison, type ModelSwitch, type ModelProviderInfo, type ModelSuggestionStateView, type ModelUpdateState,
+  type ModelUpdateSuggestion, type ModelUpdateSummary, type ModelUpdatesStore, type ProviderCatalog, type SolumSettings,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError, refuse } from "./refuse.js";
@@ -18,8 +19,9 @@ import { asObject, InputError, optString, reqString } from "./validate.js";
  * the current default and the change reason in Slice 4; the decision list, expired-snooze cleanup and reopening one
  * model in Slice 5; durable pending suggestions in Slice FQ).
  *
- * A check reads free metadata only: which CLI programs are on PATH, OpenCode's compiled-in list, and the tags of the
- * configured Ollama. No model request is sent, nothing is bought, and nothing is switched here — a check only records
+ * A check reads free metadata only: which CLI programs are on PATH, OpenCode's compiled-in list, the list that Codex keeps in a
+ * file of its own, the names in the help of Claude, and the tags of the configured Ollama. It runs when the app asks, and by
+ * `startModelLooks` once a day. No model request is sent, nothing is bought, and nothing is switched here — a check only records
  * what it saw in `model-updates.json` and returns the suggestions for what is new. Following Slice 1, the first check
  * only records the models that are already there. While Solum is incognito a check records nothing at all (the session is
  * asked again after the provider check, so a session that began meanwhile counts too): the answer still says what it
@@ -70,7 +72,25 @@ function scopeOf({ ctx, signal, workspaceSeen }: Pick<ModelCall, "ctx" | "signal
 }
 const requireScope = (call: ModelCall) => scopeOf(call, true);
 
-/** Free metadata only: CLI presence and OpenCode's list, plus the Ollama catalog. No model request is sent. */
+/** The programs that an account of an AI is used through. */
+const PROGRAMS = ["claude", "codex", "opencode"];
+/**
+ * What stands for the installed programs now: which file each one is, and which models Codex has written down for itself. An update
+ * of one changes it. Nothing is started and nobody is asked for this, so it can be looked at often.
+ */
+async function programsNow(): Promise<string> {
+  const files = await Promise.all(PROGRAMS.map(async (name) => {
+    const path = await findExecutable(name);
+    return path ? (await catalogIdentity(path))?.key ?? path : "";
+  }));
+  const codex = files[PROGRAMS.indexOf("codex")] ? await codexCatalog() : [];
+  return createHash("sha256").update(JSON.stringify([files, codex.map(({ model }) => model).sort()])).digest("hex");
+}
+
+/**
+ * Free metadata only: CLI presence, OpenCode's list, what Codex has written down and what the help of Claude names, plus the
+ * Ollama catalog. No model request is sent.
+ */
 async function readCatalogs(policy: ReturnType<typeof modelUpdatePolicy>, signal: AbortSignal): Promise<ProviderCatalog[]> {
   const local = policy.localOnly === true || policy.offline === true;
   // An Ollama at another computer is an outside provider: local-only and offline never ask it.
@@ -79,9 +99,10 @@ async function readCatalogs(policy: ReturnType<typeof modelUpdatePolicy>, signal
     canDetectProvider("cli", policy) ? detectAvailableModels({ includeOllama: false }) : Promise.resolve([] as ModelProviderInfo[]),
     askOllama ? readLocalModels({ signal }) : Promise.resolve(null),
   ]);
+  const named = await namedModelRows(providers);
   signal.throwIfAborted();
   return [
-    ...catalogsFromDetectedModels(providers),
+    ...catalogsFromDetectedModels([...providers, ...named]),
     ...(ollama ? catalogsFromLocalModels(ollama) : []),
   ];
 }
@@ -144,6 +165,8 @@ export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestion
   // asynchronous metadata read, as well as the captured workspace and current discovery policy.
   const quiet = isIncognito(ctx.db), incognitoVersion = ctx.incognito.version;
   return serialized(ctx, async () => {
+    // Before the check, so that an update in the middle of it is looked at again.
+    const programs = await programsNow();
     const { now, store, diff, catalogs } = await checkModelUpdates(ctx, signal, check);
     check();
     if (!diff) {
@@ -163,7 +186,7 @@ export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestion
       ...suggestion, comparison: compareWithDefaultModel(suggestion, models, catalogs),
     }));
     if (stored) {
-      writeModelUpdatesFile(storePath(ctx), { snapshot: diff.snapshot, state, pending: reconciled.pending });
+      writeModelUpdatesFile(storePath(ctx), { snapshot: diff.snapshot, state, pending: reconciled.pending, look: { at: now.toISOString(), programs } });
     }
     return {
       suggestions, baseline: diff.baseline, checkedAt: now.toISOString(), enabled: true, stored,
@@ -263,7 +286,7 @@ export function dismissAllSuggestions(call: ModelCall) {
     const path = storePath(call.ctx), store = readModelUpdatesFile(path), now = new Date();
     const state = dismissModels(store.state, items.map((item) => ({ ...item, now })));
     const pending = removePendingModelSuggestions(store.pending, items);
-    writeModelUpdatesFile(path, { snapshot: store.snapshot, state, pending });
+    writeModelUpdatesFile(path, { ...store, state, pending });
     return { dismissed: new Set(items.map((item) => `${item.provider}\u0000${item.modelId}`)).size, state };
   });
 }
@@ -285,7 +308,7 @@ export function snoozeSuggestion(call: ModelCall) {
       throw error;
     }
     return {
-      state,
+      ...store, state,
       snapshot: forgetSeenModel(store.snapshot, provider, modelId),
       pending: removePendingModelSuggestions(store.pending, [{ provider, modelId, fingerprint }]),
     };
@@ -339,9 +362,76 @@ export function unignoreSuggestion(call: ModelCall) {
     const reopened = reopenModelSuggestion(store.state, store.snapshot, provider, modelId);
     if (!reopened.reopened) return { reopened: false, state: store.state };
     authorizeSuggestionChange(call.ctx, `show the new-model suggestion for ${provider}/${modelId} again`);
-    writeModelUpdatesFile(path, { snapshot: reopened.snapshot, state: reopened.state, pending: store.pending });
+    writeModelUpdatesFile(path, { ...store, snapshot: reopened.snapshot, state: reopened.state });
     return { reopened: true, state: reopened.state };
   });
+}
+
+/**
+ * `POST /api/models/suggestions/use`: "Use it". Puts the new model where the body says, which is what the user has seen: `from`
+ * stands in these places now and `to` comes there. The places are worked out again from the settings of this moment, and the model
+ * has to be in what its provider lists now, as it was when it was shown. Anything else is refused and nothing changes. No other
+ * choice, no order of Auto and no other setting is touched. Terms of a model that learns are asked about by the app before this,
+ * as for every other choice of a model, and Solum asks no such model without that yes.
+ */
+export async function useSuggestion(call: ModelCall): Promise<{ settings: SolumSettings }> {
+  if (!call.asked) throw new HttpError(403, "Using a new model needs the header X-Solum-Request: 1.");
+  const { ctx, body, signal } = call, decision = decisionOf(body), from = reqString(body, "from").trim(), to = reqString(body, "to").trim(), places = body.places;
+  if (!Array.isArray(places) || !places.length || !places.every((place) => typeof place === "string")) throw new InputError("places must be a non-empty list of names.");
+  const check = requireScope(call);
+  return serialized(ctx, async () => {
+    check();
+    const catalogs = await readCatalogs(modelUpdatePolicy(getSettings(ctx.db)), signal);
+    check();
+    const listed = catalogs.find(({ provider }) => provider === decision.provider)?.models.find(({ id }) => id.trim() === decision.modelId);
+    if (!listed || modelFingerprint(decision.provider, listed) !== decision.fingerprint) throw refuse(409, "This model is not offered as it was shown any more. Nothing was changed. Check again.");
+    const { models } = getSettings(ctx.db), shown = JSON.stringify([from, to, [...places].sort()]);
+    const now = modelSwitches(models, { modelId: decision.modelId, fast: listed.fast === true }).find((one: ModelSwitch) => JSON.stringify([one.from, one.to, [...one.places].sort()]) === shown);
+    if (!now) throw refuse(409, "Your choice of models has changed since this was shown. Nothing was changed. Check again.");
+    authorizeSuggestionChange(ctx, `use ${to} instead of ${from}`);
+    const roles = Object.fromEntries(now.places.filter((place) => place !== "default").map((place) => [place, to]));
+    const settings = updateSettings(ctx.db, { models: { ...(now.places.includes("default") && { defaultProvider: to }), ...(Object.keys(roles).length && { taskOverrides: roles }) } });
+    // The user has decided, so it is no news any more.
+    const path = storePath(ctx), store = readModelUpdatesFile(path);
+    writeModelUpdatesFile(path, { ...store, pending: removePendingModelSuggestions(store.pending, [decision]) });
+    ctx.chatQueue.settle();
+    await ctx.followSettings();
+    return { settings };
+  });
+}
+
+/** Between two checks that Solum makes by itself. */
+const EVERY_MS = 86_400_000;
+
+/**
+ * One check that nobody asked for: once a day, and earlier when an AI program was updated or Codex has new models in its list. Off
+ * with "Tell me about new models", in Incognito and while only models on this computer may be used. When it was made stands in the
+ * same file, so a start of solumd alone is no reason for one. Tells whether there was one.
+ */
+export async function lookForModels(ctx: SolumContext, signal: AbortSignal, now = new Date()): Promise<boolean> {
+  const policy = modelUpdatePolicy(getSettings(ctx.db));
+  if (ctx.recoveryOnly || policy.enabled === false || policy.localOnly || isIncognito(ctx.db)) return false;
+  const { look } = readModelUpdatesFile(storePath(ctx)), since = look ? now.getTime() - Date.parse(look.at) : Infinity;
+  // A clock that was ahead must not keep it quiet for long.
+  if (look && since >= 0 && since < EVERY_MS && look.programs === await programsNow()) return false;
+  signal.throwIfAborted();
+  await modelSuggestions({ ctx, signal, params: [], body: {}, asked: false, workspaceSeen: ctx.workspaceKey });
+  return true;
+}
+
+/** Looks from time to time whether a check is due, for as long as solumd runs. Returns how to end that. */
+export function startModelLooks(ctx: SolumContext, { firstMs = 5 * 60_000, everyMs = 60 * 60_000 } = {}): () => Promise<void> {
+  const ended = new AbortController(), signal = ctx.closing ? AbortSignal.any([ctx.closing.signal, ended.signal]) : ended.signal;
+  let timer: ReturnType<typeof setTimeout>, running: Promise<unknown> = Promise.resolve();
+  const next = (ms: number) => {
+    timer = setTimeout(() => {
+      // A provider that is away or a setting that has changed meanwhile: the next time looks again.
+      running = lookForModels(ctx, signal).catch(() => {}).finally(() => { if (!signal.aborted) next(everyMs); });
+    }, ms);
+    timer.unref();
+  };
+  next(firstMs);
+  return async () => { ended.abort(); clearTimeout(timer); await running; };
 }
 
 function providerOf(call: ModelCall): string {

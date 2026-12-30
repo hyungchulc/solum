@@ -1,8 +1,11 @@
+import { join } from "node:path";
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
 import type { OneDb } from "./db/oneDb.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
+import { modelUpdatePolicy } from "./models/modelUpdateCatalog.js";
+import { foundModels, MODEL_UPDATES_FILE, readModelUpdatesFile, type FoundModels } from "./models/modelUpdates.js";
 import { AgentAsks } from "./security/agentAsks.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, SchedulerJob, SchedulerRunRecord } from "./types.js";
@@ -28,6 +31,8 @@ export type Notice = {
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
   | { kind: "limit"; model: string } & LimitReading
+  /** All that one check has found. Nothing was switched. */
+  | { kind: "new_models"; models: FoundModels["models"] }
 );
 export interface NoticeList {
   /** Newest first. */
@@ -55,6 +60,7 @@ export class Notices {
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
     const all: Fresh[] = [...jobs, ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
+    all.push(...this.newModels(now));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
     return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
   }
@@ -175,5 +181,11 @@ export class Notices {
     return new LimitLog(this.db).list(now).flatMap(({ model, window, usedPct, reached, resetsAt, at, over, knownAs }): Fresh[] =>
       over || !knownAs || !(reached || (usedPct ?? 0) >= limitWarningPct) ? []
         : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model, window, usedPct, reached, resetsAt }]);
+  }
+
+  /** What a check for new models has found and the user has not decided about, by what stands in its file. */
+  private newModels(now: Date): Fresh[] {
+    const store = readModelUpdatesFile(join(this.db.workspaceDir, MODEL_UPDATES_FILE));
+    return foundModels(store, modelUpdatePolicy(getSettings(this.db)), now).map(({ at, models }) => ({ id: `new-models:${at}`, kind: "new_models", at, models }));
   }
 }

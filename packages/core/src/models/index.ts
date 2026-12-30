@@ -21,6 +21,7 @@ export * from "./learnOnce.js";
 export * from "./recordAnswers.js";
 export * from "./modelUpdates.js";
 export * from "./modelUpdateCatalog.js";
+export * from "./modelSwitch.js";
 export * from "./modelDeletionGuard.js";
 export * from "./cliPermissions.js";
 export * from "./cliCapabilityProbe.js";
@@ -29,6 +30,7 @@ export * from "./cliPermissionStore.js";
 
 export * from "./noAi.js";
 export * from "./namedChoices.js";
+export { catalogIdentity } from "./catalogProcess.js";
 export * from "./chatMemory.js";
 export * from "./chatRecords.js";
 export * from "./homeContinuity.js";
