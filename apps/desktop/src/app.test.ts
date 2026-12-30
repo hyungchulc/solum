@@ -1602,6 +1602,14 @@ describe('redesign regression cases', () => {
     expect(switchMemory).not.toHaveBeenCalled()
   })
 
+  it('gives the system notification a number and nothing else that a notice has', () => {
+    const native = source('../src-tauri/src/lib.rs'), command = native.slice(native.indexOf('fn show_generic_notice('), native.indexOf('#[cfg(test)]'))
+    // The click brings that number back, and the window knows what it stands for.
+    expect(command.slice(0, command.indexOf(')')).match(/\w+: /g)).toEqual(['app: ', 'window: ', 'locale: ', 'id: '])
+    expect(command).toContain('.id(id)')
+    expect(source('./nativeNotices.ts')).toContain("invoke<void>('show_generic_notice',{locale,id})")
+  })
+
   it('shows a failed job, an overlap and a pause without opening anything', () => {
     const data = fixture()
     data.settings.scheduler.enabled = false
@@ -1612,6 +1620,13 @@ describe('redesign regression cases', () => {
       expect(screen.getByText(text).closest('details')).toBeNull()
     }
     expect(screen.getByRole('img', { name: 'Last run failed' })).toBeTruthy()
+  })
+
+  it('says in the list of runs which ones were not on time and why, and says nothing of the others', () => {
+    const data = fixture(), run = { jobId: 'brief', jobName: 'Daily brief', jobType: 'brief' as const, owner: 'solum_daemon' as const, startedAt: '2026-12-28T12:00:00Z', finishedAt: '2026-12-28T12:00:00Z', status: 'ok' as const, summary: '', metrics: {} }
+    data.runs = [{ ...run, id: 'b', late: { due: '2026-12-28T09:00:00Z', missed: 3, why: 'busy' } }, { ...run, id: 'a' }]
+    render(h(SchedulerView, { data, refresh }))
+    expect(screen.getAllByText(/^Not on time\. /).map(item => item.textContent)).toEqual([expect.stringMatching(/Planned for .* An earlier job was still running then\. Earlier times without a run: 3\. Only the last one is caught up\.$/)])
   })
 
   it('counts down to the next run, asks for one that has come until it is there, and pauses and goes on from here', async () => {

@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { History, Pencil, Play, Plus, Square, Trash2 } from 'lucide-react'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
-import { RUN_TEXTS } from '../../../../packages/core/src/texts'
 import type { Bootstrap, OwnJob, OwnJobPreview, OwnJobSettings, SchedulerJob, SchedulerRunRecord, ToolStep } from '../api'
 import { intlLocale, useI18n, type SupportedLocale } from '../i18n'
-import { saidLines } from '../i18n/said'
+import { lateText, summaryText } from '../runText'
 import { describeSchedule, readSchedule, writeSchedule, type Every } from '../schedule'
 import { useApi } from '../workspace'
 import { modelLabel, OnDeviceSwitch } from './ModelPicker'
@@ -123,7 +122,8 @@ function JobHistory({ job, models, close }: { job: OwnJob; models: Bootstrap['mo
         <p className="flex flex-wrap items-center gap-2"><strong className="font-medium me-auto">{stamp(run.startedAt, locale)}</strong>
           <StatusPill tone={run.status === 'ok' ? 'success' : run.status === 'stopped' ? 'neutral' : 'destructive'}>{t(run.status === 'ok' ? 'Succeeded' : run.status === 'stopped' ? 'Stopped' : 'Failed')}</StatusPill>
           <button type="button" className="btn" aria-label={t('What the run from {date} did', { date: stamp(run.startedAt, locale) })} onClick={() => setShown(run.id)}>{t('Show')}</button></p>
-        <p className="muted whitespace-pre-line break-words">{run.status === 'error' ? run.summary : saidLines(run.summary, RUN_TEXTS, locale)}</p>
+        <p className="muted whitespace-pre-line break-words">{summaryText(run, locale)}</p>
+        {run.late && <p className="muted">{t('Not on time.')} {lateText(run.late, t, locale)}</p>}
       </li>)}</ul>}
   </Modal>{shown && <RunView jobId={job.id} runId={shown} catalog={[]} models={models} close={() => setShown(undefined)}/>}</>
 }
