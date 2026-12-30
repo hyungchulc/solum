@@ -98,7 +98,7 @@ it('makes, runs, changes, pauses and deletes a job of the user', async () => {
   press('Run Now', job)
   await within(job).findByText(/^Last run: /, undefined, { timeout: 10_000 })
   expect(asked()).toContain('One kind sentence.')
-  press('Runs', job)
+  press('Past runs', job)
   fireEvent.click(await screen.findByRole('button', { name: /^What the run from .* did$/ }))
   expect(await screen.findByText('Have a good day.')).toBeTruthy()
   expect(screen.getByText('The answer')).toBeTruthy()
@@ -160,7 +160,7 @@ it('says why a proposed time cannot be any more, and lets the user change the jo
   expect((within(card).getByRole('button', { name: 'Save this job' }) as HTMLButtonElement).disabled).toBe(true)
   press('Change it first', card)
   const form = screen.getByRole('dialog')
-  fireEvent.change(within(form).getByLabelText('Day'), { target: { value: '2099-01-01' } })
+  fireEvent.change(within(form).getByLabelText('Date'), { target: { value: '2099-01-01' } })
   const save = within(form).getByRole('button', { name: 'Save this job' }) as HTMLButtonElement
   await waitFor(() => expect(save.disabled).toBe(false))
   fireEvent.click(save)

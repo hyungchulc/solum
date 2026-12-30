@@ -4605,6 +4605,7 @@ export const ja = {
   "Save this job": "このジョブを保存",
   "Runs of {job}": "{job} の実行履歴",
   "What the run from {date} did": "{date} の実行がしたこと",
+  "Past runs": "実行履歴",
   "Your own jobs": "自分のジョブ",
   "A prompt that runs by itself at the times that you choose, such as a plan of the day at eight. You can also ask for one in Home.": "選んだ時刻に自動で実行されるプロンプトです。たとえば朝 8 時に 1 日の予定をまとめます。ホームで頼むこともできます。",
   "Delete {name}": "{name} を削除",

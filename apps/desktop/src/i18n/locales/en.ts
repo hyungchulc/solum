@@ -4603,6 +4603,7 @@ export const en = {
   "Save this job": "Save this job",
   "Runs of {job}": "Runs of {job}",
   "What the run from {date} did": "What the run from {date} did",
+  "Past runs": "Past runs",
   "Your own jobs": "Your own jobs",
   "A prompt that runs by itself at the times that you choose, such as a plan of the day at eight. You can also ask for one in Home.": "A prompt that runs by itself at the times that you choose, such as a plan of the day at eight. You can also ask for one in Home.",
   "Delete {name}": "Delete {name}",

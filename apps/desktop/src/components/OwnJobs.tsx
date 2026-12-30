@@ -158,7 +158,7 @@ export function OwnJobs({ jobs, models, timeZone, nextRuns, defaultModel, refres
           <button type="button" className="btn" disabled={!!busy || !job.enabled} title={job.enabled ? undefined : t('Enable this job to run it')} onClick={() => void run('run/' + job.id, () => api.run(job.id))}><Play/>{t(running ? 'Running…' : 'Run Now')}</button>
           {running && <button type="button" className="btn" onClick={() => void api.stopRun(job.id).catch(problem => setFailure(errorMessage(problem)))}><Square/>{t('Stop')}</button>}
           <button type="button" className="btn" disabled={!!busy} onClick={() => setForm({ first: settingsOf(one), of: one })}><Pencil/>{t('Edit')}</button>
-          <button type="button" className="btn" onClick={() => setHistory(one)}><History/>{t('Runs')}</button>
+          <button type="button" className="btn" onClick={() => setHistory(one)}><History/>{t('Past runs')}</button>
           <button type="button" className="btn" disabled={!!busy} onClick={() => setDeleting(job.id)}><Trash2/>{t('Delete')}</button>
         </div>}
       </article>

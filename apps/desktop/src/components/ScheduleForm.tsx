@@ -17,7 +17,7 @@ export function ScheduleFields({choice,kinds,timeZone,change}:{choice:Choice; ki
     {every==='week' && <label>{t('Day')}<select className="field" value={choice.weekday} onChange={e=>change({...choice,weekday:e.target.value})}>
       {['1','2','3','4','5','6','0'].map(value=><option key={value} value={value}>{weekdayName(locale,value)}</option>)}
     </select></label>}
-    {every==='once' && <label>{t('Day')}<input className="field" type="date" required value={choice.date} onChange={e=>change({...choice,date:e.target.value})}/></label>}
+    {every==='once' && <label>{t('Date')}<input className="field" type="date" required value={choice.date} onChange={e=>change({...choice,date:e.target.value})}/></label>}
     {(every==='day'||every==='workdays'||every==='week'||every==='once') && <label>{t('Time')}<input className="field" type="time" required value={choice.time} onChange={e=>change({...choice,time:e.target.value})}/></label>}
     {every==='hour' && <label>{t('Minute')}<input className="field" type="number" required min={0} max={59} step={1} value={choice.minute} onChange={e=>change({...choice,minute:e.target.value})}/></label>}
     {every==='custom' && <label>{t('Cron schedule')}<input className="field font-mono" required value={choice.cron} onChange={e=>change({...choice,cron:e.target.value})}/></label>}

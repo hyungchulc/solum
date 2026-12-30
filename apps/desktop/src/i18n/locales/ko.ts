@@ -4605,6 +4605,7 @@ export const ko = {
   "Save this job": "이 작업 저장",
   "Runs of {job}": "{job} 실행 기록",
   "What the run from {date} did": "{date} 실행에서 한 일",
+  "Past runs": "실행 기록",
   "Your own jobs": "내 작업",
   "A prompt that runs by itself at the times that you choose, such as a plan of the day at eight. You can also ask for one in Home.": "고른 시각에 저절로 실행되는 프롬프트입니다. 이를테면 아침 8시에 하루 일정을 정리합니다. 홈에서 말로 부탁해도 됩니다.",
   "Delete {name}": "{name} 삭제",
