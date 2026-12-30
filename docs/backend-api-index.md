@@ -376,7 +376,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/skills/:id/check` | yes | read | — | — | Checks a skill |
 | DELETE | `/api/skills/:id/places/:folder` | — | write | — | — | Releases a skill from one folder |
 
-### 3.10 App plugins, devices & agent inbox (22)
+### 3.10 App plugins, devices & agent inbox (23)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -393,10 +393,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in |
 | DELETE | `/api/devices/waiting/:id` | — | write | — | — | Refuses a waiting device |
 | DELETE | `/api/devices/:id` | — | write | — | — | Ends a paired device |
-| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value) |
+| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value; `lastSeenAt`, `lastClaimAt` and `lastDoneAt` with the token of now; `hello` is untrusted text of the agent) |
 | PATCH | `/api/inbox` | — | write | — | — | Changes the inbox door |
 | GET | `/api/inbox/tunnels` | yes | read | — | — | Checks inbox tunnels |
 | POST | `/api/inbox/agents` | — | write | ⚠ token | — | Adds an inbox agent: returns `token` **once** (the only answer that carries it) |
+| PATCH | `/api/inbox/agents/:id` | — | write | — | — | Changes the user's own note on an agent (`note`, empty takes it away); no agent gets it |
 | POST | `/api/inbox/agents/:id/token` | — | write | ⚠ token | — | Issues a new token for an agent (`token` returned once) |
 | POST | `/api/inbox/agents/:id/revoke` | — | write | — | #521 · #548 | Revokes the agent's token **and every connection grant it held** (#521) |
 | DELETE | `/api/inbox/agents/:id` | — | write | — | #521 · #548 | Removes the agent and revokes its connection grants (#521) |

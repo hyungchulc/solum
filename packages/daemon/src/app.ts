@@ -2593,10 +2593,10 @@ function addInboxAgent({ ctx, body }: RouteCall) {
 }
 
 /** `what` says for the log what happens to the agent. Revoking its token or removing it also ends every connection grant it held (#521). */
-const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string, name: string, ctx: SolumContext) => object | void): Handler => ({ ctx, params }) => {
+const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string, name: string, ctx: SolumContext, body: Input) => object | void): Handler => ({ ctx, params, body }) => {
   const { id, name } = found(ctx.inbox.agent(params[0]!), "Agent");
   authorizeUserAction(ctx, "settings_change", `${what} ${name}`);
-  return { ...change(ctx.inbox, id, name, ctx), ...inboxStatus(ctx) };
+  return { ...change(ctx.inbox, id, name, ctx, body), ...inboxStatus(ctx) };
 };
 
 function postInboxTask({ ctx, params, body }: RouteCall) {
@@ -2820,6 +2820,12 @@ const ROUTES: Route[] = [
   route("POST", "/api/inbox/check", startsPrograms(checkInbox)),
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
   route("POST", "/api/inbox/agents", addInboxAgent),
+  route("PATCH", "/api/inbox/agents/:id", withInboxAgent("change the user's own note on", (inbox, id, _name, _ctx, body) => {
+    const note = optString(body, "note");
+    // An empty one takes the note away, so a missing one must not.
+    if (note === undefined) throw new InputError("note is required.");
+    inbox.setNote(id, note);
+  })),
   route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id) => ({ id, token: found(inbox.renew(id), "Agent").token }))),
   route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", (inbox, id, name, ctx) => {
     const revokedConnections = revokeConnectionsOfInboxAgent(ctx, id, name, "token_revoked");
