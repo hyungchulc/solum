@@ -311,6 +311,11 @@ const locales = { en: enParts, ko: koParts, ja: jaParts }
 
 So: the split PRs carry a `claim: <branch> / #473` comment on #473 (and a note on #385) naming the #385 lane as owner/reviewer, are approved by that lane, and post `release:` after merge. If #385 is abandoned, the same runbook is triggered by the owner's agreement on #473.
 
+> **Update after the merge (12-30):** #385 merged at `8a4efe1b` (12-29 23:41 UTC). The `#385's lane while #385 is
+> open` placeholder quoted above is gone from `AGENTS.md` and `scripts/hot-files.mjs` (#473 owner-cleanup slice):
+> those groups name no lane until an issue names one, and `node scripts/hot-files.mjs --open` shows the open PRs
+> already touching each group.
+
 ### 5.2 PR sequence
 
 0. **This doc** — `docs/hot-files-split.md` only; no hot file.

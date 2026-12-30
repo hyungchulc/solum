@@ -9,7 +9,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-const MILESTONE = "one owner per milestone named on the issue — #385's lane while #385 is open";
+// #385 (the milestone lane that held these groups) merged on 12-30 (8a4efe1b); AGENTS.md §1 says the current
+// milestone's issue names the owner, and `--open` shows the open PRs already touching a group.
+const MILESTONE = "one owner per milestone named on the issue — no owner named since #385 merged (8a4efe1b); check node scripts/hot-files.mjs --open";
 
 /**
  * The shared contract files, one entry per group. `scripts/hot-files.test.mjs` fails when a pattern matches no file
