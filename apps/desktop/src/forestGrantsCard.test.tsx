@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ForestGrantsCard, agentLabel, buildForestGrantRequest, cleanFolderScopeValue, cleanTagScopeValue, forestGrantState,
-  localDateValue, parseForestGrantsStatus, type ForestGrantFormInput, type ForestGrantRequest, type ForestGrantsClient,
+  grantAnswerMatches, localDateValue, parseForestGrantsStatus, revokeAnswerMatches, sameForestGrantScope,
+  type ForestGrantFormInput, type ForestGrantRequest, type ForestGrantsClient, type ForestGrantsStatusView,
 } from './components/ForestGrantsCard'
 import { initializeI18n } from './i18n'
 
@@ -177,14 +178,22 @@ describe('ForestGrantsCard — loading and source lifecycle', () => {
     expect(await screen.findByText('Pickle (pickle)')).toBeTruthy()
 
     fireEvent.click(button('Refresh'))
-    expect((await screen.findByRole('alert')).textContent).toBe('Memory Forest access could not be refreshed. The last loaded list is shown.')
+    expect((await screen.findByRole('alert')).textContent).toBe('Memory Forest access could not be refreshed. The last loaded list is shown, marked as not verified; changes are disabled until it is refreshed.')
     expect(row(view.container, 'pickle')).toBeTruthy()
     expect(view.container.querySelector('li[data-grant-agent="muse"]')).toBeNull()
+    // The last loaded list is not presented as current, and every change is disabled until a fresh read succeeds.
+    expect(screen.getByText('1 of 1 agents could read when the list was last loaded. This is not verified now, so changes are disabled until it is refreshed.')).toBeTruthy()
+    expect(screen.queryByText('1 of 1 agents can read Memory Forest now. Every other agent is denied.')).toBeNull()
+    expect(button('Revoke access…', row(view.container, 'pickle')).disabled).toBe(true)
+    expect(button('Change access…', row(view.container, 'pickle')).disabled).toBe(true)
+    expect(button('Allow an agent…').disabled).toBe(true)
 
     fireEvent.click(button('Try again'))
     await waitFor(() => expect(view.container.querySelector('li[data-grant-agent="muse"]')).not.toBeNull())
     expect(screen.queryByRole('alert')).toBeNull()
     expect(load).toHaveBeenCalledTimes(3)
+    expect(await screen.findByText('2 of 2 agents can read Memory Forest now. Every other agent is denied.')).toBeTruthy()
+    expect(button('Revoke access…', row(view.container, 'pickle')).disabled).toBe(false)
   })
 })
 
@@ -205,13 +214,14 @@ describe('ForestGrantsCard — reading a grants answer (fail closed)', () => {
       secret: 'top-secret',
     })
     expect(parsed).toBeDefined()
-    expect(parsed!.grants.map(grant => grant.agentId)).toEqual(['pickle', 'muse'])
+    // The duplicate 'pickle' rows are ambiguous, so both are dropped; only the one clean agent remains.
+    expect(parsed!.grants.map(grant => grant.agentId)).toEqual(['muse'])
+    expect(parsed!.incomplete).toBe(true)
     expect(parsed!.grants[0]).not.toHaveProperty('token')
     expect(parsed!.grants[0]).not.toHaveProperty('homeDir')
     expect(parsed!.grants[0]).not.toHaveProperty('error')
-    expect(parsed!.grants[0].agentName).toBe('Pickle')
-    expect(parsed!.grants[1].scope).toEqual({ kind: 'folders', folders: ['02-ltm'] })
-    expect(parsed!.grants[1].agentName).toBeUndefined()
+    expect(parsed!.grants[0].scope).toEqual({ kind: 'folders', folders: ['02-ltm'] })
+    expect(parsed!.grants[0].agentName).toBeUndefined()
     expect(parsed!.prompts.map(prompt => prompt.agentId)).toEqual(['muse', 'other'])
     const serialized = JSON.stringify(parsed)
     expect(serialized).not.toContain('SECRET')
@@ -222,7 +232,8 @@ describe('ForestGrantsCard — reading a grants answer (fail closed)', () => {
   })
 
   it('accepts empty lists and null optional fields, and refuses a malformed answer', () => {
-    expect(parseForestGrantsStatus({ grants: [] })).toEqual({ grants: [], prompts: [] })
+    expect(parseForestGrantsStatus({ grants: [] })).toEqual({ grants: [], prompts: [], incomplete: false })
+    expect(parseForestGrantsStatus({ grants: [rawGrant()] })).toEqual({ grants: [expect.objectContaining({ agentId: 'pickle' })], prompts: [], incomplete: false })
     expect(parseForestGrantsStatus({
       grants: [rawGrant({ agentName: null, expiresAt: null, revokedAt: null, scope: { kind: 'tags', tags: ['#Project', 'project', 'idea'] } })],
       prompts: [rawPrompt({ agentName: null, declinedAt: null })],
@@ -230,6 +241,40 @@ describe('ForestGrantsCard — reading a grants answer (fail closed)', () => {
     expect(parseForestGrantsStatus(null)).toBeUndefined()
     expect(parseForestGrantsStatus({})).toBeUndefined()
     expect(parseForestGrantsStatus({ grants: [], prompts: 'nope' })).toBeUndefined()
+  })
+
+  it('marks a list incomplete when a row is invalid, unsafe or a duplicate agent (duplicates are all dropped)', () => {
+    expect(parseForestGrantsStatus({ grants: [rawGrant({ agentId: 'muse', mode: 'write' })], prompts: [] })).toEqual({ grants: [], prompts: [], incomplete: true })
+    expect(parseForestGrantsStatus({ grants: [rawGrant({ agentId: 'ghp_ABCDEFGH12345678' })], prompts: [] })).toEqual({ grants: [], prompts: [], incomplete: true })
+    expect(parseForestGrantsStatus({
+      grants: [rawGrant({ scope: { kind: 'all' } }), rawGrant({ scope: { kind: 'folders', folders: ['02-ltm'] } })],
+      prompts: [rawPrompt(), rawPrompt()],
+    })).toEqual({ grants: [], prompts: [], incomplete: true })
+  })
+
+  it('compares scopes and checks write answers against the confirmed outcome', () => {
+    expect(sameForestGrantScope({ kind: 'folders', folders: ['B', 'a'] }, { kind: 'folders', folders: ['a', 'b'] })).toBe(true)
+    expect(sameForestGrantScope({ kind: 'folders', folders: ['a'] }, { kind: 'tags', tags: ['a'] })).toBe(false)
+    expect(sameForestGrantScope({ kind: 'all' }, { kind: 'all' })).toBe(true)
+    const status = parseForestGrantsStatus({
+      grants: [rawGrant({ agentId: 'muse', agentName: 'Muse', scope: { kind: 'folders', folders: ['a', 'b'] }, mode: 'propose', expiresAt: '2027-01-01T00:00:00.000Z' })],
+      prompts: [],
+    }) as ForestGrantsStatusView
+    const request: ForestGrantRequest = { scope: { kind: 'folders', folders: ['b', 'a'] }, mode: 'propose', agentName: 'Muse', expiresAt: '2027-01-01T00:00:00.000Z' }
+    expect(grantAnswerMatches(status, 'muse', request)).toBe(true)
+    // Another scope, mode, expiry, name or a missing/revoked/switched-off grant is not the confirmed outcome.
+    expect(grantAnswerMatches(status, 'muse', { ...request, scope: { kind: 'all' } })).toBe(false)
+    expect(grantAnswerMatches(status, 'muse', { ...request, mode: 'read-only' })).toBe(false)
+    expect(grantAnswerMatches(status, 'muse', { ...request, expiresAt: '2027-01-02T00:00:00.000Z' })).toBe(false)
+    expect(grantAnswerMatches(status, 'muse', { ...request, agentName: 'Other' })).toBe(false)
+    expect(grantAnswerMatches(status, 'pickle', request)).toBe(false)
+    expect(grantAnswerMatches({ ...status, incomplete: true }, 'muse', request)).toBe(false)
+    expect(grantAnswerMatches(parseForestGrantsStatus({ grants: [rawGrant({ agentId: 'muse', enabled: false, scope: { kind: 'all' }, mode: 'read-only' })], prompts: [] }) as ForestGrantsStatusView, 'muse', { scope: { kind: 'all' }, mode: 'read-only' })).toBe(false)
+    expect(revokeAnswerMatches(status, 'muse')).toBe(false)
+    const revoked = parseForestGrantsStatus({ grants: [rawGrant({ agentId: 'muse', enabled: false, revokedAt: '2026-12-30T01:00:00.000Z' })], prompts: [] }) as ForestGrantsStatusView
+    expect(revokeAnswerMatches(revoked, 'muse')).toBe(true)
+    expect(revokeAnswerMatches(revoked, 'pickle')).toBe(false)
+    expect(revokeAnswerMatches({ ...revoked, incomplete: true }, 'muse')).toBe(false)
   })
 
   it('forestGrantState follows the daemon order: revoked, switched off, expired, active', () => {
@@ -307,7 +352,8 @@ describe('buildForestGrantRequest — exact request schema validation', () => {
     expect(buildForestGrantRequest({ agentId: 'muse', scopeKind: 'folders', scopeValues: many, mode: 'read-only' }, now)).toEqual({ ok: false, error: 'scopeTooMany' })
   })
 
-  it('refuses an unknown scope kind or mode', () => {
+  it('refuses an unchosen or unknown scope kind or mode', () => {
+    expect(buildForestGrantRequest({ ...base, scopeKind: '' }, now)).toEqual({ ok: false, error: 'scopeKind' })
     expect(buildForestGrantRequest({ ...base, scopeKind: 'everything' as never }, now)).toEqual({ ok: false, error: 'scopeKind' })
     expect(buildForestGrantRequest({ ...base, mode: 'write' as never }, now)).toEqual({ ok: false, error: 'mode' })
   })
@@ -412,8 +458,17 @@ describe('ForestGrantsCard — list and states', () => {
     expect(agentId.value).toBe('muse')
     expect(agentId.readOnly).toBe(true)
     expect((screen.getByLabelText(/^Agent name/) as HTMLInputElement).value).toBe('Muse')
+    // No scope is preselected for a first-time allow, not even all pages: the owner chooses explicitly.
+    for (const name of ['All Memory Forest pages', 'Only these folders', 'Only pages with these tags']) {
+      expect(screen.getByRole('radio', { name }).getAttribute('aria-checked')).toBe('false')
+    }
+    fireEvent.click(button('Review access…'))
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose what the agent may read: all pages, folders or tags.')
+    expect(screen.queryByRole('group', { name: 'Confirm the Memory Forest access' })).toBeNull()
+    expect(grant).not.toHaveBeenCalled()
 
     // Even a prefilled allow goes through the confirmation; the daemon is called only on confirm.
+    fireEvent.click(screen.getByRole('radio', { name: 'All Memory Forest pages' }))
     fireEvent.click(button('Review access…'))
     const confirm = screen.getByRole('group', { name: 'Confirm the Memory Forest access' })
     expect(within(confirm).getByText('Allow Muse (muse) to read Memory Forest?')).toBeTruthy()
@@ -436,6 +491,9 @@ describe('ForestGrantsCard — allowing and changing access', () => {
     render(<ForestGrantsCard client={client} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Allow an agent…' }))
     fireEvent.change(screen.getByLabelText(/^Agent id$/), { target: { value: 'muse' } })
+    // No scope chosen yet: nothing is preselected and the form refuses to continue.
+    fireEvent.click(button('Review access…'))
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose what the agent may read: all pages, folders or tags.')
     fireEvent.click(screen.getByRole('radio', { name: 'Only these folders' }))
     fireEvent.click(button('Review access…'))
     expect((await screen.findByRole('alert')).textContent).toBe('Add at least one folder.')
@@ -491,11 +549,12 @@ describe('ForestGrantsCard — allowing and changing access', () => {
 
   it('changing access prefills the current scope and mode, stays on the same agent id, warns what it replaces and sends the new request', async () => {
     const expiryIso = new Date(2028, 0, 15, 12, 0, 0, 0).toISOString()
+    const expiryEnd = new Date(2028, 0, 15, 23, 59, 59, 999).toISOString()
     const existing = rawGrant({
       agentId: 'muse', agentName: 'Muse', scope: { kind: 'folders', folders: ['02-ltm'] }, mode: 'read-only',
       expiresAt: expiryIso,
     })
-    const { client, grant } = makeClient(async () => statusOf([existing]), async () => statusOf([rawGrant({ ...existing, scope: { kind: 'folders', folders: ['02-ltm', '03-mtm'] } })], []))
+    const { client, grant } = makeClient(async () => statusOf([existing]), async () => statusOf([rawGrant({ ...existing, scope: { kind: 'folders', folders: ['03-mtm', '02-ltm'] }, expiresAt: expiryEnd })], []))
     const view = render(<ForestGrantsCard client={client} />)
     await screen.findByText('Muse (muse)')
 
@@ -534,6 +593,7 @@ describe('ForestGrantsCard — allowing and changing access', () => {
     render(<ForestGrantsCard client={client} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Allow an agent…' }))
     fireEvent.change(screen.getByLabelText(/^Agent id$/), { target: { value: 'muse' } })
+    fireEvent.click(screen.getByRole('radio', { name: 'All Memory Forest pages' }))
     fireEvent.click(button('Review access…'))
     expect(screen.getByRole('group', { name: 'Confirm the Memory Forest access' })).toBeTruthy()
     fireEvent.click(button('Cancel', screen.getByRole('group', { name: 'Confirm the Memory Forest access' })))
@@ -560,7 +620,7 @@ describe('ForestGrantsCard — allowing and changing access', () => {
     fireEvent.click(button('Revoke access…', row(view.container, 'pickle')))
     fireEvent.click(button('Revoke access', row(view.container, 'pickle')))
     await waitFor(() => expect(revoke).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText('The result could not be confirmed. The list was read again to show its current state.')).toBeTruthy()
+    expect(await screen.findByText('The result could not be confirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')).toBeTruthy()
     expect(screen.queryByText('Access revoked. The next read from this agent is refused.')).toBeNull()
     expect(load).toHaveBeenCalledTimes(2)
     expect(row(view.container, 'pickle').getAttribute('data-grant-state')).toBe('revoked')
@@ -737,6 +797,7 @@ describe('ForestGrantsCard — sensitive data never reaches the DOM', () => {
     render(<ForestGrantsCard client={client} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Allow an agent…' }))
     fireEvent.change(screen.getByLabelText(/^Agent id$/), { target: { value: 'muse' } })
+    fireEvent.click(screen.getByRole('radio', { name: 'All Memory Forest pages' }))
     fireEvent.click(button('Review access…'))
     fireEvent.click(button('Allow access', screen.getByRole('group', { name: 'Confirm the Memory Forest access' })))
     await waitFor(() => expect(grant).toHaveBeenCalledTimes(1))
@@ -748,5 +809,156 @@ describe('ForestGrantsCard — sensitive data never reaches the DOM', () => {
     // The form stays open with its fields for another try; only the confirmation closed.
     expect(screen.getByRole('form', { name: 'Allow an agent' })).toBeTruthy()
     expect(screen.queryByRole('group', { name: 'Confirm the Memory Forest access' })).toBeNull()
+  })
+})
+
+describe('ForestGrantsCard — review fixes: exact confirmation, verified outcome, no false assurance', () => {
+  it('lists every selected scope value in the save confirmation even when the row summary caps at twelve', async () => {
+    const folders = Array.from({ length: 15 }, (_, index) => `f${String(index + 1).padStart(2, '0')}`)
+    const { client, grant } = makeClient(async () => statusOf([]), async () => statusOf([rawGrant({ agentId: 'muse', agentName: 'Muse', scope: { kind: 'folders', folders } })]))
+    render(<ForestGrantsCard client={client} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow an agent…' }))
+    fireEvent.change(screen.getByLabelText(/^Agent id$/), { target: { value: 'muse' } })
+    fireEvent.change(screen.getByLabelText(/^Agent name/), { target: { value: 'Muse' } })
+    fireEvent.click(screen.getByRole('radio', { name: 'Only these folders' }))
+    fireEvent.change(screen.getByLabelText(/^Folders/), { target: { value: folders.join('\n') } })
+    fireEvent.click(button('Review access…'))
+    const confirm = screen.getByRole('group', { name: 'Confirm the Memory Forest access' })
+    expect(within(confirm).getByText(`Folders: ${folders.join(', ')}`)).toBeTruthy()
+    expect(within(confirm).queryByText(/more/)).toBeNull()
+    fireEvent.click(button('Allow access', confirm))
+    await waitFor(() => expect(grant).toHaveBeenCalledTimes(1))
+    expect(grant).toHaveBeenCalledWith('muse', { scope: { kind: 'folders', folders }, mode: 'read-only', agentName: 'Muse' })
+    // The list row after saving still summarizes the long scope.
+    expect(await screen.findByText(`Folders: ${folders.slice(0, 12).join(', ')}, +3 more`)).toBeTruthy()
+  })
+
+  it('an incomplete list is shown as unverified, with every change disabled until a clean list is read', async () => {
+    const partial = {
+      grants: [rawGrant({ agentId: 'pickle', agentName: 'Pickle' }), rawGrant({ agentId: 'broken', mode: 'write' })],
+      prompts: [rawPrompt({ agentId: 'muse', state: 'queued' })],
+    }
+    const { client, load, revoke } = makeClient(vi.fn()
+      .mockResolvedValueOnce(partial)
+      .mockResolvedValueOnce(statusOf([rawGrant({ agentId: 'pickle', agentName: 'Pickle' })])))
+    const view = render(<ForestGrantsCard client={client} />)
+    expect(await screen.findByText('The saved permissions could not be read completely, so who can read is not verified. Changes are disabled until the list is read again.')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe('Some saved permissions could not be read or are ambiguous, so they are not shown here. Nothing can be changed until the list is read again.')
+    expect(screen.queryByText(/can read Memory Forest now/)).toBeNull()
+    const pickle = row(view.container, 'pickle')
+    expect(button('Revoke access…', pickle).disabled).toBe(true)
+    expect(button('Change access…', pickle).disabled).toBe(true)
+    expect(button('Allow an agent…').disabled).toBe(true)
+    expect(button('Refresh').disabled).toBe(false)
+    fireEvent.click(button('Revoke access…', pickle))
+    expect(within(pickle).queryByRole('group')).toBeNull()
+
+    fireEvent.click(button('Refresh'))
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('1 of 1 agents can read Memory Forest now. Every other agent is denied.')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(button('Revoke access…', row(view.container, 'pickle')).disabled).toBe(false)
+    expect(revoke).not.toHaveBeenCalled()
+  })
+
+  it('a save answer that shows another scope than the one confirmed is not reported as saved, and the list is read again', async () => {
+    const existing = rawGrant({ agentId: 'muse', agentName: 'Muse', scope: { kind: 'folders', folders: ['02-ltm'] } })
+    const { client, load, grant } = makeClient(vi.fn()
+      .mockResolvedValueOnce(statusOf([existing]))
+      .mockResolvedValueOnce(statusOf([existing])),
+      // The daemon answers with the old folder scope, not the all-pages scope that was confirmed.
+      async () => statusOf([rawGrant({ agentId: 'muse', agentName: 'Muse', scope: { kind: 'folders', folders: ['02-ltm'] } })]))
+    const view = render(<ForestGrantsCard client={client} />)
+    await screen.findByText('Muse (muse)')
+    fireEvent.click(button('Change access…', row(view.container, 'muse')))
+    fireEvent.click(screen.getByRole('radio', { name: 'All Memory Forest pages' }))
+    fireEvent.click(button('Review access…'))
+    fireEvent.click(button('Save new access', screen.getByRole('group', { name: 'Confirm the Memory Forest access' })))
+    await waitFor(() => expect(grant).toHaveBeenCalledTimes(1))
+    expect(grant).toHaveBeenCalledWith('muse', { scope: { kind: 'all' }, mode: 'read-only', agentName: 'Muse' })
+    expect((await screen.findByRole('alert')).textContent).toBe('The result could not be confirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')
+    expect(screen.queryByText('Access saved. The agent can read the chosen scope from its next request.')).toBeNull()
+    expect(load).toHaveBeenCalledTimes(2)
+    // The mismatched answer was not applied; the re-read list is shown instead.
+    const muse = row(view.container, 'muse')
+    expect(muse.getAttribute('data-grant-state')).toBe('active')
+    expect(within(muse).getByText('Folders: 02-ltm')).toBeTruthy()
+  })
+
+  it('a save answer without the target agent, or with an incomplete status, is not reported as saved', async () => {
+    const { client, grant } = makeClient(vi.fn()
+      .mockResolvedValueOnce(statusOf([]))
+      .mockResolvedValueOnce(statusOf([]))
+      .mockResolvedValueOnce(statusOf([])),
+      vi.fn()
+        .mockResolvedValueOnce(statusOf([rawGrant({ agentId: 'other', agentName: 'Other' })]))
+        .mockResolvedValueOnce({ grants: [rawGrant({ agentId: 'muse', agentName: 'Muse' }), rawGrant({ agentId: 'broken', mode: 'write' })], prompts: [] }))
+    const view = render(<ForestGrantsCard client={client} />)
+    await screen.findByRole('heading', { name: 'No agent has Memory Forest access' })
+    fireEvent.click(button('Allow an agent…'))
+    fireEvent.change(screen.getByLabelText(/^Agent id$/), { target: { value: 'muse' } })
+    fireEvent.change(screen.getByLabelText(/^Agent name/), { target: { value: 'Muse' } })
+    fireEvent.click(screen.getByRole('radio', { name: 'All Memory Forest pages' }))
+    fireEvent.click(button('Review access…'))
+    fireEvent.click(button('Allow access', screen.getByRole('group', { name: 'Confirm the Memory Forest access' })))
+    await waitFor(() => expect(grant).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('The result could not be confirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')).toBeTruthy()
+    expect(screen.queryByText('Access saved. The agent can read the chosen scope from its next request.')).toBeNull()
+
+    // Second try: the status carries the new grant but also an invalid row, so it is not a verified outcome.
+    fireEvent.click(button('Allow an agent…'))
+    fireEvent.change(screen.getByLabelText(/^Agent id$/), { target: { value: 'muse' } })
+    fireEvent.change(screen.getByLabelText(/^Agent name/), { target: { value: 'Muse' } })
+    fireEvent.click(screen.getByRole('radio', { name: 'All Memory Forest pages' }))
+    fireEvent.click(button('Review access…'))
+    fireEvent.click(button('Allow access', screen.getByRole('group', { name: 'Confirm the Memory Forest access' })))
+    await waitFor(() => expect(grant).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText('Access saved. The agent can read the chosen scope from its next request.')).toBeNull()
+    expect((await screen.findByRole('alert')).textContent).toBe('The result could not be confirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')
+    // The incomplete (unverified) answer was not applied; the re-read empty list is shown and the form stays open.
+    expect(view.container.querySelector('li[data-grant-agent="muse"]')).toBeNull()
+    await flush()
+    expect(screen.getByRole('form', { name: 'Allow an agent' })).toBeTruthy()
+  })
+
+  it('a revoke answer where the agent is still enabled is not reported as revoked, and the list is read again', async () => {
+    const { client, load, revoke } = makeClient(vi.fn()
+      .mockResolvedValueOnce(statusOf([rawGrant()]))
+      .mockResolvedValueOnce(statusOf([rawGrant()])),
+      undefined,
+      async () => statusOf([rawGrant()]))
+    const view = render(<ForestGrantsCard client={client} />)
+    await screen.findByText('Pickle (pickle)')
+    fireEvent.click(button('Revoke access…', row(view.container, 'pickle')))
+    fireEvent.click(button('Revoke access', row(view.container, 'pickle')))
+    await waitFor(() => expect(revoke).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('The result could not be confirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')).toBeTruthy()
+    expect(screen.queryByText('Access revoked. The next read from this agent is refused.')).toBeNull()
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(row(view.container, 'pickle').getAttribute('data-grant-state')).toBe('active')
+  })
+
+  it('a refresh invalidates an open revoke confirmation and an open save review', async () => {
+    const status = () => statusOf([
+      rawGrant({ agentId: 'pickle', agentName: 'Pickle' }),
+      rawGrant({ agentId: 'muse', agentName: 'Muse' }),
+    ])
+    const { client, load } = makeClient(vi.fn().mockResolvedValueOnce(status()).mockResolvedValue(status()))
+    const view = render(<ForestGrantsCard client={client} />)
+    await screen.findByText('Pickle (pickle)')
+    fireEvent.click(button('Revoke access…', row(view.container, 'pickle')))
+    fireEvent.click(button('Change access…', row(view.container, 'muse')))
+    fireEvent.click(button('Review access…'))
+    expect(within(row(view.container, 'pickle')).getByRole('group', { name: 'Revoke access' })).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Confirm the Memory Forest access' })).toBeTruthy()
+
+    fireEvent.click(button('Refresh'))
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    expect(within(row(view.container, 'pickle')).queryByRole('group')).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Confirm the Memory Forest access' })).toBeNull()
+    // The form stays open with its fields so the owner can review the fresh list.
+    await flush()
+    expect(screen.getByRole('form', { name: 'Change access for Muse (muse)' })).toBeTruthy()
+    expect(button('Review access…').disabled).toBe(false)
   })
 })

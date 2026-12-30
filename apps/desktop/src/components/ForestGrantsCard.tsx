@@ -34,7 +34,11 @@ import { EmptyState, SegmentedControl, StatusPill, type StatusTone } from './ui'
  *   a page outside its scope is refused on every request (the daemon reads the saved row for each check). The card
  *   states this at the top and marks each saved grant `Can read`, `Switched off`, `Expired` or `Revoked`.
  * - The scope is shown in words (`All pages`, `Folders: …`, `Tags: …`) and the mode as `Read only` or
- *   `Read and propose changes`. A folders or tags scope with no listed value allows no page.
+ *   `Read and propose changes`. A folders or tags scope with no listed value allows no page. A list row summarizes
+ *   a long scope after twelve values; the confirmation before saving always lists every selected value.
+ * - A first-time allow starts with no scope selected: the owner must choose all pages, folders or tags explicitly
+ *   (a prompt-opened form is the same). The confirmation shows the exact scope, mode and expiry before anything is
+ *   sent.
  * - Revoking is a two-step action: `Revoke access…` opens an inline confirmation that names the agent and says the
  *   next read is refused at once and cannot be switched on again; only `Revoke access` calls the daemon. Cancelling
  *   closes the confirmation without a request.
@@ -48,8 +52,16 @@ import { EmptyState, SegmentedControl, StatusPill, type StatusTone } from './ui'
  * - Reads and writes are serialized: while the list is loading (first read, refresh) or a write is pending, every
  *   change button (Refresh, Revoke, Change access, Allow, Review, confirm) is disabled, and the handlers refuse to
  *   run. A write supersedes (aborts and invalidates) any read that was in flight, so a list answer can never
- *   overwrite the grant a write just changed; a successful write shows the status its own answer carries, and only
- *   when that answer has no readable status is the list read again (with a neutral "could not be confirmed" line).
+ *   overwrite the grant a write just changed. A refresh invalidates any open revoke confirmation or save review
+ *   (the list underneath may have changed), and a write is only reported as done when its own answer carries a
+ *   complete status that shows exactly the outcome that was confirmed: the target agent's grant with the requested
+ *   scope, mode, expiry and name (enabled, not revoked), or — for a revoke — the target grant revoked and switched
+ *   off. A missing, malformed or different outcome is never shown as success: the card says the result could not be
+ *   confirmed and reads the list again.
+ * - No false assurance: an answer row that does not validate, an unsafe id or a duplicate agent makes the whole
+ *   list `incomplete` (the card says it could not be read completely and disables every change until a clean list
+ *   is read), and a failed refresh keeps the last loaded list only as a marked stale, unverified view with changes
+ *   disabled — the summary never presents last-known counts as "right now".
  * - A write's own answer is validated the same way as the list: only typed fields are kept (agent id, name, enabled,
  *   scope, mode, createdAt, updatedAt, expiresAt, revokedAt), a row that does not validate is dropped and never
  *   guessed at, and any extra key in an answer (`token`, `sql`, `error`, a path and so on) never reaches the DOM.
@@ -103,6 +115,8 @@ export interface ForestPromptView {
 export interface ForestGrantsStatusView {
   grants: ForestGrantView[]
   prompts: ForestPromptView[]
+  /** True when the answer had a row that did not validate, an unsafe id or a duplicate agent: the list is not whole. */
+  incomplete: boolean
 }
 
 /** The body of `PUT /api/forest-grants/:agentId`, exactly as the daemon's `grantForestRead` reads it. */
@@ -136,7 +150,8 @@ export interface ForestGrantsCardProps {
 export interface ForestGrantFormInput {
   agentId: string
   agentName?: string
-  scopeKind: ForestGrantScopeKind
+  /** Empty while the owner has not chosen one: a first-time allow never preselects a scope. */
+  scopeKind: ForestGrantScopeKind | ''
   /** One entry per line, used only for the `folders` and `tags` scope kinds. */
   scopeValues?: string
   mode: ForestGrantModeValue
@@ -158,13 +173,16 @@ const COPY = {
   intro: 'An agent can read Memory Forest pages only after you allow it here. Nothing is allowed by default: an agent without an active permission, or outside its scope, is denied on every request.',
   summary: '{active} of {total} agents can read Memory Forest now. Every other agent is denied.',
   summaryNone: 'No agent can read Memory Forest right now. Every agent is denied.',
+  summaryIncomplete: 'The saved permissions could not be read completely, so who can read is not verified. Changes are disabled until the list is read again.',
+  summaryStale: '{active} of {total} agents could read when the list was last loaded. This is not verified now, so changes are disabled until it is refreshed.',
+  incompleteNotice: 'Some saved permissions could not be read or are ambiguous, so they are not shown here. Nothing can be changed until the list is read again.',
   loadFailed: 'Memory Forest access could not be loaded.',
-  refreshFailed: 'Memory Forest access could not be refreshed. The last loaded list is shown.',
+  refreshFailed: 'Memory Forest access could not be refreshed. The last loaded list is shown, marked as not verified; changes are disabled until it is refreshed.',
   grantedNotice: 'Access saved. The agent can read the chosen scope from its next request.',
   revokedNotice: 'Access revoked. The next read from this agent is refused.',
   revokeFailed: 'Access could not be revoked. The list was read again to show its current state.',
   grantFailed: 'Access could not be saved. The list was read again to show its current state.',
-  unconfirmedNotice: 'The result could not be confirmed. The list was read again to show its current state.',
+  unconfirmedNotice: 'The result could not be confirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.',
   stateActive: 'Can read',
   stateDisabled: 'Switched off',
   stateExpired: 'Expired',
@@ -229,7 +247,7 @@ const COPY = {
   formClose: 'Close',
   errAgentId: 'Enter the agent id: 1 to 200 characters, with no control characters.',
   errAgentName: 'The agent name must be at most 200 characters, with no control characters.',
-  errScopeKind: 'Choose what the agent may read.',
+  errScopeKind: 'Choose what the agent may read: all pages, folders or tags.',
   errFoldersEmpty: 'Add at least one folder.',
   errTagsEmpty: 'Add at least one tag.',
   errFolderValue: 'Each folder must be a relative path like 02-ltm/projects: no leading or trailing slash, no backslashes, no . or .. segments, no wildcards, and not Solum’s own metadata folder.',
@@ -465,31 +483,73 @@ function parsePrompt(value: unknown): ForestPromptView | undefined {
 
 /**
  * Validates a `GET /api/forest-grants` answer (or the status part of a write answer): only `grants` and `prompts`
- * arrays are read, each row is validated field by field, an invalid row is dropped (never guessed at), and the first
- * row of an agent wins. Undefined when the answer carries no readable `grants` list.
+ * arrays are read and each row is validated field by field. An invalid row, a row without a safe id, or a second
+ * row for an agent that already appeared makes the list `incomplete`: rows of an agent that appears twice are all
+ * dropped (one of them could be the wrong permission) and the card says the list is not whole and disables every
+ * change instead of claiming who can read. Undefined when the answer carries no readable `grants` list.
  */
 export function parseForestGrantsStatus(value: unknown): ForestGrantsStatusView | undefined {
   if (!isDict(value) || !Array.isArray(value.grants)) return undefined
   if (value.prompts !== undefined && value.prompts !== null && !Array.isArray(value.prompts)) return undefined
-  const grants: ForestGrantView[] = []
-  const grantIds = new Set<string>()
+  const grantCounts = new Map<string, number>()
+  const parsedGrants: ForestGrantView[] = []
+  let dropped = 0
   for (const row of value.grants) {
     const grant = parseGrant(row)
-    if (grant && !grantIds.has(grant.agentId)) {
-      grantIds.add(grant.agentId)
-      grants.push(grant)
-    }
+    if (!grant) { dropped += 1; continue }
+    grantCounts.set(grant.agentId, (grantCounts.get(grant.agentId) ?? 0) + 1)
+    parsedGrants.push(grant)
   }
-  const prompts: ForestPromptView[] = []
-  const promptIds = new Set<string>()
+  const grants = parsedGrants.filter(grant => grantCounts.get(grant.agentId) === 1)
+  const duplicated = parsedGrants.length - grants.length
+  const promptCounts = new Map<string, number>()
+  const parsedPrompts: ForestPromptView[] = []
   for (const row of Array.isArray(value.prompts) ? value.prompts : []) {
     const prompt = parsePrompt(row)
-    if (prompt && !promptIds.has(prompt.agentId)) {
-      promptIds.add(prompt.agentId)
-      prompts.push(prompt)
-    }
+    if (!prompt) { dropped += 1; continue }
+    promptCounts.set(prompt.agentId, (promptCounts.get(prompt.agentId) ?? 0) + 1)
+    parsedPrompts.push(prompt)
   }
-  return { grants, prompts }
+  const prompts = parsedPrompts.filter(prompt => promptCounts.get(prompt.agentId) === 1)
+  const incomplete = dropped > 0 || duplicated > 0 || parsedPrompts.length !== prompts.length
+  return { grants, prompts, incomplete }
+}
+
+/** Whether two scopes name the same thing, ignoring order and case of folders and tags (as the store compares them). */
+export function sameForestGrantScope(a: ForestGrantScopeView, b: ForestGrantScopeView): boolean {
+  if (a.kind !== b.kind) return false
+  if (a.kind === 'all' || b.kind === 'all') return true
+  const key = (scope: ForestGrantScopeView) => (scope.kind === 'folders' ? scope.folders : scope.kind === 'tags' ? scope.tags : []).map(value => value.toLowerCase()).sort()
+  const left = key(a)
+  const right = key(b)
+  return left.length === right.length && left.every((value, index) => value === right[index])
+}
+
+/**
+ * Whether a grant write's answer shows exactly the yes that was confirmed: a complete status whose grant for the
+ * agent is enabled, not revoked, and carries the requested scope, mode, expiry and (when given) name. Anything else
+ * — the agent missing, another scope, an older expiry — is not success.
+ */
+export function grantAnswerMatches(status: ForestGrantsStatusView, agentId: string, request: ForestGrantRequest): boolean {
+  if (status.incomplete) return false
+  const matches = status.grants.filter(grant => grant.agentId === agentId)
+  if (matches.length !== 1) return false
+  const grant = matches[0]!
+  if (!grant.enabled || grant.revokedAt !== undefined) return false
+  if (grant.mode !== request.mode) return false
+  if (!sameForestGrantScope(grant.scope, request.scope)) return false
+  if ((grant.expiresAt ?? undefined) !== (request.expiresAt ?? undefined)) return false
+  if (request.agentName !== undefined && grant.agentName !== request.agentName) return false
+  return true
+}
+
+/** Whether a revoke write's answer shows the target agent revoked and switched off, in a complete status. */
+export function revokeAnswerMatches(status: ForestGrantsStatusView, agentId: string): boolean {
+  if (status.incomplete) return false
+  const matches = status.grants.filter(grant => grant.agentId === agentId)
+  if (matches.length !== 1) return false
+  const grant = matches[0]!
+  return grant.revokedAt !== undefined && !grant.enabled
 }
 
 export type ForestGrantState = 'active' | 'disabled' | 'expired' | 'revoked'
@@ -513,14 +573,18 @@ export function agentLabel(agent: { agentId: string; agentName?: string }): stri
   return agent.agentName ? `${agent.agentName} (${agent.agentId})` : agent.agentId
 }
 
-function scopeDescription(scope: ForestGrantScopeView): string {
+/**
+ * The scope in words. `limit` is the number of values shown before `+N more`: a list row caps at twelve, while a
+ * save confirmation passes `Infinity` so every selected value is listed before the owner confirms.
+ */
+function scopeDescription(scope: ForestGrantScopeView, limit: number = SCOPE_VALUES_SHOWN): string {
   if (scope.kind === 'all') return COPY.scopeAll
   const values = scope.kind === 'folders' ? scope.folders : scope.tags
   if (values.length === 0) return COPY.scopeNothing
-  const shown = values.slice(0, SCOPE_VALUES_SHOWN).join(', ')
-  const more = values.length > SCOPE_VALUES_SHOWN
-    ? `, ${COPY.moreValues.replace('{count}', String(values.length - SCOPE_VALUES_SHOWN))}`
-    : ''
+  const taken = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : values.length
+  const shown = values.slice(0, taken).join(', ')
+  const rest = values.length - Math.min(values.length, taken)
+  const more = rest > 0 ? `, ${COPY.moreValues.replace('{count}', String(rest))}` : ''
   const prefix = scope.kind === 'folders' ? COPY.scopeFoldersPrefix : COPY.scopeTagsPrefix
   return `${prefix}: ${shown}${more}`
 }
@@ -557,7 +621,7 @@ const WRITE_FAILURE_TEXT: Record<WriteFailure, string> = {
 }
 
 const EMPTY_FORM: ForestGrantFormInput = {
-  agentId: '', agentName: '', scopeKind: 'all', scopeValues: '', mode: 'read-only', expiresDate: '',
+  agentId: '', agentName: '', scopeKind: '', scopeValues: '', mode: 'read-only', expiresDate: '',
 }
 
 interface GrantReview {
@@ -678,6 +742,13 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
   const [formError, setFormError] = useState<ForestGrantFormError | undefined>(undefined)
   const [review, setReview] = useState<GrantReview | undefined>(undefined)
 
+  // A change is only possible on a complete, freshly read list: an incomplete answer or a failed refresh leaves the
+  // card read-only (Refresh stays available) instead of acting on an unverified view.
+  const writable = status !== undefined && failure !== 'refresh' && status.incomplete !== true
+  const writableRef = useRef(false)
+  writableRef.current = writable
+  const locked = busy || !writable
+
   const setBusy = useCallback((value: boolean) => {
     busyRef.current = value
     setBusyState(value)
@@ -706,6 +777,9 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
       setFormError(undefined)
       setReview(undefined)
     }
+    // Any read (a refresh too) invalidates an open confirmation or save review: the list under it may have changed.
+    setReview(undefined)
+    setRevoking(undefined)
     setBusy(true)
     setFailure('none')
     let next: ForestGrantsStatusView | undefined
@@ -736,13 +810,15 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
   }, [run, client, workspaceKey])
 
   /**
-   * Runs one write. Reads and writes are serialized: a write only starts while nothing is loading or pending, it
-   * aborts and supersedes any read in flight (so a list answer can never land after the write's own status), and
-   * the status the write answers with is applied as is. Without a readable status, or when the call rejects, the
-   * list is read again and only a generic sentence is shown.
+   * Runs one write. Reads and writes are serialized: a write only starts while nothing is loading or pending and the
+   * shown list is complete and fresh; it aborts and supersedes any read in flight (so a list answer can never land
+   * after the write's own status). Success is claimed only when the answer is a complete status and `verify` finds
+   * exactly the outcome that was confirmed in it; without a readable status, on a different outcome, or when the
+   * call rejects, the card says the result could not be confirmed (or that the action failed) and reads the list
+   * again — only a generic sentence is shown.
    */
-  const perform = useCallback(async (kind: WriteKind, call: () => Promise<unknown>) => {
-    if (busyRef.current) return
+  const perform = useCallback(async (kind: WriteKind, call: () => Promise<unknown>, verify: (status: ForestGrantsStatusView) => boolean) => {
+    if (busyRef.current || !writableRef.current) return
     const mine = ++generation.current
     abortRef.current?.abort()
     setBusy(true)
@@ -759,7 +835,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
       threw = true
     }
     if (!alive.current || mine !== generation.current) return
-    if (!threw && next) {
+    if (!threw && next && verify(next)) {
       applyStatus(next)
       setNotice(kind)
       setPending(undefined)
@@ -782,7 +858,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
   }, [applyStatus, client, run, setBusy])
 
   const askGrant = useCallback(() => {
-    if (busyRef.current || review) return
+    if (busyRef.current || review || !writableRef.current) return
     setNotice(undefined)
     setWriteFailure(undefined)
     const built = buildForestGrantRequest(form)
@@ -802,18 +878,18 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
   }, [form, review, status])
 
   const confirmGrant = useCallback(() => {
-    if (!review || busyRef.current) return
+    if (!review || busyRef.current || !writableRef.current) return
     const { agentId, request } = review
-    void perform('grant', () => client.grant(agentId, request))
+    void perform('grant', () => client.grant(agentId, request), next => grantAnswerMatches(next, agentId, request))
   }, [client, perform, review])
 
   const confirmRevoke = useCallback((agentId: string) => {
-    if (busyRef.current) return
-    void perform('revoke', () => client.revoke(agentId))
+    if (busyRef.current || !writableRef.current) return
+    void perform('revoke', () => client.revoke(agentId), next => revokeAnswerMatches(next, agentId))
   }, [client, perform])
 
   const openNewForm = () => {
-    if (busyRef.current) return
+    if (busyRef.current || !writableRef.current) return
     setNotice(undefined)
     setWriteFailure(undefined)
     setFormError(undefined)
@@ -825,7 +901,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
   }
 
   const openChangeForm = (grant: ForestGrantView) => {
-    if (busyRef.current) return
+    if (busyRef.current || !writableRef.current) return
     setNotice(undefined)
     setWriteFailure(undefined)
     setFormError(undefined)
@@ -844,13 +920,13 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
   }
 
   const openPromptForm = (prompt: ForestPromptView) => {
-    if (busyRef.current) return
+    if (busyRef.current || !writableRef.current) return
     setNotice(undefined)
     setWriteFailure(undefined)
     setFormError(undefined)
     setReview(undefined)
     setForm({
-      agentId: prompt.agentId, agentName: prompt.agentName ?? '', scopeKind: 'all', scopeValues: '', mode: 'read-only', expiresDate: '',
+      agentId: prompt.agentId, agentName: prompt.agentName ?? '', scopeKind: '', scopeValues: '', mode: 'read-only', expiresDate: '',
     })
     setFormLock(true)
     setFormEditing(undefined)
@@ -877,19 +953,24 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
   const now = Date.now()
   const activeCount = grants.filter(grant => forestGrantState(grant, now) === 'active').length
   const loading = busy && status === undefined && failure === 'none'
-  const summary = grants.length === 0
-    ? COPY.summaryNone
-    : COPY.summary.replace('{active}', String(activeCount)).replace('{total}', String(grants.length))
+  const counts = COPY.summary.replace('{active}', String(activeCount)).replace('{total}', String(grants.length))
+  // Never present unverified data as current: an incomplete list says it is unverified, and a failed refresh keeps
+  // the last loaded list marked as not verified (writes stay disabled in both cases).
+  const summary = status === undefined ? ''
+    : status.incomplete ? COPY.summaryIncomplete
+      : failure === 'refresh' ? COPY.summaryStale.replace('{active}', String(activeCount)).replace('{total}', String(grants.length))
+        : grants.length === 0 ? COPY.summaryNone
+          : counts
 
   const question = review
     ? (review.replacing ? COPY.reviewQuestionChange : COPY.reviewQuestionNew).replace('{agent}', review.label)
     : ''
   const currentPermission = review?.replacing
-    ? `${STATE_LABEL[forestGrantState(review.replacing, now)]} — ${scopeDescription(review.replacing.scope)}, ${modeDescription(review.replacing.mode)}`
+    ? `${STATE_LABEL[forestGrantState(review.replacing, now)]} — ${scopeDescription(review.replacing.scope, Number.POSITIVE_INFINITY)}, ${modeDescription(review.replacing.mode)}`
     : ''
 
   const allowButton = (
-    <button type="button" className="btn" disabled={busy} onClick={openNewForm}>{COPY.allowAgent}</button>
+    <button type="button" className="btn" disabled={locked} onClick={openNewForm}>{COPY.allowAgent}</button>
   )
 
   return (
@@ -898,7 +979,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
         <h2 className="font-medium">{heading}</h2>
         <div className="flex flex-wrap gap-2">
           {status !== undefined && !formOpen && grants.length > 0 && (
-            <button type="button" className="btn" disabled={busy} onClick={openNewForm}>{COPY.allowAgent}</button>
+            <button type="button" className="btn" disabled={locked} onClick={openNewForm}>{COPY.allowAgent}</button>
           )}
           <button type="button" className="btn" disabled={busy} onClick={() => void run(client, false)}>
             <RefreshCw aria-hidden="true" className={busy ? 'animate-spin' : undefined} />{t('Refresh')}
@@ -920,6 +1001,9 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
           <button type="button" className="btn" disabled={busy} onClick={() => void run(client, false)}>{t('Try again')}</button>
         </div>
       )}
+      {status !== undefined && status.incomplete && (
+        <p role="alert" className="text-warning text-sm">{COPY.incompleteNotice}</p>
+      )}
 
       {status !== undefined && (
         <p className="text-sm" data-grant-summary="true">{summary}</p>
@@ -940,9 +1024,9 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
               key={grant.agentId}
               grant={grant}
               headingId={`${idBase}-grant-${index}`}
-              busy={busy}
+              busy={locked}
               confirming={revoking === grant.agentId}
-              onAskRevoke={() => { if (!busyRef.current) { setNotice(undefined); setWriteFailure(undefined); setRevoking(grant.agentId) } }}
+              onAskRevoke={() => { if (!busyRef.current && writableRef.current) { setNotice(undefined); setWriteFailure(undefined); setRevoking(grant.agentId) } }}
               onCancelRevoke={() => { if (!busyRef.current) setRevoking(undefined) }}
               onConfirmRevoke={() => confirmRevoke(grant.agentId)}
               onChangeAccess={() => openChangeForm(grant)}
@@ -956,7 +1040,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
           <h3 className="font-medium">{COPY.promptsHeading}</h3>
           <ul className="space-y-2">
             {prompts.map(prompt => (
-              <PromptRow key={prompt.agentId} prompt={prompt} busy={busy} onAllow={() => openPromptForm(prompt)} />
+              <PromptRow key={prompt.agentId} prompt={prompt} busy={locked} onAllow={() => openPromptForm(prompt)} />
             ))}
           </ul>
         </section>
@@ -979,14 +1063,14 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
                 <p className="muted text-sm">{COPY.reviewReplace.replace('{current}', currentPermission)}</p>
               )}
               <Row label={COPY.agentLabel} value={review.label} />
-              <Row label={COPY.scopeLabel} value={scopeDescription(review.request.scope)} />
+              <Row label={COPY.scopeLabel} value={scopeDescription(review.request.scope, Number.POSITIVE_INFINITY)} />
               <Row label={COPY.modeLabel} value={modeDescription(review.request.mode)} />
               <Row
                 label={COPY.expiresLabel}
                 value={review.request.expiresAt !== undefined ? formatMoment(locale, review.request.expiresAt) : COPY.neverExpires}
               />
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="btn primary" disabled={busy} onClick={confirmGrant}>
+                <button type="button" className="btn primary" disabled={locked} onClick={confirmGrant}>
                   {review.replacing !== undefined ? COPY.reviewSave : COPY.reviewAllow}
                 </button>
                 <button type="button" className="btn" disabled={busy} onClick={() => setReview(undefined)}>{t('Cancel')}</button>
@@ -1001,7 +1085,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
                   className="field"
                   value={form.agentId}
                   readOnly={formLock}
-                  disabled={busy}
+                  disabled={locked}
                   spellCheck={false}
                   autoComplete="off"
                   placeholder={COPY.agentIdPlaceholder}
@@ -1015,7 +1099,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
                 <input
                   className="field"
                   value={form.agentName ?? ''}
-                  disabled={busy}
+                  disabled={locked}
                   spellCheck={false}
                   autoComplete="off"
                   placeholder={COPY.agentNamePlaceholder}
@@ -1034,7 +1118,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
                     { value: 'tags', label: COPY.scopeTagsOption },
                   ]}
                   onChange={value => changeForm({ scopeKind: value, scopeValues: value === form.scopeKind ? form.scopeValues : '' })}
-                  disabled={busy}
+                  disabled={locked}
                 />
               </div>
 
@@ -1045,7 +1129,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
                     className="field"
                     rows={3}
                     value={form.scopeValues ?? ''}
-                    disabled={busy}
+                    disabled={locked}
                     spellCheck={false}
                     placeholder={COPY.foldersPlaceholder}
                     onChange={event => changeForm({ scopeValues: event.target.value })}
@@ -1060,7 +1144,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
                     className="field"
                     rows={3}
                     value={form.scopeValues ?? ''}
-                    disabled={busy}
+                    disabled={locked}
                     spellCheck={false}
                     placeholder={COPY.tagsPlaceholder}
                     onChange={event => changeForm({ scopeValues: event.target.value })}
@@ -1079,7 +1163,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
                     { value: 'propose', label: COPY.modeProposeOption },
                   ]}
                   onChange={value => changeForm({ mode: value })}
-                  disabled={busy}
+                  disabled={locked}
                 />
                 {form.mode === 'propose' && <p className="muted text-sm">{COPY.modeProposeHint}</p>}
               </div>
@@ -1090,7 +1174,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
                   className="field"
                   type="date"
                   value={form.expiresDate ?? ''}
-                  disabled={busy}
+                  disabled={locked}
                   onChange={event => changeForm({ expiresDate: event.target.value })}
                 />
                 <span className="muted text-sm">{COPY.expiresHint}</span>
@@ -1099,7 +1183,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
               {formError !== undefined && <p role="alert" className="text-warning text-sm">{FORM_ERROR_TEXT[formError]}</p>}
 
               <div className="flex flex-wrap gap-2">
-                <button type="submit" className="btn primary" disabled={busy}>{COPY.reviewButton}</button>
+                <button type="submit" className="btn primary" disabled={locked}>{COPY.reviewButton}</button>
                 <button type="button" className="btn" disabled={busy} onClick={closeForm}>{COPY.formClose}</button>
               </div>
             </>
