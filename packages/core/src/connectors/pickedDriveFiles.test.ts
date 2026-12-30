@@ -81,9 +81,9 @@ describe("the Google Drive Picker picked-file registry (#521, slice 3h)", () => 
     expect(store.get(FILE_ID)).toEqual(file);
     expect(store.count()).toBe(1);
 
-    // The table has exactly the four columns and the four values; nothing else is in the row.
+    // The table holds only the device-local account ID and the four allowed file fields.
     const columns = (db.sqlite.prepare("SELECT name FROM pragma_table_info(?)").all("drive_picked_files") as { name: string }[]).map(({ name }) => name).sort();
-    expect(columns).toEqual(["file_id", "mime_type", "name", "picked_at"]);
+    expect(columns).toEqual(["account_id", "file_id", "mime_type", "name", "picked_at"]);
     const rows = db.sqlite.prepare("SELECT * FROM drive_picked_files").all();
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows)).not.toContain(secretBody);

@@ -282,6 +282,8 @@ export interface CalendarOptions {
 
 export class CalendarReader {
   private readonly now: () => number;
+  get accountId(): string { return this.connection.accountId; }
+  get accountBinding(): symbol { return this.connection.accountBinding; }
 
   constructor(private readonly connection: GoogleConnection, private readonly options: CalendarOptions = {}) {
     this.now = options.now ?? Date.now;

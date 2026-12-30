@@ -45,6 +45,9 @@ export class Credentials {
     this.dir = join(workspaceDir, folder);
   }
 
+  /** A caller must use the credential namespace of its own workspace and folder. */
+  belongsTo(workspaceDir:string, folder:string):boolean { return this.dir === join(workspaceDir,folder); }
+
   private path(name: string) {
     if (!/^[\w-]+$/.test(name)) throw new Error("Not a name for a password: " + name);
     return join(this.dir, name);

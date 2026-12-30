@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { assertConnectorAccountId, LEGACY_CONNECTOR_ACCOUNT_ID } from "./connectorStore.js";
 
 /**
  * The Google Drive Picker's picked-file registry (#521, slice 3h of docs/research/connector-catalog.md).
@@ -39,10 +40,12 @@ export const PICKED_DRIVE_FILE_LIMITS = {
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS drive_picked_files (
-  file_id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
   name TEXT,
   mime_type TEXT,
-  picked_at TEXT NOT NULL
+  picked_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, file_id)
 );`;
 
 const FILE_ID = /^[A-Za-z0-9_-]{1,256}$/;
@@ -134,9 +137,19 @@ function fileOf(row: Row): PickedDriveFile {
 }
 
 export class PickedDriveFiles {
-  constructor(private readonly db: OneDb, private readonly now: () => number = Date.now) {
-    db.sqlite.exec(SCHEMA);
+  constructor(private readonly db: OneDb, private readonly now: () => number = Date.now, readonly accountId: string = LEGACY_CONNECTOR_ACCOUNT_ID) {
+    assertConnectorAccountId(accountId);
+    db.transaction(() => {
+      db.sqlite.exec(SCHEMA);
+      if (db.sqlite.prepare("PRAGMA table_info(drive_picked_files)").all().some(column => column.name === "account_id")) return;
+      db.sqlite.exec("ALTER TABLE drive_picked_files RENAME TO drive_picked_files_single_account");
+      db.sqlite.exec(SCHEMA);
+      db.sqlite.prepare("INSERT INTO drive_picked_files (account_id, file_id, name, mime_type, picked_at) SELECT ?, file_id, name, mime_type, picked_at FROM drive_picked_files_single_account").run(LEGACY_CONNECTOR_ACCOUNT_ID);
+      db.sqlite.exec("DROP TABLE drive_picked_files_single_account");
+    });
   }
+
+  belongsTo(db: OneDb): boolean { return this.db === db; }
 
   /** The picked files, newest pick first. 1 to 200 at a time (50 by default). */
   list(options: { limit?: number } = {}): PickedDriveFile[] {
@@ -144,18 +157,18 @@ export class PickedDriveFiles {
     if (!Number.isInteger(limit) || limit < 1 || limit > PICKED_DRIVE_FILE_LIMITS.listMax) {
       throw new RangeError(`limit must be 1 to ${PICKED_DRIVE_FILE_LIMITS.listMax}.`);
     }
-    return (this.db.sqlite.prepare("SELECT * FROM drive_picked_files ORDER BY picked_at DESC, rowid DESC LIMIT ?").all(limit) as Row[]).map(fileOf);
+    return (this.db.sqlite.prepare("SELECT * FROM drive_picked_files WHERE account_id = ? ORDER BY picked_at DESC, rowid DESC LIMIT ?").all(this.accountId,limit) as Row[]).map(fileOf);
   }
 
   /** How many picked files are kept now. */
   count(): number {
-    return Number((this.db.sqlite.prepare("SELECT COUNT(*) AS n FROM drive_picked_files").get() as Row).n);
+    return Number((this.db.sqlite.prepare("SELECT COUNT(*) AS n FROM drive_picked_files WHERE account_id = ?").get(this.accountId) as Row).n);
   }
 
   /** One picked file, when it was picked. A bad file id is refused with a TypeError. */
   get(fileId: string): PickedDriveFile | undefined {
     const id = cleanPickedDriveFileId(fileId);
-    const row = this.db.sqlite.prepare("SELECT * FROM drive_picked_files WHERE file_id = ?").get(id) as Row | undefined;
+    const row = this.db.sqlite.prepare("SELECT * FROM drive_picked_files WHERE account_id = ? AND file_id = ?").get(this.accountId,id) as Row | undefined;
     return row ? fileOf(row) : undefined;
   }
 
@@ -167,12 +180,12 @@ export class PickedDriveFiles {
     if (typeof fileId !== "string") return false;
     let id: string;
     try { id = cleanPickedDriveFileId(fileId); } catch { return false; }
-    return this.db.sqlite.prepare("SELECT 1 FROM drive_picked_files WHERE file_id = ?").get(id) !== undefined;
+    return this.db.sqlite.prepare("SELECT 1 FROM drive_picked_files WHERE account_id = ? AND file_id = ?").get(this.accountId,id) !== undefined;
   }
 
   /** Every picked file id right now, newest pick first. */
   ids(): string[] {
-    return (this.db.sqlite.prepare("SELECT file_id FROM drive_picked_files ORDER BY picked_at DESC, rowid DESC").all() as Row[]).map((row) => row.file_id as string);
+    return (this.db.sqlite.prepare("SELECT file_id FROM drive_picked_files WHERE account_id = ? ORDER BY picked_at DESC, rowid DESC").all(this.accountId) as Row[]).map((row) => row.file_id as string);
   }
 
   /**
@@ -183,36 +196,38 @@ export class PickedDriveFiles {
    */
   pick(input: PickDriveFileInput, options: { at?: number } = {}): PickDriveFileResult {
     const clean = pickedDriveFileInputOf(input);
-    const existing = this.get(clean.fileId);
-    if (!existing && this.count() >= PICKED_DRIVE_FILE_LIMITS.maxFiles) {
-      throw new PickedDriveFilesError(`Solum keeps at most ${PICKED_DRIVE_FILE_LIMITS.maxFiles} picked Google Drive files. Remove one first.`);
-    }
-    const at = new Date(options.at ?? this.now()).toISOString();
-    const name = clean.name ?? existing?.name ?? null;
-    const mimeType = clean.mimeType ?? existing?.mimeType ?? null;
-    if (existing) {
-      this.db.sqlite.prepare("UPDATE drive_picked_files SET name = ?, mime_type = ?, picked_at = ? WHERE file_id = ?").run(name, mimeType, at, clean.fileId);
-    } else {
-      this.db.sqlite.prepare("INSERT INTO drive_picked_files (file_id, name, mime_type, picked_at) VALUES (?, ?, ?, ?)").run(clean.fileId, name, mimeType, at);
-    }
-    const file: PickedDriveFile = {
-      fileId: clean.fileId,
-      ...(name && { name }),
-      ...(mimeType && { mimeType }),
-      pickedAt: at,
-    };
-    return { file, created: !existing };
+    return this.db.transaction(() => {
+      const existing = this.get(clean.fileId);
+      if (!existing && Number(this.db.sqlite.prepare("SELECT COUNT(*) AS n FROM drive_picked_files").get()?.n) >= PICKED_DRIVE_FILE_LIMITS.maxFiles) {
+        throw new PickedDriveFilesError(`Solum keeps at most ${PICKED_DRIVE_FILE_LIMITS.maxFiles} picked Google Drive files. Remove one first.`);
+      }
+      const at = new Date(options.at ?? this.now()).toISOString();
+      const name = clean.name ?? existing?.name ?? null;
+      const mimeType = clean.mimeType ?? existing?.mimeType ?? null;
+      if (existing) {
+        this.db.sqlite.prepare("UPDATE drive_picked_files SET name = ?, mime_type = ?, picked_at = ? WHERE account_id = ? AND file_id = ?").run(name, mimeType, at, this.accountId, clean.fileId);
+      } else {
+        this.db.sqlite.prepare("INSERT INTO drive_picked_files (account_id, file_id, name, mime_type, picked_at) VALUES (?, ?, ?, ?, ?)").run(this.accountId, clean.fileId, name, mimeType, at);
+      }
+      const file: PickedDriveFile = {
+        fileId: clean.fileId,
+        ...(name && { name }),
+        ...(mimeType && { mimeType }),
+        pickedAt: at,
+      };
+      return { file, created: !existing };
+    });
   }
 
   /** Removes one picked file. Returns whether a row was there; removing a file that is not kept is not an error. */
   remove(fileId: string): boolean {
     const id = cleanPickedDriveFileId(fileId);
-    return Number(this.db.sqlite.prepare("DELETE FROM drive_picked_files WHERE file_id = ?").run(id).changes) > 0;
+    return Number(this.db.sqlite.prepare("DELETE FROM drive_picked_files WHERE account_id = ? AND file_id = ?").run(this.accountId,id).changes) > 0;
   }
 
   /** Removes every picked file and returns how many there were. */
   clear(): number {
-    return Number(this.db.sqlite.prepare("DELETE FROM drive_picked_files").run().changes);
+    return Number(this.db.sqlite.prepare("DELETE FROM drive_picked_files WHERE account_id = ?").run(this.accountId).changes);
   }
 }
 

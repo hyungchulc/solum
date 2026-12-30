@@ -173,6 +173,8 @@ export interface GmailOptions {
 
 export class GmailReader {
   private readonly now: () => number;
+  get accountId(): string { return this.connection.accountId; }
+  get accountBinding(): symbol { return this.connection.accountBinding; }
 
   constructor(private readonly connection: GoogleConnection, private readonly options: GmailOptions = {}) {
     this.now = options.now ?? Date.now;

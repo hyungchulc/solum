@@ -1,3 +1,4 @@
+import { GoogleAccountsPanel } from './GoogleAccountsPanel'
 import { useState, type FormEvent } from 'react'
 import { Monitor, Plug } from 'lucide-react'
 import { endpoint, type McpServerCheck } from '../api'
@@ -13,7 +14,6 @@ import { CalendarAccounts } from './CalendarAccounts'
 import { PairedDevices } from './PairedDevices'
 import { AppPluginsSection } from './AppPlugins'
 import { ChannelCard } from './ChannelCard'
-import { GoogleConnections } from './GoogleConnections'
 import { ExtensionsSection } from './Extensions'
 import { McpAnswer, McpServersSection } from './McpServers'
 import { RegisteredMemoryCatalog } from './RegisteredMemoryCatalog'
@@ -109,7 +109,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         </div>
       </section>
       <CalendarAccounts/>
-      <GoogleConnections key={data.workspaceKey} workspaceKey={data.workspaceKey}/>
+      <GoogleAccountsPanel key={data.workspaceKey} workspaceKey={data.workspaceKey} managed={managed}/>
       <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
       <AppleConnections/>
       <ExtensionsSection chatChanged={()=>setChat(now=>now+1)}/>

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
+import { assertConnectorAccountId, LEGACY_CONNECTOR_ACCOUNT_ID } from "./connectorStore.js";
 import type { ConnectionAudit } from "./brokerAudit.js";
 import {
   CONNECTOR_CAPABILITIES, connectorDefinition, connectorService, ConnectorError, isCapabilityAvailable,
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS connection_grants (
   agent_id TEXT NOT NULL,
   agent_name TEXT,
   connector_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
   service_id TEXT NOT NULL,
   capabilities TEXT NOT NULL,
   scopes TEXT NOT NULL,
@@ -36,7 +38,7 @@ CREATE TABLE IF NOT EXISTS connection_grants (
   updated_at TEXT NOT NULL,
   expires_at TEXT,
   revoked_at TEXT,
-  UNIQUE (agent_id, connector_id, service_id)
+  UNIQUE (agent_id, connector_id, account_id, service_id)
 );`;
 
 export const CONNECTION_GRANT_LIMITS = {
@@ -52,6 +54,8 @@ export interface ConnectionGrant {
   /** What the agent calls itself, when given. A name proves nothing by itself. */
   agentName?: string;
   connectorId: string;
+  /** A device-local instance, omitted only for the legacy default view. */
+  accountId?: string;
   serviceId: string;
   capabilities: ConnectorCapability[];
   /** The provider scopes approved for this grant. */
@@ -194,6 +198,7 @@ function grantFromRow(row: Row): ConnectionGrant {
     agentId: row.agent_id as string,
     ...(typeof row.agent_name === "string" && row.agent_name && { agentName: row.agent_name }),
     connectorId: row.connector_id as string,
+    ...(typeof row.account_id === "string" && row.account_id !== LEGACY_CONNECTOR_ACCOUNT_ID && {accountId:row.account_id}),
     serviceId: row.service_id as string,
     capabilities,
     scopes,
@@ -207,9 +212,19 @@ function grantFromRow(row: Row): ConnectionGrant {
 }
 
 export class ConnectionGrants {
-  constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date(), private readonly audit?: ConnectionAudit) {
-    db.sqlite.exec(SCHEMA);
+  constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date(), private readonly audit?: ConnectionAudit, readonly accountId: string = LEGACY_CONNECTOR_ACCOUNT_ID) {
+    assertConnectorAccountId(accountId);
+    db.transaction(() => {
+      db.sqlite.exec(SCHEMA);
+      if (db.sqlite.prepare("PRAGMA table_info(connection_grants)").all().some(column=>column.name==="account_id")) return;
+      db.sqlite.exec("ALTER TABLE connection_grants RENAME TO connection_grants_single_account");
+      db.sqlite.exec(SCHEMA);
+      db.sqlite.prepare("INSERT INTO connection_grants (id, agent_id, agent_name, connector_id, account_id, service_id, capabilities, scopes, enabled, workspace_key, created_at, updated_at, expires_at, revoked_at) SELECT id, agent_id, agent_name, connector_id, ?, service_id, capabilities, scopes, enabled, workspace_key, created_at, updated_at, expires_at, revoked_at FROM connection_grants_single_account").run(LEGACY_CONNECTOR_ACCOUNT_ID);
+      db.sqlite.exec("DROP TABLE connection_grants_single_account");
+    });
   }
+
+  belongsTo(db: OneDb): boolean { return this.db === db; }
 
   /** The grant of one agent on one service, in whatever state it is. Read fresh from the database. */
   get(agentId: string, connectorId: string, serviceId: string): ConnectionGrant | undefined {
@@ -219,12 +234,12 @@ export class ConnectionGrants {
   /** Every grant of one agent, newest first. */
   listForAgent(agentId: string): ConnectionGrant[] {
     const id = cleanConnectionAgentId(agentId);
-    return (this.db.sqlite.prepare("SELECT * FROM connection_grants WHERE agent_id = ? ORDER BY created_at DESC, rowid DESC").all(id) as Row[]).map(grantFromRow);
+    return (this.db.sqlite.prepare("SELECT * FROM connection_grants WHERE agent_id = ? AND account_id = ? ORDER BY created_at DESC, rowid DESC").all(id,this.accountId) as Row[]).map(grantFromRow);
   }
 
   /** Every grant, newest first. */
   list(): ConnectionGrant[] {
-    return (this.db.sqlite.prepare("SELECT * FROM connection_grants ORDER BY created_at DESC, rowid DESC").all() as Row[]).map(grantFromRow);
+    return (this.db.sqlite.prepare("SELECT * FROM connection_grants WHERE account_id = ? ORDER BY created_at DESC, rowid DESC").all(this.accountId) as Row[]).map(grantFromRow);
   }
 
   /**
@@ -251,11 +266,11 @@ export class ConnectionGrants {
           + "created_at = ?, updated_at = ?, expires_at = ?, revoked_at = NULL WHERE id = ?")
           .run(agentName ?? existing.agentName ?? null, JSON.stringify(capabilities), JSON.stringify(scopes), workspace, atIso, atIso, expiresAt, id);
       } else {
-        this.db.sqlite.prepare("INSERT INTO connection_grants (id, agent_id, agent_name, connector_id, service_id, capabilities, scopes, enabled, "
-          + "workspace_key, created_at, updated_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, NULL)")
-          .run(id, agentId, agentName ?? null, connectorId, serviceId, JSON.stringify(capabilities), JSON.stringify(scopes), workspace, atIso, atIso, expiresAt);
+        this.db.sqlite.prepare("INSERT INTO connection_grants (id, agent_id, agent_name, connector_id, account_id, service_id, capabilities, scopes, enabled, "
+          + "workspace_key, created_at, updated_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, NULL)")
+          .run(id, agentId, agentName ?? null, connectorId, this.accountId, serviceId, JSON.stringify(capabilities), JSON.stringify(scopes), workspace, atIso, atIso, expiresAt);
       }
-      this.audit?.record({ event: "granted", agentId, connectorId, serviceId, action: "grant", decision: "allow", grantId: id });
+      this.audit?.record({ accountId:this.accountId, event: "granted", agentId, connectorId, serviceId, action: "grant", decision: "allow", grantId: id });
       return this.get(agentId, connectorId, serviceId)!;
     });
   }
@@ -273,7 +288,7 @@ export class ConnectionGrants {
       if (status === "revoked" || status === "expired" || status === "workspace_changed") return false;
       if (status === "active") return true;
       this.db.sqlite.prepare("UPDATE connection_grants SET enabled = 1, updated_at = ? WHERE id = ?").run(at.toISOString(), grant.id);
-      this.audit?.record({ event: "granted", agentId: id, connectorId: cid, serviceId: sid, action: "enable", decision: "allow", grantId: grant.id });
+      this.audit?.record({ accountId:this.accountId, event: "granted", agentId: id, connectorId: cid, serviceId: sid, action: "enable", decision: "allow", grantId: grant.id });
       return true;
     });
   }
@@ -288,7 +303,7 @@ export class ConnectionGrants {
       if (!grant) return false;
       if (!grant.enabled) return true;
       this.db.sqlite.prepare("UPDATE connection_grants SET enabled = 0, updated_at = ? WHERE id = ?").run(this.now().toISOString(), grant.id);
-      this.audit?.record({ event: "revoked", agentId: id, connectorId: cid, serviceId: sid, action: "disable", decision: "deny", grantId: grant.id });
+      this.audit?.record({ accountId:this.accountId, event: "revoked", agentId: id, connectorId: cid, serviceId: sid, action: "disable", decision: "deny", grantId: grant.id });
       return true;
     });
   }
@@ -303,7 +318,7 @@ export class ConnectionGrants {
       if (!grant || grant.revokedAt) return false;
       const at = this.now().toISOString();
       this.db.sqlite.prepare("UPDATE connection_grants SET enabled = 0, revoked_at = ?, updated_at = ? WHERE id = ?").run(at, at, grant.id);
-      this.audit?.record({ event: "revoked", agentId: id, connectorId: cid, serviceId: sid, action: "revoke", decision: "deny", grantId: grant.id });
+      this.audit?.record({ accountId:this.accountId, event: "revoked", agentId: id, connectorId: cid, serviceId: sid, action: "revoke", decision: "deny", grantId: grant.id });
       return true;
     });
   }
@@ -317,7 +332,7 @@ export class ConnectionGrants {
   /** Revokes every grant of a connector, without touching other connected services. */
   revokeConnector(connectorId: string): number {
     const id = cleanConnectorId(connectorId);
-    return this.revokeMany("WHERE connector_id = ? AND revoked_at IS NULL", [id]);
+    return this.revokeMany("WHERE connector_id = ? AND account_id = ? AND revoked_at IS NULL", [id,this.accountId]);
   }
 
   /** Revokes every grant not revoked yet. Returns how many were still revocable. */
@@ -334,15 +349,15 @@ export class ConnectionGrants {
         const changes = Number(this.db.sqlite.prepare("UPDATE connection_grants SET enabled = 0, revoked_at = ?, updated_at = ? WHERE id = ? AND revoked_at IS NULL").run(at, at, grant.id).changes);
         if (changes !== 1) continue;
         count++;
-        this.audit?.record({ event: "revoked", agentId: grant.agentId, connectorId: grant.connectorId, serviceId: grant.serviceId, action: "revoke", decision: "deny", grantId: grant.id });
+        this.audit?.record({ accountId:grant.accountId??LEGACY_CONNECTOR_ACCOUNT_ID, event: "revoked", agentId: grant.agentId, connectorId: grant.connectorId, serviceId: grant.serviceId, action: "revoke", decision: "deny", grantId: grant.id });
       }
       return count;
     });
   }
 
   private find(agentId: string, connectorId: string, serviceId: string): ConnectionGrant | undefined {
-    const row = this.db.sqlite.prepare("SELECT * FROM connection_grants WHERE agent_id = ? AND connector_id = ? AND service_id = ?")
-      .get(agentId, connectorId, serviceId) as Row | undefined;
+    const row = this.db.sqlite.prepare("SELECT * FROM connection_grants WHERE agent_id = ? AND connector_id = ? AND account_id = ? AND service_id = ?")
+      .get(agentId, connectorId, this.accountId, serviceId) as Row | undefined;
     return row ? grantFromRow(row) : undefined;
   }
 }

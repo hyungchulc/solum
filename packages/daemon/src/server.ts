@@ -8,6 +8,7 @@ import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
 import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
+import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
@@ -60,6 +61,7 @@ function shutdown() {
   shuttingDown = true;
   managed?.captureWriter?.close(); // revoke before any database shutdown
   ctx?.closing?.abort();
+  const googleStopped=ctx&&!ctx.recoveryOnly?closeGoogleConnections(ctx.db):Promise.resolve();
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
@@ -70,7 +72,7 @@ function shutdown() {
   deadline.unref();
   server.close(async () => {
     try {
-      await stopped;
+      await Promise.all([stopped,googleStopped]);
       // A request that has ended since then can have asked for a new token, and the old one is used up.
       await ctx?.mcpServers.close();
       ctx?.db.close();
@@ -164,6 +166,8 @@ try {
   clearTimeout(startupDeadline);
   managed?.captureWriter?.close();
   console.error(`Solum daemon could not start: ${(error as Error).message}`);
+  ctx?.closing?.abort();
+  if(ctx&&!ctx.recoveryOnly)await Promise.race([closeGoogleConnections(ctx.db),new Promise<void>(resolve=>setTimeout(resolve,1000))]);
   ctx?.db.close();
   if (server.listening) {
     server.close();

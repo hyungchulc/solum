@@ -1,4 +1,5 @@
 import type { OneDb } from "../db/oneDb.js";
+import { assertConnectorAccountId, LEGACY_CONNECTOR_ACCOUNT_ID } from "./connectorStore.js";
 import { PermissionStore, type PermissionAuditEntry } from "../security/permissions.js";
 
 /**
@@ -25,6 +26,8 @@ export interface ConnectionAuditInput {
   event: ConnectionAuditEvent;
   agentId: string;
   connectorId: string;
+  /** Opaque device-local account ID, never the provider subject or email. */
+  accountId?: string;
   serviceId: string;
   action: string;
   decision: ConnectionAuditDecision;
@@ -76,7 +79,9 @@ export function buildConnectionAuditEntry(input: ConnectionAuditInput): Connecti
   const action = cleanText(input.action, "The action", CONNECTION_AUDIT_LIMITS.action);
   if (!ACTION.test(action)) throw new TypeError("The action is not a valid connection action.");
   const grantId = input.grantId === undefined ? undefined : cleanText(input.grantId, "The grant id", CONNECTION_AUDIT_LIMITS.grantId);
-  const subjectId = `${connectorId}/${serviceId}`;
+  const accountId=input.accountId??LEGACY_CONNECTOR_ACCOUNT_ID;
+  assertConnectorAccountId(accountId);
+  const subjectId = accountId===LEGACY_CONNECTOR_ACCOUNT_ID?`${connectorId}/${serviceId}`:`${connectorId}/${accountId}/${serviceId}`;
   const actor = `agent:${agentId}`;
   const reason = input.event === "granted"
     ? `Allowed ${actor} for ${subjectId} ${action}.`

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import {
@@ -18,15 +19,18 @@ import {
 const STATES_SQL = CONNECTOR_STATES.map((state) => `'${state}'`).join(", ");
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS connector_accounts (
-  connector_id TEXT PRIMARY KEY,
+  connector_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
   account TEXT,
   state TEXT NOT NULL CHECK (state IN (${STATES_SQL})),
   updated_at TEXT NOT NULL,
   authenticated_at TEXT,
-  last_error TEXT
+  last_error TEXT,
+  PRIMARY KEY (connector_id, account_id)
 );
 CREATE TABLE IF NOT EXISTS connector_services (
   connector_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
   service_id TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN (${STATES_SQL})),
   scopes TEXT NOT NULL DEFAULT '[]',
@@ -36,8 +40,44 @@ CREATE TABLE IF NOT EXISTS connector_services (
   updated_at TEXT NOT NULL,
   connected_at TEXT,
   last_error TEXT,
-  PRIMARY KEY (connector_id, service_id)
+  PRIMARY KEY (connector_id, account_id, service_id)
 );`;
+
+/** Reserved for material written by the original one-account contract. It is not proof of identity. */
+export const LEGACY_CONNECTOR_ACCOUNT_ID = "legacy";
+export const newConnectorAccountId = () => `acct_${randomUUID().replaceAll("-", "")}`;
+export function assertConnectorAccountId(value: string): void {
+  if (value !== LEGACY_CONNECTOR_ACCOUNT_ID && !/^acct_[a-f0-9]{32}$/.test(value)) throw new ConnectorError("Invalid connection account identifier.");
+}
+
+/** Stay in the existing credential folder. The original default names remain unchanged; new instances never fall back. */
+export function connectorCredentialName(accountId: string, name: string): string {
+  assertConnectorAccountId(accountId);
+  if (!/^[a-z0-9-]+$/.test(name)) throw new ConnectorError("Invalid credential name.");
+  return accountId === LEGACY_CONNECTOR_ACCOUNT_ID ? name : `${accountId}-${name}`;
+}
+
+/** Preserve every old row in the same device-only table names. Both conversions happen atomically.
+ * Legacy identity verification remains the provider adapter's responsibility. */
+function installAccountSchema(db: OneDb): void {
+  const hasAccountKey = (table: string): boolean => (db.sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{name:string}>).some(column => column.name === "account_id");
+  db.transaction(() => {
+    db.sqlite.exec(SCHEMA);
+    const accounts = !hasAccountKey("connector_accounts"), services = !hasAccountKey("connector_services");
+    if (!accounts && !services) return;
+    if (accounts) db.sqlite.exec("ALTER TABLE connector_accounts RENAME TO connector_accounts_single_account");
+    if (services) db.sqlite.exec("ALTER TABLE connector_services RENAME TO connector_services_single_account");
+    db.sqlite.exec(SCHEMA);
+    if (accounts) {
+      db.sqlite.prepare("INSERT INTO connector_accounts (connector_id, account_id, account, state, updated_at, authenticated_at, last_error) SELECT connector_id, ?, account, state, updated_at, authenticated_at, last_error FROM connector_accounts_single_account").run(LEGACY_CONNECTOR_ACCOUNT_ID);
+      db.sqlite.exec("DROP TABLE connector_accounts_single_account");
+    }
+    if (services) {
+      db.sqlite.prepare("INSERT INTO connector_services (connector_id, account_id, service_id, state, scopes, enabled_read, enabled_write, enabled_send, updated_at, connected_at, last_error) SELECT connector_id, ?, service_id, state, scopes, enabled_read, enabled_write, enabled_send, updated_at, connected_at, last_error FROM connector_services_single_account").run(LEGACY_CONNECTOR_ACCOUNT_ID);
+      db.sqlite.exec("DROP TABLE connector_services_single_account");
+    }
+  });
+}
 
 /** Which capabilities of a service the user has turned on. All are off until the user turns them on. */
 export type CapabilityFlags = Record<ConnectorCapability, boolean>;
@@ -114,13 +154,23 @@ const discovered = (connectorId: string, serviceId: string): ConnectorServiceSta
 });
 
 export class ConnectorStore {
-  constructor(private readonly db: OneDb, private readonly now: () => number = Date.now) {
-    db.sqlite.exec(SCHEMA);
+  constructor(private readonly db: OneDb, private readonly now: () => number = Date.now, readonly accountId: string = LEGACY_CONNECTOR_ACCOUNT_ID) {
+    assertConnectorAccountId(accountId);
+    installAccountSchema(db);
+  }
+
+  belongsTo(db: OneDb): boolean { return this.db === db; }
+
+  /** Device-local instances for this connector; the label is display-only, never an authorization identity. */
+  accounts(connectorId: string): Array<ConnectorAccount & { accountId: string }> {
+    this.define(connectorId);
+    const rows = this.db.sqlite.prepare("SELECT * FROM connector_accounts WHERE connector_id = ? ORDER BY account_id").all(connectorId) as Row[];
+    return rows.map(row=>({...accountOf(row), accountId:row.account_id as string}));
   }
 
   /** The account row, when the connector has one. A connector that was never set up has none. */
   account(connectorId: string): ConnectorAccount | undefined {
-    const row = this.db.sqlite.prepare("SELECT * FROM connector_accounts WHERE connector_id = ?").get(connectorId);
+    const row = this.db.sqlite.prepare("SELECT * FROM connector_accounts WHERE connector_id = ? AND account_id = ?").get(connectorId, this.accountId);
     return row ? accountOf(row as Row) : undefined;
   }
 
@@ -134,7 +184,7 @@ export class ConnectorStore {
   /** Every service of the connector: the catalog's in their order, then any row the catalog no longer lists. */
   services(connectorId: string): ConnectorServiceState[] {
     const known = connectorDefinition(connectorId)?.services ?? [];
-    const rows = new Map((this.db.sqlite.prepare("SELECT * FROM connector_services WHERE connector_id = ? ORDER BY rowid").all(connectorId) as Row[])
+    const rows = new Map((this.db.sqlite.prepare("SELECT * FROM connector_services WHERE connector_id = ? AND account_id = ? ORDER BY rowid").all(connectorId, this.accountId) as Row[])
       .map((row) => [row.service_id as string, serviceOf(row)]));
     const listed = known.map((service) => rows.get(service.id) ?? discovered(connectorId, service.id));
     for (const service of known) rows.delete(service.id);
@@ -147,9 +197,9 @@ export class ConnectorStore {
     const from = this.account(connectorId);
     assertTransition(from?.state ?? "discovered", "configured", connectorId);
     const at = nowIso(this.now());
-    this.db.sqlite.prepare("INSERT INTO connector_accounts (connector_id, account, state, updated_at, authenticated_at, last_error) VALUES (?, ?, 'configured', ?, NULL, NULL) "
-      + "ON CONFLICT(connector_id) DO UPDATE SET state = 'configured', updated_at = excluded.updated_at, last_error = NULL")
-      .run(connectorId, from?.account ?? null, at);
+    this.db.sqlite.prepare("INSERT INTO connector_accounts (connector_id, account_id, account, state, updated_at, authenticated_at, last_error) VALUES (?, ?, ?, 'configured', ?, NULL, NULL) "
+      + "ON CONFLICT(connector_id, account_id) DO UPDATE SET state = 'configured', updated_at = excluded.updated_at, last_error = NULL")
+      .run(connectorId, this.accountId, from?.account ?? null, at);
     return this.account(connectorId)!;
   }
 
@@ -181,9 +231,9 @@ export class ConnectorStore {
     assertTransition(from.state, "authenticated", `${connectorId}/${serviceId}`);
     const at = nowIso(this.now());
     const label = input.account === undefined ? account?.account ?? null : input.account.slice(0, LIMITS.account) || null;
-    this.db.sqlite.prepare("INSERT INTO connector_accounts (connector_id, account, state, updated_at, authenticated_at, last_error) VALUES (?, ?, 'authenticated', ?, ?, NULL) "
-      + "ON CONFLICT(connector_id) DO UPDATE SET account = ?, state = 'authenticated', updated_at = excluded.updated_at, authenticated_at = excluded.authenticated_at, last_error = NULL")
-      .run(connectorId, label, at, at, label);
+    this.db.sqlite.prepare("INSERT INTO connector_accounts (connector_id, account_id, account, state, updated_at, authenticated_at, last_error) VALUES (?, ?, ?, 'authenticated', ?, ?, NULL) "
+      + "ON CONFLICT(connector_id, account_id) DO UPDATE SET account = ?, state = 'authenticated', updated_at = excluded.updated_at, authenticated_at = excluded.authenticated_at, last_error = NULL")
+      .run(connectorId, this.accountId, label, at, at, label);
     const enabled = { ...from.enabled };
     for (const capability of capabilities) enabled[capability] = true;
     this.writeService(connectorId, serviceId, { state: "authenticated", scopes: cleanScopes(input.scopes), enabled, clearError: true });
@@ -210,7 +260,7 @@ export class ConnectorStore {
     this.writeService(connectorId, serviceId, { state: "connected", connectedAt: at, clearError: true });
     const account = this.account(connectorId);
     if (account && canTransition(account.state, "connected")) {
-      this.db.sqlite.prepare("UPDATE connector_accounts SET state = 'connected', updated_at = ?, last_error = NULL WHERE connector_id = ?").run(at, connectorId);
+      this.db.sqlite.prepare("UPDATE connector_accounts SET state = 'connected', updated_at = ?, last_error = NULL WHERE connector_id = ? AND account_id = ?").run(at, connectorId, this.accountId);
     }
   }
 
@@ -224,7 +274,7 @@ export class ConnectorStore {
     if (serviceId === undefined) {
       const from = this.account(connectorId)?.state ?? "discovered";
       assertTransition(from, "error", connectorId);
-      this.db.sqlite.prepare("UPDATE connector_accounts SET state = 'error', last_error = ?, updated_at = ? WHERE connector_id = ?").run(text, nowIso(this.now()), connectorId);
+      this.db.sqlite.prepare("UPDATE connector_accounts SET state = 'error', last_error = ?, updated_at = ? WHERE connector_id = ? AND account_id = ?").run(text, nowIso(this.now()), connectorId, this.accountId);
       return;
     }
     const from = this.service(connectorId, serviceId)!;
@@ -247,7 +297,7 @@ export class ConnectorStore {
     }
     const from = this.account(connectorId)?.state ?? "discovered";
     assertTransition(from, "needs_reauth", connectorId);
-    this.db.sqlite.prepare("UPDATE connector_accounts SET state = 'needs_reauth', last_error = ?, updated_at = ? WHERE connector_id = ?").run(text, at, connectorId);
+    this.db.sqlite.prepare("UPDATE connector_accounts SET state = 'needs_reauth', last_error = ?, updated_at = ? WHERE connector_id = ? AND account_id = ?").run(text, at, connectorId, this.accountId);
     for (const service of this.services(connectorId)) {
       if (["authenticated", "connected", "error"].includes(service.state)) {
         this.writeService(connectorId, service.serviceId, { state: "needs_reauth", error: text });
@@ -262,7 +312,7 @@ export class ConnectorStore {
     const account = this.account(connectorId);
     if (account) {
       assertTransition(account.state, "revoked", connectorId);
-      this.db.sqlite.prepare("UPDATE connector_accounts SET state = 'revoked', updated_at = ?, authenticated_at = NULL, last_error = NULL WHERE connector_id = ?").run(at, connectorId);
+      this.db.sqlite.prepare("UPDATE connector_accounts SET state = 'revoked', updated_at = ?, authenticated_at = NULL, last_error = NULL WHERE connector_id = ? AND account_id = ?").run(at, connectorId, this.accountId);
     }
     for (const service of this.services(connectorId)) {
       if (!service.updatedAt || service.state === "discovered" || service.state === "revoked") continue;
@@ -296,7 +346,7 @@ export class ConnectorStore {
   }
 
   private rowOf(connectorId: string, serviceId: string): Row | undefined {
-    return this.db.sqlite.prepare("SELECT * FROM connector_services WHERE connector_id = ? AND service_id = ?").get(connectorId, serviceId) as Row | undefined;
+    return this.db.sqlite.prepare("SELECT * FROM connector_services WHERE connector_id = ? AND account_id = ? AND service_id = ?").get(connectorId, this.accountId, serviceId) as Row | undefined;
   }
 
   private writeService(connectorId: string, serviceId: string, change: {
@@ -308,10 +358,10 @@ export class ConnectorStore {
     const enabled = change.enabled ?? current.enabled;
     const connectedAt = change.connectedAt !== undefined ? change.connectedAt : current.connectedAt ?? null;
     const error = change.clearError ? null : change.error ?? current.lastError ?? null;
-    this.db.sqlite.prepare("INSERT INTO connector_services (connector_id, service_id, state, scopes, enabled_read, enabled_write, enabled_send, updated_at, connected_at, last_error) "
-      + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(connector_id, service_id) DO UPDATE SET state = excluded.state, scopes = excluded.scopes, enabled_read = excluded.enabled_read, "
+    this.db.sqlite.prepare("INSERT INTO connector_services (connector_id, account_id, service_id, state, scopes, enabled_read, enabled_write, enabled_send, updated_at, connected_at, last_error) "
+      + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(connector_id, account_id, service_id) DO UPDATE SET state = excluded.state, scopes = excluded.scopes, enabled_read = excluded.enabled_read, "
       + "enabled_write = excluded.enabled_write, enabled_send = excluded.enabled_send, updated_at = excluded.updated_at, connected_at = excluded.connected_at, last_error = excluded.last_error")
-      .run(connectorId, serviceId, state, JSON.stringify(cleanScopes(scopes)), Number(enabled.read), Number(enabled.write), Number(enabled.send),
+      .run(connectorId, this.accountId, serviceId, state, JSON.stringify(cleanScopes(scopes)), Number(enabled.read), Number(enabled.write), Number(enabled.send),
         nowIso(this.now()), connectedAt, error);
   }
 }

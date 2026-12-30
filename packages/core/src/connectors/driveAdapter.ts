@@ -1,5 +1,6 @@
 import type { ConnectionAdapter, ConnectionAdapterCall, ConnectionAdapterDenial } from "./broker.js";
 import type { DriveFileListResult, DriveFileMetadata, DriveReader, DriveTextResult } from "./drive.js";
+import { LEGACY_CONNECTOR_ACCOUNT_ID } from "./connectorStore.js";
 import type { PickedDriveFiles } from "./pickedDriveFiles.js";
 import type { ConnectorCapability } from "./registry.js";
 
@@ -88,10 +89,15 @@ function fileIdOf(input: unknown): string | undefined {
 
 export class DriveReadOnlyAdapter implements ConnectionAdapter {
   readonly connectorId = "google";
+  get accountId(): string { return this.reader.accountId; }
+  get accountBinding(): symbol { return this.reader.accountBinding; }
   readonly serviceId = "drive";
   readonly capabilities: readonly ConnectorCapability[] = ["read"];
 
-  constructor(private readonly reader: DriveReader, private readonly options: DriveAdapterOptions = {}) {}
+  constructor(private readonly reader: DriveReader, private readonly options: DriveAdapterOptions = {}) {
+    if (options.pickedFiles && !reader.ownsSelections(options.pickedFiles)) throw new DriveAdapterError("Picked files belong to another Google connection.");
+    if (reader.accountId !== LEGACY_CONNECTOR_ACCOUNT_ID && !options.pickedFiles) throw new DriveAdapterError("An account-specific picked-file registry is required.");
+  }
 
   /** The actions this adapter allows for one capability. There are none outside `read`. */
   actionsFor(capability: ConnectorCapability): readonly string[] {
@@ -104,7 +110,8 @@ export class DriveReadOnlyAdapter implements ConnectionAdapter {
    */
   private pickedOnly(): boolean {
     if (!this.options.pickedFiles) return false;
-    return !(this.options.grantedScopes?.() ?? []).includes(DRIVE_READONLY_SCOPE);
+    const scopes = this.reader.accountId !== LEGACY_CONNECTOR_ACCOUNT_ID ? this.reader.grantedScopes() : this.options.grantedScopes?.() ?? [];
+    return !scopes.includes(DRIVE_READONLY_SCOPE);
   }
 
   /**

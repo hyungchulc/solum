@@ -218,6 +218,8 @@ export interface ContactsOptions {
 
 export class ContactsReader {
   private readonly now: () => number;
+  get accountId(): string { return this.connection.accountId; }
+  get accountBinding(): symbol { return this.connection.accountBinding; }
 
   constructor(private readonly connection: GoogleConnection, private readonly options: ContactsOptions = {}) {
     this.now = options.now ?? Date.now;

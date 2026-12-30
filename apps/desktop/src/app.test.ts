@@ -902,19 +902,12 @@ describe('desktop workflow preservation', () => {
     expect(screen.getByText('The outdated stored permission choice was reset to Manual.')).toBeTruthy();expect(history.mock.calls.length).toBeGreaterThan(1)
 })
 
-  it('wires Google Workspace status and explicit read-only consent on Connections',async()=>{
-    const googleStatus=vi.spyOn(api,'googleStatus').mockResolvedValue({connected:false,accountLabel:null,services:[],picker:{configured:false,pickedCount:0}})
-    const googleSetup=vi.spyOn(api,'googleSetup').mockResolvedValue({configured:true,hasClientSecret:false,services:[{serviceId:'gmail',name:'Gmail',state:'discovered',available:['read'],enabledRead:false,readScopes:['https://www.googleapis.com/auth/gmail.readonly']}]})
-    const connect=vi.spyOn(api,'connectGoogleRead').mockResolvedValue({address:'https://accounts.google.com/o/oauth2/v2/auth?state=synthetic',host:'accounts.google.com',scopes:['https://www.googleapis.com/auth/gmail.readonly'],until:'2099-01-01T00:00:00Z'})
-    const link=vi.spyOn(api,'openDesktopLink').mockResolvedValue(true)
+  it('mounts Google Workspace account management in Connections without automatic consent',async()=>{
     render(h(ConnectionsView,{data:fixture(),refresh}))
-    expect(googleStatus).not.toHaveBeenCalled();expect(connect).not.toHaveBeenCalled()
+    expect(screen.getByRole('button',{name:'Google Workspace'})).toBeTruthy()
     await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Google Workspace'}))})
-    expect(googleStatus).toHaveBeenCalledWith(expect.any(AbortSignal));expect(googleSetup).toHaveBeenCalledWith(expect.any(AbortSignal));expect(connect).not.toHaveBeenCalled()
-    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Request read access'}))})
-    expect(connect).toHaveBeenCalledWith('gmail');expect(link).not.toHaveBeenCalled()
-    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Open Google consent screen'}))})
-    expect(link).toHaveBeenCalledWith('https://accounts.google.com/o/oauth2/v2/auth?state=synthetic','en')
+    expect(screen.getByText('Open the packaged Solum app to manage Google accounts.')).toBeTruthy()
+    expect(screen.queryByRole('button',{name:'Request read access'})).toBeNull()
   })
 
   it('keeps the security test and exclusion editor functional with a closed audit log', async () => {

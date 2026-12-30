@@ -215,3 +215,29 @@ it('passes the exact confirmed speech retry and pinned recording language over m
   expect(invoke.mock.calls.filter(([command])=>command==='managed_daemon_request')).toHaveLength(2);
   expect(fetch).not.toHaveBeenCalled();
 })
+
+it('passes exact selected Google account and current workspace through the managed transport only',async()=>{
+  const fetch=packaged();await authorize()
+  const bound=apiOf(fixture),a='acct_11111111111111111111111111111111',b='acct_22222222222222222222222222222222',grantId='22222222-2222-4222-8222-222222222222',grantScope='https://www.googleapis.com/auth/gmail.readonly'
+  for(const run of [
+    ()=>bound.googleAccounts(),()=>bound.createGoogleAccount('fixture-client','fixture-secret'),
+    ()=>bound.connectGoogleAccountRead(a,'gmail'),()=>bound.disableGoogleAccountRead(b,'gmail'),()=>bound.disconnectGoogleAccount(b),
+    ()=>bound.googleAccountGrants(b),()=>bound.grantGoogleAccountRead(b,{agentId:'fixture-agent',serviceId:'gmail',scopes:[grantScope],ttlMs:3600000}),()=>bound.changeGoogleAccountGrant(b,grantId,'revoke')
+  ]){invoke.mockResolvedValueOnce(json({}));await run()}
+  const calls=invoke.mock.calls.filter(([command])=>command==='managed_daemon_request').map(([,arg])=>arg.request)
+  const base='/api/connectors/google/accounts'
+  expect(calls).toEqual([
+    {requestId:expect.any(String),method:'GET',path:base,workspace:fixture,confirmed:true},
+    {requestId:expect.any(String),method:'POST',path:base,workspace:fixture,confirmed:true,body:JSON.stringify({clientId:'fixture-client',clientSecret:'fixture-secret'})},
+    {requestId:expect.any(String),method:'POST',path:base+'/'+a+'/connect',workspace:fixture,confirmed:true,body:JSON.stringify({serviceId:'gmail',capabilities:['read']})},
+    {requestId:expect.any(String),method:'POST',path:base+'/'+b+'/services/gmail/capabilities',workspace:fixture,confirmed:true,body:JSON.stringify({capability:'read',enabled:false})},
+    {requestId:expect.any(String),method:'POST',path:base+'/'+b+'/disconnect',workspace:fixture,confirmed:true,body:JSON.stringify({})},
+    {requestId:expect.any(String),method:'GET',path:base+'/'+b+'/grants',workspace:fixture,confirmed:true},
+    {requestId:expect.any(String),method:'POST',path:base+'/'+b+'/grants',workspace:fixture,confirmed:true,body:JSON.stringify({connectorId:'google',capabilities:['read'],agentId:'fixture-agent',serviceId:'gmail',scopes:[grantScope],ttlMs:3600000})},
+    {requestId:expect.any(String),method:'POST',path:base+'/'+b+'/grants/'+grantId,workspace:fixture,confirmed:true,body:JSON.stringify({action:'revoke'})},
+  ])
+  expect(()=>bound.connectGoogleAccountRead('bad/account','gmail')).toThrow('Invalid Google account selection.')
+  showWorkspace('another-workspace');await expect(bound.disconnectGoogleAccount(a)).rejects.toBeInstanceOf(WorkspaceGone)
+  expect(invoke.mock.calls.filter(([command])=>command==='managed_daemon_request')).toHaveLength(8)
+  expect(fetch).not.toHaveBeenCalled()
+})

@@ -42,6 +42,8 @@ function optionalNumber(value: unknown, field: string): number | undefined {
 
 export class SlidesReadOnlyAdapter implements ConnectionAdapter {
   readonly connectorId = "google";
+  get accountId(): string { return this.reader.accountId; }
+  get accountBinding(): symbol { return this.reader.accountBinding; }
   readonly serviceId = "slides";
   readonly capabilities: readonly ConnectorCapability[] = ["read"];
 

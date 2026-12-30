@@ -17,9 +17,9 @@ export class FakeGoogle {
   origin = "";
   requests: FakeRequest[] = [];
   /** Codes the browser may bring back, by the code: the PKCE challenge and the request of the consent screen. */
-  codes = new Map<string, { challenge: string; redirectUri: string; clientId: string; scopes: string[] }>();
-  accessTokens = new Map<string, { scopes: string[] }>();
-  refreshTokens = new Map<string, { clientId: string; scopes: string[] }>();
+  codes = new Map<string, { challenge: string; redirectUri: string; clientId: string; scopes: string[]; subject?: string; email?: string }>();
+  accessTokens = new Map<string, { scopes: string[]; subject?: string; email?: string }>();
+  refreshTokens = new Map<string, { clientId: string; scopes: string[]; subject?: string; email?: string }>();
   revoked: string[] = [];
   /** The next refresh answers with this OAuth error and `refreshStatus`. */
   refreshFailure?: string;
@@ -29,6 +29,8 @@ export class FakeGoogle {
   revokeStatus = 200;
   /** Simulate Google project-wide token revocation for the single subject in this fixture. */
   revokeSharedGrant = false;
+  /** When set, bind issued tokens to the chosen account, rather than changing the identity of every fake token. */
+  bindIdentityPerToken = false;
   beforeUserinfo?: () => Promise<void>;
   email = "owner@example.com";
   subject = "1000";
@@ -67,6 +69,7 @@ export class FakeGoogle {
     this.codes.set(code, {
       challenge: params.get("code_challenge") ?? "", redirectUri: params.get("redirect_uri") ?? "", clientId: params.get("client_id") ?? "",
       scopes: scopes ?? (params.get("scope") ?? "").split(" ").filter(Boolean),
+      ...(this.bindIdentityPerToken && {subject:this.subject,email:this.email}),
     });
     return code;
   }
@@ -78,14 +81,24 @@ export class FakeGoogle {
       const token = form.get("token") ?? "";
       if (this.revokeStatus === 200) {
         this.revoked.push(token);
-        if (this.revokeSharedGrant) { this.accessTokens.clear(); this.refreshTokens.clear(); }
+        if (this.revokeSharedGrant) {
+          if (!this.bindIdentityPerToken) { this.accessTokens.clear(); this.refreshTokens.clear(); }
+          else {
+            const subject = this.accessTokens.get(token)?.subject ?? this.refreshTokens.get(token)?.subject;
+            if (subject) {
+              for (const [key,value] of this.accessTokens) if(value.subject===subject)this.accessTokens.delete(key);
+              for (const [key,value] of this.refreshTokens) if(value.subject===subject)this.refreshTokens.delete(key);
+            }
+          }
+        }
       }
       return { status: this.revokeStatus, body: this.revokeStatus === 200 ? {} : { error: "invalid_token" } };
     }
     if (method === "GET" && url.pathname === "/userinfo") {
       await this.beforeUserinfo?.();
       const token = request.auth?.replace(/^Bearer\s+/i, "") ?? "";
-      return this.accessTokens.has(token) && this.userinfoStatus === 200 ? { status: 200, body: { email: this.email, sub: this.subject } } : { status: 401, body: { error: "invalid_token" } };
+      const identity=this.accessTokens.get(token);
+      return identity && this.userinfoStatus === 200 ? { status: 200, body: { email: identity.email ?? this.email, sub: identity.subject ?? this.subject } } : { status: 401, body: { error: "invalid_token" } };
     }
     for (const handler of this.handlers) {
       const matches = typeof handler.match === "string" ? url.pathname === handler.match : handler.match.test(url.pathname);
@@ -107,8 +120,8 @@ export class FakeGoogle {
       this.codes.delete(code);
       const n = ++this.issued;
       const access = `ya29.fake-access-${n}-${"a".repeat(16)}`, refresh = `${REFRESH_PREFIX}${n}-${"r".repeat(16)}`;
-      this.accessTokens.set(access, { scopes: entry.scopes });
-      this.refreshTokens.set(refresh, { clientId: entry.clientId, scopes: entry.scopes });
+      this.accessTokens.set(access, { scopes: entry.scopes, ...(entry.subject && {subject:entry.subject,email:entry.email}) });
+      this.refreshTokens.set(refresh, { clientId: entry.clientId, scopes: entry.scopes, ...(entry.subject && {subject:entry.subject,email:entry.email}) });
       return { status: 200, body: { access_token: access, expires_in: this.expiresIn, refresh_token: refresh, scope: entry.scopes.join(" "), token_type: "Bearer" } };
     }
     if (type === "refresh_token") {
@@ -116,7 +129,7 @@ export class FakeGoogle {
       if (this.refreshFailure) return { status: this.refreshStatus, body: { error: this.refreshFailure } };
       if (!entry) return { status: 400, body: { error: "invalid_grant" } };
       const n = ++this.issued, access = `ya29.fake-access-${n}-${"a".repeat(16)}`;
-      this.accessTokens.set(access, { scopes: entry.scopes });
+      this.accessTokens.set(access, { scopes: entry.scopes, ...(entry.subject && {subject:entry.subject,email:entry.email}) });
       let nextRefresh: string | undefined;
       if (this.rotateRefresh) {
         nextRefresh = `${REFRESH_PREFIX}${n}-${"r".repeat(16)}`;
