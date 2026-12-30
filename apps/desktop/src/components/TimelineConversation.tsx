@@ -10,7 +10,9 @@ import {useCanonicalHome} from '../useCanonicalHome'
 import {useOverlayExchange} from '../useOverlayExchange'
 import {useI18n} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
-import {AllowCall,alwaysOf,ToolsUsed,type Decision} from './ChatTools'
+import {AllowCall,alwaysOf,ToolsUsed,useMyTools,type Decision} from './ChatTools'
+import {helpOf,offersTools,searchesWeb} from '../homeHelp'
+import type {SourceDoor} from './ContextSources'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
 import {ChatAnswer} from './ChatAnswer'
 import {TaskReceiptList} from './TaskReceipt'
@@ -19,7 +21,7 @@ import {errorMessage} from './ui'
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
-export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,quickAsk=false}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;quickAsk?:boolean}) {
+export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,quickAsk=false,openSource}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;quickAsk?:boolean;openSource?:SourceDoor}) {
   const api=useApi(),{t,locale}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,flush,refresh,retryLocal,useRemote}=canonical
   const currentExchange=useOverlayExchange(workspaceKey,snapshot)
@@ -53,6 +55,9 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   const allowedModels=models?.filter(item=>!localOnly||isLocal(item.id))??[]
   const available=!!model&&availabilityOfChoice(models??[],model)&&(!localOnly||isLocal(model))
   const friendly=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):models?.find(item=>item.id===id)?.name??({claude:'Claude',codex:'Codex',agy:'Gemini',grok:'Grok','cursor-agent':'Cursor',opencode:'OpenCode','solum-local':'Solum Local'} as Record<string,string>)[id]??(id.startsWith('ollama/')?id.slice(7)+' (Ollama)':id)
+  // The same help as on Home. solumd leaves the web out when that is off in the settings.
+  const mine=useMyTools('chat',true,true)
+  const web=!localOnly&&!!model&&searchesWeb(models??[],model),tools=!localOnly&&!!model&&offersTools(model,mine)
   const [pending,setPending]=useState(false),[sending,setSending]=useState(false),[failure,setFailure]=useState('')
   const operating=useRef(false),submitting=useRef(false),alive=useRef(true)
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
@@ -110,8 +115,9 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       // in flight. Never submit a model/message/files different from the click.
       if(accepted.value.trim()!==clicked.value||accepted.modelId!==clicked.modelId||accepted.effort!==clicked.effort||JSON.stringify(accepted.attachmentIds)!==JSON.stringify(clicked.attachmentIds)){setFailure(t('The shared draft changed. Review it before sending.'));return}
       if(accepted.onDevice!==clicked.onDevice){setFailure(t('Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.'));return}
-      await api.askHome({message:accepted.value,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision})
-    }catch(problem){if(alive.current)setFailure(errorMessage(problem))}
+      await api.askHome({message:accepted.value,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision,
+        ...(model&&helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined))})
+    }catch(problem){if(alive.current)setFailure(errorMessage(problem));mine.look()}
     finally{if(alive.current){await refresh();if(alive.current)setSending(false)}submitting.current=false}
   }
   const waiting=snapshot?.active?.phase==='waiting'?snapshot.active.waiting:undefined
@@ -123,7 +129,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {!ready&&<p role="status">{t('Loading…')}</p>}
       {!snapshot?.active&&currentExchange&&<div key={currentExchange.createdAt+':'+snapshot?.turns.length} className="timeline-conversation-turn">
         <div className="message-user whitespace-pre-wrap">{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}</div>
-        <ChatAnswer answer={currentExchange} modelName={friendly} models={models} onReviewHome={expand}/>
+        <ChatAnswer answer={currentExchange} modelName={friendly} models={models} onReviewHome={expand} openSource={openSource??{open:expand,here:()=>false}}/>
       </div>}
       {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
       {snapshot?.active&&<div><p className="message-user whitespace-pre-wrap">{snapshot.active.message}</p><p role="status">{t(snapshot.active.phase==='waiting'?'Waiting for your approval':snapshot.active.phase==='interrupted'?'Interrupted':snapshot.active.phase==='cancelling'?'Stopping…':'Running…')}</p>
@@ -142,6 +148,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
         <button type="submit" className="btn primary" disabled={!ready||!available||pending||sending||conflict||!!(snapshot?.active&&snapshot.active.phase!=='interrupted')||!!snapshot?.queue.length||!draft.value.trim()}>{t('Ask')}</button>
       </div>
       {models&&model&&!available&&<p className="muted" role="status">{t(model==='solum-local'?'Connect a language model to ask your assistant. See Help under “Connect a model”.':'Unavailable')}</p>}
+      {(web||tools)&&<p className="muted">{t('As on Home, the model may also look on the web and use your tools, as far as your settings allow.')}</p>}
       {modelError&&<p role="alert">{modelError}</p>}
       {saving&&<span role="status" className="muted">{t('Saving…')}</span>}
       {(failure||error)&&<p role="alert">{failure||error}</p>}

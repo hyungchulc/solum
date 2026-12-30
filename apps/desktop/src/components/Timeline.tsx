@@ -11,6 +11,8 @@ import { isImeEvent } from '../commandPalette'
 import { isApplePlatform, pressed } from '../shortcuts'
 import { useI18n } from '../i18n'
 import { createThumbnails } from '../thumbnails'
+import type { AnswerPlace } from '../answerSources'
+import type { SourceDoor } from './ContextSources'
 import { createTimelinePictureLoader, type PictureSnapshot } from '../timelinePicture'
 import type { Api } from '../api'
 import { useApi } from '../workspace'
@@ -130,7 +132,9 @@ function Said({ frame }: { frame: TimelineFrame }) {
 }
 
 /** Everything that was captured, over the whole window. It is loaded in parts, and only while this is open. */
-export function Timeline({ shortcut, close, openRecord, localShortcut=false, nativeOverlay=false, workspaceKey, onExpandHome, identity, policyLocalOnly,modelChoices,modelDefault }: { shortcut: string; close: () => void; openRecord?: (id: string) => void; localShortcut?: boolean; nativeOverlay?:boolean; workspaceKey?:string;onExpandHome?:()=>void|Promise<void>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string }) {
+export function Timeline({ shortcut, close, openRecord, localShortcut=false, nativeOverlay=false, workspaceKey, onExpandHome, identity, policyLocalOnly,modelChoices,modelDefault,start,openSource }: { shortcut: string; close: () => void; openRecord?: (id: string) => void; localShortcut?: boolean; nativeOverlay?:boolean; workspaceKey?:string;onExpandHome?:()=>void|Promise<void>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;
+  /** A capture to begin at, instead of the newest. */
+  start?:{id:string;at:number};openSource?:(place:AnswerPlace)=>void|Promise<unknown> }) {
   const { t, locale } = useI18n()
   const api = useApi()
   const [thumbnail] = useState(() => createThumbnails(api))
@@ -180,6 +184,14 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   const current: TimelineFrame | undefined = frames[index]
   useEffect(()=>{if(current && document.activeElement===dialog.current?.querySelector('[data-timeline-close]'))strip.current?.focus()},[!!current])
 
+  const goToCapture = useCallback(({ id, at }: { id: string; at: number }) => goTo(at, found => {
+    const exact = found.findIndex(frame => frame.id === id)
+    return { index: exact < 0 ? nearestFrame(found, at) : exact, note: exact < 0 ? t('That capture is not here any more. This is the nearest moment.') : '' }
+  }), [goTo, t])
+  // After the effect that goes to the newest one, so that this is the one that counts.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (start) goToCapture(start) }, [start])
+  const door: SourceDoor = { open: place => place.kind === 'capture' ? goToCapture(place) : openSource ? openSource(place) : onExpandHome?.(), here: place => place.kind === 'capture' || !!openSource }
 
   // The next part comes before its end is reached. After one that failed, the next one is only tried when somebody asks for it.
   useEffect(() => {
@@ -322,7 +334,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
         : place ? <div className="timeline-empty"><h3>{t('Nothing is captured yet')}</h3><p>{t('What Solum captures from the screen appears here in the order of its time.')}</p></div>
         : !problem && <p role="status">{t('Loading the timeline…')}</p>}
       </div>
-      {workspaceKey&&onExpandHome&&<TimelineConversation workspaceKey={workspaceKey} onExpandHome={onExpandHome} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault}/>}
+      {workspaceKey&&onExpandHome&&<TimelineConversation workspaceKey={workspaceKey} onExpandHome={onExpandHome} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault} openSource={door}/>}
     </div>
     <div ref={strip} className="timeline-strip" data-moving={moving || undefined} role="slider" tabIndex={frames.length?0:-1} aria-disabled={!frames.length} aria-label={t('Captured moments')} aria-valuemin={0} aria-valuemax={Math.max(0, frames.length - 1)} aria-valuenow={index}
       aria-valuetext={current ? full.format(current.at) + ', ' + appName(current) + ', ' + current.title : ''}

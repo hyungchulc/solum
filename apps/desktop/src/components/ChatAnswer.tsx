@@ -1,14 +1,15 @@
-import {useRef} from 'react'
+import {useRef,useState} from 'react'
 import {ChevronRight} from 'lucide-react'
 import type {Bootstrap,ConversationTurn} from '../api'
-import {useI18n} from '../i18n'
+import type {LookPlace,ToolStep} from '../../../../packages/core/src/models/chatTools'
+import {useI18n,type MessageKey} from '../i18n'
 import {saidFirst,whyText} from '../i18n/said'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
 import {MODE_NAMES} from '../modelChoice'
 import {insteadText} from '../limits'
 import {CopyButton,Markdown} from './Markdown'
-import {RecordContextSources} from './RecordContextSources'
+import {ContextSources,type SourceDoor} from './ContextSources'
 import {AnswerSources} from './TurnHelp'
 import {NoteReceipts} from './NoteReceipt'
 import {TaskReceiptList} from './TaskReceipt'
@@ -21,19 +22,28 @@ const OLD_NO_AI='No language model was used. Solum Local cannot choose search to
 /** Whether this says that no AI has answered, and not something that Solum Local found. */
 export const isNoAi=({reply,modelUsed}:{reply:string;modelUsed?:string})=>modelUsed==='solum-local'&&(reply===OLD_NO_AI||(Object.values(NO_AI_TEXTS) as string[]).includes(reply))
 
+const PLACES={records:'Notes, tasks and events',captures:'Captures of the screen',meetings:'Meetings',memory:'Memory'} as const satisfies Record<LookPlace,MessageKey>
+/** Where Solum looked for this answer. A place that failed once and was searched after that has been searched. */
+function looksOf(steps:readonly ToolStep[]=[]):{nothing:LookPlace[];failed:LookPlace[];keptBack:number} {
+  const looks=steps.flatMap(step=>step.looked??[]),places=(Object.keys(PLACES) as LookPlace[]).filter(place=>looks.some(look=>look.place===place))
+  const found=(place:LookPlace)=>looks.filter(look=>look.place===place&&look.found!==null)
+  return {nothing:places.filter(place=>found(place).length&&found(place).every(look=>!look.found)),failed:places.filter(place=>!found(place).length),keptBack:Math.max(0,...steps.map(step=>step.keptBack??0))}
+}
+
 type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'>
-export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,visible,onOpenRecord,onReviewHome,onOpenModelSettings,onConnect}:{answer:Answer;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];memoryStatuses?:Bootstrap['memoryStatuses'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
+export function ChatAnswer({answer,modelName,models=[],visible,onOpenRecord,openSource,onReviewHome,onOpenModelSettings,onConnect}:{answer:Answer;modelName:(id:string)=>string;models?:Bootstrap['models'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;openSource?:SourceDoor;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
   /** Opens the step of Setup where an AI is chosen. */
   onConnect?:()=>void}) {
-  const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null)
+  const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null),[shown,setShown]=useState(false)
   const text=answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
   const instead=insteadText(locale,answer.routing,answer.modelUsed,modelName)
   const count=(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
+  const looked=looksOf(answer.tools)
   const citationActions=new Map<string,()=>void>()
   const add=(label:string)=>citationActions.set(label,()=>{
     const panel=details.current
     if(!panel)return
-    panel.open=true
+    panel.open=true;setShown(true)
     const target=[...panel.querySelectorAll<HTMLElement>('[data-chat-citation]')].find(row=>row.dataset.chatCitation===label)
     if(target){const disclosure=target.closest('details');if(disclosure)disclosure.open=true;target.focus()}
   })
@@ -52,26 +62,18 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}
     {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}
     {!!answer.web?.searched.length&&!answer.web.pages.length&&<p className="chat-answer-warning">{t('The search named no page, so check this answer yourself.')}</p>}
+    {!!looked.failed.length&&<p className="chat-answer-warning" role="status">{t('Could not look here, so something may be there all the same: {places}',{places:looked.failed.map(place=>t(PLACES[place])).join(' · ')})}</p>}
+    {!count&&!!looked.nothing.length&&<p className="chat-answer-warning">{t('Looked here and found nothing that fits: {places}',{places:looked.nothing.map(place=>t(PLACES[place])).join(' · ')})}</p>}
     {toolWarnings.map((step,index)=><p key={index} className="chat-answer-warning">{step.server}: {step.tool} · {step.outcome==='failed'&&t('Failed. It may have changed something all the same.')}{step.takenBack&&' '+t('You took the permission back while it ran, so Solum stopped it.')}{step.withheld&&' '+t('This has words that you have excluded, so no model got it.')}</p>)}
     <div className="chat-answer-actions">
       <CopyButton text={text} label={t('Copy answer')}/>
-      {detailsExist&&<details ref={details} className="chat-answer-details">
+      {detailsExist&&<details ref={details} className="chat-answer-details" onToggle={event=>setShown(event.currentTarget.open)}>
         <summary><ChevronRight/>{t('Answer details')}{count>0&&<> · {t('Sources ({count})',{count})}</>}</summary>
         <div className="chat-answer-detail-body">
           {answer.routing&&<p className="routing-rationale"><span>{t(answer.routing.mode?MODE_NAMES[answer.routing.mode]:'Routing rationale')}</span> {whyText(answer.routing,locale)}</p>}
           {answer.web&&<AnswerSources sources={answer.web.pages.map(page=>({...page,kind:'page'}))} searched={answer.web.searched}/>}
-          {answer.recordContext&&<RecordContextSources context={answer.recordContext} records={records} onOpenRecord={onOpenRecord}/>}
-          {!!answer.memoryContext?.sources.length&&<section className="mt-3 border-t pt-2 space-y-1"><h4>{t('Memory sources supplied ({count})',{count:answer.memoryContext.sources.length})}</h4>
-            <p className="muted">{t(answer.modelUsed==='solum-local'?'These are the memory passages quoted in this answer.':'These memory passages were supplied with the request. They do not prove which claims the model used.')}</p>
-            <ul className="divide-y">{answer.memoryContext.sources.map((source,index)=>{
-              const current=memoryStatuses?.find(item=>item.kind===source.system)
-              const stale=!current||current.instance!==source.instance||current.currentRevision!==answer.memoryContext!.revision||!!current.unavailableDir||!!current.readOnly
-              return <li key={index} data-chat-citation={'[M'+(index+1)+']'} tabIndex={-1} className="py-2 break-words"><strong>[M{index+1}] {source.title}</strong>
-                <p className="muted">{source.system} · {source.path} · {t('Line {line}',{line:source.line})}</p>
-                {stale&&<p role="status" className="muted">{t('Historical source (live revision not confirmed)')}</p>}
-              </li>
-            })}</ul>
-          </section>}
+          <ContextSources turn={answer} shown={shown} door={openSource}/>
+          {looked.keptBack>0&&<p className="muted">{t('Kept back because of the apps and words that you exclude: {count}. No model got them.',{count:looked.keptBack})}</p>}
           {!!tools?.length&&<ToolsUsed steps={tools} prominentWarnings/>}
           {!!answer.rules?.length&&<RulesUsed ids={answer.rules} models={models}/>}
           {!!answer.context.length&&<Disclosure title={t('Context ({count})',{count:answer.context.length})}>{answer.context.map((c,index)=><p key={index} className="mt-2 break-words">{c}</p>)}</Disclosure>}
