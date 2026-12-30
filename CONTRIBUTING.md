@@ -1,6 +1,6 @@
 # Contributing to Solum
 
-Thanks for helping build Solum, a local-first Agent OS desktop workspace. The Solum repository is private, and contributions are by invitation. This guide covers setup, what to know before changing code, and the rules a pull request follows.
+Thanks for helping build Solum, a local-first Agent OS desktop workspace. The Solum repository is a public, source-available repository (not open source), and contributions are by invitation. Solum is proprietary software (not open source; see [`LICENSE`](LICENSE)). This guide covers setup, what to know before changing code, and the rules a pull request follows.
 
 ## Set up
 
