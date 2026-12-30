@@ -107,7 +107,7 @@ describe("settings", () => {
   });
 
   it.each([
-    [null], [[]], ["dark"], [{ appearance: null }], [{ appearance: { theme: "sepia" } }], [{ general: { language: "" } }],
+    [null], [[]], ["dark"], [{ appearance: null }], [{ appearance: { theme: "sepia" } }], [{ general: { language: "" } }], [{ general: { voiceLanguage: "ko" } }],
     [{ models: { defaultProvider: " " } }], [{ models: { accessToken: "not-a-real-token" } }], [{ models: { taskOverrides: { other: "codex" } } }],
     [{ models: { monthlyBudgetUsd: -1 } }], [{ models: { monthlyBudgetUsd: NaN } }], [{ advanced: { dataRetentionDays: 1.5 } }], [{ advanced: { daemonPort: 1 } }], [{ privacy: { gateStrictness: "off" } }],
     [{ connections: { captureIntervalSec: 0 } }], [{ connections: { repriseCaptureEnabled: "true" } }], [{ privacy: { excludeApps: "Notes" } }],
@@ -126,10 +126,18 @@ describe("settings", () => {
   });
 
   it("refuses the whole change when nothing obeys one of the settings yet", () => {
-    expect(() => updateSettings(db, { appearance: { theme: "dark" }, general: { launchAtLogin: true } })).toThrow("general.launchAtLogin cannot be changed yet");
+    expect(() => updateSettings(db, { appearance: { theme: "dark" }, models: { openaiAuthMode: "chatgpt-oauth" } })).toThrow("models.openaiAuthMode cannot be changed yet");
     expect(getSettings(db)).toEqual(defaults);
+    // Launch at login is a state of this computer that only its own switch changes, so no setting has it (#149).
+    expect(() => updateSettings(db, { general: { launchAtLogin: true } })).toThrow("Unknown setting: general.launchAtLogin.");
     const all = settingPaths(defaults);
     expect([...STAGED_SETTINGS].filter((path) => !all.includes(path))).toEqual([]);
+  });
+
+  it("lets voice input send nothing away and nothing unread until the user says so, and no agent say it", () => {
+    expect(defaults.general).toMatchObject({ voiceLanguage: "", voiceSendOnRelease: false, voiceElsewhere: false });
+    expect(updateSettings(db, { general: { voiceLanguage: "ja-JP", voiceSendOnRelease: true, voiceElsewhere: true } }).general).toMatchObject({ voiceLanguage: "ja-JP", voiceSendOnRelease: true, voiceElsewhere: true });
+    expect(["general.voiceLanguage", "general.voiceSendOnRelease", "general.voiceElsewhere"].filter(isAgentWritable)).toEqual([]);
   });
 
   it("merges per-task choices and replaces lists", () => {

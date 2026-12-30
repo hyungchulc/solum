@@ -1,5 +1,5 @@
 import path from "node:path";
-import { exportNotes, importChats, importNotes, previewChats, previewImport, writeFolder, writeZip, type ImportOptions, type ImportSource, type ImportTarget } from "@solum/core";
+import { assertNotIncognito, exportNotes, importChats, importNotes, previewChats, previewImport, writeFolder, writeZip, type ImportOptions, type ImportSource, type ImportTarget } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
 import { InputError, optBoolean, optString, reqEnum, reqString, type Input } from "./validate.js";
@@ -32,7 +32,9 @@ function placeOf(ctx: SolumContext, body: Input): [ImportTarget, ImportSource, I
   requireWorkspace(ctx, body);
   const options: ImportOptions = { destination: reqEnum(body, "destination", ["records", "memory"]), conflicts: reqEnum(body, "conflicts", ["skip", "copy"]) };
   if (options.destination === "memory") ctx.memoryHub.requireReachable();
-  return [{ db: ctx.db, memory: ctx.memoryHub.active, instance: ctx.memoryHub.instance() }, sourceOf(body), options];
+  const notion = optString(body, "notion");
+  if (notion !== undefined && (body.path !== undefined || body.files !== undefined)) throw new InputError("Give only one of path, files and notion.");
+  return [{ db: ctx.db, memory: ctx.memoryHub.active, instance: ctx.memoryHub.instance() }, notion === undefined ? sourceOf(body) : { notion: ctx.notionImport.source(notion) }, options];
 }
 
 export async function previewNotes(ctx: SolumContext, body: Input) {
@@ -40,7 +42,16 @@ export async function previewNotes(ctx: SolumContext, body: Input) {
 }
 
 export async function bringNotes(ctx: SolumContext, body: Input) {
-  return { result: await importNotes(...placeOf(ctx, body), reqString(body, "receipt")) };
+  const result = await importNotes(...placeOf(ctx, body), reqString(body, "receipt")), notion = optString(body, "notion");
+  if (notion !== undefined && !result.failed.length) ctx.notionImport.release(notion);
+  return { result };
+}
+
+/** Begins to read a workspace of Notion. What comes is looked at and imported like notes from anywhere else, with `notion` as the source. */
+export function readFromNotion(ctx: SolumContext, body: Input) {
+  requireWorkspace(ctx, body);
+  assertNotIncognito(ctx.db);
+  return { reading: ctx.notionImport.start(reqString(body, "token")) };
 }
 
 /** Chats from the export of another app. */

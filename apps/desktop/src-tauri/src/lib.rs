@@ -3,6 +3,8 @@ mod apple_connections;
 #[cfg(target_os = "macos")]
 mod desktop_actions;
 #[cfg(target_os = "macos")]
+mod login_item;
+#[cfg(target_os = "macos")]
 mod managed_daemon;
 #[cfg(target_os = "macos")]
 mod managed_transport;
@@ -16,6 +18,8 @@ mod native_capture_identity;
 mod native_capture_transport;
 #[cfg(target_os = "macos")]
 mod native_capture_writer_bridge;
+#[cfg(desktop)]
+mod native_captions;
 #[cfg(desktop)]
 mod native_shortcuts;
 #[cfg(target_os = "macos")]
@@ -59,7 +63,7 @@ fn nonempty_env(key: &str) -> Option<String> {
 
 #[tauri::command]
 fn default_workspace_dir(window: tauri::WebviewWindow) -> Result<String, String> {
-    if window.label() == "native-timeline" {
+    if matches!(window.label(), "native-timeline" | "captions-overlay") {
         return Err("Unavailable".into());
     }
     let home = nonempty_env("HOME")
@@ -93,7 +97,7 @@ fn show_generic_notice(
     window: tauri::WebviewWindow,
     locale: String,
 ) -> Result<(), String> {
-    if window.label() == "native-timeline" {
+    if matches!(window.label(), "native-timeline" | "captions-overlay") {
         return Err("Unavailable".into());
     }
     app.notification()
@@ -193,6 +197,10 @@ pub fn run() {
             apple_connections::open_apple_permission_settings,
             #[cfg(target_os = "macos")]
             apple_connections::verify_apple_connection_access,
+            #[cfg(target_os = "macos")]
+            login_item::login_item_status,
+            #[cfg(target_os = "macos")]
+            login_item::set_login_item,
             get_runtime_info,
             default_workspace_dir,
             show_generic_notice,
@@ -202,6 +210,18 @@ pub fn run() {
             native_shortcuts::set_timeline_shortcut,
             #[cfg(target_os = "macos")]
             native_shortcuts::set_quick_ask_shortcut,
+            #[cfg(desktop)]
+            native_shortcuts::set_captions_shortcut,
+            #[cfg(desktop)]
+            native_shortcuts::set_answer_shortcut,
+            #[cfg(desktop)]
+            native_captions::update_captions_overlay,
+            #[cfg(desktop)]
+            native_captions::fit_captions_overlay,
+            #[cfg(desktop)]
+            native_captions::act_captions_overlay,
+            #[cfg(desktop)]
+            native_captions::drag_captions_overlay,
             #[cfg(desktop)]
             native_shortcuts::open_quick_capture,
             #[cfg(desktop)]
