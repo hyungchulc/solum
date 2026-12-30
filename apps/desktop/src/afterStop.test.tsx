@@ -40,6 +40,11 @@ describe('after a crash',()=>{
     expect(screen.queryByRole('status')).toBeNull();expect(see).toHaveBeenLastCalledWith(at,'closed');expect(changed).toHaveBeenCalledOnce()
   })
 
+  it('says of a job with one time only that it needs a new one, and names the reading of Notion',async()=>{
+    answer(state({stop:stop({work:[{kind:'job',job:{id:'own-1',type:'own',name:'Look at the lease'},over:true},{kind:'job',job:{id:'own-2',type:'own',name:'Plan of the day'}},{kind:'import',what:'notion'}]})}));await show()
+    expect(screen.getAllByRole('listitem').map(item=>item.textContent)).toEqual([expect.stringMatching(/^Look at the leaseIt had only this one time/),expect.stringMatching(/^Plan of the dayIt runs again/),expect.stringMatching(/^Read from NotionStart it again/)])
+  })
+
   it('says nothing by itself when nothing was cut off or it was told before, and shows it again from the bell',async()=>{
     for (const quiet of [state(),state({stop:stop({work:[]})}),state({stop:stop({tell:false})})]) { answer(quiet);await show();expect(screen.queryByRole('status')).toBeNull();cleanup() }
     expect(see).not.toHaveBeenCalled()

@@ -1,16 +1,18 @@
-import { useMemo, useState } from 'react'
-import { Download, FileArchive, FolderOpen, Upload } from 'lucide-react'
-import { type Api, type ExportedNotes, type ImportOptions, type ImportPreview, type ImportResult, type NotesToImport, type OneDbRecord } from '../api'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Download, FileArchive, FolderOpen, MessageSquare, Upload } from 'lucide-react'
+import { type Api, type ExportedNotes, type ImportOptions, type ImportPreview, type ImportResult, type NotesToImport, type NotionReadingState, type OneDbRecord } from '../api'
 import { isImeEvent } from '../commandPalette'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
-import { inLocale } from '../i18n/said'
+import { errorText, inLocale } from '../i18n/said'
 import { useApi } from '../workspace'
 import { saveFile } from '../desktopFiles'
+import { ChatImport } from './ChatImport'
 import { errorMessage, Modal, SegmentedControl } from './ui'
 import { encode } from './uploads'
 import { fields as recordFields } from './RecordHistory'
 
 type Tab = 'import' | 'export'
+type Work = 'preview' | 'import' | 'export' | 'stop'
 type Scope = 'shown' | 'all' | 'chosen' | 'none'
 type Note = ImportPreview['notes'][number]
 
@@ -18,7 +20,7 @@ const formats: Record<ImportPreview['format'], MessageKey> = { obsidian: 'An Obs
 const actions: Record<Note['action'], MessageKey> = { create: 'New', update: 'Brought up to date', copy: 'Under another name', duplicate: 'Here already', conflict: 'Skipped' }
 const totals: Record<Note['action'], MessageKey> = { create: 'New: {count}', update: 'Brought up to date: {count}', copy: 'Under another name: {count}', duplicate: 'Here already: {count}', conflict: 'Skipped: {count}' }
 const reasons: Record<Exclude<Note['because'], 'edited' | undefined>, MessageKey> = {
-  trash: 'You have deleted it in Solum. It is in the trash.',
+  trash: 'You have deleted it in Solum. It is in the trash.', unread: 'Notion did not give all of it this time, so Solum leaves it as it is.',
   source: 'It was imported before, and has changed since.', title: 'There is a record with this title.', page: 'There is another page at this place.', record: 'The record that it was exported from is still here.',
 }
 const leftOut: Record<ImportPreview['leftOut'][number]['reason'], MessageKey> = { outside: 'It leads out of the folder.', name: 'Not every system takes its name.', link: 'It is a link to somewhere else.', encoding: 'Its text is not in UTF-8.',
@@ -33,10 +35,17 @@ const otherwise = {
 } satisfies Partial<Record<Difference, MessageKey>>
 const lost = {
   view: 'Views, filters and sorting of a database are not in an export.', relation: 'Relations to pages that are not in the export come only as names.', link: 'Links to pages that are not in the export stay as they are.',
-  missing: 'Files that are linked and not in the export.', unclear: 'Files with a name that several have. None is taken.', place: 'Pages that could be below several pages come without one above them.', color: 'Colors and underlines.',
+  missing: 'Files that are linked and not in the export.', unclear: 'Files with a name that several have. None is taken.', place: 'Pages that could be below several pages come without one above them.', color: 'Colors and underlines.', unsupported: 'What Notion does not give to other apps.',
 } satisfies Partial<Record<Difference, MessageKey>>
+/** The same without an export. */
+const lostDirectly: Record<keyof typeof lost, MessageKey> = { ...lost,
+  view: 'Notion does not give the views, filters and sorting of a database to other apps.', relation: 'Relations to pages that the connection cannot see come only as addresses.',
+  link: 'Links to pages that the connection cannot see stay as they are.', missing: 'Files that Notion did not give, or that are too large.',
+}
+const noComments = (direct: boolean): MessageKey => direct ? 'Solum does not read comments, or who changed a page and when.' : 'Solum does not read comments, and an export does not say who changed a page and when.'
 const attachments: Record<ExportedNotes['leftOut'][number]['reason'], MessageKey> = { missing: 'The file is missing.', folder: 'It is a folder. Its files are there one by one.' }
 
+const EVERY = 1000
 /** As one request they become a third larger, and solumd takes 100 MB. */
 const MOST_BYTES = 70_000_000
 const MOST_SHOWN = 200
@@ -51,12 +60,12 @@ function useful(files: File[]) {
 const zipOf=(base64:string)=>new Blob([Uint8Array.from(atob(base64),char=>char.charCodeAt(0))],{type:'application/zip'})
 
 /** Notes of other apps come in, and records and memory pages go out, all on this computer. */
-export function NoteTransfer({ workspace, captures, records, shown, refresh, close }: { workspace: string; captures: number; records: OneDbRecord[]; shown: OneDbRecord[]; refresh: () => Promise<unknown>; close: () => void }) {
+export function NoteTransfer({ workspace, incognito = false, captures, records, shown, refresh, close }: { workspace: string; /** All of Solum is incognito. */ incognito?: boolean; captures: number; records: OneDbRecord[]; shown: OneDbRecord[]; refresh: () => Promise<unknown>; close: () => void }) {
   const { t } = useI18n()
   const [tab, setTab] = useState<Tab>('import')
-  const [busy, setBusy] = useState<'preview' | 'import' | 'export'>()
-  const [error, setError] = useState('')
-  async function run(what: 'preview' | 'import' | 'export', action: () => Promise<unknown>) {
+  const [busy, setBusy] = useState<Work>()
+  const [error, setError] = useState(''), [chats, setChats] = useState(false)
+  async function run(what: Work, action: () => Promise<unknown>) {
     setBusy(what); setError('')
     try { await action() } catch (e) { setError(errorMessage(e)) } finally { setBusy(undefined) }
   }
@@ -68,13 +77,16 @@ export function NoteTransfer({ workspace, captures, records, shown, refresh, clo
       ]}/>
       {error && <p role="alert">{error}</p>}
       {/* Both stay, so that a look at the other one loses nothing. */}
-      <div hidden={tab !== 'import'} className="space-y-4"><Import {...props} refresh={refresh}/></div>
+      <div hidden={tab !== 'import'} className="space-y-4"><Import {...props} refresh={refresh}/>
+        <p className="flex flex-wrap items-center gap-2 muted border-t pt-4">{t('Chats from ChatGPT or Claude are not notes. They come in as chats.')}
+          <button type="button" className="btn" disabled={!!busy || incognito} title={incognito ? t('Not while Solum is incognito.') : undefined} onClick={() => setChats(true)}><MessageSquare />{t('Import chats')}</button></p></div>
       <div hidden={tab !== 'export'} className="space-y-4"><Export {...props} captures={captures} records={records} shown={shown}/></div>
     </div>
+    {chats && <ChatImport workspace={workspace} done={() => {}} close={() => setChats(false)}/>}
   </Modal>
 }
 
-interface Shared { workspace: string; busy?: string; run: (what: 'preview' | 'import' | 'export', action: () => Promise<unknown>) => Promise<void> }
+interface Shared { workspace: string; busy?: string; run: (what: Work, action: () => Promise<unknown>) => Promise<void> }
 
 function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Promise<unknown> }) {
   const { t, locale } = useI18n()
@@ -85,8 +97,39 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
   const [asked, setAsked] = useState<NotesToImport & { name: string }>()
   const [preview, setPreview] = useState<ImportPreview>()
   const [result, setResult] = useState<ImportResult>()
+  const [token, setToken] = useState('')
+  const [reading, setReading] = useState<NotionReadingState | null>(null)
+  const shown = useRef('')
+  const running = !!reading?.running, waiting = !!busy || running
+
+  // solumd reads, so it goes on when this is closed, and is here again when it is opened.
+  useEffect(() => {
+    let live = true
+    let wait: ReturnType<typeof setTimeout> | undefined
+    const ask = () => void api.notionReading().then(next => {
+      if (!live) return
+      setReading(next?.ready ? null : next)
+      if (next?.running) wait = setTimeout(ask, EVERY)
+      else if (next?.ready && shown.current !== next.id) {
+        shown.current = next.id
+        void run('preview', () => look({ workspace, source: { notion: next.id }, options, name: 'Notion' }))
+      }
+    }, () => { if (live && running) wait = setTimeout(ask, EVERY * 5) })
+    ask()
+    return () => { live = false; clearTimeout(wait) }
+    // One round for each reading: it ends by itself, and `running` begins the next.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, running])
+  const read = () => void run('preview', async () => {
+    // It is not kept any longer than the request, also when that fails.
+    const typed = token.trim()
+    setToken(''); setAsked(undefined); setPreview(undefined); setResult(undefined)
+    setReading(await api.readNotion(workspace, typed))
+  })
 
   async function look(next: NotesToImport & { name: string }) {
+    const before = asked?.source.notion
+    if (before && before !== next.source.notion) void api.stopNotion(before).catch(() => {})
     setAsked(next); setPreview(undefined); setResult(undefined)
     setPreview((await api.previewNotes(next)).preview)
   }
@@ -120,37 +163,49 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
   return <>
     <p className="muted">{t('Bring in an Obsidian vault, an export of Notion (HTML, or Markdown and CSV) or a folder with Markdown notes. You see first what would happen. A later import brings only what is new or has changed there, and what you have changed in Solum stays.')}</p>
     <div className="flex flex-wrap gap-2">
-      <label className={'btn ' + (busy ? 'upload-disabled' : '')}><FolderOpen />{t('Choose a folder…')}<input className="sr-only" type="file" multiple disabled={!!busy} aria-label={t('Choose a folder…')}
+      <label className={'btn ' + (waiting ? 'upload-disabled' : '')}><FolderOpen />{t('Choose a folder…')}<input className="sr-only" type="file" multiple disabled={waiting} aria-label={t('Choose a folder…')}
         {...{ webkitdirectory: '' }} onChange={e => { pick(e.target.files); e.target.value = '' }}/></label>
-      <label className={'btn ' + (busy ? 'upload-disabled' : '')}><FileArchive />{t('Choose a zip or notes…')}<input className="sr-only" type="file" multiple disabled={!!busy} aria-label={t('Choose a zip or notes…')}
+      <label className={'btn ' + (waiting ? 'upload-disabled' : '')}><FileArchive />{t('Choose a zip or notes…')}<input className="sr-only" type="file" multiple disabled={waiting} aria-label={t('Choose a zip or notes…')}
         accept=".zip,.md,.markdown,.csv,.html" onChange={e => { pick(e.target.files); e.target.value = '' }}/></label>
     </div>
-    <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); if (typed && !busy) void run('preview', () => look({ workspace, source: { path: typed }, options, name: typed })) }}>
-      <input className="field flex-1 min-w-48" aria-label={t('Folder or zip file on this computer')} placeholder={t('Or the whole path of a folder or zip file')} value={path} disabled={!!busy}
+    <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); if (typed && !waiting) void run('preview', () => look({ workspace, source: { path: typed }, options, name: typed })) }}>
+      <input className="field flex-1 min-w-48" aria-label={t('Folder or zip file on this computer')} placeholder={t('Or the whole path of a folder or zip file')} value={path} disabled={waiting}
         onChange={e => setPath(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && isImeEvent(e.nativeEvent)) e.preventDefault() }}/>
-      <button className="btn" disabled={!!busy || !typed}>{t('Show what would happen')}</button>
+      <button className="btn" disabled={waiting || !typed}>{t('Show what would happen')}</button>
     </form>
+    <details><summary>{t('Or read a workspace from Notion directly')}</summary>
+      <form className="space-y-2 pt-1" onSubmit={e => { e.preventDefault(); if (token.trim() && !waiting) read() }}>
+        <p className="muted">{t('In Notion, make an internal connection at notion.so/my-integrations that can only read content, and add it to your pages in their menu under Connections. The pages below them come along. Solum sends the token only to Notion and forgets it when the reading ends.')}</p>
+        <div className="flex flex-wrap gap-2">
+          <input className="field flex-1 min-w-48" type="password" autoComplete="off" spellCheck={false} aria-label={t('Token of the connection')} value={token} disabled={waiting} onChange={e => setToken(e.target.value)}/>
+          <button className="btn" disabled={waiting || !token.trim()}>{t('Read from Notion')}</button>
+        </div>
+      </form></details>
+    {reading && (running ? <div className="flex gap-3 items-center">
+      <p role="status" className="muted flex-1">{t('Reading from Notion: {read} of {known} pages, {files} files', { read: formatNumber(locale, reading.read), known: formatNumber(locale, reading.known), files: formatNumber(locale, reading.files) })}</p>
+      <button type="button" className="btn" disabled={!!busy} onClick={() => void run('stop', async () => setReading(await api.stopNotion(reading.id)))}>{t('Stop')}</button>
+    </div> : reading.error !== undefined ? <p role="alert">{errorText(reading.error, reading.errorText, locale)}</p> : reading.stopped && <p role="status" className="muted">{t('The reading was stopped. Nothing was imported.')}</p>)}
     <div className="flex flex-wrap gap-4">
       <label className="space-y-1">{t('Where they go')}
-        <select className="field" value={options.destination} disabled={!!busy} onChange={e => change({ destination: e.target.value as ImportOptions['destination'] })}>
+        <select className="field" value={options.destination} disabled={waiting} onChange={e => change({ destination: e.target.value as ImportOptions['destination'] })}>
           <option value="records">{t('Records in One DB')}</option><option value="memory">{t('Pages in the memory in use')}</option></select></label>
       <label className="space-y-1">{t('When the same name is here, or both sides have changed it')}
-        <select className="field" value={options.conflicts} disabled={!!busy} onChange={e => change({ conflicts: e.target.value as ImportOptions['conflicts'] })}>
+        <select className="field" value={options.conflicts} disabled={waiting} onChange={e => change({ conflicts: e.target.value as ImportOptions['conflicts'] })}>
           <option value="skip">{t('Skip the note')}</option><option value="copy">{t('Import it under another name')}</option></select></label>
     </div>
     {busy === 'preview' && <p role="status" className="muted">{t('Reading the notes…')}</p>}
 
     {asked && preview && <section className="space-y-3" aria-label={t('What would happen')}>
-      <p className="break-words"><span className="font-medium">{asked.name}</span> <span className="muted">{t(formats[preview.format])}</span></p>
+      <p className="break-words"><span className="font-medium">{asked.name}</span> <span className="muted">{!asked.source.notion && t(formats[preview.format])}</span></p>
       <p className="flex flex-wrap gap-2">{(Object.keys(totals) as Note['action'][]).map(action => <span key={action} className="chip">{t(totals[action], count(preview.counts[action]))}</span>)}</p>
       {preview.readOnly && <p role="alert">{t('This memory is read-only in Solum.')}</p>}
       {!!preview.others && <p>{t(preview.destination === 'records' ? 'This export also has memory pages: {count}. Import them into the memory in use.' : 'This export also has records: {count}. Import them into One DB.', count(preview.others))}</p>}
-      {preview.format === 'notion' && <Differences preview={preview} run={run} busy={!!busy}/>}
+      {preview.format === 'notion' && <Differences preview={preview} direct={!!asked.source.notion} run={run} busy={waiting}/>}
       {!!preview.leftOut.length && <details><summary>{t('Left out: {count}', count(preview.leftOut.length))}</summary>
         <ul className="muted max-h-40 overflow-y-auto break-all">{preview.leftOut.slice(0, MOST_SHOWN).map(file => <li key={file.path}>{file.path}: {t(leftOut[file.reason])}</li>)}</ul></details>}
       {preview.notes.length ? <ul className="space-y-2 max-h-72 overflow-y-auto" aria-label={t('What would happen')}>{preview.notes.slice(0, MOST_SHOWN).map(note => <Planned key={note.source} note={note} memory={preview.destination === 'memory'}/>)}</ul> : <p>{t('No notes were found.')}</p>}
       {preview.notes.length > MOST_SHOWN && <p className="muted">{t('The first {count} are shown.', count(MOST_SHOWN))}</p>}
-      <div className="actions"><button className="btn primary" disabled={!!busy || !writes || preview.readOnly} onClick={bring}>{t('Import {count}', count(writes))}</button></div>
+      <div className="actions"><button className="btn primary" disabled={waiting || !writes || preview.readOnly} onClick={bring}>{t('Import {count}', count(writes))}</button></div>
     </section>}
 
     {result && <div role="status" className="space-y-2">
@@ -162,7 +217,7 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
 }
 
 /** What is not in Solum as it was in Notion, by kind and then by page. The list on the screen can be cut, and the saved one is whole. */
-function Differences({ preview, run, busy }: { preview: ImportPreview; run:Shared["run"]; busy:boolean }) {
+function Differences({ preview, direct, run, busy }: { preview: ImportPreview; direct: boolean; run:Shared["run"]; busy:boolean }) {
   const api=useApi()
   const { t, locale } = useI18n()
   const count = (value: number) => ({ count: formatNumber(locale, value) })
@@ -179,19 +234,19 @@ function Differences({ preview, run, busy }: { preview: ImportPreview; run:Share
   }, [preview])
   const line = ({ title, names }: { title: string; names: string[] }) => names.length ? `${title}: ${names.join(', ')}` : title
   const kindsOf = (texts: Partial<Record<Difference, MessageKey>>) => (Object.entries(texts) as [Difference, MessageKey][]).flatMap(([what, text]) => found.has(what) ? [[text, found.get(what)!] as const] : [])
-  const groups = [['Comes over in another way: {count}', kindsOf(otherwise)], ['Does not come over: {count}', kindsOf(lost)]] as const
+  const groups = [['Comes over in another way: {count}', kindsOf(otherwise)], ['Does not come over: {count}', kindsOf(direct ? lostDirectly : lost)]] as const
   const total = (kinds: ReturnType<typeof kindsOf>) => count(kinds.reduce((sum, [, items]) => sum + items.length, 0))
   const saveAll = (trusted:boolean) => void run('export',async()=>{const content=[
     ...groups.flatMap(([heading, kinds]) => kinds.length ? [t(heading, total(kinds)), ...kinds.flatMap(([text, items]) => ['', t(text), ...items.map(item => '- ' + line(item))]), ''] : []),
     ...(preview.leftOut.length ? [t('Left out: {count}', count(preview.leftOut.length)), ...preview.leftOut.map(file => `- ${file.path}: ${t(leftOut[file.reason])}`), ''] : []),
-    t('Solum does not read comments, and an export does not say who changed a page and when.'), '',
+    t(noComments(direct)), '',
   ].join('\n'); await saveFile(api,`solum-notion-${new Date().toLocaleDateString('sv')}.txt`,new Blob([content],{type:'text/plain;charset=utf-8'}),trusted)})
   return <div className="space-y-2">
     {groups.map(([heading, kinds]) => !!kinds.length && <details key={heading}><summary>{t(heading, total(kinds))}</summary>
       <div className="space-y-2 max-h-72 overflow-y-auto pt-1">{kinds.map(([text, items]) => <div key={text}><p>{t(text)}</p>
         <ul className="muted break-words">{items.slice(0, MOST_SHOWN).map((item, i) => <li key={i}>{line(item)}</li>)}</ul>
         {items.length > MOST_SHOWN && <p className="muted">{t('The first {count} are shown.', count(MOST_SHOWN))}</p>}</div>)}</div></details>)}
-    <p className="muted">{t('Solum does not read comments, and an export does not say who changed a page and when.')}</p>
+    <p className="muted">{t(noComments(direct))}</p>
     <button type="button" className="btn" disabled={busy} onClick={event=>saveAll(event.nativeEvent.isTrusted)}><Download />{t('Save the whole list')}</button>
   </div>
 }

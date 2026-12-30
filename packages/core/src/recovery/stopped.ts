@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
+import { isOnce } from "../scheduler/cron.js";
 import type { SchedulerJob } from "../types.js";
 import { isoTime, readCrashLog, readJsonObject, recoveryDir, thisRun, writeAtomic, type ErrorPlace } from "./recovery.js";
 
@@ -11,7 +12,7 @@ import { isoTime, readCrashLog, readJsonObject, recoveryDir, thisRun, writeAtomi
  */
 const STOP_FILE = "stop.json";
 /** What an import that goes on is noted as, so that the next start knows of it. An import lives only in memory otherwise. */
-export const IMPORTS = ["reprise", "chats", "notes"] as const;
+export const IMPORTS = ["reprise", "chats", "notes", "notion"] as const;
 export type ImportKind = typeof IMPORTS[number];
 const importFile = (workspaceDir: string, what: ImportKind) => join(recoveryDir(workspaceDir), `import-${what}.json`);
 
@@ -40,7 +41,7 @@ export type StoppedWork =
   | { kind: "task"; recordId: string; title: string }
   | { kind: "recording"; recordId: string; title: string }
   | { kind: "import"; what: ImportKind }
-  | { kind: "job"; job: Pick<SchedulerJob, "id" | "type" | "name"> };
+  | { kind: "job"; job: Pick<SchedulerJob, "id" | "type" | "name">; /** It had only this one time. */ over?: true };
 
 export interface StopNotice {
   id: string;
@@ -123,8 +124,8 @@ function named({ sqlite }: OneDb, work: CutOff): StoppedWork | undefined {
     }
     case "import": return { kind: "import", what: work.id };
     case "job": {
-      const job = sqlite.prepare("SELECT id, name, type FROM scheduler_jobs WHERE id = ?").get(work.jobId);
-      return job && { kind: "job", job: { id: job.id as string, name: job.name as string, type: job.type as SchedulerJob["type"] } };
+      const job = sqlite.prepare("SELECT id, name, type, schedule, enabled FROM scheduler_jobs WHERE id = ?").get(work.jobId);
+      return job && { kind: "job", job: { id: job.id as string, name: job.name as string, type: job.type as SchedulerJob["type"] }, ...(isOnce(job.schedule as string) && !job.enabled && { over: true as const }) };
     }
     default: {
       const recordId = work.kind === "task" ? work.recordId : work.id, title = sqlite.prepare("SELECT title FROM records WHERE id = ?").get(recordId)?.title;

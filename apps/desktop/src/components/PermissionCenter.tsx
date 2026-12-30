@@ -3,6 +3,7 @@ import { ShieldOff } from 'lucide-react'
 import type { Permission, PermissionList, PermissionLogEntry } from '../api'
 import { formatNumber, intlLocale, useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
+import { everyModel } from '../modelChoice'
 import { nativeNotices } from '../nativeNotices'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
@@ -48,7 +49,7 @@ const TOLD: readonly Kind[] = ['cli', 'folder', 'plugin', 'forest', 'models', 'a
 const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 
 function useTexts(data: ViewProps['data']) {
-  const { t, locale } = useI18n(), model = (id: string) => data.models.find(known => known.id === id)?.name ?? id
+  const { t, locale } = useI18n(), model = (id: string) => everyModel(data).find(known => known.id === id)?.name ?? id
   /** Of a change that an agent over MCP asked for. The log has a job by its id. */
   const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target
   const title = (item: Pick<Item, 'kind' | 'name'>) => TITLES[item.kind] ? t(TITLES[item.kind]!) : item.name
@@ -58,17 +59,17 @@ function useTexts(data: ViewProps['data']) {
         ...(item.secrets ? [t('It gets these secrets of yours: {names}', { names: item.secrets.join(', ') })] : [])]
       case 'mcp-tool': return [t(!item.readOnly ? 'It may change something.' : item.outside ? 'The server says that it changes nothing, but reaches outside.' : 'The server says that it changes nothing. Solum cannot check that.'),
         ...(item.exact ? [t('Only the exact call you allowed goes without a question. Any other call asks again.')] : [])]
-      case 'agents': return [t('An agent that is connected over MCP can read memory, records, the timeline, meetings, usage and settings, and propose changes to memory. Those wait for your yes.')]
+      case 'agents': return [t('An agent that is connected over MCP can read records, the timeline, meetings, usage and settings. Memory pages need your yes for each agent, under “Memory Forest access”.')]
       case 'agents-write': return [t('Such an agent can also ask to add a record, run a job of Solum or change how Solum looks. Each change waits for your yes.')]
       case 'agents-http': return [t('Every program on this computer can connect there, and another computer through a tunnel. Without it, only agents that start solum-mcp themselves can.')]
       case 'inbox': return [t('Agents in the cloud can come in through a tunnel of yours, with a token. On this port there is only the inbox.')]
-      case 'inbox-agent': return [t(item.level === 'off' ? 'The inbox is closed, or access for agents is off. The token counts again when that is on.' : 'It takes the tasks that you leave for it, and answers. It gets nothing else of Solum.')]
+      case 'inbox-agent': return [t(item.level === 'off' ? 'The inbox is closed, or access for agents is off. The token counts again when that is on.' : 'It takes the tasks that you leave for it, and answers. Memory pages it gets only after your yes under “Memory Forest access”.')]
       case 'devices': return [t('Devices that you have paired can come in on a port of their own. There is only what they are allowed.')]
       case 'device': return [...(item.may ?? []).map(right => t(RIGHTS[right])), ...(item.level === 'off' ? [t('No device is let in now. This one gets in again when you let devices in.')] : [])]
       case 'channel': return [t('Solum reads the chat “{chat}” and answers there. An answer can hold your notes.', { chat: item.place ?? '' }), ...(item.people?.length ? [t('In it: {people}', { people: item.people.join(', ') })] : [])]
       case 'folder': return [t('Solum reads the pages in this folder, and writes there what you approve.')]
       case 'plugin': return [t('This code runs in Solum with all your rights, and has the pages of its memory.')]
-      case 'app-plugin': return [t('Solum starts this program when you use one of its commands or panels, and for its jobs if you let it run by itself. Nothing keeps it from the network, so it can reach everything in Solum.')]
+      case 'app-plugin': return [t('Solum starts this program when you use one of its commands or panels, and for its jobs if you let it run by itself.'), ...(item.gaps?.includes('network') ? [t('Nothing keeps it from the network, so it can reach everything in Solum.')] : [])]
       case 'forest': return [t(CHATS[item.chats ?? 'none'])]
       case 'cli': return [t(item.level === 'free' ? 'For a message in the chat where you have chosen it, it uses its own tools and asks nobody.' : 'For a message in the chat, it uses its own tools and checks itself what is safe.')]
       case 'models': return [t(item.auto ? 'Auto may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (item.models ?? []).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]

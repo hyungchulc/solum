@@ -159,6 +159,11 @@ describe("crash recovery endpoints", () => {
     ]) expect((await call("POST", "/api/recovery/errors", body)).status, JSON.stringify(body)).toBe(400);
     expect((await call("GET", "/api/recovery")).data.recovery.errors).toEqual(errors);
 
+    // The window can fail before it knows a workspace, so it names none (#727). Nobody else gets in: no other site, and nothing that does not say that it is the app.
+    expect((await call("POST", "/api/recovery/errors", { kind: "TypeError", place: "HomeView" }, {})).status).toBe(403);
+    expect((await call("POST", "/api/recovery/errors", { kind: "TypeError", place: "HomeView" }, { "X-Solum-Request": "1", Origin: "https://example.com" })).status).toBe(403);
+    expect((await call("GET", "/api/recovery")).data.recovery.errors).toEqual(errors);
+
     // Incognito writes nothing, and the answer says so.
     expect((await call("PUT", "/api/incognito", { on: true, reads: true })).status).toBe(200);
     expect(await call("POST", "/api/recovery/errors", { kind: "TypeError", place: "Incognito" })).toEqual({ status: 200, data: { noted: false } });

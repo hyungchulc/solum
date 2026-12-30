@@ -41,7 +41,7 @@ export function PackagedConnectionUnavailable({starting=false,reason,retry}:{sta
     if (!starting&&retry&&reason&&ENDED.has(reason)) void managedLastError().then(found=>{ if (here) setError(found) })
     return ()=>{ here = false }
   },[starting,reason,!!retry])
-  return <main className="loading-screen">
+  return <main className="loading-screen" data-tauri-drag-region>
     <Mark width={40}/>
     <h1>{t(starting?'Connecting to the packaged daemon…':'Packaged workspace connection unavailable')}</h1>
     <p role={starting?'status':'alert'}>{t('Solum sends no workspace request until its native connection is verified.')}</p>

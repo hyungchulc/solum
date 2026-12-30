@@ -7,7 +7,7 @@ import { errorMessage, stamp, useAction } from './ui'
 
 /** Where the way on of a piece of work is. `Import` is in the settings. */
 export type WayOn = 'Home'|'One DB'|'Meetings'|'Scheduler'|'Import'
-export const imports = {reprise:'Import from Reprise',chats:'Import of chats',notes:'Import of notes'} as const satisfies Record<Extract<StoppedWork,{kind:'import'}>['what'],MessageKey>
+export const imports = {reprise:'Import from Reprise',chats:'Import of chats',notes:'Import of notes',notion:'Read from Notion'} as const satisfies Record<Extract<StoppedWork,{kind:'import'}>['what'],MessageKey>
 
 /** The name of a piece of work as the user knows it, for here and for the bell. */
 export function workName(work:StoppedWork,t:(key:MessageKey)=>string) {
@@ -22,6 +22,7 @@ const hints = {
   home:'It was not sent again. You find it in Home.',task:'Look how far it came before you start it again.',recording:'What was recorded until then is kept.',
   import:'Start it again if you still want it. What is there already is not taken twice.',job:'It runs again at its next time, or when you start it.',
 } as const satisfies Record<StoppedWork['kind'],MessageKey>
+const hintOf = (work:StoppedWork):MessageKey => work.kind==='job'&&work.over ? 'It had only this one time. Give it a new one if you still want it.' : hints[work.kind]
 const actions = {Home:'Open Home','One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Import:'Open Settings'} as const satisfies Record<WayOn,MessageKey>
 function wayOn(work:StoppedWork):WayOn {
   switch (work.kind) {
@@ -68,7 +69,7 @@ export function AfterStop({asked,fresh,go,openLog,changed}:{asked:number;/** Cha
       {!!work.length && !!stop && <><p>{t('About {time}. This was cut off, and nothing of it was sent or started again:',{time:stamp(stop.at,locale)})}</p>
         <ul className="recovery-backups">{work.map((item,index)=>{
           const to = wayOn(item), name = workName(item,t)
-          return <li key={index} className="flex items-center gap-2 flex-wrap"><div className="min-w-0 flex-1"><strong className="break-words line-clamp-3">{name}</strong><p className="muted">{t(hints[item.kind])}</p></div>
+          return <li key={index} className="flex items-center gap-2 flex-wrap"><div className="min-w-0 flex-1"><strong className="break-words line-clamp-3">{name}</strong><p className="muted">{t(hintOf(item))}</p></div>
             <button type="button" className="btn" aria-label={`${t(actions[to])}: ${name}`} onClick={()=>go(to,'recordId' in item?item.recordId:undefined)}>{t(actions[to])}</button></li>
         })}</ul></>}
       {error && <p role="alert">{error}</p>}

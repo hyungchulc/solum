@@ -3,6 +3,7 @@ import type { Conversation,ConversationTurn } from "./conversations.js";
 import type { AttachmentMeta, Effort } from "../types.js";
 import type { QueuedMessage } from "../models/chatQueue.js";
 import type { ToolCall,ToolStep } from "../models/chatTools.js";
+import type { AnswerFeedback } from "../models/answerFeedback.js";
 
 export interface HomeDraft {value:string;onDevice:boolean;attachmentIds:string[];attachments:AttachmentMeta[];revision:number;modelId?:string;effort?:Effort}
 export interface HomeActive {
@@ -12,5 +13,5 @@ export interface HomeActive {
  tools?:ToolStep[];
 }
 export interface HomeConversationState {
- workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:ConversationTurn[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive
+ workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:(ConversationTurn&{/** What the user thinks of the answer. */rated?:Pick<AnswerFeedback,"id"|"rating"|"reason">})[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive
 }

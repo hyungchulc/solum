@@ -22,8 +22,10 @@ The start after a stop that was not a clean one looks at what the run before had
 | A question in Home | its turn had begun, and no answer is kept | Home. The question is back in the message field, unless something else was written there meanwhile |
 | A Task | its start is noted, and no end | its record, with what is known of each worker |
 | A recording | it was not ended | Meetings. What was recorded until then is kept |
-| An import (Reprise, chats, notes) | a file in `recovery/` that is there only while an import goes on | start it again. What is there already is not taken twice |
-| A scheduled job | each run is written down when it begins | the Scheduler. It runs at its next time, or when you start it |
+| An import (Reprise, chats, notes), or the reading of a Notion workspace for one | a file in `recovery/` that is there only while an import goes on | start it again. What is there already is not taken twice |
+| A job of Solum, of a plugin or of your own | each run is written down when it begins | the Scheduler. It runs at its next time, or when you start it. One that was to run only once has to get a new time |
+
+What was on its way to a calendar or a task list of a CalDAV account is not named. For a change or a deletion, nothing is written down that would tell for certain that it was cut off, and nothing of it is lost: the next [sync](calendar.md) reads the calendar first, and sends only what is still missing there, as after any other connection that broke. This is the one exception to "nothing is sent again", and only for calendars and lists that the user lets Solum write to. Downloads of models, an export of the data and a voice message that was not sent yet are not named either.
 
 What an earlier stop has cut off is not named again, unless the next run stopped too before the app could tell it. After a restore nothing is named, because One DB is another one then.
 
@@ -107,7 +109,7 @@ The last 50 different errors are kept, less than 32 KB. One that comes again is 
   `running` is true when the marker belongs to a process that is alive; `uncleanShutdown` is true when the last run left its marker behind or the current run started after such a run; `restartRequired` is true while safe mode is on and plugin code loaded in this process before (see above). `stop` is the last stop: `{ id, at, work, reason?, tell, closed }`, with the work by its names and ids, and `tell` while the app has to show it.
 - `PUT /api/recovery/safe-mode` with `{ on: boolean }` → turns safe mode on or off for the file above and returns the new recovery status. Audited as `settings_change` (`safe mode on` / `safe mode off`).
 - `PUT /api/recovery/stop` with `{ id, as: "told" | "closed" }` → notes that the app shows that stop, or that the user has closed it. Closed, it counts as seen behind the bell too.
-- `POST /api/recovery/errors` with `{ kind, place }` → takes an error of the app's window into the log of errors, and returns `{ noted }`, which is false in an incognito session. `kind` is the name of an error's class (a capital first, letters and digits, at most 60). `place` is the name of a component or a file with its line and column (letters, digits, `.`, `-`, `_` and `$`, at most 80 before the numbers), without folders. Anything else, also another field, is refused with 400.
+- `POST /api/recovery/errors` with `{ kind, place }` → takes an error of the app's window into the log of errors, and returns `{ noted }`, which is false in an incognito session. `kind` is the name of an error's class (a capital first, letters and digits, at most 60). `place` is the name of a component or a file with its line and column (letters, digits, `.`, `-`, `_` and `$`, at most 80 before the numbers), without folders. Anything else, also another field, is refused with 400. It needs the header `X-Solum-Request: 1` (403 without it) and no workspace, because the window can fail before it knows one.
 - `DELETE /api/recovery/crashes` → empties the crash log and the log of errors, and returns the new recovery status.
 
 ## Files
@@ -122,7 +124,7 @@ Everything is in `<workspace>/recovery/` (folder 700, files 600 where the drive 
 | `errors.jsonl` | the log of errors, up to the last 50 different ones |
 | `last-error.json` | the error that ended the last run, until the next start |
 | `stop.json` | what the last stop has cut off, by kinds and ids only, and whether that was told |
-| `import-reprise.json`, `import-chats.json`, `import-notes.json` | `{ startedAt }` while such an import goes on |
+| `import-reprise.json`, `import-chats.json`, `import-notes.json`, `import-notion.json` | `{ startedAt }` while such an import, or the reading of a Notion workspace, goes on |
 
 ## Still open
 

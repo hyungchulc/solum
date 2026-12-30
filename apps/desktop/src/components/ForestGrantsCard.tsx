@@ -1,32 +1,15 @@
 import { RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { formatMoment, useI18n } from '../i18n'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { CREDENTIAL_SHAPE, PRIVATE_HOME, showableAgentId } from '../../../../packages/core/src/memory/forestAgentName'
+import { openedAsk } from '../openedAsk'
+import { formatMoment, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { EmptyState, SegmentedControl, StatusPill, type StatusTone } from './ui'
 
 /**
- * The Memory Forest per-agent read-permission card (issue 524) — a standalone UI for the `forest_read_grants` store
- * that already lives on main (`packages/daemon/src/forestGrants.ts`):
- *
- *   GET  /api/forest-grants                    -> { grants, prompts }
- *   PUT  /api/forest-grants/:agentId            { scope, mode?, agentName?, expiresAt? } -> { grant, grants, prompts }
- *   POST /api/forest-grants/:agentId/revoke     -> { revoked, grants, prompts }
- *
- * The component owns no network call and no `api.ts` method (that file is a hot file other lanes edit), so the screen
- * that places it passes a typed client (and stays unmounted until the grant owner-authority gate on the daemon side
- * lands):
- *
- * ```tsx
- * const client = useMemo<ForestGrantsClient>(() => ({
- *   load: signal => api.forestGrants(signal),
- *   grant: (agentId, input) => api.grantForestRead(agentId, input),
- *   revoke: agentId => api.revokeForestRead(agentId),
- * }), [api])
- * <ForestGrantsCard client={client} workspaceKey={workspaceKey} />
- * ```
- *
- * Pass a stable client (a module-level object, `useMemo` or a ref): a new function identity is a new source, so the
- * old read is aborted, what it showed is cleared at once and the list is read again (as is a new `workspaceKey`). A
- * late answer of the previous source is ignored.
+ * Which agent may read which pages of the memory (issue 524), over `/api/forest-grants`: who asks, the user's yes or no, and
+ * what is allowed now. Security shows it beside “What you have allowed”. The screen passes the calls as a stable client:
+ * a new client or `workspaceKey` is a new source, so the old read is aborted, what it showed is cleared and the list is
+ * read again. A late answer of the previous source is ignored.
  *
  * Permission model shown on the card — deny by default, fail closed:
  *
@@ -36,6 +19,8 @@ import { EmptyState, SegmentedControl, StatusPill, type StatusTone } from './ui'
  * - The scope is shown in words (`All pages`, `Folders: …`, `Tags: …`) and the mode as `Read only` or
  *   `Read and propose changes`. A folders or tags scope with no listed value allows no page. A list row summarizes
  *   a long scope after twelve values; the confirmation before saving always lists every selected value.
+ * - An ask is answered with `Allow…`, which only opens the form, or with `Do not allow`, which keeps everything closed.
+ *   The card says how far Solum knows the agent: by the token of the inbox, or by nothing but the name it gives.
  * - A first-time allow starts with no scope selected: the owner must choose all pages, folders or tags explicitly
  *   (a prompt-opened form is the same). The confirmation shows the exact scope, mode and expiry before anything is
  *   sent.
@@ -69,11 +54,6 @@ import { EmptyState, SegmentedControl, StatusPill, type StatusTone } from './ui'
  *   Agent names or ids that look like a credential or a private home path are withheld (the name falls back to the
  *   id; a row whose id itself is unsafe is not shown and cannot be acted on). A rejected request is shown only as a
  *   generic sentence with the list read again — the rejection's message is never rendered.
- *
- * Copy for the new labels lives in `COPY` below and is rendered through expressions. The locale catalogs
- * (`i18n/locales/*`) are a hot file with no owner since the Mac milestone merged (AGENTS.md section 1), so this lane
- * does not edit them; the labels move into the EN/KO/JA catalogs as one block when the locale lane owns them. Words
- * the catalogs already know (`Refresh`, `Loading…`, `Try again`, `Cancel`) keep using `t()`.
  */
 
 export const FOREST_GRANT_SCOPE_KINDS = ['all', 'folders', 'tags'] as const
@@ -101,6 +81,8 @@ export interface ForestGrantView {
   updatedAt: string
   expiresAt?: string
   revokedAt?: string
+  /** The agent of an inbox token, and not only a name. */
+  viaInbox?: true
 }
 
 /** One recorded one-time prompt: an agent that asked for access and was not granted yet (asked or declined). */
@@ -110,6 +92,7 @@ export interface ForestPromptView {
   state: 'asked' | 'declined'
   askedAt: string
   declinedAt?: string
+  viaInbox?: true
 }
 
 /** `GET /api/forest-grants`, and the status part carried by every write answer. */
@@ -128,7 +111,7 @@ export interface ForestGrantRequest {
   expiresAt?: string
 }
 
-/** The daemon calls this card makes; the screen wires each to its own `api.ts` method. */
+/** The calls that this card makes. */
 export interface ForestGrantsClient {
   /** `GET /api/forest-grants`. The answer is validated before anything is shown. */
   load: (signal?: AbortSignal) => Promise<unknown>
@@ -136,6 +119,8 @@ export interface ForestGrantsClient {
   grant: (agentId: string, input: ForestGrantRequest) => Promise<unknown>
   /** `POST /api/forest-grants/:agentId/revoke`; the answer carries the new status. */
   revoke: (agentId: string) => Promise<unknown>
+  /** `POST /api/forest-grants/:agentId/decline`; the answer carries the new status. */
+  decline: (agentId: string) => Promise<unknown>
 }
 
 export interface ForestGrantsCardProps {
@@ -168,10 +153,10 @@ export type ForestGrantBuildResult =
   | { ok: true; agentId: string; request: ForestGrantRequest }
   | { ok: false; error: ForestGrantFormError }
 
-/** Copy for the new labels, rendered through expressions so it can move into the locale catalogs as one block. */
+/** The texts, which are keys of the catalogs. */
 const COPY = {
   heading: 'Memory Forest access',
-  intro: 'An agent can read Memory Forest pages only after you allow it here. Nothing is allowed by default: an agent without an active permission, or outside its scope, is denied on every request.',
+  intro: 'An agent can read Memory Forest pages only after you allow it here, and only the pages that you choose. That also goes for agents that you connected before Solum asked for this.',
   summary: '{active} of {total} agents can read Memory Forest now. Every other agent is denied.',
   summaryNone: 'No agent can read Memory Forest right now. Every agent is denied.',
   summaryIncomplete: 'The saved permissions could not be read completely, so who can read is not verified. Changes are disabled until the list is read again.',
@@ -199,7 +184,7 @@ const COPY = {
   scopeAll: 'All pages',
   scopeFoldersPrefix: 'Folders',
   scopeTagsPrefix: 'Tags',
-  scopeNothing: 'Nothing — allows no page',
+  scopeNothing: 'None, so it reads no page',
   moreValues: '+{count} more',
   modeReadOnly: 'Read only',
   modePropose: 'Read and propose changes',
@@ -213,10 +198,16 @@ const COPY = {
   emptyTitle: 'No agent has Memory Forest access',
   emptyDescription: 'When an agent asks for access, or you allow one here, its permission is listed. Until then every agent is denied.',
   promptsHeading: 'Agents asking for access',
-  promptAskedState: 'Waiting — memory stays closed',
-  promptDeclinedState: 'Declined — memory stays closed',
-  promptAskedLine: 'This agent asked for Memory Forest access. Until you allow it, every read is denied.',
-  promptDeclinedLine: 'You declined this agent. It is not asked again unless you allow it explicitly.',
+  promptAskedState: 'Waits for your answer',
+  promptDeclinedState: 'Declined',
+  promptAskedLine: 'It wants to read your memory. Until you allow it, it reads nothing.',
+  promptDeclinedLine: 'You said no. It reads nothing, and Solum does not ask you about it again.',
+  promptDecline: 'Do not allow',
+  onlyAName: 'The name is only what the agent calls itself, and Solum cannot check it. Every program that gives this name gets what you allow.',
+  byToken: 'It comes in through the inbox, with the token that you gave it.',
+  declinedNotice: 'Declined. The agent reads nothing, and Solum does not ask you about it again.',
+  declineFailed: 'Whether the no was saved is unconfirmed: the reply was refused or lost. The list was read again to show its current state.',
+  askGone: 'This agent does not wait for an answer any more.',
   promptAskedAt: 'Asked',
   promptDeclinedAt: 'Declined',
   promptAllow: 'Allow…',
@@ -225,7 +216,7 @@ const COPY = {
   formIntro: 'Choose exactly what the agent may read. Pages outside the chosen scope are denied.',
   agentIdLabel: 'Agent id',
   agentIdPlaceholder: 'The agent’s id',
-  agentIdLockedNote: 'This is the agent whose access you are changing.',
+  agentIdHint: 'The name that the agent gives when it connects over MCP, such as claude-code. An agent of the inbox is listed here once it asks.',
   agentNameLabel: 'Agent name (optional)',
   agentNamePlaceholder: 'Name shown for this agent',
   scopeKindLabel: 'What may the agent read?',
@@ -233,20 +224,18 @@ const COPY = {
   scopeFoldersOption: 'Only these folders',
   scopeTagsOption: 'Only pages with these tags',
   foldersLabel: 'Folders (one per line, relative to Memory Forest)',
-  foldersPlaceholder: '02-ltm\n03-mtm/projects',
   foldersHint: 'A folder covers its pages and the pages in its subfolders.',
   tagsLabel: 'Tags (one per line)',
-  tagsPlaceholder: 'project\nidea',
   tagsHint: 'A page is allowed when it carries any one of these tags.',
   modeChoiceLabel: 'What may the agent do?',
   modeReadOnlyOption: 'Read only',
   modeProposeOption: 'Read and propose changes',
-  modeProposeHint: 'A proposed change is never written directly. It waits for your approval in the proposal queue.',
+  modeProposeHint: 'A proposed change is never written directly. It waits for your approval in Memory.',
   expiresFieldLabel: 'Expires (optional)',
-  expiresHint: 'Leave empty to keep the permission until you switch it off or revoke it. A date ends it at the end of that day.',
+  expiresHint: 'Leave empty to keep the permission until you revoke it. A date ends it at the end of that day.',
   reviewButton: 'Review access…',
   formClose: 'Close',
-  errAgentId: 'Enter the agent id: 1 to 200 characters, with no control characters.',
+  errAgentId: 'Enter the name that the agent gives: at most 120 characters, and nothing that looks like a key or like a folder of yours.',
   errAgentName: 'The agent name must be at most 200 characters, with no control characters.',
   errScopeKind: 'Choose what the agent may read: all pages, folders or tags.',
   errFoldersEmpty: 'Add at least one folder.',
@@ -262,13 +251,10 @@ const COPY = {
   reviewReplace: 'This replaces the permission the agent has now: {current}. The new scope and mode apply from the next request.',
   reviewAllow: 'Allow access',
   reviewSave: 'Save new access',
-} as const
+} as const satisfies Record<string, MessageKey>
 
 const SCOPE_VALUES_SHOWN = 12
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/
-const PRIVATE_HOME_START = /^(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)/
-const PRIVATE_HOME_ANYWHERE = /(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)/
-const CREDENTIAL_SHAPE = /(?:ya29\.|sk-[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|xox[abpr]-|AKIA[0-9A-Z]{12,}|eyJ[A-Za-z0-9_-]{16,}|Bearer\s)/i
 
 type Dict = Record<string, unknown>
 const isDict = (value: unknown): value is Dict => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -276,22 +262,13 @@ const isText = (value: unknown): value is string => typeof value === 'string' &&
 const isTime = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '' && Number.isFinite(Date.parse(value))
 const isMode = (value: unknown): value is ForestGrantModeValue => value === 'read-only' || value === 'propose'
 
-/** An agent id as the daemon stores it (its identity key). An unsafe-looking id is withheld, never shown. */
-function safeAgentId(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined
-  const id = value.normalize('NFC').trim()
-  if (!id || id.length > 120 || CONTROL_CHARS.test(id)) return undefined
-  if (PRIVATE_HOME_START.test(id) || CREDENTIAL_SHAPE.test(id)) return undefined
-  return id
-}
-
 /** A name an agent gave for itself: for the screen only (it proves nothing). Unsafe-looking names are withheld. */
 function safeAgentName(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   if (CONTROL_CHARS.test(value)) return undefined
   const name = value.normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 100)
   if (!name) return undefined
-  if (PRIVATE_HOME_ANYWHERE.test(name) || CREDENTIAL_SHAPE.test(name)) return undefined
+  if (PRIVATE_HOME.test(name) || CREDENTIAL_SHAPE.test(name)) return undefined
   return name
 }
 
@@ -358,7 +335,8 @@ export function localDateValue(iso: string): string {
  */
 export function buildForestGrantRequest(input: ForestGrantFormInput, now: number = Date.now()): ForestGrantBuildResult {
   const agentId = typeof input.agentId === 'string' ? input.agentId.normalize('NFC').trim() : ''
-  if (!agentId || agentId.length > FOREST_GRANT_FORM_LIMITS.agent || CONTROL_CHARS.test(agentId)) return { ok: false, error: 'agentId' }
+  // One that is not shown could not be taken back here either.
+  if (!agentId || agentId.length > FOREST_GRANT_FORM_LIMITS.agent || !showableAgentId(agentId)) return { ok: false, error: 'agentId' }
 
   let agentName: string | undefined
   if (typeof input.agentName === 'string' && input.agentName.trim() !== '') {
@@ -444,7 +422,7 @@ function parseScope(value: unknown): ForestGrantScopeView | undefined {
 
 function parseGrant(value: unknown): ForestGrantView | undefined {
   if (!isDict(value)) return undefined
-  const agentId = safeAgentId(value.agentId)
+  const agentId = showableAgentId(value.agentId)
   if (!agentId || typeof value.enabled !== 'boolean' || !isMode(value.mode)) return undefined
   const scope = parseScope(value.scope)
   if (!scope) return undefined
@@ -463,12 +441,13 @@ function parseGrant(value: unknown): ForestGrantView | undefined {
     ...(agentName !== undefined && { agentName }),
     ...(isTime(value.expiresAt) && { expiresAt: value.expiresAt }),
     ...(isTime(value.revokedAt) && { revokedAt: value.revokedAt }),
+    ...(value.viaInbox === true && { viaInbox: true as const }),
   }
 }
 
 function parsePrompt(value: unknown): ForestPromptView | undefined {
   if (!isDict(value)) return undefined
-  const agentId = safeAgentId(value.agentId)
+  const agentId = showableAgentId(value.agentId)
   if (!agentId || (value.state !== 'asked' && value.state !== 'declined') || !isTime(value.askedAt)) return undefined
   if (hasOwn(value, 'agentName') && typeof value.agentName !== 'string') return undefined
   if (hasOwn(value, 'declinedAt') && !isTime(value.declinedAt)) return undefined
@@ -479,6 +458,7 @@ function parsePrompt(value: unknown): ForestPromptView | undefined {
     askedAt: value.askedAt,
     ...(agentName !== undefined && { agentName }),
     ...(isTime(value.declinedAt) && { declinedAt: value.declinedAt }),
+    ...(value.viaInbox === true && { viaInbox: true as const }),
   }
 }
 
@@ -553,6 +533,12 @@ export function revokeAnswerMatches(status: ForestGrantsStatusView, agentId: str
   return grant.revokedAt !== undefined && !grant.enabled
 }
 
+/** Whether a no shows in the answer: the agent is declined, and no permission of it is on. */
+export function declineAnswerMatches(status: ForestGrantsStatusView, agentId: string): boolean {
+  return !status.incomplete && status.prompts.some(prompt => prompt.agentId === agentId && prompt.state === 'declined')
+    && !status.grants.some(grant => grant.agentId === agentId && grant.enabled)
+}
+
 export type ForestGrantState = 'active' | 'disabled' | 'expired' | 'revoked'
 
 /** The state the daemon would apply on the next read (same order as `ForestReadGrants.accessState`). */
@@ -569,40 +555,42 @@ export function forestGrantState(
   return 'active'
 }
 
-/** The name the agent is known by plus its id, or the id alone. Both were validated before this is called. */
+/** The name the agent is known by plus its id, or the one that both are. Both were validated before this is called. */
 export function agentLabel(agent: { agentId: string; agentName?: string }): string {
-  return agent.agentName ? `${agent.agentName} (${agent.agentId})` : agent.agentId
+  return agent.agentName && agent.agentName !== agent.agentId ? `${agent.agentName} (${agent.agentId})` : agent.agentId
 }
+
+type Translate = ReturnType<typeof useI18n>['t']
 
 /**
  * The scope in words. `limit` is the number of values shown before `+N more`: a list row caps at twelve, while a
  * save confirmation passes `Infinity` so every selected value is listed before the owner confirms.
  */
-function scopeDescription(scope: ForestGrantScopeView, limit: number = SCOPE_VALUES_SHOWN): string {
-  if (scope.kind === 'all') return COPY.scopeAll
+function scopeDescription(t: Translate, scope: ForestGrantScopeView, limit: number = SCOPE_VALUES_SHOWN): string {
+  if (scope.kind === 'all') return t(COPY.scopeAll)
   const values = scope.kind === 'folders' ? scope.folders : scope.tags
-  if (values.length === 0) return COPY.scopeNothing
+  if (values.length === 0) return t(COPY.scopeNothing)
   const taken = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : values.length
   const shown = values.slice(0, taken).join(', ')
   const rest = values.length - Math.min(values.length, taken)
-  const more = rest > 0 ? `, ${COPY.moreValues.replace('{count}', String(rest))}` : ''
-  const prefix = scope.kind === 'folders' ? COPY.scopeFoldersPrefix : COPY.scopeTagsPrefix
+  const more = rest > 0 ? `, ${t(COPY.moreValues, { count: rest })}` : ''
+  const prefix = t(scope.kind === 'folders' ? COPY.scopeFoldersPrefix : COPY.scopeTagsPrefix)
   return `${prefix}: ${shown}${more}`
 }
 
 const modeDescription = (mode: ForestGrantModeValue) => (mode === 'propose' ? COPY.modePropose : COPY.modeReadOnly)
 
-const STATE_LABEL: Record<ForestGrantState, string> = {
+const STATE_LABEL: Record<ForestGrantState, MessageKey> = {
   active: COPY.stateActive, disabled: COPY.stateDisabled, expired: COPY.stateExpired, revoked: COPY.stateRevoked,
 }
 const STATE_TONE: Record<ForestGrantState, StatusTone> = {
   active: 'success', disabled: 'warning', expired: 'warning', revoked: 'destructive',
 }
-const STATE_NOTE: Record<ForestGrantState, string | undefined> = {
+const STATE_NOTE: Record<ForestGrantState, MessageKey | undefined> = {
   active: undefined, disabled: COPY.disabledNote, expired: COPY.expiredNote, revoked: COPY.revokedNote,
 }
 
-const FORM_ERROR_TEXT: Record<ForestGrantFormError, string> = {
+const FORM_ERROR_TEXT: Record<ForestGrantFormError, MessageKey> = {
   agentId: COPY.errAgentId,
   agentName: COPY.errAgentName,
   scopeKind: COPY.errScopeKind,
@@ -615,11 +603,12 @@ const FORM_ERROR_TEXT: Record<ForestGrantFormError, string> = {
   expiry: COPY.errExpiry,
 }
 
-type WriteKind = 'grant' | 'revoke'
+type WriteKind = 'grant' | 'revoke' | 'decline'
 type WriteFailure = WriteKind | 'unconfirmed'
-const WRITE_FAILURE_TEXT: Record<WriteFailure, string> = {
-  grant: COPY.grantFailed, revoke: COPY.revokeFailed, unconfirmed: COPY.unconfirmedNotice,
+const WRITE_FAILURE_TEXT: Record<WriteFailure, MessageKey> = {
+  grant: COPY.grantFailed, revoke: COPY.revokeFailed, decline: COPY.declineFailed, unconfirmed: COPY.unconfirmedNotice,
 }
+const NOTICE_TEXT: Record<WriteKind, MessageKey> = { grant: COPY.grantedNotice, revoke: COPY.revokedNotice, decline: COPY.declinedNotice }
 
 const EMPTY_FORM: ForestGrantFormInput = {
   agentId: '', agentName: '', scopeKind: '', scopeValues: '', mode: 'read-only', expiresDate: '',
@@ -630,6 +619,7 @@ interface GrantReview {
   label: string
   request: ForestGrantRequest
   replacing?: ForestGrantView
+  viaInbox?: true
 }
 
 function Row({ label, value }: { label: string; value: string }) {
@@ -662,43 +652,47 @@ function GrantRow({ grant, headingId, busy, confirming, onAskRevoke, onCancelRev
     <li className="card space-y-2" data-grant-agent={grant.agentId} data-grant-state={state}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={headingId} className="font-medium break-all">{label}</h3>
-        <StatusPill tone={STATE_TONE[state]}>{STATE_LABEL[state]}</StatusPill>
+        <StatusPill tone={STATE_TONE[state]}>{t(STATE_LABEL[state])}</StatusPill>
       </div>
-      <Row label={COPY.scopeLabel} value={scopeDescription(grant.scope)} />
-      <Row label={COPY.modeLabel} value={modeDescription(grant.mode)} />
-      <Row label={COPY.expiresLabel} value={grant.expiresAt !== undefined ? formatMoment(locale, grant.expiresAt) : COPY.neverExpires} />
-      <Row label={COPY.updatedLabel} value={formatMoment(locale, grant.updatedAt)} />
-      {note !== undefined && <p className="text-warning text-sm">{note}</p>}
+      <Row label={t(COPY.scopeLabel)} value={scopeDescription(t, grant.scope)} />
+      <Row label={t(COPY.modeLabel)} value={t(modeDescription(grant.mode))} />
+      <Row label={t(COPY.expiresLabel)} value={grant.expiresAt !== undefined ? formatMoment(locale, grant.expiresAt) : t(COPY.neverExpires)} />
+      <Row label={t(COPY.updatedLabel)} value={formatMoment(locale, grant.updatedAt)} />
+      {note !== undefined && <p className="text-warning text-sm">{t(note)}</p>}
 
       {confirming ? (
-        <div className="card space-y-2" role="group" aria-label={COPY.revokeConfirm}>
-          <p className="font-medium">{COPY.revokeQuestion.replace('{agent}', label)}</p>
-          <p className="muted text-sm">{COPY.revokeExplain}</p>
+        <div className="card space-y-2" role="group" aria-label={t(COPY.revokeConfirm)}>
+          <p className="font-medium">{t(COPY.revokeQuestion, { agent: label })}</p>
+          <p className="muted text-sm">{t(COPY.revokeExplain)}</p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn danger" disabled={busy} onClick={onConfirmRevoke}>{COPY.revokeConfirm}</button>
+            <button type="button" className="btn danger" disabled={busy} onClick={onConfirmRevoke}>{t(COPY.revokeConfirm)}</button>
             <button type="button" className="btn" disabled={busy} onClick={onCancelRevoke}>{t('Cancel')}</button>
           </div>
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
           {state !== 'revoked' && (
-            <button type="button" className="btn danger" disabled={busy} onClick={onAskRevoke}>{COPY.revokeAsk}</button>
+            <button type="button" className="btn danger" disabled={busy} onClick={onAskRevoke}>{t(COPY.revokeAsk)}</button>
           )}
-          <button type="button" className="btn" disabled={busy} onClick={onChangeAccess}>{COPY.changeAsk}</button>
+          <button type="button" className="btn" disabled={busy} onClick={onChangeAccess}>{t(COPY.changeAsk)}</button>
         </div>
       )}
     </li>
   )
 }
 
+/** How far Solum knows who this is. */
+const whoLine = (agent: { viaInbox?: true }): MessageKey => agent.viaInbox ? COPY.byToken : COPY.onlyAName
+
 interface PromptRowProps {
   prompt: ForestPromptView
   busy: boolean
   onAllow: () => void
+  onDecline: () => void
 }
 
-function PromptRow({ prompt, busy, onAllow }: PromptRowProps) {
-  const { locale } = useI18n()
+function PromptRow({ prompt, busy, onAllow, onDecline }: PromptRowProps) {
+  const { t, locale } = useI18n()
   const asked = prompt.state === 'asked'
   const label = agentLabel(prompt)
   const when = asked ? prompt.askedAt : prompt.declinedAt ?? prompt.askedAt
@@ -706,12 +700,16 @@ function PromptRow({ prompt, busy, onAllow }: PromptRowProps) {
   return (
     <li className="space-y-1" data-prompt-agent={prompt.agentId} data-prompt-state={prompt.state}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium break-all">{label}</h3>
-        <StatusPill tone={asked ? 'warning' : 'neutral'}>{asked ? COPY.promptAskedState : COPY.promptDeclinedState}</StatusPill>
+        <h3 tabIndex={-1} className="font-medium break-all">{label}</h3>
+        <StatusPill tone={asked ? 'warning' : 'neutral'}>{t(asked ? COPY.promptAskedState : COPY.promptDeclinedState)}</StatusPill>
       </div>
-      <p className="muted text-sm">{asked ? COPY.promptAskedLine : COPY.promptDeclinedLine}</p>
-      <Row label={asked ? COPY.promptAskedAt : COPY.promptDeclinedAt} value={formatMoment(locale, when)} />
-      <button type="button" className="btn" disabled={busy} onClick={onAllow}>{COPY.promptAllow}</button>
+      <p>{t(asked ? COPY.promptAskedLine : COPY.promptDeclinedLine)}</p>
+      <p className="muted text-sm">{t(whoLine(prompt))}</p>
+      <Row label={t(asked ? COPY.promptAskedAt : COPY.promptDeclinedAt)} value={formatMoment(locale, when)} />
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn" disabled={busy} aria-label={`${t(COPY.promptAllow)} ${label}`} onClick={onAllow}>{t(COPY.promptAllow)}</button>
+        {asked && <button type="button" className="btn" disabled={busy} aria-label={`${t(COPY.promptDecline)}: ${label}`} onClick={onDecline}>{t(COPY.promptDecline)}</button>}
+      </div>
     </li>
   )
 }
@@ -721,8 +719,8 @@ function PromptRow({ prompt, busy, onAllow }: PromptRowProps) {
  * asking for access, an inline two-step revoke confirmation per agent, and an explicit allow / change form with
  * schema validation and a confirmation step. See the top of this file for the wiring and the permission contract.
  */
-export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading }: ForestGrantsCardProps) {
-  const { t, locale } = useI18n()
+export function ForestGrantsCard({ client, workspaceKey, heading: given }: ForestGrantsCardProps) {
+  const { t, locale } = useI18n(), heading = given ?? t(COPY.heading)
   const idBase = useId()
   const alive = useRef(false)
   const generation = useRef(0)
@@ -742,6 +740,14 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
   const [form, setForm] = useState<ForestGrantFormInput>(EMPTY_FORM)
   const [formError, setFormError] = useState<ForestGrantFormError | undefined>(undefined)
   const [review, setReview] = useState<GrantReview | undefined>(undefined)
+  const [opened, setOpened] = useState(0)
+  const [gone, setGone] = useState(false)
+  const card = useRef<HTMLElement>(null)
+  const formHeading = useRef<HTMLHeadingElement>(null)
+  const questionLine = useRef<HTMLParagraphElement>(null)
+  const noticeLine = useRef<HTMLParagraphElement>(null)
+  const wanted = useSyncExternalStore(openedAsk.watch, openedAsk.get)
+  const lookedFor = useRef<string | undefined>(undefined)
 
   // A change is only possible on a complete, freshly read list: an incomplete answer or a failed refresh leaves the
   // card read-only (Refresh stays available) instead of acting on an unverified view.
@@ -781,6 +787,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
     // Any read (a refresh too) invalidates an open confirmation or save review: the list under it may have changed.
     setReview(undefined)
     setRevoking(undefined)
+    setGone(false)
     setBusy(true)
     setFailure('none')
     let next: ForestGrantsStatusView | undefined
@@ -858,6 +865,25 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
     await run(client, false)
   }, [applyStatus, client, run, setBusy])
 
+  // The keyboard and a screen reader follow to what has just opened, and to what became of it.
+  useEffect(() => { if (formOpen) (review ? questionLine : formHeading).current?.focus() }, [formOpen, opened, review])
+  useEffect(() => { if (notice) noticeLine.current?.focus() }, [notice])
+  // A notice leads to the ask of its agent. It can be newer than the list here, so the list is read once more before the ask counts as gone.
+  useEffect(() => {
+    if (!wanted || busy) return
+    const row = [...card.current?.querySelectorAll<HTMLElement>('[data-prompt-state="asked"]') ?? []].find(({ dataset }) => dataset.promptAgent === wanted)
+    if (!row && status && failure === 'none' && lookedFor.current !== wanted) {
+      lookedFor.current = wanted
+      void run(client, false)
+      return
+    }
+    lookedFor.current = undefined
+    openedAsk.set(undefined)
+    setGone(!row && !!status && failure === 'none')
+    if (row) row.querySelector<HTMLElement>('h3')?.focus()
+    else card.current?.focus()
+  }, [wanted, busy, status, failure, client, run])
+
   const askGrant = useCallback(() => {
     if (busyRef.current || review || !writableRef.current) return
     setNotice(undefined)
@@ -875,6 +901,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
       label: agentLabel({ agentId: built.agentId, ...(agentName !== undefined && { agentName }) }),
       request: built.request,
       ...(replacing !== undefined && { replacing }),
+      ...([...status?.grants ?? [], ...status?.prompts ?? []].some(row => row.agentId === built.agentId && row.viaInbox) && { viaInbox: true as const }),
     })
   }, [form, review, status])
 
@@ -889,6 +916,10 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
     void perform('revoke', () => client.revoke(agentId), next => revokeAnswerMatches(next, agentId))
   }, [client, perform])
 
+  const decline = (agentId: string) => {
+    void perform('decline', () => client.decline(agentId), next => declineAnswerMatches(next, agentId))
+  }
+
   const openNewForm = () => {
     if (busyRef.current || !writableRef.current) return
     setNotice(undefined)
@@ -899,6 +930,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
     setFormLock(false)
     setFormEditing(undefined)
     setFormOpen(true)
+    setOpened(count => count + 1)
   }
 
   const openChangeForm = (grant: ForestGrantView) => {
@@ -918,6 +950,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
     setFormLock(true)
     setFormEditing(agentLabel(grant))
     setFormOpen(true)
+    setOpened(count => count + 1)
   }
 
   const openPromptForm = (prompt: ForestPromptView) => {
@@ -932,6 +965,7 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
     setFormLock(true)
     setFormEditing(undefined)
     setFormOpen(true)
+    setOpened(count => count + 1)
   }
 
   const closeForm = () => {
@@ -954,72 +988,229 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
   const now = Date.now()
   const activeCount = grants.filter(grant => forestGrantState(grant, now) === 'active').length
   const loading = busy && status === undefined && failure === 'none'
-  const counts = COPY.summary.replace('{active}', String(activeCount)).replace('{total}', String(grants.length))
+  const counts = { active: formatNumber(locale, activeCount), total: formatNumber(locale, grants.length) }
   // Never present unverified data as current: an incomplete list says it is unverified, and a failed refresh keeps
   // the last loaded list marked as not verified (writes stay disabled in both cases).
   const summary = status === undefined ? ''
-    : status.incomplete ? COPY.summaryIncomplete
-      : failure === 'refresh' ? COPY.summaryStale.replace('{active}', String(activeCount)).replace('{total}', String(grants.length))
-        : grants.length === 0 ? COPY.summaryNone
-          : counts
+    : status.incomplete ? t(COPY.summaryIncomplete)
+      : failure === 'refresh' ? t(COPY.summaryStale, counts)
+        : grants.length === 0 ? t(COPY.summaryNone)
+          : t(COPY.summary, counts)
 
   const question = review
-    ? (review.replacing ? COPY.reviewQuestionChange : COPY.reviewQuestionNew).replace('{agent}', review.label)
+    ? t(review.replacing ? COPY.reviewQuestionChange : COPY.reviewQuestionNew, { agent: review.label })
     : ''
   const currentPermission = review?.replacing
-    ? `${STATE_LABEL[forestGrantState(review.replacing, now)]} — ${scopeDescription(review.replacing.scope, Number.POSITIVE_INFINITY)}, ${modeDescription(review.replacing.mode)}`
+    ? `${t(STATE_LABEL[forestGrantState(review.replacing, now)])}: ${scopeDescription(t, review.replacing.scope, Number.POSITIVE_INFINITY)}, ${t(modeDescription(review.replacing.mode))}`
     : ''
 
   const allowButton = (
-    <button type="button" className="btn" disabled={locked} onClick={openNewForm}>{COPY.allowAgent}</button>
+    <button type="button" className="btn" disabled={locked} onClick={openNewForm}>{t(COPY.allowAgent)}</button>
   )
 
   return (
-    <section role="region" aria-label={heading} aria-busy={busy} data-pending={pending ?? 'none'} className="forest-grants-card card space-y-3">
+    <section ref={card} tabIndex={-1} role="region" aria-label={heading} aria-busy={busy} data-pending={pending ?? 'none'} className="forest-grants-card card space-y-3">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-medium">{heading}</h2>
         <div className="flex flex-wrap gap-2">
           {status !== undefined && !formOpen && grants.length > 0 && (
-            <button type="button" className="btn" disabled={locked} onClick={openNewForm}>{COPY.allowAgent}</button>
+            <button type="button" className="btn" disabled={locked} onClick={openNewForm}>{t(COPY.allowAgent)}</button>
           )}
           <button type="button" className="btn" disabled={busy} onClick={() => void run(client, false)}>
             <RefreshCw aria-hidden="true" className={busy ? 'animate-spin' : undefined} />{t('Refresh')}
           </button>
         </div>
       </header>
-      <p className="muted text-sm">{COPY.intro}</p>
+      <p className="muted text-sm">{t(COPY.intro)}</p>
 
       {loading && <p role="status" className="muted">{t('Loading…')}</p>}
       {status === undefined && failure !== 'none' && !busy && (
         <div className="space-y-2">
-          <p role="alert" className="text-warning">{COPY.loadFailed}</p>
+          <p role="alert" className="text-warning">{t(COPY.loadFailed)}</p>
           <button type="button" className="btn" disabled={busy} onClick={() => void run(client, false)}>{t('Try again')}</button>
         </div>
       )}
       {status !== undefined && failure === 'refresh' && (
         <div className="space-y-2">
-          <p role="alert" className="text-warning">{COPY.refreshFailed}</p>
+          <p role="alert" className="text-warning">{t(COPY.refreshFailed)}</p>
           <button type="button" className="btn" disabled={busy} onClick={() => void run(client, false)}>{t('Try again')}</button>
         </div>
       )}
       {status !== undefined && status.incomplete && (
-        <p role="alert" className="text-warning text-sm">{COPY.incompleteNotice}</p>
+        <p role="alert" className="text-warning text-sm">{t(COPY.incompleteNotice)}</p>
       )}
 
       {status !== undefined && (
         <p className="text-sm" data-grant-summary="true">{summary}</p>
       )}
 
-      {notice === 'grant' && <p role="status" className="text-sm">{COPY.grantedNotice}</p>}
-      {notice === 'revoke' && <p role="status" className="text-sm">{COPY.revokedNotice}</p>}
-      {writeFailure !== undefined && <p role="alert" className="text-warning text-sm">{WRITE_FAILURE_TEXT[writeFailure]}</p>}
+      {gone && <p role="status" className="text-sm">{t(COPY.askGone)}</p>}
+      {notice !== undefined && <p ref={noticeLine} tabIndex={-1} role="status" className="text-sm">{t(NOTICE_TEXT[notice])}</p>}
+      {writeFailure !== undefined && <p role="alert" className="text-warning text-sm">{t(WRITE_FAILURE_TEXT[writeFailure])}</p>}
+
+      {status !== undefined && prompts.length > 0 && (
+        <section className="space-y-2" aria-label={t(COPY.promptsHeading)}>
+          <h3 className="font-medium">{t(COPY.promptsHeading)}</h3>
+          <ul className="space-y-2">
+            {prompts.map(prompt => (
+              <PromptRow key={prompt.agentId} prompt={prompt} busy={locked} onAllow={() => openPromptForm(prompt)} onDecline={() => decline(prompt.agentId)} />
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {formOpen && (
+        <form
+          className="card space-y-3"
+          aria-label={formEditing !== undefined ? t(COPY.formHeadingChange, { agent: formEditing }) : t(COPY.formHeadingNew)}
+          onSubmit={event => { event.preventDefault(); askGrant() }}
+        >
+          <h3 ref={formHeading} tabIndex={-1} className="font-medium">
+            {formEditing !== undefined ? t(COPY.formHeadingChange, { agent: formEditing }) : t(COPY.formHeadingNew)}
+          </h3>
+
+          {review ? (
+            <div className="space-y-2" role="group" aria-label={t(COPY.reviewGroup)}>
+              <p ref={questionLine} tabIndex={-1} className="font-medium">{question}</p>
+              {review.replacing !== undefined && (
+                <p className="muted text-sm">{t(COPY.reviewReplace, { current: currentPermission })}</p>
+              )}
+              <Row label={t(COPY.agentLabel)} value={review.label} />
+              <p className="muted text-sm">{t(whoLine(review))}</p>
+              <Row label={t(COPY.scopeLabel)} value={scopeDescription(t, review.request.scope, Number.POSITIVE_INFINITY)} />
+              <Row label={t(COPY.modeLabel)} value={t(modeDescription(review.request.mode))} />
+              <Row
+                label={t(COPY.expiresLabel)}
+                value={review.request.expiresAt !== undefined ? formatMoment(locale, review.request.expiresAt) : t(COPY.neverExpires)}
+              />
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="btn primary" disabled={locked} onClick={confirmGrant}>
+                  {t(review.replacing !== undefined ? COPY.reviewSave : COPY.reviewAllow)}
+                </button>
+                <button type="button" className="btn" disabled={busy} onClick={() => setReview(undefined)}>{t('Cancel')}</button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <p className="muted text-sm">{t(COPY.formIntro)}</p>
+              <label className="block space-y-1">
+                <span>{t(COPY.agentIdLabel)}</span>
+                <input
+                  className="field"
+                  value={form.agentId}
+                  readOnly={formLock}
+                  disabled={locked}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder={t(COPY.agentIdPlaceholder)}
+                  onChange={event => changeForm({ agentId: event.target.value })}
+                />
+              </label>
+              {!formLock && <p className="muted text-sm">{t(COPY.agentIdHint)}</p>}
+
+              <label className="block space-y-1">
+                <span>{t(COPY.agentNameLabel)}</span>
+                <input
+                  className="field"
+                  value={form.agentName ?? ''}
+                  disabled={locked}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder={t(COPY.agentNamePlaceholder)}
+                  onChange={event => changeForm({ agentName: event.target.value })}
+                />
+              </label>
+
+              <div className="space-y-1">
+                <p className="text-sm">{t(COPY.scopeKindLabel)}</p>
+                <SegmentedControl
+                  label={t(COPY.scopeKindLabel)}
+                  value={form.scopeKind}
+                  options={[
+                    { value: 'all', label: t(COPY.scopeAllOption) },
+                    { value: 'folders', label: t(COPY.scopeFoldersOption) },
+                    { value: 'tags', label: t(COPY.scopeTagsOption) },
+                  ]}
+                  onChange={value => changeForm({ scopeKind: value, scopeValues: value === form.scopeKind ? form.scopeValues : '' })}
+                  disabled={locked}
+                />
+              </div>
+
+              {form.scopeKind === 'folders' && (
+                <label className="block space-y-1">
+                  <span>{t(COPY.foldersLabel)}</span>
+                  <textarea
+                    className="field"
+                    rows={3}
+                    value={form.scopeValues ?? ''}
+                    disabled={locked}
+                    spellCheck={false}
+                    placeholder={'02-ltm\n03-mtm/projects'}
+                    onChange={event => changeForm({ scopeValues: event.target.value })}
+                  />
+                  <span className="muted text-sm">{t(COPY.foldersHint)}</span>
+                </label>
+              )}
+              {form.scopeKind === 'tags' && (
+                <label className="block space-y-1">
+                  <span>{t(COPY.tagsLabel)}</span>
+                  <textarea
+                    className="field"
+                    rows={3}
+                    value={form.scopeValues ?? ''}
+                    disabled={locked}
+                    spellCheck={false}
+                    placeholder={'project\nidea'}
+                    onChange={event => changeForm({ scopeValues: event.target.value })}
+                  />
+                  <span className="muted text-sm">{t(COPY.tagsHint)}</span>
+                </label>
+              )}
+
+              <div className="space-y-1">
+                <p className="text-sm">{t(COPY.modeChoiceLabel)}</p>
+                <SegmentedControl
+                  label={t(COPY.modeChoiceLabel)}
+                  value={form.mode}
+                  options={[
+                    { value: 'read-only', label: t(COPY.modeReadOnlyOption) },
+                    { value: 'propose', label: t(COPY.modeProposeOption) },
+                  ]}
+                  onChange={value => changeForm({ mode: value })}
+                  disabled={locked}
+                />
+                {form.mode === 'propose' && <p className="muted text-sm">{t(COPY.modeProposeHint)}</p>}
+              </div>
+
+              <label className="block space-y-1">
+                <span>{t(COPY.expiresFieldLabel)}</span>
+                <input
+                  className="field"
+                  type="date"
+                  value={form.expiresDate ?? ''}
+                  disabled={locked}
+                  onChange={event => changeForm({ expiresDate: event.target.value })}
+                />
+                <span className="muted text-sm">{t(COPY.expiresHint)}</span>
+              </label>
+
+              {formError !== undefined && <p role="alert" className="text-warning text-sm">{t(FORM_ERROR_TEXT[formError])}</p>}
+
+              <div className="flex flex-wrap gap-2">
+                <button type="submit" className="btn primary" disabled={locked}>{t(COPY.reviewButton)}</button>
+                <button type="button" className="btn" disabled={busy} onClick={closeForm}>{t(COPY.formClose)}</button>
+              </div>
+            </>
+          )}
+        </form>
+      )}
 
       {status !== undefined && grants.length === 0 && (
-        <EmptyState title={COPY.emptyTitle} description={COPY.emptyDescription} action={allowButton} level={3} />
+        <EmptyState title={t(COPY.emptyTitle)} description={t(COPY.emptyDescription)} action={allowButton} level={3} />
       )}
 
       {grants.length > 0 && (
-        <ul className="space-y-2" aria-label={COPY.heading}>
+        <ul className="space-y-2" aria-label={t(COPY.heading)}>
           {grants.map((grant, index) => (
             <GrantRow
               key={grant.agentId}
@@ -1035,163 +1226,6 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
           ))}
         </ul>
       )}
-
-      {status !== undefined && prompts.length > 0 && (
-        <section className="space-y-2" aria-label={COPY.promptsHeading}>
-          <h3 className="font-medium">{COPY.promptsHeading}</h3>
-          <ul className="space-y-2">
-            {prompts.map(prompt => (
-              <PromptRow key={prompt.agentId} prompt={prompt} busy={locked} onAllow={() => openPromptForm(prompt)} />
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {formOpen && (
-        <form
-          className="card space-y-3"
-          aria-label={formEditing !== undefined ? COPY.formHeadingChange.replace('{agent}', formEditing) : COPY.formHeadingNew}
-          onSubmit={event => { event.preventDefault(); askGrant() }}
-        >
-          <h3 className="font-medium">
-            {formEditing !== undefined ? COPY.formHeadingChange.replace('{agent}', formEditing) : COPY.formHeadingNew}
-          </h3>
-
-          {review ? (
-            <div className="space-y-2" role="group" aria-label={COPY.reviewGroup}>
-              <p className="font-medium">{question}</p>
-              {review.replacing !== undefined && (
-                <p className="muted text-sm">{COPY.reviewReplace.replace('{current}', currentPermission)}</p>
-              )}
-              <Row label={COPY.agentLabel} value={review.label} />
-              <Row label={COPY.scopeLabel} value={scopeDescription(review.request.scope, Number.POSITIVE_INFINITY)} />
-              <Row label={COPY.modeLabel} value={modeDescription(review.request.mode)} />
-              <Row
-                label={COPY.expiresLabel}
-                value={review.request.expiresAt !== undefined ? formatMoment(locale, review.request.expiresAt) : COPY.neverExpires}
-              />
-              <div className="flex flex-wrap gap-2">
-                <button type="button" className="btn primary" disabled={locked} onClick={confirmGrant}>
-                  {review.replacing !== undefined ? COPY.reviewSave : COPY.reviewAllow}
-                </button>
-                <button type="button" className="btn" disabled={busy} onClick={() => setReview(undefined)}>{t('Cancel')}</button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <p className="muted text-sm">{COPY.formIntro}</p>
-              <label className="block space-y-1">
-                <span>{COPY.agentIdLabel}</span>
-                <input
-                  className="field"
-                  value={form.agentId}
-                  readOnly={formLock}
-                  disabled={locked}
-                  spellCheck={false}
-                  autoComplete="off"
-                  placeholder={COPY.agentIdPlaceholder}
-                  onChange={event => changeForm({ agentId: event.target.value })}
-                />
-              </label>
-              {formLock && <p className="muted text-sm">{COPY.agentIdLockedNote}</p>}
-
-              <label className="block space-y-1">
-                <span>{COPY.agentNameLabel}</span>
-                <input
-                  className="field"
-                  value={form.agentName ?? ''}
-                  disabled={locked}
-                  spellCheck={false}
-                  autoComplete="off"
-                  placeholder={COPY.agentNamePlaceholder}
-                  onChange={event => changeForm({ agentName: event.target.value })}
-                />
-              </label>
-
-              <div className="space-y-1">
-                <p className="text-sm">{COPY.scopeKindLabel}</p>
-                <SegmentedControl
-                  label={COPY.scopeKindLabel}
-                  value={form.scopeKind}
-                  options={[
-                    { value: 'all', label: COPY.scopeAllOption },
-                    { value: 'folders', label: COPY.scopeFoldersOption },
-                    { value: 'tags', label: COPY.scopeTagsOption },
-                  ]}
-                  onChange={value => changeForm({ scopeKind: value, scopeValues: value === form.scopeKind ? form.scopeValues : '' })}
-                  disabled={locked}
-                />
-              </div>
-
-              {form.scopeKind === 'folders' && (
-                <label className="block space-y-1">
-                  <span>{COPY.foldersLabel}</span>
-                  <textarea
-                    className="field"
-                    rows={3}
-                    value={form.scopeValues ?? ''}
-                    disabled={locked}
-                    spellCheck={false}
-                    placeholder={COPY.foldersPlaceholder}
-                    onChange={event => changeForm({ scopeValues: event.target.value })}
-                  />
-                  <span className="muted text-sm">{COPY.foldersHint}</span>
-                </label>
-              )}
-              {form.scopeKind === 'tags' && (
-                <label className="block space-y-1">
-                  <span>{COPY.tagsLabel}</span>
-                  <textarea
-                    className="field"
-                    rows={3}
-                    value={form.scopeValues ?? ''}
-                    disabled={locked}
-                    spellCheck={false}
-                    placeholder={COPY.tagsPlaceholder}
-                    onChange={event => changeForm({ scopeValues: event.target.value })}
-                  />
-                  <span className="muted text-sm">{COPY.tagsHint}</span>
-                </label>
-              )}
-
-              <div className="space-y-1">
-                <p className="text-sm">{COPY.modeChoiceLabel}</p>
-                <SegmentedControl
-                  label={COPY.modeChoiceLabel}
-                  value={form.mode}
-                  options={[
-                    { value: 'read-only', label: COPY.modeReadOnlyOption },
-                    { value: 'propose', label: COPY.modeProposeOption },
-                  ]}
-                  onChange={value => changeForm({ mode: value })}
-                  disabled={locked}
-                />
-                {form.mode === 'propose' && <p className="muted text-sm">{COPY.modeProposeHint}</p>}
-              </div>
-
-              <label className="block space-y-1">
-                <span>{COPY.expiresFieldLabel}</span>
-                <input
-                  className="field"
-                  type="date"
-                  value={form.expiresDate ?? ''}
-                  disabled={locked}
-                  onChange={event => changeForm({ expiresDate: event.target.value })}
-                />
-                <span className="muted text-sm">{COPY.expiresHint}</span>
-              </label>
-
-              {formError !== undefined && <p role="alert" className="text-warning text-sm">{FORM_ERROR_TEXT[formError]}</p>}
-
-              <div className="flex flex-wrap gap-2">
-                <button type="submit" className="btn primary" disabled={locked}>{COPY.reviewButton}</button>
-                <button type="button" className="btn" disabled={busy} onClick={closeForm}>{COPY.formClose}</button>
-              </div>
-            </>
-          )}
-        </form>
-      )}
-
     </section>
   )
 }

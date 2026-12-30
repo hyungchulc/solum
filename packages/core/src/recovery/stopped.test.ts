@@ -66,6 +66,32 @@ it("does not name what an earlier stop has cut off, unless nobody was told of th
   expect(start(at(15))!.work).toEqual([]);
 });
 
+it("names a job of the user, says when it had only one time, and names the reading of a Notion workspace", async () => {
+  const engine = new SchedulerEngine(db);
+  await engine.init();
+  const make = (name: string, schedule: string) => {
+    const wish = { name, prompt: "Sort my plans.", modelId: "claude", onDevice: false, schedule, timeZone: "", reads: { records: false, memory: false }, result: { note: true, notice: true } };
+    return engine.createOwnJob(wish, engine.previewOwnJob(wish, at(1)).yes, undefined, at(1));
+  };
+  const daily = make("Plan of the day", "0 8 * * *"), once = make("Look at the lease", "@once 2026-06-01T08:00");
+  crash(at(1), at(2), () => {
+    for (const [index, { id }] of [daily, once].entries()) db.sqlite.prepare("INSERT INTO scheduler_open_runs (job_id, run_id, started_at) VALUES (?, ?, ?)").run(id, `r${index}`, at(1, 30 + index).toISOString());
+    noteImport(dir, "notion", at(1, 40));
+  });
+  // Its only time is used up when it is taken.
+  await engine.toggleJob(once.id, false);
+  const { id, work } = start(at(9))!;
+  expect(work).toEqual([{ kind: "import", what: "notion" }, { kind: "job", job: { id: daily.id, name: "Plan of the day", type: "own" } }, { kind: "job", job: { id: once.id, name: "Look at the lease", type: "own" }, over: true }]);
+  expect(readFileSync(join(dir, "recovery", "stop.json"), "utf8")).not.toMatch(/plan|lease/i);
+  // The run is over, and the notice names it. So it is not a failed job as well.
+  await new SchedulerEngine(db).init();
+  const hub = new MemoryHub(dir);
+  await hub.init();
+  expect((await new Notices(db, hub).list(at(10))).notices.map(({ id }) => id)).toEqual([`stop:${id}`]);
+  engine.deleteOwnJob(daily.id, 1);
+  expect(stopNotice(db)!.work).toHaveLength(2);
+});
+
 it("is told in one run, and not after it was closed", () => {
   crash(at(1), at(2), () => { record(at(1, 30)); });
   const { id } = start(at(9))!;

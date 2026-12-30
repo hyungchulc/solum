@@ -99,7 +99,7 @@ const plan = () => {
 };
 
 describe("after solumd was killed", () => {
-  it("the next start names the question, the Task and the job that were cut off once, and starts none of them again", async () => {
+  it("the next start names the question, the Task and the jobs that were cut off once, and starts none of them again", async () => {
     await start();
     await ok("PATCH", "/api/settings", { general: { onboardingCompleted: true }, models: { monthlyBudgetUsd: 1 } });
     // A Task.
@@ -111,11 +111,16 @@ describe("after solumd was killed", () => {
     await ok("PUT", "/api/scheduler/nightly_maintenance/pipeline", { version: pipeline.version, steps: [{ kind: "prompt", enabled: true, onFailure: "stop", prompt: { name: "Words", prompt: "One kind sentence.", modelId: "claude" } }] });
     void call("POST", "/api/scheduler/nightly_maintenance/run", {}).catch(() => {});
     await vi.waitFor(() => expect(asked()).toHaveLength(2), { timeout: 15_000 });
+    // A job of the user.
+    const wish = { name: "Look at the lease", prompt: "What is due?", modelId: "claude", onDevice: false, schedule: "0 8 * * *", timeZone: "", reads: { records: false, memory: false }, result: { note: true, notice: true } };
+    const { job: own } = await ok("POST", "/api/scheduler/own", { job: wish, yes: (await ok("POST", "/api/scheduler/own/preview", { job: wish })).preview.yes });
+    void call("POST", `/api/scheduler/${own.id}/run`, {}).catch(() => {});
+    await vi.waitFor(() => expect(asked()).toHaveLength(3), { timeout: 15_000 });
     // A question in Home.
     const { draft } = await ok("GET", "/api/home/conversation"), question = "What did we agree with the landlord?";
     const saved = await ok("PATCH", "/api/home/draft", { value: question, onDevice: false, attachmentIds: [], expectedRevision: draft.revision, modelId: "claude" });
     void call("POST", "/api/home/ask", { message: question, onDevice: false, attachmentIds: [], expectedRevision: saved.draft.revision, modelId: "claude" }).catch(() => {});
-    await vi.waitFor(() => expect(asked()).toHaveLength(3), { timeout: 15_000 });
+    await vi.waitFor(() => expect(asked()).toHaveLength(4), { timeout: 15_000 });
 
     await end("SIGKILL");
     const before = asked().length;
@@ -126,6 +131,7 @@ describe("after solumd was killed", () => {
       { kind: "home", title: question },
       { kind: "task", recordId: task.recordId, title: "Compare the offers" },
       { kind: "job", job: { id: "nightly_maintenance", type: "nightly_maintenance", name: expect.any(String) } },
+      { kind: "job", job: { id: own.id, type: "own", name: "Look at the lease" } },
     ]);
     // A kill leaves no reason, and one alone is no question about safe mode.
     expect(crashes).toHaveLength(1);
@@ -134,7 +140,7 @@ describe("after solumd was killed", () => {
     // The bell has one entry for all of it, and the failed run is not told a second time.
     expect(await bell()).toMatchObject([{ id: `stop:${stop.id}`, kind: "stopped", seen: false, work: stop.work }]);
     // The names stay in One DB.
-    expect(files()).not.toMatch(/landlord|offers/);
+    expect(files()).not.toMatch(/landlord|offers|lease/);
     // The question is back in the field, and is not sent by itself.
     expect(await ok("GET", "/api/home/conversation")).toMatchObject({ draft: { value: question }, active: { phase: "interrupted" } });
     await ok("PUT", "/api/recovery/stop", { id: stop.id, as: "told" });
