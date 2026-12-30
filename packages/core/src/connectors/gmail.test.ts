@@ -155,13 +155,14 @@ describe("Gmail reading", () => {
 
     const cut = await reader.readThread("t1", { maxChars: 1500, maxMessageChars: 1000 });
     expect(cut.truncated).toBe(true);
-    expect(cut.messages.map((message) => [message.text.length, message.length, message.truncated])).toEqual([[1000, 1000, false], [500, 1000, true], [0, 1000, true]]);
+    expect(cut.messages.map((message) => [message.text.length, message.length, message.truncated])).toEqual([[0, 1000, true], [500, 1000, true], [1000, 1000, false]]);
     expect(cut.messages[1]!.text).toBe("x".repeat(500));
+    expect([whole.cut, cut.cut]).toEqual([undefined, { messageIds: ["m2", "m1"], how: expect.stringContaining("readMessage") }]);
   });
 
   it("bounds one message at the default and keeps Korean letters whole", async () => {
     const text = `${"가".repeat(5000)}끝`;
-    fake.on(/^\/gmail\/v1\/users\/me\/threads\/t2$/, () => ({ body: { id: "t2", messages: [rawMessage("m1", "t2", plainPayload(text, {}))] } }));
+    fake.on(/^\/gmail\/v1\/users\/me\/threads\/t2$/, () => ({ body: { id: "t2", messages: [rawMessage("m1", "t2", plainPayload(text, {})), rawMessage("m2", "t2", plainPayload("네", {}))] } }));
     const byDefault = await reader.readThread("t2");
     expect(byDefault.messages[0]!.text).toHaveLength(GMAIL_LIMITS.defaultMessageChars);
     expect(byDefault.messages[0]!.length).toBe(5001);
@@ -173,12 +174,49 @@ describe("Gmail reading", () => {
     expect(all.messages[0]!.truncated).toBe(false);
   });
 
-  it("stops at a hundred messages of a thread and says that more were there", async () => {
+  it("gives the newest message of a long thread first, and says which ones are cut and how to read them", async () => {
+    const twelve = Array.from({ length: 12 }, (_, index) => rawMessage(`m${index + 1}`, "t4", plainPayload(`Mail ${index + 1}. `.padEnd(5000, String.fromCharCode(97 + index)), { Subject: "Long" })));
+    fake.on(/^\/gmail\/v1\/users\/me\/threads\/t4$/, () => ({ body: { id: "t4", messages: twelve } }));
+    const { messages, truncated, cut } = await reader.readThread("t4");
+    expect(messages.map(({ id }) => id)).toEqual(twelve.map(({ id }) => id));
+    expect(messages.map(({ text }) => text.length)).toEqual([0, 0, 0, 0, 0, 0, 0, 3000, 4000, 4000, 4000, 5000]);
+    expect([messages.at(-1)!.text.startsWith("Mail 12."), messages.at(-1)!.truncated, truncated]).toEqual([true, false, true]);
+    expect(cut).toEqual({ messageIds: twelve.slice(0, 11).map(({ id }) => id).reverse(), how: "These messages are not here in full. Read one with readMessage, its messageId and maxMessageChars up to 50000." });
+    // Whoever says how much of a message is wanted gets that of each.
+    expect((await reader.readThread("t4", { maxMessageChars: 2000 })).messages.map(({ text }) => text.length)).toEqual([0, 0, ...Array(10).fill(2000)]);
+    // By their times, wherever they stand.
+    const mixed = twelve.slice(0, 3).map((message, index) => ({ ...message, internalDate: String(1_780_000_000_000 - index) }));
+    fake.on(/^\/gmail\/v1\/users\/me\/threads\/t5$/, () => ({ body: { id: "t5", messages: mixed } }));
+    expect((await reader.readThread("t5", { maxChars: 5000 })).messages.map(({ id, text }) => [id, text.length])).toEqual([["m3", 0], ["m2", 0], ["m1", 5000]]);
+  });
+
+  it("has each message of a thread in its own words when each quotes all the ones before", async () => {
+    const said = Array.from({ length: 12 }, (_, index) => `This is what I think in mail number ${index + 1}, and it is long enough.\n\nShall we meet on day ${index + 1}?`), texts: string[] = [];
+    for (const [index, own] of said.entries()) texts.push(index ? `${own}\r\n\r\nOn Tue, Dec ${index}, 2026 at 3:0${index % 10} PM Ann Example\r\n<ann@example.com> wrote:\r\n\r\n${texts[index - 1]!.split(/\r?\n/).map((line) => (line.startsWith(">") ? `>${line}` : `> ${line}`)).join("\r\n")}` : own);
+    fake.on(/^\/gmail\/v1\/users\/me\/threads\/t6$/, () => ({ body: { id: "t6", messages: texts.map((text, index) => rawMessage(`m${index + 1}`, "t6", plainPayload(text, {}))) } }));
+    const { messages, truncated } = await reader.readThread("t6");
+    expect(messages.map(({ text }) => text)).toEqual(said.map((own, index) => (index ? `${own}\n\n[quoted text left out]` : own)));
+    expect(truncated).toBe(false);
+    // One message alone comes with what it quotes, and without it when there is no room for both.
+    fake.on(/^\/gmail\/v1\/users\/me\/messages\/m12$/, () => ({ body: rawMessage("m12", "t6", plainPayload(`${texts[10]!.replace(/^/gm, "> ")}\n\nMy answer is below.`, {})) }));
+    expect(await reader.readMessage("m12", { maxMessageChars: 50_000 })).toMatchObject({ truncated: false, text: expect.stringContaining("mail number 1,") });
+    expect(await reader.readMessage("m12", { maxMessageChars: 100 })).toMatchObject({ truncated: true, text: "[quoted text left out]\n\nMy answer is below." });
+  });
+
+  it("reads the HTML of a message whose plain part is empty, also when it is mostly looks", async () => {
+    const both = (plain: string, html: string) => ({ mimeType: "multipart/alternative", headers: [], parts: [{ mimeType: "text/plain", body: { data: b64(plain) } }, { mimeType: "text/html", body: { data: b64(html) } }] });
+    const looks = `<html><head><style>${".a{color:red}".repeat(20_000)}</style></head><body><p>Your table is booked for 7 pm.</p></body></html>`;
+    fake.on(/^\/gmail\/v1\/users\/me\/threads\/t7$/, () => ({ body: { id: "t7", messages: [rawMessage("m1", "t7", both("\r\n \r\n", looks)), rawMessage("m2", "t7", both("See you at 7.", "<p>See you at <b>7</b>.</p>"))] } }));
+    expect((await reader.readThread("t7")).messages.map(({ text, truncated }) => [text, truncated])).toEqual([["Your table is booked for 7 pm.", false], ["See you at 7.", false]]);
+  });
+
+  it("stops at a hundred messages of a thread, the newest ones, and says that more were there", async () => {
     const many = Array.from({ length: 105 }, (_, index) => rawMessage(`m${index}`, "t3", plainPayload("hi", {})));
     fake.on(/^\/gmail\/v1\/users\/me\/threads\/t3$/, () => ({ body: { id: "t3", messages: many } }));
     const thread = await reader.readThread("t3");
     expect(thread.messages).toHaveLength(GMAIL_LIMITS.messages);
     expect(thread.truncated).toBe(true);
+    expect([thread.messages[0]!.id, thread.messages.at(-1)!.id, thread.cut]).toMatchObject(["m5", "m104", { messageIds: [], olderMessages: 5, olderMessageIds: ["m4", "m3", "m2", "m1", "m0"] }]);
   });
 
   it("reads a single message, and treats everything as mail that cannot authorize an action", async () => {
