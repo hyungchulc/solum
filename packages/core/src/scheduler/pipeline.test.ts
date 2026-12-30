@@ -9,6 +9,7 @@ import { createBackup } from "../backup/backup.js";
 import { applyRestore, prepareRestore } from "../backup/restore.js";
 import { OneDb } from "../db/oneDb.js";
 import { FOREST_AGENT_KEY, ForestAgent } from "../memory/forestAgent.js";
+import { changesBetween, ForestUndo, snapshot } from "../memory/forestCopy.js";
 import { ForestPasses, yesTo } from "../memory/forestPasses.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { AnswerEvalCases } from "../models/answerEvalCases.js";
@@ -96,18 +97,18 @@ describe("the steps of the nightly run", () => {
     db.createRecord({ id: "old", type: "capture", title: "old", provenance: "ocr", startAt: "2001-01-01T00:00:00Z" });
     updateSettings(db, { advanced: { dataRetentionDays: 365 } });
     const ran = await run();
-    expect(ran).toMatchObject({ status: "ok", steps: 7, metrics: { capturesRemoved: 1, trashRemoved: 0, notesRead: 2, linesRead: 4, duplicatesRemoved: 1, facts: 3, proposalsCreated: 1 } });
+    expect(ran).toMatchObject({ status: "ok", steps: 7, metrics: { capturesRemoved: 1, trashRemoved: 0, notesRead: 2, linesRead: 3, duplicatesRemoved: 1, facts: 2, proposalsCreated: 1 } });
     const { steps } = engine.runDetail(NIGHTLY, ran.id)!;
     expect(steps.map(({ kind, state, metrics }) => [kind, state, metrics])).toEqual([
       ["old_captures", "ok", { capturesRemoved: 1, capturesKept: 0 }], ["old_pictures", "skipped", {}], ["old_sound", "skipped", {}], ["old_trash", "ok", { trashRemoved: 0 }],
-      ["collect_notes", "ok", { notesRead: 2, linesRead: 4 }], ["leave_out_repeats", "ok", { duplicatesRemoved: 1 }],
-      ["propose_highlights", "ok", { facts: 3, proposalsCreated: 1, proposalId: expect.any(String) }],
+      ["collect_notes", "ok", { notesRead: 2, linesRead: 3 }], ["leave_out_repeats", "ok", { duplicatesRemoved: 1 }],
+      ["propose_highlights", "ok", { facts: 2, proposalsCreated: 1, proposalId: expect.any(String) }],
     ]);
     expect(steps.every(({ startedAt, finishedAt }) => startedAt! <= finishedAt!)).toBe(true);
     expect(steps[1]!.summary).toBe("Skipped. Old capture pictures are only made smaller on a Mac and only when a number of days is set for them.");
     expect(steps[2]!.summary).toBe("Skipped. No number of days is set for this in Settings, Advanced, so nothing was removed.");
     expect(ran.summary).not.toContain("Skipped.");
-    expect(view().last.propose_highlights).toMatchObject({ runId: ran.id, state: "ok", metrics: { facts: 3 } });
+    expect(view().last.propose_highlights).toMatchObject({ runId: ran.id, state: "ok", metrics: { facts: 2 } });
     expect(await engine.listRuns()).toEqual([ran]);
   });
 
@@ -122,7 +123,7 @@ describe("the steps of the nightly run", () => {
     const ran = await run();
     expect(states(ran.id)).toEqual([["retrieval_eval", "ok"], ["collect_notes", "ok"], ["propose_highlights", "ok"], ["old_trash", "off"], ["old_captures", "skipped"]]);
     // Without the step for it, repeated lines stay.
-    expect(ran.metrics).toMatchObject({ facts: 3, top1Pct: expect.any(Number) });
+    expect(ran.metrics).toMatchObject({ facts: 2, top1Pct: expect.any(Number) });
     expect(ran.metrics).not.toHaveProperty("duplicatesRemoved");
     expect(view().last).not.toHaveProperty("old_trash");
   });
@@ -444,6 +445,32 @@ describe.skipIf(!python)("a pass in the forest", { timeout: 20_000 }, () => {
     expect(failed).toMatchObject({ status: "error", summary: expect.stringContaining("made something in the forest worse") });
     expect(engine.runDetail(NIGHTLY, failed.id)!.steps[0]).toMatchObject({ state: "error", problem: { params: { count: 1 } }, log: expect.stringContaining("wikilink_not_up  04 stm/kiln.md") });
     expect(readFileSync(join(root, "04 stm/kiln.md"), "utf8")).toBe("Red.\n");
+  });
+
+  it("keeps saying what its finished parts have brought when a later one is stopped or cut off", async () => {
+    // Eight days, so that there is a second part. The model hangs in it.
+    const days = Array.from({ length: 8 }, (_, index) => `2027-01-0${index + 1}`);
+    for (const day of days) writeFileSync(join(root, `05 daily/${day}.md`), `${day}\n`);
+    act('if (fs.existsSync(dir + "/began")) { fs.writeFileSync(dir + "/again", ""); setInterval(() => {}, 1000); await new Promise(() => {}); } fs.writeFileSync(dir + "/began", ""); await write("04 stm/kiln.md", "Red.\\n"); end("Filed.");');
+    save([filing()]);
+    const running = run();
+    await vi.waitFor(() => expect(existsSync(join(bin, "again"))).toBe(true), { timeout: 15_000 });
+    engine.stopRun(NIGHTLY);
+    const stopped = await running, first = { summary: "Added 1 pages, changed 1 and took out 0.\n7 of 8 days are done. It goes on the next time.", metrics: { pagesAdded: 1, pagesChanged: 1, pagesRemoved: 0, daysLeft: 1 } };
+    expect(stopped.status).toBe("stopped");
+    expect(engine.runDetail(NIGHTLY, stopped.id)!.steps[0]).toMatchObject({ state: "stopped", ...first, log: "Filed.", pages: [{ path: "03 mtm/board.md" }, { path: "04 stm/kiln.md" }] });
+    // The last day alone is left. That part is cut off in the middle, and goes back by itself.
+    act('await write("04 stm/kiln.md", "Green.\\n"); end("Filed.");');
+    const real = join(root, "04 stm/kiln.md"), copy = join(dir, "copy"), undo = new ForestUndo(workspace);
+    cpSync(root, copy, { recursive: true }); writeFileSync(join(copy, "04 stm/kiln.md"), "Green.\n");
+    const changes = changesBetween(await snapshot(root), await snapshot(copy)), spy = vi.spyOn(undo as unknown as { end(): void }, "end").mockImplementation(() => {});
+    undo.put(root, copy, changes, { runId: stopped.id, position: 0, before: first }, () => {});
+    spy.mockRestore();
+    expect(readFileSync(real, "utf8")).toBe("Green.\n");
+    await new ForestPasses(db).recover();
+    expect(readFileSync(real, "utf8")).toBe("Red.\n");
+    expect(engine.runDetail(NIGHTLY, stopped.id)!.steps[0]).toMatchObject({ state: "interrupted", metrics: first.metrics, summary: `Earlier parts of this pass stayed.\n${first.summary}\nSolum was stopped while it put the pages into the forest. All of them are as they were before.` });
+    expect((await run()).summary).toBe("Added 0 pages, changed 1 and took out 0.");
   });
 
   it("is told as cut off when Solum ends while the pages are put in place, and stopped by the user as no failure", async () => {

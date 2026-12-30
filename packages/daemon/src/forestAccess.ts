@@ -81,8 +81,8 @@ export function openForestGate(ctx: Pick<SolumContext, "db">, agent: ForestAgent
 const CONTENT_AT_ONCE = 16;
 
 /** Reads what a `tags` scope needs to decide (the front matter); a page that is gone counts as outside the scope. */
-async function pageContentsOf(ctx: Pick<SolumContext, "memoryHub">, paths: readonly string[]): Promise<Map<string, string | undefined>> {
-  const unique = [...new Set(paths)], found = new Map<string, string | undefined>();
+async function pageContentsOf(ctx: Pick<SolumContext, "memoryHub">, paths: readonly string[], found = new Map<string, string | undefined>()): Promise<Map<string, string | undefined>> {
+  const unique = [...new Set(paths)].filter((path) => !found.has(path));
   for (let i = 0; i < unique.length; i += CONTENT_AT_ONCE) {
     await Promise.all(unique.slice(i, i + CONTENT_AT_ONCE).map(async (path) => {
       try { found.set(path, (await ctx.memoryHub.read(path)).content); } catch { found.set(path, undefined); }
@@ -93,12 +93,13 @@ async function pageContentsOf(ctx: Pick<SolumContext, "memoryHub">, paths: reado
 
 /**
  * Keeps only the pages that the grant allows now (a search's hits, a timeline's entries, the resources of the list).
- * A `folders`/`all` scope is decided by path alone; a `tags` scope reads the page to see its front matter tags.
+ * A `folders`/`all` scope is decided by path alone; a `tags` scope reads the page to see its front matter tags. `seen` keeps what was
+ * read, for a caller that asks in steps.
  */
-export async function filterForestPages<T extends { path: string }>(ctx: Pick<SolumContext, "memoryHub">, gate: ForestGate, pages: readonly T[]): Promise<T[]> {
+export async function filterForestPages<T extends { path: string }>(ctx: Pick<SolumContext, "memoryHub">, gate: ForestGate, pages: readonly T[], seen?: Map<string, string | undefined>): Promise<T[]> {
   const { store, agent, grant } = gate;
   if (grant.scope.kind !== "tags") return pages.filter((page) => store.authorize(agent.id, { path: page.path }).allowed);
-  const contents = await pageContentsOf(ctx, pages.map((page) => page.path));
+  const contents = await pageContentsOf(ctx, pages.map((page) => page.path), seen);
   return pages.filter((page) => {
     const content = contents.get(page.path);
     return content !== undefined && store.authorize(agent.id, { path: page.path, content }).allowed;
@@ -154,10 +155,14 @@ export async function readForestPage(
 
 export type ForestSearchResult = { ok: true; hits: MemorySearchHit[] } | { ok: false; reason: string };
 
+/** Said instead of an empty list, which a model would take for a fact. It tells nothing of what is there. */
+const NO_PART_SEARCH = "This memory cannot be searched with access to some folders only, so this does not mean that nothing is there. Read a page by its path, list the dated entries with memory_timeline, or ask the user for access to all pages.";
+
 /**
  * Searches Memory Forest within the grant. A `folders` scope is passed to the memory as `only`, so a page outside it
- * is not read for the search; a `tags` scope filters the hits by their front matter afterwards. The grant is read
- * again after the search, so a revoke, switch-off or expiry while it ran returns nothing.
+ * is not read for the search. Of a `tags` scope only the front matter of a page can tell, so more hits are looked at until
+ * the limit is reached or none are left: better hits outside of it hide nothing. The grant is read again after each search,
+ * so a revoke, switch-off or expiry while it ran returns nothing.
  */
 export async function searchForest(
   ctx: Pick<SolumContext, "memoryHub">,
@@ -165,29 +170,59 @@ export async function searchForest(
   query: string,
   options: { limit?: number; layer?: MemoryLayer } = {},
 ): Promise<ForestSearchResult> {
-  const { store, agent, grant } = gate;
-  const only = grant.scope.kind === "folders" ? (path: string) => store.authorize(agent.id, { path }).allowed : undefined;
-  const hits = await ctx.memoryHub.search(query, {
-    ...(options.limit !== undefined && { limit: options.limit }), ...(options.layer !== undefined && { layer: options.layer }),
-    ...(only !== undefined && { only }),
-  });
-  const closed = forestClosedReason(store, agent);
-  if (closed) return { ok: false, reason: closed };
-  return { ok: true, hits: await filterForestPages(ctx, gate, hits) };
+  const { store, agent, grant } = gate, hub = ctx.memoryHub, layer = options.layer !== undefined && { layer: options.layer };
+  if (grant.scope.kind === "folders" && hub.active.searchesPart === false) return { ok: false, reason: NO_PART_SEARCH };
+  if (grant.scope.kind !== "tags") {
+    const only = grant.scope.kind === "folders" ? (path: string) => store.authorize(agent.id, { path }).allowed : undefined;
+    const hits = await hub.search(query, { ...(options.limit !== undefined && { limit: options.limit }), ...layer, ...(only !== undefined && { only }) });
+    const closed = forestClosedReason(store, agent);
+    return closed ? { ok: false, reason: closed } : { ok: true, hits: await filterForestPages(ctx, gate, hits) };
+  }
+  const wanted = options.limit ?? hub.retrieval?.(hub.activeKind).limit ?? 20, seen = new Map<string, string | undefined>();
+  for (let ask = wanted * 4, before = -1; ; ask *= 4) {
+    const hits = wanted ? await hub.search(query, { limit: ask, ...layer }) : [];
+    const closed = forestClosedReason(store, agent);
+    if (closed) return { ok: false, reason: closed };
+    const kept = await filterForestPages(ctx, gate, hits, seen);
+    // A connected forest can give fewer than it was asked for and still have more, so only a list that has stopped growing is the end.
+    if (kept.length >= wanted || hits.length < ask && hits.length === before) return { ok: true, hits: kept.slice(0, wanted) };
+    before = hits.length;
+  }
 }
 
-export type ForestTimelineResult = { ok: true; entries: MemoryTimelineEntry[] } | { ok: false; reason: string };
+export type ForestTimelineResult = { ok: true; entries: MemoryTimelineEntry[]; note?: string } | { ok: false; reason: string };
 
-/** Lists dated entries within the grant; the grant is read again after the wait. */
+export const TIMELINE_KEEP = ["newest", "oldest"] as const;
+const AT_ONCE = 64;
+
+/**
+ * Lists dated entries within the grant, in the order of time. With a limit, the newest ones of those that the agent may see, or the
+ * oldest when it asks for them, and `note` says that there are others. The grant is read again after the wait.
+ */
 export async function timelineForest(
   ctx: Pick<SolumContext, "memoryHub">,
   gate: ForestGate,
-  options: { since?: string; until?: string; subject?: string; limit?: number; signal?: AbortSignal } = {},
+  { limit, keep = "newest", ...options }: { since?: string; until?: string; subject?: string; limit?: number; keep?: typeof TIMELINE_KEEP[number]; signal?: AbortSignal } = {},
 ): Promise<ForestTimelineResult> {
-  const entries = await ctx.memoryHub.timeline(options);
+  let incomplete = false;
+  // Only with access to all pages can the memory cut the list itself. Otherwise what the agent may not see would take up places.
+  const cut = limit !== undefined && keep === "newest" && gate.grant.scope.kind === "all" && { newest: true, limit: limit + 1, onIncomplete: () => { incomplete = true; } };
+  const all = await ctx.memoryHub.timeline({ ...options, ...cut });
   const closed = forestClosedReason(gate.store, gate.agent);
   if (closed) return { ok: false, reason: closed };
-  return { ok: true, entries: await filterForestPages(ctx, gate, entries) };
+  // Stable, so that the entries of one day stay as the memory has them.
+  const found = all.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  if (limit === undefined) return { ok: true, entries: await filterForestPages(ctx, gate, found) };
+  const seen = new Map<string, string | undefined>(), entries: MemoryTimelineEntry[] = [];
+  for (let at = 0; at < found.length && entries.length <= limit; at += AT_ONCE) {
+    const part = keep === "oldest" ? found.slice(at, at + AT_ONCE) : found.slice(Math.max(0, found.length - at - AT_ONCE), found.length - at), kept = await filterForestPages(ctx, gate, part, seen);
+    if (keep === "oldest") entries.push(...kept);
+    else entries.unshift(...kept);
+  }
+  const more = entries.length > limit, some = incomplete ? "The memory took too long to give all of them, so some can be missing." : "";
+  const others = keep === "oldest" ? `These are the oldest entries, ${limit} at most. There are newer ones: ask with a later since, or without keep for the newest.` : `These are the newest entries, ${limit} at most. There are older ones: ask with an earlier until, or with keep "oldest".`;
+  const note = [more ? others : "", some].filter(Boolean).join(" ");
+  return { ok: true, entries: keep === "oldest" ? entries.slice(0, limit) : entries.slice(Math.max(0, entries.length - limit)), ...(note && { note }) };
 }
 
 /** What the permission log says of a decision: only these words, never a page path or its content. */

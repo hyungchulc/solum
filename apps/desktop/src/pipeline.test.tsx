@@ -72,6 +72,8 @@ const DEFAULT = ['Remove old captures', 'Shrink old capture pictures', 'Remove t
 const spoken = () => screen.getAllByRole('status').map(item => item.textContent).join(' ')
 
 it('shows what each step does, takes, gives and asks, before and after a run', async () => {
+  // The first page of a new memory is no note of the user, and its lines are not read.
+  await api.saveMemoryPage({ instance: data.memoryStatuses.find(({ kind }) => kind === data.activeMemorySystem)!.instance!, path: '05-daily/2026-01-02.md', content: '# 2026-01-02\n\n- Water the plants\n', seen: null })
   await show()
   expect(names()).toEqual(DEFAULT)
   const notes = within(card('Collect daily notes'))
@@ -79,7 +81,7 @@ it('shows what each step does, takes, gives and asks, before and after a run', a
   fireEvent.click(within(screen.getByRole('region', { name: 'Steps of Nightly Memory Maintenance' })).getByRole('button', { name: 'Run Now' }))
   await waitFor(() => expect(notes.getByText(/^Last run: /)).toBeTruthy())
   expect(notes.getByText('Done')).toBeTruthy()
-  expect(notes.getByRole('list', { name: 'What it counted' }).textContent).toMatch(/Daily notes 1.*Lines read 1/)
+  expect(notes.getByRole('list', { name: 'What it counted' }).textContent).toMatch(/Daily notes 2.*Lines read 1/)
   // Nothing was counted, so there is no number.
   const captures = within(card('Remove old captures'))
   expect(captures.queryByRole('list')).toBeNull(); expect(captures.getByText('Skipped')).toBeTruthy(); expect(captures.getByText(/^Skipped\. No number of days/)).toBeTruthy()

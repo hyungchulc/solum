@@ -22,7 +22,7 @@ it("lets the model distinguish same-title records from daily memory and read the
   JSON.stringify({answer:"4"}),
   JSON.stringify({tool:"search_memory",query:"Welcome to Solum "+day,layer:"daily"}),
   JSON.stringify({tool:"read_memory",source:"M1"}),
-  JSON.stringify({answer:"STALE EXCERPT MUST NOT BE SENT"}),
+  JSON.stringify({answer:"Changed. [M1]"}),
  ];
  writeFileSync(fake,`#!${process.execPath}
 const fs=require("node:fs"),file=${JSON.stringify(log)};
@@ -70,7 +70,7 @@ console.log(JSON.stringify({type:"result",is_error:false,result:${JSON.stringify
  expect((await send("What is 2 + 2?")).reply).toBe("4");
  expect(JSON.parse(readFileSync(log,"utf8"))).toHaveLength(5);
  // A direct file change after the selected read may not bump the adapter's
- // registry revision. It must not be forwarded as if it were still current.
+ // registry revision. It must not be forwarded as if it were still current: the page is read once more.
  const adapter=ctx.memoryHub.active,originalRead=adapter.read.bind(adapter);
  let reads=0;
  const read=vi.spyOn(adapter,"read").mockImplementation(async(...args)=>{
@@ -79,9 +79,11 @@ console.log(JSON.stringify({type:"result",is_error:false,result:${JSON.stringify
    return original;
  });
  try{
-   const failure=await send("Recheck today's Welcome to Solum memory.",502);
-   expect(failure.error).toMatch(/memory or model settings changed/i);
-   expect(JSON.parse(readFileSync(log,"utf8"))).toHaveLength(7);
+   expect((await send("Recheck today's Welcome to Solum memory.")).reply).toBe("Changed. [M1]");
+   const again=JSON.parse(readFileSync(log,"utf8")).slice(5);
+   expect(again).toHaveLength(3);
+   for(const {prompt} of again)expect(JSON.stringify(prompt.results)).not.toContain(actual);
+   expect(JSON.stringify(again[2].prompt.results)).toContain("Changed local fixture after read.");
    expect(reads).toBeGreaterThan(0);
  }finally{read.mockRestore();}
 

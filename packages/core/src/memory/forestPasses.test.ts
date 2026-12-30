@@ -98,10 +98,10 @@ describe.skipIf(!python)("a pass that goes well", () => {
     expect(asked.args.join(" ")).not.toMatch(/dangerously|bypass|acceptEdits|workspace-write|full-access/);
     if (model === "claude") {
       const flag = (name: string) => asked.args[asked.args.indexOf(name) + 1];
-      expect([flag("--tools"), flag("--setting-sources"), flag("--permission-mode"), flag("--allowedTools")]).toEqual(["", "", "dontAsk", ["forest", "list", "read", "write", "edit"].map((name) => `mcp__solum_forest__${name}`).join()]);
+      expect([flag("--tools"), flag("--setting-sources"), flag("--permission-mode"), flag("--allowedTools")]).toEqual(["", "", "dontAsk", ["forest", "list", "read", "write", "edit", "done"].map((name) => `mcp__solum_forest__${name}`).join()]);
       expect(asked.args).toEqual(expect.arrayContaining(["--strict-mcp-config", "--disable-slash-commands"])); expect(asked.args).not.toContain("--max-budget-usd");
     } else {
-      expect(asked.args).toEqual(expect.arrayContaining(["--ignore-user-config", "read-only", "features.shell_tool=false", "features.unified_exec=false", 'web_search="disabled"', 'mcp_servers.solum_forest.enabled_tools=["forest","list","read","write","edit"]']));
+      expect(asked.args).toEqual(expect.arrayContaining(["--ignore-user-config", "read-only", "features.shell_tool=false", "features.unified_exec=false", 'web_search="disabled"', 'mcp_servers.solum_forest.enabled_tools=["forest","list","read","write","edit","done"]']));
       expect(asked.args.at(-1)).toBe("-");
     }
     const [sent] = new SentLog(db).list().entries;
@@ -162,7 +162,11 @@ describe.skipIf(!python)("the tools", () => {
     // A name that no drive takes is its mistake, and not the end of the pass.
     for (const path of [`04 stm/${"x".repeat(300)}.md`, `04 stm/${"x/".repeat(500)}y.md`, "04 stm/a\u2028b.md", "04 stm/\u0085.md"]) expect(await tools.call("write", { path, text: "x" })).toMatchObject({ failed: true, text: expect.stringMatching(/^This is not a page/) });
     expect(stop).not.toHaveBeenCalled();
-    for (let at = 0; at < 500; at++) await tools.call("list", { folder: "05 daily" });
+    while (tools.calls < 500) await tools.call("list", { folder: "05 daily" });
+    // After its last call it can only say what is done, and that not for ever.
+    expect(await tools.call("write", { path: "04 stm/late.md", text: "x" })).toEqual({ failed: true, text: "There are no calls left. If what you wrote is whole, call done. Then end." });
+    expect([await tools.call("done", {}), stop.mock.calls]).toEqual([{ failed: false, text: "Taken note of." }, []]);
+    for (let at = 0; at < 10; at++) await tools.call("done", {});
     expect(stop.mock.calls[0]![0]).toMatchObject({ message: "The pass did not come to an end after 500 calls." });
   });
 });
@@ -422,13 +426,29 @@ describe.skipIf(!python)("the yes and the budget", () => {
 describe.skipIf(!python)("next to others in the same forest", () => {
   const during = (script: string) => act(`await write("04 stm/kiln.md", "# Kiln\\n\\nIt is red.\\n"); ${script} end("ok");`);
 
-  it("stops when somebody has changed, added or removed a page meanwhile, and their work stays", async () => {
-    for (const [script, path] of [
-      [`fs.writeFileSync(${JSON.stringify(file("04 stm/kiln.md"))}, "MY EDIT");`, "04 stm/kiln.md"], [`fs.writeFileSync(${JSON.stringify(file("04 stm/other.md"))}, "MY PAGE");`, "04 stm/other.md"], [`fs.rmSync(${JSON.stringify(file("05 daily/2026-12-28.md"))});`, "05 daily/2026-12-28.md"],
-    ] as const) { during(script); await expect(go()).rejects.toThrow(`nothing of it was put there: ${path}`); }
-    expect([readFileSync(file("04 stm/kiln.md"), "utf8"), readFileSync(file("04 stm/other.md"), "utf8"), existsSync(file("05 daily/2026-12-28.md"))]).toEqual(["MY EDIT", "MY PAGE", false]);
+  it("leaves out only the pages that somebody else has changed meanwhile, and the others go in", async () => {
+    const write = (path: string, text: string) => `fs.writeFileSync(${JSON.stringify(file(path))}, ${JSON.stringify(text)});`;
+    during(write("04 stm/kiln.md", "MY EDIT"));
+    expect(await go()).toEqual({ summary: "Pages that were left out, because they made something worse or somebody else has changed them meanwhile: 1. The log says which.\n0 of 1 days are done. It goes on the next time.", metrics: { daysLeft: 1 }, log: "Not put into the forest:\n04 stm/kiln.md: somebody else has changed it meanwhile\n\nok" });
+    expect(readFileSync(file("04 stm/kiln.md"), "utf8")).toBe("MY EDIT");
+    // The books of the forest have the lines of both, and the lists on the boards name the pages of both.
+    act(`await write("04 stm/bowl.md", "# Bowl\\n"); await write("04 stm/kiln.md", "MINE"); await use("forest", { args: ["move", "archive", "04 stm/old.md", "--reason", "x"] });
+      ${write("04 stm/other.md", "MY PAGE")} ${write("04 stm/kiln.md", "AGAIN")} fs.rmSync(${JSON.stringify(file("04 stm/away.md"))}); fs.mkdirSync(${JSON.stringify(file(".forest/archive"))}, { recursive: true });
+      ${write(".forest/archive/manifest.jsonl", '{"path":"04 stm/away.md"}\n')} ${write("03 mtm/board.md", "# Board\n\n## Leaves\n\n- 04 stm/kiln.md\n- 04 stm/old.md\n- 04 stm/other.md\n")} end("ok");`);
+    page("04 stm/old.md", "# Old\n"); page("04 stm/away.md", "# Away\n");
+    const { pages, log } = (await go())!;
+    expect(log).toContain("Not put into the forest:\n04 stm/kiln.md: somebody else has changed it meanwhile\n\nok");
+    expect(pages!.map(({ path, change }) => [path, change])).toEqual([["03 mtm/board.md", "changed"], ["04 stm/bowl.md", "added"], ["04 stm/old.md", "removed"]]);
+    const now = everything();
+    expect([now["04 stm/kiln.md"], now["04 stm/other.md"], now["04 stm/bowl.md"], now["04 stm/away.md"], now["04 stm/old.md"]]).toEqual(["AGAIN", "MY PAGE", "# Bowl\n", undefined, undefined]);
+    expect(now[".forest/archive/manifest.jsonl"]).toBe('{"path":"04 stm/away.md"}\n{"path":"04 stm/old.md"}\n');
+    expect(now["03 mtm/board.md"]).toBe("# Board\n\n## Leaves\n\n- 04 stm/bowl.md\n- 04 stm/kiln.md\n- 04 stm/other.md\n");
+    // A fault that somebody else has made meanwhile is not one of the pass.
+    during(`await write("04 stm/cup.md", "# Cup\\n"); ${write("04 stm/other.md", "BROKEN WRONG")}`);
+    expect(await go()).toMatchObject({ metrics: { pagesAdded: 1 } });
+    expect(readFileSync(file("04 stm/other.md"), "utf8")).toBe("BROKEN WRONG");
     // New turns come in all the time.
-    writeFileSync(file("04 stm/kiln.md"), "# Kiln\n");
+    writeFileSync(file("04 stm/kiln.md"), "# Kiln\n"); page("05 daily/2026-12-29.md", "It rained.\n");
     during(`fs.appendFileSync(${JSON.stringify(file("06 istm/solum/2026-12-28.jsonl"))}, "{}\\n");`);
     expect((await go())!.metrics.pagesChanged).toBeGreaterThan(0);
   });
@@ -446,6 +466,86 @@ describe.skipIf(!python)("next to others in the same forest", () => {
     expect([readFileSync(join(bin, "lock"), "utf8").trim(), atEnd]).toEqual(["free", "held"]);
     await vi.waitFor(() => expect(free()).toBe("free"));
     await expect((async () => { during(""); const [one, two] = [go(), go().catch((error: Error) => error.message)]; await one; return two; })()).resolves.toMatch("Another pass is at work");
+  });
+});
+
+describe.skipIf(!python)("a pass that does not fit into one night", () => {
+  const days = Array.from({ length: 30 }, (_, index) => `2027-01-${String(index + 1).padStart(2, "0")}`);
+  const raw = (day: string) => page(`06 istm/solum/${day}.jsonl`, `{"role":"owner","text":"Turn of ${day}"}\n`);
+  /** Works through the days that it was given, in their order, with three calls for each. */
+  const diligent = `const days = [...input.match(/the oldest first\\. .*?: (.*)\\./)[1].matchAll(/\\d{4}-\\d\\d-\\d\\d/g)].map(([day]) => day);
+    fs.appendFileSync(dir + "/given", JSON.stringify(days) + "\\n");
+    for (const day of days) {
+      const turns = await use("read", { path: "06 istm/solum/" + day + ".jsonl" }); if (/no (calls|time) left/.test(turns)) break;
+      await write("05 daily/" + day + ".md", "<!-- block: solum " + day + " -->\\n\\nIt was said. Raw: \`06 istm/solum/" + day + ".jsonl\`, lines 1–1.\\n"); await use("done", { day });
+    }
+    end("Done what I could.");`;
+  const night = (more: Partial<PassCall> = {}) => go("daily", more);
+  const written = () => days.filter((day) => existsSync(file(`05 daily/${day}.md`)));
+  beforeEach(() => { rmSync(file("06 istm/solum/2026-12-28.jsonl")); days.forEach(raw); });
+
+  it("brings more days in each night, the oldest first and none twice, until all are there", async () => {
+    passes = new ForestPasses(db, undefined, { lockSeconds: 0.2, calls: 50 }); act(diligent);
+    const nights = [await night(), await night()];
+    expect(nights.map((one) => one!.summary)).toEqual(["Added 17 pages, changed 0 and took out 0.\n17 of 30 days are done. It goes on the next time.", "Added 13 pages, changed 0 and took out 0."]);
+    expect([nights[0]!.metrics, nights[1]!.metrics]).toEqual([{ pagesAdded: 17, pagesChanged: 0, pagesRemoved: 0, daysLeft: 13 }, { pagesAdded: 13, pagesChanged: 0, pagesRemoved: 0 }]);
+    expect(written()).toEqual(days);
+    const writes = told().filter(({ name, isError }) => name === "write" && !isError);
+    expect(writes).toHaveLength(30);
+    // A few days for each request, and the model hears what it has left.
+    expect(json("given").map((given) => given.length)).toEqual([7, 7, 7, 7, 6]);
+    expect(json("asked")[0].input).toMatch(/You have \d+ calls and \d+ minutes\./); expect(told().some(({ text }) => /\n\[3 calls left\. Finish/.test(text))).toBe(true);
+    rmSync(join(bin, "asked"));
+    expect(await night()).toMatchObject({ summary: "Nothing is new there since the last time, so no model was asked." });
+    // New turns of one day are that day again, and no other.
+    writeFileSync(file(`06 istm/solum/${days[3]}.jsonl`), "{}\n{}\n"); act('fs.writeFileSync(dir + "/last", input); end("ok");');
+    await night(); expect(readFileSync(join(bin, "last"), "utf8")).toContain(`the oldest first. Do them in this order, and no others: ${days[3]}.\n`);
+  }, 60_000);
+
+  it("keeps what was finished when the limit comes in the middle of a page, and that page as it was", async () => {
+    page(`05 daily/${days[1]}.md`, "Before.\n");
+    passes = new ForestPasses(db, undefined, { lockSeconds: 0.2, calls: 4 });
+    act(`await write("05 daily/${days[0]}.md", "Whole.\\n"); await use("done", { day: "${days[0]}" }); await write("05 daily/${days[1]}.md", "Before.\\nHalf"); await write("05 daily/${days[2]}.md", "Half"); await use("edit", { path: "05 daily/${days[1]}.md", old: "Half", new: "Whole." }); end("ok");`);
+    expect(await night()).toMatchObject({ summary: "Added 1 pages, changed 0 and took out 0.\n1 of 30 days are done. It goes on the next time." });
+    expect([days[0], days[1], days[2]].map((day) => existsSync(file(`05 daily/${day}.md`)) && readFileSync(file(`05 daily/${day}.md`), "utf8"))).toEqual(["Whole.\n", "Before.\n", false]);
+    expect(json("commands").filter(([name]) => name === "check").length).toBeGreaterThan(1);
+  });
+
+  it("takes out only the page that makes something worse, and says which", async () => {
+    act(`await write("05 daily/${days[0]}.md", "Fine.\\n"); await use("done", { day: "${days[0]}" }); await write("05 daily/${days[1]}.md", "BROKEN\\n"); await use("done", { day: "${days[1]}" }); end("ok");`);
+    raw(days[0]!); for (const day of days.slice(2)) rmSync(file(`06 istm/solum/${day}.jsonl`));
+    const { summary, log } = (await night())!;
+    expect(summary).toMatch(/^Added 1 pages.*\nPages that were left out.*: 1\. The log says which\.\n1 of 2 days are done\./);
+    expect(log).toContain(`Not put into the forest:\n05 daily/${days[1]}.md: wikilink_not_up, it is broken`);
+    expect(written()).toEqual([days[0]]);
+  });
+
+  it("leaves whole parts when it is cut off between two of them or in the middle of one, and says so with the run", async () => {
+    act(diligent);
+    let parts = 0;
+    const results: string[] = [], done: PassCall["done"] = ({ summary }) => { if (++parts === 3) throw new Error("The power went out"); results.push(summary.split("\n")[0]!); };
+    expect(await night({ done })).toMatchObject({ metrics: { pagesAdded: 14, daysLeft: 16 }, problem: { key: "The pass went into the forest in part, and then it could not go on. {reason}", params: { reason: "The power went out" } } });
+    expect([results, written()]).toEqual([["Added 7 pages, changed 0 and took out 0.", "Added 14 pages, changed 0 and took out 0."], days.slice(0, 14)]);
+    // The next night goes on with the next day.
+    rmSync(join(bin, "given")); await night();
+    expect([json("given")[0][0], written()]).toEqual([days[14], days]);
+  }, 60_000);
+
+  it("is a failure only when two nights in a row bring nothing", async () => {
+    passes = new ForestPasses(db, undefined, { lockSeconds: 0.2, calls: 2 });
+    act('for (let at = 0; at < 4; at++) await use("list", {}); end("I looked around.");');
+    const first = await night(), second = await night();
+    expect(first).toMatchObject({ summary: "The pass came to its limit before anything was finished, so nothing was put into the forest. It tries again the next time.\n0 of 30 days are done. It goes on the next time.", metrics: { daysLeft: 30 } });
+    expect([first!.problem, second!.problem]).toEqual([undefined, { key: "The pass came to its limit before anything was finished, {count} nights in a row. Choose another model for this step, or look at its log.", params: { count: 2 } }]);
+    passes = new ForestPasses(db, undefined, { lockSeconds: 0.2 }); act(diligent);
+    expect((await night())!.problem).toBeUndefined();
+  }, 60_000);
+
+  it("does not ask about days that the page of the day names whole, or that an earlier version has filed", async () => {
+    for (const day of days.slice(2)) page(`05 daily/${day}.md`, `Said. Raw: \`06 istm/solum/${day}.jsonl\`, lines 1–1.\n`);
+    page(`05 daily/${days[1]}.md`, `Said. Raw: \`06 istm/solum/${days[1]}.jsonl\`, lines 2–3.\n`);
+    act(diligent); await night();
+    expect(json("given")).toEqual([[days[0], days[1]]]);
   });
 });
 

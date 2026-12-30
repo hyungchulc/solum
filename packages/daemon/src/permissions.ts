@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import {
   appPluginPermission, assertExecutionAllowed, channelPermission, CLI_NAMES, cliPermission, CliPermissionStore, listCliPresets, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
-  type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
+  type ChannelId, type CliPermissionCli, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type OneDb, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
@@ -13,7 +13,7 @@ const MEMORY_NAMES: Record<string, string> = { "memory-forest": "Memory Forest",
 type Found = Omit<Permission, "since" | "before" | "lastUsed" | "revision"> & { /** Known without the record. */ since?: string; lastUsed?: string };
 
 /** Everything that decides what a permission is, without what only says when it was made or used. */
-const REVISION_SKIP = new Set(["revision", "since", "before", "lastUsed", "tracked", "away"]);
+const REVISION_SKIP = new Set(["revision", "since", "maySince", "before", "lastUsed", "tracked", "away"]);
 function revisionOf(item: object): string {
   const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable)
     : value && typeof value === "object" ? Object.fromEntries(Object.keys(value as object).sort().map((key) => [key, stable((value as Record<string, unknown>)[key])]))
@@ -70,7 +70,7 @@ function devices({ devices, deviceServer }: SolumContext): Found[] {
   const { enabled, port, address, problem } = deviceServer.status(), all = devices.list(), level = enabled ? "on" : "off", lastUsed = all.map(({ lastSeenAt }) => lastSeenAt ?? "").sort().at(-1);
   return [
     ...(enabled ? [{ id: "devices", kind: "devices", name: "", level, place: address || `http://127.0.0.1:${port}`, ...(problem && { away: true as const }), tracked: true, ...(lastUsed && { lastUsed }) } as const] : []),
-    ...all.map(({ id, name, may, pairedAt, lastSeenAt }): Found => ({ id: devicePermission(id), kind: "device", name, level, may, since: pairedAt, ...(lastSeenAt && { lastUsed: lastSeenAt }), tracked: true })),
+    ...all.map(({ id, name, may, since, pairedAt, lastSeenAt }): Found => ({ id: devicePermission(id), kind: "device", name, level, may, maySince: since, since: pairedAt, ...(lastSeenAt && { lastUsed: lastSeenAt }), tracked: true })),
   ];
 }
 
@@ -175,6 +175,11 @@ export function permissionLog({ db }: SolumContext, page: { before?: number; lim
   return { entries: entries.map((entry) => ({ ...entry, name: servers.get(entry.subject) ?? (entry.capability === "change_solum" ? entry.name.replace(/^mcp_\w+:/, "") : entry.name) })), ...rest };
 }
 
+/** Takes back the yes that Home may search this memory plugin. */
+export function noLongerInHome(db: OneDb, id: string): void {
+  if (getSettings(db).memory.homePlugin === `custom:${id}`) updateSettings(db, { memory: { homePlugin: "" } });
+}
+
 async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
   const { db, memoryHub, forest } = ctx, [, id] = item.id.split(":") as [string, string], plugin = item.kind === "plugin";
   const key = plugin ? PLUGIN_DIRS_KEY : CONNECTED_DIRS_KEY;
@@ -197,6 +202,7 @@ async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
     return;
   }
   const kind = `custom:${id}` as const;
+  noLongerInHome(db, id);
   forest.begin();
   if (getSettings(db).memory.activeSystem === kind) updateSettings(db, { memory: { activeSystem: "memory-forest" } });
   if (memoryHub.activeKind === kind) await memoryHub.switchSystem("memory-forest");
