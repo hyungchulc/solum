@@ -5371,4 +5371,9 @@ export const ko = {
   "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "지금은 Solum이 모델을 고르고, 이 제공자의 모델을 쓰는 역할이 없습니다. “역할” 또는 채팅에서 이 모델을 고를 수 있습니다.",
   "You use this model already.": "이미 사용 중인 모델입니다.",
   "“{model}” is used now. {change}": "이제 “{model}”을(를) 사용합니다. {change}",
+  "Let Home search this memory": "Home에서 이 메모리 검색 허용",
+  "{name} is a plugin. Its program gets words of your questions and could send them on. Your yes is for this plugin alone, and never for a question that stays on this computer.": "{name}은(는) 플러그인입니다. 이 프로그램은 질문의 단어를 받으며 다른 곳으로 보낼 수도 있습니다. 허용은 이 플러그인에만 적용되고, 이 컴퓨터에만 두는 질문에는 적용되지 않습니다.",
+  "Home did not search your memory, because it is a plugin that you have not allowed there. You can allow it in Settings → Memory.": "메모리가 아직 허용하지 않은 플러그인이라서 Home에서 검색하지 않았습니다. 설정 → 메모리에서 허용할 수 있습니다.",
+  "Your memory was not searched, because it is a plugin and this question stays on this computer.": "메모리가 플러그인이고 이 질문은 이 컴퓨터에만 두는 것이라서 메모리를 검색하지 않았습니다.",
+  "The memory stopped responding while a page was read, so something may be missing here.": "페이지를 읽는 동안 메모리가 응답하지 않아서 빠진 내용이 있을 수 있습니다.",
 } satisfies Record<MessageKey, string>

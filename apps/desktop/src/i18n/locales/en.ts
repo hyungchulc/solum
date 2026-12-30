@@ -5369,5 +5369,10 @@ export const en = {
   "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.",
   "You use this model already.": "You use this model already.",
   "“{model}” is used now. {change}": "“{model}” is used now. {change}",
+  "Let Home search this memory": "Let Home search this memory",
+  "{name} is a plugin. Its program gets words of your questions and could send them on. Your yes is for this plugin alone, and never for a question that stays on this computer.": "{name} is a plugin. Its program gets words of your questions and could send them on. Your yes is for this plugin alone, and never for a question that stays on this computer.",
+  "Home did not search your memory, because it is a plugin that you have not allowed there. You can allow it in Settings → Memory.": "Home did not search your memory, because it is a plugin that you have not allowed there. You can allow it in Settings → Memory.",
+  "Your memory was not searched, because it is a plugin and this question stays on this computer.": "Your memory was not searched, because it is a plugin and this question stays on this computer.",
+  "The memory stopped responding while a page was read, so something may be missing here.": "The memory stopped responding while a page was read, so something may be missing here.",
 } as const
 export type MessageKey = keyof typeof en

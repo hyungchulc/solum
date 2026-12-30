@@ -5371,4 +5371,9 @@ export const ja = {
   "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "現在は Solum がモデルを選んでおり、このプロバイダーのモデルを使う役割はありません。このモデルは「役割」またはチャットで選べます。",
   "You use this model already.": "このモデルはすでに使われています。",
   "“{model}” is used now. {change}": "「{model}」を使うようになりました。{change}",
+  "Let Home search this memory": "ホームでこのメモリーの検索を許可",
+  "{name} is a plugin. Its program gets words of your questions and could send them on. Your yes is for this plugin alone, and never for a question that stays on this computer.": "{name} はプラグインです。そのプログラムは質問の言葉を受け取り、ほかへ送ることもできます。許可はこのプラグインだけに有効で、このコンピューターから出さない質問には使われません。",
+  "Home did not search your memory, because it is a plugin that you have not allowed there. You can allow it in Settings → Memory.": "メモリーがまだ許可していないプラグインのため、ホームでは検索しませんでした。設定 → メモリーで許可できます。",
+  "Your memory was not searched, because it is a plugin and this question stays on this computer.": "メモリーがプラグインで、この質問はこのコンピューターから出さないため、メモリーは検索しませんでした。",
+  "The memory stopped responding while a page was read, so something may be missing here.": "ページを読んでいる間にメモリーが応答しなくなったため、抜けている内容があるかもしれません。",
 } satisfies Record<MessageKey, string>

@@ -26,11 +26,14 @@ const OLD_NO_AI='No language model was used. Solum Local cannot choose search to
 export const isNoAi=({reply,modelUsed}:{reply:string;modelUsed?:string})=>modelUsed==='solum-local'&&(reply===OLD_NO_AI||(Object.values(NO_AI_TEXTS) as string[]).includes(reply))
 
 const PLACES={records:'Notes, tasks and events',captures:'Captures of the screen',meetings:'Meetings',memory:'Memory'} as const satisfies Record<LookPlace,MessageKey>
+type Look=NonNullable<ToolStep['looked']>[number]
+/** Why the memory was left out, which is not that it failed, or that it was lost on the way. */
+const WHY={not_allowed:'Home did not search your memory, because it is a plugin that you have not allowed there. You can allow it in Settings → Memory.',stays_here:'Your memory was not searched, because it is a plugin and this question stays on this computer.',read_on:'The memory stopped responding while a page was read, so something may be missing here.'} as const satisfies Record<NonNullable<Look['why']>,MessageKey>
 /** Where Solum looked for this answer. A place that failed once and was searched after that has been searched. */
-function looksOf(steps:readonly ToolStep[]=[]):{nothing:LookPlace[];failed:LookPlace[];keptBack:number} {
-  const looks=steps.flatMap(step=>step.looked??[]),places=(Object.keys(PLACES) as LookPlace[]).filter(place=>looks.some(look=>look.place===place))
+function looksOf(steps:readonly ToolStep[]=[]):{nothing:LookPlace[];failed:LookPlace[];why:NonNullable<Look['why']>[];keptBack:number} {
+  const all=steps.flatMap(step=>step.looked??[]),looks=all.filter(look=>!look.why),places=(Object.keys(PLACES) as LookPlace[]).filter(place=>looks.some(look=>look.place===place))
   const found=(place:LookPlace)=>looks.filter(look=>look.place===place&&look.found!==null)
-  return {nothing:places.filter(place=>found(place).length&&found(place).every(look=>!look.found)),failed:places.filter(place=>!found(place).length),keptBack:Math.max(0,...steps.map(step=>step.keptBack??0))}
+  return {nothing:places.filter(place=>found(place).length&&found(place).every(look=>!look.found)),failed:places.filter(place=>!found(place).length),why:[...new Set(all.flatMap(look=>look.why&&look.why in WHY?[look.why]:[]))],keptBack:Math.max(0,...steps.map(step=>step.keptBack??0))}
 }
 
 type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'>
@@ -73,6 +76,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}
     {!!answer.web?.searched.length&&!answer.web.pages.length&&<p className="chat-answer-warning">{t('The search named no page, so check this answer yourself.')}</p>}
     {!!looked.failed.length&&<p className="chat-answer-warning" role="status">{t('Could not look here, so something may be there all the same: {places}',{places:looked.failed.map(place=>t(PLACES[place])).join(' · ')})}</p>}
+    {looked.why.map(why=><p key={why} className="chat-answer-warning" role="status">{t(WHY[why])}</p>)}
     {!count&&!!looked.nothing.length&&<p className="chat-answer-warning">{t('Looked here and found nothing that fits: {places}',{places:looked.nothing.map(place=>t(PLACES[place])).join(' · ')})}</p>}
     {toolWarnings.map((step,index)=><p key={index} className="chat-answer-warning">{step.server}: {step.tool} · {step.outcome==='failed'&&t('Failed. It may have changed something all the same.')}{step.takenBack&&' '+t('You took the permission back while it ran, so Solum stopped it.')}{step.withheld&&' '+t('This has words that you have excluded, so no model got it.')}</p>)}
     <div className="chat-answer-actions">
