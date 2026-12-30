@@ -278,6 +278,18 @@ No flag that skips permissions or the sandbox is ever used for a pass, whatever 
 
 The Memory view shows an author for each entry, and can show one author alone. That is a help to find something, and no proof. An agent that proposes a memory gives its name, model and session itself, and Solum only makes sure that it cannot pass for the user. In an Agent Memory Forest, the author is what the page says (`noted by <agent>`, or the mark before a block of a day), as long as the forest has an agent with that name. Everything else is "Unknown author", also when it was there before Solum kept authors, came with an import, or was written with another editor.
 
+## The user's own jobs
+
+A job of the user is a prompt that goes to a model by itself (`scheduler/ownJobs.ts`, `scheduler/ownRun.ts`), so it is saved only with a yes to exactly what it is.
+
+- **The yes.** solumd reads the job back with its next three times and a digest of all of it: name, prompt, model, times, zone, what it reads and where the answer goes. The digest comes back with the yes. When anything is another one by then, also a time that has passed, nothing is saved and the card is shown again. A change needs the same, for the version that was seen.
+- **From the conversation.** The assistant can only say that a message should be looked at. A second call then gets that message, the time and the zone, and nothing else: no earlier turn, no record, no page. What it writes down is checked like a job from the form, stands in the conversation as text, and does nothing. Which model runs the job is what the user has picked in the conversation, never what the reply says. With files or answers of tools in the message, with "Automatically propose Tasks" off, in safe mode and in incognito, nothing is proposed.
+- **What a run reads** is chosen by Solum before a model is asked: events and open tasks of the next 7 days, what is new since its last run (a week at most), and up to 8 records and 5 memory pages that match the prompt. Never what was on the screen, and not the notes of its own earlier runs. A record or page with words that the user excludes, or with what looks like a secret, is kept back and counted. A memory plugin is not asked.
+- **What it can do.** It is one request without tools, web and rules. The answer becomes a note (`tool_output`), a notice, or both, and stays with the run. Text that it has read can make the answer wrong. It cannot make it do anything.
+- **Limits** are looked at right before the request goes out: "Keep Home chats on this computer", private mode, the budget, the part of a limit that the user keeps, and excluded words in the whole request. Incognito stops a run in the middle, and leaves no note.
+- **Once is once.** A time is used up before the run begins, so a crash loses that run and repeats none. A job for a single time is off from then on.
+- Agents over MCP do not see these jobs and cannot run them. A backup brings them back switched off, all of them. Sync leaves them on their device.
+
 ## What is allowed, and taking it back
 
 - The Security view reads each permission from the feature that has it, and takes it back with the switch of that feature (`packages/daemon/src/permissions.ts`). There is no second list of permissions that could say something else. To allow more, the user goes to the feature. Rules for what has no switch are in the [permission store](permissions.md), and on the same list.
