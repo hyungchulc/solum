@@ -232,7 +232,7 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "agent_asks",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
   "extension_places",
-  // What was last read of each file of a calendar: marks of its server, without a word of an event.
+  // What was last read of each file of a calendar: marks of its server, and the titles of a few events that could not be read.
   "calendar_files",
   // What is still to go to a calendar, and answers about deleted events: about this computer and its server.
   "calendar_event_writes",
