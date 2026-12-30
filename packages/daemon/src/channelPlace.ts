@@ -1,4 +1,5 @@
-import { evaluateIngestFilter, getSettings, hasExcludedWords, LOCAL_MODEL, placeOf, privateMode, settingsToExclusionRules, type AskedInChat, type OneDb } from "@solum/core";
+import { getSettings, hasExcludedWords, LOCAL_MODEL, placeOf, privateMode, type AskedInChat, type OneDb } from "@solum/core";
+import type { SourceFilter } from "./homeSources.js";
 
 /** Written longer ago than this, the model has to know when. */
 const LONG_AGO_MS = 5 * 60_000;
@@ -35,12 +36,14 @@ export const INCOGNITO_SITUATION = "This chat is incognito, and Solum saves noth
 /** While the user keeps Home on this computer, or lets only models here answer, what is in One DB does not go into a messenger either. */
 export const recordsMayLeave = (db: OneDb): boolean => !getSettings(db).privacy.homeLocalOnly && !privateMode(db).localOnly;
 
-/** Not from an app and not with words that the user excludes, also when it was saved before they did. */
-export const mayGoToMessenger = (db: OneDb) => {
-  const rules = settingsToExclusionRules(getSettings(db));
-  return ({ title, type, app }: { title: string; type: string; app?: string }, text: string): boolean =>
-    (type !== "capture" || evaluateIngestFilter({ kind: "capture", title, body: text, ...(app !== undefined && { appName: app }) }, rules).allowed) && !hasExcludedWords(db, [title, text]);
-};
+/**
+ * Nothing with a word that the user excludes, also when it was saved before they did. On Home that counts for what is on the screen and
+ * said in meetings. Here it counts for notes and memory pages too, because the answer goes on to somebody else's service.
+ */
+export const mayGoToMessenger = (db: OneDb): SourceFilter => (title, text) => !hasExcludedWords(db, [title, text]);
+
+/** Whether a line is of another day than this one, so that “today” in it means that day. */
+export const fromEarlierDay = ({ lines, now }: Pick<AskedInChat, "lines" | "now">): boolean => lines.some(({ sentAt }) => new Date(sentAt).toDateString() !== new Date(now).toDateString());
 
 /** Whether only a model on this computer gets what this one is asked. Nobody knows that of Auto before it has picked. */
 export const answersHere = async (db: OneDb, modelId: string): Promise<boolean> =>

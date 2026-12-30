@@ -5,6 +5,7 @@ import path from "node:path";
 import { updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { fromEarlierDay, messengerSituation } from "./channelPlace.js";
 
 const PASSWORD = "made-up password";
 const OWNER = "owner@example.com";
@@ -188,11 +189,11 @@ describe("what a messenger can read", () => {
     expect(mac.sent.at(-1)!.message).toBe("Plain answer");
   });
 
-  it("leaves out what a rule excludes, also as a number", async () => {
+  it.each([{ tool: "search_records", query: "heron" }, { tool: "search_everything", queries: ["heron"] }])("leaves out what a rule excludes, also as a number, with %j", async (search) => {
     ctx.db.createRecord({ type: "note", title: "Heron facts", body: "They stand on one leg", provenance: "user_direct" });
     ctx.db.createRecord({ type: "note", title: "Heron club login", body: "The verification code is 4417", provenance: "user_direct" });
     ctx.db.createRecord({ type: "capture", title: "Heron account", body: "heron balance", properties: { appName: "1Password" }, provenance: "user_direct" });
-    const prompts = await fakeModel({ heron: { tool: "search_records", query: "heron" } });
+    const prompts = await fakeModel({ heron: search });
     await connect({ records: true });
     mac.write("What about the heron?");
     await check();
@@ -234,6 +235,16 @@ describe("what a messenger can read", () => {
     expect(next).not.toContain("hours ago");
     // What a model of this computer has said is another matter: see the next chat with one elsewhere.
     expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM conversation_turns WHERE message LIKE '%workshop%'").get()!.n).toBe(0);
+  });
+
+  it("tells the model that “today” in a message of yesterday is not today", () => {
+    const now = new Date(2026, 11, 30, 9).getTime(), late = [{ text: "Still on for tonight?", sentAt: new Date(2026, 11, 29, 22).getTime() }];
+    expect(messengerSituation({ lines: late, now, records: true })).toMatch(/It is now Wednesday.*30 December 2026.*09:00.*\nThe message was not written now, but on Tuesday.*29 December 2026.*22:00, 11 hours ago/s);
+    expect([fromEarlierDay({ lines: late, now }), fromEarlierDay({ lines: [{ sentAt: now - 60_000, text: "" }], now })]).toEqual([true, false]);
+    const two = messengerSituation({ lines: [...late, { text: "Hello?", sentAt: now - 1000 }], now, records: false });
+    expect(two).toMatch(/- line 1: Tuesday.*11 hours ago\n- line 2: Wednesday/);
+    expect(two).toContain("You do not see the tasks, events and notes");
+    expect(messengerSituation({ lines: [{ text: "Hi", sentAt: now - 60_000 }], now, records: true })).not.toContain("ago");
   });
 
   it("keeps what a model on this computer has said from one elsewhere", async () => {
