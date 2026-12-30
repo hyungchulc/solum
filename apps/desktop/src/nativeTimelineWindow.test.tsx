@@ -95,7 +95,7 @@ describe('protected native timeline window',()=>{
     const surface=()=>screen.getByRole('application',{name:'Picture of the screen to draw on'}),question=()=>screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Message Solum'})
     const pointer=(type:'pointerDown'|'pointerMove'|'pointerUp'|'pointerCancel',clientX=0,clientY=0)=>fireEvent[type](surface(),{clientX,clientY,button:0,pointerId:1})
     const circle=()=>{pointer('pointerDown',200,100);pointer('pointerMove',600,100);pointer('pointerMove',600,300);pointer('pointerMove',200,300);pointer('pointerUp',200,300)}
-    const draw=async()=>{fireEvent.click(await screen.findByRole('button',{name:'Draw to ask'}));return surface()}
+    const draw=async()=>{const button=await screen.findByRole<HTMLButtonElement>('button',{name:'Draw to ask'});await waitFor(()=>expect(button.disabled).toBe(false));fireEvent.click(button);return surface()}
     const button=(name:string|RegExp)=>screen.getByRole<HTMLButtonElement>('button',{name})
     beforeEach(()=>{
       vi.mocked(api.timeline).mockResolvedValue({frames:[frame('bare','Words'),frame('silent','','p-silent'),frame('moment','Invented words','p-moment')],older:false,newer:false})
