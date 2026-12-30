@@ -5843,5 +5843,14 @@ export const en = {
   "Type what you want written": "Type what you want written",
   "What the window in front showed": "What the window in front showed",
   "What you had selected": "What you had selected",
+  "{name} no longer lets Solum in": "{name} no longer lets Solum in",
+  "{name} is not working": "{name} is not working",
+  "Since {time}. Only you can fix this.": "Since {time}. Only you can fix this.",
+  "Since {time}. Solum goes on trying.": "Since {time}. Solum goes on trying.",
+  "Messages there get no answer.": "Messages there get no answer.",
+  "Nothing new has come in since {time}, so what you see of it can be out of date.": "Nothing new has come in since {time}, so what you see of it can be out of date.",
+  "Out of reach now: {services}.": "Out of reach now: {services}.",
+  "Its tools cannot be used until then.": "Its tools cannot be used until then.",
+  "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}” was last read {time}. What has changed there since is missing here.",
 } as const
 export type MessageKey = keyof typeof en

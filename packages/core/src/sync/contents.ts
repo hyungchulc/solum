@@ -68,6 +68,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "workspace_layouts",
   // Connector states: a sign-in and a granted scope count only on the device where the user gave them (#521).
   "connector_accounts", "connector_services",
+  // Which of them has stopped, and since when: about the connections of this device (#721).
+  "connection_outages",
   // Files picked in the Google Drive Picker: the pick belongs to the Google connection of this device (#521).
   "drive_picked_files",
   // Connection broker grants: a yes to an agent counts only where and while it was given (#521).

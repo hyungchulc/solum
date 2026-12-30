@@ -16,6 +16,7 @@ import { Slack } from "./slack.js";
 import { Telegram } from "./telegram.js";
 import { plainMarkdown } from "../markdown.js";
 import { reasonOf, textOf, told, type SolumText } from "../texts.js";
+import { Outages } from "../connectors/outages.js";
 
 export type ChannelId = ChannelAdapterInfo["id"];
 
@@ -112,6 +113,7 @@ export class ChannelRuntime {
   private readonly problems = new Map<ChannelId, { error: Error; reply?: Error }>();
   private readonly checked = new Map<ChannelId, string>();
   private readonly sent: SentLog;
+  private readonly outages: Outages;
   /** Connections that stay open between checks. Each one belongs to one consent. */
   private readonly live = new Map<ChannelId, { consent: string; connector: ChannelConnector }>();
   /** Messengers that could not be reached. They are asked less and less often, until one answers or something says that it is worth a try. */
@@ -129,6 +131,7 @@ export class ChannelRuntime {
   ) {
     this.credentials = new Credentials(db.workspaceDir);
     this.sent = new SentLog(db, () => new Date(now()));
+    this.outages = new Outages(db, now);
   }
 
   /** Whether this version can use the messenger at all. */
@@ -374,6 +377,7 @@ export class ChannelRuntime {
       this.hangUp(id);
       // Another process has just replaced or removed this connection.
       if (!this.isCurrent(id, connection)) return;
+      this.outages.stopped(id, connection.id, "sign_in");
       throw error;
     }
     const since = Math.max(connection.since, this.now() - TOO_OLD_MS), known = new Set<string>();
@@ -381,7 +385,7 @@ export class ChannelRuntime {
     const over = () => !this.isCurrent(id, connection) || isIncognito(this.db);
     // From the saved place each time, which moves only once all of it is dealt with. Says whether there was something new.
     const look = async () => {
-      const page = await connector.receive(connection.chat.id, connection.cursor, since, signal);
+      const page = await this.outages.watch(id, connection.id, signal, () => connector.receive(connection.chat.id, connection.cursor, since, signal));
       if (over()) return false;
       const fresh = this.fresh(id, connection, connector, page.messages, since).filter((message) => !known.has(message.id));
       // Asked again from the old place, Slack gives one that is behind the first, so that one stays unless there is more.
