@@ -160,6 +160,67 @@ jobs:
             fi
           done
 
+  windows:
+    name: Windows build and tests
+    needs: changes
+    runs-on: windows-latest
+    timeout-minutes: 30
+    # The first runs show what does not work on Windows yet, and nobody has to wait for that. #755 takes this line away and adds the job
+    # to `required`, as soon as everything here is settled.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The folder for temporary files has a short name of its own here, C:\Users\RUNNER~1\…, and Windows gives back the long one when it
+      # is asked for the real path. The one of the job has a single name, and goes with it.
+      - name: Use the temporary folder of the job
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      # Every step runs, whatever the one before it has said, so that one run shows everything.
+      - run: pnpm build
+        if: ${{ !cancelled() }}
+      - run: pnpm -r --no-bail run typecheck
+        if: ${{ !cancelled() }}
+      - run: pnpm --filter @solum/core test
+        if: ${{ !cancelled() }}
+      - run: pnpm --filter @solum/daemon test
+        if: ${{ !cancelled() }}
+      - run: pnpm --filter @solum/desktop test
+        if: ${{ !cancelled() }}
+      # Node looks for the files itself, because PowerShell does not.
+      - run: node --test "scripts/*.test.mjs"
+        if: ${{ !cancelled() }}
+      - name: Try the real Credential Manager with a made-up password
+        run: node scripts/check-windows-credentials.mjs
+        if: ${{ !cancelled() }}
+      # As on macOS, only when native files have changed.
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !cancelled() && needs.changes.outputs.native == 'true' }}
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !cancelled() && needs.changes.outputs.native == 'true' }}
+        with:
+          workspaces: |
+            apps/desktop/src-tauri
+            native/managed-launch
+      - name: Managed child Rust tests
+        run: cargo test --locked --manifest-path native/managed-launch/Cargo.toml
+        if: ${{ !cancelled() && needs.changes.outputs.native == 'true' }}
+      - run: cargo test --locked
+        if: ${{ !cancelled() && needs.changes.outputs.native == 'true' }}
+        working-directory: apps/desktop/src-tauri
+
   required:
     name: CI required
     needs: [changes, linux, website, rust, macos]
