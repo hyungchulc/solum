@@ -170,7 +170,8 @@ export function canInstall(id: string, { platform = process.platform, release: v
 export class AiInstaller {
   private now?: AiInstallState & { stop: AbortController; scope: string };
   private readonly tools: InstallTools;
-  private running?: Promise<void>;
+  private readonly running = new Set<Promise<void>>();
+  private closed = false;
 
   constructor(tools: Partial<InstallTools> = {}) {
     this.tools = { fetch, home: homedir(), platform: process.platform, release: release(), arch: process.arch, codesign: "/usr/bin/codesign", ...tools };
@@ -212,13 +213,15 @@ export class AiInstaller {
   }
 
   private begin(id: InstallableId, step: AiInstallStep, work: (now: NonNullable<AiInstaller["now"]>) => Promise<AiInstallStep>, scope?: string): AiInstallState {
+    if (this.closed) throw told(Error, "Job is not started any more, because Solum is closing.");
     this.claim(scope);
     if (this.busy) throw told(Error, "Another AI is being installed. Wait until that is done, or stop it.");
     const now = this.now = { id, step, run: randomUUID(), stop: new AbortController(), scope: scope ?? "" };
-    this.running = work(now).then((end) => this.end(now, end), (error: unknown) => {
+    const running = work(now).then((end) => this.end(now, end), (error: unknown) => {
       if (now.stop.signal.aborted) this.end(now, "stopped");
       else this.end(now, "failed", textOf(error) ?? { key: "The installation stopped: {reason}", params: { reason: failureCode(error) } });
-    });
+    }).finally(() => this.running.delete(running));
+    this.running.add(running);
     return this.state(scope)!;
   }
 
@@ -226,7 +229,10 @@ export class AiInstaller {
   awaits(id: InstallableId, run: string, scope?: string): boolean { this.claim(scope); return this.now?.id === id && this.now.run === run && this.now.step === "installed"; }
   get busy(): boolean { return !!this.now && !ENDS.includes(this.now.step); }
   /** Whether an installation is under way for this workspace generation and account. */
-  busyFor(scope?: string): boolean { this.claim(scope); return this.busy; }
+  busyFor(scope?: string): boolean {
+    if (this.closed) throw told(Error, "Job is not started any more, because Solum is closing.");
+    this.claim(scope); return this.busy;
+  }
 
   /** What is there by then stays. One that has just been installed is not gone on with either. */
   stop(scope?: string): AiInstallState | null {
@@ -235,8 +241,14 @@ export class AiInstaller {
     else if (this.now?.step === "installed") this.now.step = "stopped";
     return this.state(scope);
   }
-  /** For the end of solumd, and for tests. */
-  async settled(): Promise<void> { await this.running; }
+  /** Permanently ends this owned installer; a late request cannot start a new detached program. */
+  async close(): Promise<void> {
+    this.closed = true;
+    this.discard();
+    await this.settled();
+  }
+  /** Wait for all runs, including a previous generation that was discarded while its cleanup was in flight. */
+  async settled(): Promise<void> { await Promise.all(this.running); }
 
   private end(now: NonNullable<AiInstaller["now"]>, step: AiInstallStep, problem?: SolumText) {
     now.step = step;
