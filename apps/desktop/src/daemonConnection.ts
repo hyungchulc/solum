@@ -4,9 +4,20 @@ import { initializeI18n, translate } from './i18n'
 export const usesManagedDaemon = () =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window && !import.meta.env.DEV
 
-const reasons=['not-bundled','startup-failed','workspace-unavailable','port-unavailable','launch-timeout','launch-rejected','child-exited','child-state-unknown','health-unavailable','health-proof-rejected','health-response-invalid','health-proof-timeout','health-connect-unavailable','health-handshake-unavailable','health-proof-setup-unavailable','health-proven-stream-unavailable','health-proven-request-failed','health-proven-stream-timeout','health-admission-rejected','health-timed-out','exited','unsupported'] as const
+const reasons=['not-bundled','startup-failed','workspace-unavailable','port-unavailable','launch-timeout','launch-rejected','already-running','child-exited','child-state-unknown','health-unavailable','health-proof-rejected','health-response-invalid','health-proof-timeout','health-connect-unavailable','health-handshake-unavailable','health-proof-setup-unavailable','health-proven-stream-unavailable','health-proven-request-failed','health-proven-stream-timeout','health-admission-rejected','health-timed-out','exited','unsupported'] as const
 export type ManagedReason=(typeof reasons)[number]
-export type ManagedStatus = { state:'starting'|'ready'|'unavailable'; reason?:ManagedReason }
+const steps=['lock','restore','exchange','database','recover','open','memory','start'] as const
+export type StartStep=(typeof steps)[number]
+export type StartProgress={step:StartStep;done?:number;total?:number;percent?:number;seconds:number}
+export type ManagedStatus = {
+  state:'starting'|'ready'|'unavailable'; reason?:ManagedReason
+  /** What the start is doing, or where it stopped. */
+  progress?:StartProgress
+  /** The service that still has the workspace. `canEnd` only when the native side has proved that it is one of this app. */
+  earlier?:{since:string;canEnd:boolean}
+  /** A restore that has not moved anything yet. */
+  restore?:{id:string;createdAt:string}
+}
 const unavailable:ManagedStatus={state:'unavailable'}
 let status:ManagedStatus=unavailable, generation=0, statusCheck=0
 const listeners=new Set<()=>void>(), pending=new Set<()=>void>()
@@ -20,7 +31,7 @@ export const packagedDaemonUnavailable=()=>usesManagedDaemon()&&status.state!=='
 export const connectionUnavailable=()=>new Error(translate(initializeI18n().getSnapshot().locale,'Packaged workspace connection unavailable'))
 
 function publish(next:ManagedStatus) {
-  if(next.state===status.state&&next.reason===status.reason)return
+  if(JSON.stringify(next)===JSON.stringify(status))return
   if(status.state==='ready'&&next.state!=='ready') {
     generation++
     for(const abandon of [...pending])abandon()
@@ -30,12 +41,21 @@ function publish(next:ManagedStatus) {
 }
 export function resetManagedDaemon() { statusCheck++;publish(unavailable) }
 const invokeNative=async()=> (await import('@tauri-apps/api/core')).invoke
+const only=(value:object,...keys:string[])=>Object.keys(value).every(key=>keys.includes(key))
+const isObject=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'
+const isCount=(value:unknown)=>value===undefined||Number.isSafeInteger(value)&&(value as number)>=0
+const isTime=(value:unknown)=>typeof value==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)&&!Number.isNaN(Date.parse(value))
 function checkedStatus(value:unknown):ManagedStatus {
-  if(!value||typeof value!=='object'||Object.keys(value).some(key=>key!=='state'&&key!=='reason'))return unavailable
-  const {state,reason}=value as Partial<ManagedStatus>
+  if(!isObject(value)||!only(value,'state','reason','progress','earlier','restore'))return unavailable
+  const {state,reason,progress,earlier,restore}=value as Partial<ManagedStatus>
   if(state!=='starting'&&state!=='ready'&&state!=='unavailable')return unavailable
   if(reason!==undefined&&(state!=='unavailable'||!reasons.includes(reason)))return unavailable
-  return {state,...(reason!==undefined&&{reason})}
+  if(state==='ready'&&(progress||earlier||restore))return unavailable
+  if(progress!==undefined&&(!isObject(progress)||!only(progress,'step','done','total','percent','seconds')||!steps.includes(progress.step)||
+    ![progress.done,progress.total,progress.percent,progress.seconds].every(isCount)||progress.seconds===undefined))return unavailable
+  if(earlier!==undefined&&(!isObject(earlier)||!only(earlier,'since','canEnd')||reason!=='already-running'||!isTime(earlier.since)||typeof earlier.canEnd!=='boolean'))return unavailable
+  if(restore!==undefined&&(!isObject(restore)||!only(restore,'id','createdAt')||typeof restore.id!=='string'||!/^ready-[0-9a-f-]{36}$/.test(restore.id)||!isTime(restore.createdAt)))return unavailable
+  return {state,...(reason!==undefined&&{reason}),...(progress&&{progress}),...(earlier&&{earlier}),...(restore&&{restore})}
 }
 /** Status contains no endpoint or credential. A missing/failed native method remains closed. */
 let retryInFlight:Promise<void>|undefined
@@ -70,14 +90,19 @@ export async function managedLastError():Promise<LastError|undefined> {
 
 /** Explicit main-window retry. Native refuses a live or already starting
  * host, and repeats its owned launch / receipt / proof with a new secret. */
-export function retryManagedDaemon():Promise<void> {
+export const retryManagedDaemon=()=>startAgain('managed_daemon_retry')
+/** Ends the service that the window has shown, by its start time, and starts Solum. Native proves again that it is that one. */
+export const endEarlierService=(since:string)=>startAgain('managed_daemon_end_earlier',{since})
+/** Calls off the restore that the window has shown, also while a start is still checking it. solumd does it first thing at its next start. */
+export const cancelWaitingRestore=(id:string)=>startAgain('managed_daemon_cancel_restore',{id},true)
+function startAgain(command:string,args?:Record<string,unknown>,alsoStarting=false):Promise<void> {
   if(retryInFlight)return retryInFlight
-  if(!usesManagedDaemon()||status.state!=='unavailable')return Promise.resolve()
+  if(!usesManagedDaemon()||status.state==='ready'||status.state==='starting'&&!alsoStarting)return Promise.resolve()
   const mine=++statusCheck
   publish({state:'starting'})
   let timer:ReturnType<typeof setTimeout>|undefined
   const attempt=Promise.race([
-    invokeNative().then(invoke=>invoke<unknown>('managed_daemon_retry')),
+    invokeNative().then(invoke=>args?invoke<unknown>(command,args):invoke<unknown>(command)),
     new Promise<unknown>(resolve=>{timer=setTimeout(()=>resolve(unavailable),2500)}),
   ]).then(value=>{if(mine===statusCheck)publish(checkedStatus(value))})
     .catch(()=>{if(mine===statusCheck)publish(unavailable)})

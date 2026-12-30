@@ -3,6 +3,7 @@ import { CalendarSync } from 'lucide-react'
 import { type CalendarAccountInfo, type TaskListChange, type TaskListInfo } from '../api'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
+import { useLedHere } from '../openedConnection'
 import { useI18n } from '../i18n'
 import type { MessageKey } from '../i18n/locales/en'
 import { StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
@@ -100,7 +101,8 @@ function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; cha
   // Some of them, so that the user can find them in the calendar.
   const unread = calendars.flatMap(one=>one.unreadNames).slice(0,NAMED)
   const remove = (records:'keep'|'trash') => run('remove',async()=>{ await api.removeCalendar(account.id,records);removed() })
-  return <article className="card space-y-3" aria-label={account.name}>
+  const led = useLedHere('calendar',account.id)
+  return <article className="card space-y-3" aria-label={account.name} ref={led} tabIndex={-1}>
     <div className="flex items-center gap-2 flex-wrap"><CalendarSync className="text-accent"/><h3 className="break-words min-w-0">{account.name}</h3>
       <StatusPill tone={!account.enabled?'neutral':problem?'destructive':'success'}>{t(!account.enabled?'Off':account.running?'Reading':problem?.signIn?'Sign-in needed':problem?'Did not answer':'Connected')}</StatusPill>
       <span className="ml-auto"><Toggle label={t('Read the calendars of {name}',{name:account.name})} checked={account.enabled} disabled={!!busy} onChange={enabled=>void change('switch',{enabled})}/></span></div>
