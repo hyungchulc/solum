@@ -132,14 +132,22 @@ is on; otherwise it refuses with a sign-in error before any call to Gmail.
 - **`search(query, { maxResults, pageToken })`** — a Gmail query (`q`), 1 to 50 results (default 10). Each hit is read
   with `format=metadata`: `From`, `To`, `Cc`, `Subject`, `Date`, the snippet (at most 300 characters) and labels. A
   hit that is gone (404) between the list and the read is left out.
-- **`readThread(threadId, { maxChars, maxMessageChars })`** — the whole thread (`format=full`, at most 100 messages and
-  4 MB of answer). Plain text is preferred over HTML; HTML is reduced to text without running or loading anything
-  (`transfer/html.ts`, script/style/head dropped, a block element ends a line). A part with a file name or an
+- **`readThread(threadId, { maxChars, maxMessageChars })`** — the whole thread (`format=full`, at most its 100 newest messages and
+  4 MB of answer), in the order of time. A part with a file name or an
   attachment id is an attachment: name, MIME type and size only, never its content.
-- **`readMessage(messageId)`** — one message, the same way.
+- **`readMessage(messageId, { maxMessageChars })`** — one message, with what it quotes. When there is no room for all of it, the lines marked with ">" go first.
+- **The text of a mail** is made in one place for every mail service, `connectors/mailText.ts` (#731):
+  - The plain part is preferred over the HTML one, unless it is empty, only says that the program cannot show HTML, or has less than a third of the
+    words of the HTML. HTML is reduced to text without running or loading anything (`transfer/html.ts`, script/style/head dropped, a block element ends a
+    line, a `blockquote` gets ">" in front of its lines).
+  - In a thread, what a message quotes of an earlier one is replaced by `[quoted text left out]`. A quote is known by ">" at its lines, by a line above it
+    such as "On … wrote:" (also in Korean, Japanese, German, French, Spanish and a few others), or by a copied head with "From:", "Sent:" and so on. It goes only when an earlier message of
+    this answer really has that text. A quote of a mail that is not there, a forwarded mail and everything uncertain stay, and so do answers between the quotes.
+  - Apple Mail gives a mail as text already, and one mail at a time for the user to read. It uses the same way from HTML to text, and leaves quotes where they are.
 - **Bounded excerpts.** At most 4,000 characters of one message (up to 50,000 when the caller asks) and at most 20,000
-  of a thread (up to 200,000); a thread's budget is shared in order, later messages get what is left. A cut text says
-  `truncated: true` and how many characters it had.
+  of a thread (up to 200,000). The newest message of a thread gets its room first, then the one before it, and so on. Unless the caller
+  gives `maxMessageChars`, the newest one can have up to 10,000. A cut text says
+  `truncated: true` and how many characters it had, and `cut` of the thread names the messages that are not there in full and says that `readMessage` has them.
 - **Everything is data.** Every result carries the provenance `mail`. The execution gate treats `mail` as untrusted:
   a message can never authorize a send or any other action, whatever it says.
 - **Not built:** drafts, sending, labels, attachments content, changes, push. `gmail.compose` and `gmail.send` are

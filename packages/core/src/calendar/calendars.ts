@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
+import { addColumn, type OneDb, type UpdateRecordInput } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { causeOf, Outages } from "../connectors/outages.js";
 import { isIncognito } from "../incognito/session.js";
@@ -10,8 +10,9 @@ import type { ExclusionRules, OneDbRecord } from "../types.js";
 import { CalDav, type Lookup } from "./caldav.js";
 import { freeEvent } from "./events.js";
 import { AGAIN, EventWriting, type CalendarPlace, type EventWritingChange, type EventWritingInfo, type Field, type Fields, type Written } from "./eventWriting.js";
+import { IcsFeed, type Feed } from "./feed.js";
 import { parseIcs, type IcsCalendar, type IcsEvent } from "./ics.js";
-import { CalendarError, digest, IcsFeed, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
+import { CalendarError, digest, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
 import { occurrencesOf, type Occurrence } from "./recurrence.js";
 import { TaskLists, type TaskListChange, type TaskListInfo } from "./taskLists.js";
 
@@ -43,7 +44,7 @@ CREATE TABLE IF NOT EXISTS calendars (
   synced_at TEXT,
   UNIQUE (account_id, href)
 );
--- A file of a calendar, with one event or a whole feed. None of its text is here.
+-- A file of a calendar, with one event or a whole feed. Of its text, only the titles of a few events that could not be read are here.
 CREATE TABLE IF NOT EXISTS calendar_files (
   calendar_id TEXT NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
   href TEXT NOT NULL,
@@ -52,6 +53,8 @@ CREATE TABLE IF NOT EXISTS calendar_files (
   again_at TEXT,
   unread INTEGER NOT NULL,
   withheld INTEGER NOT NULL,
+  -- Which ones of the unread, for the panel.
+  unread_names TEXT,
   PRIMARY KEY (calendar_id, href)
 ) WITHOUT ROWID;
 -- Which event became which record. It stays when the record goes, so that what the user has deleted does not come back.
@@ -80,6 +83,8 @@ const BACK = 90 * DAY, AHEAD = 180 * DAY;
 const ALWAYS = { from: -Infinity, to: Infinity };
 const EVERY_MS = 15 * 60_000, FIRST_WAIT_MS = 5 * 60_000, LONGEST_WAIT_MS = 6 * 3_600_000;
 const MOST_RECORDS = 10_000;
+/** How many of the events that could not be read are named. */
+const NAMED = 5;
 /** Who it was, in the history and in the trash. */
 export const CALENDAR_ACTOR = "calendar";
 
@@ -91,7 +96,11 @@ export interface CalendarInfo extends EventWritingInfo {
   events: number;
   /** Events that Solum could not read, or not all of them, and events or notes that the exclusion rules have kept out. */
   unread: number; withheld: number;
+  /** The first few of the unread ones, as far as something of them could be read. */
+  unreadNames: UnreadName[];
 }
+/** `date` is a day, `YYYY-MM-DD`. */
+export interface UnreadName { title?: string; date?: string }
 export interface CalendarAccountInfo {
   id: string; kind: CalendarKind; name: string; host: string; username?: string; enabled: boolean; lastOk?: string; nextAt?: string;
   problem?: { at: string; error: string; errorText?: SolumText; signIn?: boolean };
@@ -129,6 +138,7 @@ export class Calendars {
 
   constructor(private readonly db: OneDb, private readonly rules: () => ExclusionRules, private readonly options: { now?: () => Date; zone?: string; lookup?: Lookup } = {}) {
     db.sqlite.exec(TABLES);
+    addColumn(db, "calendar_files", "unread_names", "TEXT");
     this.credentials = new Credentials(db.workspaceDir, "credentials-calendar");
     this.trash = new RecordTrash(db);
     this.outages = new Outages(db, () => this.now().getTime());
@@ -147,7 +157,7 @@ export class Calendars {
       (SELECT COUNT(*) FROM calendar_events e JOIN records r ON r.id = e.record_id WHERE e.calendar_id = c.id) AS events,
       (SELECT COALESCE(SUM(unread), 0) FROM calendar_files f WHERE f.calendar_id = c.id) AS unread,
       (SELECT COALESCE(SUM(withheld), 0) FROM calendar_files f WHERE f.calendar_id = c.id) AS withheld
-      FROM calendars c WHERE account_id = ? ORDER BY name COLLATE NOCASE, id`);
+      FROM calendars c WHERE account_id = ? ORDER BY name COLLATE NOCASE, id`), names = sqlite.prepare("SELECT unread_names FROM calendar_files WHERE calendar_id = ? AND unread_names IS NOT NULL ORDER BY href LIMIT ?");
     const stopped = new Map(this.outages.list().filter(({ source }) => source === "calendar").map(({ account, since }) => [account, since]));
     return (sqlite.prepare("SELECT * FROM calendar_accounts ORDER BY created_at, id").all() as Row[]).map((row) => ({
       id: row.id as string, kind: row.kind as CalendarKind, name: row.name as string, host: row.host as string, enabled: !!row.enabled, running: this.running.has(row.id as string),
@@ -156,7 +166,8 @@ export class Calendars {
       ...(row.problem && { problem: JSON.parse(row.problem as string) as CalendarAccountInfo["problem"] }),
       calendars: (calendars.all(row.id!) as Row[]).map((one) => ({
         id: one.id as string, name: one.name as string, chosen: !!one.chosen, ...(one.synced_at && { syncedAt: one.synced_at as string }),
-        events: one.events as number, unread: one.unread as number, withheld: one.withheld as number, ...this.writing.info(one.id as string),
+        events: one.events as number, unread: one.unread as number, withheld: one.withheld as number,
+        unreadNames: (names.all(one.id!, NAMED) as Row[]).flatMap((file) => JSON.parse(file.unread_names as string) as UnreadName[]).slice(0, NAMED), ...this.writing.info(one.id as string),
       })),
       taskLists: this.taskLists.of(row.id as string),
     }));
@@ -192,7 +203,7 @@ export class Calendars {
   /** The address, or its name and password, as the user gave them, and what is there. */
   private async meet(kind: CalendarKind, address: string, username: string | undefined, password: string | undefined, signal: AbortSignal): Promise<{ secret: Secret; name?: string; calendars: FoundCalendar[] }> {
     if (kind === "ics") {
-      const url = typedAddress(address), { text } = (await new IcsFeed(url).read(signal))!, { name } = feedOf(text);
+      const url = typedAddress(address), { feed: { name } } = (await this.feedAt(url).read(signal))!;
       return { secret: { url: url.href }, ...(name && { name: name.slice(0, 80) }), calendars: [{ href: "", name: name?.slice(0, 200) || url.host }] };
     }
     if (!username || !password) throw told(TypeError, "Write your name at the calendar server and its password.");
@@ -215,6 +226,8 @@ export class Calendars {
     }
   }
 
+  private feedAt(url: URL) { return new IcsFeed(url, () => this.now().getTime() - BACK); }
+
   private secretOf(row: Row): Secret | undefined {
     const text = this.credentials.get(row.secret_file as string);
     return text === undefined ? undefined : JSON.parse(text) as Secret;
@@ -227,7 +240,7 @@ export class Calendars {
       error.signIn = true;
       throw error;
     }
-    return row.kind === "ics" ? new IcsFeed(new URL(secret.url)) : new CalDav(new URL(secret.url), { username: row.username as string, password: secret.password ?? "" }, secret.homes);
+    return row.kind === "ics" ? this.feedAt(new URL(secret.url)) : new CalDav(new URL(secret.url), { username: row.username as string, password: secret.password ?? "" }, secret.homes);
   }
 
   /** Another password, or for a subscription another address. What came in stays connected. */
@@ -422,8 +435,8 @@ export class Calendars {
       sqlite.prepare("UPDATE calendars SET token = ?, synced_at = ? WHERE id = ?").run(change.token, this.now().toISOString(), id);
       return;
     }
-    const save = (etag: string | null, again: string | null, unread: number, withheld: number) => sqlite.prepare(`INSERT INTO calendar_files VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT DO UPDATE SET etag = excluded.etag, again_at = excluded.again_at, unread = excluded.unread, withheld = excluded.withheld`).run(id, change.href, etag, again, unread, withheld);
+    const save = (etag: string | null, again: string | null, unread: number, withheld: number, names: UnreadName[] = []) => sqlite.prepare(`INSERT INTO calendar_files (calendar_id, href, etag, again_at, unread, withheld, unread_names) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT DO UPDATE SET etag = excluded.etag, again_at = excluded.again_at, unread = excluded.unread, withheld = excluded.withheld, unread_names = excluded.unread_names`).run(id, change.href, etag, again, unread, withheld, names.length ? JSON.stringify(names) : null);
     const links = sqlite.prepare("SELECT * FROM calendar_events WHERE calendar_id = ? AND href = ? AND gone = 0").all(id, change.href) as Row[];
     if ("gone" in change) {
       for (const link of links) this.toTrash(link, keep);
@@ -432,25 +445,27 @@ export class Calendars {
       return;
     }
     if ("missing" in change) { save(null, this.later(0), 1, 0); return; }
-    let file: IcsCalendar;
-    // A feed is all there is. One damaged event of a calendar is not, and it can be right again later.
-    try { file = change.href === "" ? feedOf(change.text) : parseIcs(change.text); } catch (error) {
-      if (change.href === "") throw error;
+    let file: Feed | IcsCalendar;
+    // One damaged event of a calendar can be right again later. A feed that is damaged as a whole does not get here.
+    try { file = "feed" in change ? change.feed : parseIcs(change.text); } catch {
       save(change.etag, this.later(AGAIN), 1, 0);
       return;
     }
-    const now = this.now().getTime(), window = { from: now - BACK, to: now + AHEAD }, groups = new Map<string, IcsEvent[]>(), unclear = new Set(file.skippedUids);
+    const now = this.now().getTime(), window = { from: now - BACK, to: now + AHEAD }, groups = new Map<string, IcsEvent[]>(), unclear = new Set(file.skipped?.map(({ uid }) => uid));
     // Some feeds leave the UID out. Such an event is another one when its time or its title changes.
     for (const event of file.events) { const uid = event.uid ?? `solum:${digest(event.start.value + event.summary)}`; groups.set(uid, [...groups.get(uid) ?? [], event]); }
+    const names: UnreadName[] = [], name = (one: UnreadName) => { const named = names.length < NAMED && this.nameOf(one, calendar); if (named) names.push(named); };
+    file.skipped?.forEach(name);
     let unread = file.skippedEvents, withheld = 0, room = MOST_RECORDS - Number(sqlite.prepare("SELECT COUNT(*) AS count FROM calendar_events WHERE calendar_id = ?").get(id)!.count);
     const here = this.zone(), present = new Set<string>(), verdicts = new Map<IcsEvent, Fields | null>();
     // What it takes to write its event, where the user lets Solum do that.
-    const mine = this.writing.on(id) ? this.writtenIn(file, change.text, change.etag, calendar) : undefined, single = mine && "event" in mine ? mine : undefined;
+    const mine = "text" in change && this.writing.on(id) ? this.writtenIn(file as IcsCalendar, change.text, change.etag, calendar) : undefined, single = mine && "event" in mine ? mine : undefined;
     const etag = mine && sqlite.prepare("SELECT etag FROM calendar_files WHERE calendar_id = ? AND href = ?").get(id, change.href)?.etag;
     let lasting = unread > 0;
     for (const [uid, events] of groups) {
       const { found, unclear: some } = occurrencesOf(events, single && sqlite.prepare("SELECT 1 FROM calendar_events WHERE calendar_id = ? AND uid = ? AND day = ''").get(id, uid) ? ALWAYS : window, here);
-      if (some) { unclear.add(uid); unread++; }
+      const about = events.find(({ recurrenceId }) => !recurrenceId) ?? events[0]!, unreadOne = () => { unread++; name({ title: about.summary, date: about.start.value }); };
+      if (some) { unclear.add(uid); unreadOne(); }
       lasting ||= some || found.length > 0 || events.some(({ recurrence }) => recurrence);
       // It has begun to repeat. The record is the first one of the row now.
       if (found[0]?.day && !found.some(({ day }) => !day)) sqlite.prepare("UPDATE OR IGNORE calendar_events SET day = ? WHERE calendar_id = ? AND uid = ? AND day = ''").run(found[0].day, id, uid);
@@ -466,7 +481,7 @@ export class Calendars {
         const { day } = occurrence, fields = fieldsOf(words, uid, occurrence), back = single && this.writing.mine(calendar, uid, single);
         const made = this.put({ calendar: id, uid, day, href: change.href, starts: occurrence.starts }, fields, kept, room > 0);
         back?.();
-        if (made === "new") room--; else if (made === "full") { unread++; break; }
+        if (made === "new") room--; else if (made === "full") { unreadOne(); break; }
       }
       if (mine) this.writing.saw(calendar, uid, mine, change.etag !== null && etag === change.etag);
     }
@@ -475,7 +490,7 @@ export class Calendars {
     for (const link of sqlite.prepare("SELECT * FROM calendar_events WHERE calendar_id = ? AND href = ? AND gone = 0").all(id, change.href) as Row[]) {
       if (!present.has(`${link.uid}\n${link.day}`) && !unclear.has(link.uid as string) && !unclear.has("") && Number(link.starts) >= over) this.toTrash(link);
     }
-    save(change.etag, lasting ? this.later(AGAIN) : null, unread, withheld);
+    save(change.etag, lasting ? this.later(AGAIN) : null, unread, withheld, names);
   }
 
   /** The event of a file as One DB has it, when Solum may write it. The server has to say which version this is, or one would be written over another. */
@@ -487,6 +502,12 @@ export class Calendars {
 
   private written(text: string, etag: string | null | undefined, calendar: CalendarPlace, own?: boolean): Written {
     try { return this.writtenIn(parseIcs(text), text, etag, calendar, own); } catch { return { held: 1 }; }
+  }
+
+  /** What is said of an event that could not be read. A title that the exclusion rules keep out is not shown here either. */
+  private nameOf({ title = "", date }: UnreadName, { host }: CalendarPlace): UnreadName | undefined {
+    const words = title.trim().slice(0, 100), shown = words && evaluateIngestFilter({ kind: "notification", site: host, title: words, body: "" }, this.rules()).allowed ? words : "";
+    return shown || date ? { ...(shown && { title: shown }), ...(date && { date: date.slice(0, 10) }) } : undefined;
   }
 
   /** What the exclusion rules let in: null for none of it, and without `body` when only that stays out. */
@@ -545,11 +566,6 @@ export class Calendars {
 }
 
 const fieldsOf = (words: Fields, uid: string, { day, startAt, endAt, zone }: Occurrence): Fields => ({ ...words, startAt, endAt: endAt ?? null, timeZone: zone ?? null, calendarEvent: `${uid} ${day}`.trim() });
-
-/** A whole subscription. A page that asks for a sign-in is none. */
-function feedOf(text: string): IcsCalendar {
-  try { return parseIcs(text.replace(/^\ufeff/, "")); } catch { throw told(CalendarError, "What is at this address is not a calendar that Solum can read."); }
-}
 
 /** Looks each minute which calendar is due. */
 export function startCalendars(calendars: Calendars, { intervalMs = 60_000 }: { intervalMs?: number } = {}): () => Promise<void> {
