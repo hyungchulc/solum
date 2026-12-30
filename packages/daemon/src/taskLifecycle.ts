@@ -289,9 +289,10 @@ export class TaskLifecycle {
     const answer=this.answerView(run,!!current&&!state);
     return {run,dispatch,start,payloads,...(answer&&{answer}),workerSummary,...(startBlocker&&{startBlocker}),...(reconciliation&&{reconciliation})};
   }
-  /** The last step: before the start what would be asked for and approved, and after it what became of it. */
+  /** The last step: before the start what would be asked for and approved, and after it what became of it. A Task that no chat
+   * began has nobody to tell. */
   private answerView(run:TaskAdmission,preview:boolean) {
-    const row=this.db.sqlite.prepare("SELECT answer_state,answer_why,answer_tokens,answer_cost_micros FROM task_api_starts WHERE run_id=?").get(run.id),payload=preview?taskAnswerPayload(this.db,run):undefined;
+    const row=this.db.sqlite.prepare("SELECT answer_state,answer_why,answer_tokens,answer_cost_micros FROM task_api_starts WHERE run_id=?").get(run.id),payload=preview&&run.conversationId?taskAnswerPayload(this.db,run):undefined;
     if(!payload&&!row?.answer_state)return;
     return {...(payload&&{payload}),...(row?.answer_state!=null&&{state:row.answer_state as TaskAnswerState}),...(typeof row?.answer_why==="string"&&{why:row.answer_why as TaskAnswerWhy}),
       ...(typeof row?.answer_tokens==="number"&&{tokens:row.answer_tokens,...(run.plan&&row.answer_tokens>run.plan.main.budget.maxTokens&&{overBudget:true as const})}),...(typeof row?.answer_cost_micros==="number"&&{costMicros:row.answer_cost_micros})};
