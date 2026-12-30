@@ -492,7 +492,6 @@ export const en = {
   "Reopen Timeline": "Reopen Timeline",
   "Review old conversation history": "Review old conversation history",
   "Clear conversation history": "Clear conversation history",
-  "Clear {conversations} conversations, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.": "Clear {conversations} conversations, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.",
   "Previous queued message for {model}": "Previous queued message for {model}",
   "Continue in Home chat": "Continue in Home chat",
   "Local search could not read some records.": "Local search could not read some records.",
@@ -4918,5 +4917,6 @@ export const en = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.",
   "Copies of meeting sound": "Copies of meeting sound",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.",
+  "Delete every chat in this workspace, not only the one shown here? That is {conversations} chats ({imported} of them imported from other apps) with {turns} questions and answers, {queued} queued messages, the unsent draft, and {files} files that were put into chats. This cannot be undone. Records with their files, memory and captures are kept.": "Delete every chat in this workspace, not only the one shown here? That is {conversations} chats ({imported} of them imported from other apps) with {turns} questions and answers, {queued} queued messages, the unsent draft, and {files} files that were put into chats. This cannot be undone. Records with their files, memory and captures are kept.",
 } as const
 export type MessageKey = keyof typeof en

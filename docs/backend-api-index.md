@@ -252,7 +252,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
 | POST | `/api/home/cancel` | yes | write | — | #385 | Cancels the running Home answer |
-| POST | `/api/home/reset` | yes | write | — | #385 | Resets the Home conversation |
+| POST | `/api/home/reset` | yes | write | — | #385 | Without a token, counts every chat, imported ones and their files; with it, deletes exactly those |
 | POST | `/api/chat` | cond. | write | — | — | Legacy chat endpoint; if the body carries `sessionId` the request needs `X-Solum-Request: 1` (403 otherwise) |
 | POST | `/api/chat/calls/:id` | — | write | — | #385 | Legacy chat: answers a pending tool call (refuses legacy Home owners) |
 | DELETE | `/api/chat/calls/:id` | — | write | — | #385 | Legacy chat: drops a pending tool call |

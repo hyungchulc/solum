@@ -206,7 +206,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             </div>
           </div>)}
           {(!!queue.length||legacyHistory)&&<section className="refresh-notice space-y-2" aria-label={t('Review old conversation history')}>
-            {resetPreview?<><p>{t('Clear {conversations} conversations, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.',{conversations:resetPreview.conversations,turns:resetPreview.turns,queued:resetPreview.queued})}</p>
+            {resetPreview?<><p>{t('Delete every chat in this workspace, not only the one shown here? That is {conversations} chats ({imported} of them imported from other apps) with {turns} questions and answers, {queued} queued messages, the unsent draft, and {files} files that were put into chats. This cannot be undone. Records with their files, memory and captures are kept.',{conversations:resetPreview.conversations,imported:resetPreview.imported,turns:resetPreview.turns,queued:resetPreview.queued,files:resetPreview.files})}</p>
               <button type="button" className="btn" disabled={resetBusy} onClick={()=>setResetPreview(undefined)}>{t('Cancel')}</button>
               <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear conversation history')}</button></>:<button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old conversation history')}</button>}
           </section>}

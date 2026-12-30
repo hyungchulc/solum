@@ -494,7 +494,6 @@ export const ko = {
   "Reopen Timeline": "타임라인 다시 열기",
   "Review old conversation history": "이전 대화 기록 검토",
   "Clear conversation history": "대화 기록 지우기",
-  "Clear {conversations} conversations, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.": "대화 {conversations}개, 메시지 교환 {turns}개, 대기 메시지 {queued}개와 전송하지 않은 초안을 지울까요? 기록, 메모리, 캡처 및 보관된 첨부 파일은 유지됩니다.",
   "Previous queued message for {model}": "{model}용 이전 대기 메시지",
   "Continue in Home chat": "홈 채팅에서 계속",
   "Local search could not read some records.": "일부 기록을 읽지 못했습니다.",
@@ -4920,4 +4919,5 @@ export const ko = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "확인하신 뒤에 이 선택이나 설치된 프로그램이 바뀌어서 아무것도 바꾸지 않았습니다. 프로그램을 다시 확인하십시오.",
   "Copies of meeting sound": "회의 소리의 복사본",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "중단된 받아쓰기가 녹음의 복사본을 작업 공간에 남겼습니다. Solum이 지우지 못했거나 Solum이 만든 것인지 확인하지 못했습니다. 이름은 “Solum 제거 준비”에 나옵니다. 직접 지우려면 먼저 Solum을 종료하십시오. 원래 녹음에는 영향이 없습니다.",
+  "Delete every chat in this workspace, not only the one shown here? That is {conversations} chats ({imported} of them imported from other apps) with {turns} questions and answers, {queued} queued messages, the unsent draft, and {files} files that were put into chats. This cannot be undone. Records with their files, memory and captures are kept.": "여기에 보이는 채팅만이 아니라 이 작업 공간의 모든 채팅을 삭제할까요? 채팅 {conversations}개(다른 앱에서 가져온 채팅 {imported}개 포함), 질문과 답변 {turns}개, 대기 메시지 {queued}개, 전송하지 않은 초안, 채팅에 넣은 파일 {files}개가 삭제됩니다. 되돌릴 수 없습니다. 기록과 기록의 파일, 메모리, 캡처는 유지됩니다.",
 } satisfies Record<MessageKey, string>

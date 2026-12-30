@@ -254,13 +254,15 @@ describe('Canonical Home conversation',()=>{
 
   it('offers a one-time preview for old history even when nothing is queued',async()=>{
     const daemon=mockHome('key',{legacyHistory:true,conversation:chat('a'),turns:[turn('Old fixture',{reply:'Old answer'})]})
-    const preview=vi.spyOn(api,'previewHomeReset').mockResolvedValue({token:'fixture-token',conversations:1,turns:1,queued:0})
+    const preview=vi.spyOn(api,'previewHomeReset').mockResolvedValue({token:'fixture-token',conversations:4,imported:3,turns:9,queued:0,files:2})
     const cleared=homeSnapshot('key',{legacyHistory:false})
     const reset=vi.spyOn(api,'confirmHomeReset').mockImplementation(async()=>{daemon.replace(cleared);return {cleared:true,state:cleared}})
     render(<HomeView {...props} selectModel={vi.fn()}/>)
     await screen.findByText('Old answer')
     await click('Review old conversation history')
     expect(preview).toHaveBeenCalledOnce()
+    // It says that older and imported chats go as well, and what else goes with them.
+    screen.getByText(/every chat in this workspace, not only the one shown here\? That is 4 chats \(3 of them imported from other apps\) with 9 questions and answers.* 2 files/)
     expect(reset).not.toHaveBeenCalled()
     await click('Clear conversation history')
     await waitFor(()=>expect(reset).toHaveBeenCalledExactlyOnceWith('fixture-token'))

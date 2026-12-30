@@ -494,7 +494,6 @@ export const ja = {
   "Reopen Timeline": "タイムラインを開き直す",
   "Review old conversation history": "過去のチャット履歴を確認",
   "Clear conversation history": "チャット履歴を消去",
-  "Clear {conversations} conversations, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.": "{conversations} 件のチャット、{turns} ターン、{queued} 件の待機中メッセージ、未送信の下書きを消去しますか？レコード、メモリ、キャプチャ、保存済みの添付ファイルは保持されます。",
   "Previous queued message for {model}": "{model} への以前の待機メッセージ",
   "Continue in Home chat": "ホームチャットで続ける",
   "Local search could not read some records.": "一部のレコードを読み込めませんでした。",
@@ -4920,4 +4919,5 @@ export const ja = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "表示後にこの選択かインストールされているプログラムが変わったため、何も変更しませんでした。プログラムをもう一度確認してください。",
   "Copies of meeting sound": "会議の音声のコピー",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "中断された文字起こしが、録音のコピーをワークスペースに残しています。Solum は削除できなかったか、自分が作ったものだと確認できませんでした。名前は「Solum の削除の準備」に表示されます。自分で削除する場合は、先に Solum を終了してください。元の録音には影響しません。",
+  "Delete every chat in this workspace, not only the one shown here? That is {conversations} chats ({imported} of them imported from other apps) with {turns} questions and answers, {queued} queued messages, the unsent draft, and {files} files that were put into chats. This cannot be undone. Records with their files, memory and captures are kept.": "ここに表示されているチャットだけでなく、このワークスペースのすべてのチャットを削除しますか？チャット {conversations} 件（うち他のアプリから取り込んだもの {imported} 件）、質問と回答 {turns} 件、待機中のメッセージ {queued} 件、未送信の下書き、チャットに入れたファイル {files} 件が削除されます。元に戻すことはできません。レコードとそのファイル、メモリ、キャプチャは残ります。",
 } satisfies Record<MessageKey, string>
