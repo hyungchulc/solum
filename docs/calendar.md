@@ -41,7 +41,8 @@ Each event is a record of kind `event` with the provenance `web`: title, start, 
   first, because most calendars ring by themselves. An event that the user has declined has the property `answer` with `declined` and is never told. Solum
   knows that only when the name at the server is the mail address of the guest, and never for a subscription. See blueprint.md, 3.5.1.1.
 - **Not understood**: another rule, `THISANDFUTURE`, an unknown zone, a damaged event. Nothing is guessed. Of such a row only the
-  first date comes in, what was here stays, and the panel says how many there are.
+  first date comes in, what was here stays, and the panel says how many there are and names up to five of them, by title and day. A title that the exclusion
+  rules keep out is not shown.
 - **Exclusion rules.** The keywords and the apps or sites for notifications count. When one is in the title or the place, the event
   stays out. When it is only in the notes, the event comes in without them, because many invitations to a call have a "passcode".
 - It is data. No job, model or agent starts because of an event.
@@ -165,7 +166,7 @@ has a document type, or is a list without the calendar itself counts as a failur
 | Table | What it has | Export |
 | --- | --- | --- |
 | `calendar_accounts`, `calendars` | host, name at the server, which are chosen, how the last run went | without addresses, tokens and the name of the file with the password |
-| `calendar_files` | ETags and when to read again | stays behind |
+| `calendar_files` | ETags, when to read again, and up to five titles and days of events that could not be read | stays behind |
 | `calendar_events` | which event is which record, and digests of the fields | which event is which record |
 | `calendar_writes` | what the user has allowed for each calendar | all but the count of missing events |
 | `calendar_event_writes` | what is still to go to a calendar, and answers about deleted events | stays behind |
@@ -174,9 +175,26 @@ has a document type, or is a list without the calendar itself counts as a failur
 
 All of them are in a backup. The password folder goes with the workspace when Solum is removed.
 
+## Reading a subscription
+
+An address that ends in `.ics` gives the whole calendar each time, from its first day on. `packages/core/src/calendar/feed.ts` reads it while it comes, event
+by event, and holds one line and one event at a time beside what it keeps (#732).
+
+- **What is over is passed over** and counts for nothing: an event that ended before the window, and a row whose end (`UNTIL`, or a `COUNT` that cannot reach
+  so far) is before it. When that is not certain, the event is kept, and `recurrence.ts` decides once all of it is there. So a row from 2015 is
+  right this week, with its exceptions, wherever in the file they are. Of rows that are over, up to 5,000 are remembered without their words, because one
+  of their dates can have been moved to next week. `VTIMEZONE` is not needed, so its place does not matter.
+- **One damaged event or line costs that event.** A line without a colon, a missing `END:VEVENT`, a date that does not exist: the others come in. Guests, files and
+  other properties that Solum does not use are not looked at. While an event without a readable UID is among the damaged ones, nothing that is missing counts as deleted.
+- **When it is refused**, the panel says why, in words of its own, and what was read before stays: more than 5,000 events that count, more than 20 million
+  letters in them, a file over 100 MB, one that takes longer than three minutes, one that stops in the middle, or no calendar at all, such as a page that asks for a sign-in. That
+  one is seen at its first line.
+- The addresses are checked as before, for each redirect. Of an answer that is no success, only the status is looked at.
+
 ## The parser
 
-`packages/core/src/calendar/ics.ts` parses an ICS subscription text (RFC 5545) into its events:
+`packages/core/src/calendar/ics.ts` has the rules for one event, for both ways of reading. `parseIcs` parses a whole text (RFC 5545), which is a file of a CalDAV
+account. It is strict, because such a file may be written back:
 
 - **Line unfolding** (RFC 5545 §3.1): a CRLF or LF line break followed by a space or tab continues the previous line.
 - **Properties and parameters**: quoted parameter values that contain `:` or `;` are kept whole. Text values unescape
@@ -204,7 +222,7 @@ All of them are in a backup. The password folder goes with the workspace when So
   must hold exactly one `VCALENDAR` with matching `BEGIN`/`END` pairs, a `VEVENT` must sit directly inside `VCALENDAR`
   (no nested events), only `VALARM` may sit inside a `VEVENT`, and properties must be inside a component — a broken
   structure throws `IcsParseError` instead of emitting partial events. A VEVENT with malformed fields is skipped and
-  counted in `skippedEvents`, so one bad entry does not drop the whole feed; a `VTODO` is read
+  counted in `skippedEvents`, so one bad entry does not drop the whole file; a `VTODO` is read
   in the same way and counted in `skippedTodos`; other components (`VTIMEZONE`, `X-…`) are ignored.
 
 ## What is not here yet

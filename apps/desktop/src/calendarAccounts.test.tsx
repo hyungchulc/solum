@@ -6,7 +6,7 @@ import { CalendarAccounts } from './components/CalendarAccounts'
 import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
-const one:CalendarInfo = {id:'w',name:'Work',chosen:false,events:0,unread:0,withheld:0,writes:false,readonly:false,takesNew:false,tells:false,onlyRead:0,refused:0,missing:0,asks:[]}
+const one:CalendarInfo = {id:'w',name:'Work',chosen:false,events:0,unread:0,unreadNames:[],withheld:0,writes:false,readonly:false,takesNew:false,tells:false,onlyRead:0,refused:0,missing:0,asks:[]}
 const account:CalendarAccountInfo = {id:'k',kind:'caldav',name:'iCloud',host:'caldav.icloud.com',username:'ann',enabled:true,running:false,calendars:[one],taskLists:[]}
 const api = {calendars:vi.fn(),addCalendar:vi.fn(),changeCalendar:vi.fn(),removeCalendar:vi.fn(),lookForCalendars:vi.fn(),syncCalendar:vi.fn()}
 const show = () => render(<WorkspaceApi value={api as unknown as Api}><CalendarAccounts/></WorkspaceApi>)
@@ -47,11 +47,11 @@ it('shows a calendar while it is read until it is done, with what was left out a
   await act(async()=>{ fireEvent.click(card.getByRole('checkbox',{name:/^Work/})) })
   expect(api.changeCalendar).toHaveBeenCalledWith('k',{calendar:'w',chosen:true})
   expect(card.getAllByText('Reading')).toHaveLength(2)
-  api.calendars.mockResolvedValue({accounts:[{...account,nextAt:'2026-12-29T10:00:00Z',lastOk:'2026-12-28T10:00:00Z',problem:{at:'',error:'Could not reach x.'},calendars:[{...one,chosen:true,events:12,unread:2,withheld:1}]}]})
+  api.calendars.mockResolvedValue({accounts:[{...account,nextAt:'2026-12-29T10:00:00Z',lastOk:'2026-12-28T10:00:00Z',problem:{at:'',error:'Could not reach x.'},calendars:[{...one,chosen:true,events:12,unread:3,unreadNames:[{title:'Dinner',date:'2026-03-10'},{date:'2026-03-11'},{title:'Swim'}],withheld:1}]}]})
   await act(()=>vi.advanceTimersByTimeAsync(1600))
   await waitFor(()=>card.getByText('Did not answer'))
   expect(card.getByRole('status').textContent).toMatch(/^Could not reach x\.Solum tries again at /)
-  card.getByText('Events: 12');card.getByText(/could not read in full: 2/);card.getByText(/whose notes they keep out: 1/);card.getByText(/^Last read/)
+  card.getByText('Events: 12');card.getByText(/could not read in full: 3/);card.getByText('Such as: “Dinner” 2026-03-10, 2026-03-11, “Swim”');card.getByText(/whose notes they keep out: 1/);card.getByText(/^Last read/)
   // Once it is done, nobody asks any more.
   await act(()=>vi.advanceTimersByTimeAsync(1600))
   const {length} = api.calendars.mock.calls

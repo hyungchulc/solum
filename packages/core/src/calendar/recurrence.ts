@@ -165,6 +165,37 @@ export function lengthOf(duration = ""): number {
   return (((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60_000 + seconds * 1000;
 }
 
+/** No zone is further away than this from UTC, with a day to spare. */
+const ANY_ZONE = 2 * DAY;
+/** An override can be about a day of the row that began before the window and still goes on in it. */
+const LONGEST = 40 * DAY;
+/** The most that one step of a rule takes, and how many steps can lie between two dates of a rule that has only these parts, such as the 31st or 29 February. */
+const STEPS = { DAILY: [1, 1], WEEKLY: [7, 1], MONTHLY: [31, 12], YEARLY: [366, 8] } as const;
+
+/**
+ * Whether nothing of an event can be in a window that begins at `from`, or later, seen without its zone and without the others of its UID. It is asked
+ * of each event of a calendar that can go back for decades, so it is quick, and false whenever it is not sure. `occurrencesOf` decides then.
+ */
+export function isOver(event: IcsEvent, from: number): boolean {
+  const start = wallOf(event.start), length = Math.max(event.end ? wallOf(event.end) - start : lengthOf(event.duration), event.allDay ? DAY : 0), before = (at: number) => at + length < from - ANY_ZONE;
+  if (!before(start) || event.unreadDates) return false;
+  // What follows from here on is changed too, and that is nothing that Solum can work out.
+  if (event.recurrenceId) return !event.recurrenceRange && wallOf(event.recurrenceId) < from - LONGEST;
+  if (event.extraDates?.some((date) => !before(wallOf(date)))) return false;
+  if (!event.recurrence) return true;
+  const rule = readRule(event.recurrence);
+  if (!rule) {
+    // Even of a rule that Solum does not know, the end is an end.
+    const until = /(?:^|;)UNTIL=(\d{4})(\d\d)(\d\d)/i.exec(event.recurrence);
+    return !!until && before(Date.UTC(Number(until[1]), Number(until[2]) - 1, Number(until[3]) + 1));
+  }
+  if (rule.until) return before(rule.until.at);
+  if (rule.count === Infinity || rule.months.length || rule.places.length || (rule.monthDays.length && rule.freq !== "MONTHLY")) return false;
+  if (rule.days.length && (rule.freq === "DAILY" || rule.freq === "YEARLY")) return false;
+  const [days, gaps] = STEPS[rule.freq];
+  return before(start + rule.count * rule.every * days * gaps * DAY);
+}
+
 /**
  * Everything of one UID that is in the window: `events` has the event itself and what replaces single occurrences of it. One that does
  * not repeat is in it however far ahead it is. `unclear` says that the zone or the rule is not known. Then nothing is guessed, and what

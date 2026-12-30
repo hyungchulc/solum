@@ -307,7 +307,7 @@ export class EventWriting {
       this.link(id, uid, href, mine, ready.after!);
       note("record_at = ?, held = 0, sent = 0, wish = NULL", at);
       // Without an ETag, the server may have made something else of it, and it is read once more.
-      sqlite.prepare("INSERT INTO calendar_files VALUES (?, ?, ?, ?, 0, 0) ON CONFLICT DO UPDATE SET etag = excluded.etag").run(id, href, next ?? null, new Date(now + AGAIN).toISOString());
+      sqlite.prepare("INSERT INTO calendar_files (calendar_id, href, etag, again_at, unread, withheld) VALUES (?, ?, ?, ?, 0, 0) ON CONFLICT DO UPDATE SET etag = excluded.etag").run(id, href, next ?? null, new Date(now + AGAIN).toISOString());
     });
     return true;
   }
