@@ -137,7 +137,7 @@ describe("Memory Forest over the agent inbox is closed by default (#524)", () =>
     await rpc(token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Pickle", version: "1" } });
     expect((await tool(token, "memory_read", { path: INDEX })).error).toMatchObject({ code: -32001, message: expect.stringContaining("no Memory Forest read permission") });
     // Still the one prompt for the inbox agent.
-    expect((await status()).prompts).toEqual([{ agentId: id, agentName: "Pickle", state: "asked", askedAt: expect.any(String) }]);
+    expect((await status()).prompts).toEqual([{ agentId: id, agentName: "Pickle", state: "asked", askedAt: expect.any(String), viaInbox: true }]);
 
     // Both logs carry the inbox agent id, the tool, the decision and no grant; actor "inbox". Never the page.
     const denied = audit().filter(({ allowed, action, target }) => !allowed && action === "agent_service_call" && target === "memory_read");
@@ -357,14 +357,14 @@ describe("Memory Forest proposals over the agent inbox (#524, Slice 8)", () => {
     for (const answer of disguised) expect(answer.error, JSON.stringify(answer)).toMatchObject({ code: -32001, message: expect.stringContaining("no Memory Forest read permission") });
     await rpc(token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Pickle", version: "1" } });
     expect((await propose(token)).error).toMatchObject({ code: -32001, message: expect.stringContaining("no Memory Forest read permission") });
-    expect((await status()).prompts).toEqual([{ agentId: id, agentName: "Pickle", state: "asked", askedAt: expect.any(String) }]);
+    expect((await status()).prompts).toEqual([{ agentId: id, agentName: "Pickle", state: "asked", askedAt: expect.any(String), viaInbox: true }]);
 
     // A second inbox agent stays closed even with the first one's id or name, and gets its own prompt.
     for (const args of [{}, { agent: id }, { agent: "Pickle" }, { agentId: id }]) {
       expect((await propose(muse.token, args)).error, JSON.stringify(args)).toMatchObject({ code: -32001, message: expect.stringContaining("no Memory Forest read permission") });
     }
     expect((await propose(muse.token, {}, clientInfo("Pickle"))).error).toMatchObject({ code: -32001 });
-    expect((await status()).prompts).toEqual(expect.arrayContaining([{ agentId: muse.id, agentName: "Muse", state: "asked", askedAt: expect.any(String) }]));
+    expect((await status()).prompts).toEqual(expect.arrayContaining([{ agentId: muse.id, agentName: "Muse", state: "asked", askedAt: expect.any(String), viaInbox: true }]));
     expect((await status()).prompts.map(({ agentId }) => agentId).sort()).toEqual([id, muse.id].sort());
     expect(await pendingProposals()).toEqual([]);
 

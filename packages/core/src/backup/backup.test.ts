@@ -629,6 +629,10 @@ describe("a restore", () => {
     const calendars = () => new Calendars(db, () => ({ excludeApps: [], excludeNotifications: { apps: [], keywords: [] } })).list();
     void calendars();
     db.sqlite.exec("INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'file', 1, '', NULL, 0, '2026-01-01', NULL)");
+    db.sqlite.exec(`INSERT INTO calendar_task_lists (id, account_id, href, name, chosen, writes, new_since, mark, missing, missing_go) VALUES ('l', 'c', 'https://calendar.example/t/', 'Errands', 1, 1, '2026-01-01T00:00:00.000Z', 'm', 3, 'trash');
+      INSERT INTO calendar_tasks (list_id, uid, href, record_id, seen, wish) VALUES ('l', 'a', '/t/a.ics', 'a', '{}', 'delete'), ('l', 'b', '/t/b.ics', 'b', '{}', 'keep');
+      INSERT INTO calendars VALUES ('e', 'c', 'https://calendar.example/e/', 'Work', 1, NULL, NULL); INSERT INTO calendar_writes VALUES ('e', 1, '2026-01-01T00:00:00.000Z', 0, 3, 'trash');
+      INSERT INTO calendar_event_writes (calendar_id, uid, wish) VALUES ('e', 'a', 'delete'), ('e', 'b', 'keep')`);
     const tools = [{ name: "send", mode: "free", warned: true }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
     db.sqlite.prepare("INSERT INTO mcp_servers (id, name, secrets, enabled, tools, last_check) VALUES ('m', 'Mail', '[]', 1, ?, '{\"ok\":true}')").run(JSON.stringify(tools));
     updateSettings(db, { models: { defaultProvider: "claude", routingMode: "auto" }, connections: { repriseCaptureEnabled: true }, privacy: { privateNames: ["Heron"] } });
@@ -643,7 +647,10 @@ describe("a restore", () => {
     expect(privacy).toMatchObject({ privateMode: true, privateLocalOnly: false, privateNames: ["Fern", "Heron"] });
     expect(new McpServers(db).get("m")).toMatchObject({ enabled: false, tools: [{ name: "send", mode: "ask" }, { name: "find", mode: "ask" }, { mode: "ask" }, { mode: "off" }] });
     expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("warned");
-    expect(calendars()).toMatchObject([{ name: "Team", enabled: false }]);
+    // A list of tasks and a calendar are only read again, and what the user had allowed to delete there is a question again.
+    expect(calendars()).toMatchObject([{ name: "Team", enabled: false, calendars: [{ chosen: true, writes: false, takesNew: false, missing: 0 }], taskLists: [{ chosen: true, writes: false, takesNew: false, missing: 0 }] }]);
+    expect(db.sqlite.prepare("SELECT (SELECT missing_go FROM calendar_task_lists) AS go, group_concat(COALESCE(wish, '-')) AS wishes FROM calendar_tasks").get()).toEqual({ go: null, wishes: "-,keep" });
+    expect(db.sqlite.prepare("SELECT group_concat(COALESCE(wish, '-')) AS wishes FROM calendar_event_writes").get()).toEqual({ wishes: "-,keep" });
   });
 
   it("keeps explicitly allowed settings when the prior database is readable, but treats an unreadable consent setting as off", async () => {
