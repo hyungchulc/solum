@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import type { Bootstrap, Effort, SettingsPatch, SolumSettings, Tier } from '../api'
 import { DEFAULT_RESERVE, isChoosing, SETTING_RANGES, TIERS } from '../../../../packages/core/src/settings/settings'
 import { PRESETS, presetChanges, presetOf, startAuto, type Preset } from '../../../../packages/core/src/settings/presets'
-import { changeText, EFFORT_NAMES, effortsToSet, MODE_NAMES, modelName, PRESET_HINTS, PRESET_NAMES, ROLES, TIER_NAMES } from '../modelChoice'
+import { changeText, counted, countedName, EFFORT_NAMES, effortsToSet, MODE_NAMES, modelName, orderedName, PRESET_HINTS, PRESET_NAMES, ROLES, TIER_NAMES } from '../modelChoice'
 import { useI18n } from '../i18n'
 import { Disclosure, SegmentedControl } from './ui'
 import { useRowDrag } from './rowDrag'
@@ -63,7 +63,7 @@ export function OrderList({ label, order, models, save, pick }: { label: string;
   const move = (id: string, to: number) => { const next = order.filter(other => other !== id); if (order.includes(id)) save([...next.slice(0, to), id, ...next.slice(to)]) }
   const others = models.filter(({ id }) => id!=="solum-local" && !isChoosing(id) && !order.includes(id))
   // A model whose provider may learn from what is sent to it says so wherever Auto can be set to ask it.
-  const shown = (id: string) => { const model = models.find(other => other.id === id); return (id==="solum-local"?t("No model"):modelName(models, id)) + (model?.learns ? ' · ' + t('May learn from what you send') : '') + (id==="grok"&&!models.some(model=>model.id===id&&model.available) ? ' · '+t("Unavailable") : '') }
+  const shown = (id: string) => { const model = models.find(other => other.id === id); return (id==="solum-local"?t("No model"):orderedName(models, id, t)) + (model?.learns ? ' · ' + t('May learn from what you send') : '') + (id==="grok"&&!models.some(model=>model.id===id&&model.available) ? ' · '+t("Unavailable") : '') }
   const list = useRef<HTMLOListElement>(null), focusOn = useFocusOn()
   const { held, over, hold } = useRowDrag(list, label, (id, at) => { if (id !== at.id && order.includes(at.id)) move(id, order.indexOf(at.id)) })
   // A button that was pressed can be gone or have nothing left to do. The focus goes to the one next to it then.
@@ -76,8 +76,8 @@ export function OrderList({ label, order, models, save, pick }: { label: string;
     {order.map((id, index) => <li key={id} data-id={id} className="touch-none select-none" data-dragged={held === id || undefined}
       data-dragging={over?.id === id && held !== id || undefined} onPointerDown={event => hold(event, id)}>
       <span>{index + 1}. {shown(id)}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index + direction < 0 || index + direction >= order.length}
-        aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', { item: modelName(models, id) })} onClick={() => { pressed(id, index, direction === -1 ? 0 : 1); move(id, index + direction) }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}
-      <button type="button" className="icon" aria-label={t('Remove {item} from {label}', { item: modelName(models, id), label })} onClick={() => { pressed(id, index, 2); save(order.filter(other => other !== id)) }}><X/></button></li>)}
+        aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', { item: orderedName(models, id, t) })} onClick={() => { pressed(id, index, direction === -1 ? 0 : 1); move(id, index + direction) }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}
+      <button type="button" className="icon" aria-label={t('Remove {item} from {label}', { item: orderedName(models, id, t), label })} onClick={() => { pressed(id, index, 2); save(order.filter(other => other !== id)) }}><X/></button></li>)}
   </ol>
   {!!others.length && <select aria-label={t('Add a model to {label}', { label })} value="" onChange={event => { const id = event.target.value, apply = () => save([...order, id]); if (pick) pick(id, apply); else apply() }}>
     <option value="">{t('Add a model…')}</option>{others.map(({ id }) => <option key={id} value={id}>{shown(id)}</option>)}</select>}
@@ -119,20 +119,20 @@ export function Roles({ models, settings, save, options, pick }: Props & { optio
 
 export function AutoAndQuota({ models, settings, save, busy }: Props) {
   const { t } = useI18n()
-  const programs = [...new Set([...models.filter(({ kind, available }) => kind === 'cli' && available).map(({ id }) => id), ...Object.keys(settings.reserves), ...Object.keys(settings.tierModels).filter(id => id !== 'claude')])]
-  const named = programs.filter(id => settings.tierModels[id] || models.find(model => model.id === id)?.takesModel)
+  const programs = [...new Set([...counted(models).filter(({ kind, available }) => kind === 'cli' && available).map(({ id }) => id), ...Object.keys(settings.reserves), ...Object.keys(settings.tierModels).filter(id => id !== 'claude')])]
+  const named = programs.filter(id => settings.tierModels[id] || models.find(model => model.id === id && !model.account)?.takesModel)
   return <>
     <Group title={t('Auto')} hint={t('Auto guesses from the kind, the length and the words of a message, such as “quickly” or “carefully”. When it is off, Auto goes by your order alone.')}>
       <Toggle id="settings-models-autoDifficulty" label={t('Go by how hard a message is')} on={settings.autoDifficulty} change={autoDifficulty => void save(autoDifficulty ? startAuto(settings) : { autoDifficulty })}/>
-      {named.map(id => <div className="settings-list" key={id}><h4>{modelName(models, id)}</h4>{TIERS.map(tier => {
-        const label = t('{tier} of {model}', { tier: t(TIER_NAMES[tier]), model: modelName(models, id) }), key = `tier-${id}-${tier}`
+      {named.map(id => <div className="settings-list" key={id}><h4>{modelName(models, id, t)}</h4>{TIERS.map(tier => {
+        const label = t('{tier} of {model}', { tier: t(TIER_NAMES[tier]), model: modelName(models, id, t) }), key = `tier-${id}-${tier}`
         return <Row key={tier} id={key} label={t(TIER_NAMES[tier])}><ValueInput id={key} label={label} value={settings.tierModels[id]?.[tier] ?? ''} placeholder={t('Its own choice')} disabled={busy} onChange={name => save({ tierModels: { [id]: { [tier]: name as string } } })}/></Row>
       })}</div>)}
       {!!named.length && <p className="settings-hint px-4 pb-3">{t('The names are those that the program itself takes. The standard model also answers when you pick the program yourself. Solum cannot check a name before a message uses it.')}</p>}
     </Group>
     <Group title={t('Quota')} hint={t('Quota asks the subscription whose room would expire first: what is left of it, without the reserve, by the time until it resets. It never takes a weaker model because a message looks easy. One that does not report how much is left, such as Codex, gets the place of a week that is used evenly, and equals take turns. The reserve is free on the last day before a reset. Before that, it is used only for you, and only when nothing else is left.')}>
       <Toggle id="settings-models-quotaTurns" label={t('Take turns')} hint={t('Instead of what expires first.')} on={settings.quotaTurns} change={quotaTurns => void save({ quotaTurns })}/>
-      {programs.map(id => <Row key={id} id={`reserve-${id}`} label={t('Reserve of {model} (%)', { model: modelName(models, id) })}><ValueInput id={`reserve-${id}`} label={t('Reserve of {model} (%)', { model: modelName(models, id) })} value={settings.reserves[id] ?? DEFAULT_RESERVE}
+      {programs.map(id => <Row key={id} id={`reserve-${id}`} label={t('Reserve of {model} (%)', { model: countedName(models, id, t) })}><ValueInput id={`reserve-${id}`} label={t('Reserve of {model} (%)', { model: countedName(models, id, t) })} value={settings.reserves[id] ?? DEFAULT_RESERVE}
         min={SETTING_RANGES['models.reserves'][0]} max={SETTING_RANGES['models.reserves'][1]} onChange={share => save({ reserves: { [id]: share as number } })}/></Row>)}
     </Group>
   </>

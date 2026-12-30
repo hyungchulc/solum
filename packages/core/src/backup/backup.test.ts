@@ -625,6 +625,22 @@ describe("a restore", () => {
     expect(db.sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all()).toEqual([{ id: "a" }]);
   });
 
+  it("runs a job that is on in both at the times that are set here, and says which", async () => {
+    const jobs = (all: [id: string, schedule: string, on: boolean][]) => {
+      db.sqlite.exec("DELETE FROM scheduler_jobs");
+      for (const [id, schedule, on] of all) db.sqlite.prepare("INSERT INTO scheduler_jobs (id, name, type, schedule, owner, enabled, description) VALUES (?, ?, 'backup', ?, 'x', ?, '')").run(id, id, schedule, Number(on));
+    };
+    jobs([["a", "*/5 * * * *", true], ["same", "0 3 * * *", true], ["off", "0 1 * * *", true], ["was-off", "0 2 * * *", false]]);
+    const { name } = await createBackup(db, folder);
+    jobs([["a", "0 9 * * 1", true], ["same", "0 3 * * *", true], ["off", "0 5 * * *", false], ["was-off", "0 6 * * *", true], ["new", "0 7 * * *", true]]);
+    await prepareRestore(db, folder, name);
+    const done = await restart();
+    expect(done).toMatchObject({ done: true, jobsOff: ["off"], jobTimesKept: ["a"] });
+    expect(db.sqlite.prepare("SELECT id, schedule, enabled FROM scheduler_jobs ORDER BY id").all()).toEqual([
+      { id: "a", schedule: "0 9 * * 1", enabled: 1 }, { id: "off", schedule: "0 1 * * *", enabled: 0 }, { id: "same", schedule: "0 3 * * *", enabled: 1 }, { id: "was-off", schedule: "0 2 * * *", enabled: 0 },
+    ]);
+  });
+
   it("brings the user's own jobs back as they were, and all of them off, also one that is on here", async () => {
     const wish = { name: "Mine", prompt: "What is new?", modelId: "claude", onDevice: false, schedule: "0 8 * * *", timeZone: "Asia/Seoul", reads: { records: true, memory: false }, result: { note: true, notice: false } };
     const engine = new SchedulerEngine(db), job = engine.createOwnJob(wish, engine.previewOwnJob(wish).yes);
