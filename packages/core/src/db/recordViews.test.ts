@@ -185,6 +185,8 @@ describe("views", () => {
     add("named", { properties: { device: "camera", plugin: "x", agent: "y", calendarEvent: "z" } });
     add("home", { properties: { taskAdmissionId: "run" } });
     add("event", { type: "event", provenance: "web", properties: { calendar: "Work", calendarEvent: "uid 2030-01-10" } });
+    add("listed", { provenance: "web", properties: { calendar: "Errands", calendarTask: "a" } });
+    add("ticked", { provenance: "meet", properties: { meetingTodo: "k" } });
     add("page", { provenance: "web" });
     // An agent cannot pass for something else.
     add("agent", { provenance: "agent_service", properties: { agent: "codex", plugin: "x" } });
@@ -195,12 +197,12 @@ describe("views", () => {
     add("file", { type: "note", provenance: "file" });
     const made = Object.fromEntries(db.listRecords().map((record) => [record.title, Object.values(madeBy(record)).join(" · ")]));
     expect(made).toEqual({
-      "From the phone": "device · iPhone", mine: "you", named: "you", home: "chat", event: "calendar · Work", page: "other", agent: "agent · codex", plugin: "plugin · weather",
+      "From the phone": "device · iPhone", mine: "you", named: "you", home: "chat", event: "calendar · Work", listed: "calendar · Errands", ticked: "you", page: "other", agent: "agent · codex", plugin: "plugin · weather",
       sample: "example", screen: "screen · Notes", old: "import · Reprise", file: "import",
     });
-    expect([show({ source: "calendar" }), show({ source: "you" }).sort(), show({ source: "plugin", text: "nothing" })]).toEqual([["event"], ["mine", "named"], []]);
+    expect([show({ source: "calendar" }).sort(), show({ source: "you" }).sort(), show({ source: "plugin", text: "nothing" })]).toEqual([["event", "listed"], ["mine", "named", "ticked"], []]);
     const order = show({ sort: { field: "source", direction: 1 } });
-    expect([order.slice(0, 2).sort(), order[2], order.at(-1)]).toEqual([["mine", "named"], "home", "page"]);
+    expect([order.slice(0, 3).sort(), order[3], order.at(-1)]).toEqual([["mine", "named", "ticked"], "home", "page"]);
   });
 
   it("reads a view from before there was a choice of who made a record", () => {

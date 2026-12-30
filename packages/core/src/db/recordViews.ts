@@ -118,10 +118,12 @@ export function madeBy({ id, provenance, properties }: Pick<OneDbRecord, "id" | 
     // A phone sends what the user has written there, and the id says that it came from there.
     case "user_direct": return id.startsWith("device-") && properties.device ? from("device", properties.device) : properties.taskAdmissionId ? from("chat") : from("you");
     case "agent_service": return from("agent", properties.agent);
-    case "web": return properties.calendarEvent ? from("calendar", properties.calendar) : from("other");
+    case "web": return properties.calendarEvent || properties.calendarTask ? from("calendar", properties.calendar) : from("other");
     case "tool_output": return properties.plugin ? from("plugin", properties.plugin) : from(properties.demo ? "example" : "other");
     case "ocr": return properties.source === "solum-native-screen" ? from("screen", properties.appName) : from("import", properties.source === "reprise" ? "Reprise" : undefined);
     case "file": return from("import");
+    // The user has ticked it in the summary of a meeting. Only its words are of others.
+    case "meet": return from(properties.meetingTodo ? "you" : "other");
     default: return from("other");
   }
 }
