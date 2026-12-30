@@ -4,6 +4,7 @@ import type { DevicesState } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
+import { QrPicture } from './QrPicture'
 import { CopyText, StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
 
 type Right = DevicesState['devices'][number]['may'][number]
@@ -20,6 +21,16 @@ export function PairedDevices() {
   const [asking,setAsking] = useState(false), [port,setPort] = useState(''), [address,setAddress] = useState<string>()
   /** Only here, and only while it is good. */
   const [code,setCode] = useState<{text:string;until?:string}>()
+  /** Once it is used, over or replaced, it is not kept either. */
+  const good = !!code?.until && code.until===state?.codeUntil
+  useEffect(()=>{
+    if (!code) return
+    const left = good ? Date.parse(code.until!)-Date.now() : 0
+    if (!(left>0)) { setCode(undefined);return }
+    // Also when solumd does not answer, and so cannot say that the time is over.
+    const timer = setTimeout(()=>setCode(undefined),left)
+    return ()=>clearTimeout(timer)
+  },[code,good])
   /** What the user has done last wins over a look that was on its way. */
   const turn = useRef(0)
   const shown = useCallback((next:DevicesState) => { turn.current++;setState(next);setLost('') },[])
@@ -61,9 +72,11 @@ export function PairedDevices() {
             <span className="flex gap-2"><input className="field" type="url" spellCheck={false} placeholder={`https://my-mac.tail1234.ts.net:${OUTSIDE}`} value={given} disabled={!!busy} onChange={e=>setAddress(e.target.value)}/>
               <button className="btn" disabled={!!busy||given.trim()===door.address}>{t('Save')}</button></span></label>
         </form>
-        <div><button className="btn primary" disabled={!!busy||!door.open||!door.address} onClick={()=>void act(async()=>{ const next = await api.newDeviceCode();setCode({text:next.code,until:next.codeUntil});return next })}>{t('Pair a device')}</button></div>
-        {code && code.until && code.until===state.codeUntil && <div role="group" aria-label={t('Code for pairing')} className="warning rounded-lg p-3 space-y-2">
-          <p>{t('Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.',{time:stamp(code.until,locale)})}</p>
+        <div><button className="btn primary" disabled={!!busy||!door.open||!door.address} onClick={()=>void run('devices',async()=>{ const next = await api.newDeviceCode();shown(next);setCode({text:next.code,until:next.codeUntil}) })}>{t('Pair a device')}</button></div>
+        {code && good && <div role="group" aria-label={t('Code for pairing')} className="warning rounded-lg p-3 space-y-2">
+          <p>{t('Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.',{time:stamp(code.until!,locale)})}</p>
+          <p>{t('Scan the picture, or copy the text.')}</p>
+          <QrPicture text={code.text} label={t('QR code for pairing')}/>
           <CopyText text={code.text}/></div>}
       </>}
       <div aria-live="polite" className="space-y-3">{waiting.map(({id,name,check,may:wants})=><div key={id} role="group" aria-label={t('{name} wants to be let in',{name})} className="warning rounded-lg p-3 space-y-2">

@@ -5132,6 +5132,8 @@ export const ja = {
   "Pair a device": "デバイスをペアリング",
   "Code for pairing": "ペアリング用のコード",
   "Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.": "このコードをデバイスに入力してください。{time} まで、1 回だけ使えます。コードを持つ人はだれでも接続を求められますが、ここで承認するまで接続できません。",
+  "Scan the picture, or copy the text.": "画像をスキャンするか、テキストをコピーしてください。",
+  "QR code for pairing": "ペアリング用の QR コード",
   "{name} wants to be let in": "{name} が接続を求めています",
   "Does the device show this number? If not, or if you do not know the device, say no.": "デバイスにこの番号が表示されていますか？ 違う場合や、知らないデバイスの場合は、断ってください。",
   "It could then: {what}": "承認するとできること: {what}",
