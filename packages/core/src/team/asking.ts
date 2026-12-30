@@ -3,13 +3,18 @@ import { HAPPENED, RecordSearch, type RecordSearchFilters } from "../db/recordSe
 import { folders, pageHash, titleOf } from "../memory/memoryForest.js";
 import { answerPrompt, cite, passageOf, type RecordAnswer } from "../models/recordAnswers.js";
 import type { RetrievalItemMeta } from "../security/retrievalRbac.js";
+import { retrievalPolicyNeedsTags } from "../security/retrievalRbac.js";
 import type { RecordType } from "../types.js";
-import { gateCandidate, gateCandidates, pageCandidate, recordCandidate, type RetrievalRbac } from "./retrievalGate.js";
+import {
+  gateCandidate, gateCandidates, MALFORMED_TAGS, pageCandidate, pageTagsOf, recordCandidate, type RetrievalRbac,
+} from "./retrievalGate.js";
 import { memoryPlace, readable, readableRecords, type Caller, type EntryId, type EntryKind, type Team } from "./team.js";
 
 const PATIENCE_MS = 5_000, FRESH_MS = 60_000;
 /** Checks at a source system that run at the same time. */
 const AT_ONCE = 8;
+/** Pages whose front matter is read at the same time before a search gated by tags. */
+const PAGES_AT_ONCE = 16;
 const RECORDS_IN_PROMPT = 10, PAGES_IN_PROMPT = 5;
 
 export interface TeamHit { id: EntryId; title: string; type: RecordType | "page"; at?: string; excerpt: string }
@@ -65,18 +70,23 @@ export class Asking {
   private get pagePlace() { return `${memoryPlace(this.team.db, this.team.hub.active)}:`; }
 
   /**
-   * The company policy gate of this question as it is now: the explicit `rbac` that `team.ask` was given, or otherwise the
-   * stored active policy with the caller's stored role and group keys (#159). Null when no policy applies, which reads under
-   * the lists alone as before. A stored policy with no key for the caller gives an empty principal, which the filter denies
-   * everything for; a caller who is not a known person never gets anything through it either.
+   * The company policy gates of this question as they are now (#159): the stored active policy with the caller's stored role and
+   * group keys, and an explicit `rbac` that `team.ask` was given. When both are there a candidate has to pass **both**, so a
+   * looser explicit `rbac` cannot open what the stored policy keeps back; either one keeping it back, or a malformed one of
+   * them, keeps it back. Empty when no policy applies, which reads under the lists alone as before. A stored policy with no key
+   * for the caller gives an empty principal, which the filter denies everything for; a caller who is not a known person never
+   * gets anything through it either.
    */
-  private gate(): RetrievalRbac | null {
-    if (this.explicitRbac) return this.explicitRbac;
+  private gate(): RetrievalRbac[] {
     const stored = this.team.retrievalPolicy();
     this.recordPolicy(stored);
-    if (!stored) return null;
-    const keys = this.person ? this.team.memberships(this.person) : null;
-    return { principal: { id: this.person, roles: keys?.roles ?? [], groups: keys?.groups ?? [] }, policy: stored.policy };
+    const gates: RetrievalRbac[] = [];
+    if (stored) {
+      const keys = this.person ? this.team.memberships(this.person) : null;
+      gates.push({ principal: { id: this.person, roles: keys?.roles ?? [], groups: keys?.groups ?? [] }, policy: stored.policy });
+    }
+    if (this.explicitRbac) gates.push(this.explicitRbac);
+    return gates;
   }
 
   /** Writes the id and revision of the stored policy into the log row of this question, and nothing else about it. */
@@ -88,32 +98,45 @@ export class Asking {
   }
 
   /**
-   * Whether the company policy of this question lets one candidate in: a record by its tags, a page by its path. Without a policy every
-   * candidate passes, as before. A candidate that is kept back is counted in the log, and its id is never given out.
+   * Whether the company policy of this question lets one candidate in: a record by its tags, a page by its path and the tags
+   * of its front matter. Without a policy every candidate passes, as before. A candidate that is kept back is counted in the
+   * log, and its id is never given out.
    */
-  private permits(rbac: RetrievalRbac | null, meta: RetrievalItemMeta): boolean {
-    if (!rbac) return true;
-    if (gateCandidate(rbac, meta)) return true;
+  private permits(gates: readonly RetrievalRbac[], meta: RetrievalItemMeta): boolean {
+    if (!gates.length) return true;
+    if (gateCandidate(gates, meta)) return true;
     this.withheld.add(meta.id);
     return false;
   }
 
-  /** What the policy needs to know about one entry, or nothing when it is not a record and not a page of this memory. */
-  private metaOf(id: string): RetrievalItemMeta | undefined {
-    if (id.startsWith("record:")) {
-      const recordId = id.slice("record:".length);
-      const row = this.team.db.sqlite.prepare("SELECT tags FROM records WHERE id = ?").get(recordId);
-      return row ? recordCandidate(recordId, tagsOf(row.tags)) : undefined;
-    }
-    const prefix = `page:${this.pagePlace}`;
-    return id.startsWith(prefix) ? pageCandidate(id, id.slice(prefix.length)) : undefined;
+  /** What the policy needs to know about a record entry, or nothing when it is not a record. */
+  private recordMetaOf(id: string): RetrievalItemMeta | undefined {
+    if (!id.startsWith("record:")) return undefined;
+    const recordId = id.slice("record:".length);
+    const row = this.team.db.sqlite.prepare("SELECT tags FROM records WHERE id = ?").get(recordId);
+    return row ? recordCandidate(recordId, tagsOf(row.tags)) : undefined;
   }
 
-  /** The same for an entry that is looked at by its id. A record or page that this does not know is not let in. */
-  private permitsEntry(rbac: RetrievalRbac | null, id: string): boolean {
-    if (!rbac) return true;
-    const meta = this.metaOf(id);
-    return meta ? this.permits(rbac, meta) : false;
+  /**
+   * The front matter tags of every page of this memory that the lists of the server let this person read, when a gate names
+   * tags (#159), so that the policy decides on a page before the memory searches and ranks it. A gate that names paths
+   * alone needs none of them, and then this is undefined and no page is read for it. A memory that gives out no list of its
+   * pages (`outlines`) has nothing that could prove a page's tags, so the map stays empty and the gate keeps its pages back.
+   */
+  private async pageTags(gates: readonly RetrievalRbac[], place: string): Promise<Map<string, readonly string[]> | undefined> {
+    if (!gates.some(({ policy }) => retrievalPolicyNeedsTags(policy))) return undefined;
+    const { hub } = this.team, mine = this.readable("page"), tags = new Map<string, readonly string[]>();
+    let paths: string[];
+    try { paths = (await hub.active.outlines?.() ?? []).map(({ path }) => path).filter((path) => mine.has(place + path)); }
+    catch { return tags; }
+    for (let i = 0; i < paths.length; i += PAGES_AT_ONCE) {
+      await Promise.all(paths.slice(i, i + PAGES_AT_ONCE).map(async (path) => {
+        try { tags.set(path, pageTagsOf((await hub.read(path)).content)); }
+        // A page that cannot be read cannot prove its tags, and a page missing from the map is given as unreadable too.
+        catch { tags.set(path, MALFORMED_TAGS); }
+      }));
+    }
+    return tags;
   }
 
   /** Which entries of a kind somebody may read right now. */
@@ -175,20 +198,24 @@ export class Asking {
 
   private async find(query: string, { limit, records = limit, pages = limit, ...filters }: RecordSearchFilters & { limit: number; records?: number; pages?: number }): Promise<TeamHit[]> {
     const { db, hub } = this.team;
-    const rbac = this.gate();
+    const gates = this.gate();
     const found = await new RecordSearch(db).searchAmong(query, () => readableRecords(this.person, this.caller, this.rights()), {
       ...filters, limit: records,
       // Candidates that the company policy keeps back are gone before anything is ranked or counted, so they move nothing either.
-      ...(rbac && { keep: ({ recordId, tags }: { recordId: string; tags: readonly string[] }) => this.permits(rbac, recordCandidate(recordId, tags)) }),
+      ...(gates.length ? { keep: ({ recordId, tags }: { recordId: string; tags: readonly string[] }) => this.permits(gates, recordCandidate(recordId, tags)) } : {}),
     });
     for (const id of found.held) this.held.add(`record:${id}`);
     const place = this.pagePlace;
     let mine: Set<string> | undefined;
-    const inMemory = Object.values(filters).some((value) => value !== undefined) ? [] : await hub.search(query, { limit: pages, only: (path) => {
+    const withFilters = Object.values(filters).some((value) => value !== undefined);
+    // A gate that names tags decides a page by its front matter, so those are read before the memory is searched: what the
+    // policy keeps back is then in no ranking either. A gate that names paths alone reads no page for it.
+    const tags = gates.length && !withFilters ? await this.pageTags(gates, place) : undefined;
+    const inMemory = withFilters ? [] : await hub.search(query, { limit: pages, only: (path) => {
       mine ??= this.readable("page");
       const id = `page:${place}${path}`;
       if (!mine.has(place + path)) { this.held.add(id); return false; }
-      return this.permits(rbac, pageCandidate(id, path));
+      return this.permits(gates, tags ? pageCandidate(id, path, tags.get(path) ?? MALFORMED_TAGS) : pageCandidate(id, path));
     } });
     const hits: TeamHit[] = [
       ...inMemory.map(({ path, title, excerpt }) => ({ id: `page:${place}${path}` as const, title, type: "page" as const, excerpt })),
@@ -221,27 +248,36 @@ export class Asking {
   }
 
   /** Reads only what is allowed, and gives out only what still is when all of it has been read. */
-  private async texts(ids: readonly string[], rbac: RetrievalRbac | null): Promise<TeamText[]> {
+  private async texts(ids: readonly string[], gates: readonly RetrievalRbac[]): Promise<TeamText[]> {
     const { db } = this.team, memory = this.team.hub.active, prefix = `page:${this.pagePlace}`;
     const found = new Map<string, TeamText>();
-    // The company policy is the stricter gate: an entry it keeps back is not read at all.
-    const reachable = [...this.allowed(ids)].filter((id) => this.permitsEntry(rbac, id));
-    for (const id of reachable) {
-      if (!id.startsWith(prefix)) continue;
+    const allowed = this.allowed(ids);
+    // A page is decided by its path and by the tags of its front matter. A gate that names tags reads the page for those
+    // before it decides, and keeps nothing of a page it turns down.
+    const tagged = gates.some(({ policy }) => retrievalPolicyNeedsTags(policy));
+    for (const id of ids) {
+      if (!allowed.has(id) || !id.startsWith(prefix)) continue;
       const path = id.slice(prefix.length);
+      if (!tagged && !this.permits(gates, pageCandidate(id, path))) continue;
       // It can be gone by now. A page that cannot be read is missing, like one that is not there.
       const page = await memory.read(path).catch(() => null);
-      if (page) found.set(id, { id: id as EntryId, title: titleOf(path, page.content), type: "page", text: page.content });
+      if (!page) continue;
+      if (tagged && !this.permits(gates, pageCandidate(id, path, pageTagsOf(page.content)))) continue;
+      found.set(id, { id: id as EntryId, title: titleOf(path, page.content), type: "page", text: page.content });
     }
     // From here on nothing waits, so the rights are those of the texts.
     const { clause, values } = readableRecords(this.person, this.caller, this.rights());
     const record = db.sqlite.prepare(`SELECT r.id, r.type, r.title, r.body, ${HAPPENED} AS at FROM records r WHERE r.id = ? AND ${clause}`);
-    for (const id of reachable) {
-      const row = id.startsWith("record:") ? record.get(values, id.slice("record:".length)) : undefined;
+    for (const id of ids) {
+      if (!allowed.has(id) || !id.startsWith("record:")) continue;
+      // The gate is asked by the tags of the record before its text is read: one it keeps back is not read at all.
+      const meta = this.recordMetaOf(id);
+      if (!meta || !this.permits(gates, meta)) continue;
+      const row = record.get(values, id.slice("record:".length));
       if (row) found.set(id, { id: id as EntryId, title: row.title as string, type: row.type as RecordType, at: row.at as string, text: row.body as string });
     }
-    const allowed = this.allowed(found.keys());
-    return ids.flatMap((id) => (allowed.has(id) && found.get(id)) || []);
+    const still = this.allowed(found.keys());
+    return ids.flatMap((id) => (still.has(id) && found.get(id)) || []);
   }
 
   /** How many records there are for this person. With a policy, the tags of each readable record decide too, so they are read and not counted. */
@@ -249,10 +285,10 @@ export class Asking {
     await this.look();
     const { clause, values } = readableRecords(this.person, this.caller, this.rights());
     const where = `WHERE (? IS NULL OR r.type = ?) AND ${clause}`;
-    const rbac = this.gate();
-    if (!rbac) return this.team.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM records r ${where}`).get(values, type ?? null, type ?? null)!.n as number;
+    const gates = this.gate();
+    if (!gates.length) return this.team.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM records r ${where}`).get(values, type ?? null, type ?? null)!.n as number;
     const rows = this.team.db.sqlite.prepare(`SELECT r.id, r.tags FROM records r ${where}`).all(values, type ?? null, type ?? null);
-    return gateCandidates(rbac, rows, (row) => recordCandidate(row.id as string, tagsOf(row.tags))).kept.length;
+    return gateCandidates(gates, rows, (row) => recordCandidate(row.id as string, tagsOf(row.tags))).kept.length;
   }
 
   /** Those of the tools that this person may use. The others are not to be named to a model. */

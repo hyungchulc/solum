@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import type { RetrievalAccessPolicy, RetrievalPrincipal } from "../security/retrievalRbac.js";
+import { MALFORMED_TAGS, pageTagsOf } from "./retrievalGate.js";
 import { Team, type Access, type Caller, type TeamOptions } from "./team.js";
 
 /**
@@ -129,7 +130,13 @@ describe("a question with the company's roles and groups", () => {
 
   it("keeps a record out of the search, the count and the request by its tags, and only counts how many", async () => {
     const mine = await team.ask(from("ceo"), { rbac: ceoRbac(tagPolicy) }), theirs = await team.ask(from("intern"), { rbac: internRbac(tagPolicy) });
-    expect(ids(await mine.search("plan"))).toEqual(["record:budget", "record:campaign", "record:faq", "record:payroll"]);
+    // The pages of this fixture have no front matter, so they carry no tags: the role rule opens them for the CEO, and the
+    // intern has no tag to match.
+    expect(ids(await mine.search("plan"))).toEqual(ids([
+      { id: "record:budget" }, { id: "record:campaign" }, { id: "record:faq" }, { id: "record:payroll" },
+      { id: team.pageId(PAGES.payroll.path) }, { id: team.pageId(PAGES.severance.path) },
+      { id: team.pageId(PAGES.campaign.path) }, { id: team.pageId(PAGES.launch.path) },
+    ]));
     expect(ids(await theirs.search("plan"))).toEqual(["record:campaign", "record:faq"]);
     expect([await mine.count(), await theirs.count()]).toEqual([4, 2]);
 
@@ -227,9 +234,104 @@ describe("where the filter sits in the collection", () => {
     const folders = await team.ask(from("ceo"), { rbac: ceoRbac(folderPolicy) });
     expect((await folders.search("plan")).every(({ id }) => id.startsWith("page:"))).toBe(true);
     expect(await folders.count()).toBe(0);
-    // A memory page has a folder and no tags read here: a policy that names tags keeps every page back.
-    const tags = await team.ask(from("ceo"), { rbac: ceoRbac(tagPolicy) });
-    expect((await tags.search("plan")).every(({ id }) => id.startsWith("record:"))).toBe(true);
-    expect((await tags.prompt("What is the plan?"))!.sources.every(({ id }) => id.startsWith("record:"))).toBe(true);
+    // A page without a front matter carries no tags (`tags: []`): a rule that names a tag does not match it, for the CEO
+    // too — only what another rule allows by role gets through.
+    const tagsOnly = await team.ask(from("ceo"), { rbac: ceoRbac({ allow: [{ tags: ["public"] }] }) });
+    const found = await tagsOnly.search("plan");
+    expect(found.filter(({ id }) => id.startsWith("page:"))).toEqual([]);
+    expect(ids(found)).toEqual(["record:faq"]);
+    expect((await tagsOnly.prompt("What is the plan?"))!.sources.every(({ id }) => id === "record:faq")).toBe(true);
+  });
+});
+
+describe("a policy that names tags on memory pages", () => {
+  const TAGGED = {
+    public: { path: "02-ltm/public/guide.md", body: "---\ntags: [public, guide]\n---\n# Guide\n\nThe public plan guide, TAGGED-PUBLIC.\n" },
+    payroll: { path: "02-ltm/finance/payroll/plan.md", body: "---\ntags:\n  - payroll\n  - finance\n---\n# Payroll plan\n\nThe payroll plan, TAGGED-PAYROLL.\n" },
+    finance: { path: "02-ltm/finance/budget/plan.md", body: "---\ntags: finance, budget\n---\n# Finance plan\n\nThe finance plan, TAGGED-FINANCE.\n" },
+    untagged: { path: "02-ltm/public/untagged.md", body: "# Untagged\n\nThe untagged plan, TAGGED-NONE.\n" },
+    broken: { path: "02-ltm/public/broken.md", body: "---\ntags: [public, payroll\n---\n# Broken\n\nThe broken plan, TAGGED-BROKEN.\n" },
+    unclosed: { path: "02-ltm/public/unclosed.md", body: "---\ntags: [public]\n# Unclosed\n\nNo closing line, TAGGED-UNCLOSED.\n" },
+  } as const;
+
+  it("lets a public tagged page through and keeps payroll, finance, untagged and unreadable front matter back, before any ranking", async () => {
+    for (const entry of Object.values(TAGGED)) page(team, entry);
+    const intern = await team.ask(from("intern"), { rbac: internRbac(tagPolicy) });
+    const internIds = ids(await intern.search("plan"));
+    expect(internIds).toContain(team.pageId(TAGGED.public.path));
+    for (const kept of [TAGGED.payroll, TAGGED.finance, TAGGED.untagged, TAGGED.broken, TAGGED.unclosed]) {
+      expect(internIds, kept.path).not.toContain(team.pageId(kept.path));
+      expect(await intern.read(team.pageId(kept.path)), kept.path).toBeNull();
+    }
+    expect(await intern.read(team.pageId(TAGGED.public.path))).toMatchObject({ text: TAGGED.public.body });
+    expect(await intern.read("record:payroll")).toBeNull();
+    // Neither the search nor the request it builds holds a word of what the policy kept back.
+    const asked = await intern.prompt("What is the plan?");
+    for (const word of ["TAGGED-PAYROLL", "TAGGED-FINANCE", "TAGGED-NONE", "TAGGED-BROKEN", "TAGGED-UNCLOSED", "SALARY-SECRET"]) {
+      expect(JSON.stringify([internIds, asked]), word).not.toContain(word);
+    }
+
+    // The CEO is allowed by role, so the payroll and finance pages come through; a front matter that cannot be read back is
+    // kept back for the CEO too.
+    const ceo = await team.ask(from("ceo"), { rbac: ceoRbac(tagPolicy) });
+    const ceoIds = ids(await ceo.search("plan"));
+    for (const open of [TAGGED.public, TAGGED.payroll, TAGGED.finance, TAGGED.untagged]) expect(ceoIds, open.path).toContain(team.pageId(open.path));
+    for (const kept of [TAGGED.broken, TAGGED.unclosed]) {
+      expect(ceoIds, kept.path).not.toContain(team.pageId(kept.path));
+      expect(await ceo.read(team.pageId(kept.path)), kept.path).toBeNull();
+    }
+    expect(await ceo.read(team.pageId(TAGGED.payroll.path))).toMatchObject({ text: TAGGED.payroll.body });
+  });
+
+  it("runs before the tagged pages are ranked: a server that never had them answers byte for byte the same", async () => {
+    for (let n = 0; n < 20; n++) page(team, { path: `02-ltm/finance/payroll/tag-plan-${n}.md`, body: `---\ntags: [payroll, finance]\n---\n# Payroll ${n}\n\n${"plan ".repeat(n + 1)}SALARY-TAG-${n}.\n` });
+    const twin = await server();
+    person("Intern", twin.team);
+    record(twin.team, RECORDS.campaign, "campaign");
+    record(twin.team, RECORDS.faq, "faq");
+    const mine = await team.ask(from("intern"), { rbac: internRbac(tagPolicy) }), theirs = await twin.team.ask(from("intern"));
+    for (const question of ["plan", "salary", "campaign", "launch plan", "nothing at all"]) {
+      expect(await seen(mine, question), question).toBe(await seen(theirs, question));
+    }
+  });
+
+  it("brings no page back from a search when the memory cannot list its pages to prove their tags, while an id still decides by its front matter", async () => {
+    page(team, TAGGED.public);
+    // A memory without `outlines` cannot say which pages it has, so a search gated by tags cannot know a page's tags before ranking.
+    (team.hub.active as { outlines?: unknown }).outlines = undefined;
+    const intern = await team.ask(from("intern"), { rbac: internRbac(tagPolicy) });
+    expect((await intern.search("plan")).filter(({ id }) => id.startsWith("page:"))).toEqual([]);
+    expect(await intern.read("record:campaign")).toMatchObject({ text: RECORDS.campaign.body });
+    // A page asked for by its id is read, and its own front matter decides.
+    expect(await intern.read(team.pageId(TAGGED.public.path))).toMatchObject({ text: TAGGED.public.body });
+    expect(await intern.read(team.pageId(TAGGED.payroll.path))).toBeNull();
+  });
+});
+
+describe("the front matter tags of a page", () => {
+  it("reads the forms a Memory Forest page writes, and a page without front matter carries none", () => {
+    expect(pageTagsOf("# A page\n\ntext\n")).toEqual([]);
+    expect(pageTagsOf("---\ntitle: x\n---\n# A\n")).toEqual([]);
+    expect(pageTagsOf("---\ntags: [Public, finance]\n---\n# A\n")).toEqual(["Public", "finance"]);
+    expect(pageTagsOf("---\ntags: public, #finance\n---\n")).toEqual(["public", "finance"]);
+    expect(pageTagsOf("---\ntags:\n  - payroll\n  - 'finance'\n---\n")).toEqual(["payroll", "finance"]);
+    expect(pageTagsOf("---\ntitle: x\ntags: []\n---\n")).toEqual([]);
+    expect(pageTagsOf("\uFEFF---\r\ntags: [public]\r\n---\r\n")).toEqual(["public"]);
+  });
+
+  it("gives malformed tags, which keep the page back for everybody, for a front matter it cannot read back", () => {
+    const bad = [
+      "---\ntags: [public, payroll\n---\n# A\n",
+      "---\ntags: {public: true}\n---\n# A\n",
+      "---\ntags:\n  what: public\n---\n# A\n",
+      "---\ntags: |\n  public\n---\n# A\n",
+      "---\ntags: [\"public\", \"\"]\n---\n# A\n",
+      "---\ntags: [public]\n# no closing line\n",
+      "---\n\ttags: [public]\n---\n# A\n",
+      `---\ntags: [${"x".repeat(101)}]\n---\n# A\n`,
+      `---\ntags: [public]\n${"a".repeat(17 * 1024)}\n---\n# A\n`,
+    ];
+    for (const content of bad) expect(pageTagsOf(content), JSON.stringify(content.slice(0, 40))).toEqual(MALFORMED_TAGS);
+    expect(MALFORMED_TAGS).toEqual([""]);
   });
 });
