@@ -32,6 +32,12 @@ across a full app quit.
   handler. If the native window fails to open, the main window can use the
   in-app form. A local fallback draft stays in that form until it is saved
   or explicitly discarded; the native window has its own in-memory draft.
+- Under Wayland no app gets a key that another app gets, and the library
+  that Solum uses for them knows only X11 there. solumd says so with
+  `computer.globalKeys` (`packages/core/src/onboarding/computer.ts`). Without
+  it nothing is registered, also not what was switched on before, and
+  Settings says it in place of the switch. Outside of a Mac the menu of the
+  tray has an entry for the note, which opens the same small window.
 - The shortcut opens the form, not a capture of another application's screen
   or text. Copy/paste stays an explicit user action; no clipboard watcher or
   OS screen/input event capture is used.
@@ -57,8 +63,7 @@ A mocked Tauri bridge and a real browser can verify window routing,
 hide/reopen, fallback status and persistence against a disposable daemon.
 That does **not** prove the operating system delivers a real global
 shortcut, that a window appears on top of every other app/Space, or that
-macOS, Windows and Linux clipboard permissions are granted. Wayland may
-refuse global shortcut registration. Actual native validation must use a
+macOS, Windows and Linux clipboard permissions are granted. Actual native validation must use a
 disposable workspace, an authorized temporary shortcut, no private clipboard
 content, and restore the previous binding afterwards:
 
