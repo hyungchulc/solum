@@ -246,7 +246,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {onDevice&&<span className="home-privacy-note">{t('This Home chat stays on this computer.')}</span>}
           {/* Only the way to Setup. What is written here, its files, its model and its privacy stay as they are. */}
           {withoutAi&&!(last&&isNoAi({reply:last.text,modelUsed:last.model}))&&<span role="status">{t(!others?NO_AI_TEXTS.none:alone?NO_AI_TEXTS.picked:'None of the models Auto may ask is available.')}{openSetup&&<> <button type="button" className="btn" onClick={openSetup}>{t('Connect an AI')}</button></>}</span>}
-          {!modelAvailable&&!withoutAi&&<span role="status">{t('Selected model is unavailable.')}</span>}
+          {!modelAvailable&&!withoutAi&&<span role="status">{t('This model is not available now. Choose another one here. What you wrote stays.')}</span>}
           {(!empty||web||tools||onDevice)&&<details className="home-context-details"><summary>{t('Context & privacy')}{web&&<span> · {t('Web allowed')}</span>}{tools&&<span> · {t('Tools allowed')}</span>}</summary>
             {!empty&&!alone&&<p>{t(withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
             {onDevice&&<p>{t('Manage new chats in Settings, Privacy & Security.')}</p>}
@@ -383,7 +383,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
         <div className="home-composer-notices">
           <span className="home-privacy-note" role="status"><VenetianMask size={14} aria-hidden="true"/> {t('Incognito')} · {t('This chat is only in the memory of solumd until you leave incognito.')}</span>
           {keeps&&<span role="status">{t('{model} can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.',{model:modelName(model)})}</span>}
-          {!modelAvailable&&!keeps&&<span role="status">{t('Selected model is unavailable.')}</span>}
+          {!modelAvailable&&!keeps&&<span role="status">{t('This model is not available now. Choose another one here. What you wrote stays.')}</span>}
           {!session.reads&&<span>{t('Off, a chat gets only what you write and attach in it, and your rules. This holds for the whole time that Solum is incognito.')}</span>}
           {!empty&&!keeps&&<p>{t('Of each request, Solum notes only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended. What the provider of the model keeps is its own matter.')}</p>}
         </div>
