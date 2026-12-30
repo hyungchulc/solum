@@ -1,6 +1,7 @@
 import type {Identity} from './AssistantIdentity'
 import type {Bootstrap} from '../api'
 import {TimelineConversation} from './TimelineConversation'
+import {TimelineDraw,type Drawing} from './TimelineDraw'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { Bookmark, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import {
@@ -16,6 +17,7 @@ import type { AnswerPlace } from '../answerSources'
 import type { SourceDoor } from './ContextSources'
 import { noteTimelineMoment, timelineMoment } from '../overlayPlace'
 import { createTimelinePictureLoader, type PictureSnapshot } from '../timelinePicture'
+import type { Mark } from '../timelineDraw'
 import type { Api } from '../api'
 import { useApi } from '../workspace'
 import { errorMessage } from './ui'
@@ -71,7 +73,7 @@ function FramePicture({ frame, thumbnail }: { frame: TimelineFrame; thumbnail: T
 
 /** Persistent large preview: unlike rail thumbnails, seeks queue immediately.
  * Completed older pictures can remain only with their real capture time clearly shown. */
-export function CurrentFramePicture({frame}:{frame:TimelineFrame}){
+export function CurrentFramePicture({frame,drawing,onShown}:{frame:TimelineFrame;drawing?:Drawing;/** Whose picture can be seen now, when it is the one that is wanted. */onShown?:(frame:string|undefined)=>void}){
   const api=useApi(),{t,locale}=useI18n()
   const [state,setState]=useState<{owner:Api;snapshot:PictureSnapshot}>()
   const reader=useRef<ReturnType<typeof createTimelinePictureLoader>|undefined>(undefined)
@@ -93,13 +95,15 @@ export function CurrentFramePicture({frame}:{frame:TimelineFrame}){
   },[api])
   useEffect(()=>{reader.current?.request(selection)},[api,selection])
   const snapshot=state?.owner===api?state.snapshot:undefined
-  const loaded=selection?snapshot?.loaded:undefined
+  const loaded=selection?snapshot?.loaded:undefined,image=useRef<HTMLImageElement>(null)
+  const shown=loaded&&loaded.selection.key===selection?.key?frame.id:undefined
+  useEffect(()=>{onShown?.(shown)},[shown,onShown])
   if(!loaded)return <span className="timeline-text">{frame.text}</span>
   const previous=loaded.selection.key!==selection?.key
   const time=new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeStyle:'medium'}).format(loaded.selection.at)
   return <div className="timeline-preview">
     {previous&&<p role="status" className="timeline-preview-label">{t('Previous capture at {time}; loading selected capture.',{time})}</p>}
-    <img src={loaded.url} alt="" draggable={false} onError={()=>reader.current?.invalid(loaded)}/>
+    <TimelineDraw image={image} drawing={shown?drawing:undefined}><img ref={image} src={loaded.url} alt="" draggable={false} onError={()=>reader.current?.invalid(loaded)}/></TimelineDraw>
   </div>
 }
 
@@ -153,6 +157,9 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   const asked = useRef(0), adding = useRef<object>(undefined), open = useRef(true)
   const drag = useRef<{ x: number; far: number } | undefined>(undefined)
   const beforeClose=useRef<(()=>Promise<boolean>)|undefined>(undefined)
+  /** The conversation takes what was marked, because the draft is there. */
+  const takeMark=useRef<((mark:Mark)=>Promise<boolean>)|undefined>(undefined)
+  const [drawing,setDrawing]=useState(false),[shown,setShown]=useState<string>()
   const tryClose=()=>{const guard=beforeClose.current;if(!guard)close();else void guard().then(ok=>{if(ok)close()})}
 
   useLayoutEffect(() => {
@@ -193,6 +200,8 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   const { frames = [], older = false, newer = false } = place?.history ?? {}
   const index = place?.index ?? 0
   const current: TimelineFrame | undefined = frames[index]
+  // What was drawn belongs to the picture under it.
+  useEffect(()=>setDrawing(false),[current?.id,shown])
   const atNewest = !newer && index === frames.length - 1
   useEffect(() => { if (workspaceKey && current) noteTimelineMoment(workspaceKey, atNewest ? undefined : { id: current.id, time: current.at }) }, [workspaceKey, current?.id, current?.at, atNewest])
   useEffect(()=>{if(current && document.activeElement===dialog.current?.querySelector('[data-timeline-close]'))strip.current?.focus()},[!!current])
@@ -262,7 +271,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
       const target=event.target
       if(event.ctrlKey||event.metaKey)return
       if(nativeOverlay && target instanceof Element && !element.contains(target)
-        && target.closest('[data-timeline-conversation],.timeline-tools,.timeline-said,.timeline-screen .timeline-text,[role="alert"],button,input,textarea,select,[contenteditable]'))return
+        && target.closest('[data-timeline-conversation],.timeline-draw,.timeline-draw-tools,.timeline-tools,.timeline-said,.timeline-screen .timeline-text,[role="alert"],button,input,textarea,select,[contenteditable]'))return
       event.preventDefault()
       const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
       setMoving(true)
@@ -303,6 +312,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   const onKeyDown = (event: KeyboardEvent) => {
     if (isImeEvent(event)) return
     // Not for Settings or anything else behind this.
+    if (drawing && pressed(event, 'close')) { event.preventDefault(); event.stopPropagation(); setDrawing(false); return }
     if (pressed(event, 'close') || (localShortcut && matchesShortcut(event.nativeEvent,shortcut,isApplePlatform()))) { event.preventDefault(); event.stopPropagation(); if(!event.repeat)tryClose(); return }
     if (event.metaKey || event.ctrlKey || event.altKey || (event.target as HTMLElement).closest('input,[data-timeline-conversation]') || !current) return
     const acts = {
@@ -321,7 +331,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
   }
   const appName = (frame: Pick<TimelineFrame, 'app'>) => frame.app || t('Unknown app')
 
-  return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); tryClose() }}>
+  return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); if (drawing) setDrawing(false); else tryClose() }}>
     <div className="timeline-header">
       <h2>{t('Timeline')}</h2>
       {current && <time dateTime={new Date(current.at).toISOString()}>{full.format(current.at)}</time>}
@@ -339,7 +349,7 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
 
       <div className="timeline-image-stage">
       {current ? <figure>
-          <div className="timeline-screen"><CurrentFramePicture frame={current}/></div>
+          <div className="timeline-screen"><CurrentFramePicture frame={current} onShown={setShown} drawing={drawing?{leave:()=>setDrawing(false),use:async mark=>{const taken=await takeMark.current?.(mark)??false;if(taken)setDrawing(false);return taken}}:undefined}/></div>
           <figcaption><AppMark frame={current}/><strong>{appName(current)}</strong><span className="timeline-title">{current.title}</span>
             {current.bookmarked && <Bookmark role="img" aria-label={t('Bookmarked')}/>}
             {openRecord&&<button type="button" className="btn" onClick={() => openRecord(current.id)}>{t('Open the record')}</button>}</figcaption>
@@ -347,8 +357,9 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false, nat
         : place ? <div className="timeline-empty"><h3>{t(capture ? 'Nothing is captured yet' : 'No captures')}</h3><p>{t(capture ? 'What Solum captures from the screen appears here in the order of its time.' : 'Solum cannot capture the screen of this computer. Captures from an import or a backup appear here.')}</p></div>
         : !problem && <p role="status">{t('Loading the timeline…')}</p>}
       </div>
-      {workspaceKey&&onExpandHome&&<TimelineConversation workspaceKey={workspaceKey} onExpandHome={onExpandHome} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault} openSource={door}
-        moment={current&&{id:current.id,text:!!current.text.trim(),name:[time.format(current.at),current.app].filter(Boolean).join(' · ')}}/>}
+      {workspaceKey&&onExpandHome&&<TimelineConversation workspaceKey={workspaceKey} onExpandHome={onExpandHome} nativeOverlay={nativeOverlay} beforeClose={beforeClose} identity={identity} policyLocalOnly={policyLocalOnly} modelChoices={modelChoices} modelDefault={modelDefault}
+        takeMark={takeMark} drawing={drawing} onDraw={setDrawing}
+        moment={current&&{id:current.id,text:!!current.text.trim(),picture:shown===current.id,name:[time.format(current.at),current.app].filter(Boolean).join(' · ')}}/>}
     </div>
     <div ref={strip} className="timeline-strip" data-moving={moving || undefined} role="slider" tabIndex={frames.length?0:-1} aria-disabled={!frames.length} aria-label={t('Captured moments')} aria-valuemin={0} aria-valuemax={Math.max(0, frames.length - 1)} aria-valuenow={index}
       aria-valuetext={current ? full.format(current.at) + ', ' + appName(current) + ', ' + current.title : ''}

@@ -90,6 +90,7 @@ export function IncognitoSettings({ state, enter, leave }: { state: IncognitoSta
     <p className="settings-hint">{t('Not kept: chats, their files, searches, and what models are asked. They are only in the memory of solumd until you leave.')}</p>
     <p className="settings-hint">{t(capture ? 'Waiting until you leave: capture and OCR, the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.'
       : 'Waiting until you leave: the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.')}</p>
+    <p className="settings-hint">{t('Calendars wait too, unless you read one by hand. Plugins run, but they save nothing until you leave.')}</p>
     <p className="settings-hint">{t('Kept: what you save yourself, such as records, notes, memory pages, settings and backups. And for each request to a model the time, how long it took, the model, where that runs, the tokens, the cost and how it ended, because the budget and the list of what left your computer need that.')}</p>
     <p className="settings-hint">{t('When an agent reads something, the log of permissions still has the time and the name of its tool, never what it asked.')}</p>
     <p className="settings-hint">{t('Grok, Gemini and OpenCode get nothing in incognito, because their programs can keep a history of their own that Solum cannot switch off.')}</p>

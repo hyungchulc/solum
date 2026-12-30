@@ -87,7 +87,7 @@ Agents neither see these jobs over MCP nor can they start one there.
 | `solum.storage.get(key)`, `.set(key, value)`, `.delete(key)`, `.keys()` keep JSON for this plugin alone, 100 keys and 256 KB in all | none |
 | `solum.dataDir` is an empty folder that is gone when the plugin ends | none |
 
-- The user can take a permission back at any time, and it counts for the next call. The call then fails with `error.code === "not_allowed"`. The other codes are `too_much` and `invalid`. Go on without what you did not get, as the sample does.
+- The user can take a permission back at any time, and it counts for the next call. The call then fails with `error.code === "not_allowed"`. The other codes are `too_much` and `invalid`. Go on without what you did not get, as the sample does. While Solum is [incognito](incognito.md), `records.create`, `storage.set` and `storage.delete` fail with `not_allowed` too.
 - These calls work only while the plugin answers a command, a panel, an action or a job. Its process ends after a minute without use. So keep what has to last in `storage`.
 - With a `key`, a text of up to 200 characters such as `"invoice-2026-12"`, a plugin makes a record only once, also when a run was cut off and does its work again. When the plugin has made one with this key in this workspace, nothing is made or changed. The answer is then the `id` of that one and `existing`: `"kept"`, or `"trash"` when the user has deleted it. One that is gone from the trash can be made again. This needs `"apiVersion": 3`.
 - A record that it makes has the property `plugin` with its id and counts as text from elsewhere, not as written by the user.
