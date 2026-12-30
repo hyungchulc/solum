@@ -24,7 +24,7 @@ import {
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, providerOfChoice,
-  type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
+  type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
@@ -54,6 +54,7 @@ import { askForDownload, forgetDownload, goOnWithDownload, localModels, localMod
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
 import { clearSuggestion, dismissAllSuggestions, dismissSuggestion, ignoreSuggestion, modelSuggestionState, modelSuggestionSummary, modelSuggestions, muteModelProvider, snoozeSuggestion, unignoreSuggestion, unmuteModelProvider, useSuggestion } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
+import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyAppleNotes, disconnectAppleNotes, previewAppleNotes, searchAppleNotes, stopAppleNotes } from "./appleNotes.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
@@ -117,6 +118,8 @@ export interface SolumContext {
   mcpServers: McpServers;
   /** One for all requests, because it knows which calendar is being read. Close it before the database. */
   calendars: Calendars;
+  /** Made with the first request for it. It asks Notes nothing before the user does. */
+  appleNotes?: AppleNotes;
   /** Agents that wait to hear of changes. */ mcpListeners: McpListeners;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
@@ -2778,6 +2781,14 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/calendars/:id", startsPrograms(removeCalendar)),
   route("POST", "/api/calendars/:id/look", startsPrograms(async ({ ctx, params, signal }) => ({ account: found(await ctx.calendars.look(params[0]!, signal), "Calendar") }))),
   route("POST", "/api/calendars/:id/sync", startsPrograms((call) => ({ account: syncCalendar(call) }))),
+  route("GET", "/api/apple-notes", appleNotesStatus),
+  route("DELETE", "/api/apple-notes", startsPrograms(disconnectAppleNotes)),
+  route("POST", "/api/apple-notes/folders", startsPrograms(appleNotesFolders)),
+  route("PUT", "/api/apple-notes/folders", startsPrograms(chooseAppleNotesFolders)),
+  route("POST", "/api/apple-notes/search", startsPrograms(searchAppleNotes)),
+  route("POST", "/api/apple-notes/preview", startsPrograms(previewAppleNotes)),
+  route("POST", "/api/apple-notes/copy", startsPrograms(copyAppleNotes)),
+  route("POST", "/api/apple-notes/stop", startsPrograms(stopAppleNotes)),
   route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
   route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await ctx.mcpServers.refresh(params[0]!, signal), "MCP server") }))),
