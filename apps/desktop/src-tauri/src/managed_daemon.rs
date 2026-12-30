@@ -893,7 +893,36 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         _ => false,
     }
 }
+// That something in the overlay failed: a short kind and a place in the code, of
+// no workspace. Nothing else fits, so no message or draft can go along.
+fn fault_note(request: &NativeRequest) -> bool {
+    if request.method != "POST"
+        || request.path != "/api/recovery/errors"
+        || request.workspace.is_some()
+        || request.confirmed != Some(true)
+    {
+        return false;
+    }
+    let Some(body) = request.body.as_deref().filter(|b| b.len() <= 512) else {
+        return false;
+    };
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(body) else {
+        return false;
+    };
+    fields.len() == 2
+        && ["kind", "place"].iter().all(|key| {
+            fields.get(*key).and_then(|v| v.as_str()).is_some_and(|s| {
+                !s.is_empty()
+                    && s.len() <= 128
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "_$.:-".contains(c))
+            })
+        })
+}
 fn timeline_request(request: &NativeRequest) -> bool {
+    if request.path == "/api/recovery/errors" {
+        return fault_note(request);
+    }
     if request.path.starts_with("/api/home/") {
         return canonical_timeline_request(request);
     }
@@ -925,7 +954,10 @@ fn timeline_phase_allows(
     preparing: bool,
     closing: bool,
 ) -> bool {
-    if closing {
+    if fault_note(request) {
+        // It can fail before it is shown and while it closes, too.
+        true
+    } else if closing {
         // Only the same protected generation's reads and final revisioned
         // draft flush. No model submission, approval, cancel or reset.
         request.method == "GET" || request.method == "PATCH" && request.path == "/api/home/draft"
@@ -1934,6 +1966,48 @@ mod timeline_scope_tests {
         request.path = "/api/home/draft".into();
         assert!(timeline_phase_allows(&request, false, false, true));
         assert!(!timeline_phase_allows(&request, false, true, false));
+    }
+    #[test]
+    fn overlay_may_note_a_fault_without_a_message_in_every_phase() {
+        let note = |body: &str| NativeRequest {
+            request_id: "fixture".into(),
+            method: "POST".into(),
+            path: "/api/recovery/errors".into(),
+            body: Some(body.into()),
+            workspace: None,
+            confirmed: Some(true),
+        };
+        let good = r#"{"kind":"TypeError","place":"index-A1b_2.js:1:234"}"#;
+        for (visible, preparing, closing) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            assert!(timeline_phase_allows(
+                &note(good),
+                visible,
+                preparing,
+                closing
+            ));
+        }
+        assert!(timeline_request(&note(good)));
+        for bad in [
+            r#"{"kind":"TypeError"}"#,
+            r#"{"kind":"TypeError","place":"a.js:1:2","message":"fixture"}"#,
+            r#"{"kind":"TypeError","place":"some words"}"#,
+            r#"{"kind":"","place":"a.js:1:2"}"#,
+        ] {
+            assert!(!timeline_request(&note(bad)), "{bad}");
+        }
+        let mut request = note(good);
+        request.confirmed = None;
+        assert!(!timeline_request(&request));
+        request = note(good);
+        request.workspace = Some("fixture".into());
+        assert!(!timeline_request(&request));
+        request = note(good);
+        request.method = "DELETE".into();
+        assert!(!timeline_request(&request));
     }
     #[test]
     fn timeline_has_only_history_reads() {
