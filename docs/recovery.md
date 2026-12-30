@@ -7,6 +7,7 @@ What Solum keeps when it stops unexpectedly, how a crash is noticed at the next 
 - **Recordings** write their audio to a file from the first seconds, and the next start (or the next recording) finishes one that nobody is making any more; a record of a meeting that was recorded always stays.
 - **Restores** keep a small state file and go on from where they stopped at the next start (`docs/backups.md`).
 - **Chat drafts** are kept by the app on this computer, one for each workspace, until the message is sent.
+- **An answer that was being written** on Home is written down about every three seconds, a very long one less often, so a crash costs the last few seconds of it. After the start it stands below its message once, as not complete. Nothing is asked again by itself. The same message again takes its place, and anything else puts it into the conversation, marked as not complete (`conversation_turns.unfinished`). While Solum is incognito nothing of an answer is written down, see `docs/decisions.md`.
 - **Records, chats and settings** live in One DB (SQLite with WAL), so a crash keeps what was committed.
 
 ## Safe mode
@@ -77,6 +78,5 @@ Everything is in `<workspace>/recovery/` (folder 700, files 600 where the drive 
 
 ## Still open in #190
 
-- Keeping partial model answers that were streaming when the app stopped (the answers of Claude, Codex and Ollama are requested whole today).
 - The notice in the app after an unclean stop, with Recover, Discard, Start in safe mode and View log; the app's **Reopen last session** setting.
 - Extensions other than memory plugins (for example MCP servers) do not change in safe mode yet.
