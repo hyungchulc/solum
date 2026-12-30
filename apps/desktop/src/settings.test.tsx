@@ -56,7 +56,7 @@ const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
   it('names each place that adds records by itself with the way to its switch',async()=>{
-    vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{enabled:true,calendars:[{chosen:true},{chosen:false},{chosen:true}]},{enabled:false,calendars:[{chosen:true}]}]} as never)
+    vi.spyOn(api,'calendars').mockResolvedValue({accounts:[{enabled:true,calendars:[{chosen:true},{chosen:false}],taskLists:[{chosen:true},{chosen:false}]},{enabled:false,calendars:[{chosen:true}],taskLists:[{chosen:true}]}]} as never)
     vi.spyOn(api,'devices').mockResolvedValue({door:{enabled:false},devices:[{may:['note']}]} as never)
     const openConnections=vi.fn(),permissions=[{name:'records.create' as const,allowed:true}]
     const appPlugins=[{enabled:true,permissions},{enabled:false,permissions},{enabled:true,permissions:[{name:'records.create',allowed:false}]}] as never
@@ -184,6 +184,17 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Run setup again'}))
     expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
     expect(screen.getByRole('dialog',{name:'Setup Wizard'})).toBeTruthy()
+  })
+  it('sends the sound of voice input nowhere and no message by itself until each is switched on, and says where it is recognized',async()=>{
+    modal()
+    const send=screen.getByRole('switch',{name:'Send as soon as I let go'}),away=screen.getByRole('switch',{name:'Allow speech recognition that may send the sound away'})
+    expect([send,away].map(item=>item.getAttribute('aria-checked'))).toEqual(['false','false'])
+    // No engine is here.
+    screen.getByText('This app cannot recognize speech here.')
+    select('Spoken language','ja-JP');await saved();fireEvent.click(send);await waitFor(()=>expect(stored.general.voiceSendOnRelease).toBe(true))
+    expect(stored.general).toMatchObject({voiceLanguage:'ja-JP',voiceSendOnRelease:true,voiceElsewhere:false})
+    await waitFor(()=>expect((away as HTMLButtonElement).closest('fieldset')?.disabled??false).toBe(false))
+    fireEvent.click(away);await waitFor(()=>expect(stored.general.voiceElsewhere).toBe(true))
   })
   it('keeps the panels off the content of a narrow window, until they are asked for',async()=>{
     const queries=new Map<string,EventTarget & {matches:boolean}>()
@@ -467,6 +478,7 @@ describe('Settings window integration',()=>{
   })
   it('keeps engine registration and switching in Memory settings without running a plugin or external Forest',async()=>{
     const add=vi.spyOn(api,'addMemoryPlugin'),forest=vi.spyOn(api,'forest')
+    vi.spyOn(api,'lookAtMemoryPlugin').mockResolvedValue({id:'mine',name:'Mine',digest:'d',about:{search:'unknown',pages:'edit',links:true,copy:true,keeps:'unknown',outside:'unknown'}})
     modal('memory')
     expect(screen.getByRole('combobox',{name:'Active memory system'})).toBeTruthy()
     const disclosure=screen.getByText('Memory folders, plugins and migration').closest('details')!
@@ -477,7 +489,7 @@ describe('Settings window integration',()=>{
     const folder=within(disclosure).getByRole('textbox',{name:'Plugin folder'})
     fireEvent.change(folder,{target:{value:'/synthetic/plugin'}})
     fireEvent.click(within(disclosure).getByRole('button',{name:/^Add$/}))
-    expect(within(disclosure).getByRole('group',{name:'Run this plugin?'})).toBeTruthy();expect(add).not.toHaveBeenCalled()
+    expect(await within(disclosure).findByRole('group',{name:'Run this plugin?'})).toBeTruthy();expect(add).not.toHaveBeenCalled()
     fireEvent.click(within(disclosure).getByRole('button',{name:'Cancel'}));expect(add).not.toHaveBeenCalled()
   })
   it('saves memory, connections, scheduler, usage, and advanced controls',async()=>{
@@ -502,8 +514,14 @@ describe('Settings window integration',()=>{
   })
   it('only tells about a missing connection until the user chooses otherwise',async()=>{
     modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
-    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Wait until there is a connection','Only tell me']])
-    fireEvent.change(choice,{target:{value:'wait'}});await saved();expect(stored.models.whenOffline).toBe('wait')
+    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Only tell me']])
+    fireEvent.change(choice,{target:{value:'local'}});await saved();expect(stored.models.whenOffline).toBe('local')
+  })
+  it('shows waiting for a connection only to those who had chosen it, because no chat waits any more',async()=>{
+    stored.models.whenOffline='wait';modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
+    expect([choice.value,[...choice.options].map(option=>option.value)]).toEqual(['wait',['local','wait','tell']])
+    expect(screen.getByText(/^This choice counts only in incognito/)).toBeTruthy()
+    fireEvent.change(choice,{target:{value:'tell'}});await saved();expect([...choice.options].map(option=>option.value)).toEqual(['local','tell'])
   })
   it('confirms section and full resets, and cancels without mutating settings',async()=>{
     stored.appearance.theme='dark';stored.general.language='en';modal('appearance')

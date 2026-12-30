@@ -7,7 +7,7 @@ import { countPages, excerptAround, plain, queryTerms, rankPages, type Searchabl
 import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
-  ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
+  ExecutionGateDecision, MemoryAbout, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
   MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, PageMark, ProvenanceTag, ReviewedChange,
 } from "../types.js";
 import { outlinedLinks, withoutCode, type MemoryPageOutline } from "./links.js";
@@ -110,6 +110,9 @@ export function headingOf(content: string): string | undefined {
 export function titleOf(path: string, content: string) {
   return headingOf(content) ?? basename(path, ".md");
 }
+
+/** Pages that Solum itself keeps as files. */
+export const MARKDOWN: MemoryAbout = { search: "solum", pages: "edit", links: true, copy: true, keeps: "until-changed", outside: "nothing" };
 
 export abstract class MarkdownAdapter implements MemoryAdapter {
   abstract readonly kind: MemorySystemKind;
@@ -351,7 +354,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return {
       kind: this.kind, rootDir: this.rootDir, fileCount: (await this.pages()).length,
       pendingProposals: state.proposals.filter(p => p.status === "pending").length,
-      currentRevision: state.revision,
+      currentRevision: state.revision, about: MARKDOWN,
     };
   }
 
@@ -741,6 +744,36 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     });
   }
 
+  async previewImport(entries: MemoryExportEntry[]) {
+    return this.exclusive(async () => {
+      const planned = new Map<string, string>(), seen: string[] = [];
+      let same = 0, renamed = 0;
+      for (const entry of entries) {
+        validatePath(entry.path);
+        const wanted = this.importPath(entry);
+        this.checkPage(wanted);
+        const { path, there } = await this.freePath(wanted, entry.content, async (path) => planned.get(path) ?? await this.load(path));
+        if (there) same++;
+        else {
+          planned.set(path, entry.content);
+          if (path !== wanted) renamed++;
+        }
+        seen.push(path, hash(entry.content), String(there));
+      }
+      return { same, renamed, digest: hash(JSON.stringify([this.kind, this.rootDir, seen])) };
+    });
+  }
+
+  /** Where a page can go: its own name, or the first one with a number that is free or holds the same text already. */
+  private async freePath(wanted: string, content: string, load: (path: string) => Promise<string | null>) {
+    let path = wanted, existing = await load(path);
+    for (let i = 2; existing !== null && existing !== content; i++) {
+      path = wanted.slice(0, -3) + "-" + i + ".md";
+      existing = await load(path);
+    }
+    return { path, there: existing !== null };
+  }
+
   async importEntries(entries: MemoryExportEntry[], actor: string) {
     return this.changing(async () => {
       const state = await this.state();
@@ -753,13 +786,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       const added: string[] = [];
       try {
         for (const entry of pages) {
-          let path = entry.path;
-          let existing = await this.load(path);
-          for (let i = 2; existing !== null && existing !== entry.content; i++) {
-            path = entry.path.slice(0, -3) + "-" + i + ".md";
-            existing = await this.load(path);
-          }
-          if (existing !== null) continue;
+          const { path, there } = await this.freePath(entry.path, entry.content, (path) => this.load(path));
+          if (there) continue;
           added.push(path);
           await this.save(path, entry.content);
           const date = new Date(entry.updatedAt);
