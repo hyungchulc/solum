@@ -3,7 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, chmod, chown, constants, lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { countPages, excerptAround, plain, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
+import { countPages, excerptAround, plain, queryTerms, rankPages, type Place, type SearchablePage } from "./ranking.js";
+import { datesOf } from "./lineDates.js";
 import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
@@ -257,6 +258,12 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return (await stat(await this.local(path))).mtime;
   }
 
+  /** The day on which a page was changed last, by the calendar of this computer. Undefined where that is not known. */
+  protected async changedOn(path: string): Promise<string | undefined> {
+    const at = await this.changedAt(path).catch(() => undefined);
+    return at && [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+  }
+
   protected async setChangedAt(path: string, date: Date) {
     await utimes(await this.local(path), date, date);
   }
@@ -382,14 +389,16 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     const allowed = (path: string) => !options.only || options.only(path);
     const pages = await this.texts(retrieval ? allowed : (path) => allowed(path) && wanted(path));
     await countPages(pages);
-    const found: { page: typeof pages[number]; score: number; line: number; at: number; passage?: string; scores?: MemoryHitScores }[] = retrieval
+    const found: { page: typeof pages[number]; score: number; line: number; at: number; also: Place[]; passage?: string; scores?: MemoryHitScores }[] = retrieval
       ? (await retrieve(query, pages, retrieval, options.layer ? Infinity : limit)).filter(({ page }) => wanted(page.path)).slice(0, limit)
       : rankPages(query, pages, limit);
     const authors = await this.authors();
-    return Promise.all(found.map(async ({ page, score, line, at, passage, scores }) => {
-      const text = page.content.normalize("NFC").split(/\r?\n/)[line]!;
+    return Promise.all(found.map(async ({ page, score, line, at, also, passage, scores }) => {
+      const texts = page.content.normalize("NFC").split(/\r?\n/), text = texts[line]!, dates = datesOf(texts, page.path);
+      const changed = dates[line] ? undefined : await this.changedOn(page.path);
       return { path: page.path, title: page.title, layer: page.layer, line: line + 1,
-        excerpt: passage?.trim() ?? excerptAround(text, at), score, ...(scores && { scores }), system: this.kind, authors: (await authors(page.path))(text) };
+        excerpt: passage?.trim() ?? excerptAround(text, at), ...(dates[line] ? { date: dates[line], dateOf: "line" as const } : changed && { date: changed, dateOf: "page" as const }),
+        ...(also.length && { also: also.map((other) => ({ line: other.line + 1, excerpt: excerptAround(texts[other.line]!, other.at), ...(dates[other.line] && { date: dates[other.line] }) })) }), score, ...(scores && { scores }), system: this.kind, authors: (await authors(page.path))(text) };
     }));
   }
 
