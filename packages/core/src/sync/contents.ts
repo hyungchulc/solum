@@ -48,8 +48,9 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // A later part, if at all.
   "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes",
   // What was done here.
+  "brief_items",
   "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "chat_queue", "recordings", "notices_seen", "deleted_files", "picture_compaction", "picture_compaction_pending",
-  "scheduler_jobs", "scheduler_own_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory", "brief_items",
+  "scheduler_jobs", "scheduler_own_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory",
   "model_usage", "model_limits", "sent_requests", "security_audit",
   // Routing decisions of One DB tasks are kept on the device where they were made (#517).
   "task_routing_audit",

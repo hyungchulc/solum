@@ -219,8 +219,9 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
  * And what the user has allowed, with its log: a yes counts only here, and a command that was allowed can hold a key.
  */
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
+  "brief_items",
   "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen",
-  "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "brief_items", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
+  "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
   // What agents have asked to change. It waits for an hour at most, and what the user allowed is where it was made.
   "agent_asks",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
