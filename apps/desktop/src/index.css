@@ -1106,7 +1106,8 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .chat-answer-header { display:flex; align-items:center; gap:6px; margin-block-end:4px; color:var(--label-secondary); font:var(--type-caption); }
 .chat-answer-header svg { flex:none; }
 .chat-answer-actions { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 8px; align-items:start; margin-block-start:5px; }
-.chat-answer-actions > .copy-button { position:static; min-width:28px; min-height:28px; }
+.chat-answer-buttons { display:flex; gap:2px; }
+.chat-answer-buttons > .icon { position:static; min-width:28px; min-height:28px; }
 .chat-answer-details { min-width:0; font:var(--type-caption); color:var(--label-secondary); }
 .chat-answer-details > summary { display:flex; min-height:28px; align-items:center; gap:5px; cursor:pointer; list-style:none; width:fit-content; max-width:100%; }
 .chat-answer-details > summary::-webkit-details-marker {display:none}
