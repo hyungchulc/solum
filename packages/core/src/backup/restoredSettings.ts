@@ -18,6 +18,8 @@ interface Narrower<T> {
 type Decision<T> = "back" | "now" | Narrower<T>;
 
 const offWins: Narrower<boolean> = { pick: (now, backup) => now && backup, narrowest: false };
+/** It acts in other apps, so the user turns it on again after every restore. */
+const offAgain: Narrower<boolean> = { pick: () => false, narrowest: false };
 const onWins: Narrower<boolean> = { pick: (now, backup) => now || backup, narrowest: true };
 const { privacy, models } = DEFAULT_SOLUM_SETTINGS;
 const idsOf = (...maps: object[]) => [...new Set(maps.flatMap(Object.keys))];
@@ -78,6 +80,10 @@ export const RESTORED: {
       defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
       voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins,
+      quickWrite: offAgain, quickWriteDictateShortcut: "back", quickWriteAskShortcut: "back", quickWriteTypeShortcut: "back", quickWriteCleanUp: offWins, quickWriteContext: offWins,
+      quickWritePreview: { pick: (now, backup) => now === "always" ? now : backup, narrowest: "always" },
+      // Nothing is added to the list while Quick write is off.
+      quickWriteHistory: offWins,
       // What Solum calls itself, and how it looks. Neither lets it do anything.
       assistantName: "back", assistantIcon: "back",
       // How One DB opens.
@@ -131,8 +137,9 @@ export const RESTORED: {
       learnsConsent: "now",
     },
     memory: {
-      // One that this workspace does not have is taken out where the plugins are.
-      activeSystem: "back", autoIndexCaptures: offWins, defaultSearchLimit: "back", timelineWindowDays: "back",
+      // A plugin is a program that gets what is written and searched. One that is not in use here does not come into use by a restore. One that
+      // the restored workspace does not have is taken out where the plugins are.
+      activeSystem: { pick: (now, backup) => backup.startsWith("custom:") && backup !== now ? now : backup, narrowest: "memory-forest" }, autoIndexCaptures: offWins, defaultSearchLimit: "back", timelineWindowDays: "back",
       // Solum embeds only with a model on this computer, whatever is written here.
       retrievalMode: "back", keywordWeight: "back", vectorWeight: "back", hierarchyWeight: "back", rerank: "back", embeddingModel: "back",
     },
@@ -188,10 +195,14 @@ export const RESTORED: {
     "appleContacts.connection": "narrower",
     // And for Apple Mail with the chosen mailboxes.
     "appleMail.connection": "narrower",
+    // The same for the location of this Mac.
+    "appleLocation.connection": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.
     "devices.door": "now",
     // The folder of device sync and the list of downloaded models are of this computer. A restore ends no sync and downloads nothing.
     "sync.folder": "now", "ollama.downloads": "now",
+    // So is the file that is used for each AI program.
+    "models.programs": "now",
     // They say that a cleanup of this version was done once here. A true from a backup would keep the cleanup from running here.
     "models.learnsCleared": "now", "auto.listCleared": "now",
     // Whether Solum is incognito is about now, not about the time of the backup: the session of now goes on through the restore.
@@ -205,7 +216,7 @@ export const RESTORED: {
     channel_connections: "narrower", mcp_servers: "narrower",
     // The files of the CLIs stay as they are, so what Solum has written there stays as it is known now. An extension that only the backup has comes back into the list.
     extensions: "narrower", extension_places: "narrower", skill_files: "narrower",
-    // A step is on only if it was on here, and only if it can do no more, see `restoredPipelines`. A run in the middle of the backup is over. What each step did comes back.
+    // A job is on only if it was on here, and then at the times of now. A step is on only if it was on here, and only if it can do no more, see `restoredPipelines`. A run in the middle of the backup is over. What each step did comes back.
     scheduler_jobs: "narrower", scheduler_pipelines: "narrower", scheduler_open_runs: "narrower", scheduler_run_steps: "back",
     // What the user's own jobs are comes back. All of them are off, see `restore.ts`.
     scheduler_own_jobs: "back",
@@ -254,6 +265,8 @@ export const RESTORED: {
     home_conversation: "narrower", home_conversation_summaries: "narrower",
     // The receipt of a note that was saved from a chat. It holds no text of its own.
     chat_note_origins: "back",
+    // What the user has inserted into other apps with Quick write. The list goes on only once they turn it on again.
+    quick_writes: "back",
     // What this Solum decided about routing here. None of it comes back.
     task_routing_audit: "now",
     // What a meeting's completion has done comes back. An open claim is over, and the lane counts from a new generation.
@@ -272,7 +285,7 @@ export const RESTORED: {
     sync_links: "back", sync_changed: "back", sync_items: "back", sync_devices: "back", sync_conflicts: "back",
     // The first-run agent-history bootstrap: staging of this computer's import and what it handed to a local Memory Forest.
     // Like an import in progress it is not in a backup, and a restore leaves what is here as it is (#622).
-    agent_history_imports: "now", agent_history_records: "now", agent_history_imported: "now",
+    agent_history_imports: "now", agent_history_records: "now", agent_history_imported: "now", agent_history_runs: "now",
     // Somebody reads only what both the backup and the workspace of before let them read, see `restoreRights`.
     team_people: "narrower", team_identities: "narrower", team_members: "narrower", team_sources: "narrower", team_entries: "narrower",
     team_made_from: "narrower", team_groups: "narrower", team_access: "narrower", team_checks: "narrower",

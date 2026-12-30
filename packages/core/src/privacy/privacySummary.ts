@@ -6,6 +6,7 @@
 
 import type { Language } from "../languages.js";
 import type { SolumSettings } from "../types.js";
+import { MORE_SUMMARY_TEXTS } from "./summaryTexts/index.js";
 
 export type PrivacyLocale = Language;
 
@@ -23,7 +24,7 @@ const withKey = (company: string, api = "") => ({
 });
 
 /**
- * Fixed sentences of the summary, in every language of the app. Nothing from the user's workspace is ever put
+ * Fixed sentences of the summary. Those of the other languages are in summaryTexts. Nothing from the user's workspace is ever put
  * into one: placeholders take whole numbers only (counts, sizes, days).
  */
 export const PRIVACY_SUMMARY_TEXTS = {
@@ -210,6 +211,11 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "음성 입력: 소리를 Apple이나 Google 같은 제조사에 보낼 수 있는 음성 인식도 쓰도록 허용했습니다. Solum은 그 소리를 저장하지 않습니다.",
     ja: "音声入力: 音声をAppleやGoogleなどの提供元に送ることがある音声認識の使用を許可しています。Solum はその音声を保存しません。",
   },
+  "leaves.quick-write": {
+    en: "Quick write is on. When you ask it for a text, the model that you use gets your request and what is selected, and with “Use the open window and my memory” also those. Dictation alone goes to no model.",
+    ko: "빠른 작성이 켜져 있습니다. 글을 부탁하면 사용하는 모델이 부탁한 말과 선택한 글을 받고, “열린 창과 내 메모리 쓰기”를 켜 두면 그것도 받습니다. 받아쓰기만 할 때는 어떤 모델에도 보내지 않습니다.",
+    ja: "クイック作成がオンです。文章を頼むと、使用中のモデルに頼んだ内容と選択したテキストが渡り、「開いているウインドウとメモリを使う」がオンならそれも渡ります。音声入力だけならどのモデルにも送りません。",
+  },
   "leaves.web-search": {
     en: "A web search leaves this computer. Solum searches the web only when you ask for it in a chat with Claude or Codex.",
     ko: "웹 검색은 이 컴퓨터를 나갑니다. Solum은 Claude 또는 Codex와의 채팅에서 요청할 때만 웹을 검색합니다.",
@@ -304,9 +310,13 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "문제 보고서는 요청할 때만 만들어지고, 어디에도 저장하거나 보내지 않습니다.",
     ja: "問題レポートは頼んだときだけ作られ、どこにも保存せず、どこへも送りません。",
   },
-} as const satisfies Record<string, Record<PrivacyLocale, string>>;
+} as const satisfies Record<string, Record<"en" | "ko" | "ja", string>>;
 
 export type PrivacyTextKey = keyof typeof PRIVACY_SUMMARY_TEXTS;
+
+export function privacySummaryText(key: PrivacyTextKey, locale: PrivacyLocale): string {
+  return locale === "en" || locale === "ko" || locale === "ja" ? PRIVACY_SUMMARY_TEXTS[key][locale] : MORE_SUMMARY_TEXTS[locale][key] ?? PRIVACY_SUMMARY_TEXTS[key].en;
+}
 
 /** A whole number from a count, size or switch. Anything else becomes 0, so no text of the user can come in here. */
 const whole = (value: unknown, max = Number.MAX_SAFE_INTEGER): number => {
@@ -478,6 +488,7 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   }
   // Only while it is allowed. Whether the recognition here needs it is known in the app and not in solumd.
   if (settings.general.voiceElsewhere === true) add({ id: "can-leave.voice", group: "can-leave", tag: "leaves", key: "leaves.voice", setting: "general.voiceElsewhere" });
+  if (settings.general.quickWrite === true) add({ id: "can-leave.quick-write", group: "can-leave", tag: "optional", key: "leaves.quick-write", setting: "general.quickWrite" });
   add({ id: "can-leave.web-search", group: "can-leave", tag: "optional", key: "leaves.web-search", screen: "models" });
   const strict = settings.privacy.gateStrictness === "strict";
   add({ id: "can-leave.gate", group: "can-leave", tag: "local", key: strict ? "leaves.gate.strict" : "leaves.gate.standard", setting: "privacy.gateStrictness", screen: "privacy" });
@@ -531,13 +542,13 @@ function fill(template: string, params: Record<string, number> = {}): string {
 
 /** One line of the summary in the user's language. Only numbers from `item.params` go into the sentence. */
 export function privacySummaryLine(item: PrivacySummaryItem, locale: PrivacyLocale = "en"): string {
-  return fill(PRIVACY_SUMMARY_TEXTS[item.key][locale], item.params);
+  return fill(privacySummaryText(item.key, locale), item.params);
 }
 
 /** The setting beside the line, in the user's language. A setting path is fixed schema text, never user data. */
 export function privacySummarySetting(item: Pick<PrivacySummaryItem, "setting">, locale: PrivacyLocale = "en"): string | undefined {
   if (!item.setting) return undefined;
-  return fill(PRIVACY_SUMMARY_TEXTS["line.setting"][locale], {}).replace("{setting}", item.setting);
+  return fill(privacySummaryText("line.setting", locale), {}).replace("{setting}", item.setting);
 }
 
 const GROUP_ORDER: PrivacyGroup[] = ["on-this-computer", "can-leave", "kept-for", "never-sent"];
@@ -550,19 +561,19 @@ const SECTION_KEY: Record<PrivacyGroup, PrivacyTextKey> = {
  * sentences, counts, switches, fixed choices, the app version and the date — no title, message, path or name.
  */
 export function privacySummaryMarkdown(summary: PrivacySummary, locale: PrivacyLocale = "en"): string {
-  const title = PRIVACY_SUMMARY_TEXTS["summary.title"][locale];
+  const title = privacySummaryText("summary.title", locale);
   const date = new Date(summary.generatedAt);
-  const byline = fill(PRIVACY_SUMMARY_TEXTS["summary.byline"][locale], {})
+  const byline = fill(privacySummaryText("summary.byline", locale), {})
     .replace("{version}", VERSION.test(summary.appVersion) ? summary.appVersion : "0.0.0")
     .replace("{date}", Number.isNaN(date.getTime()) ? "unknown" : date.toISOString().slice(0, 10));
   const lines = [`# ${title}`, "", byline];
   for (const group of GROUP_ORDER) {
     const items = summary.items.filter((item) => item.group === group);
     if (!items.length) continue;
-    lines.push("", `## ${PRIVACY_SUMMARY_TEXTS[SECTION_KEY[group]][locale]}`, "");
+    lines.push("", `## ${privacySummaryText(SECTION_KEY[group], locale)}`, "");
     for (const item of items) {
       const setting = privacySummarySetting(item, locale);
-      lines.push(`- **${PRIVACY_SUMMARY_TEXTS[`tag.${item.tag}`][locale]}** — ${privacySummaryLine(item, locale)}${setting ? ` ${setting}` : ""}`);
+      lines.push(`- **${privacySummaryText(`tag.${item.tag}`, locale)}** — ${privacySummaryLine(item, locale)}${setting ? ` ${setting}` : ""}`);
     }
   }
   return lines.join("\n") + "\n";

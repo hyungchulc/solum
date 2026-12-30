@@ -764,7 +764,7 @@ fn start_for_handle(app: &tauri::AppHandle) {
 pub(crate) fn trusted_window(window: &WebviewWindow) -> bool {
     if !matches!(
         window.label(),
-        "main" | "quick-capture" | crate::native_timeline::LABEL
+        "main" | "quick-capture" | crate::native_timeline::LABEL | crate::quick_write::LABEL
     ) || tauri::is_dev()
     {
         return false;
@@ -806,13 +806,28 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         .path
         .strip_prefix("/api/home/calls/")
         .filter(|id| transport::valid_request_id(id));
+    // A message that waits for its turn.
+    let next = request
+        .path
+        .strip_prefix("/api/home/next/")
+        .filter(|id| transport::valid_request_id(id));
+    let next_send = request
+        .path
+        .strip_prefix("/api/home/next/")
+        .and_then(|rest| rest.strip_suffix("/send"))
+        .filter(|id| transport::valid_request_id(id));
     if matches!(request.path.as_str(), "/api/home/conversation" | "/api/home/models") {
         return request.method == "GET" && request.body.is_none();
     }
-    if call.is_some() && request.method == "DELETE" {
+    if let Some(query) = request.path.strip_prefix("/api/home/live?") {
+        return request.method == "GET" && request.body.is_none() && live_query(query);
+    }
+    if (call.is_some() || next.is_some()) && request.method == "DELETE" {
         return request.body.is_none();
     }
-    let Some(body) = request.body.as_deref().filter(|b| b.len() <= 128 * 1024) else {
+    // Only a moment can bring a picture of the part that was marked. solumd takes 1.5 MB of it, which is 2 MB in Base64.
+    let most = if request.path == "/api/home/moment" { 2 * 1024 * 1024 } else { 128 * 1024 };
+    let Some(body) = request.body.as_deref().filter(|b| b.len() <= most) else {
         return false;
     };
     let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(body) else {
@@ -851,6 +866,27 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         .is_some_and(|value| matches!(value, "low" | "medium" | "high" | "xhigh" | "max"));
     let boolean = |key: &str| fields.get(key).is_some_and(|v| v.is_boolean());
     let optional = |key: &str, checked: bool| !fields.contains_key(key) || checked;
+    // The box around what was drawn, from 0 to 1 of the picture.
+    let region = || {
+        fields
+            .get("region")
+            .and_then(|v| v.as_object())
+            .is_some_and(|r| {
+                r.len() == 4
+                    && ["x", "y", "width", "height"].iter().all(|key| {
+                        r.get(*key)
+                            .and_then(|v| v.as_f64())
+                            .is_some_and(|n| (0.0..=1.0).contains(&n))
+                    })
+            })
+    };
+    let base64 = |key: &str| {
+        fields.get(key).and_then(|v| v.as_str()).is_some_and(|s| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+        })
+    };
     match (request.method.as_str(), request.path.as_str()) {
         ("PATCH", "/api/home/draft") => {
             revision()
@@ -875,13 +911,33 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
             // The compact composer offers no extra web/tool grant or arbitrary source ID.
             && fields.keys().all(|k|matches!(k.as_str(),"message"|"attachmentIds"|"onDevice"|"modelId"|"effort"|"expectedRevision"))
         }
-        ("POST", "/api/home/cancel" | "/api/home/moment") => {
+        ("POST", "/api/home/moment") => {
+            fields
+                .get("id")
+                .and_then(|v| v.as_str())
+                .is_some_and(transport::valid_request_id)
+                && optional("region", region())
+                && optional("picture", fields.contains_key("region") && base64("picture"))
+                && fields
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "id" | "region" | "picture"))
+        }
+        ("POST", "/api/home/cancel") => {
             fields.len() == 1
                 && fields
                     .get("id")
                     .and_then(|v| v.as_str())
                     .is_some_and(transport::valid_request_id)
         }
+        ("PUT", _) if next.is_some() => {
+            revision()
+                && fields.len() == 2
+                && text("message", 64 * 1024)
+                && fields["message"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+        }
+        ("POST", _) if next_send.is_some() => fields.is_empty(),
         ("POST", _) if call.is_some() => {
             boolean("approved")
                 && optional("always", boolean("always"))
@@ -893,7 +949,48 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         _ => false,
     }
 }
+// That something in the overlay failed: a short kind and a place in the code, of
+// no workspace. Nothing else fits, so no message or draft can go along.
+fn fault_note(request: &NativeRequest) -> bool {
+    if request.method != "POST"
+        || request.path != "/api/recovery/errors"
+        || request.workspace.is_some()
+        || request.confirmed != Some(true)
+    {
+        return false;
+    }
+    let Some(body) = request.body.as_deref().filter(|b| b.len() <= 512) else {
+        return false;
+    };
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(body) else {
+        return false;
+    };
+    fields.len() == 2
+        && ["kind", "place"].iter().all(|key| {
+            fields.get(*key).and_then(|v| v.as_str()).is_some_and(|s| {
+                !s.is_empty()
+                    && s.len() <= 128
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "_$.:-".contains(c))
+            })
+        })
+}
+/// The text of one running turn, and how much of it the window has already.
+fn live_query(query: &str) -> bool {
+    let Some((turn, after)) = query
+        .strip_prefix("turn=")
+        .and_then(|rest| rest.split_once("&after="))
+    else {
+        return false;
+    };
+    transport::valid_request_id(turn)
+        && (1..=15).contains(&after.len())
+        && after.bytes().all(|b| b.is_ascii_digit())
+}
 fn timeline_request(request: &NativeRequest) -> bool {
+    if request.path == "/api/recovery/errors" {
+        return fault_note(request);
+    }
     if request.path.starts_with("/api/home/") {
         return canonical_timeline_request(request);
     }
@@ -925,7 +1022,10 @@ fn timeline_phase_allows(
     preparing: bool,
     closing: bool,
 ) -> bool {
-    if closing {
+    if fault_note(request) {
+        // It can fail before it is shown and while it closes, too.
+        true
+    } else if closing {
         // Only the same protected generation's reads and final revisioned
         // draft flush. No model submission, approval, cancel or reset.
         request.method == "GET" || request.method == "PATCH" && request.path == "/api/home/draft"
@@ -1025,6 +1125,37 @@ pub fn managed_daemon_retry(app: tauri::AppHandle, window: WebviewWindow) -> Sta
         start_for_handle(&app);
     }
     host.status()
+}
+/// The error that solumd ended with, from the file that it leaves in the fixed
+/// workspace. It has only a kind, a place in the code, a version and a time.
+/// The window checks each of them again before it shows one.
+#[tauri::command]
+pub fn managed_daemon_last_error(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+) -> Option<serde_json::Value> {
+    if window.label() != "main" || !trusted_window(&window) {
+        return None;
+    }
+    last_error(&workspace(&app.path().home_dir().ok()?)?)
+}
+fn last_error(work: &Path) -> Option<serde_json::Value> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let folder = work.join("recovery");
+    if !fs::symlink_metadata(&folder).ok()?.is_dir() {
+        return None;
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(folder.join("last-error.json"))
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(4096).read_to_string(&mut text).ok()?;
+    serde_json::from_str(&text).ok()
 }
 /// Diagnostic only, no capture grant/launch/TCC prompt. The verified receipt's
 /// owned-child generation must still be the same before and after the static
@@ -1145,6 +1276,8 @@ pub async fn managed_daemon_request(
                 crate::native_timeline::preparing(&window),
                 crate::native_timeline::closing(&window),
             ) || !timeline_request(&request)))
+        || (window.label() == crate::quick_write::LABEL
+            && !crate::quick_write::allows(&request.method, &request.path))
     {
         return Err("Invalid native caller or request.".into());
     }
@@ -1197,7 +1330,9 @@ pub async fn managed_daemon_media_ready(
     attachment: String,
     workspace: String,
 ) -> Result<MediaReady, String> {
-    if !trusted_window(&window) || window.label() == crate::native_timeline::LABEL {
+    if !trusted_window(&window)
+        || matches!(window.label(), crate::native_timeline::LABEL | crate::quick_write::LABEL)
+    {
         return Err("Invalid native caller.".into());
     }
     let _lease = host.requests.media().map_err(str::to_owned)?;
@@ -1261,7 +1396,7 @@ pub fn media_protocol(
     let label = ctx.webview_label().to_owned();
     if !app
         .get_webview_window(&label)
-        .is_some_and(|w| trusted_window(&w) && w.label() != crate::native_timeline::LABEL)
+        .is_some_and(|w| trusted_window(&w) && !matches!(w.label(), crate::native_timeline::LABEL | crate::quick_write::LABEL))
         || request.method() != tauri::http::Method::GET
         || !request.body().is_empty()
     {
@@ -1907,6 +2042,39 @@ mod timeline_scope_tests {
             request.body = Some(bad.into());
             assert!(!timeline_request(&request));
         }
+        for marked in [
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0.5,"width":1,"height":0.25}}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0.5,"width":1,"height":0.25},"picture":"/9j/4AAQ+w=="}"#,
+        ] {
+            request.body = Some(marked.into());
+            assert!(timeline_request(&request));
+        }
+        for bad in [
+            r#"{"region":{"x":0,"y":0,"width":1,"height":1}}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":null}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1}}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1.5,"height":1}}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1,"text":"other"}}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","picture":"/9j/"}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1},"picture":"../settings"}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1},"picture":5}"#,
+            r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1},"path":"/tmp"}"#,
+        ] {
+            request.body = Some(bad.into());
+            assert!(!timeline_request(&request));
+        }
+        let marked = |size: usize| format!(r#"{{"id":"12345678-1234-4234-8234-123456789abc","region":{{"x":0,"y":0,"width":1,"height":1}},"picture":"{}"}}"#, "A".repeat(size));
+        request.body = Some(marked(1024 * 1024));
+        assert!(timeline_request(&request));
+        request.body = Some(marked(2 * 1024 * 1024));
+        assert!(!timeline_request(&request));
+        // The others keep their smaller limit.
+        request.path = "/api/home/cancel".into();
+        request.body = Some(r#"{"id":"12345678-1234-4234-8234-123456789abc","region":{"x":0,"y":0,"width":1,"height":1}}"#.into());
+        assert!(!timeline_request(&request));
+        request.path = "/api/home/ask".into();
+        request.body = Some(format!(r#"{{"message":"fixture","attachmentIds":[],"expectedRevision":1{}}}"#, " ".repeat(128 * 1024)));
+        assert!(!timeline_request(&request));
         request.path = "/api/home/reset".into();
         assert!(!timeline_request(&request));
         request.path = "/api/chat".into();
@@ -1921,6 +2089,64 @@ mod timeline_scope_tests {
         assert!(timeline_request(&request));
         request.path.push_str("/other");
         assert!(!timeline_request(&request));
+    }
+    #[test]
+    fn timeline_reaches_one_waiting_message_and_the_text_of_one_turn() {
+        const ID: &str = "12345678-1234-4234-8234-123456789abc";
+        let ask = |method: &str, path: String, body: Option<&str>| {
+            timeline_request(&NativeRequest {
+                request_id: "fixture".into(),
+                method: method.into(),
+                path,
+                body: body.map(str::to_owned),
+                workspace: Some("fixture".into()),
+                confirmed: Some(true),
+            })
+        };
+        let next = format!("/api/home/next/{ID}");
+        let changed = r#"{"message":"fixture","expectedRevision":1}"#;
+        assert!(ask("PUT", next.clone(), Some(changed)));
+        for bad in [
+            r#"{"message":" ","expectedRevision":1}"#,
+            r#"{"message":"fixture"}"#,
+            r#"{"message":"fixture","expectedRevision":1,"onDevice":false}"#,
+            "{}",
+        ] {
+            assert!(!ask("PUT", next.clone(), Some(bad)), "{bad}");
+        }
+        assert!(ask("DELETE", next.clone(), None));
+        assert!(!ask("DELETE", next.clone(), Some("{}")));
+        assert!(!ask("GET", next.clone(), None));
+        assert!(!ask("POST", next.clone(), Some("{}")));
+        assert!(ask("POST", format!("{next}/send"), Some("{}")));
+        assert!(!ask(
+            "POST",
+            format!("{next}/send"),
+            Some(r#"{"onDevice":false}"#)
+        ));
+        assert!(!ask("DELETE", format!("{next}/send"), None));
+        assert!(!ask("PUT", "/api/home/next/other".into(), Some(changed)));
+        assert!(ask(
+            "GET",
+            format!("/api/home/live?turn={ID}&after=0"),
+            None
+        ));
+        for bad in [
+            "turn=other&after=0".to_owned(),
+            format!("turn={ID}"),
+            format!("turn={ID}&after="),
+            format!("turn={ID}&after=-1"),
+            format!("turn={ID}&after=1&all=1"),
+            format!("after=1&turn={ID}"),
+        ] {
+            assert!(!ask("GET", format!("/api/home/live?{bad}"), None), "{bad}");
+        }
+        assert!(!ask("GET", "/api/home/live".into(), None));
+        assert!(!ask(
+            "POST",
+            format!("/api/home/live?turn={ID}&after=0"),
+            Some("{}")
+        ));
     }
     #[test]
     fn closing_overlay_cannot_send_or_decide_even_if_hide_is_in_flight() {
@@ -1941,6 +2167,48 @@ mod timeline_scope_tests {
         request.path = "/api/home/draft".into();
         assert!(timeline_phase_allows(&request, false, false, true));
         assert!(!timeline_phase_allows(&request, false, true, false));
+    }
+    #[test]
+    fn overlay_may_note_a_fault_without_a_message_in_every_phase() {
+        let note = |body: &str| NativeRequest {
+            request_id: "fixture".into(),
+            method: "POST".into(),
+            path: "/api/recovery/errors".into(),
+            body: Some(body.into()),
+            workspace: None,
+            confirmed: Some(true),
+        };
+        let good = r#"{"kind":"TypeError","place":"index-A1b_2.js:1:234"}"#;
+        for (visible, preparing, closing) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            assert!(timeline_phase_allows(
+                &note(good),
+                visible,
+                preparing,
+                closing
+            ));
+        }
+        assert!(timeline_request(&note(good)));
+        for bad in [
+            r#"{"kind":"TypeError"}"#,
+            r#"{"kind":"TypeError","place":"a.js:1:2","message":"fixture"}"#,
+            r#"{"kind":"TypeError","place":"some words"}"#,
+            r#"{"kind":"","place":"a.js:1:2"}"#,
+        ] {
+            assert!(!timeline_request(&note(bad)), "{bad}");
+        }
+        let mut request = note(good);
+        request.confirmed = None;
+        assert!(!timeline_request(&request));
+        request = note(good);
+        request.workspace = Some("fixture".into());
+        assert!(!timeline_request(&request));
+        request = note(good);
+        request.method = "DELETE".into();
+        assert!(!timeline_request(&request));
     }
     #[test]
     fn timeline_has_only_history_reads() {

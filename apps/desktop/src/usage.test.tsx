@@ -316,6 +316,11 @@ describe('limits that programs report',()=>{
     act(()=>initializeI18n().setPreference('en'))
     const {container}=render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[status('cursor-agent',{grokBuild:true,readings:[row('cursor-agent',10)]})]}/>)
     expect(container.textContent).toContain('Grok Build (cursor-agent)');expect(container.textContent).not.toContain('Cursor')
+    cleanup()
+    // An account of a program that answers nothing is no model, so it stands here only while there is something to say about it.
+    const {container:accounts}=render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()} live={[status('grok',{readings:[row('grok',10)]}),status('grok@1a2b3c4d',{name:'Work',readings:[row('grok@1a2b3c4d',25)]})]}/>)
+    const work=[...accounts.querySelectorAll('.subscription-quota-card')].find(one=>one.querySelector('strong')?.textContent==='Grok (Work)')!
+    expect(work.textContent).toContain('75%');expect(work.textContent).toContain('Solum asks it for nothing but its usage.')
   })
 
   it('shows no bar for what nobody reported or what has started over since',async()=>{

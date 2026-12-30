@@ -32,6 +32,7 @@ import { Harness } from "../models/harness.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
 import { PermissionStore } from "../security/permissions.js";
 import { SentLog } from "../models/sentLog.js";
+import { QuickWriteHistory } from "../capture/quickWriteModel.js";
 import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
 import { NativeCaptureWriter } from "../reprise/nativeCaptureWriter.js";
@@ -93,6 +94,8 @@ async function everything() {
   void new CliPermissionStore(db);
   void new TaskRoutingStore(db);
   void new WorkspaceLayoutStore(db);
+  // Its table comes with the first entry.
+  const written = new QuickWriteHistory(db); written.add({ kind: "write", app: "Invented", request: "", result: "invented" }); written.clear();
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
   new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new AnswerEvalCases(db); new LimitLog(db); new ApiKeys(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
@@ -149,17 +152,18 @@ describe("what somebody has decided about", () => {
     db.setSetting("database.recovery", { at: "2030-01-01T00:00:00.000Z", outcome: "empty" });
     db.setSetting("incognito.session", { id: "s", since: "2030-01-01T00:00:00.000Z", reads: true });
     db.setSetting("auto.listCleared", true); db.setSetting("models.learnsCleared", true);
-    db.setSetting("ollama.downloads", []);
+    db.setSetting("ollama.downloads", []); db.setSetting("models.programs", {});
     db.setSetting("appleNotes.choice", { state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [] });
     db.setSetting("appleContacts.connection", { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z" });
     db.setSetting("appleMail.connection", { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [] });
+    db.setSetting("appleLocation.connection", { on: true, exact: true });
     updateSettings(db, { appearance: { theme: "dark" } });
     const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
     expect(rows.sort()).toEqual([...OTHER_SETTINGS, ...LEFT_SETTINGS].sort());
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"privacy.meetingAutoSummary"', '"workspace.id"', "APPLE_CONTACTS_KEY", "APPLE_MAIL_KEY", "APPLE_NOTES_KEY", "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "INCOGNITO_KEY", "KEPT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"privacy.meetingAutoSummary"', '"workspace.id"', "APPLE_CONTACTS_KEY", "APPLE_LOCATION_KEY", "APPLE_MAIL_KEY", "APPLE_NOTES_KEY", "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "INCOGNITO_KEY", "KEPT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "PROGRAMS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
@@ -298,7 +302,7 @@ describe("an export of everything", () => {
     put(join(workspace, "credentials-calendar/one"), "SECRET-calendar");
     db.sqlite.exec(`INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'SECRET-file', 1, '', NULL, 1, NULL, '{"error":"SECRET-problem"}');
       INSERT INTO calendars VALUES ('d', 'c', 'https://calendar.example/SECRET-href', 'Team', 1, 'SECRET-token', NULL);
-      INSERT INTO calendar_files VALUES ('d', 'SECRET-href', 'SECRET-etag', NULL, 0, 0); INSERT INTO calendar_events VALUES ('d', 'u', '', 'SECRET-href', 'm', 0, 'SECRET-seen', 0);
+      INSERT INTO calendar_files VALUES ('d', 'SECRET-href', 'SECRET-etag', NULL, 1, 0, 'SECRET-unread'); INSERT INTO calendar_events VALUES ('d', 'u', '', 'SECRET-href', 'm', 0, 'SECRET-seen', 0);
       INSERT INTO calendar_writes (calendar_id, writes) VALUES ('d', 1); INSERT INTO calendar_event_writes (calendar_id, uid, wish) VALUES ('d', 'SECRET-uid', 'SECRET-wish');
       INSERT INTO calendar_task_lists (id, account_id, href, name, chosen, mark) VALUES ('l', 'c', 'https://calendar.example/SECRET-href', 'Errands', 1, 'SECRET-mark');
       INSERT INTO calendar_tasks (list_id, uid, href, etag, record_id, seen) VALUES ('l', 'u', '/SECRET-href', 'SECRET-etag', 'm', 'SECRET-seen');`);
@@ -306,7 +310,7 @@ describe("an export of everything", () => {
       db.recordAudit({ allowed: true, reason: "", provenance: "user_direct", action: "settings_change", target, checkedAt: "" });
     }
     db.sqlite.exec("INSERT INTO model_usage (id, at, model, task, reason, status, error, input_tokens, cached_input_tokens, output_tokens, usage_source, duration_ms) VALUES ('u', '', 'claude', 'chat', '', 'error', 'Authorization: Bearer SECRET-bearer-123', 0, 0, 0, 'unknown', 1)");
-    db.sqlite.exec("INSERT INTO scheduler_runs VALUES ('r', 'backup', 'Backup', 'backup', 'solum_daemon', '', '', 'error', 'failed with password=SECRET-in-a-run-1', '{}')");
+    db.sqlite.exec("INSERT INTO scheduler_runs VALUES ('r', 'backup', 'Backup', 'backup', 'solum_daemon', '', '', 'error', 'failed with password=SECRET-in-a-run-1', '{}', NULL)");
     db.sqlite.prepare("INSERT INTO sent_requests (id, at, used_for, name, place, parts, characters, web, status, text) VALUES ('s', '2999-01-01', 'chat', 'claude', '{\"at\":\"unknown\"}', '[]', 1, 0, 'ok', ?)").run(JSON.stringify({ prompt: "SECRET-not-wanted-any-more" }));
     db.setSetting("workspace.generation", "SECRET-generation"); db.setSetting("a.later.version", "SECRET-setting"); db.setSetting("privacy.laterField", "SECRET-field");
     db.setSetting("memory.forestAgent", { dir: "/forest", real: "/forest", record: "SECRET-record", key: "SECRET-key", id: "solum", name: "Solum", main: true, conversations: "all", keeper: "other", began: 0, after: 0 });

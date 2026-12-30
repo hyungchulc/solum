@@ -40,6 +40,7 @@ describe("reported subscription quota",()=>{
         const m=JSON.parse(line);
         if(m.method==="initialize")console.log(JSON.stringify({id:1,result:{userAgent:"fake"}}));
         else if(m.method==="account/rateLimits/read")console.log(JSON.stringify({id:2,result:${JSON.stringify({...codex,accountId:"PRIVATE"})}}));
+        else if(m.method==="account/read")console.log(JSON.stringify({id:m.id,result:{account:{type:"chatgpt",email:"PRIVATE@example.com",planType:"plus"},userId:"PRIVATE-user"}}));
         else if(m.method!=="initialized")process.exit(9);
       });`);
     install("agy", `const args=process.argv.slice(2).join(" ");if(args==="login --status")process.exit(0);if(args!=="usage --json")process.exit(9);console.log(${JSON.stringify(JSON.stringify(agy))});`);

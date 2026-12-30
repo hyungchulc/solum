@@ -9,14 +9,19 @@ import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type Sol
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
+import { endTree, inGroup } from "../processTree.js";
 import { API_VENDORS, apiChoice } from "./apiVendors.js";
 import type { CliStart, CliTurn } from "./cliStart.js";
 import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } from "./namedChoices.js";
 import { parseOllamaTags } from "./ollamaInventory.js";
 import {findExecutable,catalogIdentity,type CatalogIdentity} from "./catalogProcess.js";
+import { accountIn, OWN_LOGIN, withoutAccount } from "./accountIds.js";
+import { accountIsThere, accountPlace, accountRun, useAccount, type AccountRun } from "./aiAccounts.js";
+import { accountProblem, accountSignIn, forgetAccountCheck } from "./accountStatus.js";
 import {cachedGrok,grokIdentity,probeGrok,type GrokIdentity} from "./grokCompatibility.js";
 export {GROK_COMPATIBILITY_TTL_MS} from "./grokCompatibility.js";
 export {findExecutable};
+import {goneProgram,isOther,programProblem,programSaid} from "./programs.js";
 
 export interface ModelRequest {
   /** Standing instructions. */
@@ -491,6 +496,15 @@ const UNSUPPORTED = {
   "cursor-agent": { name: "Cursor", why: "Installed, but Solum does not ask it yet: no documented way was found to run it locked down, without your plugins and hooks." },
 } as const;
 
+/** Whose program a command is that Cursor and Grok Build both can have. Only what it says itself counts. */
+const UNASKED = {
+  grok: "Installed, but this is Grok Build and not Cursor. Solum does not ask it yet.",
+  unknown: "Installed, but Solum does not ask it yet, and it does not say whose program it is.",
+  unseen: "Installed, but Solum does not ask it yet, and has not looked whose program it is.",
+} as const;
+const GONE = "The program that you chose for this is not there any more. Choose one in Settings → Models.";
+const OTHER = "The program with this name says that it is another one, so Solum sends nothing to it.";
+
 interface Runner {
   command: string;
   cli: CliProvider;
@@ -499,7 +513,8 @@ interface Runner {
 }
 
 /** The program that answers for a model id. Of OpenCode only the models whose terms are known. */
-function runnerOf(modelId: string): Runner | undefined {
+function runnerOf(id: string): Runner | undefined {
+  const modelId = withoutAccount(id);
   const [command, model] = modelId.startsWith(`${OPENCODE}/`) ? [OPENCODE, modelId.slice(OPENCODE.length + 1)] : [modelId, undefined];
   if (model !== undefined ? !Object.hasOwn(OPENCODE_MODELS, model) : command === OPENCODE || !Object.hasOwn(CLI_PROVIDERS, command)) return undefined;
   return { command, cli: CLI_PROVIDERS[command]!, ...(model !== undefined && { model }) };
@@ -535,8 +550,8 @@ export interface AskOptions extends Omit<CallOptions, "check" | "turn"> {
 /** Far more than an answer with all its events. A program that never stops writing would otherwise fill the memory. */
 const MAX_OUTPUT = 20_000_000;
 
-function environment({ env, sealed, lockEnv }: CliProvider, cwd: string, onceEnv?: Record<string, string>, extraEnv?: Record<string, string>): NodeJS.ProcessEnv {
-  const all = { ...env, ...process.env, ...onceEnv, ...lockEnv, ...extraEnv };
+function environment({ env, sealed, lockEnv }: CliProvider, cwd: string, onceEnv?: Record<string, string>, extraEnv?: Record<string, string>, own: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const all = { ...env, ...own, ...onceEnv, ...lockEnv, ...extraEnv };
   if (!sealed) return all;
   // With `keep`, nothing of the user's is passed on: no HOME, cache, API key, token, proxy or SSH agent.
   const base = sealed.keep ? Object.fromEntries(Object.entries(all).filter(([name]) => sealed.keep!.includes(name))) : all;
@@ -660,8 +675,10 @@ async function clearLeftovers(): Promise<void> {
 const LOOPBACK = "127.0.0.1";
 const direct = (env: NodeJS.ProcessEnv) => Object.fromEntries(["NO_PROXY", "no_proxy"].map((name) => [name, [env[name] ?? env.NO_PROXY ?? env.no_proxy, LOOPBACK].filter(Boolean).join(",")]));
 
-async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"], namedMetadataProvider?: "claude" | "agy", start?: CliStart): Promise<ModelAnswer> {
+async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"], namedMetadataProvider?: "claude" | "agy", start?: CliStart, account?: AccountRun): Promise<ModelAnswer> {
   const { tools } = request;
+  const wrong = await programProblem(command);
+  if (wrong) throw Object.assign(withText(new ModelError(inEnglish(wrong)), wrong), { unsent: true as const });
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
   let executable=path,metadata:CatalogIdentity|undefined;
@@ -674,6 +691,8 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     // add an independent flag that could silently select another variant.
     if(command==="agy"&&request.effort)throw Object.assign(told(ModelError,"The selected Antigravity model already specifies its listed mode. No request was sent."),{unsent:true as const});
   }
+  const problem = account && await accountProblem(account.id, path, signal);
+  if (problem) throw Object.assign(withText(new ModelError(inEnglish(problem)), problem), { unsent: true as const });
   if (start && provider.raise && !tools && !request.web) {
     const seen = await start.measure(path, signal);
     // What was measured is what starts, and not whatever is found under that name by then.
@@ -682,6 +701,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   }
   await clearLeftovers();
   const cwd = await mkdtemp(join(tmpdir(), `${RUN_FOLDER}${process.pid}-`));
+  const over = account && useAccount(account.id);
   let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
@@ -694,6 +714,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     if(metadata&&(await catalogIdentity(path))?.key!==metadata.key)throw Object.assign(told(ModelError,"The model executable changed after catalog verification. No request was sent."),{unsent:true as const});
     // From here to the start nothing waits, so one that was stopped by now, or by the check itself, never starts.
     signal.throwIfAborted();
+    if (account && !accountIsThere(account)) throw Object.assign(told(ModelError, "The account that is to answer is not on this computer any more. Choose another one in the settings, under Models."), { unsent: true as const });
     start?.decide();
     check();
     signal.throwIfAborted();
@@ -707,11 +728,11 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
     const base = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web!.args(provider.args) : raised ? raisedArgs(provider, raised.args) : provider.args;
     const chosen = model ?? request.model;
-    const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]));
+    const args = base.toSpliced(1, 0, ...account?.args ?? [], ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]));
     const extra = tools ? { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token } : undefined;
     let seen = 0;
     const { code, stderr } = await runProgram(executable, args, {
-      cwd, env: raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra), input: provider.input(request), signal,
+      cwd, env: raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra, account?.env), input: provider.input(request), signal,
       read: (chunk) => {
         if ((stdout += chunk).length > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
         if (!tools) return;
@@ -747,9 +768,12 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
   } catch (error) {
     // One that was stopped can have reported a limit before. That it was stopped stays the reason.
     limits ??= provider.limits(eventsOf(stdout), began, new Date());
+    // It can have been signed out elsewhere, so the next one asks again.
+    if (account) forgetAccountCheck(account.id);
     if (error instanceof Error && limits.length) (error as ModelError).limits = limits;
     throw error;
   } finally {
+    over?.();
     // Windows keeps files locked for a moment after a program has ended.
     await rm(cwd, { recursive: true, force: true, maxRetries: 5 });
   }
@@ -838,12 +862,12 @@ export const canAsk = (modelId: string) =>
  * counts for each of its models too, such as "agy/…" and "opencode/…", also for one that Solum does not know.
  */
 export const forgets = (modelId: string) => {
-  const program = modelId.split("/", 1)[0]!;
+  const program = withoutAccount(modelId).split("/", 1)[0]!;
   return !Object.hasOwn(CLI_PROVIDERS, program) || FORGETTING_CLIS.includes(program);
 };
 
 /** How long a model can be told to think. Empty for one that has no such choice. */
-export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]!.efforts ?? ["low", "medium", "high"] : [];
+export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, withoutAccount(modelId)) ? CLI_PROVIDERS[withoutAccount(modelId)]!.efforts ?? ["low", "medium", "high"] : [];
 
 /** Whether Solum can tell a program which of its models to use. A name for any other would only look as if it did something. */
 // AGY supports only verified account-catalog IDs in the explicit picker.
@@ -862,7 +886,9 @@ export async function askModel(
   request: ModelRequest,
   { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false, start }: AskOptions = {},
 ): Promise<ModelAnswer> {
-  const exact=namedChoice(modelId);
+  // A plain name is the login of this computer here. Which account is chosen has been decided by `atAccount` before.
+  const exact=namedChoice(modelId), account=accountRun(modelId), at=accountIn(modelId)?modelId:undefined;
+  modelId=withoutAccount(modelId);
   // Command help/metadata and ordinary account status are not isolation proof.
   // Until a managed isolated profile and native canary exist, refuse before any
   // catalog probe, prompt file creation, or model process. No fallback here.
@@ -873,7 +899,7 @@ export async function askModel(
   }
   if(exact&&localOnly)throw Object.assign(told(ModelError,"It does not run on this computer."),{unsent:true as const});
   if(exact){
-    const row=(await providerCatalog(exact.provider,true)).find(row=>row.model===exact.model&&row.serviceTier===exact.serviceTier);
+    const row=(await providerCatalog(exact.provider,true,at??`${exact.provider}@${OWN_LOGIN}`)).find(row=>row.model===exact.model&&row.serviceTier===exact.serviceTier);
     if(!row||request.model!==undefined&&request.model!==exact.model||request.serviceTier!==undefined&&request.serviceTier!==exact.serviceTier)
       throw Object.assign(told(ModelError,"The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
     if(row.efforts&&request.effort&&!row.efforts.includes(request.effort))
@@ -896,7 +922,7 @@ export async function askModel(
   try {
     if (localOnly && runner) throw told(ModelError, "It does not run on this computer.");
     return runner
-      ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined, start)
+      ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined, start, account)
       : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly);
   } catch (error) {
     // Not the fault of the model.
@@ -927,10 +953,11 @@ export async function askModel(
 
 /** Where a request to this model goes, as far as can be known from here. */
 export async function placeOf(modelId: string): Promise<SentPlace> {
+  const account=modelId;
   modelId=providerOfChoice(modelId);
   const cli = runnerOf(modelId)?.cli, api = apiChoice(modelId);
   if (api) return { at: "provider", name: API_VENDORS[api.vendor].name };
-  if (cli) return { at: "provider", name: cli.name };
+  if (cli) return { at: "provider", name: accountPlace(account, cli.name) };
   if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
   try {
     const url = ollamaUrl("/api/tags");
@@ -1012,11 +1039,14 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000,
   /** This file with this environment and nothing else, instead of what is on the PATH with the environment of solumd. */
   exactly?: { program: string; env: NodeJS.ProcessEnv };
 } = {}): Promise<SignInCheck | null> {
+  if (accountRun(modelId)) return accountSignIn(modelId, { signal, timeoutMs });
+  modelId = withoutAccount(modelId);
   const { cli } = runnerOf(modelId) ?? {};
   if (!cli?.signInStatus) return null;
   const { name, signInStatus, env, signedIn } = cli;
   const path = exactly?.program ?? await findExecutable(modelId);
-  if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
+  if (!path) return { signedIn: null, note: await goneProgram(modelId) ? GONE : `The ${modelId} command was not found on PATH.` };
+  if (!exactly && isOther(modelId, await programSaid(path))) return { signedIn: null, note: OTHER };
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let executable=path,verifiedIdentity:GrokIdentity|undefined;
@@ -1033,12 +1063,12 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000,
   }
   const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
     const child = spawn(executable, signInStatus, {
-      cwd: tmpdir(), ...(exactly ? { detached: process.platform !== "win32" } : { signal: combined }), ...(modelId === "grok" && { killSignal: "SIGKILL" }),
+      cwd: tmpdir(), ...(exactly ? { detached: inGroup() } : { signal: combined }), ...(modelId === "grok" && { killSignal: "SIGKILL" }),
       stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: exactly ? { ...env, ...exactly.env } : { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" }) },
     });
     let stdout = "";
     // With all that it has started, and not only asked to end. The answer waits until it is gone.
-    const end = () => { if (child.pid) try { process.kill(process.platform === "win32" ? child.pid : -child.pid, "SIGKILL"); } catch { /* It has ended by itself. */ } };
+    const end = () => endTree(child);
     if (exactly) { if (combined.aborted) end(); else combined.addEventListener("abort", end, { once: true }); }
     const over = (result: { code: number | null; stdout: string }) => { combined.removeEventListener("abort", end); resolve(result); };
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
@@ -1076,7 +1106,9 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
 /** Its models by name when it is installed. Which of them are free changes there, and one that is gone says so when it is asked. */
 async function openCodeModels(): Promise<ModelProviderInfo[]> {
   const entry = { kind: "cli", command: OPENCODE } as const;
-  if (!(await findExecutable(OPENCODE))) return [{ ...entry, id: OPENCODE, name: "OpenCode", available: false, note: "Command unavailable on PATH." }];
+  const path = await findExecutable(OPENCODE);
+  if (!path) return [{ ...entry, id: OPENCODE, name: "OpenCode", available: false, note: await goneProgram(OPENCODE) ? GONE : "Command unavailable on PATH." }];
+  if (isOther(OPENCODE, await programSaid(path))) return [{ ...entry, id: OPENCODE, name: "OpenCode", installed: true, available: false, note: OTHER }];
   return Object.entries(OPENCODE_MODELS).map(([model, { name, terms }]) => ({
     ...entry, id: `${OPENCODE}/${model}`, name: `${name} (OpenCode)`, model, available: true, note: OPENCODE_NOTES[terms], ...(terms === "learns" && { learns: true }),
   }));
@@ -1102,17 +1134,21 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
     ...Object.entries(UNSUPPORTED).map(([id, { name, why }]) => ({ id, name, why: why as string | undefined })),
   ];
   const clis = commands.map(async ({ id, name, why }): Promise<ModelProviderInfo> => {
-    const executable=await findExecutable(id),found=executable!==undefined;
+    const executable=await findExecutable(id),found=executable!==undefined,said=executable?await programSaid(executable):undefined;
+    const absent=!found&&await goneProgram(id)?GONE:"Command unavailable on PATH.";
+    if(id==="cursor-agent"&&found)return {id,name:said?.is==="cursor"?name:said?.is==="grok"?"Grok Build":id,kind:"cli",command:id,installed:true,available:false,
+      note:said?.is==="cursor"?why!:said?.is==="grok"?UNASKED.grok:said?UNASKED.unknown:UNASKED.unseen};
+    if(isOther(id,said))return {id,name,kind:"cli",command:id,installed:true,available:false,note:OTHER};
     if(id==="grok"){
       const evidence=executable?await cachedGrok(executable):undefined;
       const compatibility=found?evidence?.status??"unchecked":undefined;
       return {id,name,kind:"cli",command:id,installed:found,available:false,
-        ...(compatibility&&{compatibility}),note:compatibility?GROK_COMPATIBILITY_NOTES[compatibility]:"Command unavailable on PATH.",
+        ...(compatibility&&{compatibility}),note:compatibility?GROK_COMPATIBILITY_NOTES[compatibility]:absent,
         ...(evidence?.status==="compatible"&&{efforts:evidence.effort?effortsOf(id):[],takesModel:false})};
     }
     return {
       id, name, kind: "cli", command: id, available: found && !why,
-      note: !found ? "Command unavailable on PATH."
+      note: !found ? absent
         : why ?? `Runs through the ${id} command, with the account signed in there. It receives your message and matching notes.`,
       ...(!why && { efforts: effortsOf(id), takesModel: takesModel(id) }),
     };

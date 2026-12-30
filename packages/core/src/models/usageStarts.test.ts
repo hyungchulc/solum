@@ -2,12 +2,14 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { QUIET_MS, TERM_MS } from "./ownGroup.js";
+import { QUIET_MS, TERM_MS } from "../processTree.js";
+import { addAccount } from "./aiAccounts.js";
+import { installPrograms } from "./aiAccounts.testPrograms.js";
 import { askModel, CODEX_OFF } from "./providers.js";
 import { QUOTA_PROGRAMS, refreshQuotaStatus } from "./quotaStatus.js";
 
 let dir: string;
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-starts-")); vi.stubEnv("PATH", dir); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", ""); });
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-starts-")); vi.stubEnv("PATH", dir); vi.stubEnv("SOLUM_AI_ACCOUNTS_DIR", join(dir, "accounts")); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", ""); });
 afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
 
 const file = (name: string) => join(dir, name), text = (name: string) => existsSync(file(name)) ? readFileSync(file(name), "utf8") : "";
@@ -28,6 +30,8 @@ const codex = (end = "", start = "") => install("codex", `
   require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
     const { id } = JSON.parse(line);
     if (id === 1) say({ id, result: {} });
+    // A version that does not say who is signed in.
+    if (id === 3) say({ id, error: { code: -32601 } });
     if (id === 2) say({ id, result: { rateLimits: { limitId: "codex", primary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: ${Math.floor(Date.now() / 1000) + 86_400} } } } });
   }).on("close", () => { note("input closed"); ${end} });`);
 const alive = (pid: number) => {
@@ -53,6 +57,22 @@ it("starts every program with exactly these words, and Codex without its plugins
   });
   await askModel("codex", { system: "", prompt: "Hi" });
   expect(text("codex.args").trim().split("\n").at(-1)).toContain(CODEX_OFF.map((word) => JSON.stringify(word)).join(","));
+});
+
+it("starts them with the same words for an account that was added", async () => {
+  installPrograms(dir, { grok: true });
+  for (const program of ["claude", "codex", "grok"] as const) {
+    const { id } = addAccount(program, "Work"), home = join(dir, "accounts", id.replace("@", "-"), "home");
+    writeFileSync(join(home, "who.json"), JSON.stringify({ email: "work@example.com" }));
+    expect(await refreshQuotaStatus(undefined, { only: [id] }), id).toMatchObject([{ model: id, name: "Work", signedIn: true, whole: true }]);
+  }
+  const starts = text("starts.jsonl").trim().split("\n").map((line) => JSON.parse(line) as { program: string; args: string[] });
+  const words = (program: string) => starts.filter((start) => start.program === program).map(({ args }) => args.join(" "));
+  const store = '-c cli_auth_credentials_store="file"', server = `${store} app-server --listen stdio:// ${CODEX_OFF.join(" ")}`;
+  // Who is signed in is asked first, and of Claude Code once more after its number, which names nobody.
+  expect(words("codex")).toEqual([`${store} login status`, server, server]);
+  expect(words("claude")).toEqual(["auth status", "-p --input-format stream-json --output-format stream-json --verbose --tools  --strict-mcp-config --setting-sources  --disable-slash-commands --no-session-persistence", "auth status"]);
+  expect(words("grok")).toEqual(["--help", "agent --no-leader stdio"]);
 });
 
 it("lets a program end by itself after its answer", async () => {

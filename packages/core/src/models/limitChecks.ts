@@ -2,8 +2,10 @@ import { addColumn, type OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { privateMode } from "../privacy/privateMode.js";
 import { getSettings } from "../settings/settings.js";
+import { accountChangedAt, withoutAccount } from "./accountIds.js";
+import { accountById, atAccount } from "./aiAccounts.js";
 import { countsFor, LimitLog, type HitLimit, type LimitReading, type LimitWindow } from "./limits.js";
-import { providerOfChoice } from "./namedChoices.js";
+import { ledgerOf } from "./namedChoices.js";
 import type { QuotaRow, QuotaStatus } from "./quotaStatus.js";
 import { UsageLog } from "./usage.js";
 
@@ -25,8 +27,8 @@ interface Check {
   waits: Record<string, Wait>;
 }
 
-/** Those that Auto asks and that give a number. */
-const READ = ["codex", "claude", "agy"];
+/** Those that Auto asks and that give a number, with each of their accounts. */
+const isRead = (model: string) => ["codex", "claude", "agy"].includes(withoutAccount(model));
 /** No limit has this name. `LimitLog.list` leaves out what it does not know, and the row goes wherever the limits of the program go. */
 const ROW = "*";
 const scopeOf = (window?: LimitWindow) => /_(opus|sonnet)$/.exec(window ?? "")?.[1] ?? "";
@@ -38,7 +40,7 @@ const goesOn = ({ until }: Wait, now: Date) => until > now.toISOString() && Date
 function roomFor(program: string, windows: readonly Window[], hit: LimitWindow | undefined, name: string | undefined): "room" | "used" | undefined {
   const counting = windows.filter(({ window, group }) => group === undefined ? countsFor(window, name) || window === hit
     // Antigravity names groups in words, so nobody knows in which one a model is. All of them have to have room.
-    : program !== "claude" || !!name?.toLowerCase().includes(group.toLowerCase()));
+    : withoutAccount(program) !== "claude" || !!name?.toLowerCase().includes(group.toLowerCase()));
   if (counting.some(({ reached, usedPct }) => reached || (usedPct ?? 0) >= 100)) return "used";
   return counting.length && counting.every(({ usedPct }) => usedPct !== undefined) && (!hit || counting.some(({ window, group }) => window === hit && !group)) ? "room" : undefined;
 }
@@ -56,15 +58,16 @@ function forRanking(program: string, readings: readonly QuotaRow[]): LimitReadin
   });
 }
 
-/** What is known about each program beside its limits: what it said when it was asked, and how often it refused all the same. */
+/** What is known about each program, and about each account that was added to one, beside its limits: what it said when it was asked, and how often it refused all the same. */
 export class LimitChecks {
   constructor(private readonly db: OneDb) {
     new LimitLog(db);
     addColumn(db, "model_limits", "checked", "TEXT");
   }
 
+  /** Nothing of whoever was signed in there before. */
   private get(model: string): Check {
-    const row = this.db.sqlite.prepare("SELECT checked FROM model_limits WHERE model = ? AND window = ?").get(model, ROW);
+    const row = this.db.sqlite.prepare("SELECT checked FROM model_limits WHERE model = ? AND window = ? AND at >= ?").get(model, ROW, accountChangedAt(model));
     return row ? JSON.parse(row.checked as string) as Check : { waits: {} };
   }
 
@@ -77,8 +80,9 @@ export class LimitChecks {
   read(statuses: readonly QuotaStatus[], now = new Date()): void {
     this.db.transaction(() => {
       if (isIncognito(this.db)) return;
-      for (const { model, asked, signedIn, whole, readings } of statuses) {
-        if (!READ.includes(model)) continue;
+      for (const { model, at, asked, signedIn, whole, readings } of statuses) {
+        // Another account can have been noted since it was asked.
+        if (!isRead(model) || at < accountChangedAt(model)) continue;
         // Whoever signs in next can be somebody else, so no number of this account is used for them.
         if (signedIn === false) { this.db.sqlite.prepare("DELETE FROM model_limits WHERE model = ?").run(model); continue; }
         if (!readings.length || !asked) continue;
@@ -107,7 +111,7 @@ export class LimitChecks {
    * for one hour, then two, four and so on, and never beyond the time that it gave itself. `began` is when the request went out.
    */
   refused(model: string, { window, resetsAt }: HitLimit, { name, began, now }: { name?: string | null; began: Date; now: Date }): void {
-    if (!READ.includes(model)) return;
+    if (!isRead(model)) return;
     this.db.transaction(() => {
       const check = this.get(model), scope = scopeOf(window), wait = check.waits[scope], { read, refused } = check;
       const room = read && roomFor(model, read.windows, window, name ?? (scope || undefined));
@@ -148,12 +152,13 @@ export class LimitChecks {
   }
 
   /** The programs that Auto would ask, were they not at a limit whose end somebody has to notice. */
-  atLimit(now = new Date()): ("codex" | "claude")[] {
+  atLimit(now = new Date()): string[] {
     const { models } = getSettings(this.db), at = now.toISOString(), limits = new LimitLog(this.db).list(now), usage = new UsageLog(this.db);
-    const listed = new Set([...models.providerPriority, ...Object.values(models.taskOverrides), ...Object.values(models.roles).flatMap(({ order }) => order)].map(providerOfChoice));
+    const listed = new Set([...models.providerPriority, ...Object.values(models.taskOverrides), ...Object.values(models.roles).flatMap(({ order }) => order)].map((id) => ledgerOf(atAccount(id))));
     // Antigravity gives no time with a refusal, so nothing waits for one, and its maker does not want it to be asked in a loop.
-    return (["codex", "claude"] as const).filter((model) => {
-      if (!listed.has(model)) return false;
+    return [...listed].filter((model) => {
+      const program = withoutAccount(model);
+      if (program !== "codex" && program !== "claude" || model !== program && !accountById(model)) return false;
       const { waits, refused } = this.get(model), last = usage.lastOutcome(model);
       return Object.values(waits).some((wait) => goesOn(wait, now))
         || last?.status === "limit" && !!last.limit?.resetsAt && last.limit.resetsAt > at && !this.ended(model, last, refused?.name, now)

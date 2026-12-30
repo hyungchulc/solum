@@ -2,7 +2,10 @@
 export * from "./annotation.js";
 export * from "./annotationCrop.js";
 export * from "./annotationPipeline.js";
+export * from "./annotationPlace.js";
 export * from "./annotationPolicy.js";
 export * from "./annotationSentLog.js";
 export * from "./quickCapture.js";
+export * from "./quickWrite.js";
+export * from "./quickWriteModel.js";
 

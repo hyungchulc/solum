@@ -45,3 +45,15 @@ it("named aliases do not multiply a provider's allowed worker capacity and Fast 
   expect(()=>taskPlannerProposal({...decision,maxConcurrent:3,workers:[worker("a","default"),worker("b","sonnet"),worker("c","opus")]},named,()=>true)).toThrow("provider");
   expect(()=>taskPlannerOffer({...named,recipients:[...named.recipients,{id:"fast",destination:{model:"codex/fixture/fast",place:{at:"provider",name:"Codex"}},budget,maxWorkers:1}]},()=>true)).toThrow("recipient");
 });
+
+it("gives a plan of several workers the last step of the host, and one worker none",()=>{
+  const answer={budget:{maxTokens:900,maxCostMicros:7000},deadlineMs:60_000},wide={...scope,answer,budget:{maxTokens:1100,maxCostMicros:9000}},current=()=>true;
+  const {plan}=taskPlannerProposal(decision,wide,current);
+  expect(plan).toMatchObject({answer:{deadlineMs:60_000},main:{budget:answer.budget},budget:{maxTokens:1100,maxCostMicros:9000}});
+  const one=taskPlannerProposal({...decision,workers:[decision.workers[0]]},wide,current).plan;
+  expect(one.answer).toBeUndefined();expect(one.main.budget).toEqual(budget);
+  // The model can neither ask for it nor change it, and it counts in the whole budget.
+  expect(()=>taskPlannerProposal({...decision,answer:{deadlineMs:1}},wide,current)).toThrow();
+  expect(()=>taskPlannerProposal(decision,{...wide,budget:{maxTokens:1099,maxCostMicros:9000}},current)).toThrow("aggregate");
+  expect(taskPlannerProposal(decision,scope,current).plan).not.toHaveProperty("answer");
+});

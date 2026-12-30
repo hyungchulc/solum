@@ -252,7 +252,7 @@ describe("server basics", () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
+      "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "captures", "channels", "computer", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "incognito", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "providerActivity", "records", "recordsRevision", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
@@ -327,6 +327,19 @@ describe("server basics", () => {
       ]));
       expect(withRecording.items.some((item: { task: string }) => item.task === "Held message")).toBe(false);
     } finally { recordings.end(record.id); }
+  });
+
+  it("says with its own platform what this computer can do, whatever is set", async () => {
+    await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
+    try {
+      for (const [platform, env, capture, globalKeys] of [["darwin", {}, true, true], ["win32", {}, false, true], ["linux", { XDG_SESSION_TYPE: "wayland", DISPLAY: ":0" }, false, false], ["linux", { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" }, false, true]] as const) {
+        const real = Object.getOwnPropertyDescriptor(process, "platform")!;
+        for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+        // Only while the answer is made: the rest of solumd goes by the platform too.
+        Object.defineProperty(process, "platform", { ...real, value: platform });
+        try { expect((await ok("GET", "/api/bootstrap")).computer).toMatchObject({ capture, speech: capture, appleApps: capture, globalKeys, smallWindows: globalKeys }); } finally { Object.defineProperty(process, "platform", real); vi.unstubAllEnvs(); }
+      }
+    } finally { await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: false } }); }
   });
 
   it("limits tray status to booleans and rejects a stale workspace capture toggle", async () => {
@@ -442,8 +455,11 @@ if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755
       expect(await readFile(started, "utf8").catch(() => "")).toBe("");
       const response = await call("GET", "/api/doctor?full=true", undefined, asked);
       expect(response.status).toBe(200);
-      expect(await readFile(started, "utf8")).toBe("x");
+      // Once for its version, and once for its account.
+      expect(await readFile(started, "utf8")).toBe("xx");
       const report = response.data.report;
+      expect(report.programs).toMatchObject([{ command: "codex", found: [{ path: "another folder", is: "unknown" }] }]);
+      expect(response.data.programs).toMatchObject([{ command: "codex", found: [{ path: path.join(bin, "codex") }] }]);
       expect(report.version).toBe(1);
       expect(report.checks.find((check: {id:string})=>check.id==="port")).toMatchObject({status:"pass",message:"This Solum daemon is responding on the loopback port."});
       expect(report.checks.find((check: {id:string})=>check.id==="memory.runtime")).toMatchObject({status:"pass"});
@@ -1090,6 +1106,12 @@ describe("a library of Reprise", () => {
     expect(await ask("R1-1")).toMatchObject({ status: 400, error: expect.stringContaining("not a recovery key") });
     expect(JSON.stringify(await ask(key.replace("06CT0", "06CT8")))).not.toContain("06CT");
     expect((await call("POST", "/api/reprise/import", { sourcePath: "library.sqlite" })).status).toBe(400);
+    // How much it is, before anything comes.
+    expect((await call("POST", "/api/reprise/size", { sourcePath: "library.sqlite" })).status).toBe(400);
+    expect(await call("POST", "/api/reprise/size", { sourcePath: path.join(workspaceDir, "gone") })).toMatchObject({ status: 400, data: { error: "No library of Reprise was found there." } });
+    const { size } = await ok("POST", "/api/reprise/size", { sourcePath });
+    expect(size).toMatchObject({ encrypted: false, screens: 1, transcripts: 0, pictures: { count: 0, bytes: 0 }, freeBytes: expect.any(Number) });
+    expect(ctx.db.listRecords({ type: "capture" }).some(({ body }) => body === "A heron")).toBe(false);
     expect((await ok("GET", "/api/reprise/import")).import).toBe(null);
     expect(await importLibrary({ sourcePath })).toMatchObject({ report: { sourcePath, scanned: 1, imported: 1, total: 1 }, problems: 0 });
     // Neither the key nor what went wrong with a path is kept as more than a text.

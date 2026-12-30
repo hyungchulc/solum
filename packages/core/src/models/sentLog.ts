@@ -32,11 +32,11 @@ CREATE INDEX IF NOT EXISTS idx_sent_requests_at ON sent_requests(at);`;
 /** Where a request went. A program on this computer can send on what it gets, and Solum cannot see that. */
 export type SentPlace = { at: "here" | "unknown" } | { at: "provider" | "host" | "program"; name: string };
 
-export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool" | "record_plan" | "record_answer" | "captions" | "meeting_answer" | "meeting_summary" | "scheduled_prompt" | "forest_pass" | "answer_eval" | "agent_task" | "annotation" | /** All that the list says of it. */ "incognito";
+export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool" | "record_plan" | "record_answer" | "captions" | "meeting_answer" | "meeting_summary" | "quick_write" | "scheduled_prompt" | "forest_pass" | "answer_eval" | "agent_task" | "annotation" | "agent_history" | /** All that the list says of it. */ "incognito";
 
 /** One thing that a request had in it. `names` are titles of pages and records, names of files, or addresses. */
 export interface SentPart {
-  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | "answer" | "hidden" | "crop";
+  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | "answer" | "hidden" | "crop" | /** Of another app, which is named. */ "selection" | "window" | /** Where the user was, without the numbers. */ "position";
   count?: number;
   names?: string[];
   /** Of "hidden": how many different values of each kind private mode has taken out. */
@@ -68,6 +68,8 @@ export interface SentEntry {
   searched?: string[];
   /** Only with "ok" is it certain that it got there, and only with "unsent" that it did not. */
   status: "running" | "ok" | "limit" | "error" | "stopped" | "unsent";
+  /** The same in short: whether `name` at `place` has got this. Only the two certain cases say so. */
+  outcome: "sent" | "not_sent" | "not_known";
   /** Missing while nobody has counted them. */
   tokens?: { input: number; output: number; source: "measured" | "estimated" };
   /** The versions of the user's rules that went along. */
@@ -96,7 +98,7 @@ export interface SentFilter {
   until?: string;
 }
 
-export const SENT_USES: readonly SentUse[] = ["chat", "channel", "web_search", "tool_choice", "tool", "record_plan", "record_answer", "captions", "meeting_answer", "meeting_summary", "scheduled_prompt", "forest_pass", "answer_eval", "agent_task", "annotation", "incognito"];
+export const SENT_USES: readonly SentUse[] = ["chat", "channel", "web_search", "tool_choice", "tool", "record_plan", "record_answer", "captions", "meeting_answer", "meeting_summary", "quick_write", "scheduled_prompt", "forest_pass", "answer_eval", "agent_task", "annotation", "agent_history", "incognito"];
 const SELECT = `SELECT s.rowid AS number, s.id, s.at, s.used_for, s.name, s.place, s.task, s.reason, s.parts, s.characters, s.web, s.searched, s.status, s.text IS NOT NULL AS has_text,
   u.input_tokens, u.output_tokens, u.usage_source, u.rules FROM sent_requests s LEFT JOIN model_usage u ON u.id = s.usage_id`;
 const DAY = 86_400_000;
@@ -143,6 +145,11 @@ export class SentLog {
     this.db.sqlite.prepare("UPDATE sent_requests SET status = ?, usage_id = ?, searched = iif(used_for = 'incognito', NULL, ?) WHERE id = ?").run(status, usageId ?? null, searched ? JSON.stringify(searched) : null, id);
   }
 
+  /** The request that could have been the answer has only picked a tool, so somebody else writes the answer. */
+  onlyChose(id: string): void {
+    this.db.sqlite.prepare("UPDATE sent_requests SET used_for = 'tool_choice' WHERE id = ? AND used_for = 'chat'").run(id);
+  }
+
   /** Forgets what the user does not want kept any more. */
   tidy(): void {
     const { keepSentText, sentRetentionDays: days } = getSettings(this.db).privacy;
@@ -173,9 +180,9 @@ export class SentLog {
     const rows = this.db.sqlite.prepare(`${SELECT.replace("s.text IS NOT NULL AS has_text", "s.text IS NOT NULL AS has_text, s.text")} ${where} ORDER BY s.rowid`).all(...values);
     const entries = rows.map((row) => ({ ...toEntry(row), ...(row.text !== null && { text: JSON.parse(row.text as string) as unknown }) }));
     if (format === "json") return JSON.stringify(entries.map(({ number: _, hasText: __, ...entry }) => entry), null, 2) + "\n";
-    const columns = ["at", "used_for", "name", "place", "task", "reason", "status", "characters", "input_tokens", "output_tokens", "tokens", "web", "searched", "contents", "text"];
+    const columns = ["at", "used_for", "name", "place", "task", "reason", "status", "outcome", "characters", "input_tokens", "output_tokens", "tokens", "web", "searched", "contents", "text"];
     return "\ufeff" + [columns, ...entries.map((entry) => [
-      entry.at, entry.usedFor, entry.name, "name" in entry.place ? `${entry.place.at}: ${entry.place.name}` : entry.place.at, entry.task, entry.reason, entry.status, entry.characters,
+      entry.at, entry.usedFor, entry.name, "name" in entry.place ? `${entry.place.at}: ${entry.place.name}` : entry.place.at, entry.task, entry.reason, entry.status, entry.outcome, entry.characters,
       entry.tokens?.input, entry.tokens?.output, entry.tokens?.source, entry.web ? "yes" : "no", entry.searched?.join("; "),
       entry.parts.map(({ kind, count, names, kinds }) => `${kind}${count === undefined ? "" : ` (${count})`}${names ? `: ${names.join("; ")}` : ""}${kinds ? `: ${Object.entries(kinds).map(([kind, count]) => `${kind} ${count}`).join("; ")}` : ""}`).join(" | "),
       "text" in entry ? JSON.stringify(entry.text) : undefined,
@@ -213,6 +220,7 @@ function toEntry(row: Record<string, unknown>): SentEntry {
     ...(row.task !== null && { task: row.task as string }), ...(row.reason !== null && { reason: row.reason as string }),
     parts: JSON.parse(row.parts as string) as SentPart[], characters: row.characters as number, web: row.web === 1,
     ...(row.searched !== null && { searched: JSON.parse(row.searched as string) as string[] }), status: row.status as SentEntry["status"],
+    outcome: row.status === "ok" ? "sent" : row.status === "unsent" ? "not_sent" : "not_known",
     ...(known && { tokens: { input: row.input_tokens as number, output: row.output_tokens as number, source: row.usage_source as "measured" | "estimated" } }),
     ...(typeof row.rules === "string" && { rules: JSON.parse(row.rules) as number[] }), hasText: row.has_text === 1,
   };

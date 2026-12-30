@@ -512,6 +512,7 @@ beforeEach(() => {
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'calendars').mockResolvedValue({accounts:[]})
+  vi.spyOn(api, 'appleLocation').mockResolvedValue({status:{supported:false,on:false,exact:false}})
   vi.spyOn(api, 'appleContacts').mockResolvedValue({status:{supported:false,state:'not-asked',on:false,running:false}})
   vi.spyOn(api, 'appleMail').mockResolvedValue({status:{supported:false,state:'not-asked',on:false,chosen:[],running:false}})
   vi.spyOn(api, 'appleNotes').mockResolvedValue({status:{supported:false,state:'not-asked',chosen:[],running:false}})
@@ -570,6 +571,24 @@ describe('reusable HIG controls', () => {
 })
 
 describe('desktop workflow preservation', () => {
+  it('opens Settings at the models of Ollama from Home, and at the tab the next time', async () => {
+    const data=fixture()
+    vi.spyOn(api,'bootstrap').mockResolvedValue({...data,settings:mergeSettings(data.settings,{models:{routingMode:'manual',defaultProvider:'ollama/gemma3:4b'}})})
+    vi.spyOn(api,'localModels').mockRejectedValue(new Error('no Ollama in this test'))
+    render(h(App)); await screen.findByRole('heading',{name:'Home'})
+    fireEvent.click(await screen.findByRole('button',{name:'Local models in Ollama'}))
+    const dialog=()=>within(screen.getByRole('dialog',{name:'Settings'}))
+    expect(dialog().getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(dialog().getByRole('heading',{name:'Local models in Ollama'}))
+    fireEvent.keyDown(window,{key:'Escape'})
+    await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull())
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
+    expect(document.activeElement).toBe(dialog().getByRole('tab',{name:'General'}))
+    // Settings, Memory, leads there too, beside the name of the model for the search by meaning.
+    fireEvent.click(dialog().getByRole('tab',{name:'Memory'}))
+    fireEvent.click(dialog().getByRole('button',{name:'Open'}))
+    await waitFor(()=>expect(document.activeElement).toBe(dialog().getByRole('heading',{name:'Local models in Ollama'})))
+  })
   it('applies sidebar presets through Appearance, preserves the footer, and restores the saved navigation on restart', async () => {
     let selected:LayoutPresetId='default'
     const entry=()=>({usedDefault:selected==='default',layout:createSidebarPreset(selected)})
@@ -579,7 +598,7 @@ describe('desktop workflow preservation', () => {
     const {unmount}=render(h(App)); await screen.findByRole('heading',{name:'Home'})
     const names=()=>within(screen.getByRole('navigation',{name:'Workspace navigation'})).getAllByRole('button').filter(b=>!b.closest('h2')).map(b=>b.textContent)
     expect(names()).toContain('One DB');expect(names()).not.toContain('Search');expect(names()).not.toContain('Usage')
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
     await screen.findByText('Current sidebar layout: Default')
     fireEvent.change(screen.getByRole('combobox',{name:'Sidebar layout presets'}),{target:{value:'minimal'}})
@@ -593,7 +612,7 @@ describe('desktop workflow preservation', () => {
     expect(document.querySelector('.sidebar-footer .settings-entry')).toBeTruthy()
     unmount();render(h(App));await screen.findByRole('heading',{name:'Home'})
     await waitFor(()=>expect(names()).toEqual(['Dashboard','Home','Connections','Security']))
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true});fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true});fireEvent.click(within(screen.getByRole('dialog',{name:'Settings'})).getByRole('tab',{name:'Appearance'}))
     await screen.findByText('Current sidebar layout: Minimal sidebar')
     fireEvent.change(screen.getByRole('combobox',{name:'Sidebar layout presets'}),{target:{value:'default'}})
     fireEvent.click(screen.getByRole('button',{name:'Apply sidebar layout'}));fireEvent.click(screen.getByRole('button',{name:'Confirm sidebar layout'}))
@@ -631,6 +650,7 @@ describe('desktop workflow preservation', () => {
   })
 
   it('navigates the six views, persists appearance only in Settings, and toggles panes with physical macOS shortcuts', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
     let settings = fixture().settings
     vi.spyOn(api, 'bootstrap').mockImplementation(async () => ({...fixture(), settings: structuredClone(settings)}))
     vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { settings = mergeSettings(settings, patch); return {settings: structuredClone(settings)} })
@@ -1303,7 +1323,7 @@ describe('desktop workflow preservation', () => {
     render(h(App))
     await screen.findByRole('dialog',{name:'Setup Wizard'})
     expect(screen.queryByRole('navigation')).toBeNull()
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
     fireEvent.click(screen.getByRole('button',{name:'Next'}))
     expect(screen.getByRole('button',{name:'Finish setup'}).closest('.setup-footer')).toBeTruthy()
@@ -1602,6 +1622,14 @@ describe('redesign regression cases', () => {
     expect(switchMemory).not.toHaveBeenCalled()
   })
 
+  it('gives the system notification a number and nothing else that a notice has', () => {
+    const native = source('../src-tauri/src/lib.rs'), command = native.slice(native.indexOf('fn show_generic_notice('), native.indexOf('#[cfg(test)]'))
+    // The click brings that number back, and the window knows what it stands for.
+    expect(command.slice(0, command.indexOf(')')).match(/\w+: /g)).toEqual(['app: ', 'window: ', 'locale: ', 'id: '])
+    expect(command).toContain('.id(id)')
+    expect(source('./nativeNotices.ts')).toContain("invoke<void>('show_generic_notice',{locale,id})")
+  })
+
   it('shows a failed job, an overlap and a pause without opening anything', () => {
     const data = fixture()
     data.settings.scheduler.enabled = false
@@ -1612,6 +1640,13 @@ describe('redesign regression cases', () => {
       expect(screen.getByText(text).closest('details')).toBeNull()
     }
     expect(screen.getByRole('img', { name: 'Last run failed' })).toBeTruthy()
+  })
+
+  it('says in the list of runs which ones were not on time and why, and says nothing of the others', () => {
+    const data = fixture(), run = { jobId: 'brief', jobName: 'Daily brief', jobType: 'brief' as const, owner: 'solum_daemon' as const, startedAt: '2026-12-28T12:00:00Z', finishedAt: '2026-12-28T12:00:00Z', status: 'ok' as const, summary: '', metrics: {} }
+    data.runs = [{ ...run, id: 'b', late: { due: '2026-12-28T09:00:00Z', missed: 3, why: 'busy' } }, { ...run, id: 'a' }]
+    render(h(SchedulerView, { data, refresh }))
+    expect(screen.getAllByText(/^Not on time\. /).map(item => item.textContent)).toEqual([expect.stringMatching(/Planned for .* An earlier job was still running then\. Earlier times without a run: 3\. Only the last one is caught up\.$/)])
   })
 
   it('counts down to the next run, asks for one that has come until it is there, and pauses and goes on from here', async () => {
