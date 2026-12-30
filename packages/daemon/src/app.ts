@@ -1764,7 +1764,7 @@ function changeEvalCase({ ctx, params, body }: RouteCall) {
 type Counts = ChatRequest["recordStats"];
 const CHAT_NOTICES = {
   en: { dashboard: "I can only make dashboards in the Solum app.", failed: "I could not answer this. Solum says why under Connections." },
-  ko: { dashboard: "대시보드는 Solum 앱에서만 만들 수 있어요.", failed: "답하지 못했어요. 이유는 Solum의 연결 화면에 있어요.", notes: "작업 공간에서 찾은 내용이에요.", none: ({ total, tasks, projects, events }: Counts) => `이 질문에 맞는 노트를 찾지 못했어요. One DB에는 기록이 ${total}개 있고, 그중 작업은 ${tasks}개, 프로젝트는 ${projects}개, 일정은 ${events}개예요. 프로젝트 이름이나 태그로 물어보세요.` },
+  ko: { dashboard: "대시보드는 Solum 앱에서만 만들 수 있어요.", failed: "답하지 못했어요. 이유는 Solum의 연결 화면에 있어요.", notes: "작업 공간에서 찾은 내용이에요.", none: ({ total, tasks, projects, events }: Counts) => `이 질문에 맞는 메모를 찾지 못했어요. One DB에는 기록이 ${total}개 있고, 그중 작업은 ${tasks}개, 프로젝트는 ${projects}개, 일정은 ${events}개예요. 프로젝트 이름이나 태그로 물어보세요.` },
   ja: { dashboard: "ダッシュボードは Solum アプリでだけ作れます。", failed: "お答えできませんでした。理由は Solum の「接続」画面にあります。", notes: "ワークスペースで見つかった内容です。", none: ({ total, tasks, projects, events }: Counts) => `その質問に合うノートは見つかりませんでした。One DB にはレコードが ${total} 件あり、そのうちタスクは ${tasks} 件、プロジェクトは ${projects} 件、予定は ${events} 件です。プロジェクトの名前やタグで試してください。` },
 };
 

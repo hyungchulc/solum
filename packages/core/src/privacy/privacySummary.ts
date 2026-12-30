@@ -52,13 +52,13 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ja: "データベースは暗号化されておらず、このコンピューターの他のアカウントも読めます。",
   },
   "local.database.encrypted": { en: "The database is encrypted.", ko: "데이터베이스는 암호화되어 있습니다.", ja: "データベースは暗号化されています。" },
-  "local.records": { en: "Records in One DB: {count}", ko: "One DB 레코드: {count}개", ja: "One DB のレコード: {count} 件" },
-  "local.chats": { en: "Chats: {count} ({messages} messages)", ko: "대화: {count}개(메시지 {messages}개)", ja: "チャット: {count} 件(メッセージ {messages} 件)" },
+  "local.records": { en: "Records in One DB: {count}", ko: "One DB 기록: {count}개", ja: "One DB のレコード: {count} 件" },
+  "local.chats": { en: "Chats: {count} ({messages} messages)", ko: "채팅: {count}개(메시지 {messages}개)", ja: "チャット: {count} 件(メッセージ {messages} 件)" },
   "local.memory-pages": { en: "Memory pages: {count}", ko: "메모리 페이지: {count}개", ja: "メモリページ: {count} 件" },
   "local.captures": { en: "Captures: {count}", ko: "캡처: {count}개", ja: "キャプチャ: {count} 件" },
   "local.meetings": { en: "Meetings: {count}", ko: "회의: {count}개", ja: "会議: {count} 件" },
   "local.attachments": { en: "Attached files: {count}", ko: "첨부 파일: {count}개", ja: "添付ファイル: {count} 件" },
-  "local.trash": { en: "Records in the trash: {count}", ko: "휴지통의 레코드: {count}개", ja: "ゴミ箱のレコード: {count} 件" },
+  "local.trash": { en: "Records in the trash: {count}", ko: "휴지통의 기록: {count}개", ja: "ゴミ箱のレコード: {count} 件" },
   "local.backups.none": {
     en: "Backups: no folder is chosen, so Solum makes no backup.",
     ko: "백업: 폴더를 고르지 않아 Solum이 백업을 만들지 않습니다.",
@@ -96,7 +96,7 @@ export const PRIVACY_SUMMARY_TEXTS = {
 
   "leaves.routing.manual": {
     en: "Models run only when you choose one in a chat or a job.",
-    ko: "대화나 작업에서 모델을 직접 고를 때만 모델이 실행됩니다.",
+    ko: "채팅이나 작업에서 모델을 직접 고를 때만 모델이 실행됩니다.",
     ja: "チャットやジョブでモデルを選んだときだけモデルが動きます。",
   },
   "leaves.routing.auto": {
@@ -106,22 +106,22 @@ export const PRIVACY_SUMMARY_TEXTS = {
   },
   "leaves.provider.claude": {
     en: "Claude runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules; search results when a web search is used. Used {used} times in the last 30 days.",
-    ko: "Claude는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지와 답변, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 레코드에 대해 물을 때 그 레코드 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
+    ko: "Claude는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 채팅의 이전 메시지와 답변, 작업 공간 메모(메모리 발췌와 첨부 파일 발췌), 기록에 대해 물을 때 그 기록 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
     ja: "Claude はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。ウェブ検索を使うときは検索結果も送られます。過去 30 日間に {used} 回使いました。",
   },
   "leaves.provider.codex": {
     en: "Codex runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules; search results when a web search is used. Used {used} times in the last 30 days.",
-    ko: "Codex는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지와 답변, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 레코드에 대해 물을 때 그 레코드 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
+    ko: "Codex는 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 채팅의 이전 메시지와 답변, 작업 공간 메모(메모리 발췌와 첨부 파일 발췌), 기록에 대해 물을 때 그 기록 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 웹 검색을 쓰면 검색 결과도 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
     ja: "Codex はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。ウェブ検索を使うときは検索結果も送られます。過去 30 日間に {used} 回使いました。",
   },
   "leaves.provider.grok": {
     en: "Grok runs as a command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules. Used {used} times in the last 30 days.",
-    ko: "Grok은 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지와 답변, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 레코드에 대해 물을 때 그 레코드 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
+    ko: "Grok은 이 컴퓨터에 로그인된 계정으로 명령으로 실행됩니다. 고르면 메시지, 그 채팅의 이전 메시지와 답변, 작업 공간 메모(메모리 발췌와 첨부 파일 발췌), 기록에 대해 물을 때 그 기록 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
     ja: "Grok はこのコンピューターでログイン済みのアカウントのコマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。過去 30 日間に {used} 回使いました。",
   },
   "leaves.provider.agy": {
     en: "Gemini runs as the agy command with the account signed in on this computer. When you choose it, its provider gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, the tools offered and what they answer when you let it use tools, and your standing rules. Used {used} times in the last 30 days.",
-    ko: "Gemini는 이 컴퓨터에 로그인된 계정으로 agy 명령으로 실행됩니다. 고르면 메시지, 그 대화의 이전 메시지와 답변, 작업 공간 노트(메모리 발췌와 첨부 파일 발췌), 레코드에 대해 물을 때 그 레코드 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
+    ko: "Gemini는 이 컴퓨터에 로그인된 계정으로 agy 명령으로 실행됩니다. 고르면 메시지, 그 채팅의 이전 메시지와 답변, 작업 공간 메모(메모리 발췌와 첨부 파일 발췌), 기록에 대해 물을 때 그 기록 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
     ja: "Gemini はこのコンピューターでログイン済みのアカウントの agy コマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。過去 30 日間に {used} 回使いました。",
   },
   "leaves.ollama.local": {
@@ -143,7 +143,7 @@ export const PRIVACY_SUMMARY_TEXTS = {
   // separate switches and are never counted or linked together.
   "leaves.mcp-server.on": {
     en: "Solum's own MCP server is on: agent programs that can reach it on this computer can ask Solum for records, memory and the actions the execution gate allows. What they get can then leave this computer.",
-    ko: "Solum 자체 MCP 서버가 켜져 있습니다: 이 컴퓨터에서 접속할 수 있는 에이전트 프로그램이 실행 게이트가 허용하는 레코드, 메모리, 작업을 Solum에 요청할 수 있습니다. 그렇게 받은 내용은 이 컴퓨터를 나갈 수 있습니다.",
+    ko: "Solum 자체 MCP 서버가 켜져 있습니다: 이 컴퓨터에서 접속할 수 있는 에이전트 프로그램이 실행 게이트가 허용하는 기록, 메모리, 작업을 Solum에 요청할 수 있습니다. 그렇게 받은 내용은 이 컴퓨터를 나갈 수 있습니다.",
     ja: "Solum 自身の MCP サーバーがオンです。このコンピューターで接続できるエージェントのプログラムが、実行ゲートが許すレコード、メモリ、操作を Solum に頼めます。そうして受け取った内容はこのコンピューターの外に出ることがあります。",
   },
   "leaves.mcp-server.off": {
@@ -196,7 +196,7 @@ export const PRIVACY_SUMMARY_TEXTS = {
   },
   "leaves.web-search": {
     en: "A web search leaves this computer. Solum searches the web only when you ask for it in a chat with Claude or Codex.",
-    ko: "웹 검색은 이 컴퓨터를 나갑니다. Solum은 Claude 또는 Codex와의 대화에서 요청할 때만 웹을 검색합니다.",
+    ko: "웹 검색은 이 컴퓨터를 나갑니다. Solum은 Claude 또는 Codex와의 채팅에서 요청할 때만 웹을 검색합니다.",
     ja: "ウェブ検索はこのコンピューターの外に出ます。Solum は Claude または Codex とのチャットで頼んだときだけウェブを検索します。",
   },
   "leaves.gate.strict": {
@@ -206,7 +206,7 @@ export const PRIVACY_SUMMARY_TEXTS = {
   },
   "leaves.gate.standard": {
     en: "Execution gate: standard. An agent may read memory and records, add records and propose memory; other changes need you.",
-    ko: "실행 게이트: 표준. 에이전트는 메모리와 레코드를 읽고, 레코드를 추가하고, 메모리를 제안할 수 있으며, 다른 변경은 직접 해야 합니다.",
+    ko: "실행 게이트: 표준. 에이전트는 메모리와 기록을 읽고, 기록을 추가하고, 메모리를 제안할 수 있으며, 다른 변경은 직접 해야 합니다.",
     ja: "実行ゲート: 標準。エージェントはメモリとレコードを読み、レコードを追加し、メモリを提案できます。それ以外の変更は自分で行います。",
   },
 
@@ -226,24 +226,24 @@ export const PRIVACY_SUMMARY_TEXTS = {
   },
   "kept.trash.forever": {
     en: "Deleted records: kept in the trash until you delete them for good.",
-    ko: "삭제한 레코드: 완전히 지울 때까지 휴지통에 보관합니다.",
+    ko: "삭제한 기록: 완전히 지울 때까지 휴지통에 보관합니다.",
     ja: "削除したレコード: 完全に消すまでゴミ箱に保持します。",
   },
   // Captures in the trash have their own retention too: when you keep captures for a set time, old ones leave the trash
   // by when they were captured, even when deleted records are kept forever.
   "kept.trash.forever-captures": {
     en: "Deleted records: kept in the trash until you delete them for good, except captures older than {days} days, which the Nightly Memory Maintenance job removes from the trash when it runs and succeeds (the scheduler and that job must be on); bookmarked or in-use captures stay.",
-    ko: "삭제한 레코드: 완전히 지울 때까지 휴지통에 보관합니다. 다만 {days}일이 지난 캡처는 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함) 휴지통에서 삭제되며, 북마크되었거나 사용 중인 캡처는 남습니다.",
+    ko: "삭제한 기록: 완전히 지울 때까지 휴지통에 보관합니다. 다만 {days}일이 지난 캡처는 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함) 휴지통에서 삭제되며, 북마크되었거나 사용 중인 캡처는 남습니다.",
     ja: "削除したレコード: 完全に消すまでゴミ箱に保持します。ただし {days} 日を過ぎたキャプチャは、Nightly Memory Maintenance のジョブが実行されて成功したとき(スケジューラーとそのジョブがオンの必要があります)にゴミ箱から削除され、ブックマーク済みまたは使用中のキャプチャは残ります。",
   },
   "kept.trash.days": {
     en: "Deleted records are removed from the trash for good after {days} days in the trash by the Nightly Memory Maintenance job when it runs and succeeds (the scheduler and that job must be on), or when you empty them yourself.",
-    ko: "삭제한 레코드는 휴지통에 {days}일이 지나면 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함), 또는 직접 비울 때 휴지통에서 영구 삭제됩니다.",
+    ko: "삭제한 기록은 휴지통에 {days}일이 지나면 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함), 또는 직접 비울 때 휴지통에서 영구 삭제됩니다.",
     ja: "削除したレコードはゴミ箱に {days} 日入ると、Nightly Memory Maintenance のジョブが実行されて成功したとき(スケジューラーとそのジョブがオンの必要があります)、または自分で空にしたときにゴミ箱から完全に削除されます。",
   },
   "kept.trash.days-captures": {
     en: "Deleted records are removed from the trash for good after {days} days in the trash by the Nightly Memory Maintenance job when it runs and succeeds (the scheduler and that job must be on), or when you empty them yourself. Captures in the trash are also removed once they are older than {captureDays} days, counted from when they were captured; bookmarked or in-use ones stay until the trash time ends.",
-    ko: "삭제한 레코드는 휴지통에 {days}일이 지나면 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함), 또는 직접 비울 때 휴지통에서 영구 삭제됩니다. 휴지통의 캡처는 찍은 시점부터 {captureDays}일이 지나도 삭제되며, 북마크되었거나 사용 중인 캡처는 휴지통 기간이 끝날 때까지 남습니다.",
+    ko: "삭제한 기록은 휴지통에 {days}일이 지나면 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함), 또는 직접 비울 때 휴지통에서 영구 삭제됩니다. 휴지통의 캡처는 찍은 시점부터 {captureDays}일이 지나도 삭제되며, 북마크되었거나 사용 중인 캡처는 휴지통 기간이 끝날 때까지 남습니다.",
     ja: "削除したレコードはゴミ箱に {days} 日入ると、Nightly Memory Maintenance のジョブが実行されて成功したとき(スケジューラーとそのジョブがオンの必要があります)、または自分で空にしたときにゴミ箱から完全に削除されます。ゴミ箱のキャプチャは、撮った時点から {captureDays} 日を過ぎても削除され、ブックマーク済みまたは使用中のキャプチャはゴミ箱の期間が終わるまで残ります。",
   },
   "kept.requests.forever": {
