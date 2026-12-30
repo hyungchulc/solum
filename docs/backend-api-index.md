@@ -163,6 +163,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PATCH | `/api/records/:id` | — | write | — | — | Updates a record |
 | DELETE | `/api/records/:id` | — | write | — | — | Moves a record to the trash |
 | POST | `/api/records/:id/summary` | — | write | — | — | Summarizes a meeting record (model call) |
+| POST | `/api/records/:id/todos` | — | write | — | — | Makes tasks of chosen to-dos in the summary of a meeting, each once |
+| POST | `/api/records/:id/todos/undo` | — | write | — | — | Moves such tasks to the trash while they are unchanged |
 | GET | `/api/records/:id/auto-summary` | — | read | — | #385 | Meeting auto-summary status (completion + speech progress) |
 | POST | `/api/records/:id/auto-summary/cancel` | — | write | — | #385 | Cancels a running auto-summary |
 | POST | `/api/records/:id/auto-summary/retry` | yes (managed) | write | — | #385 | Retries a failed transcription/summary (body: `language` only) |
