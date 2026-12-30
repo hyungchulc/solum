@@ -191,26 +191,50 @@ describe("what a profile keeps away", () => {
     expect(asked()).toEqual([]);
   });
 
-  it("reads no memory, another one, or only a folder of it", async () => {
+  it("reads no memory, another one, or only a folder of it, in the shared Home conversation", async () => {
     await note("memory-forest", "02-ltm/work/heron.md", "The heron of the office is blue.");
     await note("memory-forest", "02-ltm/home/heron.md", "The heron at home is grey.");
     await note("llm-wiki", "topics/heron.md", "The heron of the wiki is white.");
     const root = ctx.memoryHub.getAdapter("memory-forest").rootDir;
     const none = await make("None", { memory: { read: false } }), wiki = await make("Wiki", { memory: { activeSystem: "llm-wiki" } });
     const part = await make("Part", { memoryScope: { kind: "folder", folder: join(root, "02-ltm/work") } });
-    const context = async (profile?: string) => (await chat(profile, { message: "heron", modelId: "claude" })).data.contextSnippets.join(" ").match(/blue|grey|white/g)?.sort() ?? [];
-    expect([await context(), await context(none), await context(wiki), await context(part)]).toEqual([["blue", "grey"], [], ["white"], ["blue"]]);
-    expect(asked().map(({ input }) => /blue|grey|white/.test(input))).toEqual([true, false, true, true]);
+    // A planner that asks the memory for the message and answers with what it got, or plainly when it got nothing.
+    writeFileSync(join(dir, "claude"), `#!${process.execPath}
+      const fs = require("node:fs"), raw = fs.readFileSync(0, "utf8");
+      fs.appendFileSync(${JSON.stringify(join(dir, "asked"))}, JSON.stringify({ name: "claude", input: raw, system: "" }) + "\\n");
+      let input; try { input = JSON.parse(raw); } catch { console.log(JSON.stringify({ type: "result", is_error: false, result: "I am claude." })); process.exit(0); }
+      const results = (input.results ?? []).join("\\n"), colors = [...new Set(results.match(/blue|grey|white/g) ?? [])].sort();
+      const said = (input.results ?? []).length ? JSON.stringify({ answer: colors.length ? "Memory says: " + colors.join(",") : "Memory says nothing." }) : JSON.stringify({ tool: "search_memory", query: "heron" });
+      console.log(JSON.stringify({ type: "result", is_error: false, result: said }));`);
+    chmodSync(join(dir, "claude"), 0o755);
+    const homeCall = async (method: string, route: string, body?: unknown) => {
+      const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: response.status, data: await response.json() };
+    };
+    const state = async () => (await homeCall("GET", "/api/home/conversation")).data;
+    const homeChat = async (profile: string | undefined, extra: { modelId?: string } = {}) => {
+      const current = await state(), saved = await homeCall("PATCH", "/api/home/draft", { value: "heron", onDevice: false, modelId: extra.modelId ?? null, attachmentIds: [], expectedRevision: current.draft.revision });
+      expect(saved.status).toBe(200);
+      return homeCall("POST", "/api/home/ask", { message: "heron", onDevice: false, attachmentIds: [], expectedRevision: saved.data.draft.revision, ...extra, ...(profile && { profile: { id: profile, digest: (await short(profile)).digest } }) });
+    };
+    const colors = async (profile?: string) => {
+      const from = asked().length, { data } = await homeChat(profile, { modelId: "claude" });
+      // No memory snippet goes to the model when the profile does not read that memory.
+      const sent = /\[M[1-5]\]/.test(asked().slice(from).map(({ input }) => input).join(" "));
+      return { got: [...new Set((data.reply ?? "").match(/blue|grey|white/g) ?? [])].sort(), sent };
+    };
+    expect([await colors(), await colors(none), await colors(wiki), await colors(part)]).toEqual([
+      { got: ["blue", "grey"], sent: true }, { got: [], sent: false }, { got: ["white"], sent: true }, { got: ["blue"], sent: true },
+    ]);
     expect((await call("GET", "/api/memory/status")).data.active).toBe("memory-forest");
     // Outside the memory, or a link that leads there, is refused when it is chosen. So is one that is not there.
     mkdirSync(join(dir, "elsewhere")); symlinkSync(join(dir, "elsewhere"), join(root, "link"));
     for (const folder of [join(dir, "elsewhere"), join(root, "link"), join(root, "missing")]) expect((await change(none, { overrides: { memoryScope: { kind: "folder", folder } } })).status, folder).toBe(400);
     const gone = await make("Gone", { memory: { activeSystem: "custom:gone" } });
-    expect((await chat(gone, { modelId: "claude" })).data.text).toEqual({ key: "The memory {memory} of this profile is not connected here.", params: { memory: "gone" } });
+    expect((await homeChat(gone, { modelId: "claude" })).data.text).toEqual({ key: "The memory {memory} of this profile is not connected here.", params: { memory: "gone" } });
     // A folder that goes away later opens nothing else.
     rmSync(join(root, "02-ltm/work"), { recursive: true });
-    expect((await chat(part, { modelId: "claude" })).data.error).toContain("not a part of its memory");
-    expect(asked()).toHaveLength(4);
+    expect((await homeChat(part, { modelId: "claude" })).data.error).toContain("not a part of its memory");
   });
 
   it("keeps the exact words only when both want that", async () => {
@@ -393,7 +417,7 @@ describe("profiles", () => {
     const written = (overrides: object) => preview(JSON.stringify({ format: "solum-project-profile", version: 1, name: "X", overrides }));
     const odd = await written({ enabledSkills: ["x"], mcpTools: { Files: ["write"] }, privacy: { gateStrictness: "standard" }, memoryScope: { kind: "folder", folder: "/etc" }, models: { defaultProvider: "agy" } });
     expect(odd.overrides).toEqual({ models: { defaultProvider: "agy" }, enabledMcpServers: [mail], mcpTools: {}, memory: { read: false } });
-    expect(odd.notes).toHaveLength(4);
+    expect(odd.notes).toHaveLength(5);
     for (const content of ["{", "{}", JSON.stringify({ format: "solum-project-profile", version: 1, name: "X", overrides: { grants: ["shell"] } })]) expect((await call("POST", "/api/profiles/import/preview", { content })).status).toBe(400);
     await call("PATCH", `/api/mcp/servers/${await addServer("Post")}`, { name: "Mail" });
     expect((await call("GET", `/api/profiles/${work}/export`)).data.text.key).toContain("Several MCP servers have the name");

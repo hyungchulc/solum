@@ -6,6 +6,7 @@ import type { SolumSettings } from '../../../packages/core/src/types'
 import { api, showWorkspace } from './api'
 import { NativeQuickCaptureWindow } from './components/NativeQuickCaptureWindow'
 import App from './App'
+import { mockHome } from './homeTestFixture'
 import { quickCaptures } from './components/QuickCapture'
 import { recorder } from './recorder'
 import { SettingsModal } from './components/SettingsModal'
@@ -24,6 +25,7 @@ const fixture = () => ({
 }) as unknown as Awaited<ReturnType<typeof api.bootstrap>>
 
 beforeEach(() => {
+  mockHome(fixture().workspaceKey)
   stored = structuredClone(DEFAULT_SOLUM_SETTINGS); stored.general.onboardingCompleted = true
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal = function () { this.open = true }

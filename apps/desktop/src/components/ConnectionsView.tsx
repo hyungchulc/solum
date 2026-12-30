@@ -6,15 +6,19 @@ import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
+import { AgentAsks } from './AgentAsks'
 import { AgentInbox } from './AgentInbox'
+import { AppleConnections } from './AppleConnections'
+import { CalendarAccounts } from './CalendarAccounts'
+import { PairedDevices } from './PairedDevices'
+import { AppPluginsSection } from './AppPlugins'
 import { ChannelCard } from './ChannelCard'
 import { ExtensionsSection } from './Extensions'
 import { McpAnswer, McpServersSection } from './McpServers'
-import { RepriseImport } from './RepriseImport'
 import { RegisteredMemoryCatalog } from './RegisteredMemoryCatalog'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
-function GrokConfig({data,refresh}:ViewProps) {
+function AgentBridgeConfig({data,refresh}:ViewProps) {
   const {t,locale} = useI18n(), api = useApi()
   const {busy,error,run} = useAction(refresh)
   const config = data.grokBotMcpConfig, {command,seenAt} = data.grokBotBridge, bridge = data.settings.connections.tailscaleBridgeEnabled
@@ -26,7 +30,7 @@ function GrokConfig({data,refresh}:ViewProps) {
     </div>
     {error && <p role="alert">{error}</p>}
     {bridge && <>
-      <p className="muted">{t('Run this on the VM with your Solum host’s Tailscale SSH address. Keep the tunnel open while Grok Bot uses it.')}</p>
+      <p className="muted">{t('Run this on the VM with your Solum host’s Tailscale SSH address. Keep the tunnel open while the agent uses it.')}</p>
       <CopyText text={command}/>
       <p role="status">{seenAt ? t('An agent last asked through the bridge at {time}.',{time:stamp(seenAt,locale)}) : t('No agent has asked through the bridge since Solum started. Solum opens no tunnel itself, and sees the bridge only when it is used.')}</p>
     </>}
@@ -79,10 +83,11 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
 }
 
 export function ConnectionsView({data,refresh}:ViewProps) {
-  const {repriseStatus,agentServices,channels} = data
+  const {agentServices,channels} = data
   const {t,locale} = useI18n()
   // Extensions can add a server to the chat or take one out, and then that list is read again.
   const [chat,setChat] = useState(0)
+  const managed=usesManagedDaemon()
   return <>
     <div className="page">
       <section className="space-y-3">
@@ -102,26 +107,33 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
         </div>
       </section>
+      <CalendarAccounts/>
       <RegisteredMemoryCatalog memoryStatuses={data.memoryStatuses} activeMemorySystem={data.activeMemorySystem}/>
+      <AppleConnections/>
       <ExtensionsSection chatChanged={()=>setChat(now=>now+1)}/>
       <McpServersSection key={chat}/>
       <section className="space-y-3">
         <h2>{t('External Agents')}</h2>
-        {usesManagedDaemon()?<p className="muted">{t('Direct external-agent connections to this packaged daemon are not available yet. The app uses its authenticated native connection.')}</p>:<div className="grid md:grid-cols-2 gap-4 items-start">
-          <McpServerCheckCard defaultUrl={endpoint+'/mcp'}/>
+        {data.settings.connections.mcpServerEnabled && data.settings.privacy.gateStrictness!=='strict' && <p className="muted">{t('An agent over MCP that wants to add a record, run a job or change how Solum looks waits for your yes now, also one that did so without a question before. The question is here, in Security and in the notices, for an hour.')}</p>}
+        <AgentAsks data={data} refresh={refresh}/>
+        {managed&&<p className="muted">{t('Direct external-agent connections to this packaged daemon are not available yet. The app uses its authenticated native connection.')}</p>}
+        <div className="grid md:grid-cols-2 gap-4 items-start">
+          {!managed&&<McpServerCheckCard defaultUrl={endpoint+'/mcp'}/>}
           {agentServices.map(service=><article className="card space-y-3" key={service.id}>
             <div className="flex items-center gap-2 flex-wrap">
               <Plug className="text-accent"/><h3>{service.name}</h3>
-              <span className="ml-auto"><StatusPill tone={service.connected?'success':'neutral'}>{t(service.connected?'Connected':'Disconnected')}</StatusPill></span>
+              <span className="ml-auto"><StatusPill tone={service.connected?'success':'neutral'}>{t(service.status==='seen-recently'?'Checks in':service.status==='seen-before'?'No check-in lately':service.status==='not-seen'?'No check-in yet':service.status==='inbox-closed'?'Cannot come in now':service.status==='no-token'?'No good token':service.status==='not-registered'?'Not connected':service.status==='unavailable'?'Not available yet':service.connected?'Connected':'Disconnected')}</StatusPill></span>
             </div>
             <p>{said(service.description,NOTE_TEXTS,locale)}</p>
-            {service.id==='grok-bot' ? <GrokConfig data={data} refresh={refresh}/> : <p className="muted">{said(service.configHint,NOTE_TEXTS,locale)}</p>}
+            {!managed&&service.id==='grok-bot'&&!service.route?<AgentBridgeConfig data={data} refresh={refresh}/>:<p className="muted">{said(service.configHint,NOTE_TEXTS,locale)}</p>}
+            {!managed&&service.id==='generic-mcp'&&service.route==='scoped-inbox'&&<Disclosure title={t('MCP Connection Config')}><AgentBridgeConfig data={data} refresh={refresh}/></Disclosure>}
           </article>)}
-        </div>}
+        </div>
         <p className="muted">{t('Use Connect another agent in the inbox below to register your own HTTPS or MCP agent. Its token gives access only to its own tasks; a token alone does not mean the agent has connected.')}</p>
         <AgentInbox flag={data.settings.privacy.flagSuspiciousDirectives}/>
       </section>
-      <RepriseImport status={repriseStatus} refresh={refresh}/>
+      <PairedDevices/>
+      <AppPluginsSection refresh={refresh}/>
     </div>
   </>
 }

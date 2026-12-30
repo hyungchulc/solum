@@ -19,6 +19,7 @@ export const DOCTOR_MESSAGES = [
   "Loopback port is available.",
   "CLI is unavailable or not supported. Install a supported CLI if you intend to use it.",
   "CLI reported a signed-in account.",
+  "CLI needs no account for the models that Solum asks. No model was asked.",
   "CLI is not signed in. Sign in through its own terminal command.",
   "CLI could not confirm sign-in. Check its version and status in your terminal.",
   "Connected directory is readable and writable; adapter contents were not inspected.",

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
+import type { HiddenCounts } from "../privacy/privateMode.js";
 import { getSettings } from "../settings/settings.js";
 import { UsageLog } from "./usage.js";
 
@@ -30,13 +31,21 @@ CREATE INDEX IF NOT EXISTS idx_sent_requests_at ON sent_requests(at);`;
 /** Where a request went. A program on this computer can send on what it gets, and Solum cannot see that. */
 export type SentPlace = { at: "here" | "unknown" } | { at: "provider" | "host" | "program"; name: string };
 
-export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool" | "record_plan" | "record_answer" | "captions" | "meeting_answer" | "meeting_summary" | "scheduled_prompt" | "forest_pass" | "agent_task";
+export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool" | "record_plan" | "record_answer" | "captions" | "meeting_answer" | "meeting_summary" | "scheduled_prompt" | "forest_pass" | "agent_task" | "annotation";
 
 /** One thing that a request had in it. `names` are titles of pages and records, names of files, or addresses. */
 export interface SentPart {
-  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | /** Named by the profile. */ "profile_rules";
+  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | "answer" | "hidden" | "crop" | /** Named by the profile. */ "profile_rules";
   count?: number;
   names?: string[];
+  /** Of "hidden": how many different values of each kind private mode has taken out. */
+  kinds?: HiddenCounts;
+  /** Of "crop": whether the cropped picture of the annotated region was sent with the annotation context. */
+  includesImage?: boolean;
+  /** Of "crop": the part of the frame the selected region covers, from 0 to 1. */
+  regionAreaRatio?: number;
+  /** Of "crop": a model on this computer (`"local"`) or a model elsewhere (`"cloud"`). */
+  destination?: "local" | "cloud";
 }
 
 export interface SentEntry {
@@ -71,8 +80,10 @@ export interface NewSent extends Pick<SentEntry, "usedFor" | "name" | "place" | 
   web?: boolean;
   /** False when the project profile of the chat does not want the words kept. */
   keepText?: boolean;
-  /** What is sent, by its parts, such as the instructions and the prompt. */
-  text: Record<string, unknown>;
+  /** What is sent, by its parts, such as the instructions and the prompt. Left out when only a summary is recorded. */
+  text?: Record<string, unknown>;
+  /** How many characters were sent, when that is known apart from `text` (a numbers-only summary). Without it, the length of `text`. */
+  characters?: number;
 }
 
 export interface SentFilter {
@@ -84,7 +95,7 @@ export interface SentFilter {
   until?: string;
 }
 
-export const SENT_USES: readonly SentUse[] = ["chat", "channel", "web_search", "tool_choice", "tool", "record_plan", "record_answer", "captions", "meeting_answer", "meeting_summary", "scheduled_prompt", "forest_pass", "agent_task"];
+export const SENT_USES: readonly SentUse[] = ["chat", "channel", "web_search", "tool_choice", "tool", "record_plan", "record_answer", "captions", "meeting_answer", "meeting_summary", "scheduled_prompt", "forest_pass", "agent_task", "annotation"];
 const SELECT = `SELECT s.rowid AS number, s.id, s.at, s.used_for, s.name, s.place, s.task, s.reason, s.parts, s.characters, s.web, s.searched, s.status, s.text IS NOT NULL AS has_text,
   u.input_tokens, u.output_tokens, u.usage_source, u.rules FROM sent_requests s LEFT JOIN model_usage u ON u.id = s.usage_id`;
 const DAY = 86_400_000;
@@ -101,17 +112,18 @@ export class SentLog {
   }
 
   /** Called when nothing can stop the request any more. When this fails, it must not go out. */
-  begin({ usedFor, name, place, task, reason, parts, web = false, keepText = true, text }: NewSent): string {
+  begin({ usedFor, name, place, task, reason, parts, web = false, keepText = true, text, characters: given }: NewSent): string {
     const id = randomUUID(), { keepSentText } = getSettings(this.db).privacy;
-    const characters = Object.values(text).reduce<number>((sum, value) => sum + (typeof value === "string" ? value : JSON.stringify(value) ?? "").length, 0);
+    if (given !== undefined && (!Number.isSafeInteger(given) || given < 0)) throw new TypeError("characters must be a non-negative whole number.");
+    const characters = given ?? Object.values(text ?? {}).reduce<number>((sum, value) => sum + (typeof value === "string" ? value : JSON.stringify(value) ?? "").length, 0);
     this.db.sqlite.prepare("INSERT INTO sent_requests (id, at, used_for, name, place, task, reason, parts, characters, web, status, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)")
       .run(id, this.now().toISOString(), usedFor, name, JSON.stringify(place), task ?? null, reason ?? null, JSON.stringify(parts.filter(({ count, names }) => count !== 0 && names?.length !== 0)),
-        characters, Number(web), keepSentText && keepText ? JSON.stringify(text) : null);
+        characters, Number(web), keepSentText && keepText && text ? JSON.stringify(text) : null);
     return id;
   }
 
   /** What a tool has answered while the request goes on, before the model gets it. When this fails, it must not get it. */
-  more(id: string, name: string, text: string): void {
+  more(id: string, name: string, text: string, hidden?: SentPart): void {
     this.db.transaction(() => {
       const row = this.db.sqlite.prepare("SELECT parts, text FROM sent_requests WHERE id = ?").get(id);
       // The user can empty the list meanwhile.
@@ -119,6 +131,7 @@ export class SentLog {
       const parts = JSON.parse(row.parts as string) as SentPart[], kept = row.text === null ? null : JSON.parse(row.text as string) as { tools?: string[] };
       const memory = parts.find(({ kind }) => kind === "memory") ?? parts[parts.push({ kind: "memory", names: [] }) - 1]!;
       memory.names = [...new Set([...memory.names!, name])];
+      if (hidden?.count) parts.splice(parts.findIndex(({ kind }) => kind === "hidden") >>> 0, 1, hidden);
       this.db.sqlite.prepare("UPDATE sent_requests SET parts = ?, characters = characters + ?, text = ? WHERE id = ?")
         .run(JSON.stringify(parts), text.length, kept && JSON.stringify({ ...kept, tools: [...kept.tools ?? [], text] }), id);
     });
@@ -162,7 +175,7 @@ export class SentLog {
     return "\ufeff" + [columns, ...entries.map((entry) => [
       entry.at, entry.usedFor, entry.name, "name" in entry.place ? `${entry.place.at}: ${entry.place.name}` : entry.place.at, entry.task, entry.reason, entry.status, entry.characters,
       entry.tokens?.input, entry.tokens?.output, entry.tokens?.source, entry.web ? "yes" : "no", entry.searched?.join("; "),
-      entry.parts.map(({ kind, count, names }) => `${kind}${count === undefined ? "" : ` (${count})`}${names ? `: ${names.join("; ")}` : ""}`).join(" | "),
+      entry.parts.map(({ kind, count, names, kinds }) => `${kind}${count === undefined ? "" : ` (${count})`}${names ? `: ${names.join("; ")}` : ""}${kinds ? `: ${Object.entries(kinds).map(([kind, count]) => `${kind} ${count}`).join("; ")}` : ""}`).join(" | "),
       "text" in entry ? JSON.stringify(entry.text) : undefined,
     ])].map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
   }
@@ -176,6 +189,12 @@ export class SentLog {
 function cell(value: string | number | undefined): string {
   const text = typeof value === "string" ? value.replace(/^(?=[=+\-@\t\r])/, "'") : String(value ?? "");
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+/** What private mode has taken out of a request, for the list. */
+export function hiddenPart(cover: { counts: HiddenCounts }): SentPart {
+  const kinds = cover.counts;
+  return { kind: "hidden", count: Object.values(kinds).reduce((sum, one) => sum + one, 0), kinds };
 }
 
 function condition({ usedFor, name, left, since, until }: SentFilter, before?: number) {

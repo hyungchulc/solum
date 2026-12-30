@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, apiOf, showWorkspace, type Bootstrap, type EvaluatedDashboard, type Conversation } from './api'
 import { DashboardPicker } from './components/Dashboard'
 import { errorMessage } from './components/ui'
 import { HomeView } from './components/HomeView'
+import { mockHome } from './homeTestFixture'
+import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { OnboardingModal } from './components/OnboardingModal'
 import { initializeI18n } from './i18n'
 
@@ -25,16 +27,17 @@ it('translates the titles of a dashboard that Solum drew, and no others',()=>{
 
 it('translates what Solum Local says, but neither the notes it quotes nor another model',async()=>{
   const conversation = {id:'a',title:'a',onDevice:false} as Conversation
-  const send = vi.spyOn(api,'chat')
+  const home=mockHome('key'),send=home.ask
   const answer = async(modelUsed:string)=>{
-    send.mockResolvedValueOnce({reply:'From your workspace\n\n- It is not available.',modelUsed,contextSnippets:[],conversation,routing:{task:'chat',reason:'First available in your list for chat.',skipped:[]}})
+    send.mockImplementationOnce(async req=>home.accept(req,{reply:'From your workspace\n\n- It is not available.',modelUsed,contextSnippets:[],conversation,routing:{task:'chat',reason:'First available in your list for chat.',skipped:[]}}))
     fireEvent.change(screen.getByRole('textbox',{name:'Solum에게 메시지 보내기'}),{target:{value:'?'}})
     await act(async()=>{ fireEvent.click(screen.getByRole('button',{name:'메시지 보내기'})) })
   }
-  render(<HomeView data={{models:[],conversations:[],evaluatedDashboards:[], profiles: [],records:[]} as unknown as Bootstrap} refresh={async()=>{}} visible picked="" defaultModel="solum-local" selectModel={()=>{}}/>)
+  render(<HomeView data={{settings:DEFAULT_SOLUM_SETTINGS,workspaceKey:'key',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],conversations:[],evaluatedDashboards:[],profiles:[],records:[]} as unknown as Bootstrap} refresh={async()=>{}} visible picked="" defaultModel="claude" selectModel={()=>{}}/>)
+  await waitFor(()=>expect((screen.getByRole('combobox',{name:'채팅 모델'}) as HTMLSelectElement).disabled).toBe(false))
   await answer('solum-local')
   expect(screen.getByText('작업 공간에서 찾은 내용')).toBeTruthy(); expect(screen.getByText('It is not available.')).toBeTruthy()
-  expect(screen.getByText(/목록에서 대화에 쓸 수 있는 첫 모델입니다\./)).toBeTruthy()
+  expect(screen.getByText(/목록에서 채팅에 쓸 수 있는 첫 모델입니다\./)).toBeTruthy()
   await answer('claude')
   expect(screen.getByText('From your workspace')).toBeTruthy()
 })
@@ -62,7 +65,7 @@ it('translates the notes about models, with their names as they are',async()=>{
     model('claude','Runs through the claude command, with the account signed in there. It receives your message and matching notes.'),
     model('new','A note from a newer Solum.')])
   expect(screen.getByText('메시지마다 모델을 고르고 이유를 알려줍니다. 사용할 수 있는 모델: Claude, Runs on this computer. (Ollama).')).toBeTruthy()
-  expect(screen.getByText('claude 명령과 그 명령에 로그인된 계정으로 실행됩니다. 메시지와 관련 노트가 전달됩니다.')).toBeTruthy()
+  expect(screen.getByText('claude 명령과 그 명령에 로그인된 계정으로 실행됩니다. 메시지와 관련 메모가 전달됩니다.')).toBeTruthy()
   expect(screen.getByText('A note from a newer Solum.')).toBeTruthy()
   cleanup()
   show([model('auto','None of the models Auto may ask is available.',false)])

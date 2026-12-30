@@ -156,6 +156,12 @@ export class UsageLog {
       }));
   }
 
+  /** Historical proof that a provider answered or reported a limit, not a current authentication check. */
+  providerActivity(): { model: string; at: string }[] {
+    return this.db.sqlite.prepare("SELECT model, MAX(at) AS at FROM model_usage WHERE status IN ('ok', 'limit') GROUP BY model").all()
+      .map(row => ({ model: row.model as string, at: row.at as string }));
+  }
+
   /** The last time a model answered or said that its limit is used up. `named` says that Solum had told the program which of its models to use. */
   lastOutcome(model: string): Pick<ModelCall, "at" | "status" | "limit"> & { named: boolean } | undefined {
     const row = this.db.sqlite

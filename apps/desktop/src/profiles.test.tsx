@@ -3,117 +3,119 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { api, apiOf, showWorkspace, type Bootstrap, type Conversation, type ConversationTurn, type McpServerInfo, type ProfileShort, type ProfileView } from './api'
+import { homeConversationFixture, homeTurnFixture, mockHome } from './homeTestFixture'
 import { HomeView } from './components/HomeView'
 import { ProfilesPanel } from './components/ProfilesPanel'
 
-const models = [{ id: 'claude', name: 'Claude', kind: 'cli', available: true, note: '' }, { id: 'codex', name: 'Codex', kind: 'cli', available: true, note: '' }, { id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: '' }]
+const models = [{ id: 'claude', name: 'Claude', kind: 'cli', available: true, note: '' }, { id: 'codex', name: 'Codex', kind: 'cli', available: true, note: '' }, { id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: '' }, { id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: '' }]
 const short = (id: string, extra: Partial<ProfileShort> = {}): ProfileShort => ({ id, name: id, digest: 'd-' + id, defaultModel: 'claude', onDeviceOnly: false, webSearch: true, memory: {}, hasRules: false, folders: [], ...extra })
 const none = short('default', { name: 'Default', digest: '' })
 const boot = (profiles: ProfileShort[]) => ({ workspaceDir: '/w', workspaceKey: 'k', models, profiles, evaluatedDashboards: [], savedViews: [], records: [], memoryStatuses: [{ kind: 'memory-forest', rootDir: '/w/forest' }, { kind: 'llm-wiki', rootDir: '/w/wiki' }], settings: structuredClone(DEFAULT_SOLUM_SETTINGS) }) as unknown as Bootstrap
-const server = (tools: [string, 'off' | 'ask'][]) => ({ id: 's1', name: 'Mail', enabled: true, secrets: [], offs: 0, check: {}, tools: tools.map(([name, mode]) => ({ name, mode, digest: name, readOnly: false, inputSchema: {} })) }) as unknown as McpServerInfo
+const server = (tools: [string, 'off' | 'ask'][]) => ({ id: 's1', name: 'Mail', enabled: true, secrets: [], offs: 0, check: { ok: true }, tools: tools.map(([name, mode]) => ({ name, mode, digest: name, readOnly: false, inputSchema: {} })) }) as unknown as McpServerInfo
 const click = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
 const select = (name: string, value: string) => act(async () => { fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } }) })
 
 beforeEach(() => { vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } }) })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.localStorage.clear() })
 
-describe('the profile of a chat', () => {
-  const chat = (extra: Partial<Conversation> = {}): Conversation => ({ id: 'a', title: 'Chat a', pinned: false, onDevice: false, createdAt: '', updatedAt: '', ...extra })
-  const turn = (message: string, extra: Partial<ConversationTurn> = {}): ConversationTurn => ({ message, reply: 'Re ' + message, modelUsed: 'claude', onDevice: false, context: [], files: [], createdAt: '', ...extra })
-  const props = { refresh: vi.fn(async () => {}), visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn() }
-  const reply = (extra: object = {}) => ({ reply: 'Yes', modelUsed: 'claude', contextSnippets: [], conversation: chat(), ...extra })
-  const write = async (text: string) => { fireEvent.change(screen.getByRole('textbox', { name: 'Message Solum' }), { target: { value: text } }); await click('Send message') }
-  const box = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInputElement
+describe('the profile of the shared Home conversation', () => {
+  const props = { refresh: vi.fn(async () => {}), visible: true, picked: '', defaultModel: 'claude', selectModel: vi.fn() }
   const picker = () => screen.queryByRole('combobox', { name: 'Project profile' }) as HTMLSelectElement | null
-  const openChat = async () => { await click('Chats'); const row = await screen.findByRole('button', { name: /^Chat a/ }); await act(async () => { fireEvent.click(row) }) }
+  const ready = () => waitFor(() => expect((screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement).disabled).toBe(false))
+  const write = async (text: string) => { await ready(); fireEvent.change(screen.getByRole('textbox', { name: 'Message Solum' }), { target: { value: text } }); await waitFor(() => expect((screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled).toBe(false)); await click('Send message') }
 
-  it('is chosen next to the model, says what it changes, and goes along as the user saw it', async () => {
-    const send = vi.spyOn(api, 'chat').mockResolvedValue(reply()), work = short('w', { name: 'Work', models: ['claude'], webSearch: false, memory: null, hasRules: true, folders: ['/projects/acme'] })
+  it('is chosen in the Home composer, says what it changes, and goes along as the user saw it', async () => {
+    const work = short('w', { name: 'Work', models: ['claude'], webSearch: false, memory: null, hasRules: true, folders: ['/projects/acme'] })
+    const daemon = mockHome('k')
     const page = render(<HomeView {...props} data={boot([none])}/>)
-    expect(picker()).toBeNull()
+    await ready(); expect(picker()).toBeNull()
     page.rerender(<HomeView {...props} data={boot([none, work])}/>)
     expect(picker()!.value).toBe('default')
-    await write('Plain'); expect(send).toHaveBeenLastCalledWith('Plain', undefined, [], false, undefined)
-    await click('New chat'); props.selectModel.mockClear()
-    // By its folder.
-    await select('Project profile', 'folder:w:/projects/acme')
-    expect(picker()!.value).toBe('w'); expect(props.selectModel).toHaveBeenCalledWith('')
+    await write('Plain')
+    expect(daemon.ask).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'Plain', profile: { id: 'default', name: 'Default', digest: '' } }))
+    // The profile of the next message: its default model and only the models that it uses.
+    await select('Project profile', 'w')
+    expect(picker()!.value).toBe('w')
     screen.getByText(/Only these models: Claude\. No search of the web\. Reads no memory\. Adds rules of its own\./)
-    const options = [...(screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement).options].map(({ textContent, disabled }) => [textContent, disabled])
-    expect(options).toEqual([['Default of the profile: Claude', false], ['Claude', false], ['Codex · Not in this profile', true], ['Solum Local', false]])
-    expect(box('Look it up on the web').disabled).toBe(true)
-    await write('Hello'); expect(send).toHaveBeenLastCalledWith('Hello', undefined, [], false, undefined, undefined, undefined, undefined, undefined, work)
-    // It stays for new chats and after a start, in this workspace only.
-    cleanup(); render(<HomeView {...props} data={boot([none, work])}/>); expect(picker()!.value).toBe('w')
-    cleanup(); render(<HomeView {...props} data={{ ...boot([none, work]), workspaceKey: 'other' }}/>); expect(picker()!.value).toBe('default')
+    const codex = [...(screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement).options].find(option => option.textContent?.startsWith('Codex'))!
+    expect([codex.disabled, codex.textContent]).toEqual([true, 'Codex · Not in this profile'])
+    expect((screen.getByRole('combobox', { name: 'Chat model' }) as HTMLSelectElement).value).toBe('claude')
+    await write('Hello')
+    expect(daemon.ask).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'Hello', profile: { id: 'w', name: 'Work', digest: 'd-w' } }))
+    expect(daemon.ask.mock.lastCall![0].web).toBeUndefined()
+    // It stays for this workspace on this computer, also after a start.
+    cleanup(); mockHome('k'); render(<HomeView {...props} data={boot([none, work])}/>)
+    await ready(); expect(picker()!.value).toBe('w')
+    cleanup(); mockHome('other'); render(<HomeView {...props} data={{ ...boot([none, work]), workspaceKey: 'other' }}/>)
+    await ready(); expect(picker()!.value).toBe('default')
   })
 
-  it('takes no yes from another one along, and none from before it was changed', async () => {
+  it('looks the tools up for this profile alone, and again when it has changed', async () => {
     const a = short('a', { name: 'A' }), b = short('b', { name: 'B' }), grants: Record<string, string> = { a: 'ga', b: 'gb' }
     vi.mocked(api.mcpServers).mockImplementation(async (id = '') => ({ servers: [server([[id === 'a' ? 'read' : 'write', 'ask']])], grants: { chat: grants[id] ?? 'g', meeting: '' } }))
-    const send = vi.spyOn(api, 'chat').mockResolvedValue(reply()), page = render(<HomeView {...props} data={boot([none, a, b])}/>)
-    await select('Project profile', 'a')
-    fireEvent.click(box('Look it up on the web')); fireEvent.click(box('Use my tools')); screen.getByText('Mail: read')
-    await write('One'); expect(send).toHaveBeenLastCalledWith('One', undefined, [], false, undefined, 'claude', 'claude', 'ga', undefined, a)
-    await select('Project profile', 'b')
-    expect([box('Look it up on the web').checked, box('Use my tools').checked, screen.queryByText('Mail: read')]).toEqual([false, false, null])
-    await select('Project profile', 'a')
-    expect([box('Look it up on the web').checked, box('Use my tools').checked]).toEqual([false, false])
-    fireEvent.click(box('Look it up on the web')); fireEvent.click(box('Use my tools'))
+    const daemon = mockHome('k'), page = render(<HomeView {...props} data={boot([none, a, b])}/>)
+    await select('Project profile', 'a'); await ready()
+    await write('One')
+    expect(api.mcpServers).toHaveBeenCalledWith('a')
+    expect(daemon.ask).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'One', profile: { id: 'a', name: 'A', digest: 'd-a' }, tools: 'claude', toolsGrant: 'ga' }))
+    await select('Project profile', 'b'); await ready()
+    await write('Two')
+    expect(api.mcpServers).toHaveBeenCalledWith('b')
+    expect(daemon.ask).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'Two', profile: { id: 'b', name: 'B', digest: 'd-b' }, tools: 'claude', toolsGrant: 'gb' }))
+    // The grant is of a profile as it is: changed, it is looked up again and the old grant is not sent.
+    const before = vi.mocked(api.mcpServers).mock.calls.length
+    await select('Project profile', 'a'); await ready()
     await act(async () => { page.rerender(<HomeView {...props} data={boot([none, { ...a, digest: 'new' }, b])}/>) })
-    expect([box('Look it up on the web').checked, box('Use my tools').checked]).toEqual([false, false])
+    await waitFor(() => expect(vi.mocked(api.mcpServers).mock.calls.length).toBeGreaterThan(before))
+    expect(vi.mocked(api.mcpServers).mock.lastCall![0]).toBe('a')
   })
 
-  it('keeps everything here when it says so, whatever the switch was', async () => {
-    const send = vi.spyOn(api, 'chat').mockResolvedValue(reply()), here = short('h', { name: 'Here', onDeviceOnly: true })
+  it('keeps everything here when it says so', async () => {
+    const daemon = mockHome('k'), here = short('h', { name: 'Here', onDeviceOnly: true })
     render(<HomeView {...props} data={boot([none, here])}/>)
     await select('Project profile', 'h')
-    expect([box('Only on this computer').checked, box('Only on this computer').disabled]).toEqual([true, true])
-    await write('Hi'); expect(send.mock.lastCall!.slice(3)).toEqual([true, undefined, undefined, undefined, undefined, undefined, here])
-    await select('Project profile', 'default'); expect(box('Only on this computer').checked).toBe(false)
+    await waitFor(() => expect(screen.getByText(/^This Home chat stays on this computer/)).toBeTruthy())
+    await write('Hi')
+    expect(daemon.ask.mock.lastCall![0]).toMatchObject({ message: 'Hi', onDevice: true, modelId: 'auto' })
+    expect(daemon.ask.mock.lastCall![0].web).toBeUndefined()
+    expect(daemon.ask.mock.lastCall![0].tools).toBeUndefined()
+    await select('Project profile', 'default')
+    await waitFor(() => expect(screen.queryByText(/^This Home chat stays on this computer/)).toBeNull())
   })
 
-  it('keeps back what waits in the chat when the profile lets nothing leave', async () => {
-    const waits = { id: 1, message: 'Later', chosen: 'claude', web: false, files: [], state: 'waiting' as const, createdAt: '' }
-    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [chat()] }); vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: chat(), turns: [turn('Before')], queue: [waits] })
-    const hold = vi.spyOn(api, 'holdChat').mockResolvedValue({ queue: [{ ...waits, state: 'held' }] })
-    render(<HomeView {...props} data={boot([none, short('a'), short('h', { onDeviceOnly: true })])}/>)
-    await openChat(); await screen.findByText('Later')
-    await select('Project profile', 'a'); expect(hold).not.toHaveBeenCalled()
-    await select('Project profile', 'h'); expect(hold).toHaveBeenCalledExactlyOnceWith('a')
-  })
-
-  it('comes back with an earlier chat, and a deleted one sends nothing until another is chosen', async () => {
+  it('comes back with the profile of the conversation, and a deleted one sends nothing until another is chosen', async () => {
     const work = short('w', { name: 'Office' }), used = { id: 'w', name: 'Work', digest: 'old' }
-    vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [chat({ profile: used })] })
-    vi.spyOn(api, 'conversation').mockResolvedValue({ conversation: chat({ profile: used }), turns: [turn('Before'), turn('Then', { profile: used })] })
-    const send = vi.spyOn(api, 'chat').mockResolvedValue(reply()), page = render(<HomeView {...props} data={boot([none, work])}/>)
-    await openChat(); await screen.findByText('Re Then')
-    expect(picker()!.value).toBe('w')
-    screen.getByText(/Office · changed or deleted since/); screen.getByText(/What was written under another profile stays out\./)
+    const daemon = mockHome('k', { conversation: homeConversationFixture('a', { profile: used }), turns: [homeTurnFixture('Before'), homeTurnFixture('Then', { reply: 'Then answer', profile: used })] })
+    const page = render(<HomeView {...props} data={boot([none, work])}/>)
+    await screen.findByText('Then answer')
+    await waitFor(() => expect(picker()!.value).toBe('w'))
+    screen.getByText(/Office · changed or deleted since/)
+    screen.getByText(/What was written under another profile stays out\./)
     page.rerender(<HomeView {...props} data={boot([none])}/>)
     expect(picker()!.selectedOptions[0]!.textContent).toBe('Deleted profile: Work')
     expect(screen.getByRole('alert').textContent).toContain('This profile was deleted.')
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Solum' }), { target: { value: 'More' } })
-    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message Solum' }), { key: 'Enter' })
-    expect([(screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled, send.mock.calls.length]).toEqual([true, 0])
-    await select('Project profile', 'default'); await click('Send message')
-    expect(send).toHaveBeenCalledExactlyOnceWith('More', undefined, [], false, 'a')
+    await act(async () => {})
+    expect([(screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled, daemon.ask.mock.calls.length]).toEqual([true, 0])
+    await select('Project profile', 'default')
+    await write('More')
+    expect(daemon.ask).toHaveBeenLastCalledWith(expect.objectContaining({ message: 'More', profile: { id: 'default', name: 'Default', digest: '' } }))
   })
 
   it('looks at the profile again when solumd says that it has changed, and keeps what was written', async () => {
-    const refresh = vi.fn(async () => {}); vi.spyOn(api, 'chat').mockRejectedValue(Object.assign(new Error('Changed'), { status: 409 }))
-    render(<HomeView {...props} refresh={refresh} data={boot([none, short('w')])}/>)
+    const daemon = mockHome('k'); daemon.ask.mockRejectedValueOnce(Object.assign(new Error('Changed'), { status: 409 }))
+    render(<HomeView {...props} data={boot([none, short('w')])}/>)
     await select('Project profile', 'w'); await write('Hello')
-    expect(refresh).toHaveBeenCalledOnce(); screen.getByText('Changed')
+    await screen.findByText('Changed')
     expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Hello')
   })
 
-  it('is always named to solumd, also the default one', async () => {
+  it('names the profile on each message, also the default one', async () => {
     const send = vi.fn(async (_: string, __: RequestInit) => new Response('{}')); vi.stubGlobal('fetch', send); showWorkspace('k')
     const here = apiOf('k'), body = () => JSON.parse(send.mock.lastCall![1].body as string)
-    await here.chat('Hi', undefined, []); expect(body().profile).toEqual({ id: 'default' })
-    await here.chat('Hi', undefined, [], false, undefined, undefined, undefined, undefined, undefined, short('w')); expect(body().profile).toEqual({ id: 'w', digest: 'd-w' })
+    await here.chat('Hi', undefined, []); expect(body().profile).toBeUndefined()
+    await here.chat('Hi', undefined, [], false, undefined, undefined, undefined, undefined, undefined, undefined, short('w')); expect(body().profile).toEqual({ id: 'w', digest: 'd-w' })
+    await here.askHome({ message: 'Hi', attachmentIds: [], expectedRevision: 1, profile: { id: 'default', name: 'Default', digest: '' } }); expect(body().profile).toEqual({ id: 'default', name: 'Default', digest: '' })
     await here.unbindProfile('a b', '/x&y'); expect(send.mock.lastCall!.slice(0, 1)).toEqual(['/api/profiles/a%20b/folders?folder=%2Fx%26y'])
   })
 })

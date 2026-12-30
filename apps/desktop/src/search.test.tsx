@@ -2,10 +2,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
-import { api, type Bootstrap, type OneDbRecord, type RecordAnswer, type RecordSearchHit } from './api'
+import { api, type Bootstrap, type MemoryAdapterStatus, type MemorySearchHit, type OneDbRecord, type RecordAnswer, type RecordSearchHit } from './api'
 import App from './App'
 import { SchedulerView } from './components/SchedulerView'
 import { SearchView } from './components/SearchView'
+import { mockHome,homeConversationFixture,homeTurnFixture } from './homeTestFixture'
 import { initializeI18n } from './i18n'
 import { translate } from './i18n'
 import { describeSchedule, readSchedule, writeSchedule } from './schedule'
@@ -28,6 +29,9 @@ const fixture=():Bootstrap=>({
   grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:''}}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
   repriseStatus:{enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:true,nativeBackendAvailable:false,requiredPermissions:[],note:'',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
 })
+const activeMemory=(instance='forest-one',kind:Bootstrap['activeMemorySystem']='memory-forest'):MemoryAdapterStatus=>({kind,instance,rootDir:'/fixture/'+instance,fileCount:1,pendingProposals:0,currentRevision:'r1'})
+const memoryHit=(more:Partial<MemorySearchHit>={}):MemorySearchHit=>({path:'02-ltm/a.md',title:'Memory A',layer:'ltm',line:4,excerpt:'About memory A',system:'memory-forest',score:.72,scores:{keyword:1,hierarchy:.25,rerank:.5},...more})
+const withMemory=(memory=activeMemory()):Bootstrap=>({...fixture(),activeMemorySystem:memory.kind,memoryStatuses:[memory]})
 const refresh=vi.fn(async()=>{})
 const saved={id:'s1',query:'old words',filters:{app:'Notes'},searchedAt:'2026-12-22T10:00:00Z',hitCount:1}
 beforeEach(()=>{
@@ -38,31 +42,113 @@ beforeEach(()=>{
   localStorage.clear();act(()=>initializeI18n().setPreference('en'))
   vi.spyOn(api,'searches').mockResolvedValue({searches:[saved]})
   vi.spyOn(api,'searchRecords').mockResolvedValue({hits:[hit('a','Budget')]})
+  vi.spyOn(api,'search').mockResolvedValue([])
+  const sessions=new Map<string,Awaited<ReturnType<typeof api.createLocalSearch>>>()
+  vi.spyOn(api,'createLocalSearch').mockImplementation(async(workspaceKey,query,filters,signal,instance,includeMemory)=>{
+    const system=instance==='wiki'?'llm-wiki':instance?.startsWith('plugin')?'custom:notes':'memory-forest'
+    const [records,memory]=await Promise.allSettled([api.searchRecords(query,filters,signal),includeMemory ? api.search(query,signal!,instance):Promise.resolve([])])
+    const session={sessionId:'fixture-'+(sessions.size+1),workspaceKey,query,filters,createdAt:'2026-12-22T10:00:00Z',
+      records:records.status==='fulfilled'?records.value.hits:[],recordProblem:records.status==='rejected',
+      memory:{system:system as Bootstrap['activeMemorySystem'],instance,hits:memory.status==='fulfilled'?memory.value.filter(x=>x.system===system):[],skipped:!includeMemory,problem:memory.status==='rejected'}}
+    sessions.set(session.sessionId,session);return session
+  })
+  vi.spyOn(api,'localSearchSession').mockImplementation(async(_workspaceKey,id)=>sessions.get(id)!)
+  vi.spyOn(api,'rememberLocalSearch').mockResolvedValue({search:saved})
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
 
 const button=(name:string|RegExp)=>screen.getByRole('button',{name})
-const type=(text:string)=>fireEvent.change(screen.getByRole('searchbox',{name:'Search or ask'}),{target:{value:text}})
+const type=(text:string)=>fireEvent.change(screen.getByRole('searchbox',{name:'Search records and memory'}),{target:{value:text}})
 const open=async(props:Partial<Parameters<typeof SearchView>[0]>={})=>{
-  const view=render(<SearchView data={fixture()} refresh={refresh} visible defaultModel="solum-local" {...props}/>)
+  const view=render(<SearchView data={fixture()} refresh={refresh} visible {...props}/>)
   await screen.findByText('old words')
   return view
 }
-const answer=(more:Partial<RecordAnswer>={}):RecordAnswer=>({
-  answer:'It is 40 [1], maybe more [?].',support:'partly',sources:[{...hit('a','Budget'),number:1,cited:true}],
-  plan:{queries:['budget'],filters:{since:'2026-12-01'},by:'model'},modelUsed:'claude',...more,
-})
 
 describe('Search',()=>{
   it('searches with the chosen filters and leaves the models alone',async()=>{
     const ask=vi.spyOn(api,'ask');await open();type(' budget ')
-    fireEvent.change(screen.getByRole('combobox',{name:'Type'}),{target:{value:'note'}})
+    fireEvent.click(screen.getByText('Record filters'));fireEvent.change(screen.getByRole('combobox',{name:'Type'}),{target:{value:'note'}})
     fireEvent.change(screen.getByLabelText('From'),{target:{value:'2026-12-01'}})
     fireEvent.click(button('Search'))
     expect(await screen.findByText('…about Budget')).toBeTruthy()
     expect(api.searchRecords).toHaveBeenCalledWith('budget',{type:'note',since:'2026-12-01'},expect.any(AbortSignal))
     expect(ask).not.toHaveBeenCalled()
     fireEvent.click(button('Budget'));expect(screen.getByRole('dialog',{name:'Edit record'})).toBeTruthy()
+  })
+  it('one explicit Search finds records and pinned active memory, keeps the scores and opens the exact source',async()=>{
+    const openMemory=vi.fn(),ask=vi.spyOn(api,'ask')
+    vi.mocked(api.search).mockResolvedValue([memoryHit(),memoryHit({system:'llm-wiki',title:'Wrong memory'})])
+    await open({data:withMemory(),openMemory});type(' budget ')
+    expect(api.search).not.toHaveBeenCalled()
+    fireEvent.click(button('Search'))
+    await screen.findByText('About memory A')
+    expect(api.search).toHaveBeenCalledExactlyOnceWith('budget',expect.any(AbortSignal),'forest-one')
+    expect(api.searchRecords).toHaveBeenCalledExactlyOnceWith('budget',{},expect.any(AbortSignal))
+    expect(ask).not.toHaveBeenCalled()
+    expect(screen.queryByText('Wrong memory')).toBeNull()
+    expect(screen.getByText('…about Budget')).toBeTruthy()
+    const details=screen.getByText('Score details').closest('details')!
+    expect(details.open).toBe(false)
+    expect(within(details).getAllByRole('progressbar',{hidden:true}).map(bar=>[bar.getAttribute('aria-label'),(bar as HTMLProgressElement).value])).toEqual([['Words',1],['Names and links',.25],['Words close together',.5]])
+    expect(details.textContent).toContain('02-ltm/a.md · Line 4')
+    expect(details.textContent).toContain('Total: 72')
+    fireEvent.click(button('Memory A'));expect(openMemory).toHaveBeenCalledWith(memoryHit(),'forest-one')
+  })
+  it('discards stale memory, including a switch away and back, and never searches automatically',async()=>{
+    let finish: (hits:MemorySearchHit[])=>void=()=>{}
+    vi.mocked(api.search).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve})).mockResolvedValue([memoryHit()])
+    const data=withMemory(),view=await open({data})
+    type('budget');fireEvent.click(button('Search'))
+    const signal=vi.mocked(api.search).mock.lastCall![1]
+    view.rerender(<SearchView data={withMemory(activeMemory('wiki','llm-wiki'))} refresh={refresh} visible/>)
+    expect(signal.aborted).toBe(true)
+    await act(async()=>finish([memoryHit()]))
+    expect(screen.queryByText('About memory A')).toBeNull()
+    view.rerender(<SearchView data={data} refresh={refresh} visible/>)
+    expect(api.search).toHaveBeenCalledTimes(1)
+    fireEvent.click(button('Search'));await screen.findByText('About memory A')
+    view.rerender(<SearchView data={withMemory(activeMemory('wiki','llm-wiki'))} refresh={refresh} visible/>)
+    expect(screen.queryByText('About memory A')).toBeNull()
+    view.rerender(<SearchView data={data} refresh={refresh} visible/>)
+    expect(screen.queryByText('About memory A')).toBeNull()
+    expect(screen.getByText('The active memory changed. Search again for current pages.')).toBeTruthy()
+  })
+  it('preserves partial record matches if memory fails, and stops ignored pending results',async()=>{
+    vi.mocked(api.search).mockRejectedValueOnce(Object.assign(new Error('Memory moved'),{status:409}))
+    await open({data:withMemory()});type('budget');fireEvent.click(button('Search'))
+    expect(await screen.findByText('Local search could not read some memory pages.')).toBeTruthy()
+    expect(screen.getByText('…about Budget')).toBeTruthy()
+    let finish:(hits:MemorySearchHit[])=>void=()=>{}
+    vi.mocked(api.search).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+    type('more');fireEvent.click(button('Search'));fireEvent.click(button('Stop'))
+    expect(vi.mocked(api.search).mock.lastCall![1].aborted).toBe(true)
+    await act(async()=>finish([memoryHit()]))
+    expect(screen.queryByText('About memory A')).toBeNull()
+  })
+  it('does not search unavailable memory or an unapproved plugin; plugin consent is instance-bound',async()=>{
+    const plugin=activeMemory('plugin-one','custom:notes'), view=await open({data:withMemory(plugin)})
+    vi.mocked(api.search).mockResolvedValue([memoryHit({system:'custom:notes',score:12.5,scores:undefined})])
+    type('budget');fireEvent.click(button('Search'));await screen.findByText('Memory was not searched. Check the active memory and search again.')
+    expect(api.search).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('checkbox',{name:/Also search/}));fireEvent.click(button('Search'))
+    await screen.findByText('About memory A')
+    expect(api.search).toHaveBeenCalledExactlyOnceWith('budget',expect.any(AbortSignal),'plugin-one')
+    expect(screen.getByText('Score details').closest('details')!.textContent).toContain('This memory ranks its pages itself.Total: 12.5')
+    view.rerender(<SearchView data={withMemory(activeMemory('plugin-two','custom:notes'))} refresh={refresh} visible/>)
+    expect((screen.getByRole('checkbox',{name:/Also search/}) as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(button('Search'));await screen.findByText('Memory was not searched. Check the active memory and search again.')
+    expect(api.search).toHaveBeenCalledTimes(1)
+    view.rerender(<SearchView data={withMemory({...activeMemory(),unavailableDir:'/away'})} refresh={refresh} visible/>)
+    fireEvent.click(button('Search'));await screen.findByText('Memory was not searched. Check the active memory and search again.')
+    expect(api.search).toHaveBeenCalledTimes(1)
+  })
+  it('replays saved record searches without asking a model or running memory',async()=>{
+    const ask=vi.spyOn(api,'ask')
+    vi.spyOn(api,'reopenSearch').mockResolvedValue({search:saved,hits:[hit('a','Budget')]})
+    await open({data:withMemory()});fireEvent.click(button(/^old words/));await screen.findByText(/found on Dec 22/)
+    expect(api.search).not.toHaveBeenCalled()
+    expect(ask).not.toHaveBeenCalled()
   })
   it('also opens and marks an older capture, which the app does not hold',async()=>{
     const old=(more={})=>record('old','A page',{type:'capture',body:'All of the page',...more})
@@ -73,51 +159,17 @@ describe('Search',()=>{
     expect([recordsOf.mock.calls,(button('Deleted') as HTMLButtonElement).disabled]).toEqual([[[['old','gone']]],true])
     fireEvent.click(button('Bookmark A page'));await waitFor(()=>expect(refresh).toHaveBeenCalled());expect(mark).toHaveBeenCalledWith('old',true)
     // With the star, it is among the records.
-    view.rerender(<SearchView data={{...data,records:[...data.records,old({bookmarkedAt:'2026-12-22T10:00:00Z'})]}} refresh={refresh} visible defaultModel="solum-local"/>)
+    view.rerender(<SearchView data={{...data,records:[...data.records,old({bookmarkedAt:'2026-12-22T10:00:00Z'})]}} refresh={refresh} visible/>)
     await waitFor(()=>expect(recordsOf).toHaveBeenLastCalledWith(['gone']))
     fireEvent.click(button('A page'));expect(screen.getByRole('dialog',{name:'Edit record'})).toBeTruthy()
   })
-  it('says where the records go before asking',async()=>{
-    await open();expect(screen.getByText(/Solum Local only finds records/)).toBeTruthy()
-    const pick=(value:string)=>fireEvent.change(screen.getByRole('combobox',{name:'Model for answers'}),{target:{value}})
-    pick('claude');expect(screen.getByText(/Claude gets your question and the text/)).toBeTruthy()
-    pick('auto');expect(screen.getByText(/the model that Auto picks gets/)).toBeTruthy()
-    pick('ollama/small');expect(screen.getByText(/stay on this computer/)).toBeTruthy()
-    pick('auto');fireEvent.click(screen.getByRole('checkbox',{name:'Only on this computer'}));expect(screen.getByText(/stay on this computer/)).toBeTruthy()
-  })
-  it('asks solumd to keep what it says stays here, and to stop when the default it named has changed',async()=>{
-    const ask=vi.spyOn(api,'ask').mockRejectedValue(new Error('Nothing was sent. The default model of this workspace is now "claude".'))
-    const {rerender}=await open();type('How much?')
-    await act(async()=>{fireEvent.click(button('Ask'))})
-    expect(ask).toHaveBeenLastCalledWith('How much?',{announcedDefault:'solum-local',onDevice:true,filters:{}},expect.any(AbortSignal))
-    expect(screen.getByRole('alert').textContent).toContain('Nothing was sent');expect(refresh).toHaveBeenCalled()
-    rerender(<SearchView data={fixture()} refresh={refresh} visible defaultModel="claude"/>)
-    expect(screen.getByText(/Claude gets your question and the text/)).toBeTruthy()
-    const pick=(value:string)=>fireEvent.change(screen.getByRole('combobox',{name:'Model for answers'}),{target:{value}})
-    pick('ollama/small');await act(async()=>{fireEvent.click(button('Ask'))})
-    expect(ask.mock.lastCall![1]).toEqual({modelId:'ollama/small',onDevice:true,filters:{}})
-    pick('claude');await act(async()=>{fireEvent.click(button('Ask'))})
-    expect(ask.mock.lastCall![1]).toEqual({modelId:'claude',onDevice:false,filters:{}})
-  })
-  it('shows an answer with its sources, what was searched for and what to doubt',async()=>{
-    const ask=vi.spyOn(api,'ask').mockResolvedValue(answer({suggestions:[hit('b','Trip')]}))
-    await open({defaultModel:'claude'});type('How much?');fireEvent.click(screen.getByRole('checkbox',{name:'Only on this computer'}));fireEvent.click(button('Ask'))
-    expect(await screen.findByText(/It is 40/)).toBeTruthy()
-    expect(ask).toHaveBeenCalledWith('How much?',{announcedDefault:'claude',onDevice:true,filters:{}},expect.any(AbortSignal))
-    fireEvent.click(button('Go to source 1'));expect(document.activeElement?.textContent).toContain('about Budget')
-    expect(screen.getByText(/marks a source that does not exist/)).toBeTruthy()
-    expect(screen.getByText(/“budget” · from Dec 1, 2026/)).toBeTruthy()
-    expect(screen.getByText('These were not used for an answer.')).toBeTruthy()
-    expect(refresh).toHaveBeenCalled()
-  })
-  it('never shows a stopped or overtaken answer',async()=>{
-    let finish=(_:RecordAnswer)=>{}
-    const ask=vi.spyOn(api,'ask').mockImplementation(()=>new Promise(resolve=>{finish=resolve}))
-    await open();type('How much?');fireEvent.click(button('Ask'));fireEvent.click(button('Stop'))
-    expect(ask.mock.lastCall![2]!.aborted).toBe(true)
-    type('budget');fireEvent.click(button('Search'));await screen.findByText('…about Budget')
-    await act(async()=>finish(answer({answer:'Too late [1]'})))
-    expect(screen.queryByText(/Too late/)).toBeNull();expect(screen.queryByRole('alert')).toBeNull()
+  it('hands off local references and query without invoking a model',async()=>{
+    const data=withMemory(),onHandoff=vi.fn(),ask=vi.spyOn(api,'ask')
+    vi.mocked(api.search).mockResolvedValue([memoryHit()])
+    await open({data,onHandoff});type('budget');fireEvent.click(button('Search'));await screen.findByText('About memory A')
+    fireEvent.click(button('Continue in Home chat'))
+    expect(onHandoff.mock.lastCall?.[0]).toMatchObject({query:'budget',filters:{},sessionId:'fixture-1',recordIds:['a'],memorySources:[{system:'memory-forest',instance:'forest-one',path:'02-ltm/a.md',line:4}]})
+    expect(ask).not.toHaveBeenCalled()
   })
   it('reopens and forgets searches',async()=>{
     vi.spyOn(api,'reopenSearch').mockResolvedValue({search:saved,hits:[hit('a','Budget')]})
@@ -136,14 +188,49 @@ describe('Search',()=>{
     type('budget');fireEvent.click(button('Search'));await screen.findByText('…about Budget')
     await act(async()=>{fireEvent.click(button('Bookmark Budget'))});expect(bookmark).toHaveBeenLastCalledWith('a',true)
   })
-  it('keeps the results while another view is open, and filters One DB by bookmark',async()=>{
+  it('has one composer for a lookup question and never opens a separate search panel or sends while typing',async()=>{
+    vi.spyOn(api,'bootstrap').mockImplementation(async()=>{const data=withMemory();return {...data,settings:{...data.settings,models:{...data.settings.models,routingMode:'manual',defaultProvider:'claude'}}}})
+    const daemon=mockHome()
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    const composer=screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
+    await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
+    fireEvent.change(composer,{target:{value:'quarterly budget'}})
+    expect(screen.queryByRole('button',{name:'Find records and memory'})).toBeNull()
+    expect(screen.queryByRole('searchbox',{name:'Search records and memory'})).toBeNull()
+    expect(daemon.ask).not.toHaveBeenCalled();expect(api.createLocalSearch).not.toHaveBeenCalled()
+    fireEvent.click(button('Send message'))
+    await waitFor(()=>expect(daemon.ask).toHaveBeenCalledTimes(1))
+    expect(daemon.ask.mock.lastCall![0]).toMatchObject({message:'quarterly budget'})
+  })
+  it('restores the exact shared session without another lookup and keeps result selection',async()=>{
+    const data=withMemory(),onHandoff=vi.fn()
+    vi.mocked(api.search).mockResolvedValue([memoryHit()])
+    const view=await open({data,onHandoff})
+    type('budget');fireEvent.click(button('Search'));await screen.findByText('About memory A')
+    fireEvent.focus(button('Budget'))
+    fireEvent.click(button('Continue in Home chat'))
+    const handoff=onHandoff.mock.lastCall![0]
+    expect(handoff.selected).toEqual({kind:'record',id:'a'})
+    expect(handoff.sessionId).toBe('fixture-1')
+    view.rerender(<SearchView data={data} refresh={refresh} visible={false}/>)
+    view.rerender(<SearchView data={data} refresh={refresh} visible intent={{...handoff,workspaceKey:data.workspaceKey,requestId:1,scrollTop:90}}/>)
+    await waitFor(()=>expect(api.localSearchSession).toHaveBeenCalledWith(data.workspaceKey,'fixture-1',expect.any(AbortSignal)))
+    expect(api.createLocalSearch).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('About memory A')).toBeTruthy()
+    expect(button('Budget').getAttribute('data-selected')).toBe('true')
+    expect(api.rememberLocalSearch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps canonical conversation history across views and filters One DB by bookmark',async()=>{
     vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
+    const daemon=mockHome('key',{conversation:homeConversationFixture(),turns:[homeTurnFixture('Budget lookup',{reply:'Fixture answer'})]})
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     const go=(name:string)=>fireEvent.click(within(screen.getByRole('navigation')).getByRole('button',{name}))
-    go('Search');type('budget');fireEvent.click(within(screen.getByRole('main')).getByRole('button',{name:'Search'}));await screen.findByText('…about Budget')
+    expect(within(screen.getByRole('navigation')).queryByRole('button',{name:'Search'})).toBeNull()
+    await screen.findByText('Fixture answer')
     go('One DB');expect(screen.getByRole('button',{name:'Budget'})).toBeTruthy()
     fireEvent.click(button('Bookmarks'));expect(screen.queryByRole('button',{name:'Budget'})).toBeNull();expect(screen.getByRole('button',{name:'Trip'})).toBeTruthy()
-    go('Search');expect(screen.getByText('…about Budget').closest('[hidden]')).toBeNull()
+    go('Home');expect((await screen.findByText('Fixture answer')).closest('[hidden]')).toBeNull();expect(daemon.ask).not.toHaveBeenCalled()
   })
 })
 

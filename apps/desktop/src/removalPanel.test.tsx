@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { apiOf, showWorkspace, type Place, type RemovalStep, type StoredPlaces } from './api'
+import { apiOf, showWorkspace, type AddedEntry, type Place, type RemovalStep, type StoredPlaces } from './api'
 import { RemovalPanel } from './components/RemovalPanel'
 import { EXPORT_FIELD } from './components/ExportPanel'
 import { initializeI18n } from './i18n'
@@ -11,7 +11,7 @@ const place = (kind: Place['kind'], path: string, more: Partial<Place> = {}): Pl
 const workspace = place('workspace', '/me/.solum', { bytes: 3_000_000, stays: ['thesis.docx'], parts: [{ kind: 'database', names: ['solum.db'], bytes: 2_000_000 }, { kind: 'passwords', names: ['credentials'], bytes: 50 }] })
 const cache = place('app_data', '/me/Library/Caches/dev.solum.app', { bytes: 1000 })
 const wiki = place('memory', '/me/wiki', { owner: 'yours', items: [], name: 'llm-wiki', there: false })
-const list = (more: Partial<StoredPlaces> = {}): StoredPlaces => ({ places: [workspace, cache, place('backups', '/disk', { items: [], others: 2 }), wiki], digest: 'd1', platform: 'darwin', mcp: 'http://127.0.0.1:47821/mcp', ...more })
+const list = (more: Partial<StoredPlaces> = {}): StoredPlaces => ({ places: [workspace, cache, place('backups', '/disk', { items: [], others: 2 }), wiki], digest: 'd1', platform: 'darwin', mcp: 'http://127.0.0.1:47821/mcp', added: { entries: [], digest: 'e0' }, ...more })
 const steps: RemovalStep[] = [
   { kind: 'workspace', folders: [{ from: '/me/.solum', names: ['solum.db', 'credentials'] }], stays: ['thesis.docx'] },
   { kind: 'app_data', folders: [{ from: '/me/Library/Caches', names: ['dev.solum.app'] }], commands: ["mv -n '/me/Library/Caches/dev.solum.app' ~/.Trash/"] },
@@ -38,7 +38,7 @@ const press = (name: string) => act(async () => { fireEvent.click(button(name)) 
 it('looks only when asked to, leads to the export first, and says that it deletes nothing', async () => {
   show()
   expect(sent).toEqual([])
-  expect(screen.getByText(/Solum deletes nothing here\. You move things to the trash yourself/)).toBeTruthy()
+  expect(screen.getByText(/Solum deletes none of that\. You move things to the trash yourself/)).toBeTruthy()
   await press('Go to the export')
   expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'the export' }))
   await press('Look for everything')
@@ -146,4 +146,54 @@ it('shows no plan when something has changed, and starts a new list with no choi
   answers['GET removal'] = () => [200, list({ digest: 'd2', platform: 'win32' })]
   await press('Look again')
   expect([screen.queryByRole('alert'), ...(screen.getAllByRole('checkbox') as HTMLInputElement[]).map(({ checked }) => checked)]).toEqual([null, false, false])
+})
+
+const entry = (name: string, program: string, file: string, more: Partial<AddedEntry> = {}): AddedEntry => ({ kind: 'server', name, programs: [program], file, goes: true, notes: [], ...more })
+const why = (message: string) => [{ message, text: { key: message as 'Somebody else has changed it there, so it stays.' } }]
+const added = () => screen.getByRole('region', { name: 'What Solum has added to other programs' })
+const inClaude = entry('docs', 'Claude Code', '/me/.claude.json', { commands: ['claude mcp remove --scope user docs'] }), inCodex = entry('docs', 'Codex', '/me/.codex/config.toml')
+const changed = entry('docs', 'Grok', '/me/.grok/config.toml', { goes: false, notes: why('Somebody else has changed it there, so it stays.') })
+const skill = entry('notes', '', '/me/.agents/skills/notes', { kind: 'skill', programs: [] })
+
+it('shows each entry with its program and file, takes out that list with one press, and says what is left and why', async () => {
+  answers['GET removal'] = () => [200, list({ added: { entries: [inClaude, inCodex, changed, skill], digest: 'e1' } })]
+  show()
+  await press('Look for everything')
+  const [goes, stays] = [...added().querySelectorAll('ul')].map(one => [...one.children].map(item => item.textContent))
+  expect(goes).toEqual(['MCP server docs in Claude Code/me/.claude.jsonSolum runs this for it: claude mcp remove --scope user docs', 'MCP server docs in Codex/me/.codex/config.toml', 'Skill notes. No program on this computer reads it now./me/.agents/skills/notes'])
+  expect(stays).toEqual(['MCP server docs in Grok/me/.grok/config.tomlSomebody else has changed it there, so it stays.'])
+  // The workspace knows which entries are Solum's, so they have to go before it.
+  fireEvent.click(screen.getAllByRole('checkbox')[0]!)
+  await press('Show the plan')
+  expect(screen.getByRole('region', { name: 'Prepare to remove Solum' }).textContent).toMatch(/Take out what Solum has added to other programs.*Quit Solum/)
+  answers['POST removal/added'] = () => [200, { taken: [{ ...inClaude, ok: true, copy: '/me/.solum/config-copies/claude-1' }, { ...inCodex, ok: false, problem: why('It is not there any more.')[0] }, { ...skill, ok: true }] }]
+  answers['GET removal'] = () => [200, list({ digest: 'd2', added: { entries: [inCodex, changed], digest: 'e2' } })]
+  await press('Take all of these out')
+  expect(sent.slice(-2)).toEqual([{ method: 'POST', path: 'removal/added', body: { workspace: '/me/.solum', digest: 'e1' } }, { method: 'GET', path: 'removal' }])
+  const status = screen.getByRole('status').textContent
+  expect(status).toContain('Taken out: MCP server docs in Claude Code; Skill notes')
+  expect(status).toContain('Not taken out: MCP server docs in Codex. It is not there any more.')
+  expect(status).toContain('/me/.solum/config-copies/claude-1')
+  // The list is the one of now, and an old plan or choice is not for it.
+  expect(added().querySelectorAll('li')).toHaveLength(2)
+  expect(screen.queryByRole('region', { name: 'Prepare to remove Solum' })).toBeNull()
+  expect((screen.getAllByRole('checkbox') as HTMLInputElement[]).some(({ checked }) => checked)).toBe(false)
+})
+
+it('shows the list again when something has changed since, and takes nothing out before a new press', async () => {
+  answers['GET removal'] = () => [200, list({ added: { entries: [inCodex], digest: 'e1' } })]
+  show()
+  await press('Look for everything')
+  const key = 'Stale list: what Solum has added to other programs, or a file of theirs, has changed since you looked. So nothing was taken out now. Look at the list again.'
+  answers['POST removal/added'] = () => [409, { error: key, text: { key } }]
+  answers['GET removal'] = () => [200, list({ added: { entries: [inClaude, inCodex], digest: 'e2' } })]
+  await press('Take all of these out')
+  expect(screen.getByRole('alert').textContent).toBe(key)
+  expect(added().querySelectorAll('li')).toHaveLength(2)
+  expect(sent.filter(({ path }) => path === 'removal/added')).toHaveLength(1)
+  answers['POST removal/added'] = () => [200, { taken: [{ ...inClaude, ok: true }, { ...inCodex, ok: true }] }]
+  answers['GET removal'] = () => [200, list()]
+  await press('Take all of these out')
+  expect(sent.at(-2)).toMatchObject({ body: { digest: 'e2' } })
+  expect([screen.queryByRole('alert'), screen.queryByRole('region', { name: 'What Solum has added to other programs' })]).toEqual([null, null])
 })

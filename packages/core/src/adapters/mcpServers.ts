@@ -4,10 +4,10 @@ import { mayUseTool, type ProfileInUse } from "../profiles/profileInUse.js";
 import { Credentials } from "../security/credentials.js";
 import { textOf, told } from "../texts.js";
 import { canSignIn, McpAccounts, McpSignInNeeded, type McpSignIn, type McpSignInState } from "./mcpAccounts.js";
-import { parseMcpEndpoint, type McpServerCheck } from "./mcpClient.js";
+import { COUNT_MS, parseMcpEndpoint, type McpServerCheck } from "./mcpClient.js";
 import type { McpChallenge } from "./mcpOauth.js";
 import { isHere, McpError } from "./mcpReach.js";
-import { McpRefused, openMcp, secretParts, SHORTEST_SECRET, toMcpError, type McpPlace, type McpSession, type McpTool } from "./mcpSession.js";
+import { MCP_CLIENT_MODERN_VERSION, McpRefused, openMcp, secretParts, SHORTEST_SECRET, toMcpError, type McpPlace, type McpSession, type McpTool } from "./mcpSession.js";
 
 const TABLE = `
 CREATE TABLE IF NOT EXISTS mcp_servers (
@@ -60,7 +60,7 @@ export function watchMcpServers(db: OneDb, watcher: () => void): () => void {
 const tell = (db: OneDb) => { for (const watcher of [...watchers.get(db) ?? []]) watcher(); };
 
 /** How the last look went. One that failed leaves the tools as they were, with what the user allowed. */
-export type McpLook = Pick<McpServerCheck, "ok" | "latencyMs" | "protocolVersion" | "server" | "toolsTruncated" | "error" | "errorText"> & {
+export type McpLook = Pick<McpServerCheck, "ok" | "latencyMs" | "protocolVersion" | "server" | "toolsTruncated" | "toolsUnusable" | "offers" | "error" | "errorText"> & {
   /** Names only. */
   capabilities?: string[];
   /** Tools that are left out, because the server has put a secret of the user into their name or input. */
@@ -97,13 +97,18 @@ export interface NewMcpServer {
 
 /** Long enough for a program that is downloaded when it starts, like with npx. */
 const START_MS = 90_000;
+/** For one read of a resource or a prompt, or a list of them. */
+const READ_MS = 30_000;
 
-/** The words of a command. Quotes keep words together, and nothing is expanded. */
+/** The words of a command. Quotes keep words together, as a backslash before a space does, and nothing is expanded. */
 export function splitCommand(text: string): string[] {
   const words: string[] = [];
   let word: string | undefined, quote = "";
-  for (const letter of text.trim()) {
-    if (quote) {
+  // The other backslashes stay, because they are in the paths of Windows.
+  for (const [letter] of text.matchAll(/\\[ \t]|[^]/gu)) {
+    if (letter.length > 1 && letter[0] === "\\") {
+      word = (word ?? "") + (quote ? letter : letter[1]);
+    } else if (quote) {
       if (letter === quote) quote = ""; else word += letter;
     } else if (letter === '"' || letter === "'") {
       quote = letter; word ??= "";
@@ -211,7 +216,9 @@ export class McpServers {
       // It wants none any more, and there never was one.
       if (!problem && known.account?.state === "needed" && !known.account.issuer) this.accounts.write(id, null);
       const tools = problem ? known.tools : offered.map((tool) => choice(tool, known.tools.find(({ name }) => name === tool.name)));
-      this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, last_check = ? WHERE id = ?").run(JSON.stringify(tools), JSON.stringify(check), id);
+      // One that is away for now still is a modern server, and must not be asked in the old way because of that.
+      const { protocolVersion } = known.check, kept = problem && protocolVersion === MCP_CLIENT_MODERN_VERSION ? { ...check, protocolVersion } : check;
+      this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, last_check = ? WHERE id = ?").run(JSON.stringify(tools), JSON.stringify(kept), id);
       return this.get(id);
     });
     tell(this.db);
@@ -311,8 +318,11 @@ export class McpServers {
     return !!row;
   }
 
-  /** For a task of the user. Close it in the end. */
-  async open(id: string, signal?: AbortSignal): Promise<McpSession> {
+  /**
+   * For a task of the user. Close it in the end. It asks in the version that the server spoke the last time. Only a look (`anew`) finds
+   * out without that, and the user sees what came of it.
+   */
+  async open(id: string, signal?: AbortSignal, anew = false): Promise<McpSession> {
     const ended = new AbortController(), both = (other?: AbortSignal) => (other ? AbortSignal.any([other, ended.signal]) : ended.signal);
     let session: McpSession | undefined;
     const over = () => {
@@ -326,10 +336,18 @@ export class McpServers {
     const users = this.running.get(id) ?? new Set();
     this.running.set(id, users.add(end));
     try {
-      session = await this.start(this.place(id), both(signal));
+      const place = this.place(id), known = anew ? undefined : this.get(id)?.check.protocolVersion;
+      session = await this.start(place, both(signal), known);
       ended.signal.throwIfAborted();
-      const { call } = session;
-      return { ...session, call: (name, input, during = signal, check) => call(name, input, both(during), check), close: over };
+      const opened = session, { protocolVersion } = session, read = (during = signal) => both(AbortSignal.any([AbortSignal.timeout(READ_MS), ...(during ? [during] : [])]));
+      // Else each use would find it out again.
+      if (!anew && protocolVersion !== known) this.db.sqlite.prepare("UPDATE mcp_servers SET last_check = json_set(last_check, '$.protocolVersion', ?) WHERE id = ?").run(protocolVersion, id);
+      return {
+        ...opened, close: over,
+        call: (name, input, during = signal, check) => opened.call(name, input, both(during), check),
+        listResources: (during) => opened.listResources(read(during)), listResourceTemplates: (during) => opened.listResourceTemplates(read(during)), readResource: (uri, during) => opened.readResource(uri, read(during)),
+        listPrompts: (during) => opened.listPrompts(read(during)), getPrompt: (name, args, during) => opened.getPrompt(name, args, read(during)), count: (during) => opened.count(read(during)),
+      };
     } catch (error) {
       over();
       signal?.throwIfAborted();
@@ -366,10 +384,12 @@ export class McpServers {
   private async look(place: McpPlace | string, signal?: AbortSignal): Promise<{ check: McpLook; tools: McpTool[]; problem?: McpError }> {
     const began = performance.now(), took = () => ({ latencyMs: Math.round(performance.now() - began), checkedAt: this.now().toISOString() });
     try {
-      const session = await (typeof place === "string" ? this.open(place, signal) : this.start(place, signal)), at = took();
+      const session = await (typeof place === "string" ? this.open(place, signal, true) : this.start(place, signal)), at = took();
+      const late = AbortSignal.timeout(COUNT_MS), offers = await session.count(signal ? AbortSignal.any([signal, late]) : late);
       session.close();
-      const { protocolVersion, server, capabilities, toolsTruncated, toolsWithheld, tools } = session;
-      return { check: { ok: true, ...at, protocolVersion, server, capabilities: Object.keys(capabilities).filter((name) => capabilities[name]), toolsTruncated, ...(toolsWithheld && { toolsWithheld }) }, tools };
+      signal?.throwIfAborted();
+      const { protocolVersion, server, capabilities, toolsTruncated, toolsWithheld, toolsUnusable, tools } = session;
+      return { check: { ok: true, ...at, protocolVersion, server, capabilities: Object.keys(capabilities).filter((name) => capabilities[name]), toolsTruncated, ...(toolsWithheld && { toolsWithheld }), ...(toolsUnusable && { toolsUnusable }), ...(Object.keys(offers).length && { offers }) }, tools };
     } catch (error) {
       if (!(error instanceof McpError)) throw error;
       const errorText = textOf(error);
@@ -387,10 +407,10 @@ export class McpServers {
     return url ? { url, headers: secrets, ...(canSignIn(url, Object.keys(secrets)) && { auth: this.accounts.auth(!Object.keys(secrets).length, id) }) } : { command: JSON.parse(row.command as string) as string[], env: secrets };
   }
 
-  private async start(place: McpPlace, signal?: AbortSignal): Promise<McpSession> {
+  private async start(place: McpPlace, signal?: AbortSignal, known?: string): Promise<McpSession> {
     const late = AbortSignal.timeout(START_MS);
     try {
-      return await openMcp(place, signal ? AbortSignal.any([signal, late]) : late);
+      return await openMcp(place, signal ? AbortSignal.any([signal, late]) : late, undefined, known);
     } catch (error) {
       signal?.throwIfAborted();
       if (late.aborted) throw told(McpError, "The server did not answer within {seconds}s.", { seconds: START_MS / 1000 });

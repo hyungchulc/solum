@@ -11,10 +11,10 @@ import { openStore, PluginAdapter, readManifest, type MemoryStore } from "./plug
 import { isSafeMode } from "../recovery/recovery.js";
 import { told } from "../texts.js";
 
-function builtIn(kind: MemorySystemKind, rootDir: string, onAudit?: MemoryAudit): MemoryAdapter {
+function builtIn(kind: MemorySystemKind, rootDir: string, onAudit: MemoryAudit | undefined, workspaceDir: string): MemoryAdapter {
   switch (kind) {
-    case "memory-forest": return new MemoryForestAdapter(rootDir, onAudit);
-    case "llm-wiki": return new LlmWikiAdapter(rootDir, onAudit);
+    case "memory-forest": return new MemoryForestAdapter(rootDir, onAudit, workspaceDir);
+    case "llm-wiki": return new LlmWikiAdapter(rootDir, onAudit, workspaceDir);
     default: throw new Error("Unknown memory system");
   }
 }
@@ -29,7 +29,7 @@ const unreachable = (dir: string) =>
 function whileAway(adapter: MemoryAdapter, dir: string): MemoryAdapter {
   const refuse = async (): Promise<never> => { throw unreachable(dir); };
   const changed: Partial<MemoryAdapter> = {
-    proposeWrite: refuse, commitWrite: refuse, rejectWrite: refuse, rollback: refuse, exportEntries: refuse, importEntries: refuse,
+    proposeWrite: refuse, proposeAll: refuse, commitWrite: refuse, rejectWrite: refuse, rollback: refuse, exportEntries: refuse, importEntries: refuse,
     upsertImportedCapture: refuse,
     status: async () => ({ ...(await adapter.status()), unavailableDir: dir }),
   };
@@ -76,7 +76,7 @@ export class MemoryHub {
   }
 
   private builtIn(kind: MemorySystemKind) {
-    return builtIn(kind, join(this.workspaceDir, kind), this.onAudit);
+    return builtIn(kind, join(this.workspaceDir, kind), this.onAudit, this.workspaceDir);
   }
 
   registerAdapter(adapter: MemoryAdapter) {
@@ -170,7 +170,7 @@ export class MemoryHub {
   }
 
   private pluginAdapter(kind: MemorySystemKind, name: string, store: MemoryStore) {
-    return new PluginAdapter(kind, name, this.pluginState(kind), store, this.onAudit);
+    return new PluginAdapter(kind, name, this.pluginState(kind), store, this.onAudit, this.workspaceDir);
   }
 
   private pluginState(kind: MemorySystemKind) { return join(this.workspaceDir, "memory-plugins", pluginId(kind)); }
@@ -251,7 +251,7 @@ export class MemoryHub {
     if (names.some((name) => name !== ".DS_Store") && !names.some((name) => expected.includes(name))) {
       throw told(Error, "This folder holds other files and no {kind} pages: {folder}", { kind, folder: rootDir });
     }
-    return builtIn(kind, rootDir, this.onAudit);
+    return builtIn(kind, rootDir, this.onAudit, this.workspaceDir);
   }
 
   async migrate(fromKind: MemorySystemKind, toKind: MemorySystemKind, actor: string) {
@@ -264,10 +264,12 @@ export class MemoryHub {
 
   status() { return this.active.status(); }
   /** Searches the way the user chose. */
-  search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}) { return this.searchIn(this.activeKind, query, options); }
+  search(query: string, options: { limit?: number; layer?: MemoryLayer; only?: (path: string) => boolean } = {}) { return this.searchIn(this.activeKind, query, options); }
 
-  private searchIn(kind: MemorySystemKind, query: string, options: { limit?: number; layer?: MemoryLayer }, mode?: RetrievalOptions["mode"]) {
+  private searchIn(kind: MemorySystemKind, query: string, options: { limit?: number; layer?: MemoryLayer; only?: (path: string) => boolean }, mode?: RetrievalOptions["mode"]) {
     const { limit, ...retrieval } = this.retrieval?.(kind) ?? {};
+    // The vectors are those of all pages, and a search with some of them would throw the others away.
+    if (options.only && "similar" in retrieval) delete retrieval.similar;
     return this.getAdapter(kind).search(query, {
       ...options, limit: options.limit ?? limit, ...("mode" in retrieval && { retrieval: { ...retrieval, ...(mode && { mode }) } as RetrievalOptions }),
     });
@@ -284,6 +286,21 @@ export class MemoryHub {
     if (!folder) return this.searchIn(chosen, query, { limit }, mode);
     const within = await this.folderIn(chosen, folder), hits = await this.searchIn(chosen, query, { limit: FOLDER_HITS }, mode);
     return hits.filter(({ path }) => !within || path.startsWith(`${within}/`)).slice(0, limit);
+  }
+
+  /** The memory that a profile's chats read (the active one when it names none) and the folder of it, if any. */
+  async scopeFor({ kind, folder }: Pick<MemoryInUse, "kind" | "folder">): Promise<{ kind: MemorySystemKind; within?: string }> {
+    const chosen = kind ?? this.activeKind;
+    if (!this.kinds.includes(chosen)) throw told(Error, "The memory {memory} of this profile is not connected here.", { memory: chosen.replace("custom:", "") });
+    if (kind || folder) this.requireReachable(chosen);
+    const within = folder ? await this.folderIn(chosen, folder) : undefined;
+    return { kind: chosen, ...(within !== undefined && { within }) };
+  }
+
+  /** Searches one memory the way the user chose for it, within a folder of it when given. */
+  async searchScoped(kind: MemorySystemKind, query: string, options: { limit?: number; layer?: MemoryLayer; within?: string }, mode?: MemoryInUse["mode"]): Promise<MemorySearchHit[]> {
+    const within = options.within, hits = await this.searchIn(kind, query, { limit: within === undefined ? options.limit : FOLDER_HITS, ...(options.layer && { layer: options.layer }) }, mode);
+    return within === undefined ? hits : hits.filter(({ path }) => path.startsWith(`${within}/`)).slice(0, options.limit ?? FOLDER_HITS);
   }
 
   /** Where a folder is in a memory, as the start of the paths of its pages. Throws when it is not a part of it. */

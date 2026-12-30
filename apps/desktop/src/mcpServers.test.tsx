@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Api, Bootstrap, Conversation, McpServerInfo, ToolCall, ToolStep } from './api'
+import { api as globalApi, type Api, type Bootstrap, type Conversation, type McpServerInfo, type ToolCall, type ToolStep } from './api'
+import { mockHome, homeTurnFixture, type HomeAsk, type HomeReply } from './homeTestFixture'
 import { ToolsUsed } from './components/ChatTools'
 import { HomeView } from './components/HomeView'
 import { McpServersSection } from './components/McpServers'
@@ -10,12 +11,13 @@ import { WorkspaceApi } from './workspace'
 
 const tool = (name:string,extra:Partial<McpServerInfo['tools'][number]>={}) => ({name,digest:'d-'+name,mode:'off' as const,readOnly:false,inputSchema:{},...extra})
 const mail:McpServerInfo = {id:'mail',name:'Mail',command:['npx','-y','a b'],secrets:['KEY'],enabled:true,offs:0,check:{ok:true,latencyMs:12,protocolVersion:'2025-06-18',server:{name:'Mail server',version:'1.2.0'},capabilities:['tools'],toolsTruncated:false,checkedAt:'2026-12-01T00:00:00Z'},tools:[tool('find',{readOnly:true}),tool('send',{changed:true})]}
-const api = {mcpServers:vi.fn(),addMcpServer:vi.fn(),refreshMcpServer:vi.fn(),renameMcpServer:vi.fn(),switchMcpServer:vi.fn(),allowMcpTool:vi.fn(),removeMcpServer:vi.fn(),signInMcpServer:vi.fn(),cancelMcpSignIn:vi.fn(),signOutMcpServer:vi.fn(),chat:vi.fn(),decideCall:vi.fn(),dropCall:vi.fn()}
+const api = {mcpServers:vi.fn(),addMcpServer:vi.fn(),refreshMcpServer:vi.fn(),renameMcpServer:vi.fn(),switchMcpServer:vi.fn(),allowMcpTool:vi.fn(),removeMcpServer:vi.fn(),signInMcpServer:vi.fn(),cancelMcpSignIn:vi.fn(),signOutMcpServer:vi.fn(),askHome:vi.fn(),decideHomeCall:vi.fn(),dropHomeCall:vi.fn(),cancelHome:vi.fn()}
 const click = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 
 const grants = {chat:'g1',meeting:'m1'}
-beforeEach(()=>{ act(()=>initializeI18n().setPreference('en')); api.mcpServers.mockResolvedValue({servers:[mail],grants}); api.dropCall.mockResolvedValue({dropped:true}) })
-afterEach(()=>{ cleanup(); vi.clearAllMocks() })
+let daemon:ReturnType<typeof mockHome>
+beforeEach(()=>{ daemon=mockHome();act(()=>initializeI18n().setPreference('en')); api.mcpServers.mockResolvedValue({servers:[mail],grants}); api.dropHomeCall.mockResolvedValue({dropped:true}) })
+afterEach(()=>{ cleanup(); vi.clearAllMocks();vi.restoreAllMocks() })
 
 it('adds a server, says what that means, and forgets the secret',async()=>{
   api.mcpServers.mockResolvedValue({servers:[],grants})
@@ -62,6 +64,14 @@ it('shows how the last look went apart from what is allowed, and changes the nam
   api.renameMcpServer.mockResolvedValueOnce({server:{...mail,name:'Post'}})
   await click('Save'); expect(api.renameMcpServer).toHaveBeenCalledExactlyOnceWith('mail','Post')
   screen.getByRole('article',{name:'Post'}); expect(screen.queryByLabelText('Name')).toBeNull()
+})
+
+it('counts the resources and prompts, and says how many tools are left out',async()=>{
+  api.mcpServers.mockResolvedValueOnce({servers:[{...mail,check:{...mail.check,protocolVersion:'2026-07-28',toolsUnusable:2,offers:{resources:{count:200,more:true},prompts:{count:3}}}}]})
+  render(<WorkspaceApi value={api as unknown as Api}><McpServersSection/></WorkspaceApi>)
+  const card = within(await screen.findByRole('article',{name:'Mail'}))
+  card.getByText('Server: Mail server 1.2.0 · Protocol: 2026-07-28 · Latency: 12 ms · Resources: 200+ · Prompts: 3')
+  card.getByText(/breaks the rules of MCP: 2$/)
 })
 
 it('allows a tool as it was shown, and offers no use without a question for one that may change something',async()=>{
@@ -128,56 +138,68 @@ it('offers a sign-in for more rights, and none while the server is off',async()=
   expect((card.getByRole('button',{name:'Sign out'}) as HTMLButtonElement).disabled).toBe(false)
 })
 
-const data = {workspaceDir:'/w',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],evaluatedDashboards:[],savedViews:[], profiles: [],records:[]} as unknown as Bootstrap
-const home = (extra:object={}) => <WorkspaceApi value={api as unknown as Api}><HomeView data={data} refresh={async()=>{}} visible picked="" defaultModel="claude" selectModel={()=>{}} {...extra}/></WorkspaceApi>
-const box = () => screen.getByRole('checkbox',{name:'Use my tools'}) as HTMLInputElement
-const write = async(text:string) => { fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:text}}); await click('Send message') }
+const data = {settings:{privacy:{homeWebSearch:false,homeLocalOnly:false}},workspaceDir:'/w',workspaceKey:'key',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}],evaluatedDashboards:[],savedViews:[],profiles:[],records:[]} as unknown as Bootstrap
+const home = (extra:object={}) => <WorkspaceApi value={{...api,homeConversation:globalApi.homeConversation,saveHomeDraft:globalApi.saveHomeDraft} as unknown as Api}><HomeView data={data} refresh={async()=>{}} visible picked="" defaultModel="claude" selectModel={()=>{}} {...extra}/></WorkspaceApi>
+const toolNote = () => screen.getByText(/^Claude chooses tools from what you write/)
+const write = async(text:string) => { await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false));fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:text}}); await click('Send message') }
 const conversation = {id:'c',title:'C',pinned:false,onDevice:false,createdAt:'',updatedAt:''} as Conversation
 const call = (id:string,extra:Partial<ToolCall>={}):ToolCall => ({id,server:{id:'mail',name:'Mail'},tool:'send',readOnly:false,input:{to:'Kim'},...extra})
+const waiting=(wait:ToolCall)=>(req:HomeAsk)=>{
+  daemon.set({conversation,draft:{value:'',onDevice:false,modelId:daemon.read().draft.modelId,attachments:[],attachmentIds:[],revision:daemon.read().draft.revision+1},active:{id:'active',message:req.message,phase:'waiting',waiting:wait,onDevice:!!req.onDevice,startedAt:''}})
+  return {waiting:wait,tools:[]}
+}
+const settleTool=(result:HomeReply)=>{
+  const old=daemon.read()
+  if('waiting' in result&&result.waiting) daemon.set({active:{...old.active!,waiting:result.waiting}})
+  else if('reply' in result) daemon.set({active:undefined,turns:[...old.turns,homeTurnFixture(old.active!.message,{reply:result.reply,modelUsed:result.modelUsed,tools:result.tools})]})
+  return result
+}
 
 it('shows each call before it is made, and what the tools did',async()=>{
   api.mcpServers.mockResolvedValue({servers:[{...mail,tools:[tool('send',{mode:'ask' as never})]}],grants})
   const page = render(home())
-  await waitFor(()=>expect(box().disabled).toBe(false))
-  await write('Hello'); expect(api.chat).toHaveBeenLastCalledWith('Hello',undefined,[],false,undefined)
-  fireEvent.click(box()); screen.getByText(/^Claude chooses tools from what you write/); screen.getByText('Mail: send')
+  await screen.findByText(/^Claude chooses tools from what you write/); screen.getByText('Mail: send')
+  expect(screen.queryByRole('checkbox',{name:'Use my tools'})).toBeNull()
   const step:ToolStep = {server:'Mail',tool:'send',input:{to:'Kim'},outcome:'failed',text:'Lost'}
-  api.chat.mockResolvedValueOnce({waiting:call('1'),tools:[]}); api.decideCall.mockResolvedValueOnce({waiting:call('2',{readOnly:true,input:{q:1}}),tools:[]})
-    .mockResolvedValueOnce({reply:'Perhaps sent',modelUsed:'claude',contextSnippets:[],conversation,tools:[step]})
+  api.askHome.mockImplementationOnce(async req=>waiting(call('1'))(req));api.decideHomeCall.mockImplementationOnce(async()=>settleTool({waiting:call('2',{readOnly:true,input:{q:1}}),tools:[]}))
+    .mockImplementationOnce(async()=>settleTool({reply:'Perhaps sent',modelUsed:'claude',contextSnippets:[],conversation,tools:[step]}))
   await write('Tell Kim')
-  expect(api.chat).toHaveBeenLastCalledWith('Tell Kim',undefined,[],false,undefined,undefined,'claude','g1')
+  expect(api.askHome).toHaveBeenLastCalledWith(expect.objectContaining({message:'Tell Kim',onDevice:false,tools:'claude',toolsGrant:'g1',expectedRevision:expect.any(Number)}))
   const question = () => screen.getByRole('group',{name:'Allow this call?'})
   expect([question().querySelector('pre')!.textContent,question().textContent!.includes('It may change something.')]).toEqual(['{\n  "to": "Kim"\n}',true])
-  expect(api.decideCall).not.toHaveBeenCalled()
-  await click('Allow once'); expect(api.decideCall).toHaveBeenLastCalledWith('1',true)
+  expect(api.decideHomeCall).not.toHaveBeenCalled()
+  await click('Allow once'); expect(api.decideHomeCall).toHaveBeenLastCalledWith('1',true)
   expect(question().querySelector('pre')!.textContent).toBe('{\n  "q": 1\n}')
-  await click('Do not allow'); expect(api.decideCall).toHaveBeenLastCalledWith('2',false)
+  await click('Do not allow'); expect(api.decideHomeCall).toHaveBeenLastCalledWith('2',false)
   await screen.findByText('Perhaps sent'); expect(screen.queryByRole('group',{name:'Allow this call?'})).toBeNull()
   screen.getByText('Tools used (1)'); screen.getByText(/It may have changed something all the same/)
   // Another model begins without them, and a call that nobody decides about is let go.
-  page.rerender(home({picked:'codex'})); expect(box().checked).toBe(false)
-  page.rerender(home()); expect(box().checked).toBe(false)
-  fireEvent.click(box()); api.chat.mockResolvedValueOnce({waiting:call('3'),tools:[]}); await write('Again'); question()
-  page.unmount(); await waitFor(()=>expect(api.dropCall).toHaveBeenCalledExactlyOnceWith('3'))
-  expect(api.decideCall).toHaveBeenCalledTimes(2)
+  fireEvent.change(screen.getByRole('combobox',{name:'Chat model'}),{target:{value:'auto'}});expect(screen.queryByText(/chooses tools from what you write/)).toBeNull()
+  fireEvent.change(screen.getByRole('combobox',{name:'Chat model'}),{target:{value:''}});toolNote();
+  api.askHome.mockImplementationOnce(async req=>waiting(call('3'))(req));await write('Again');await screen.findByRole('group',{name:'Allow this call?'})
+  page.unmount();expect(api.dropHomeCall).not.toHaveBeenCalled();expect(api.cancelHome).not.toHaveBeenCalled()
+  render(home());await screen.findByRole('group',{name:'Allow this call?'})
+  expect(api.decideHomeCall).toHaveBeenCalledTimes(2)
 })
 
 it('ends the yes to tools when they are other ones by now',async()=>{
   const now = (chat:string) => api.mcpServers.mockResolvedValue({servers:[{...mail,tools:[tool('send',{mode:'ask' as never})]}],grants:{...grants,chat}})
-  now('g1'); render(home()); await waitFor(()=>expect(box().disabled).toBe(false)); fireEvent.click(box())
-  now('g2'); api.chat.mockRejectedValueOnce(new Error('Your tools have changed'))
-  await write('Tell Kim'); await waitFor(()=>expect(box().checked).toBe(false))
-  api.chat.mockRejectedValueOnce(new Error('No')); await click('Send message'); expect(api.chat).toHaveBeenLastCalledWith('Tell Kim',undefined,[],false,undefined)
+  now('g1'); render(home()); await screen.findByText(/^Claude chooses tools from what you write/)
+  now('g2'); api.askHome.mockRejectedValueOnce(new Error('Your tools have changed'))
+  await write('Tell Kim'); await waitFor(()=>expect(api.mcpServers).toHaveBeenCalledTimes(2))
+  api.askHome.mockRejectedValueOnce(new Error('No')); await click('Send message'); expect(api.askHome).toHaveBeenLastCalledWith(expect.objectContaining({message:'Tell Kim',tools:'claude',toolsGrant:'g2'}))
 })
 
-it('allows a tool for good from the question, and then asks again for the yes to the tools, which are other ones by now',async()=>{
+it('allows an exact call for good from the question and refreshes the current grant for automatic tools',async()=>{
   const now = (chat:string,mode:string) => api.mcpServers.mockResolvedValue({servers:[{...mail,tools:[tool('send',{mode:mode as never})]}],grants:{...grants,chat}})
-  now('g1','ask'); render(home()); await waitFor(()=>expect(box().disabled).toBe(false)); fireEvent.click(box())
-  api.chat.mockResolvedValueOnce({waiting:call('1'),tools:[]}); api.decideCall.mockResolvedValueOnce({reply:'Sent',modelUsed:'claude',contextSnippets:[],conversation,tools:[]})
+  now('g1','ask'); render(home()); await screen.findByText(/^Claude chooses tools from what you write/)
+  api.askHome.mockImplementationOnce(async req=>waiting(call('1'))(req));api.decideHomeCall.mockImplementationOnce(async()=>settleTool({reply:'Sent',modelUsed:'claude',contextSnippets:[],conversation,tools:[]}))
   await write('Tell Kim'); now('g2','free')
   await click('Always allow this tool…'); await click('Allow it always')
-  expect(api.decideCall).toHaveBeenCalledExactlyOnceWith('1',true,{warned:true})
-  await screen.findByText('Sent'); await waitFor(()=>expect(box().checked).toBe(false))
+  expect(api.decideHomeCall).toHaveBeenCalledExactlyOnceWith('1',true,{warned:true})
+  await screen.findByText('Sent'); await waitFor(()=>expect(api.mcpServers).toHaveBeenCalledTimes(2))
+  expect(screen.queryByRole('checkbox',{name:'Use my tools'})).toBeNull()
+  api.askHome.mockRejectedValueOnce(new Error('No')); await write('Another message'); expect(api.askHome).toHaveBeenLastCalledWith(expect.objectContaining({message:'Another message',tools:'claude',toolsGrant:'g2'}))
 })
 
 it('says which answer of a tool was kept from the models',()=>{

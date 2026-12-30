@@ -33,6 +33,7 @@ export function changeSafeMode({ ctx, body }: RecoveryCall) {
     (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR }),
   );
   setSafeMode(ctx.workspaceDir, on);
+  if (on) ctx.appPlugins.stopAll();
   return recoveryOf(ctx);
 }
 

@@ -1,5 +1,5 @@
 import type { MemoryAdapter, MemoryExportEntry, MemoryLayer } from "../types.js";
-import { folders, MarkdownAdapter } from "./memoryForest.js";
+import { folders, headingOf, MarkdownAdapter } from "./memoryForest.js";
 
 const start = "<!-- solum:pages -->";
 const end = "<!-- /solum:pages -->";
@@ -31,8 +31,8 @@ export class LlmWikiAdapter extends MarkdownAdapter implements MemoryAdapter {
     const links: string[] = [];
     for (const path of paths) {
       if (path === "index.md" || path === "log.md") continue;
-      const page = await this.load(path);
-      const title = page?.match(/^#[ \t]+(.+)$/m)?.[1].trim() ?? path.slice(0, -3);
+      const page = await this.loadListed(path, new Set());
+      const title = (page !== null && headingOf(page)) || path.slice(0, -3);
       const href = path.split("/").map(part => encodeURIComponent(part).replaceAll(")", "%29")).join("/");
       links.push("- [" + title.replace(/[\[\]\\]/g, "\\$&") + "](" + href + ")");
     }
@@ -50,7 +50,9 @@ export class LlmWikiAdapter extends MarkdownAdapter implements MemoryAdapter {
     const log = (await this.load("log.md")) ?? "# Wiki log\n";
     const timestamp = new Date().toISOString();
     const lines = paths.map(path => "- " + timestamp + " " + action + " " + path);
-    await this.updateIndex(await this.pages());
+    const missed = new Set<string>(), pages = await this.pages(missed);
+    // The index would lose its links to pages in a folder that cannot be read at the moment.
+    if (!missed.size) await this.updateIndex(pages);
     await this.save("log.md", [log.trimEnd(), ...lines, ""].join("\n"));
   }
 }

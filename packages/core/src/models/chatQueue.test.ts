@@ -236,3 +236,38 @@ it("holds what waits when its chat stays here or goes on with another model", as
   await queue.run(go);
   expect(reasons(queue, third)).toEqual([["Off", "held", MIDWAY]]);
 });
+
+it("holds queued Home messages across another connection's privacy change and off/on round trip", async () => {
+  const queue = open(), first = put(queue, "Private fixture");
+  const original = queue.consent(), other = new OneDb({ workspaceDir });
+  try {
+    updateSettings(other, { privacy: { homeLocalOnly: true } });
+    expect(queue.consent()).toBe("");
+    updateSettings(other, { privacy: { homeLocalOnly: false } });
+    expect(queue.consent()).not.toBe(original);
+    await queue.run(go);
+    expect(sent).toEqual([]);
+    expect(queue.of(first.conversation.id)[0]).toMatchObject({state:"held",reason:{key:"Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself."}});
+    const second = put(queue, "Web fixture", { web: true });
+    const secondConsent = queue.consent();
+    updateSettings(other, { privacy: { homeWebSearch: false } });
+    updateSettings(other, { privacy: { homeWebSearch: true } });
+    expect(queue.consent()).not.toBe(secondConsent);
+    await queue.run(go);
+    expect(sent).toEqual([]);
+    expect(queue.of(second.conversation.id)[0]).toMatchObject({state:"held",reason:{key:"Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself."}});
+  } finally { other.close(); }
+});
+
+it("managed canonical startup preserves legacy waiting and uncertain attempts without replay",async()=>{
+  const queue=open(), {conversation:{id}}=put(queue,"old waiting");
+  const uncertain=put(queue,"may have arrived",{conversationId:id});
+  db.sqlite.prepare("UPDATE chat_queue SET state='sending',claim='old-claim' WHERE id=?").run(uncertain.queued.id);
+  queue.holdLegacyForCanonicalHome();
+  expect(queue.open().map(x=>[x.message,x.state])).toEqual([["old waiting","held"],["may have arrived","held"]]);
+  expect(queue.open()[1]?.reason).toEqual({key:MIDWAY});
+  await queue.run(go);
+  expect(sent).toEqual([]);
+  expect(queue.open()).toHaveLength(2);
+  expect(new Conversations(db).turns(id)).toEqual([]);
+});

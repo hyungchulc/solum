@@ -3,10 +3,11 @@ import { useLayoutEffect } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, apiOf, showWorkspace, type Backups, type BackupSummary, type SchedulerJob } from './api'
-import { BackupPanel } from './components/BackupPanel'
+import { BackupPanel, NARROWED_LABELS } from './components/BackupPanel'
 import { BackupEncryption } from './components/BackupEncryption'
 import { initializeI18n } from './i18n'
 import type { NewBackup } from '../../../packages/core/src/backup/backup'
+import { NARROWED_SETTINGS } from '../../../packages/core/src/backup/restoredSettings'
 
 const at='2026-12-28T10:00:00Z'
 const backup=(name:string,more:Partial<NewBackup>={}):NewBackup=>({name,createdAt:at,format:1,workspaceId:'w',scheduled:false,bytes:2_000_000,digest:'d-'+name,outside:[],leftOut:[],
@@ -66,6 +67,7 @@ it('restores only after it has said what that does, and can take it back',async(
   const question=within(screen.getByRole('group',{name:'Restore this backup?'}))
   expect(question.getByText(/Everything in this workspace is replaced/)).toBeTruthy()
   expect(question.getByText(/does not have what is in them: \/wiki/)).toBeTruthy()
+  expect(question.getByText(/stays off, even if the backup had it on/)).toBeTruthy()
   expect(restore).not.toHaveBeenCalled()
   get.mockResolvedValue(list({restore:{backup:backup('one'),id:'r1',aside:'before-restore-1',done:false,problem:'Another program is using it.'}}))
   fireEvent.click(question.getByRole('button',{name:'Restore at the next start'}))
@@ -73,15 +75,23 @@ it('restores only after it has said what that does, and can take it back',async(
   expect(restore).toHaveBeenCalledOnce()
   // What was on the screen with the question, and not what is there by now.
   expect(restore.mock.calls[0]).toMatchObject([{workspace:'/w',folder:'/b'},{name:'one',digest:'d-one'}])
-  get.mockResolvedValue(list({restore:{backup:backup('one'),id:'r1',aside:'before-restore-1',done:true,pluginsLeftOut:['notes'],foldersLeftOut:['/elsewhere'],jobsOff:['backup'],stepsOff:['Remove old captures','My words']}}))
+  get.mockResolvedValue(list({restore:{backup:backup('one'),id:'r1',aside:'before-restore-1',done:true,settingsKept:['connections.mcpServerEnabled','models.somethingNewer'],serversOff:['Files'],chatsKept:['a','b'],pluginsLeftOut:['notes'],foldersLeftOut:['/elsewhere'],jobsOff:['backup'],stepsOff:['Remove old captures','My words']}}))
   await waitFor(()=>expect((button('Cancel the restore') as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(button('Cancel the restore'))
   expect(await screen.findByText(/in the folder before-restore-1/)).toBeTruthy()
   expect(cancel).toHaveBeenCalledExactlyOnceWith('r1')
+  expect(screen.getByText('Connections: MCP server enabled')).toBeTruthy()
+  expect(screen.getByText('models.somethingNewer')).toBeTruthy()
+  expect(screen.getByText(/These MCP servers are off: Files/)).toBeTruthy()
+  expect(screen.getByText(/stay on this computer as before: 2/)).toBeTruthy()
   expect(screen.getByText(/did not have them: notes/)).toBeTruthy()
   expect(screen.getByText(/did not have them connected: \/elsewhere/)).toBeTruthy()
   expect(screen.getByText(/as they were before the restore: backup/)).toBeTruthy()
   expect(screen.getByText(/did not have the same ones on, or they could do more now than its settings allowed: Remove old captures, My words\./)).toBeTruthy()
+})
+
+it('has words for every setting that a restore can keep narrower',()=>{
+  expect(Object.keys(NARROWED_LABELS).sort()).toEqual([...NARROWED_SETTINGS].sort())
 })
 
 it('says what is wrong with a backup in the language of the app',async()=>{
@@ -213,4 +223,14 @@ it('sends a passphrase only in the body of its two requests',async()=>{
     ['POST','/api/backups',{encryption:''}],['POST','/api/backups',{encryption:'e1'}],
     ['POST','/api/backups/restore',{workspace:'/w',folder:'/b',name:'one',digest:'d-one',passphrase:words,confirm:true}],
   ])
+})
+
+it('names backups that were cut off and that this workspace did not write',async()=>{
+  const get=vi.spyOn(api,'backups').mockResolvedValue(list({unfinished:[]}))
+  const {rerender}=render(<BackupPanel folder="/b" jobs={[]} changed={changed}/>)
+  await screen.findByRole('list',{name:'Backups'})
+  expect(screen.queryByText(/Unfinished backups/)).toBeNull()
+  get.mockResolvedValue(list({unfinished:['.solum-backup-a.partial','.solum-backup-b.partial']}))
+  rerender(<BackupPanel folder="/c" jobs={[]} changed={changed}/>)
+  expect((await screen.findByText(/Unfinished backups/)).textContent).toContain('.solum-backup-a.partial, .solum-backup-b.partial')
 })

@@ -10,16 +10,16 @@ const shown = (input:Record<string,unknown>) => JSON.stringify(input,null,2)
  * The tools that a model could use here. `grant` stands for exactly these: solumd takes no other one, so what the user allows holds
  * only until they are changed, here or in another window. They are looked up when `shown` becomes true, and with `look`.
  */
-export function useMyTools(use:'chat'|'meeting',shown:boolean,/** Its digest tells when it was changed. */ profile?:{id:string; digest?:string}) {
+export function useMyTools(use:'chat'|'meeting',shown:boolean,connectedOnly=false,/** Its digest tells when it was changed. */ profile?:{id:string; digest?:string}) {
   const api = useApi(), [mine,setMine] = useState<{grant:string; names:string[]}>(), newest = useRef(0), id = profile?.id, digest = profile?.digest
   const look = useCallback(() => {
     const now = ++newest.current, set = (value:typeof mine) => { if (now===newest.current) setMine(value) }
     (id===undefined?api.mcpServers():api.mcpServers(id)).then(({servers,grants})=>{
-      const names = servers.flatMap(({name,enabled,tools})=>enabled?tools.filter(({mode,readOnly})=>mode!=='off'&&(readOnly||use==='chat')).map(tool=>`${name}: ${tool.name}`):[])
+      const names = servers.flatMap(({name,enabled,tools,check,account})=>enabled&&(!connectedOnly||check?.ok&&(!account||account.state==='in'))?tools.filter(({mode,readOnly})=>mode!=='off'&&(readOnly||use==='chat')).map(tool=>`${name}: ${tool.name}`):[])
       set(names.length?{grant:grants[use],names}:undefined)
     },()=>set(undefined))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[api,use,id,digest])
+  },[api,use,connectedOnly,id,digest])
   // What another profile may use is never on the screen for this one, not even until the answer is there.
   useEffect(()=>setMine(undefined),[id,digest])
   useEffect(()=>{ if (shown) look() },[look,shown])
@@ -50,7 +50,7 @@ export function AllowCall({call,model,busy,decide}:{call:ToolCall; model:string;
       <h4 id={'always-'+call.id} ref={warning} tabIndex={-1}>{t('Always allow {tool} of {server}?',{tool:call.tool,server:call.server.name})}</h4>
       <p>{t(acts?'Solum then uses it without showing you the call first, but only for this exact call under this same message. Any other input, or any other message, asks again. It can send, change or delete something, and nobody can take that back. Solum still asks once a tool has answered, because what it says can mislead the model, and always in a meeting.'
         :'Solum then uses it without showing you the call first, but only for this exact call under this same message. Any other input, or any other message, asks again. What it gets goes to its server. Solum still asks once a tool of another server has answered.')}</p>
-      <p className="muted">{t('This is only for this tool of this server as it is described now. When the server says something else about it, it is off. You can take it back in Security. Your tools have changed by this, so “Use my tools” switches itself off after this answer.')}</p>
+      <p className="muted">{t('This is only for this tool of this server as it is described now. When the server says something else about it, it is off. You can take it back in Security.')}</p>
       <div className="actions"><button type="button" className="btn" disabled={busy} onClick={back}>{t('Back')}</button>
         <button type="button" className={acts?'btn danger':'btn primary'} disabled={busy} onClick={()=>decide('always')}>{t('Allow it always')}</button></div>
     </div> : <div className="actions"><button type="button" className="btn" disabled={busy} onClick={()=>decide(false)}>{t('Do not allow')}</button>
@@ -61,13 +61,13 @@ export function AllowCall({call,model,busy,decide}:{call:ToolCall; model:string;
 
 const OUTCOMES = {answered:'Answered',failed:'Failed. It may have changed something all the same.',declined:'You did not allow it.',unused:'Not used'} as const
 
-export function ToolsUsed({steps}:{steps:ToolStep[]}) {
+export function ToolsUsed({steps,prominentWarnings=false}:{steps:ToolStep[];prominentWarnings?:boolean}) {
   const {t} = useI18n()
   return <Disclosure title={t('Tools used ({count})',{count:steps.length})}>
-    {steps.map((step,index)=><div key={index} className="mt-2 space-y-1"><p><strong>{step.server}: {step.tool}</strong> · {t(OUTCOMES[step.outcome])}</p>
+    {steps.map((step,index)=><div key={index} className="mt-2 space-y-1"><p><strong>{step.server}: {step.tool}</strong> · {t(prominentWarnings&&step.outcome==='failed'?'Failed':OUTCOMES[step.outcome])}</p>
       <pre className="whitespace-pre-wrap break-all max-h-40 overflow-auto">{shown(step.input)}</pre>
       {step.text && <pre className="muted whitespace-pre-wrap break-words max-h-40 overflow-auto">{step.text}</pre>}
-      {step.takenBack && <p className="muted">{t('You took the permission back while it ran, so Solum stopped it.')}</p>}
-      {step.withheld && <p className="muted">{t('This has words that you have excluded, so no model got it.')}</p>}</div>)}
+      {!prominentWarnings&&step.takenBack && <p className="muted">{t('You took the permission back while it ran, so Solum stopped it.')}</p>}
+      {!prominentWarnings&&step.withheld && <p className="muted">{t('This has words that you have excluded, so no model got it.')}</p>}</div>)}
   </Disclosure>
 }

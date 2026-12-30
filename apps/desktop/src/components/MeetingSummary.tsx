@@ -9,6 +9,7 @@ import { MODE_NAMES } from '../modelChoice'
 import { useApi } from '../workspace'
 import { Markdown } from './Markdown'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { useLearnChoice } from './LearnConsent'
 import { RulesUsed } from './RulesUsed'
 import { errorMessage, type useAction } from './ui'
 
@@ -52,6 +53,7 @@ export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, 
 }) {
   const { t, locale } = useI18n()
   const api = useApi()
+  const learn = useLearnChoice(data)
   const saved = summaryOf(meeting.body)
   const work = summaries.work[meeting.id]
   // Not the default of the workspace, because that may be a model somewhere else.
@@ -86,7 +88,7 @@ export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, 
       : !!lines.length && <>
         {work?.problem && <p role="alert">{work.problem}</p>}
         <div className="flex flex-wrap items-center gap-3">
-          <ModelPicker models={data.models} label={t('Model for summaries')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked}/>
+          <ModelPicker models={data.models} label={t('Model for summaries')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked} learn={learn}/>
           <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
           <button className="btn" onClick={() => void summaries.make(meeting, modelId, here)}><Sparkles/>{t('Summarize')}</button>
         </div>

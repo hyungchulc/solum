@@ -1,23 +1,56 @@
+import { useState } from 'react'
 import type { Bootstrap, Effort, ProfileShort } from '../api'
 import { useI18n } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { EFFORT_NAMES, effortsFor, MODE_NAMES } from '../modelChoice'
+import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/openCodeTerms'
+import { errorMessage } from './ui'
+import { LearnConsentDialog, needsLearnConsent, type LearnAnswer, type LearnChoice } from './LearnConsent'
 import { DEFAULT_PROFILE, profileName } from '../profiles'
 
+/** With the one thing that has to be known before anything is sent to it. */
+export const modelLabel=(id:string,models:Bootstrap['models'],t:ReturnType<typeof useI18n>['t'])=>{
+  const model=models.find(m=>m.id===id)
+  return (isChoosing(id)?t(MODE_NAMES[id]):model?.name??id)+(model?.learns?' · '+t('May learn from what you send'):'')
+}
+
 /** Empty follows the default of the workspace, which solumd reads when it gets the request. */
-export function ModelPicker({models,label,picked,defaultModel,disabled,onChange,only,ofProfile=false}:{
+export function ModelPicker({models,label,picked,defaultModel,disabled,onChange,learn,only,ofProfile=false}:{
   models:Bootstrap['models']; label:string; picked:string; defaultModel:string; disabled:boolean; onChange:(id:string)=>void
+  /** When given, picking a model whose terms say that what is sent to it may learn asks first, unless a yes to the current terms is on record. */
+  learn?: LearnChoice
   /** The only ones that the profile of the chat uses, and whether the default is that of the profile. */
   only?:string[]; ofProfile?:boolean
 }) {
   const {t}=useI18n()
-  const name=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):models.find(m=>m.id===id)?.name??id
+  const unavailableDefault=defaultModel==="grok"&&!models.some(model=>model.id==="grok"&&model.available)
+  const name=(id:string)=>modelLabel(id,models,t)
   const out=(id:string)=>!!only&&!only.includes(id)&&!isChoosing(id)&&id!=='solum-local'
-  return <select className="field model-picker" aria-label={label} value={picked} disabled={disabled} onChange={e=>onChange(e.target.value)}>
-    <option value="">{t(ofProfile?'Default of the profile: {model}':'Workspace default: {model}',{model:name(defaultModel)})}</option>
-    {picked&&!models.some(m=>m.id===picked)&&<option value={picked}>{picked+' · '+t('Unavailable')}</option>}
-    {models.map(m=><option value={m.id} key={m.id} disabled={!m.available||out(m.id)}>{name(m.id)}{!m.available?' · '+t('Unavailable'):out(m.id)?' · '+t('Not in this profile'):''}</option>)}
-  </select>
+  const [asking,setAsking]=useState<Bootstrap['models'][number]>(), [problem,setProblem]=useState('')
+  // A yes that was just kept here, so this picker asks nothing more before the workspace is read again.
+  const [kept,setKept]=useState<readonly string[]>([])
+  const consent=()=>({...learn?.consent,...Object.fromEntries(kept.map(id=>[id,OPENCODE_TERMS_VERSION]))})
+  const choose=(id:string)=>{
+    if(!learn||!needsLearnConsent(models,consent(),id)){ onChange(id); return }
+    setProblem('');setAsking(models.find(m=>m.id===id))
+  }
+  const answer=async(how:LearnAnswer)=>{
+    const model=asking!
+    if(how==='cancel'||!learn){setAsking(undefined);return}
+    try{
+      if(how==='once') await learn.allowOnce(model.id)
+      else { await learn.remember(model.id); setKept(list=>list.includes(model.id)?list:[...list,model.id]) }
+      setAsking(undefined);onChange(model.id)
+    }catch(failure){setProblem(errorMessage(failure))}
+  }
+  return <>
+    <select className="field model-picker" aria-label={label} value={picked} disabled={disabled} onChange={e=>choose(e.target.value)}>
+      <option value="" disabled={unavailableDefault}>{t(ofProfile?'Default of the profile: {model}':'Workspace default: {model}',{model:name(defaultModel)})}{unavailableDefault?' · '+t('Unavailable'):''}</option>
+      {picked&&!models.some(m=>m.id===picked)&&<option value={picked}>{picked+' · '+t('Unavailable')}</option>}
+      {models.map(m=><option value={m.id} key={m.id} disabled={!m.available||out(m.id)}>{name(m.id)}{!m.available?' · '+t('Unavailable'):out(m.id)?' · '+t('Not in this profile'):''}</option>)}
+    </select>
+    {asking&&<LearnConsentDialog model={asking} error={problem||undefined} onChoose={how=>void answer(how)}/>}
+  </>
 }
 
 /** How long to think, for this chat alone and apart from the model. Not there for a model that has no such choice. */

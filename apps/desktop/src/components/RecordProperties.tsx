@@ -3,6 +3,7 @@ import { Plus, X } from 'lucide-react'
 import type { OneDbRecord } from '../api'
 import { propertyText } from '../../../../packages/core/src/db/recordViews'
 import { useI18n, type MessageKey } from '../i18n'
+import { isImeEvent } from '../commandPalette'
 
 const kinds={text:'Text',number:'Number',date:'Date',choice:'Yes or no'} satisfies Record<string,MessageKey>
 type Kind=keyof typeof kinds
@@ -45,7 +46,7 @@ export function RecordProperties({values,change,records,fixed}:{values:Record<st
     {own.map(([key,value])=><div key={key} className="grid grid-cols-[minmax(80px,1fr)_2fr_auto] gap-2 items-center"><span className="muted break-words">{key}</span>{field(key,value)}
       {fixed?<span/>:<button type="button" className="icon" aria-label={t('Remove {name}',{name:key})} onClick={()=>{const {[key]:_,...rest}=values;change(rest)}}><X/></button>}</div>)}
     {!fixed&&<div className="flex flex-wrap gap-2"><input className="field !w-auto flex-1" list="new-property-names" maxLength={200} aria-label={t('Name of a new property')} placeholder={t('Name of a new property')} value={name} onChange={e=>setName(e.target.value)}
-        onKeyDown={e=>{if(e.key==='Enter') {e.preventDefault();if(!e.nativeEvent.isComposing) add()}}}/><datalist id="new-property-names">{names.map(item=><option key={item} value={item}/>)}</datalist>
+        onKeyDown={e=>{if(e.key==='Enter') {e.preventDefault();if(!isImeEvent(e)) add()}}}/><datalist id="new-property-names">{names.map(item=><option key={item} value={item}/>)}</datalist>
       <select className="field !w-auto" aria-label={t('Kind of the new property')} value={kind} onChange={e=>setKind(e.target.value as Kind)}>{Object.entries(kinds).map(([key,text])=><option key={key} value={key}>{t(text)}</option>)}</select>
       <button type="button" className="btn" disabled={!free} onClick={add}><Plus/>{t('Add')}</button></div>}
   </div></details>

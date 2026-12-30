@@ -106,3 +106,46 @@ it('says why it failed in the language of the app, and goes on asking while solu
   await later(5000)
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+it('says why nothing can be exported yet, also when the rest is answered, and asks again', async () => {
+  let answer = () => {}
+  const slow = new Promise<void>(resolve => { answer = resolve }), fetched = fetch
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => { if (url === '/api/export') await slow; return fetched(url, init) })
+  answers['GET export/plan'] = () => [500, { error: 'Internal error.' }]
+  await show(); type('/out')
+  await act(async () => { answer() })
+  expect([button('Export everything').disabled, screen.getByRole('alert').textContent]).toEqual([true, 'Internal error.'])
+  answers['GET export/plan'] = () => [200, { plan }]
+  await later(5000)
+  expect([button('Export everything').disabled, screen.queryByRole('alert')]).toEqual([false, null])
+})
+
+it('cannot submit without a current plan or after the status check fails, even through the form',async()=>{
+  answers['GET export']=()=>[500,{error:'Fixture state unavailable'}]
+  await show();type('/out')
+  await act(async()=>{fireEvent.submit(button('Export everything').closest('form')!)})
+  expect(sent.filter(entry=>entry.method==='POST')).toHaveLength(0)
+  answers['GET export']=()=>[200,{export:null}]
+  answers['GET export/plan']=()=>[500,{error:'Fixture plan unavailable'}]
+  await later(5000)
+  expect(button('Export everything').disabled).toBe(true)
+  await act(async()=>fireEvent.submit(button('Export everything').closest('form')!))
+  expect(sent.filter(entry=>entry.method==='POST')).toHaveLength(0)
+  answers['GET export/plan']=()=>[200,{plan}]
+  await later(5000)
+  expect(button('Export everything').disabled).toBe(false)
+})
+it('clears an old export plan and external folder choice after completion before allowing another export',async()=>{
+  await show();type('/out')
+  fireEvent.click(screen.getByRole('checkbox',{name:'LLM Wiki: /me/wiki'}))
+  answers['POST export']=()=>[200,{export:now=state({result})}]
+  answers['GET export/plan']=()=>[500,{error:'Fixture changed plan'}]
+  await act(async()=>fireEvent.submit(button('Export everything').closest('form')!))
+  expect(button('Export everything').disabled).toBe(true)
+  expect(screen.queryByRole('checkbox',{name:'LLM Wiki: /me/wiki'})).toBeNull()
+  await act(async()=>fireEvent.submit(button('Export everything').closest('form')!))
+  expect(sent.filter(entry=>entry.method==='POST')).toHaveLength(1)
+  answers['GET export/plan']=()=>[200,{plan}]
+  await later(5000)
+  expect((screen.getByRole('checkbox',{name:'LLM Wiki: /me/wiki'}) as HTMLInputElement).checked).toBe(false)
+})

@@ -6,9 +6,11 @@ import { OneDb } from "../db/oneDb.js";
 import { presetSettings } from "../settings/presets.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
 import type { SettingsPatch } from "../types.js";
+import { needOf } from "./choice.js";
 import { Harness } from "./harness.js";
 import { LimitLog } from "./limits.js";
 import { SentLog } from "./sentLog.js";
+import { checkSignIn } from "./providers.js";
 import { answerChat, quotaOrder, roleOf, runRouted, type ChatRequest } from "./routing.js";
 import { budgetStatus, UsageLog } from "./usage.js";
 
@@ -459,4 +461,31 @@ describe("roles", () => {
     models({ taskOverrides: { summary: "", quick_lookup: "" }, roles: { summary: { order: ["codex"] } } });
     expect([(await chat(summary)).modelUsed, (await chat({ modelId: "auto" })).modelUsed]).toEqual(["codex", "claude"]);
   });
+});
+
+it("pins the actual named Auto choice across a selected conversation turn and keeps the chosen thinking level",async()=>{
+  models({routingMode:"auto",autoDifficulty:true,providerPriority:["claude"],tierModels:{claude:{top:"opus",standard:"sonnet"}}});
+  const message="Carefully analyze and fix this complex code bug",task="coding" as const,role=roleOf(message,task);
+  let pin:{name:string|null;effort?:import("../types.js").Effort}|undefined;
+  const first=await runRouted(db,{usedFor:"tool_choice",about:[],modelId:"auto",task,role,need:needOf(message,role),bare:true,textLength:50,captureRoute:r=>{pin=r;},
+    run:async(id,_,send)=>{const answer=await send({system:"Fixture",prompt:message,effort:"low"});return {reply:answer.text,modelUsed:id};}});
+  expect(pin?.name).toBe("opus");
+  await chat({modelId:first.modelUsed,message,pinnedName:pin!.name,effort:pin!.effort});
+  expect(calls("claude")).toHaveLength(2);
+  expect(calls("claude").every(call=>call.includes("--model opus"))).toBe(true);
+  expect(calls("claude")[1]).toContain("--effort high");
+});
+
+it("Auto never invokes Grok merely after explicit compatible help evidence",async()=>{
+  models({routingMode:"auto",autoDifficulty:false,providerPriority:["grok","claude"]});
+  const help=["Options:",...["--no-auto-update","--no-memory","--prompt-file","--output-format","--verbatim","--tools","--disallowed-tools","--no-subagents","--no-plan","--disable-web-search","--max-turns","--sandbox","--permission-mode"].map(flag=>"  "+flag),"Commands:","  whoami  Read status"].join("\n");
+  install("grok",`if(args[0]==="--help")console.log(${JSON.stringify(help)});else if(args[0]==="whoami")say({isAuthenticated:true});else say({text:"From verified synthetic Grok"});`);
+  const first=await chat({modelId:"auto"});
+  expect(first.modelUsed).toBe("claude");expect(first.routing?.skipped[0]).toMatchObject({model:"grok",reason:expect.stringContaining("have not been checked")});
+  expect(calls("grok")).toEqual([]);
+  expect(await checkSignIn("grok")).toMatchObject({compatibility:"compatible",signedIn:true});
+  const second=await chat({modelId:"auto"});
+  expect(second.modelUsed).toBe("claude");
+  expect(second.routing?.skipped[0]).toMatchObject({model:"grok",reason:expect.stringContaining("isolated account profile")});
+  expect(calls("grok")).toEqual(["--help","whoami --format json"]);
 });

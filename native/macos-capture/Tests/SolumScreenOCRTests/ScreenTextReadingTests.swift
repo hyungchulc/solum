@@ -1,4 +1,4 @@
-// Adapted from Reprise MIT at ac7fc332; synthetic fixtures only.
+// Adapted from Reprise at ac7fc332 by the same author; synthetic fixtures only.
 import AppKit
 import CoreText
 import XCTest

@@ -54,6 +54,17 @@ describe("Conversations", () => {
     expect(chats.list()).toHaveLength(2);
   });
 
+  it("keeps validated Home memory provenance, but old turns have none", () => {
+    const memoryContext = { revision:"1", sources:[{system:"memory-forest" as const,instance:"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",path:"04-stm/fixture.md",line:2,title:"Fixture"}]};
+    const {id}=chats.add(undefined,turn("First",{memoryContext}))!;
+    chats.add(id,turn("Legacy"));
+    const restored=new Conversations(db).turns(id);
+    expect(restored[0]?.memoryContext).toEqual(memoryContext);
+    expect(restored[1]?.memoryContext).toBeUndefined();
+    db.sqlite.prepare("UPDATE conversation_turns SET memory_context = ? WHERE conversation_id = ?").run("{bad",id);
+    expect(new Conversations(db).turns(id).every(item=>item.memoryContext===undefined)).toBe(true);
+  });
+
   it("lists pinned ones first and searches titles and messages", () => {
     const a = chats.add(undefined, turn("Alpha"))!, b = chats.add(undefined, turn("Beta 100%"))!, c = chats.add(undefined, turn("Gamma"))!;
     expect(chats.list().map(({ id }) => id)).toEqual([c.id, b.id, a.id]);
@@ -66,6 +77,11 @@ describe("Conversations", () => {
     for (const [query, ids] of [["gamma", [c.id]], ["renamed", [c.id]], ["한국어", [b.id]], ["beta 질문", [b.id]], ["0%", [b.id]], ["_", []], ["\\", []]] as const) {
       expect(chats.list(query).map(({ id }) => id), query).toEqual(ids);
     }
+  });
+
+  it("finds Korean that came from the Finder in parts, and Korean that was typed, by either way of writing it", () => {
+    const pasted = chats.add(undefined, turn(`${"회의록 초안.pdf".normalize("NFD")} 요약해 줘`))!, typed = chats.add(undefined, turn("회의록 초안 써 줘"))!;
+    for (const form of ["NFC", "NFD"]) expect(chats.list("초안 회의록".normalize(form)).map(({ id }) => id), form).toEqual([typed.id, pasted.id]);
   });
 
   it("sends earlier turns along, but never the ones that were kept on this computer to another one", () => {

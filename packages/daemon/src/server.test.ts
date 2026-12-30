@@ -1,20 +1,49 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, RESTORED, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations, NO_AI_TEXTS } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { forestGrantsOf } from "./forestGrants.js";
 import { handleMcpRequest } from "./mcp.js";
+import {createLocalSearch,getLocalSearch,resolveComposerSearch} from "./searchSession.js";
 
 let workspaceDir: string;
+let testHome: string;
 let ctx: SolumContext;
 let server: http.Server;
 
+/** The agent these tests speak as over MCP, and the Memory Forest grant it reads and proposes with (#524). */
+const TEST_AGENT = "test-agent", CLIENT_INFO_KEY = "io.modelcontextprotocol/clientInfo";
+const AGENT_META = { [CLIENT_INFO_KEY]: { name: TEST_AGENT, version: "1" } };
+/** Gives the test agent its client name in `_meta` when the params object names no metadata of its own. */
+const asTestAgent = (params: unknown) => {
+  if (params === undefined) return { _meta: AGENT_META };
+  if (typeof params !== "object" || params === null || Array.isArray(params) || "_meta" in params) return params;
+  return { ...params, _meta: AGENT_META };
+};
+
 beforeEach(async () => {
   workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-daemon-"));
+  // No test may discover the developer's real CLI, account, local model or
+  // credential store. Tests that need a model install an explicit fake binary.
+  testHome=await mkdtemp(path.join(os.tmpdir(),"solum-daemon-home-"));
+  const home=testHome,bin=path.join(home,"bin");
+  await mkdir(bin,{recursive:true});
+  vi.stubEnv("HOME",home);vi.stubEnv("USERPROFILE",home);vi.stubEnv("PATH",bin);
+  vi.stubEnv("XDG_CONFIG_HOME",home);vi.stubEnv("XDG_DATA_HOME",home);
+  vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");vi.stubEnv("SOLUM_CREDENTIALS","file");
+  const actualFetch=globalThis.fetch.bind(globalThis);
+  vi.stubGlobal("fetch",(input:RequestInfo|URL,init?:RequestInit)=>{
+    const url=new URL(input instanceof Request?input.url:String(input));
+    if(!["127.0.0.1","localhost","[::1]"].includes(url.hostname))throw Error("Server test attempted a non-loopback request.");
+    return actualFetch(input,{...init,redirect:"error"});
+  });
   ctx = await createSolumContext({ workspaceDir, port: 0 });
+  forestGrantsOf(ctx.db).grant(TEST_AGENT, { scope: { kind: "all" }, mode: "propose", agentName: TEST_AGENT });
   server = createSolumServer(ctx);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 });
@@ -23,7 +52,9 @@ afterEach(async () => {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
+  vi.unstubAllEnvs();vi.unstubAllGlobals();
   await rm(workspaceDir, { recursive: true, force: true });
+  await rm(testHome, { recursive: true, force: true });
 });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -46,17 +77,159 @@ async function ok(method: string, route: string, body?: unknown, headers?: Recor
   return data;
 }
 
-const rpc = (method: string, params?: unknown) => ok("POST", "/mcp", { jsonrpc: "2.0", id: 1, method, params });
+/** Product Home and the global overlay use this same shared draft admission. */
+const homeHeaders=()=>({...ASKED,"X-Solum-Workspace":ctx.workspaceKey});
+const homeState=()=>ok("GET","/api/home/conversation",undefined,homeHeaders());
+async function canonicalCall(message:string,modelId:string,extra:{onDevice?:boolean;web?:string}={}) {
+  const state=await homeState(),onDevice=extra.onDevice??false;
+  const {draft}=await ok("PATCH","/api/home/draft",{value:message,modelId,onDevice,attachmentIds:[],expectedRevision:state.draft.revision},homeHeaders());
+  return call("POST","/api/home/ask",{message,modelId,onDevice,attachmentIds:[],expectedRevision:draft.revision,...extra},homeHeaders());
+}
+async function canonicalAsk(message:string,modelId:string,extra:{onDevice?:boolean;web?:string}={}) {
+  const result=await canonicalCall(message,modelId,extra);expect(result.status,JSON.stringify(result.data)).toBe(200);return result.data;
+}
+
+const rpc = (method: string, params?: unknown) => ok("POST", "/mcp", { jsonrpc: "2.0", id: 1, method, params: asTestAgent(params) });
 const tool = (name: string, args: unknown = {}) => rpc("tools/call", { name, arguments: args });
+/** An agent asks for a change, the user says yes, and the agent asks what became of it. */
+async function allowed(name: string, args: object) {
+  expect((await tool(name, args)).result.structuredContent.status).toBe("waiting");
+  const [{ id, digest }] = (await ok("GET", "/api/agent-asks")).asks;
+  await ok("POST", `/api/agent-asks/${id}`, { answer: "once", digest }, { "X-Solum-Request": "1" });
+  return tool(name, args);
+}
+
+describe("deleting for good", () => {
+  it("answers at once, and goes on answering while the database is compacted. What writes waits for it", async () => {
+    const { conversation } = await ok("POST", "/api/chat", { message: "Say hello to SYNTHETIC_CHAT_MARKER", modelId: "solum-local" });
+    const other = await ok("POST", "/api/chat", { message: "Say hello", modelId: "solum-local" });
+    const shown = ["/health", "/api/bootstrap", "/api/activity", "/api/settings", "/api/records?limit=5", "/api/dashboards", "/api/timeline", "/api/scheduler", "/api/usage", "/api/tray-status",
+      "/api/conversations", `/api/conversations/${other.conversation.id}`, "/api/memory/search?q=hello", "/api/memory/timeline", "/api/memory/status"];
+    // Some make their table when they are asked for the first time.
+    for (const route of shown) await ask(route);
+    const version = () => ctx.db.sqlite.prepare("PRAGMA schema_version").get()!.schema_version as number, before = version();
+    await ok("DELETE", `/api/conversations/${conversation.id}`);
+    expect(version()).toBe(before);
+    expect(ctx.db.hasPendingScrub).toBe(true);
+
+    // The other thread has the database for itself.
+    let release = () => {};
+    ctx.db.scrubbing = new Promise<void>((resolve) => { release = resolve; });
+    const thread = new DatabaseSync(ctx.db.dbPath);
+    thread.exec("BEGIN IMMEDIATE");
+    let written = false;
+    const writes = Promise.all([
+      ok("PATCH", `/api/conversations/${other.conversation.id}`, { title: "Mine" }), rpc("tools/list"),
+    ]).then(() => { written = true; });
+    // One that wrote would fail with "database is locked".
+    ctx.db.sqlite.exec("PRAGMA busy_timeout = 0");
+    for (const route of shown) await ask(route);
+    expect(written).toBe(false);
+    thread.exec("ROLLBACK");
+    thread.close();
+    ctx.db.scrubbing = undefined;
+    release();
+    await writes;
+    expect(written).toBe(true);
+    expect(await ctx.db.finishScrub()).toMatchObject({ scrubbed: true });
+    expect(version()).toBe(before + 1);
+    for (const file of ["solum.db", "solum.db-wal"]) expect((await readFile(path.join(workspaceDir, file))).includes("SYNTHETIC_CHAT_MARKER")).toBe(false);
+  });
+});
 
 describe("server basics", () => {
+  it("shares exact bounded local search sessions without model calls or duplicate history; invalidates changed sources and workspace", async()=>{
+    const query="unique nightjar fixture";
+    const record=ctx.db.createRecord({type:"note",title:query,body:"Synthetic record text",provenance:"user_direct"});
+    const folder=path.join(ctx.memoryHub.rootDir,"02-ltm");
+    await mkdir(folder,{recursive:true});
+    const page=path.join(folder,"nightjar.md");
+    await writeFile(page,"# Nightjar\n\nunique nightjar fixture");
+    const route="/api/search/session", body={workspaceKey:ctx.workspaceKey,query};
+    expect((await call("POST",route,body)).status).toBe(403);
+    expect((await call("POST",route,{...body,workspaceKey:"wrong"},ASKED)).status).toBe(409);
+    expect((await call("POST",route,{...body,memoryInstance:"wrong"},ASKED)).status).toBe(409);
+    expect((await call("POST",route,body,{...ASKED,Origin:"https://untrusted.example"})).status).toBe(403);
+    const snapshot=await ok("POST",route,body,ASKED);
+    expect(snapshot.records.map((hit:{recordId:string})=>hit.recordId)).toContain(record.id);
+    expect(snapshot.memory.hits.map((hit:{path:string})=>hit.path)).toContain("02-ltm/nightjar.md");
+    expect((await ok("GET","/api/searches")).searches).toEqual([]);
+    const read=route+"/"+snapshot.sessionId+"?workspace="+encodeURIComponent(ctx.workspaceKey);
+    expect(await ok("GET",read,undefined,ASKED)).toEqual(snapshot);
+    expect(await ok("GET",read,undefined,ASKED)).toEqual(snapshot);
+    expect((await call("GET",route+"/"+snapshot.sessionId+"?workspace=wrong",undefined,ASKED)).status).toBe(409);
+    const remember=route+"/"+snapshot.sessionId+"/remember";
+    const saved=await ok("POST",remember,{workspaceKey:ctx.workspaceKey},ASKED);
+    expect(await ok("POST",remember,{workspaceKey:ctx.workspaceKey},ASKED)).toEqual(saved);
+    expect((await ok("GET","/api/searches")).searches).toHaveLength(1);
+    await writeFile(page,"# Changed\n\nNew unrelated text");
+    expect((await call("GET",read,undefined,ASKED)).status).toBe(409);
+    const second=await ok("POST",route,body,ASKED);
+    ctx.db.updateRecord(record.id,{body:"changed"});
+    expect((await call("GET",route+"/"+second.sessionId+"?workspace="+ctx.workspaceKey,undefined,ASKED)).status).toBe(409);
+  });
+
+  it("verifies explicit composer search context for the exact query without rerunning or exposing stale sources",async()=>{
+    const query="synthetic evening nightjar", signal=new AbortController().signal;
+    const record=ctx.db.createRecord({type:"note",title:query,body:"Fixture body",provenance:"user_direct"});
+    const folder=path.join(ctx.memoryHub.rootDir,"02-ltm");
+    await mkdir(folder,{recursive:true});
+    const page=path.join(folder,"evening.md");
+    await writeFile(page,"# Evening\n\n"+query);
+    const snapshot=await createLocalSearch(ctx,query,{},signal);
+    const memorySearch=vi.spyOn(ctx.memoryHub,"search");
+    const bound=await resolveComposerSearch(ctx,snapshot.sessionId,query,signal);
+    expect(bound.snapshot).toEqual(snapshot);
+    expect(bound.current()).toBe(true);
+    expect(bound.memoryCitations).toMatchObject([{path:"02-ltm/evening.md",instance:snapshot.memory.instance}]);
+    expect(bound.memoryRevision).toBeTruthy();
+    expect(await bound.revalidate(signal)).toEqual(snapshot);
+    expect(memorySearch).not.toHaveBeenCalled();
+    // Mutating a caller's copy cannot change the shared immutable cache.
+    bound.snapshot.records.length=0;
+    expect((await bound.revalidate(signal)).records.map(hit=>hit.recordId)).toContain(record.id);
+    await expect(resolveComposerSearch(ctx,snapshot.sessionId,"different query",signal)).rejects.toMatchObject({status:409});
+    expect((await call("POST","/api/chat",{message:query,modelId:"solum-local",localSearchSessionId:snapshot.sessionId})).status).toBe(403);
+    expect((await call("POST","/api/chat",{message:"changed",modelId:"solum-local",localSearchSessionId:snapshot.sessionId},ASKED)).status).toBe(409);
+    expect((await call("POST","/api/chat",{message:query,modelId:"solum-local",localSearchSessionId:"invalid"},ASKED)).status).toBe(409);
+    expect((await call("GET","/api/conversations")).data.conversations).toEqual([]);
+    expect(memorySearch).not.toHaveBeenCalled();
+    await writeFile(page,"# Changed");
+    await expect(bound.revalidate(signal)).rejects.toMatchObject({status:409});
+    expect(bound.current()).toBe(false);
+    const next=await createLocalSearch(ctx,query,{},signal,false);
+    const boundRecord=await resolveComposerSearch(ctx,next.sessionId,query,signal);
+    ctx.db.updateRecord(record.id,{body:"changed"});
+    expect(boundRecord.current()).toBe(false);
+    await expect(boundRecord.revalidate(signal)).rejects.toMatchObject({status:409});
+  });
+
+  it("never searches a custom adapter automatically and bounds live local search session count",async()=>{
+    const base=ctx.memoryHub.active;
+    const custom=Object.create(base);
+    Object.defineProperty(custom,"kind",{value:"custom:fixture"});
+    const search=vi.fn(async()=>{throw new Error("must not run")});
+    Object.defineProperty(custom,"search",{value:search,configurable:true});
+    Object.defineProperty(custom,"status",{value:async()=>({...await base.status(),kind:"custom:fixture"}),configurable:true});
+    ctx.memoryHub.registerAdapter(custom);
+    await ctx.memoryHub.switchSystem("custom:fixture");
+    const route="/api/search/session", body={workspaceKey:ctx.workspaceKey,query:"synthetic"};
+    const signal=new AbortController().signal;
+    const first=await createLocalSearch(ctx,body.query,{},signal);
+    expect(first.memory).toMatchObject({system:"custom:fixture",skipped:true,hits:[]});
+    expect(search).not.toHaveBeenCalled();
+    for(let i=0;i<16;i++)await createLocalSearch(ctx,"synthetic "+i,{},signal);
+    await expect(getLocalSearch(ctx,first.sessionId,signal)).rejects.toMatchObject({status:409});
+    expect(search).not.toHaveBeenCalled();
+  });
+
   it("reports health and a full bootstrap snapshot", async () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "activity", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
-      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "profiles", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
+      "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
+      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
+      "overlaps", "profiles", "providerActivity", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -65,13 +238,13 @@ describe("server basics", () => {
     expect(ctx.port).toBeGreaterThan(0);
     expect(data.grokBotMcpConfig.mcpServers.solum.url).toBe(`http://127.0.0.1:${ctx.port}/mcp`);
     expect(data.activity).toMatchObject({ running: 0, waiting: 0, items: [] });
-    expect(data.activity.projects.map((project: { title: string }) => project.title)).toContain("Website refresh");
+    expect(data.activity.projects).toEqual([]);
   });
 
   it("shows live activity for waiting agent tasks, grouped with projects in progress", async () => {
     const empty = await ok("GET", "/api/activity");
     expect(empty).toMatchObject({ running: 0, waiting: 0, items: [] });
-    expect(empty.projects.map((project: { title: string }) => project.title)).toContain("Website refresh");
+    expect(empty.projects).toEqual([]);
     const { agent } = ctx.inbox.add("pickle", "Pickle");
     ctx.inbox.post(agent.id, { text: "Find a florist for Website refresh", key: "live-1" });
     const waiting = await ok("GET", "/api/activity");
@@ -80,7 +253,10 @@ describe("server basics", () => {
     expect(waiting.groups[0]).toMatchObject({ title: "Website refresh" });
     await ok("POST", "/api/chat", { message: "Say hello", modelId: "solum-local" });
     const after = await ok("GET", "/api/activity");
-    expect(after.recent.some((item: { kind: string; status: string }) => item.kind === "chat" && item.status === "done")).toBe(true);
+    expect(after.recent.some((item: { kind: string; status: string }) => item.kind === "chat" && item.status === "done")).toBe(false);
+    expect(waiting.projects).toEqual([]);
+    const exact=await ok("GET","/api/inbox/tasks/"+waiting.items[0].inboxTaskId);
+    expect(exact.task.text).toBe("Find a florist for Website refresh");
   });
 
   it("keeps waiting and claimed inbox tasks when newer finished tasks fill the newest page", async () => {
@@ -114,16 +290,15 @@ describe("server basics", () => {
     ctx.live.end(old, "done", new Date(Date.now() - 11 * 60_000));
     try {
       const live = await ok("GET", "/api/activity");
-      expect(live.items).toEqual([expect.objectContaining({ kind: "queue", task: "Waiting message", status: "waiting" })]);
-      expect(live).toMatchObject({ running: 0, waiting: 1 });
+      expect(live.items).toEqual([]);
+      expect(live).toMatchObject({ running: 0, waiting: 0 });
       expect(live.recent.some((item: { task: string }) => item.task === "Finished long ago")).toBe(false);
       // A recording that still delivers is live work.
       ctx.db.sqlite.prepare("UPDATE recordings SET heard_at = ?").run(new Date().toISOString());
       const withRecording = await ok("GET", "/api/activity");
-      expect(withRecording).toMatchObject({ running: 1, waiting: 1 });
+      expect(withRecording).toMatchObject({ running: 1, waiting: 0 });
       expect(withRecording.items).toEqual(expect.arrayContaining([
         expect.objectContaining({ kind: "recording", task: "Client call", status: "running" }),
-        expect.objectContaining({ kind: "queue", task: "Waiting message", status: "waiting" }),
       ]));
       expect(withRecording.items.some((item: { task: string }) => item.task === "Held message")).toBe(false);
     } finally { recordings.end(record.id); }
@@ -139,12 +314,56 @@ describe("server basics", () => {
     expect(getSettings(ctx.db).connections.repriseCaptureEnabled).toBe(before);
   });
 
+  it("returns only locally stored quota and historical answer evidence in bootstrap, without executing a provider", async () => {
+    const bin = path.join(workspaceDir, "quota-fixture-bin"); await mkdir(bin);
+    const started = path.join(workspaceDir, "quota-provider-started");
+    for (const model of ["codex", "claude", "grok"]) await writeFile(path.join(bin, model), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      const now = new Date(), at = now.toISOString();
+      const log = new UsageLog(ctx.db);
+      const common = { at, task: "chat", reason: "Synthetic fixture", inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown" as const, durationMs: 1 };
+      log.record({...common, model: "codex", status: "ok"});
+      log.record({...common, model: "grok", status: "error"});
+      new LimitLog(ctx.db).save("claude", [{window: "five_hour", usedPct: 25, reached: false, resetsAt: new Date(now.getTime()+60_000).toISOString()}], {answered: true, now});
+      const data = await ok("GET", "/api/bootstrap");
+      expect(data.limits).toEqual([expect.objectContaining({model:"claude", window:"five_hour", usedPct:25, at})]);
+      expect(data.limits[0]).not.toHaveProperty("knownAs");
+      expect(data.providerActivity).toEqual([{model:"codex", at}]);
+      expect(await readFile(started, "utf8").catch(() => "")).toBe("");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("guards explicit subscription quota checks before launching a CLI", async () => {
+    const bin=path.join(workspaceDir,"quota-status-bin"); await mkdir(bin);
+    const started=path.join(workspaceDir,"quota-status-started");
+    await writeFile(path.join(bin,"claude"), `#!${process.execPath}
+require("node:fs").appendFileSync(${JSON.stringify(started)},process.argv.slice(2).join(" "));
+if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755});
+    vi.stubEnv("PATH",bin);
+    try {
+      expect((await call("POST","/api/usage/subscription-quotas",{})).status).toBe(403);
+      expect((await call("POST","/api/usage/subscription-quotas",{},{Origin:"https://untrusted.example",...ASKED})).status).toBe(403);
+      expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
+      // Automatic startup is still protected, is unavailable before setup, and never invokes Claude.
+      expect((await call("POST","/api/usage/subscription-quotas",{automatic:true})).status).toBe(403);
+      expect((await call("POST","/api/usage/subscription-quotas",{automatic:true},ASKED)).status).toBe(409);
+      expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
+      await ok("PATCH","/api/settings",{general:{onboardingCompleted:true}});
+      expect(await ok("POST","/api/usage/subscription-quotas",{automatic:true},ASKED)).toEqual([]);
+      expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
+      const result=await ok("POST","/api/usage/subscription-quotas",{},ASKED);
+      expect(result).toMatchObject([{model:"claude",signedIn:true,supported:false,readings:[]}]);
+      expect(await readFile(started,"utf8")).toBe("auth status");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("detects CLIs for onboarding without a sign-in check, and asks only when the user asks", async () => {
     const { connections } = await ok("GET", "/api/onboarding");
     expect(connections.signInChecked).toBe(false);
     expect(connections.clis.every((cli: { signedIn: boolean | null }) => cli.signedIn === null)).toBe(true);
     expect(connections.clis.map((cli: { id: string }) => cli.id)).toEqual(expect.arrayContaining(["claude", "codex", "grok", "agy", "opencode"]));
-    expect(connections.agents.map((agent: { id: string }) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots"]);
+    expect(connections.agents.map((agent: { id: string }) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots", "other"]);
     expect(connections.agents.find((agent: { id: string }) => agent.id === "grok-bot")).toMatchObject({ connected: false });
     expect(connections).not.toHaveProperty("mcpUrl");
     expect(JSON.stringify(connections)).not.toMatch(/token|password|@/i);
@@ -396,6 +615,24 @@ describe("records, uploads and dashboards", () => {
     expect([(await fetch(url)).status, (await call("GET", "/api/attachments/none/audio")).status, (await ok("GET", "/api/recording")).recording]).toEqual([404, 404, null]);
   });
 
+  it("limits native timeline context and images to capture-frame history",async()=>{
+    const context=await ok("GET","/api/timeline/context");
+    expect(Object.keys(context).sort()).toEqual(["appearance","defaultModel","homeLocalOnly","identity","language","shortcut","workspaceKey"]);
+    expect(context.workspaceKey).toBe(ctx.workspaceKey);
+    expect(context.identity).toEqual({assistantName:"",assistantIcon:"solum"});
+    expect(context.homeLocalOnly).toBe(false);
+    expect(typeof context.defaultModel).toBe("string");
+    const create=(id:string,type:"capture"|"note",properties:Record<string,string>={})=>ctx.db.createRecord({id,type,title:"Synthetic",body:"Synthetic",provenance:"ocr",properties});
+    create("native-frame","capture");create("native-line","capture",{kind:"transcript"});create("native-note","note");
+    const gif=Buffer.from("GIF89a").toString("base64");
+    const upload=async(recordId:string)=>(await ok("POST","/api/upload",{recordId,name:"fixture.gif",mimeType:"image/gif",kind:"image",contentBase64:gif})).attachment.id as string;
+    const first=await upload("native-frame"),second=await upload("native-frame"),line=await upload("native-line"),note=await upload("native-note");
+    const route=(id:string)=>"/api/timeline/picture/"+id;
+    expect(await ok("GET",route(first))).toEqual({dataUrl:"data:image/gif;base64,"+gif});
+    for(const id of [second,line,note])expect((await call("GET",route(id))).status).toBe(404);
+    expect((await call("GET",route(first),undefined,{"X-Solum-Workspace":"another"})).status).toBe(409);
+  });
+
   it("gives out the timeline in parts", async () => {
     const start = Date.parse("2026-12-01T09:00:00.000Z");
     for (let i = 0; i < 5; i++) {
@@ -465,6 +702,20 @@ describe("records, uploads and dashboards", () => {
     expect((await ok("GET", `${route}/history`)).changes).toHaveLength(2);
   });
 
+  it("board field CAS refuses unseen status and priority moves while preserving independent edits and workspace scope", async()=>{
+    const {record}=await ok("POST","/api/records",{type:"task",title:"board fixture",status:"todo",priority:"medium"});
+    const route="/api/records/"+record.id;
+    const headers={"X-Solum-Workspace":ctx.workspaceKey};
+    // The daemon has changed, while the pointer's renderer still displays its old snapshot.
+    await ok("PATCH",route,{status:"in_progress",priority:"low",body:"independent note"},headers);
+    for(const move of [{status:"done",seen:{status:"todo"}},{priority:"high",seen:{priority:"medium"}}]) {
+      expect(await call("PATCH",route,move,headers)).toMatchObject({status:409,data:{record:{status:"in_progress",priority:"low",body:"independent note"}}});
+    }
+    expect((await call("PATCH",route,{status:"done",seen:{status:"in_progress"}},{"X-Solum-Workspace":"different-fixture"})).status).toBe(409);
+    expect((await ok("PATCH",route,{status:"done",seen:{status:"in_progress"}},headers)).record).toMatchObject({status:"done",priority:"low",body:"independent note"});
+    expect((await ok("PATCH",route,{priority:"high",seen:{priority:"low"}},headers)).record).toMatchObject({status:"done",priority:"high",body:"independent note"});
+  });
+
   it("keeps a deleted record in the trash, and what a record was before each change", async () => {
     const { record: { id } } = await ok("POST", "/api/records", { type: "note", title: "One" });
     await ok("PATCH", `/api/records/${id}`, { title: "Two" });
@@ -526,22 +777,222 @@ describe("records, uploads and dashboards", () => {
     expect(all.evaluated).toHaveLength(all.dashboards.length);
   });
 
-  it("answers chat from memory and attachments, and builds dashboards", async () => {
-    const { attachment } = await ok("POST", "/api/upload", {
-      name: "notes.txt", mimeType: "text/plain", kind: "file",
-      contentBase64: Buffer.from("The launch codename is Heron").toString("base64"),
-    });
-    const answer = await ok("POST", "/api/chat", {
-      message: "daily journal launch codename", modelId: "solum-local", attachmentIds: [attachment.id],
-    });
-    expect(answer.reply).toContain("Heron");
-    expect(answer.contextSnippets.join("\n")).toContain("daily journal");
-    expect(answer.generatedDashboard).toBeUndefined();
+  async function fakeHomeModel(replies:string[]) {
+    const bin=path.join(workspaceDir,"fake-home-bin"), called=path.join(workspaceDir,"fake-home-prompts");
+    await mkdir(bin);
+    await writeFile(path.join(bin,"claude"),`#!${process.execPath}
+const fs=require("node:fs"), path=${JSON.stringify(called)};
+const previous=fs.existsSync(path)?JSON.parse(fs.readFileSync(path,"utf8")):[];
+const prompt=fs.readFileSync(0,"utf8"); previous.push(prompt); fs.writeFileSync(path,JSON.stringify(previous));
+const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"result",result:replies[previous.length-1]??"unexpected extra dispatch"}));`,{mode:0o755});
+    vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
+    return async()=>JSON.parse(await readFile(called,"utf8").catch(()=>"[]")) as string[];
+  }
 
-    const built = await ok("POST", "/api/chat", { message: "Build a dashboard for #website", modelId: "solum-local" });
-    expect(built.evaluatedDashboard.dashboard.id).toBe(built.generatedDashboard.id);
-    expect(built.evaluatedDashboard.widgets.length).toBeGreaterThan(0);
-    expect(ctx.db.getDashboard(built.generatedDashboard.id)).toEqual(built.generatedDashboard);
+  describe("a note from the chat", () => {
+    const notes = () => ctx.db.listRecords({ type: "note" }).filter(({ provenance }) => provenance === "user_direct");
+    const keep = (text: string) => JSON.stringify({ tool: "save_note", text });
+    const consider=JSON.stringify({tool:"consider_save_note"});
+    it("is saved at once in the user's own words, with the turn that shows it", async () => {
+      const before = notes().length, message = "메모해줘: 우유 사기 #장보기\n두 개", prompts = await fakeHomeModel([consider,keep("우유 사기 #장보기 두 개")]);
+      try {
+        const result = await canonicalAsk(message, "claude");
+        expect(result).toMatchObject({ reply: "Saved as a note.", modelUsed: "claude", tools: [{ tool: "save_note", savedNote: { title: "우유 사기" } }] });
+        expect(ctx.db.getRecord(result.tools[0].savedNote.recordId)).toMatchObject({ type: "note", title: "우유 사기", body: "두 개", tags: ["장보기"], provenance: "user_direct" });
+        expect((await homeState()).turns.at(-1)).toMatchObject({ message, tools: [{ savedNote: result.tools[0].savedNote }] });
+        expect(await prompts()).toHaveLength(2);
+        expect(notes()).toHaveLength(before + 1);
+      } finally { vi.unstubAllEnvs(); }
+    });
+
+    it.each([
+      ["words that are not in the message", "Make a note: what we decided yesterday", [consider,keep("Launch on Friday")]],
+      ["a message that does not speak of a note", "What is due on Friday?", [keep("What is due on Friday?")]],
+      ["what the model reads as no request", "Note: do not save anything; answer this question instead", []],
+      ["a step after a search", "Look for milk and note it down", [JSON.stringify({ tool: "search_records", query: "milk" }), keep("milk")]],
+      ["more fields than the tool has", "Make a note: buy milk", [consider,JSON.stringify({ tool: "save_note", text: "buy milk", title: "x" })]],
+    ])("is not made from %s", async (_, message, first) => {
+      const before = notes().length; await fakeHomeModel([...first, JSON.stringify({ answer: "Nothing was saved." }), JSON.stringify({ answer: "Nothing was saved." })]);
+      try {
+        const result = await canonicalAsk(message, "claude");
+        expect(result.reply).not.toBe("Saved as a note.");
+        expect((result.tools ?? []).some((step: { savedNote?: unknown }) => step.savedNote)).toBe(false);
+        expect(notes()).toHaveLength(before);
+      } finally { vi.unstubAllEnvs(); }
+    });
+
+    it("needs an AI, and is saved once for one message", async () => {
+      const before = notes().length;
+      await canonicalAsk("메모해줘: 우유 사기", "solum-local");
+      expect(notes()).toHaveLength(before);
+      await fakeHomeModel([consider,keep("once")]);
+      try {
+        const state = await homeState(), message = "Make a note: once";
+        const { draft } = await ok("PATCH", "/api/home/draft", { value: message, modelId: "claude", onDevice: false, attachmentIds: [], expectedRevision: state.draft.revision }, homeHeaders());
+        const send = () => call("POST", "/api/home/ask", { message, modelId: "claude", onDevice: false, attachmentIds: [], expectedRevision: draft.revision }, homeHeaders());
+        const answers = await Promise.all([send(), send()]);
+        expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
+        expect(notes()).toHaveLength(before + 1);
+      } finally { vi.unstubAllEnvs(); }
+    });
+
+    it("binds Undo to an exact canonical receipt, original incarnation and atomic unchanged state", async () => {
+      const unrelated=ctx.db.createRecord({type:"task",title:"Unrelated fixture",provenance:"web"}).id;
+      const prompts=await fakeHomeModel([consider,keep("buy milk"),consider,keep("buy eggs")]);
+      const receipt=async(message:string)=>(await canonicalAsk(message,"claude")).tools[0].savedNote;
+      const kept=await receipt("Make a note: buy milk"),changed=await receipt("Make a note: buy eggs");
+      const get=(r:typeof kept)=>ok("GET",`/api/records/${r.recordId}/saved-note?receipt=${r.receiptId}`,undefined,homeHeaders());
+      const back=(r:typeof kept)=>call("POST",`/api/records/${r.recordId}/saved-note/undo`,{receipt:r.receiptId},homeHeaders());
+      const wrong={...kept,recordId:unrelated};
+      expect((await back(wrong)).data).toEqual({state:"missing"});expect(ctx.db.getRecord(unrelated)).not.toBeNull();
+      expect(await get(kept)).toEqual({state:"new",title:"buy milk"});
+      expect((await back(kept)).data).toEqual({state:"trash",title:"buy milk"});
+      expect((await back(kept)).data).toEqual({state:"trash",title:"buy milk"});
+      const item=(await ok("GET","/api/trash")).items[0];
+      await ok("POST",`/api/trash/${item.id}/restore`);
+      expect((await back(kept)).status).toBe(409);
+      expect(ctx.db.getRecord(kept.recordId)).not.toBeNull();
+      await ok("PATCH",`/api/records/${changed.recordId}`,{body:"two"});
+      expect((await back(changed)).status).toBe(409);
+      expect(ctx.db.getRecord(changed.recordId)).toMatchObject({body:"two"});
+      await ok("DELETE",`/api/records/${changed.recordId}`);
+      expect(await get(changed)).toMatchObject({state:"trash"});
+      await ok("DELETE",`/api/trash/${(await ok("GET","/api/trash")).items[0].id}`);
+      ctx.db.createRecord({id:changed.recordId,type:"task",title:"replacement",provenance:"web"});
+      expect((await back(changed)).data).toEqual({state:"missing"});
+      expect(ctx.db.getRecord(changed.recordId)).toMatchObject({title:"replacement"});
+      expect((await prompts()).length).toBe(4);
+      vi.unstubAllEnvs();
+    });
+    it("does not offer or commit a searchable note from a private on-device turn",async()=>{
+      const privateText="PRIVATE_NOTE_SCOPE_FIXTURE";
+      const bin=path.join(workspaceDir,"local-note-bin");await mkdir(bin);
+      await writeFile(path.join(bin,"ollama"),`#!${process.execPath}\nconsole.log("synthetic local Ollama");`,{mode:0o755});
+      const calls:string[]=[];
+      const local=http.createServer(async(req,res)=>{
+        let body="";for await(const chunk of req)body+=chunk;
+        if(req.url==="/api/tags"){res.end(JSON.stringify({models:[{name:"small"}]}));return;}
+        calls.push(body);
+        res.end(JSON.stringify({message:{content:calls.length===1?consider:keep(privateText)}}));
+      });
+      await new Promise<void>(resolve=>local.listen(0,"127.0.0.1",resolve));
+      vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST",`127.0.0.1:${(local.address() as {port:number}).port}`);
+      try{
+        const before=notes().length;
+        await canonicalCall("Make a note: "+privateText,"ollama/small",{onDevice:true});
+        expect(notes()).toHaveLength(before);expect(calls.length).toBeGreaterThan(0);
+        expect(calls[0]).toContain('saveNote');
+        expect(calls[0]).toContain('false');
+        expect(ctx.db.sqlite.prepare("SELECT count(*) n FROM chat_note_origins").get()!.n).toBe(0);
+      }finally{local.closeAllConnections();await new Promise<void>(resolve=>local.close(()=>resolve()));vi.unstubAllEnvs();}
+    });
+    it("isolates the second note decision from prior context and rejects receipt rollback",async()=>{
+      const conversations=new Conversations(ctx.db);
+      const prior=conversations.add(undefined,{message:"HISTORY_SCOPE_FIXTURE",reply:"Prior note instruction",modelUsed:"claude",onDevice:false,files:[],context:[]})!;
+      conversations.add(prior.id,{message:"PRIVATE_HISTORY_FIXTURE",reply:"Private",modelUsed:"ollama/fixture",onDevice:true,files:[],context:[]});
+      const prompts=await fakeHomeModel([consider,keep("current words")]);
+      const before=notes().length;
+      ctx.db.sqlite.exec("CREATE TRIGGER reject_note_receipt BEFORE INSERT ON chat_note_origins BEGIN SELECT RAISE(ABORT,'synthetic receipt abort');END");
+      const result=await canonicalCall("Make a note: current words","claude");
+      expect(result.status).not.toBe(200);expect(notes()).toHaveLength(before);
+      expect((await homeState()).draft.value).toBe("Make a note: current words");
+      const sent=await prompts();expect(sent).toHaveLength(2);expect(sent[0]).toContain("HISTORY_SCOPE_FIXTURE");
+      expect(sent[1]).not.toContain("HISTORY_SCOPE_FIXTURE");expect(sent.join("")).not.toContain("PRIVATE_HISTORY_FIXTURE");
+      expect(sent[1]).toContain("Make a note: current words");
+      vi.unstubAllEnvs();
+    });
+
+  });
+
+  it("real selected Home model chooses scoped record and memory tools, reformulates, and cites actual results",async()=>{
+    const record=ctx.db.createRecord({type:"note",title:"Nightjar only",body:"Nightjar launch 2031",provenance:"user_direct"});
+    const ignored=ctx.db.createRecord({type:"note",title:"Unrelated",body:"private irrelevant octopus",provenance:"user_direct"});
+    const folder=path.join(ctx.memoryHub.rootDir,"02-ltm");
+    await mkdir(folder,{recursive:true});await writeFile(path.join(folder,"nightjar.md"),"# Nightjar\nContext for nightjar");
+    const prompts=await fakeHomeModel([
+      JSON.stringify({tool:"search_records",query:"nightjar"}),JSON.stringify({tool:"search_memory",query:"nightjar"}),
+      JSON.stringify({answer:"Launch [R1], background [M1], fabricated [R70]."}),
+    ]);
+    try{
+      const a=await canonicalAsk("Tell me about the launch","claude");
+      expect(a.reply).toContain("[R1]");expect(a.reply).toContain("[M1]");expect(a.reply).toContain("[?]");
+      expect(a.recordContext.sources).toEqual([expect.objectContaining({recordId:record.id,cited:true})]);
+      expect(a.memoryContext.sources).toEqual([expect.objectContaining({path:"02-ltm/nightjar.md"})]);
+      const sent=await prompts();expect(sent).toHaveLength(3);
+      expect(sent[0]).not.toContain("Nightjar launch 2031");
+      expect(sent[1]).toContain("Nightjar launch 2031");
+      expect(sent.join("")).not.toContain(ignored.body);
+      const reopened=await ok("GET","/api/conversations/"+a.conversation.id);
+      expect(reopened.turns[0].recordContext).toEqual(a.recordContext);
+      expect(reopened.turns[0].memoryContext).toEqual(a.memoryContext);
+    } finally {vi.unstubAllEnvs();}
+  });
+
+  it("does not retrieve any private sources when the Home model does not request tools",async()=>{
+    const search=vi.spyOn(ctx.memoryHub.active,"search");
+    const prompts=await fakeHomeModel([JSON.stringify({answer:"Hello."})]);
+    try {
+      const a=await canonicalAsk("Hello","claude");
+      expect(a.reply).toBe("Hello.");expect(a.memoryContext).toBeUndefined();expect(a.recordContext).toBeUndefined();
+      expect(search).not.toHaveBeenCalled();expect(await prompts()).toHaveLength(1);
+      const local=await canonicalAsk("daily journal","solum-local");
+      expect(local.reply).toBe(NO_AI_TEXTS.picked);expect(search).not.toHaveBeenCalled();
+    } finally {search.mockRestore();vi.unstubAllEnvs();}
+  });
+
+  it("continues the same Home conversation across model switches with a scoped rolling LLM synopsis",async()=>{
+    const conversations=new Conversations(ctx.db);
+    let id:string|undefined;
+    for(let i=0;i<16;i++)id=conversations.add(id,{message:`Old decision ${i} ${"x".repeat(1100)}`,reply:`Prior answer ${i} ${"y".repeat(1100)} tail-${i}`,modelUsed:"claude",onDevice:false,files:[],context:[]})!.id;
+    conversations.add(id,{message:"LOCAL ONLY SECRET FIXTURE",reply:"LOCAL ONLY REPLY",modelUsed:"ollama/local",onDevice:true,files:[],context:[]});
+    const bin=path.join(workspaceDir,"continuity-bin"),called=path.join(workspaceDir,"continuity-prompts");await mkdir(bin);
+    await writeFile(path.join(bin,"codex"),`#!${process.execPath}
+const fs=require("node:fs"),file=${JSON.stringify(called)},old=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,"utf8")):[];
+old.push(fs.readFileSync(0,"utf8"));fs.writeFileSync(file,JSON.stringify(old));
+const text=${JSON.stringify(["Retained early decision",JSON.stringify({answer:"Continued on the new model"})])}[old.length-1]||"unexpected";
+console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text}}));console.log(JSON.stringify({type:"turn.completed"}));`,{mode:0o755});
+    vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST","127.0.0.1:1");
+    try{
+      const a=await canonicalAsk("Continue that","codex");
+      expect(a.conversation.id).toBe(id);expect(a.modelUsed).toBe("codex");
+      const prompts=JSON.parse(await readFile(called,"utf8")) as string[];
+      expect(prompts).toHaveLength(2);expect(prompts[0]).toContain("Old decision 0");
+      expect(prompts[1]).toContain("Retained early decision");expect(prompts[1]).toContain("tail-15");
+      expect(prompts.join("")).not.toContain("LOCAL ONLY SECRET FIXTURE");
+      expect((await ok("GET","/api/conversations")).conversations).toHaveLength(1);
+    }finally{vi.unstubAllEnvs();}
+  });
+
+  it("does not invoke an optional web search before the Home model requests it",async()=>{
+    const prompts=await fakeHomeModel([JSON.stringify({answer:"No lookup needed."})]);
+    try {
+      const a=await canonicalAsk("Say hello","claude",{web:"claude"});
+      expect(a.reply).toBe("No lookup needed.");expect(a.web).toBeUndefined();expect(await prompts()).toHaveLength(1);
+    } finally {vi.unstubAllEnvs();}
+  });
+
+  it("stops before another model dispatch after memory changes during LLM-requested retrieval",async()=>{
+    const prompts=await fakeHomeModel([JSON.stringify({tool:"search_memory",query:"daily journal"})]);
+    const adapter=ctx.memoryHub.active,original=adapter.search.bind(adapter);
+    const search=vi.spyOn(adapter,"search").mockImplementationOnce(async(...args)=>{
+      const hits=await original(...args);await ctx.memoryHub.switchSystem("llm-wiki");return hits;
+    });
+    try {
+      const response=await canonicalCall("daily journal","claude");
+      expect(response.status).not.toBe(200);expect(await prompts()).toHaveLength(1);
+      expect((await homeState()).turns).toHaveLength(0);
+      expect((await homeState()).draft.value).toBe("daily journal");
+    } finally {search.mockRestore();vi.unstubAllEnvs();}
+  });
+
+  it("requires an actual LLM dashboard tool choice rather than a keyword",async()=>{
+    const prompts=await fakeHomeModel([JSON.stringify({answer:"A dashboard is a display."}),JSON.stringify({tool:"create_dashboard"})]);
+    try {
+      const a=await canonicalAsk("What is a dashboard?","claude");
+      expect(a.generatedDashboard).toBeUndefined();expect(a.reply).toContain("display");
+      const b=await canonicalAsk("Build a dashboard","claude");
+      expect(b.generatedDashboard).toBeDefined();expect(await prompts()).toHaveLength(2);
+    } finally {vi.unstubAllEnvs();}
   });
 
   it("sends the key of its own errors along, and none for anyone else's", async () => {
@@ -830,6 +1281,8 @@ describe("memory", () => {
 
     const { proposal } = await ok("POST", "/api/memory/reject", { proposalId: outdated });
     expect(proposal).toMatchObject({ id: outdated, status: "rejected" });
+    // The app asks for this again and again, and shows only what waits.
+    expect([(await ok("GET", "/api/bootstrap")).memoryProposals, (await ok("GET", "/api/memory/status")).proposals]).toEqual([[], []]);
     const { statuses } = await ok("GET", "/api/memory/status");
     expect(statuses[0]).toMatchObject({ kind: "memory-forest", pendingProposals: 0 });
     for (const action of ["reject", "commit"]) {
@@ -876,6 +1329,9 @@ describe("scheduler", () => {
     expect(nightly.job.lastStatus).toBe("ok");
     const evaluation = await ok("POST", "/api/scheduler/retrieval_eval/run");
     expect(evaluation.run).toMatchObject({ status: "ok", metrics: { hit5Pct: 100 } });
+    const activity=await ok("GET","/api/activity");
+    expect(activity.recent).toEqual(expect.arrayContaining([expect.objectContaining({kind:"job",jobRunId:evaluation.run.id,status:"done"})]));
+    expect((await call("POST","/api/scheduler/retrieval_eval/runs/"+evaluation.run.id+"/stop")).status).toBe(409);
 
     expect((await ok("GET", "/api/scheduler/retrieval_eval/runs")).runs).toMatchObject([{ jobId: "retrieval_eval", metrics: { top1Pct: expect.any(Number) } }]);
     expect((await call("GET", "/api/scheduler/missing/runs")).status).toBe(404);
@@ -975,6 +1431,26 @@ describe("security and Reprise", () => {
     expect((await ask("/api/memory/search?q=zebrasecret")).hits).toHaveLength(0);
     expect(JSON.stringify(ctx.db.listRecords())).not.toContain("zebrasecret");
     expect((await readdir(workspaceDir)).filter((name) => name.includes("reprise-sample"))).toEqual([]);
+  });
+
+  it("counts what Reprise saw in the morning for that day here, and not for the one before in UTC", async () => {
+    vi.stubEnv("TZ", "Asia/Seoul");
+    const source = new DatabaseSync(path.join(workspaceDir, "synthetic-reprise.db"));
+    try {
+      source.exec("CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT)");
+      source.prepare("INSERT INTO moments VALUES ('m1', ?, 'Editor', 'Plan', 'Heron', 'screen')").run(Date.parse("2030-01-02T08:30:00+09:00") / 1000);
+      expect((await importLibrary({ sourcePath: path.join(workspaceDir, "synthetic-reprise.db") })).report).toMatchObject({ indexedInMemory: 1, errors: [] });
+      await ok("POST", "/api/reprise/migrate", { sampleJsonl: JSON.stringify({ app_name: "Editor", window_title: "Plan B", ocr_text: "Osprey", captured_at: "2030-01-01T23:30:00Z" }) });
+      const entries = await ctx.memoryHub.timeline({ since: "2030-01-01" });
+      expect(new Set(entries.map(({ title }) => title))).toEqual(new Set(["Plan", "Plan B"]));
+      expect(new Set(entries.map(({ date }) => date))).toEqual(new Set(["2030-01-02"]));
+      expect(entries.map(({ excerpt }) => excerpt).join()).toContain("2030-01-02T08:30:00.000+09:00");
+      // The record itself keeps the moment as it was.
+      expect(ctx.db.listRecords({ type: "capture" }).map(({ startAt }) => startAt)).toEqual(["2030-01-01T23:30:00.000Z", "2030-01-01T23:30:00.000Z"]);
+    } finally {
+      vi.unstubAllEnvs();
+      source.close();
+    }
   });
 
   it.each(["memory-forest", "llm-wiki"] as const)("refreshes native Reprise text without duplicate search pages (%s)", async (kind) => {
@@ -1151,6 +1627,14 @@ describe("security and Reprise", () => {
 });
 
 describe("settings", () => {
+  it("keeps completed onboarding through a General reset but clears it for reset all",async()=>{
+    await ok("PATCH","/api/settings",{general:{onboardingCompleted:true,language:"ko"}});
+    const section=(await ok("POST","/api/settings/reset",{section:"general"})).settings;
+    expect(section.general).toMatchObject({onboardingCompleted:true,language:"system"});
+    expect((await ok("GET","/api/bootstrap")).settings.general.onboardingCompleted).toBe(true);
+    const all=(await ok("POST","/api/settings/reset")).settings;
+    expect(all.general.onboardingCompleted).toBe(false);
+  });
   it("saves changes that apply at once and after a restart", async () => {
     const { settings } = await ok("PATCH", "/api/settings", {
       appearance: { accent: "green" }, privacy: { excludeApps: ["Diary"] }, memory: { activeSystem: "llm-wiki" },
@@ -1182,7 +1666,7 @@ describe("settings", () => {
     const other = await createSolumContext({ workspaceDir, port: 0 });
     const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-wiki-"));
     const inOther = async (name: string, args = {}) => ((await handleMcpRequest(
-      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, other, "stdio",
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: AGENT_META } }, other, "stdio",
     )) as { result: { structuredContent: any } }).result.structuredContent;
     try {
       await ok("PATCH", "/api/settings", { memory: { activeSystem: "llm-wiki" }, connections: { captureIntervalSec: 33 } });
@@ -1215,7 +1699,7 @@ describe("settings", () => {
       expect((await ask("/api/memory/search?q=heron")).hits[0].scores).toEqual({ keyword: 1, hierarchy: 0, rerank: 1 });
       await ok("PATCH", "/api/settings", { memory: { defaultSearchLimit: 2, retrievalMode: "vector", rerank: false, embeddingModel: "bge-m3" } });
       const agent = (await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
-        name: "memory_search", arguments: { query: "heron" },
+        name: "memory_search", arguments: { query: "heron" }, _meta: AGENT_META,
       } }, ctx, "stdio") as { result: { structuredContent: { hits: { scores: object }[] } } }).result.structuredContent.hits;
       expect(agent.map(({ scores }) => scores)).toEqual([{ keyword: 1 }, { keyword: expect.any(Number) }]);
       expect((await ok("GET", "/api/memory/status")).vectors).toMatchObject({ model: "bge-m3", ready: 0, problem: expect.stringContaining("not running") });
@@ -1295,8 +1779,9 @@ describe("settings", () => {
       expect((await call("DELETE", "/api/memory/plugins/one-file")).status).toBe(409);
 
       // An agent's own process uses the same pages, and only proposes.
+      forestGrantsOf(other.db).grant(TEST_AGENT, { scope: { kind: "all" }, mode: "propose", agentName: TEST_AGENT });
       const propose = async () => (await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
-        name: "memory_propose_write", arguments: { path: "02-ltm/a.md", layer: "ltm", content: "# A" },
+        name: "memory_propose_write", arguments: { path: "02-ltm/a.md", layer: "ltm", content: "# A" }, _meta: AGENT_META,
       } }, other, "stdio") as { result: { isError: boolean } }).result;
       expect((await propose()).isError).toBe(false);
       const { proposals } = await ok("GET", "/api/memory/status");
@@ -1332,8 +1817,9 @@ describe("settings", () => {
     const started = await createSolumContext({ workspaceDir, port: 0 });
     try {
       const page = { path: "topics/a.md", layer: "wiki", content: "# A" };
+      forestGrantsOf(started.db).grant(TEST_AGENT, { scope: { kind: "all" }, mode: "propose", agentName: TEST_AGENT });
       const propose = async () => (await handleMcpRequest(
-        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: page } }, started, "stdio",
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: page, _meta: AGENT_META } }, started, "stdio",
       )) as { result: { isError: boolean; content: { text: string }[] } };
       expect((await propose()).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("cannot be reached") }] });
       expect(started.memoryHub.unavailableDir()).toBe(dirPath);
@@ -1390,7 +1876,7 @@ describe("settings", () => {
   it("refuses bad values and settings that do nothing yet, and then saves none of the change", async () => {
     const before = await ok("GET", "/api/settings");
     for (const [patch, reason] of [
-      [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be one of"],
+      [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be a preset or #RRGGBB."],
       [{ appearance: { theme: "dark" }, general: { launchAtLogin: true } }, "general.launchAtLogin cannot be changed yet"],
       [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
     ] as const) {
@@ -1417,11 +1903,11 @@ describe("settings", () => {
     expect((await tool("memory_propose_write", { path: "02-ltm/a.md", layer: "ltm", content: "x" })).result.structuredContent.proposal.status).toBe("pending");
     expect((await tool("db_query", {})).result.isError).toBe(false);
     await ok("PATCH", "/api/settings", { privacy: { gateStrictness: "standard" } });
-    expect((await tool("db_create_record", { type: "task", title: "From agent" })).result.isError).toBe(false);
+    expect((await tool("db_create_record", { type: "task", title: "From agent" })).result.structuredContent.status).toBe("waiting");
   });
 
   it("lets agents change appearance only, and audits the rest", async () => {
-    const dark = await tool("settings_update", { patch: { appearance: { theme: "dark" } } });
+    const dark = await allowed("settings_update", { patch: { appearance: { theme: "dark" } } });
     expect(dark.result.structuredContent.settings.appearance.theme).toBe("dark");
     expect((await tool("settings_get", { section: "appearance" })).result.structuredContent.settings)
       .toEqual({ appearance: dark.result.structuredContent.settings.appearance });
@@ -1450,6 +1936,10 @@ describe("models", () => {
     expect((await call("POST", "/api/chat", { message: "Is it open?", modelId: "solum-local", web: "solum-local" })).data.error).toContain("Choose Claude or Codex");
     expect((await call("POST", "/api/chat", { message: "Is it open?", web: true })).status).toBe(400);
     expect((await ok("GET", "/api/conversations")).conversations).toEqual([]);
+    const shared=await canonicalCall("Is it open?","solum-local",{web:"solum-local"});
+    expect(shared.status).toBe(502);expect(shared.data.error).toContain("Choose Claude or Codex");
+    expect((await homeState()).turns).toEqual([]);
+    expect((await homeState()).draft.value).toBe("Is it open?");
   });
 
   it("asks Auto when the user turned it on, and shows what it did", async () => {
@@ -1459,13 +1949,16 @@ describe("models", () => {
       .toMatchObject({ available: false, note: "None of the models Auto may ask is available." });
     await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["not-installed", "solum-local"] } });
     expect((await ok("GET", "/api/bootstrap")).models.find((model: { id: string }) => model.id === "auto"))
-      .toMatchObject({ available: true, note: expect.stringContaining("It may ask Solum Local.") });
+      .toMatchObject({ available: false, note: "None of the models Auto may ask is available." });
 
     const answer = await ok("POST", "/api/chat", { message: "Which notes mention the launch?" });
     expect(answer).toMatchObject({
       modelUsed: "solum-local",
       routing: { task: "quick_lookup", skipped: [{ model: "not-installed", reason: "It is not available." }] },
     });
+    const shared=await canonicalAsk("Which notes mention the launch?","auto");
+    expect(shared).toMatchObject({modelUsed:"solum-local",reply:NO_AI_TEXTS.none,routing:{task:"quick_lookup",skipped:[{model:"not-installed",reason:"It is not available."}]}});
+    expect((await homeState()).turns.at(-1).routing).toEqual(shared.routing);
     expect((await call("POST", "/api/chat", { message: "Hi", modelId: "not-installed" })).status).toBe(502);
     expect((await call("GET", "/api/models/solum-local/sign-in", undefined, { "X-Solum-Request": "1" })).status).toBe(404);
     const { totals, calls, daily, budget } = await ok("GET", "/api/usage?days=7");
@@ -1500,6 +1993,12 @@ describe("Quota", () => {
       const usage = await ok("GET", "/api/usage");
       expect(usage.quota).toEqual([{ model: "claude", reserve: 10, why: answer.routing.why[0] }, { model: "codex", reserve: 10, why: { key: expect.stringContaining("has not reported lately") } }]);
       expect(usage.calls[0]).toMatchObject({ mode: "quota", why: answer.routing.why });
+      // Hybrid Auto+Quota is also a legitimate selection mode; its actual
+      // provider differs from the mode name but stays within the chosen list.
+      const blended=await ok("POST","/api/chat",{message:"Hi",modelId:"auto_quota"});
+      expect(["claude","codex"]).toContain(blended.modelUsed);
+      expect(blended.routing.mode).toBe("auto_quota");
+      expect((await ok("GET","/api/usage")).calls[0]).toMatchObject({mode:"auto_quota",model:blended.modelUsed});
 
       expect((await call("POST", "/api/chat", { message: "Hi", effort: "most" })).status).toBe(400);
       for (const wrong of [{ tierModels: { claude: { top: "--mcp-config x" } } }, { reserves: { claude: 91 } }, { roles: { chat: { min: "top", max: "light" } } }]) expect((await call("PATCH", "/api/settings", { models: wrong })).status).toBe(400);
@@ -1596,13 +2095,20 @@ describe("chats", () => {
       expect((await call("PATCH", `/api/conversations/${id}`, { title: "" })).status).toBe(400);
       expect((await ok("GET", "/api/conversations?q=private")).conversations).toMatchObject([{ id }]);
       expect((await ok("GET", "/api/conversations?q=nothing")).conversations).toEqual([]);
-      // Deleted in another window while the model was answering.
-      const search = ctx.memoryHub.search.bind(ctx.memoryHub);
-      vi.spyOn(ctx.memoryHub, "search").mockImplementationOnce(async (...args) => {
+      // Deleted in another window while the actual fake CLI is replying.
+      // No dependency on an eager private-memory lookup (now intentionally absent).
+      const started=path.join(bin,"held-started"),release=path.join(bin,"held-release");
+      await writeFile(path.join(bin,"claude"),`#!${process.execPath}
+const fs=require("node:fs");fs.readFileSync(0,"utf8");fs.writeFileSync(${JSON.stringify(started)},"started");
+const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)})){clearInterval(timer);console.log(JSON.stringify({type:"result",result:"Late fixture reply"}));}},10);
+setTimeout(()=>{clearInterval(timer);process.exit(9);},2500).unref();`,{mode:0o755});
+      const pending=call("POST", "/api/chat", { message: "Late", modelId: "claude", conversationId: id });
+      try {
+        for(let i=0;i<100&&!await readFile(started,"utf8").catch(()=>"");i++)await new Promise(resolve=>setTimeout(resolve,10));
+        expect(await readFile(started,"utf8")).toBe("started");
         await ok("DELETE", `/api/conversations/${id}`);
-        return search(...args);
-      });
-      expect((await call("POST", "/api/chat", { message: "Late", modelId: "claude", conversationId: id })).status).toBe(409);
+      } finally {await writeFile(release,"go");}
+      expect((await pending).status).toBe(409);
       expect((await ok("GET", "/api/conversations")).conversations).toEqual([]);
       expect((await call("DELETE", `/api/conversations/${id}`)).status).toBe(404);
     } finally {
@@ -1724,6 +2230,45 @@ describe("backups", () => {
     second.db.close();
     await rm(base, { recursive: true, force: true });
   });
+
+  it("keep agents out after a restore when the user has shut them out since, though the backup lets them in", async () => {
+    const base = await mkdtemp(path.join(os.tmpdir(), "solum-narrower-")), workspaceDir = path.join(base, "workspace"), folder = path.join(base, "backups");
+    const run = async (work: (on: string, here: Awaited<ReturnType<typeof createSolumContext>>) => Promise<void>) => {
+      const here = await createSolumContext({ workspaceDir, finishRestore: true, port: 0 });
+      const running = createSolumServer(here);
+      await new Promise<void>((resolve) => running.listen(0, "127.0.0.1", resolve));
+      try { await work(`http://127.0.0.1:${here.port}`, here); } finally { running.closeAllConnections(); await new Promise((done) => running.close(done)); here.db.close(); }
+    };
+    const send = async (url: string, method: string, body?: unknown) => {
+      const response = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+      return { status: response.status, data: await response.json() };
+    };
+    // A read that is open to any agent once access for agents is on. Memory pages ask for a grant of the agent since #524, and this is about the switch.
+    const agent = (on: string) => send(`${on}/mcp`, "POST", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "usage_status", arguments: {} } });
+    try {
+      await run(async (on, here) => {
+        await send(`${on}/api/settings`, "PATCH", { advanced: { backupDir: folder }, connections: { repriseCaptureEnabled: true } });
+        expect((await agent(on)).data.result).toBeTruthy();
+        const { backup } = (await send(`${on}/api/backups`, "POST")).data;
+        await send(`${on}/api/settings`, "PATCH", { connections: { mcpServerEnabled: false, repriseCaptureEnabled: false } });
+        expect((await agent(on)).data.error.message).toContain("switched off access for agents");
+        expect((await send(`${on}/api/backups/restore`, "POST", { workspace: here.workspaceDir, folder, name: backup.name, digest: backup.digest, confirm: true })).data.restore).toMatchObject({ done: false });
+      });
+      await run(async (on, here) => {
+        expect((await send(`${on}/api/backups`, "GET")).data.restore).toMatchObject({ done: true, settingsKept: ["connections.mcpServerEnabled", "connections.repriseCaptureEnabled"] });
+        expect((await agent(on)).data.error.message).toContain("switched off access for agents");
+        expect((await send(`${on}/api/bootstrap`, "GET")).data.settings.connections).toMatchObject({ mcpServerEnabled: false, repriseCaptureEnabled: false });
+        // Everything that solumd has made is decided about.
+        // SQLite has some of its own for the search index.
+        const tables = here.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map(({ name }) => name as string).filter((name) => !/^(sqlite|search_index)_/.test(name));
+        expect(tables.length).toBeGreaterThan(20);
+        expect(tables.filter((name) => !Object.hasOwn(RESTORED.tables, name)), "Say in RESTORED what a restore does with these").toEqual([]);
+        // The user's yes is one, after the restore too.
+        await send(`${on}/api/settings`, "PATCH", { connections: { mcpServerEnabled: true } });
+        expect((await agent(on)).data.result).toBeTruthy();
+      });
+    } finally { await rm(base, { recursive: true, force: true }); }
+  });
 });
 
 describe("the workspace that the app shows", () => {
@@ -1744,6 +2289,38 @@ describe("the workspace that the app shows", () => {
     // Other programs of the user do not show one.
     expect((await ok("POST", "/api/records", { type: "note", title: "A script" })).record.title).toBe("A script");
   });
+});
+
+it("owned automatic meeting completion exposes only status and one durable notice claim, not transcript publication",async()=>{
+  await ok("PATCH","/api/settings",{privacy:{meetingAutoSummary:"solum-local"}});
+  const {record,lease}=await ok("POST","/api/recording",{title:"Synthetic completion"});
+  await ok("POST","/api/recording/audio",{lease,offset:0,contentBase64:Buffer.from([0,0,0,0]).toString("base64")});
+  const ended=(await ok("POST","/api/recording/end",{lease,completed:true},ASKED)).record;
+  const endpoint=`/api/records/${record.id}/auto-summary`;
+  expect((await ok("GET",endpoint)).completion).toMatchObject({state:"waiting_transcript"});
+  expect((await call("POST",endpoint,{text:"unverified fixture"})).status).toBe(405);
+  const file=ended.attachments[0], digest=createHash("sha256").update(await readFile(path.join(workspaceDir,file.relativePath))).digest("hex");
+  const owner=new MeetingCompletion(ctx.db), ticket=(await owner.claim(record.id,digest,true))!;
+  expect(ticket).toBeTruthy();
+  expect(owner.complete(ticket,{version:1,status:"transcribed",text:"We decided to ship the synthetic fixture."},true)?.state).toBe("done");
+  expect((await ok("GET",endpoint)).completion).toMatchObject({state:"done"});
+  expect(JSON.stringify((await ok("GET",endpoint))).includes(ticket.claim)).toBe(false);
+  const notices=(await ok("GET","/api/notices")).notices.filter((item:{kind:string})=>item.kind==="meeting_summary");
+  expect(notices).toMatchObject([{recordId:record.id,title:"Synthetic completion"}]);
+  expect(await ok("POST",endpoint+"/notice",{})).toEqual({claimed:true});
+  expect(await ok("POST",endpoint+"/notice",{})).toEqual({claimed:false});
+  expect((await ok("POST",endpoint+"/cancel",{})).completion.state).toBe("done");
+});
+
+it("does not enroll automatic meeting completion for interrupted or legacy manual stop",async()=>{
+  await ok("PATCH","/api/settings",{privacy:{meetingAutoSummary:"solum-local"}});
+  for(const flag of [undefined,false,true]){
+    const {record,lease}=await ok("POST","/api/recording",{title:"Synthetic partial"});
+    await ok("POST","/api/recording/audio",{lease,offset:0,contentBase64:Buffer.from([0,0,0,0]).toString("base64")});
+    const ended=(await ok("POST","/api/recording/end",{lease,...(flag!==undefined?{completed:flag}:{})})).record;
+    expect(ended.attachments).toHaveLength(1);
+    expect((await ok("GET",`/api/records/${record.id}/auto-summary`)).completion).toBeNull();
+  }
 });
 
 describe("notices", () => {
@@ -1776,11 +2353,26 @@ describe("harness", () => {
     expect(await preview({})).not.toContain("Show the code.");
     expect((await call("POST", "/api/harness/preview", { model: "claude", task: "local_private" })).status).toBe(400);
     expect((await ok("GET", `/api/harness/versions?ids=${coding.id},999,x`)).versions).toEqual([coding]);
-    // Solum makes a dashboard itself, so no rules went to the chosen model.
-    const made = await ok("POST", "/api/chat", { message: "Build a dashboard for my code", modelId: "claude" });
-    expect(made.modelUsed).toBe("solum-local");
-    expect(made).not.toHaveProperty("rules");
-    expect((await ok("GET", `/api/conversations/${made.conversation.id}`)).turns[0]).not.toHaveProperty("rules");
+    // A canonical model decision uses the current standing rules and records
+    // their versions. It is never permitted to invoke a real provider here.
+    const bin=path.join(workspaceDir,"harness-bin"),sent=path.join(workspaceDir,"harness-prompt");await mkdir(bin);
+    await writeFile(path.join(bin,"claude"),`#!${process.execPath}
+const fs=require("node:fs"),args=process.argv.slice(2);const file=args[args.indexOf("--system-prompt-file")+1];
+fs.writeFileSync(${JSON.stringify(sent)},fs.readFileSync(file,"utf8")+String.fromCharCode(10)+fs.readFileSync(0,"utf8"));
+console.log(JSON.stringify({type:"result",result:JSON.stringify({answer:"Fixture coded response."})}));`,{mode:0o755});
+    vi.stubEnv("PATH",bin);
+    const answered=await canonicalAsk("Write Python code for this fixture","claude");
+    expect(answered.modelUsed).toBe("claude");expect(answered.reply).toBe("Fixture coded response.");
+    expect(answered.rules).toContain(coding.id);expect(await readFile(sent,"utf8")).toContain("Call me J.");
+    expect(await readFile(sent,"utf8")).toContain("Show the code.");
+    expect((await homeState()).turns[0].rules).toEqual(answered.rules);
+    // Old direct API retains the explicit local dashboard behavior without
+    // ever dispatching the chosen external CLI or associating model rules.
+    const beforeDashboard=await readFile(sent,"utf8");
+    const made=await ok("POST","/api/chat",{message:"Build a dashboard for my code",modelId:"claude"});
+    expect(made.modelUsed).toBe("solum-local");expect(made).not.toHaveProperty("rules");
+    expect((await ok("GET",`/api/conversations/${made.conversation.id}`)).turns[0]).not.toHaveProperty("rules");
+    expect(await readFile(sent,"utf8")).toBe(beforeDashboard);
 
     await ok("POST", `/api/harness/versions/${version.id}/restore`);
     expect((await ok("GET", "/api/harness/versions?scope=global")).versions.map(({ text }: { text: string }) => text))
@@ -1816,12 +2408,12 @@ describe("MCP", () => {
     expect((await tool("memory_timeline")).result.isError).toBe(false);
     expect((await tool("db_query", { type: "task" })).result.structuredContent.records.length).toBeGreaterThan(0);
     expect((await tool("scheduler_list")).result.structuredContent.jobs).toHaveLength(5);
-    expect((await tool("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
+    expect((await allowed("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
   });
 
   it("serves 2026-07-28 requests with server/discover and per-request _meta, and keeps the initialize handshake for older revisions", async () => {
     const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
-    const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const meta = { [VERSION]: "2026-07-28", [CAPS]: {}, [CLIENT_INFO_KEY]: { name: TEST_AGENT, version: "1" } };
     const serverInfo = { name: "solum", version: "0.1.0" };
     const capabilities = { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } };
     const modernHeaders = (method: string, params?: unknown) => {
@@ -1840,7 +2432,7 @@ describe("MCP", () => {
     };
     const discovered = await modern("server/discover", { _meta: meta });
     expect(discovered.result).toMatchObject({
-      resultType: "complete", supportedVersions: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], capabilities,
+      resultType: "complete", supportedVersions: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], capabilities: { ...capabilities, resources: { subscribe: true, listChanged: true } },
       _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private",
     });
     // 2026-07-28 works without initialize or a session id, on both transports.
@@ -1898,14 +2490,14 @@ describe("MCP", () => {
     const check = await checkMcpServer(endpoint);
     expect(check).toMatchObject({
       ok: true, protocolVersion: "2026-07-28", server: { name: "solum", version: "0.1.0" },
-      capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } }, toolsTruncated: false,
+      capabilities: { tools: { listChanged: false }, resources: { subscribe: true, listChanged: true }, prompts: { listChanged: false } }, toolsTruncated: false,
     });
     expect(check.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining(["memory_search", "timeline_window"]));
   });
 
   it("validates 2026-07-28 Streamable HTTP headers against the request body", async () => {
     const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
-    const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const meta = { [VERSION]: "2026-07-28", [CAPS]: {}, [CLIENT_INFO_KEY]: { name: TEST_AGENT, version: "1" } };
     const body = (method: string, params: unknown, id: number | string = 1) => ({ jsonrpc: "2.0", id, method, params });
     const base = { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" };
     const headers = (extra: Record<string, string> = {}) => ({ ...base, ...extra });
@@ -2044,13 +2636,13 @@ describe("MCP", () => {
   });
 
   it("gives agents the address of the bridge while the user wants that, and tells when one has come through it", async () => {
-    const shown = async () => { const { grokBotMcpConfig, grokBotBridge, agentServices } = await ok("GET", "/api/bootstrap"); return { url: grokBotMcpConfig.mcpServers.solum.url, hint: agentServices[0].configHint, ...grokBotBridge }; };
+    const shown = async () => { const { grokBotMcpConfig, grokBotBridge, agentServices } = await ok("GET", "/api/bootstrap"); return { url: grokBotMcpConfig.mcpServers.solum.url, grok:agentServices.find((a:{id:string})=>a.id==="grok-bot"), ...grokBotBridge }; };
     const here = `http://127.0.0.1:${ctx.port}/mcp`, there = "http://127.0.0.1:47822/mcp";
-    expect(await shown()).toEqual({ url: here, hint: expect.stringContaining(here), command: `ssh -N -L 127.0.0.1:47822:127.0.0.1:${ctx.port} user@solum-host` });
+    expect(await shown()).toMatchObject({ url: here, grok:{connected:false,status:"unavailable",route:"unverified",description:expect.stringContaining("not a Grok account connection")}, command: `ssh -N -L 127.0.0.1:47822:127.0.0.1:${ctx.port} user@solum-host` });
     await ok("PATCH", "/api/settings", { connections: { tailscaleBridgeEnabled: true } });
     await rpc("ping");
     // Saved, and nothing has come through a tunnel yet.
-    expect(await shown()).toMatchObject({ url: there, hint: expect.stringContaining(there) });
+    expect(await shown()).toMatchObject({ url: there, grok:{connected:false,status:"unavailable"} });
     expect(await shown()).not.toHaveProperty("seenAt");
     // The tunnel ends here as it is, so the address is still the one on the VM.
     const answer = await new Promise<string>((resolve, reject) => {
@@ -2061,7 +2653,8 @@ describe("MCP", () => {
       request.on("error", reject).end(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }));
     });
     expect(JSON.parse(answer)).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
-    expect(Date.now() - Date.parse((await shown()).seenAt)).toBeLessThan(5000);
+    const observed=await shown();expect(Date.now() - Date.parse(observed.seenAt)).toBeLessThan(5000);
+    expect(observed.grok).toMatchObject({connected:false,status:"unavailable"});
   });
 
   it("opens what an agent has found: records, the timeline, meetings and the usage, a part at a time", async () => {
@@ -2306,7 +2899,7 @@ describe("MCP", () => {
   });
 
   it("tags created records and stdio callers as agent_service", async () => {
-    const created = await tool("db_create_record", { type: "task", title: "From agent", provenance: "user_direct" });
+    const created = await allowed("db_create_record", { type: "task", title: "From agent", provenance: "user_direct" });
     expect(created.result.structuredContent.record.provenance).toBe("agent_service");
     const denied = await handleMcpRequest(
       { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_commit_write", arguments: { proposalId: "none" } } },
@@ -2332,8 +2925,11 @@ describe("external agent connections", () => {
     expect(names).toContain("db_search");
     expect(names).toContain("scheduler_list");
     expect(check.error).toBeUndefined();
-    // Checking a server runs no tool and writes nothing.
-    expect(ctx.db.listAudit()).toHaveLength(0);
+    // Checking a server runs no tool. Solum's own endpoint also answers the probe's resources/list as the client
+    // "solum", which has no Memory Forest grant (#524): that refusal is the one audit entry and asks the user once.
+    expect(ctx.db.listAudit()).toMatchObject([{ allowed: false, action: "agent_service_call", target: "resources/list", actor: "mcp_http" }]);
+    expect(ctx.db.listAudit()[0]).toMatchObject({ summary: expect.stringContaining("agent solum"), reason: expect.stringContaining("no grant") });
+    expect((await ok("GET", "/api/forest-grants")).prompts).toMatchObject([{ agentId: "solum", state: "asked" }]);
   });
 
   it("refuses a non-http endpoint and reports one that cannot be reached", async () => {

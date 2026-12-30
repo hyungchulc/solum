@@ -15,15 +15,15 @@ const KEPT_MS = 24 * 60 * 60 * 1000;
 interface Chat { id: number; type: string; first_name?: string; last_name?: string; username?: string }
 interface Update { update_id: number; message?: { message_id: number; date: number; text?: string; chat: Chat; from?: { id: number; is_bot: boolean } } }
 
-/** Parts that Telegram takes, cut at the end of a line or a word where there is one. */
-export function messageParts(text: string): string[] {
+/** Parts that a messenger takes, cut at the end of a line or a word where there is one. */
+export function messageParts(text: string, max = MAX_TEXT): string[] {
   const parts: string[] = [];
   let rest = text.trim();
-  while (rest.length > MAX_TEXT) {
-    const head = rest.slice(0, MAX_TEXT + 1);
-    const cut = [head.lastIndexOf("\n"), head.lastIndexOf(" ")].find((at) => at > MAX_TEXT / 2)
+  while (rest.length > max) {
+    const head = rest.slice(0, max + 1);
+    const cut = [head.lastIndexOf("\n"), head.lastIndexOf(" ")].find((at) => at > max / 2)
       // Never between the two halves of one character.
-      ?? (/[\uD800-\uDBFF]/.test(rest[MAX_TEXT - 1]!) ? MAX_TEXT - 1 : MAX_TEXT);
+      ?? (/[\uD800-\uDBFF]/.test(rest[max - 1]!) ? max - 1 : max);
     parts.push(rest.slice(0, cut).trimEnd());
     rest = rest.slice(cut).trimStart();
   }

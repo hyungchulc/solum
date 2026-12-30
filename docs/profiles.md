@@ -1,17 +1,17 @@
 # Project profiles
 
 Issue #187. Different projects need different setups: a work project may use only certain models and tools, and its memory may
-need to stay separate. A project profile is a named set of those choices. A chat goes under one profile, and a folder can be bound
-to one.
+need to stay separate. A project profile is a named set of those choices. Each message goes under one profile, the shared Home
+conversation goes on under the profile of its last message until another is chosen, and a folder can be bound to one.
 
 The storage and the rule of inheritance are in `packages/core/src/profiles/projectProfiles.ts`, what a chat with a profile may do
 in `profileInUse.ts`, files and what the app shows in `profileFile.ts`, and the routes in `packages/daemon/src/profiles.ts`.
 
 ## In the app
 
-- **Below the message**, once there is a profile besides the default one, a list chooses the profile of the chat. A line says what
-  it changes. Folders that are bound to a profile are in the same list. The choice stays for new chats in this workspace on this
-  computer, also after a restart.
+- **In the shared Home composer**, once there is a profile besides the default one, a list chooses the profile for the next
+  message. A line says what it changes. The conversation goes on under the profile of its last message until another is chosen.
+  The choice stays for this workspace on this computer, also after a restart.
 - **Settings, Profiles** makes, copies, renames and deletes profiles, binds folders, and exports and imports them. Each setting
   says whether it is as in Settings, from this profile (with a reset) or from the one that it is based on. What does not work here
   is listed on top, such as a model that Settings does not let Auto ask, or a server that is switched off.
@@ -41,14 +41,15 @@ digest, which stands for all that it sets, also through the profiles that it is 
 not the same any more, looks again right before each request to a model and each call of a tool, and then sends nothing more. A call that is under way when the profile is changed or deleted ends at once, and
 the chat says that it may have done something.
 
-**The profile stays with the chat.** Each message keeps the ID, the name and the digest of its profile, and the chat the last one.
-An earlier chat opens with its own profile, and an answer says when that was changed or deleted since. When the user goes on under
-another profile, messages from the other ones do not go along, because an answer can repeat what this profile must not see.
-Imported chats go along under any profile. After a profile is deleted its chats stay, and a new message in one is refused until
-the user has chosen another profile. A message that waits for a connection waits with its profile. It is held, and not sent, when
-that was changed or deleted since, or when the chat went on under another one. A model that answers here in place of a service is
-one that the profile uses. Chats under a profile that reads no memory, another one or only a folder do not go into a Memory Forest
-that takes every chat; with a forest that takes marked chats, the user can still mark them.
+**The profile stays with the conversation as it goes on and with each message.** Each message keeps the ID, the name and the
+digest of its profile, and the conversation the last one. A later message goes on under the last profile unless the app names
+another, and an answer says when that profile was changed or deleted since. When the user goes on under another profile, messages
+from the other ones do not go along, because an answer can repeat what this profile must not see. Imported messages go along under
+any profile. After a profile is deleted its messages stay, and a new message is refused until the user has chosen another profile.
+A message that waits for a connection waits with its profile. It is held, and not sent, when that was changed or deleted since, or
+when the conversation went on under another one. A model that answers here in place of a service is one that the profile uses.
+Messages under a profile that reads no memory, another one or only a folder do not go into a Memory Forest that takes every
+conversation; with a forest that takes marked messages, the user can still mark them.
 
 ## Routes
 
@@ -58,9 +59,10 @@ of `overrides`) · `DELETE /api/profiles/:id?version=` · `PUT` and `DELETE /api
 (`content`, `digest`). `version` is that of the profile as the user saw it; after a change somewhere else the answer is 409. Every
 change is in the audit log.
 
-`POST /api/chat` takes `profile: { id, digest }`. Without it, a chat goes on under its own profile, and a new one goes under the
-profile that its `folder` is bound to, or the default. The app itself never learns the path of a folder that is dropped into it,
-so there the user chooses the folder in the list.
+`POST /api/home/ask` takes `profile: { id, digest }` for the shared Home message. Without it, the conversation goes on under the
+profile that it went on under last, or the default. The same profile fields apply to a draft choice of the app; a profile changed
+or deleted since is refused with 409. `POST /api/chat` (the historical route) takes `profile` as well and otherwise takes the one
+of the chat or the profile that the chat's `folder` is bound to.
 
 ## Not yet
 

@@ -71,3 +71,9 @@ export function readWorkspaceIdentity(workspaceDir: string): WorkspaceIdentity |
 export function hasWorkspaceIdentityFile(workspaceDir: string): boolean {
   return existsSync(workspaceIdentityPath(workspaceDir));
 }
+
+/** A positively pinned identity for this actual workspace folder, not a claim made by a backup. */
+export function pinnedWorkspaceId(workspaceDir: string): string | undefined {
+  const pin = readWorkspaceIdentity(workspaceDir);
+  return pin && canonicalWorkspaceFolder(pin.folder) === canonicalWorkspaceFolder(workspaceDir) ? pin.workspaceId : undefined;
+}

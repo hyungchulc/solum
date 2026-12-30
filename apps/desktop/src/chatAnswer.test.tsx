@@ -1,0 +1,42 @@
+// @vitest-environment jsdom
+import {cleanup,fireEvent,render,screen,within} from '@testing-library/react'
+import {afterEach,expect,it,vi} from 'vitest'
+import {ChatAnswer} from './components/ChatAnswer'
+import {homeTurnFixture} from './homeTestFixture'
+afterEach(()=>{cleanup();vi.restoreAllMocks()})
+const name=(id:string)=>id
+it('renders a normal answer first, copy, and closed metadata without routing strips',()=>{
+  const turn=homeTurnFixture('Hello',{reply:'Hi!',routing:{task:'chat',mode:'manual',reason:'Chosen by you.',skipped:[]},context:['private fixture source']})
+  const {container}=render(<ChatAnswer answer={turn} modelName={name}/>)
+  expect(screen.getByText('Hi!')).toBeTruthy()
+  expect(screen.getByRole('button',{name:'Copy answer'})).toBeTruthy()
+  const details=container.querySelector<HTMLDetailsElement>('.chat-answer-details')!
+  expect(details.open).toBe(false)
+  expect(container.querySelector('.routing-rationale')?.closest('details')).toBe(details)
+  fireEvent.click(details.querySelector('summary')!)
+  expect(details.open).toBe(true)
+  expect(within(details).getByText('Chosen by you.',{exact:false})).toBeTruthy()
+})
+it('makes only matched prose citations interactive, focuses the exact receipt and preserves web link',()=>{
+  const at='2026-12-01T00:00:00Z'
+  const turn=homeTurnFixture('Hello',{reply:'**[R1]** [M1] [1] [R99] `[R1]` [R1](https://example.test/)',recordContext:{sources:[{recordId:'r',type:'note',title:'Record fixture',at,updatedAt:at,cited:true}]},memoryContext:{revision:'1',sources:[{system:'memory-forest',instance:'i',path:'a.md',line:1,title:'Memory fixture'}]},web:{searched:['fixture'],pages:[{number:1,cited:true,title:'Web fixture',url:'https://example.test/web'}]}})
+  const {container}=render(<ChatAnswer answer={turn} modelName={name}/>)
+  const details=container.querySelector<HTMLDetailsElement>('.chat-answer-details')!
+  expect(details.open).toBe(false)
+  expect(screen.queryByRole('button',{name:'[R99]'})).toBeNull()
+  expect(container.querySelector('code')?.textContent).toBe('[R1]')
+  for(const label of ['[R1]','[M1]','[1]']){
+    fireEvent.click(screen.getByRole('button',{name:label}))
+    expect(details.open).toBe(true)
+    expect(document.activeElement?.getAttribute('data-chat-citation')).toBe(label)
+  }
+  expect(screen.getByRole('link',{name:'Web fixture'}).getAttribute('href')).toBe('https://example.test/web')
+})
+it('does not hide an uncertain tool outcome or source-less search warning',()=>{
+  const turn=homeTurnFixture('Hello',{reply:'Answer',web:{searched:['fixture'],pages:[]},tools:[{server:'Fixture',tool:'write',input:{},outcome:'failed',text:'Fixture failure'}]})
+  const {container}=render(<ChatAnswer answer={turn} modelName={name}/>)
+  const details=container.querySelector<HTMLDetailsElement>('.chat-answer-details')!
+  expect(details.open).toBe(false)
+  expect(container.querySelectorAll('.chat-answer-warning')).toHaveLength(2)
+  expect(container.querySelector('.chat-answer-warning')?.closest('details')).toBeNull()
+})

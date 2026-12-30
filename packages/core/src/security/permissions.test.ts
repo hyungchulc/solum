@@ -355,6 +355,19 @@ describe("the log of what features have switches for", () => {
     expect(db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'permission%' ORDER BY name").all().map(({ name }) => name)).toEqual(["permission_audit", "permission_grants"]);
   });
 
+  it("logs a Memory Forest read of an agent with its tool, scope and decision only, and makes no rule", () => {
+    store.noteForestRead("used", "pickle", { tool: "memory_read", scope: "all pages", reason: "Allowed by the Memory Forest grant for agent pickle.", by: "mcp_http" });
+    store.noteForestRead("denied", "muse", { tool: "memory_search", scope: "folders 02-ltm", by: "mcp_stdio" });
+    const [denied, used] = store.listAudit();
+    expect(used).toMatchObject({ event: "used", subject: { kind: "agent", id: "pickle" }, capability: "read_files", target: "memory_read", scope: "all pages", decision: "allow", actor: "mcp_http" });
+    expect(denied).toMatchObject({ event: "denied", subject: { kind: "agent", id: "muse" }, capability: "read_files", target: "memory_search", scope: "folders 02-ltm", decision: "deny", actor: "mcp_stdio" });
+    expect(used.reason).toContain("Allowed by the Memory Forest grant");
+    expect(store.list()).toEqual([]);
+    const { entries } = store.history({ limit: 10 });
+    expect(entries[1]).toMatchObject({ event: "used", subject: "agent:pickle", name: "pickle", capability: "read_files", target: "memory_read", by: "mcp_http" });
+    expect(entries[0]).toMatchObject({ event: "denied", subject: "agent:muse", name: "muse", capability: "read_files", target: "memory_search", by: "mcp_stdio" });
+  });
+
   it("keeps so many uses that nobody can push out what others did, and always the last use of each", () => {
     store.follow([{ id: "agents", name: "", level: "on" }], "user");
     store.noteFeature("used", { id: "mcp:1:find", name: "Mail: find" }, "model"); store.noteFeature("used", { id: "agents", name: "db_query" }, "mcp_stdio");

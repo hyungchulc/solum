@@ -1,5 +1,7 @@
 # Memory plugins
 
+This is about the place where the memory is kept. For commands and panels in the app, see [app plugins](plugins.md).
+
 A memory plugin lets Solum keep its memory somewhere else, such as in a database or in another app's notes. You write where pages are stored. Solum adds proposals, approvals, undo, search and migration on top, the same for every memory.
 
 **A plugin is a program.** Solum runs it with all the rights you have on this computer, so add only plugins you trust. Agents cannot add one.
@@ -43,6 +45,10 @@ If your plugin works with data outside `dataDir`, read its own settings from a f
 - A name with a backslash in it, which macOS and Linux allow, is not listed, because it is no page path on every system.
 - These checks look at the folder just before each step. They keep Solum's own paths inside, but they are no protection against another program that swaps a folder for a link at that same moment. Use a folder that only you and programs you trust can change.
 - The folder is read and written in place: Solum's proposals, approvals and revisions are kept in the workspace, so edits to your files are seen directly. Run `solum-memory-check` against an empty folder (or with the default empty config) because the check expects a new, empty store.
+
+## Use a Mem0 server
+
+[`examples/memory-plugin-mem0`](../examples/memory-plugin-mem0) keeps pages on a Mem0 server that you run yourself, and shows what other agents have saved there. With Mem0's default settings your pages go to OpenAI for that. Read [the guide](memory-mem0.md) first. It also says why there is no such plugin for Honcho or Zep.
 
 ## Check it
 

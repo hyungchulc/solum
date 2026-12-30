@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, apiOf, showWorkspace, WorkspaceGone } from './api'
-import { managedRequest, packagedDaemonUnavailable, refreshManagedDaemon, resetManagedDaemon } from './daemonConnection'
+import { managedRequest, packagedDaemonUnavailable, refreshManagedDaemon, retryManagedDaemon, resetManagedDaemon } from './daemonConnection'
 import { DesktopRoot } from './DesktopRoot'
 import { initializeI18n } from './i18n'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
@@ -34,12 +34,51 @@ describe('packaged native connection',()=>{
     await waitFor(()=>expect(invoke).toHaveBeenCalledWith('managed_daemon_status'))
     expect(fetch).not.toHaveBeenCalled()
   })
+  it.each([
+    ['health-handshake-unavailable','The local service HTTP connection could not be initialized.'],
+    ['health-proof-setup-unavailable','The local service identity challenge could not be prepared.'],
+    ['health-proven-stream-unavailable','The verified local service closed its connection before readiness was confirmed.'],
+    ['health-proven-request-failed','The verified local service could not complete the readiness request.'],
+    ['health-proven-stream-timeout','The verified local service connection did not become ready in time.'],
+    ['health-admission-rejected','The local service passed readiness but the app could not take ownership of it.']
+  ])('shows only the coarse readiness stage (%s) without mounting a workspace',async(reason,message)=>{
+    const fetch=packaged();invoke.mockResolvedValue({state:'unavailable',reason})
+    render(<DesktopRoot/>)
+    await screen.findByText(message)
+    expect(screen.queryByText('Development workspace')).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  })
   it('waits for ready and closes again when the native child exits',async()=>{
     const fetch=packaged();let next:unknown={state:'starting'};invoke.mockImplementation(async()=>next)
     render(<DesktopRoot/>);expect(await screen.findByRole('heading',{name:'Connecting to the packaged daemon…'})).toBeTruthy()
     next=ready;expect(await screen.findByRole('heading',{name:'Development workspace'},{timeout:3000})).toBeTruthy()
     next={state:'unavailable',reason:'exited'};expect(await screen.findByRole('heading',{name:'Packaged workspace connection unavailable'},{timeout:3000})).toBeTruthy()
     expect(screen.queryByText('Development workspace')).toBeNull();expect(fetch).not.toHaveBeenCalled()
+  })
+  it('retries the owned packaged service once, never via fetch or just refreshing status',async()=>{
+    const fetch=packaged(),launch=deferred()
+    let status:unknown={state:'unavailable',reason:'launch-timeout'}
+    invoke.mockImplementation(async(command:string)=>command==='managed_daemon_retry'?launch.promise:status)
+    render(<DesktopRoot/>)
+    await screen.findByText('The local service did not finish starting in time.')
+    fireEvent.click(screen.getByRole('button',{name:'Retry'}))
+    await screen.findByRole('heading',{name:'Connecting to the packaged daemon…'})
+    const same=retryManagedDaemon()
+    await waitFor(()=>expect(invoke.mock.calls.filter(([name])=>name==='managed_daemon_retry')).toHaveLength(1))
+    expect(screen.queryByRole('button',{name:'Retry'})).toBeNull()
+    status=ready;launch.resolve(ready);await same
+    await screen.findByRole('heading',{name:'Development workspace'})
+    await retryManagedDaemon()
+    expect(invoke.mock.calls.filter(([name])=>name==='managed_daemon_retry')).toHaveLength(1)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+  it('does not offer retry from the quick-capture window',async()=>{
+    packaged();window.history.replaceState({},'','/?quickCapture=window')
+    invoke.mockResolvedValue({state:'unavailable',reason:'launch-timeout'})
+    render(<DesktopRoot/>)
+    await screen.findByText('The local service did not finish starting in time.')
+    expect(screen.queryByRole('button',{name:'Retry'})).toBeNull()
+    expect(invoke.mock.calls.some(([name])=>name==='managed_daemon_retry')).toBe(false)
   })
   it('never trusts malformed/missing status or falls back to fetch',async()=>{
     const fetch=packaged()
@@ -122,4 +161,22 @@ describe('packaged native connection',()=>{
     expect(packagedDaemonUnavailable()).toBe(false);render(<DesktopRoot/>);expect(screen.getByRole('heading',{name:'Development workspace'})).toBeTruthy()
     await api.bootstrap();expect(fetch.mock.calls[0]?.[0]).toBe('/api/bootstrap');expect(invoke).not.toHaveBeenCalled()
   })
+})
+
+
+it('passes the exact confirmed speech retry and pinned recording language over managed IPC, never fetch',async()=>{
+  const fetch=packaged();await authorize();
+  const bound=apiOf(fixture);
+  const speech={completion:null,speech:{here:true,canAsk:false}};
+  invoke.mockResolvedValueOnce(json(speech));await bound.retryAutoSummary('fixture-record','ko-KR');
+  invoke.mockResolvedValueOnce(json({record:null}));await bound.endRecording({lease:'fixture-lease',completed:true,language:'ja-JP'});
+  const calls=invoke.mock.calls.filter(([command])=>command==='managed_daemon_request').map(([,arg])=>arg.request);
+  expect(calls).toEqual([
+    {requestId:expect.any(String),method:'POST',path:'/api/records/fixture-record/auto-summary/retry',body:JSON.stringify({language:'ko-KR'}),workspace:fixture,confirmed:true},
+    {requestId:expect.any(String),method:'POST',path:'/api/recording/end',body:JSON.stringify({lease:'fixture-lease',completed:true,language:'ja-JP'}),workspace:fixture,confirmed:true}
+  ]);
+  showWorkspace('another-workspace');
+  await expect(bound.retryAutoSummary('fixture-record','ko-KR')).rejects.toBeInstanceOf(WorkspaceGone);
+  expect(invoke.mock.calls.filter(([command])=>command==='managed_daemon_request')).toHaveLength(2);
+  expect(fetch).not.toHaveBeenCalled();
 })

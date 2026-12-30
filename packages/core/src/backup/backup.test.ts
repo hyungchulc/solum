@@ -1,18 +1,22 @@
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { McpServers } from "../adapters/mcpServers.js";
 import { Conversations } from "../db/conversations.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
+import { Calendars } from "../calendar/calendars.js";
 import { PermissionStore } from "../security/permissions.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
 import { CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, removeOldBackups, verifyBackup, type BackupManifest, type BackupSummary } from "./backup.js";
+import { encryptBackups } from "./encryption.js";
 import { applyRestore, assertNoExchange, cancelRestore, prepareRestore, restoreStatus } from "./restore.js";
 
 let base: string, workspace: string, folder: string, db: OneDb;
@@ -163,6 +167,27 @@ describe("a backup", () => {
     if (process.platform !== "win32") expect(leftOut).toContain("memory-forest/outside");
   });
 
+  it.runIf(process.platform !== "win32")("comes back with a page whose name has a colon or a backslash, as Finder and other editors write them", async () => {
+    const odd = ["memory-forest/04-stm/10:12 회의.md", "memory-forest/04-stm/a\\..\\b.md"];
+    for (const path of odd) page(path, `# ${path}`);
+    const backup = await createBackup(db, folder);
+    expect(await listBackups(db, folder)).toEqual([backup]);
+    expect(await verifyBackup(db, folder, backup.name)).toEqual(backup);
+    await prepareRestore(db, folder, backup.name);
+    for (const path of odd) rmSync(join(workspace, path));
+    expect(await restart()).toMatchObject({ done: true });
+    expect(odd.map((path) => readFileSync(join(workspace, path), "utf8"))).toEqual(odd.map((path) => `# ${path}`));
+    // On Windows a colon opens a stream and a backslash another folder, so nothing of it is touched there, and it is not called damaged.
+    const system = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...system, value: "win32" });
+    try {
+      expect(await listBackups(db, folder)).toEqual([{ name: backup.name, problem: expect.stringMatching(/^Windows cannot hold .*10:12 회의\.md$/), text: expect.anything() }]);
+      await expect(prepareRestore(db, folder, backup.name)).rejects.toThrow(/^Windows cannot hold/);
+    } finally {
+      Object.defineProperty(process, "platform", system);
+    }
+  });
+
   it("lets no damaged one push out the last good one, and removes none that is damaged", async () => {
     const at = (day: number) => createBackup(db, folder, { scheduled: true, now: new Date(2030, 0, day) });
     mkdirSync(folder);
@@ -188,6 +213,15 @@ describe("a backup", () => {
     expect(await removeOldBackups(db, folder, 1)).toEqual({ removed: 1, damaged: 0 });
     expect(readdirSync(folder)).toEqual(["solum-backup-20301027-020000"]);
     expect(older.name > "solum-backup-20301027-020000").toBe(true);
+  });
+
+  it("lets one that was made while the clock was far ahead push out no new one", async () => {
+    mkdirSync(folder);
+    const day = 86_400_000, at = (days: number) => createBackup(db, folder, { scheduled: true, now: new Date(Date.now() + days * day) });
+    const wrong = await at(365), before = await at(-1), now = await at(0);
+    expect(await removeOldBackups(db, folder, 2)).toEqual({ removed: 1, damaged: 0 });
+    expect(readdirSync(folder).sort()).toEqual([before.name, now.name]);
+    expect(existsSync(join(folder, wrong.name))).toBe(false);
   });
 
   it("needs a folder outside the workspace", async () => {
@@ -272,10 +306,78 @@ describe("a damaged backup", () => {
     for (const name of ["../x", "..", "holiday photos", ""]) await expect(verifyBackup(db, folder, name)).rejects.toThrow(/no such backup/);
   });
 
+  /** As macOS writes them where a drive has no place for what else it knows about a file. */
+  const appleDouble = (...path: string[]) => writeFileSync(join(...path), Buffer.from("0005160700020000", "hex"));
+
   it("may have what Finder leaves in a folder", async () => {
     const { name } = await createBackup(db, folder);
     writeFileSync(join(folder, name, ".DS_Store"), "");
     expect((await verifyBackup(db, folder, name)).name).toBe(name);
+  });
+
+  it("is still good after somebody has looked into it, also when they had looked into the memory before", async () => {
+    page("memory-forest/a.md", "page");
+    page("memory-forest/.DS_Store", "as it was");
+    const { name, counts } = await createBackup(db, folder);
+    expect(manifest(name).files.map(({ path }) => path).sort()).toEqual(["memory-forest/a.md", "solum.db"]);
+    expect(counts.memoryFiles).toBe(1);
+    writeFileSync(join(folder, name, "memory-forest/.DS_Store"), "of another window");
+    await verifyBackup(db, folder, name);
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true });
+    expect(readFileSync(join(workspace, "memory-forest/a.md"), "utf8")).toBe("page");
+  });
+
+  it("can be on a drive where macOS puts a file of its own beside each file", async () => {
+    note("then");
+    page("memory-forest/a.md", "page");
+    // It may have come from such a drive too.
+    appleDouble(workspace, "memory-forest/._a.md");
+    const made = await createBackup(db, folder);
+    for (const path of ["._solum.db", "._manifest.json", "._memory-forest", "memory-forest/._a.md"]) appleDouble(folder, made.name, path);
+    expect(manifest(made.name).files.map(({ path }) => path).sort()).toEqual(["memory-forest/a.md", "solum.db"]);
+    expect(await verifyBackup(db, folder, made.name)).toEqual(made);
+    // They make room like any other.
+    for (let day = 1; day < 4; day++) await createBackup(db, folder, { scheduled: true, now: new Date(2030, 0, day) }).then(({ name }) => appleDouble(folder, name, "._solum.db"));
+    expect(await removeOldBackups(db, folder, 1)).toEqual({ removed: 2, damaged: 0 });
+    await prepareRestore(db, folder, made.name);
+    expect(await restart()).toMatchObject({ done: true });
+    expect(db.getRecord("then")).not.toBeNull();
+  });
+
+  it("can be there when it is encrypted", async () => {
+    await encryptBackups(db, "four words that nobody knows", null);
+    const { name } = await createBackup(db, folder);
+    for (const path of ["._key.age", "._manifest.json", "files/._1.age", "files/.DS_Store"]) appleDouble(folder, name, path);
+    expect((await verifyBackup(db, folder, name)).name).toBe(name);
+    await prepareRestore(db, folder, name, undefined, "four words that nobody knows");
+    expect(await restart()).toMatchObject({ done: true });
+  }, 20_000);
+
+  it("can be used without such files when an earlier version has listed them", async () => {
+    note("then");
+    page("memory-forest/a.md", "page");
+    const { name } = await createBackup(db, folder), listed = manifest(name), at = join(folder, name);
+    for (const path of ["._solum.db", "memory-forest/._a.md", "memory-forest/.DS_Store"]) {
+      appleDouble(at, path);
+      listed.files.push({ path, bytes: 8, sha256: createHash("sha256").update("something else").digest("hex") });
+    }
+    writeFileSync(join(at, "manifest.json"), JSON.stringify(listed));
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true });
+    expect(db.getRecord("then")).not.toBeNull();
+  });
+
+  it("still notices a page that only looks like such a file", async () => {
+    page("memory-forest/._draft.md", "mine");
+    const { name } = await createBackup(db, folder);
+    expect(manifest(name).files.map(({ path }) => path)).toContain("memory-forest/._draft.md");
+    writeFileSync(join(folder, name, "memory-forest/._draft.md"), "changed");
+    await expect(verifyBackup(db, folder, name)).rejects.toThrow(/_draft.md is not what it was/);
+    rmSync(join(folder, name), { recursive: true });
+    const other = await createBackup(db, folder);
+    writeFileSync(join(folder, other.name, "._nobody"), "x");
+    await expect(verifyBackup(db, folder, other.name)).rejects.toThrow(/_nobody does not belong/);
   });
 });
 
@@ -491,7 +593,7 @@ describe("a restore", () => {
     expect(getSettings(db).memory.activeSystem).toBe("memory-forest");
   });
 
-  it("brings the project profiles, their folders and the profile of each chat back, and leaves the MCP servers that they name off", async () => {
+  it("brings a project profile that only the backup has back for no folder, keeps the profile of each message, and leaves the MCP servers that they name off", async () => {
     const profiles = new ProjectProfileStore(db), { id } = profiles.createProfile({ name: "Work", overrides: { enabledMcpServers: ["s"], privacy: { webSearch: false } } });
     profiles.bindFolder("/projects/acme", id);
     const chat = new Conversations(db).add(undefined, { message: "Hi", reply: "Hello", modelUsed: "claude", onDevice: false, context: [], files: [], profile: { id, name: "Work", digest: "d" } })!;
@@ -502,8 +604,9 @@ describe("a restore", () => {
     await prepareRestore(db, folder, name);
     expect(await restart()).toMatchObject({ done: true });
     const back = new ProjectProfileStore(db);
-    expect([back.get(id)?.overrides, back.profileForFolder("/projects/acme/src")]).toEqual([{ enabledMcpServers: ["s"], privacy: { webSearch: false } }, id]);
-    expect(new Conversations(db).get(chat.id)!.profile).toEqual({ id, name: "Work", digest: "d" });
+    // A profile that only the backup has comes back, and the folders are those of now, so it is bound to none.
+    expect([back.get(id)?.overrides, back.profileForFolder("/projects/acme/src")]).toEqual([{ enabledMcpServers: ["s"], privacy: { webSearch: false } }, "default"]);
+    expect(new Conversations(db).turns(chat.id)[0]!.profile).toEqual({ id, name: "Work", digest: "d" });
     expect(new McpServers(db).get("s")!.enabled).toBe(false);
   });
 
@@ -514,6 +617,7 @@ describe("a restore", () => {
     };
     db.setSetting(CONNECTED_DIRS_KEY, { "llm-wiki": "/mine/wiki", "memory-forest": "/theirs/forest" });
     db.setSetting(FOREST_AGENT_KEY, { dir: "/theirs/forest", id: "solum" });
+    db.setSetting(MODEL_DOWNLOADS_KEY, [{ id: "a", state: "running" }]);
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
     const { name } = await createBackup(db, folder);
@@ -524,24 +628,43 @@ describe("a restore", () => {
     expect(await restart()).toMatchObject({ done: true, foldersLeftOut: ["/theirs/forest"], jobsOff: ["b", "backup"] });
     expect(db.getSetting(CONNECTED_DIRS_KEY)).toEqual({ "llm-wiki": "/mine/wiki" });
     expect(db.getSetting(FOREST_AGENT_KEY) ?? null).toBeNull();
+    expect(db.getSetting(MODEL_DOWNLOADS_KEY) ?? null).toBeNull();
     expect(getSettings(db).advanced.backupDir).toBe(folder);
     expect(db.sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all()).toEqual([{ id: "a" }]);
   });
 
   it("keeps off what the user has switched off here since, and lets no tool go on without a question", async () => {
     void new McpServers(db);
+    const calendars = () => new Calendars(db, () => ({ excludeApps: [], excludeNotifications: { apps: [], keywords: [] } })).list();
+    void calendars();
+    db.sqlite.exec("INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'file', 1, '', NULL, 0, '2026-01-01', NULL)");
     const tools = [{ name: "send", mode: "free", warned: true }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
     db.sqlite.prepare("INSERT INTO mcp_servers (id, name, secrets, enabled, tools, last_check) VALUES ('m', 'Mail', '[]', 1, ?, '{\"ok\":true}')").run(JSON.stringify(tools));
-    updateSettings(db, { models: { defaultProvider: "claude", routingMode: "auto" }, connections: { repriseCaptureEnabled: true } });
+    updateSettings(db, { models: { defaultProvider: "claude", routingMode: "auto" }, connections: { repriseCaptureEnabled: true }, privacy: { privateNames: ["Heron"] } });
     const { name } = await createBackup(db, folder);
-    updateSettings(db, { models: { routingMode: "manual" }, connections: { mcpServerEnabled: false, repriseCaptureEnabled: false }, privacy: { gateStrictness: "strict" } });
+    updateSettings(db, { models: { routingMode: "manual" }, connections: { mcpServerEnabled: false, repriseCaptureEnabled: false }, privacy: { gateStrictness: "strict", privateMode: true, privateNames: ["Fern"] } });
     await prepareRestore(db, folder, name);
     expect(await restart()).toMatchObject({ done: true });
     const { models, connections, privacy } = getSettings(db);
     // The default model was not taken back, so it is the one of the backup.
     expect([models.routingMode, models.defaultProvider, connections.mcpServerEnabled, connections.mcpHttpEnabled, connections.repriseCaptureEnabled, privacy.gateStrictness]).toEqual(["manual", "claude", false, true, false, "strict"]);
+    // Nothing that is taken out of requests now goes out after the restore.
+    expect(privacy).toMatchObject({ privateMode: true, privateLocalOnly: false, privateNames: ["Fern", "Heron"] });
     expect(new McpServers(db).get("m")).toMatchObject({ enabled: false, tools: [{ name: "send", mode: "ask" }, { name: "find", mode: "ask" }, { mode: "ask" }, { mode: "off" }] });
     expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("warned");
+    expect(calendars()).toMatchObject([{ name: "Team", enabled: false }]);
+  });
+
+  it("keeps explicitly allowed settings when the prior database is readable, but treats an unreadable consent setting as off", async () => {
+    updateSettings(db, { connections: { mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "auto", defaultProvider: "claude" }, privacy: { homeLocalOnly: false, homeWebSearch: true } });
+    const { name } = await createBackup(db, folder);
+    // The malformed stored value must not count as consent, even when its ordinary default is enabled.
+    db.sqlite.prepare("UPDATE settings SET value = ? WHERE key = 'connections.mcpServerEnabled'").run('"unreadable"');
+    await prepareRestore(db, folder, name);
+    const restored = await restart();
+    expect(restored).toMatchObject({ done: true });
+    expect(restored?.consentReset).toBeUndefined();
+    expect(getSettings(db)).toMatchObject({ connections: { mcpServerEnabled: false, mcpHttpEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "auto", defaultProvider: "claude" }, privacy: { homeLocalOnly: false, homeWebSearch: true } });
   });
 
   it("brings back no rule that allows something, and keeps every refusal, of the backup and of now", async () => {
