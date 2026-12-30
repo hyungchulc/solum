@@ -98,6 +98,9 @@ export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; s
 /** The words of each piece of what was said, and how many pieces are missing. Or why there are none. */
 export type SpokenWords = {lines:string[];gaps:number}|{reason:SpeechFailure|'cancelled'|'timedOut'}
 export type { OnboardingConnections }
+import type { AgentHistorySource } from '../../../packages/core/src/agentHistory/sources'
+import type { HistoryAsk, HistoryPagesPreview, HistoryRun, HistoryTakenBack } from '../../../packages/core/src/agentHistory/pages'
+export type { AgentHistorySource, HistoryPagesPreview, HistoryRun }
 import type { MemoryFolderLook } from '../../../packages/core/src/memory/memoryHub'
 import type { PluginLook } from '../../../packages/core/src/memory/plugin'
 import type { MemoryCopyPreview } from '../../../packages/core/src/types'
@@ -546,6 +549,13 @@ export const api = {
   importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
   dashboardLayout: (signal?:AbortSignal) => request<{layout:unknown}>('layouts/dashboard','GET',undefined,signal),
   /** Does what the preview with this receipt showed, or nothing. */
+  historyRuns: async() => (await request<{runs:HistoryRun[]}>('agent-history','GET',undefined,undefined,ASKED)).runs,
+  lookForHistories: async(path?:string) => (await request<{sources:AgentHistorySource[]}>('agent-history/look','POST',{...(path&&{path})},undefined,ASKED)).sources,
+  previewHistories: async(ask:HistoryAsk&{language:string}) => (await request<{preview:HistoryPagesPreview}>('agent-history/preview','POST',ask,undefined,ASKED)).preview,
+  startHistories: async(ask:HistoryAsk&{language:string;receipt:string;modelId:string;onDevice:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/start','POST',ask,undefined,ASKED)).runs,
+  stopHistories: async(receipt:string) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/stop','POST',{},undefined,ASKED)).runs,
+  goOnWithHistories: async(receipt:string,maker:{modelId:string;onDevice:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/go-on','POST',maker,undefined,ASKED)).runs,
+  takeBackHistories: (receipt:string) => request<{runs:HistoryRun[];result:HistoryTakenBack}>('agent-history/'+id(receipt),'DELETE',undefined,undefined,ASKED),
   importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
   /** What solumd reads from Notion itself. The token goes along once, and no answer has it. */
   notionReading: async() => (await request<{reading:NotionReadingState|null}>('notes/notion')).reading,

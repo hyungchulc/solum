@@ -54,6 +54,7 @@ import { DeviceServer } from "./deviceServer.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
+import { goOnWithHistories, HistoryWork, listHistoryRuns, lookForHistories, previewHistories, startHistories, stopHistories, takeBackHistories } from "./agentHistory.js";
 import { checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, localModelReferences, removeModel, stopDownload } from "./modelRoutes.js";
 import { installModelDeletionGuard, type ModelDeletionGuard } from "./modelDeletionGuard.js";
@@ -110,6 +111,8 @@ export interface SolumContext {
   repriseImport: RepriseImport;
   /** Models that Ollama is getting for Solum. */
   modelDownloads: ModelDownloads;
+  /** Memory pages from earlier conversations with agents. Close it before the database. */
+  historyWork: HistoryWork;
   /** Installs and signs in to an AI for this workspace. Each run belongs to the workspace generation that began it. */
   aiInstaller: AiInstaller;
   /** Wired at context creation: refuses referenced local models and serializes deletion against new model sends. */
@@ -408,7 +411,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(), modelDownloads: new ModelDownloads(db), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -540,6 +543,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     notionImport: new NotionImport(),
     funnel,
     modelDownloads,
+    historyWork: new HistoryWork(db, unavailable("memoryHub") as MemoryHub, {}),
     aiInstaller: unavailable("aiInstaller") as AiInstaller,
     appPlugins,
     places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
@@ -3302,6 +3306,14 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/migrate", migrateMemory),
   route("POST", "/api/memory/migrate/preview", startsPrograms(previewMigration)),
   route("POST", "/api/memory/folder/look", startsPrograms(lookAtFolder)),
+  // Earlier conversations with agents on this computer become pages that wait for the user's yes (#622). It reads files of other programs.
+  route("GET", "/api/agent-history", startsPrograms(listHistoryRuns)),
+  route("POST", "/api/agent-history/look", startsPrograms(lookForHistories)),
+  route("POST", "/api/agent-history/preview", startsPrograms(previewHistories)),
+  route("POST", "/api/agent-history/start", startsPrograms(startHistories)),
+  route("POST", "/api/agent-history/:id/stop", startsPrograms(stopHistories)),
+  route("POST", "/api/agent-history/:id/go-on", startsPrograms(goOnWithHistories)),
+  route("DELETE", "/api/agent-history/:id", startsPrograms(takeBackHistories)),
   route("GET", "/api/forest", startsPrograms(({ ctx }) => forestStatus(ctx))),
   route("POST", "/api/forest/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.forest.preview(forestAnswers(body)) }))),
   route("POST", "/api/forest/setup", startsPrograms(setUpForest)),

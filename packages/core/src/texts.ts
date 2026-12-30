@@ -665,6 +665,16 @@ export const ERROR_TEXTS = [
   // daemon
   "The memories are being connected at the moment. Try again.",
   "Another memory is in use now, or it was connected again. Nothing is shown from it yet.",
+  // agent histories
+  "Stale preview: the agent histories, the choice or the Memory Forest have changed since the preview was made. Nothing was imported. Look at the new preview first.",
+  "This agent history cannot be read: {folder}",
+  "There is no agent history of {name} at {folder}.",
+  "There is no folder, zip or JSON file at {path}.",
+  "Nothing of these conversations is left to bring in.",
+  "Pages from earlier conversations are still being made. Let that finish, or take it back first.",
+  "This memory is not the one that these pages are for. Go back to that one first: {folder}",
+  "No model could read this part, so Solum has stopped here.",
+  "There is nothing here to go on with.",
   "Stale preview: pages in one of the two memories have changed since. Nothing was copied. Look at it again.",
   // memory pages
   "This page was changed elsewhere while it was open here. Nothing was saved.",
