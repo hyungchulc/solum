@@ -21,13 +21,27 @@ export function generateGrokBotMcpConfig(mcpEndpointUrl: string) {
 export const AGENT_CHECK_IN_MS=15*60_000;
 type AgentSight=Pick<InboxAgent,"kind"|"token"|"lastSeenAt">&Partial<Pick<InboxAgent,"tokenMadeAt">>;
 
+/** When it was, if that is evidence for the token of now: not from before it was made, and not from a clock that ran ahead. */
+const sinceToken=(at:string|undefined,tokenMadeAt:string|undefined,now:number)=>{
+  const then=Date.parse(at??""),made=tokenMadeAt?Date.parse(tokenMadeAt):-Infinity;
+  return Number.isFinite(then)&&then>=made&&then<=now?then:NaN;
+};
+
+/**
+ * How far an agent has got, only from what it has done with the token of now: `token` (one was made), `seen` (it came in), `took` (it took a
+ * task), `answered` (an answer that says "done" counted). A later step proves the ones before. None says that a session is open now.
+ */
+export type InboxStage="no-token"|"token"|"seen"|"took"|"answered";
+export function inboxStage(agent:Pick<InboxAgent,"token"|"tokenMadeAt"|"lastSeenAt"|"lastClaimAt"|"lastDoneAt">,now=Date.now()):{stage:InboxStage;/** It has come before, but not for longer than an agent that looks every 5 minutes would leave out. */quiet:boolean}{
+  if(agent.token!=="active") return {stage:"no-token",quiet:false};
+  const known=(at?:string)=>!Number.isNaN(sinceToken(at,agent.tokenMadeAt,now)),seen=sinceToken(agent.lastSeenAt,agent.tokenMadeAt,now);
+  return {stage:known(agent.lastDoneAt)?"answered":known(agent.lastClaimAt)?"took":known(agent.lastSeenAt)?"seen":"token",quiet:now-seen>AGENT_CHECK_IN_MS};
+}
+
 /** A historical check-in is not an open session. In particular the previous token is not the current one. */
 export function inboxSight(kind:InboxKind,agents:readonly AgentSight[],open:boolean,now=Date.now()){
   const rows=agents.filter(agent=>agent.kind===kind),active=rows.filter(agent=>agent.token==="active");
-  const valid=active.map(agent=>{
-    const last=Date.parse(agent.lastSeenAt??""),made=agent.tokenMadeAt?Date.parse(agent.tokenMadeAt):-Infinity;
-    return Number.isFinite(last)&&last>=made&&last<=now?last:NaN;
-  }).filter(Number.isFinite);
+  const valid=active.map(agent=>sinceToken(agent.lastSeenAt,agent.tokenMadeAt,now)).filter(Number.isFinite);
   const seen=valid.length>0,recent=seen&&valid.some(last=>now-last<=AGENT_CHECK_IN_MS);
   const status:NonNullable<AgentServiceInfo["status"]>=!rows.length?"not-registered":!active.length?"no-token":!open?"inbox-closed":recent?"seen-recently":seen?"seen-before":"not-seen";
   return {configured:rows.length>0,connected:open&&recent,previouslySeen:seen&&(!open||!recent),status,enabled:open&&active.length>0};

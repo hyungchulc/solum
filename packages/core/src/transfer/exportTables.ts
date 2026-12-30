@@ -150,7 +150,7 @@ export const EXPORTED: Record<string, Kept> = {
   app_plugins: { file: "app-plugins", plain: "id dir", json: "manifest", flags: "enabled", not: "digest granted note" },
   app_plugin_storage: { file: "app-plugin-storage", plain: "plugin_id key", as: { value: ["value", (value) => parsed(scrubSecrets(String(value)))] } },
   // The inbox for agents in the cloud: the agents (never the hash of a token), the tasks the user left and what came back.
-  inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route", not: "token_hash" },
+  inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route last_claim_at last_done_at hello hello_at note", not: "token_hash" },
   inbox_tasks: { file: "inbox-tasks", plain: "number id agent_id text created_at state reason finished_at claims claim_id lease_until", not: "post_key" },
   inbox_claims: { file: "inbox-claims", plain: "id task_id agent_id at given sent_id answer answer_status answered_at late", not: "claim_key" },
   // Versions from another device that the user has not decided about yet.
@@ -252,6 +252,9 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   // The sidebar and landing dashboard layouts are how this computer shows its views (#518, #519), not workspace data:
   // like settings and dashboards, a restore leaves them as they are.
   "workspace_layouts",
+  // The first-run agent-history bootstrap: a preview frozen in staging and the ledger of what was handed to a Memory Forest of
+  // this computer. Raw records of another program's files and a local import in progress; never carried in an export (#622).
+  "agent_history_imports", "agent_history_records", "agent_history_imported",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */

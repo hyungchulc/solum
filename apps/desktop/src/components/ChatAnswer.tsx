@@ -15,7 +15,7 @@ import {TaskReceiptList} from './TaskReceipt'
 import {ToolsUsed} from './ChatTools'
 import {RulesUsed} from './RulesUsed'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
-import {Disclosure} from './ui'
+import {Disclosure,StatusPill} from './ui'
 
 /** Older chats hold this text. */
 const OLD_NO_AI='No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.'
@@ -47,7 +47,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
-    <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong><span aria-hidden="true">·</span></>}<span dir="auto">{modelName(answer.modelUsed)}</span></div>
+    <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong><span aria-hidden="true">·</span></>}<span dir="auto">{modelName(answer.modelUsed)}</span>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</div>
     <Markdown text={text} citations={citationActions}/>
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
@@ -62,6 +62,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
       {detailsExist&&<details ref={details} className="chat-answer-details">
         <summary><ChevronRight/>{t('Answer details')}{count>0&&<> · {t('Sources ({count})',{count})}</>}</summary>
         <div className="chat-answer-detail-body">
+          {/^codex\/.+\/fast$/.test(answer.modelUsed)&&<p className="muted">{t('Fast mode was asked for. Solum is not told whether the provider used it.')}</p>}
           {answer.routing&&<p className="routing-rationale"><span>{t(answer.routing.mode?MODE_NAMES[answer.routing.mode]:'Routing rationale')}</span> {whyText(answer.routing,locale)}</p>}
           {answer.web&&<AnswerSources sources={answer.web.pages.map(page=>({...page,kind:'page'}))} searched={answer.web.searched}/>}
           {answer.recordContext&&<RecordContextSources context={answer.recordContext} records={records} onOpenRecord={onOpenRecord}/>}

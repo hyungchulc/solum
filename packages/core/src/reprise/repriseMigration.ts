@@ -57,8 +57,11 @@ interface CaptureItem {
   /** Only Reprise itself has the rest. */
   meeting?: { segments?: string; summary?: string; seconds?: number; sound?: string };
   picture?: string;
-  /** The picture is only in a movie of old ones. */
-  inMovie?: boolean;
+  /**
+   * Reprise moved the full-size picture of this old screen into a movie of one frame per second, and only the thumbnail stays
+   * beside it. `picture`, when there is one, is that thumbnail; the full-size frame is at `offset` seconds of `path`.
+   */
+  movie?: { path: string; offset?: number };
   bookmarked?: boolean;
   url?: string;
 }
@@ -106,6 +109,12 @@ function pick(row: Row, names: readonly string[]): string | undefined {
     if (typeof value === "string" && value.trim() !== "") return value.trim();
   }
   return undefined;
+}
+
+/** Seconds into a movie of old screens, or none for a value that is not a place in it. */
+function secondsOf(raw: unknown): number | undefined {
+  const value = typeof raw === "number" ? raw : typeof raw === "bigint" ? Number(raw) : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+  return Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 function normalizeTimestamp(raw: string | undefined): string | undefined {
@@ -264,14 +273,21 @@ function* readSqlite(path: string, report: RepriseMigrationReport): Generator<Ca
         const isTranscript = table === "transcripts" ||
           (table === "moments" && pick(row, ["kind"]) === "meeting");
         const native = table === "moments" && pick(row, COLUMNS.id) !== undefined, id = pick(row, COLUMNS.id);
+        const screen = native && !isTranscript;
+        const imagePath = screen ? pick(row, ["image_path"]) : undefined;
+        // A screen whose picture Reprise archived: no still, only a frame of a movie. Reprise keeps the thumbnail of it.
+        const videoPath = screen ? pick(row, ["video_path"]) : undefined;
+        const offset = secondsOf(row.video_offset);
+        const movie = !imagePath && videoPath ? { path: videoPath, ...(offset !== undefined && { offset }) } : undefined;
+        const thumbnail = movie ? pick(row, ["thumbnail_path"]) : undefined;
         yield {
           source: label,
           ...(native && isTranscript && { meeting: {
             segments: pick(row, ["transcript_segments"]), summary: summaries && pick(summaries.get(id!) ?? {}, ["summary"]),
             seconds: Number(pick(row, ["audio_duration"])) || undefined, sound: pick(row, ["video_path"]),
           } }),
-          ...(native && !isTranscript && pick(row, ["image_path"]) && { picture: pick(row, ["image_path"]) }),
-          ...(native && !isTranscript && !pick(row, ["image_path"]) && pick(row, ["video_path"]) && { inMovie: true }),
+          ...(imagePath && { picture: imagePath }),
+          ...(movie && { movie, ...(thumbnail && { picture: thumbnail }) }),
           ...(native && Number(row.bookmarked) === 1 && { bookmarked: true }),
           ...(native && pick(row, ["url"]) && { url: pick(row, ["url"]) }),
           sourceId: `${table}:${pick(row, COLUMNS.id) ?? index}`,
@@ -373,6 +389,7 @@ async function importItem(
     ...(meeting ? { kind: "meeting" } : item.transcript && !item.ocrText && { kind: "transcript" }),
     ...(url && { url }),
     ...(secretsRemoved && { secretsRemoved }),
+    ...(item.movie && { repriseMovie: item.movie }),
     ...(native && { repriseSourceHash: incomingHash }),
   };
   const type = meeting ? "event" : "capture";
@@ -407,9 +424,11 @@ async function importItem(
     if (secretsRemoved) report.secretsRemoved = (report.secretsRemoved ?? 0) + secretsRemoved;
   }
   if (native) bringRest(record, { ...(url && { url }), ...(endAt && { endAt }), ...(item.bookmarked && { bookmarked: true }) }, secretsRemoved, scrub, db);
+  if (native && item.movie) keepMovie(record.id, item.movie, db);
 
-  if (options.files && item.inMovie) report.inMovies = (report.inMovies ?? 0) + 1;
-  await bringFile(record.id, item, options, staging, report);
+  const file = await bringFile(record.id, item, options, staging, report);
+  // A picture that is only in a movie of old screens stays without one when Reprise kept no thumbnail beside it, or it is gone.
+  if (item.movie && options.files && file !== "brought" && file !== "already") report.inMovies = (report.inMovies ?? 0) + 1;
   if (!onMemoryIndex) return;
   const indexKey = options.memoryIndexKey ?? "default";
   const priorIndexes = (record.properties.nativeMemoryIndexes ?? {}) as NativeIndexState;
@@ -464,18 +483,27 @@ function bringRest({ id }: OneDbRecord, now: Seen, secretsRemoved: number, scrub
   db.updateRecord(id, { properties: next, ...((endAt ?? undefined) === seen.endAt && now.endAt !== seen.endAt && { endAt: now.endAt ?? null }) });
 }
 
+/** Where the full-size screen is in a movie of Reprise, also for a record that an earlier import brought without it. */
+function keepMovie(id: string, movie: { path: string; offset?: number }, db: OneDb): void {
+  const { properties } = db.getRecord(id)!;
+  const kept = properties.repriseMovie as { path?: unknown; offset?: unknown } | undefined;
+  if (kept?.path === movie.path && kept?.offset === movie.offset) return;
+  db.updateRecord(id, { properties: { ...properties, repriseMovie: movie } });
+}
+
 /**
  * The picture or the recording of a record, once. A file that the user has removed since does not come back, and a record that got
- * only its text in an earlier import gets it now.
+ * only its text in an earlier import gets it now. Tells what became of it, so that a picture still only in a movie can be named.
  */
-async function bringFile(recordId: string, item: CaptureItem, { db, files, signal }: RepriseMigrationOptions, staging: Staging | undefined, report: RepriseMigrationReport): Promise<void> {
+async function bringFile(recordId: string, item: CaptureItem, { db, files, signal }: RepriseMigrationOptions, staging: Staging | undefined, report: RepriseMigrationReport): Promise<"none" | "already" | "missing" | "brought"> {
   const from = item.meeting ? item.meeting.sound : item.picture;
-  if (!files || !staging || !from || db.getRecord(recordId)?.properties.repriseFile === from) return;
+  if (!files || !staging || !from) return "none";
+  if (db.getRecord(recordId)?.properties.repriseFile === from) return "already";
   try {
     const found = await copyRepriseFile(files, item.meeting ? "sound" : "picture", from, staging.part, signal);
     if (!found) {
       report.errors.push(`${item.source}: its file is missing in the folder of Reprise.`);
-      return;
+      return "missing";
     }
     const id = randomUUID(), extension = EXTENSIONS[found.type]!;
     const name = id + extension;
@@ -496,6 +524,7 @@ async function bringFile(recordId: string, item: CaptureItem, { db, files, signa
     const count = item.meeting ? "recordings" : "pictures";
     report[count] = (report[count] ?? 0) + 1;
     report.bytes = (report.bytes ?? 0) + found.bytes;
+    return "brought";
   } catch (error) {
     await staging.discard();
     throw error;
