@@ -253,6 +253,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/home/ask` | yes | write | — | #385 | Asks Home (the continuous assistant conversation) |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
+| POST | `/api/home/moment` | yes | write | — | #479 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model |
 | POST | `/api/home/cancel` | yes | write | — | #385 | Cancels the running Home answer |
 | POST | `/api/home/reset` | yes | write | — | #385 | Resets the Home conversation |
 | POST | `/api/chat` | cond. | write | — | — | Legacy chat endpoint; if the body carries `sessionId` the request needs `X-Solum-Request: 1` (403 otherwise) |

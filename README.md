@@ -93,8 +93,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Summaries.** Summarize a meeting into decisions, to-dos and points, on this computer by default or with a model you pick. Tick the to-dos of a saved summary, and they become tasks in One DB that are part of the meeting, each once and with Undo.
 - **Live captions.** Captions in the app from the microphone, or from a meeting recording that has a transcript, with translation when you ask for it. A recording and the captions share one microphone where the speech recognition of the platform can. In the Mac app it cannot, so there each opens it, and Solum says so. **Settings → General → Captions over other apps on this device** (off by default) keeps the open captions in a [small window above the app that you use](docs/native-captions.md), and makes their shortcut work in every app.
 - **Meeting assistant.** In the captions view, ask for an answer to what was said last, or have Solum look for one after every pause. Answers can use your records and memory, and the web through Claude or Codex, and show their sources. With the captions over other apps, a second switch makes the answer shortcut work in every app too, and the answer shows in that window.
-- **Timeline.** Captured moments in time order, with 30-second steps, a jump to a day, bookmarks and what was said. For half an hour after you close it, it opens again at the moment you had gone back to. It opens with a shortcut while Solum is in front (default `Cmd/Ctrl+Shift+Space`).
-- **Reprise import.** In **Settings → Advanced**, import a Reprise library, including one encrypted by Reprise 0.6 or later with its recovery key, or a JSONL export. Screen pictures and meeting recordings can come along. The import runs in the background with progress and can be stopped.
+- **Timeline.** Captured moments in time order, with 30-second steps, a jump to a day, bookmarks and what was said. **Ask about this moment** adds the text on that screen to the draft of your question as a file, which you can take out again before you ask. For half an hour after you close it, it opens again at the moment you had gone back to. It opens with a shortcut while Solum is in front (default `Cmd/Ctrl+Shift+Space`).- **Reprise import.** In **Settings → Advanced**, import a Reprise library, including one encrypted by Reprise 0.6 or later with its recovery key, or a JSONL export. Screen pictures and meeting recordings can come along. The import runs in the background with progress and can be stopped.
 
 Solum does not record the screen itself yet (see [Status](#status)). The timeline shows captures imported from Reprise.
 
@@ -360,6 +359,7 @@ pnpm test
 - [Removing Solum](docs/removing-solum.md)
 - [Native Packaging](docs/daemon-packaging.md)
 - [Packaged App Verification](docs/packaged-verification.md)
+- [Speed and Its Budgets](docs/performance.md)
 - [Security Boundaries](docs/security.md)
 - [Incognito](docs/incognito.md)
 - [Roadmap](docs/ROADMAP.md)
