@@ -471,7 +471,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PUT | `/api/team/rbac/memberships/:personId` | **yes** | write | — | **#159** · #594 | Stores `{ roles, groups }` for one person (normalized/checked as the retrieval filter reads them; both empty removes the mapping); bad list/key 400, unknown person 404; audited with the person id only |
 | DELETE | `/api/team/rbac/memberships/:personId` | **yes** | write | — | **#159** · #594 | Removes a person's stored keys; unknown person 404; no-op without keys is not audited |
 | POST | `/api/team/rbac/evaluate` | **yes** | pure | no secrets | **#159** · #599, #610 | Dry run of the gate: `{ policy?, principal? \| personId?, items }` (≤ 100 items, each `{ id, path?, tags? }`) → `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource: "provided" \| "stored" \| "none" }`. Stores/changes/audits nothing, reads no document or page and (since #610) installs no team schema on any read path |
-| POST | `/api/team/search` | **yes** | write | — | **#159** · #605 | Local owner's **search-as preview** through the real `team.ask(caller)` path: `{ personId, query, limit? }` (default 10, clamped 1–50) → `{ hits, heldCount, policyId, policyRevision }`. The person's first verified channel identity opens the question (agent `team_search_preview`), so the stored policy and keys gate every candidate before ranking; a switched-off/unlinked person reads as nobody and gets nothing. `heldCount` only — never an id, title, path or text of what was held back. 409 personal workspace, 404 unknown person. **Not a member-facing authenticated API** — see §4.2 |
+| POST | `/api/team/search` | **yes** | write | — | **#159** · #605 · #607 | Local owner's **search-as preview** through the real `team.ask(caller)` path, behind the managed exact-workspace owner request (`taskAuthorized`, #607): `{ personId, query, limit? }` (default 10, clamped 1–50) → `{ hits, heldCount, policyId, policyRevision }`. The person's first verified channel identity opens the question (agent `team_search_preview`) and one `security_audit` row (`team_search_preview`, actor `workspace_owner`) names the simulated person, policy revision and exact returned ids; a switched-off/unlinked person reads as nobody and gets nothing. `heldCount` only — never an id, title, path or text of what was held back. 403 unproven, 409 personal workspace, 404 unknown person. **Not a member-facing authenticated API** — see §4.2 |
 
 ### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (58)
 
@@ -552,10 +552,12 @@ permissions/proposals, Team RBAC admin, the annotation overlay.
 ### 4.2 Caveats the UI work has to carry
 
 1. **`POST /api/team/search` is a local search-as preview, not a member API (#607).** `personId` comes from the
-   body; the route only checks the `X-Solum-Request: 1` marker. It must not be put on a shared transport until an
-   authenticated owner authority and a server-bound member identity are in front of it — that is open issue
-   **#607**. Do not treat it as enterprise completion, and do not build a "search as anyone" control into a
-   shared build.
+   body. The team routes now require the same managed, exact-workspace owner request as sensitive Task/recovery
+   routes (managed transport proof + `X-Solum-Request: 1` + exact `X-Solum-Workspace`), and the preview writes an
+   audit entry with actor `workspace_owner`, the simulated person, policy revision and exact returned ids. It still
+   has no server-bound member identity, so it must not be put on a shared transport until a server binds the
+   verified member server-side and refuses cross-member impersonation. Do not treat it as enterprise completion,
+   and do not build a "search as anyone" control into a shared build.
 2. **Team RBAC reads are read-only without DDL since #610 (merged 2026-12-30, `17310264`).**
    `GET /api/team/rbac` and the stored-policy/`personId` reads of `POST /api/team/rbac/evaluate` now probe
    `sqlite_schema` and read directly instead of calling `Team.of()`; a legacy team workspace answers
