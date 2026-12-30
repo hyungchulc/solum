@@ -712,6 +712,7 @@ export default function App() {
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
           <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId,jobId)=>{
+            if(next==='Models'){setSettingsTab('models');return}
             if(next==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
             if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true)
             if(next==='Scheduler'&&recordId&&jobId)setShownRun({jobId,runId:recordId})

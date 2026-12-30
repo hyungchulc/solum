@@ -5226,5 +5226,18 @@ export const en = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.",
   "Copies of meeting sound": "Copies of meeting sound",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.",
+  "This model is not offered as it was shown any more. Nothing was changed. Check again.": "This model is not offered as it was shown any more. Nothing was changed. Check again.",
+  "Your choice of models has changed since this was shown. Nothing was changed. Check again.": "Your choice of models has changed since this was shown. Nothing was changed. Check again.",
+  "Look at them": "Look at them",
+  "A new model is there: {model}": "A new model is there: {model}",
+  "New models are there: {count}": "New models are there: {count}",
+  "Solum has changed nothing. You decide whether one is used.": "Solum has changed nothing. You decide whether one is used.",
+  "Use it": "Use it",
+  "Use {model}: {change}": "Use {model}: {change}",
+  "Use instead of {model}": "Use instead of {model}",
+  "Use as default model": "Use as default model",
+  "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.",
+  "You use this model already.": "You use this model already.",
+  "“{model}” is used now. {change}": "“{model}” is used now. {change}",
 } as const
 export type MessageKey = keyof typeof en
