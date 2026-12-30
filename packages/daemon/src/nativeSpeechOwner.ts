@@ -1,16 +1,15 @@
 import {spawn,type ChildProcessByStdio} from "node:child_process";
 import {createHash,randomUUID} from "node:crypto";
-import {constants,lstatSync,realpathSync,openSync,readSync,closeSync,fstatSync,readdirSync,unlinkSync,rmdirSync,type BigIntStats} from "node:fs";
-import {open,mkdtemp,chmod,unlink,rmdir,type FileHandle} from "node:fs/promises";
+import {constants,lstatSync,realpathSync,openSync,readSync,closeSync,fstatSync,type BigIntStats} from "node:fs";
+import {open,chmod,unlink,rmdir,type FileHandle} from "node:fs/promises";
 import {dirname,join,resolve,sep,isAbsolute} from "node:path";
 import type {Readable,Writable} from "node:stream";
 import {AUDIO,RECORDING_LIMITS,isIncognito,wavHeader,TRANSCRIPT_LIMITS,getSettings,MeetingCompletion,NativeSpeechCompletion,SPEECH_FAILURES,workspaceKey,type OneDb,type NativeSpeechOwner,type OwnedSpeechInput,type MeetingTranscriptSource,type MeetingTranscriptClaim,type MeetingCompletionStatus,type SpeechFailure} from "@solum/core";
+import {makeSpeechCopy} from "./speechCopies.js";
 
 const HEADER=44,MAX_AUDIO=HEADER+RECORDING_LIMITS.seconds*AUDIO.bytesPerSecond,MAX_REPLY=2*1024*1024,MAX_REQUEST=8*1024;
 /** The longest message that is spoken, as in the app, and how long solumd works on one before it gives up. */
 const SPOKEN_MS=120_000,SPOKEN_BYTES=HEADER+SPOKEN_MS/1000*AUDIO.bytesPerSecond,SPOKEN_DEADLINE_MS=125_000,CHECK_MS=10_000;
-/** The folder of a message that is being recognized. Its own name, because only these are removed after a crash. */
-const SPOKEN_FOLDER=".solum-voice-",SPOKEN_LEFT=/^\.solum-voice-[A-Za-z0-9]{6}$/;
 const FRAME=AUDIO.bytesPerSecond/10,LEAST=200,MOST=600,PAUSE=5;
 /** Bounded 20–60s piece, at a quiet pause when available. No samples are dropped. */
 export function speechPieceEnd(sound:Buffer,last:boolean):number{
@@ -127,24 +126,6 @@ export interface SpokenOwner{
   hear(sound:Buffer,language:string,signal:AbortSignal):Promise<Spoken>;
 }
 
-/**
- * Removes what a crash has left of messages that were spoken. Only solumd calls this, at its start and with the workspace for itself,
- * so nobody uses them any more. A name alone proves nothing: only a private folder of this user with nothing but our own files goes,
- * and `findPlaces` shows any other one as uncertain.
- */
-export function removeLeftSpeech(workspaceDir:string):number{
-  let removed=0;
-  const root=realpathSync(workspaceDir);
-  for(const name of readdirSync(root).filter(name=>SPOKEN_LEFT.test(name)))try{
-    const dir=join(root,name);
-    if(!privateDir(dir,objectIdentity(lstatSync(dir,{bigint:true}))))continue;
-    const files=readdirSync(dir).map(file=>join(dir,file));
-    if(!files.every(file=>{const stat=lstatSync(file);return (file===join(dir,"recording.wav")||file===join(dir,"piece.wav"))&&stat.isFile()&&stat.nlink===1;}))continue;
-    files.forEach(file=>unlinkSync(file));rmdirSync(dir);removed++;
-  }catch{/* It stays, and is listed as uncertain. */}
-  return removed;
-}
-
 /** A sealed private copy of a sound, which only the helper gets. */
 interface Sealed{
   digest:string;current():boolean;
@@ -176,11 +157,10 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
     if(!original.startsWith(root+sep))throw Error("Speech source unavailable.");
     const originalId=identity(regular(original,source.sizeBytes));
     // The default copy stays in this canonical workspace (not in uploads,
-    // backups or a shared system temp root). An interrupted run may leave
-    // plaintext; removal inventory lists the directory as uncertain, never
-    // authorizes deleting another run from its name alone.
+    // backups or a shared system temp root). A run that is cut off leaves it,
+    // and the next start removes exactly what its note proves: speechCopies.ts.
     const copyRoot=this.tempRoot===undefined?root:realpathSync(this.tempRoot);
-    const own=await this.seal(copyRoot,".solum-speech-",source.sizeBytes,signal,()=>{
+    const own=await this.seal(copyRoot,source.sizeBytes,signal,()=>{
       try{return this.authorized(source)&&identity(regular(original,source.sizeBytes))===originalId;}catch{return false;}
     },async target=>{
       const originalFile=await open(original,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
@@ -215,7 +195,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
   async language(language:string,signal:AbortSignal):Promise<SpeechFailure|undefined>{
     const key=workspaceKey(this.db),root=realpathSync(this.db.workspaceDir);
     // The helper looks at the permission of macOS and at the language before it looks at the file. This one is not there, so it hears nothing.
-    const answer=await this.launch(root,join(root,`${SPOKEN_FOLDER}none-${randomUUID()}`),language,()=>this.mayHear(key),signal).over as {status:string;code?:SpeechFailure};
+    const answer=await this.launch(root,join(root,`.solum-speech-none-${randomUUID()}`),language,()=>this.mayHear(key),signal).over as {status:string;code?:SpeechFailure};
     // Without an answer of the helper, nothing is known.
     if(signal.aborted||!this.mayHear(key))return "helperUnavailable";
     return answer.status!=="failed"?"recognitionFailed":answer.code==="invalidFile"?undefined:answer.code;
@@ -225,7 +205,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
     if(!isSpokenSound(sound)||!still())return {reason:"invalidFile"};
     let own:Sealed;
     try{
-      own=await this.seal(realpathSync(this.tempRoot??this.db.workspaceDir),SPOKEN_FOLDER,sound.length,signal,still,async target=>{await target.writeFile(sound);return createHash("sha256").update(sound).digest("hex");});
+      own=await this.seal(realpathSync(this.tempRoot??this.db.workspaceDir),sound.length,signal,still,async target=>{await target.writeFile(sound);return createHash("sha256").update(sound).digest("hex");});
     }catch{return {reason:signal.aborted||!still()?"cancelled":"recognitionFailed"};}
     let answer:{status:string;code?:SpeechFailure;lines?:{text:string}[];missing?:number[]};
     try{answer=await own.listen(language,signal,()=>true) as typeof answer;}catch{answer={status:"failed",code:"recognitionFailed"};}
@@ -237,7 +217,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
     return gaps&&!lines.length?{reason:"recognitionFailed"}:{lines,gaps};
   }
   /** The only way in which the helper is started. `stop` ends exactly this child, and `over` comes only after it is gone. */
-  private launch(cwd:string,path:string,language:string,ready:()=>boolean,abort:AbortSignal):{over:Promise<unknown>;stop():void}{
+  private launch(cwd:string,path:string,language:string,ready:()=>boolean,abort:AbortSignal,told?:(pid:number)=>void):{over:Promise<unknown>;stop():void}{
     let child:Child|undefined;
     const stop=()=>{if(child&&child.exitCode===null&&child.signalCode===null){try{child.kill("SIGKILL");}catch{/* retain ownership until close confirms reaping */}}};
     const live=()=>ready()&&!abort.aborted;
@@ -259,13 +239,15 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
         child=undefined;
         resolve(abort.aborted?{version:1,status:"cancelled"}:timedOut?{version:1,status:"timedOut"}:invalid||code!==0||childSignal?failed():speechTerminal(Buffer.concat(output,bytes)));
       });
-      if(!live())refuse();else owned.stdin.end(input);
+      // It is told where the sound is only when the note says who reads it. Without that, a start after a crash could not know.
+      try{if(owned.pid!==undefined&&live())told?.(owned.pid);}catch{refuse();}
+      if(invalid||!live())refuse();else owned.stdin.end(input);
     });
     return {over,stop};
   }
   /** Writes the sound into a private folder of its own, and holds it unchanged until it is released. `still` is asked again and again. */
-  private async seal(root:string,folder:".solum-speech-"|typeof SPOKEN_FOLDER,size:number,signal:AbortSignal,still:()=>boolean,write:(target:FileHandle)=>Promise<string>):Promise<Sealed>{
-    const dir=await mkdtemp(join(root,folder));
+  private async seal(root:string,size:number,signal:AbortSignal,still:()=>boolean,write:(target:FileHandle)=>Promise<string>):Promise<Sealed>{
+    const noted=await makeSpeechCopy(this.db,root),dir=noted.dir;
     const dirId=objectIdentity(lstatSync(dir,{bigint:true})),copy=join(dir,"recording.wav");
     let fileId:string|undefined;
     try{
@@ -273,7 +255,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
       let digest:string;
       const target=await open(copy,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
       try{
-        fileId=objectIdentity(await target.stat({bigint:true}));
+        fileId=objectIdentity(await target.stat({bigint:true}));await noted.made("recording.wav",target);
         digest=await write(target);
         await target.sync();await target.chmod(0o400);
       }finally{await target.close();}
@@ -322,7 +304,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
                 path=join(dir,"piece.wav");
                 const payload=Buffer.concat([wavHeader(length),sound.subarray(0,length)]),expected=createHash("sha256").update(payload).digest("hex");
                 const target=await open(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
-                try{pieceOwned={path,id:objectIdentity(await target.stat({bigint:true}))};await target.writeFile(payload);await target.sync();await target.chmod(0o400);}finally{await target.close();}
+                try{pieceOwned={path,id:objectIdentity(await target.stat({bigint:true}))};await noted.made("piece.wav",target);await target.writeFile(payload);await target.sync();await target.chmod(0o400);}finally{await target.close();}
                 const pieceId=identity(regular(path,payload.length));
                 const verified=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
                 try{
@@ -335,7 +317,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
               try{
                 for(let attempt=0;attempt<2;attempt++){
                   if(abort.aborted||!pieceCurrent()||!renew())return {version:1,status:"cancelled"};
-                  child=this.launch(dir,path,language,pieceCurrent,abort);
+                  child=this.launch(dir,path,language,pieceCurrent,abort,pid=>noted.helper(pid));
                   verdict=await child.over as Record<string,unknown>;
                   if(abort.aborted||!pieceCurrent())return {version:1,status:"cancelled"};
                   // Native permission, language and explicit cancellation are definitive, not retried.
@@ -364,9 +346,11 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
             return {version:1,status:"transcribedPieces",lines,missing};
           }finally{await owned.close();}
         },
-        release:async()=>{released=true;child?.stop();await child?.over;this.liveProgress=undefined;await removePiece();await removeOwned(dir,dirId,copy,fileId);}
+        release:async()=>{released=true;child?.stop();await child?.over;this.liveProgress=undefined;
+          // What does not go now stays noted, so the next start looks at it again.
+          try{await removePiece();await removeOwned(dir,dirId,copy,fileId);noted.end(true);}catch(error){noted.end(false);throw error;}}
       };
-    }catch(error){await removeOwned(dir,dirId,copy,fileId).catch(()=>{});throw error;}
+    }catch(error){await removeOwned(dir,dirId,copy,fileId).then(()=>noted.end(true),()=>noted.end(false));throw error;}
   }
 }
 

@@ -172,11 +172,10 @@ describe("the places of Solum", () => {
   });
 
   it("warns about interrupted speech copies in this workspace and old temp roots without offering deletion or backing them up", async()=>{
-    const local=".solum-speech-A1b2C3", said=".solum-voice-A1b2C3", old="solum-speech-A1b2C3", shared=join(base,"legacy-shared-tmp");
+    const local=".solum-speech-A1b2C3", old="solum-speech-A1b2C3", shared=join(base,"legacy-shared-tmp");
     const independent=join(base,"another-workspace");
     put(join(workspace,local,"recording.wav"),"invented audio");
     put(join(workspace,local,"piece.wav"),"invented fragment");
-    put(join(workspace,said,"recording.wav"),"invented message");
     put(join(independent,local,"recording.wav"),"another workspace");
     put(join(computer.temporary,old,"recording.wav"));
     put(join(shared,old,"recording.wav"));
@@ -185,8 +184,8 @@ describe("the places of Solum", () => {
     symlinkSync(join(independent,local),join(workspace,".solum-speech-linked"));
     computer.legacySpeechTemporary=shared;
     const listing=await look(), own=listing.places.find(place=>place.kind==="workspace")!;
-    expect(own.unsure).toEqual([local,".solum-speech-linked",said]);
-    expect(own.items.some(item=>item.path===workspace||item.path.startsWith(join(workspace,local))||item.path.startsWith(join(workspace,said)))).toBe(false);
+    expect(own.unsure).toEqual([local,".solum-speech-linked"]);
+    expect(own.items.some(item=>item.path===workspace||item.path.startsWith(join(workspace,local)))).toBe(false);
     const tmp=listing.places.filter(place=>place.kind==="temporary");
     expect(tmp).toMatchObject([{path:computer.temporary,items:[],unsure:[old]},{path:shared,items:[],unsure:[old]}]);
     for(const row of tmp)expect(()=>planRemoval(listing,listing.digest,[row.id])).toThrow("not Solum's to remove");
@@ -194,7 +193,7 @@ describe("the places of Solum", () => {
     expect(JSON.stringify(plan)).not.toContain(independent);
     expect(readFileSync(join(independent,local,"recording.wav"),"utf8")).toBe("another workspace");
     const backupDir=join(base,"speech-excluded-backups"),{name}=await createBackup(db,backupDir);
-    expect(files(join(backupDir,name)).some(path=>/solum-(?:speech|voice)-/.test(path)||path.endsWith("piece.wav")||path.endsWith("recording.wav"))).toBe(false);
+    expect(files(join(backupDir,name)).some(path=>path.includes("solum-speech-")||path.endsWith("piece.wav")||path.endsWith("recording.wav"))).toBe(false);
     expect(readFileSync(join(workspace,local,"recording.wav"),"utf8")).toBe("invented audio");
   });
 
@@ -405,7 +404,7 @@ describe("the plan", () => {
 
 describe("what this list goes by", () => {
   const root = join(import.meta.dirname, "../../../.."), read = (path: string) => readFileSync(join(root, path), "utf8");
-  const sources = ["packages/core/src", "packages/daemon/src"].flatMap((dir) => files(join(root, dir)).map((path) => path.slice(root.length + 1).replaceAll("\\", "/"))).filter((path) => path.endsWith(".ts") && !/\.test\.ts$|testVault\.ts$/.test(path));
+  const sources = ["packages/core/src", "packages/daemon/src"].flatMap((dir) => files(join(root, dir)).map((path) => path.slice(root.length + 1).replaceAll("\\", "/"))).filter((path) => path.endsWith(".ts") && !/\.test\.ts$|(?:testVault|testProgram)\.ts$/.test(path));
 
   it("is what the app is called to the system", () => {
     expect([JSON.parse(read("apps/desktop/src-tauri/tauri.conf.json")).identifier, /^name = "([^"]+)"/m.exec(read("apps/desktop/src-tauri/Cargo.toml"))![1]]).toEqual([...APP_NAMES]);
@@ -464,11 +463,12 @@ describe("what this list goes by", () => {
       "packages/core/src/timeline/pictureStorage.ts",
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
-      // Owns a private sealed audio copy and pieces under the canonical workspace; a crashed copy of a recording stays uncertain,
-      // and one of a spoken message goes at the next start.
+      // Owns a private sealed audio copy and pieces under the canonical workspace.
       "packages/daemon/src/nativeSpeechOwner.ts",
       // Opens only bounded, regular NVM alias metadata O_RDONLY.
       "packages/daemon/src/programFolders.ts",
+      // Makes the folder `.solum-speech-…` for that copy and its note in `locks`, and removes at a start what a note proves to be left of one.
+      "packages/daemon/src/speechCopies.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
     expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([
@@ -479,8 +479,6 @@ describe("what this list goes by", () => {
       "join(tmpdir(), \"solum-quota-\")",
       // One for an AI that is fetched, installed or signed in, in each of its three steps (#421).
       "join(tmpdir(), \"solum-install-\")", "join(tmpdir(), \"solum-install-\")", "join(tmpdir(), \"solum-install-\")",
-      // `.solum-speech-` for a recording and `.solum-voice-` for a spoken message, both in the workspace.
-      "join(root,folder)",
     ]);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
@@ -490,7 +488,10 @@ describe("what this list goes by", () => {
       // funnel.ts has Tailscale open a public address for the inbox after a yes, only for as long as solumd runs. Nothing of it stays.
       "packages/core/src/adapters/funnel.ts",
       "packages/core/src/adapters/mcpSession.ts", // portKeeper.ts holds the port of the inbox while an address of the user may lead there, also after solumd. docs/removing-solum.md says how it goes.
-      "packages/core/src/adapters/portKeeper.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
+      "packages/core/src/adapters/portKeeper.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts",
+      // Runs macOS's osascript with one of two fixed scripts that only read Notes and Contacts, after a press of the user. It writes no file (#491, #490).
+      "packages/core/src/connectors/automation.ts",
+      "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
       // Runs only the maker's signed program with fixed arguments (install, --version, sign-in), and macOS's codesign on it (#421).
       "packages/core/src/onboarding/install.ts",
       "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/security/windowsCredentialManager.ts", "packages/core/src/timeline/pictureStorage.ts",

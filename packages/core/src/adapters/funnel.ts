@@ -76,7 +76,8 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, asked);
 /**
  * Tailscale Funnel to the inbox, after a yes of the user to the exact address. It runs in the foreground as a child of the guard, never with
  * `--bg`: Tailscale drops the address when the program ends, and keeps nothing in its settings. So Solum never has to switch anything off
- * there, and touches nothing else that the user serves. A start of solumd opens nothing: the address waits for the user's press again.
+ * there, and touches nothing else that the user serves. A start of solumd opens again only the address of the last yes, when the inbox
+ * itself opens again (`resume`), and no other one.
  */
 export class InboxFunnel {
   private seen?: FunnelLook;
@@ -107,6 +108,14 @@ export class InboxFunnel {
   open(address: string): Promise<void> {
     this.tries = 0;
     return this.oneByOne(() => this.raise(address));
+  }
+
+  /** After solumd has started and the inbox is open again: the address of the last yes, and no other one. */
+  resume(): Promise<void> {
+    return this.oneByOne(async () => {
+      const { funnel } = this.inbox.door();
+      if (funnel && this.listening() && !this.isLive()) await this.raise(funnel.address, true);
+    });
   }
 
   /** Takes the yes back. The inbox stays open. True when nothing public leads to it any more. */
@@ -171,8 +180,11 @@ export class InboxFunnel {
     return { seen: { state: "ready", address: address(https) }, path, https, host, before };
   }
 
-  private async raise(wanted: string): Promise<void> {
+  /** `again` is for an address with a yes from before. It ends as soon as that is not the address of the inbox any more. */
+  private async raise(wanted: string, again = false): Promise<void> {
     clearTimeout(this.again);
+    const isOver = () => { const { url, funnel } = this.inbox.door(); return again && (url !== wanted || funnel?.address !== wanted); };
+    if (isOver()) return;
     const port = this.listening();
     if (!port) throw told(Error, "The inbox is not open, so it gets no public address.");
     if (this.live && (!this.isLive() || this.live.address !== wanted)) await this.end();
@@ -182,7 +194,7 @@ export class InboxFunnel {
     const { seen, path, https, host, before = [] } = found, { address } = seen;
     // Only what Solum itself opened is used. One that another program opened is shown, and never taken over or switched off.
     if (seen.state === "open") {
-      if (address === wanted) this.inbox.setDoor({ url: address });
+      if (address === wanted && !isOver()) this.inbox.setDoor({ url: address });
       return this.show(seen);
     }
     if (seen.state === "by_hand") return this.show(seen);
@@ -190,13 +202,14 @@ export class InboxFunnel {
     // The user has said yes to one address. Something else can have taken its port since, or this computer has another name now.
     if (address !== wanted) return this.show({ ...seen, problem: problem(told(Error, "The address would be another one now. Look at it and say yes again.")) });
     const meanwhile = () => told(Error, "The inbox was changed meanwhile, so nothing was opened. Try it again.");
+    if (isOver()) return;
     if (this.stopped || this.listening() !== port) throw meanwhile();
     const live = this.start(path, { https, port, address, host, before }), until = Date.now() + this.limits.openMs;
     let config: ServeConfig | undefined, link: string | undefined, late = false;
     for (;;) {
       // Only what is there now counts, and not what the program says.
       config = await this.config(path);
-      if (this.stopped || this.listening() !== port) { await this.end(); if (this.stopped) return; throw meanwhile(); }
+      if (this.stopped || isOver() || this.listening() !== port) { await this.end(); if (this.stopped || isOver()) return; throw meanwhile(); }
       if (!live.ended && live.guardPort && config && leadsTo(config, https, live.guardPort, host, { foreground: true, except: live.before })) {
         this.tries = 0;
         this.inbox.setDoor({ url: address, funnel: { address } });
@@ -217,7 +230,7 @@ export class InboxFunnel {
   private later(wanted: string, worthIt: boolean) {
     if (!worthIt || this.stopped || this.inbox.door().funnel?.address !== wanted) return;
     clearTimeout(this.again);
-    this.again = setTimeout(() => void this.oneByOne(() => this.raise(wanted)).catch(() => {}), Math.min(this.limits.againMs * 2 ** this.tries++, 5 * 60_000));
+    this.again = setTimeout(() => void this.oneByOne(() => this.raise(wanted, true)).catch(() => {}), Math.min(this.limits.againMs * 2 ** this.tries++, 5 * 60_000));
     this.again.unref();
   }
 

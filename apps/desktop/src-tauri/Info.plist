@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>NSContactsUsageDescription</key><string>Solum can prepare a local Contacts connection when you choose. This setup step does not read or send your contacts.</string>
+<key>NSContactsUsageDescription</key><string>Solum looks up people in your contacts only when you ask it to. It changes nothing there, and keeps and sends nothing of it.</string>
 <key>NSCalendarsUsageDescription</key><string>Solum can prepare a local Calendar connection when you choose. This setup step does not read or send events.</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>Apple requires full Calendar permission to read events. This setup step does not read, change or send events.</string>
 <key>NSRemindersUsageDescription</key><string>Solum can prepare a local Reminders connection when you choose. This setup step does not read or send reminders.</string>
@@ -9,6 +9,7 @@
 <key>NSLocationUsageDescription</key><string>Solum can prepare a local Location connection when you choose. This setup step does not obtain or send your location.</string>
 <key>NSLocationWhenInUseUsageDescription</key><string>Solum can prepare an optional Location connection when you choose. This setup step does not obtain or send your location.</string>
 <key>NSPhotoLibraryUsageDescription</key><string>Solum can prepare an optional Photos connection when you choose. This setup step does not read, change or send photos.</string>
+<key>NSAppleEventsUsageDescription</key><string>Solum reads Apple Notes only in the folders that you choose, and looks up people in Apple Contacts only when you ask it to. It changes nothing there.</string>
 <key>NSMicrophoneUsageDescription</key><string>Solum uses the microphone only when you explicitly start recording, live captions or speaking a message. You can stop at any time.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Solum recognizes speech only for live captions, for a message that you speak, and for a recording that you choose to transcribe. Recordings, and messages where this Mac can, are recognized on this Mac. Otherwise captions and messages may use Apple's servers, only after you allow that in Solum.</string>
 </dict></plist>
