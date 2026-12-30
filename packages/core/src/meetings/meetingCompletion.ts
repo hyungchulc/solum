@@ -6,11 +6,12 @@ import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { noteEdit } from "../db/recordTrash.js";
 import { GENERATION_KEY, keyOf, workspaceKey } from "../db/workspaceKey.js";
+import { languageFor, type Language } from "../languages.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { getSettings } from "../settings/settings.js";
 import type { OneDbRecord } from "../types.js";
 import { pickedNotes } from "./summary.js";
-import { SUMMARY_HEADINGS, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, summaryOf, transcriptOf, withSummary, withTranscript, type SpokenLine } from "./transcript.js";
+import { MISSING_PARTS, SUMMARY_HEADINGS, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, summaryOf, transcriptOf, withSummary, withTranscript, type SpokenLine } from "./transcript.js";
 
 const CHOICE = "privacy.meetingAutoSummary";
 export const MEETING_COMPLETION_SCHEMA = `
@@ -89,8 +90,9 @@ function source(db:OneDb,record:OneDbRecord,attachmentId:string) {
 }
 const failureOf=(value:unknown):SpeechFailure|undefined=>typeof value==="string"&&SPEECH_FAILURES.includes(value as SpeechFailure)?value as SpeechFailure:undefined;
 const statusOf = (row:Row):MeetingCompletionStatus=>({state:row.state,createdAt:row.created_at,...(row.finished_at&&{finishedAt:row.finished_at}),...(row.state==="failed"&&failureOf(row.failure_reason)&&{reason:failureOf(row.failure_reason)}),...(row.speech_language&&{language:row.speech_language})});
-const MISSING={en:"(This part could not be transcribed.)",ko:"(이 부분은 받아쓰지 못했습니다.)",ja:"（この部分は文字に起こせませんでした。）"} as const;
-const labels={en:["Decisions","To do","Main points"],ko:["결정 사항","할 일","주요 내용"],ja:["決定事項","やること","主なポイント"]} as const;
+const labels:Record<Language,readonly [string,string,string]>={en:["Decisions","To do","Main points"],ko:["결정 사항","할 일","주요 내용"],ja:["決定事項","やること","主なポイント"],
+  "zh-Hans":["决定","待办","要点"],"zh-Hant":["決定","待辦事項","重點"],es:["Decisiones","Pendientes","Puntos principales"],"pt-BR":["Decisões","A fazer","Pontos principais"],
+  fr:["Décisions","À faire","Points principaux"],de:["Entscheidungen","Zu erledigen","Wichtigste Punkte"]};
 
 /** Enroll only a successful, exact-lease finalization; called inside its DB transaction. No generic record update calls this. */
 export function enrollMeetingCompletion(db:OneDb,record:OneDbRecord,attachmentId:string,now:string,language?:string):void {
@@ -294,9 +296,8 @@ export class MeetingCompletion {
   private publish(row:Row,record:OneDbRecord,spoken:SpokenLine[],missing:number[],now:Date):MeetingCompletionStatus{
       if(transcriptOf(record.body).length||summaryOf(record.body)) return this.finish(row.record_id,"cancelled",now.toISOString());
       const language=getSettings(this.db).general.language;
-      const named=language==="system"?row.speech_language?.split("-")[0]:language;
-      const locale=named==="ko"||named==="ja"?named:"en";
-      const lines=[...spoken,...missing.map(ms=>({ms,speaker:"Speech",text:MISSING[locale]}))].sort((a,b)=>(a.ms??0)-(b.ms??0));
+      const locale=language==="system"?languageFor(row.speech_language??"")??"en":language;
+      const lines=[...spoken,...missing.map(ms=>({ms,speaker:"Speech",text:MISSING_PARTS[locale]}))].sort((a,b)=>(a.ms??0)-(b.ms??0));
       if(lines.reduce((sum,line)=>sum+line.text.length,0)>TRANSCRIPT_LIMITS.characters||lines.reduce((sum,line)=>sum+Buffer.byteLength(line.text,"utf8"),0)>2*1024*1024)return this.finish(row.record_id,"failed",now.toISOString(),"transcriptTooLarge");
       const transcript=withTranscript(record.body,lines,TRANSCRIPT_HEADINGS[locale]);
       const notes=pickedNotes(spoken.map(({text})=>({speaker:"",text})));
