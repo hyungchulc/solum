@@ -20,7 +20,7 @@ The start after a stop that was not a clean one looks at what the run before had
 
 | What was cut off | How it is known | The way on |
 | --- | --- | --- |
-| A question in Home | its turn had begun, and no answer is kept | Home. The question is back in the message field, unless something else was written there meanwhile |
+| A question in Home | its turn had begun, and no answer is kept | Home. The question is back in the message field, unless something else was written there meanwhile, and what there was of its answer stands below it |
 | A Task | its start is noted, and no end | its record, with what is known of each worker |
 | A recording | it was not ended | Meetings. What was recorded until then is kept |
 | An import (Reprise, chats, notes), or the reading of a Notion workspace for one | a file in `recovery/` that is there only while an import goes on | start it again. What is there already is not taken twice |
