@@ -1,0 +1,646 @@
+# Backend daemon API index
+
+Every HTTP route that `solumd` serves on **`main` at `2db28428`** (2026-12-30), the backend the desktop UI
+talks to. This is the UI-wiring reference for the routes merged in the 2026-12-30 batch — **#517–#527, #159,
+#476, #600–#608** — and for the older routes they sit beside.
+
+**What was checked, and how.** The route list is read out of the code, not out of older docs:
+
+- every `route(...)` registration in `packages/daemon/src/app.ts` — `grep -o 'route("[A-Z]*", "[^"]*"'
+  packages/daemon/src/app.ts | wc -l` → **334 registrations = 333 distinct `Method + Path` pairs**
+  (`DELETE /api/conversations/:id` is registered twice, lines 2728 and 2732; dispatch takes the first match, so
+  the second is dead);
+- the handler behind each one, including the shared request boundary in `app.ts` (`startsPrograms`, the
+  `X-Solum-Request`/`X-Solum-Workspace` checks, the recovery-only gate, `managedTask`) and the handler modules
+  named under [§2](#2-what-merged-in-this-batch) (`dashboardSummary.ts`, `googleStatus.ts`, `teamRbacRoutes.ts`,
+  `cliPermissions.ts`, `layoutRoutes.ts`, `annotationRoutes.ts`, `modelUpdateRoutes.ts`, `taskRouting.ts`,
+  `forestGrants.ts`, `forestProposals.ts`, `connectors.ts`, `connectionGrants.ts`, `drivePicker.ts`,
+  `pickerConfig.ts`, `modelRoutes.ts`, `modelDeletionGuard.ts`);
+- the store constructors under `packages/core/src` for the lazy-schema question (`CREATE TABLE IF NOT EXISTS`
+  in a constructor makes a read route run DDL on first call).
+
+Nothing in this document was taken from a route's name alone.
+
+---
+
+## 1. How to read the tables
+
+### 1.1 The boundary every route shares
+
+All routes below sit behind the same local boundary (`handle()` in `packages/daemon/src/app.ts`):
+
+| Check | Result when it fails |
+| --- | --- |
+| Trusted local HTTP request (`isTrustedLocalHttpRequest`: loopback host, own `Origin` or no `Origin`) | 403 |
+| Managed launch (`SOLUM_MANAGED_LAUNCH`): per-launch credential (`allowManagedHttp`, `docs/managed-frontend.md`) | 403/401 before routing |
+| Recovery-only mode (database awaits the owner's recovery choice) | 503 for everything except `GET /health`, `GET /api/bootstrap`, `GET /api/backups`, `POST /api/backups/restore`, `DELETE /api/backups/restore/:id`, `POST /api/recovery/continue-empty` |
+| `X-Solum-Workspace` (or `?workspace=` for `<audio>`) present but not the open workspace key | 409 "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it." |
+| Body is not JSON, or not an object | 400 |
+| Unknown path / wrong method | 404 / 405 (`Allow` header) |
+
+Error body: `{ "error": "<message>", ...extra }` (`InputError` 400, `HttpError` 403/404/409/…, `StaleRecordError`
+and `StalePageError` add `record` / `page`). A 500 answers `{ "error": "Internal error." }` only.
+
+Two header rules matter for wiring:
+
+- **`X-Solum-Request: 1`** — a browser of any age sends this header for another website only after asking
+  `solumd` (CORS preflight), so the header protects against a **foreign browser page** that guessed the loopback
+  port. It is a browser-origin / CSRF-style marker, **not authentication of the workspace owner**: a local
+  process can set it freely. Only the managed launch credential together with the exact `X-Solum-Workspace`
+  distinguishes owner authority (see the next bullet and #607). A route in the table marked **yes** answers 403
+  without the header. It is either the `startsPrograms` wrapper (starts programs or loads code — 72 routes) or
+  a check inside the handler (the list is in §4.3).
+- **Managed authority** (`X-Solum-Request: 1` **and** the managed launch credential **and** an explicit
+  `X-Solum-Workspace` equal to the open workspace) — the real owner-authority boundary. Required by the six
+  `/api/task-runs` routes, `GET /api/desktop/context` and `POST /api/records/:id/auto-summary/retry`. A plain
+  loopback app call gets 403 "Authenticated workspace … request required." Marked **yes (managed)**.
+
+### 1.2 Columns
+
+| Column | Values |
+| --- | --- |
+| `X-Solum-Request: 1` | `—` not required · `yes` required (403 without it) · `yes (managed)` required plus managed launch credential + workspace header · `cond.` required only for the noted body field |
+| `Read-only` | `read` nothing written, no DDL · `read*` no row written, but the first call may run the store's `CREATE TABLE IF NOT EXISTS` (lazy schema — see §1.3) · `read (records)` a GET that records a snapshot file (`model-updates.json`) when the workspace header matches · `read (sync)` read that may UPDATE queue rows to mirror a decision already made elsewhere · `pure` computes and returns, stores/logs nothing · `write` changes DB/settings/files · `starts` GET that starts a program/sign-in |
+| `Sensitive` | `—` ordinary user-data route (returns the user's own records, chats, memory, … by design; no extra claim) · `no secrets` verified: the response carries no token, secret, key or full account address · `masked` account shown only as a masked label · `⚠ token` returns a credential or pairing code for the screen to show once · `⚠ account` includes the provider account address (owner list) · `⚠ sent text` returns the text that left the computer |
+| `Issue` | the issue(s) and PR that added or last changed the route on `main` (`—` for the original daemon commit) |
+
+### 1.3 Lazy schema (`read*`)
+
+Several stores create their table in the constructor (`CREATE TABLE IF NOT EXISTS`) the first time a handler
+opens them (`TaskRoutingStore` → `task_routing_audit`, `ForestProposals` → `forest_proposals`,
+`ForestReadGrants` → `forest_read_grants`, `ConnectorStore` → `connector_accounts`/`connector_services`,
+`PickedDriveFiles` → `drive_picked_files`, `CliPermissionStore` → `cli_permission_*`,
+`WorkspaceLayoutStore` → `workspace_layouts`). These tables are **not** in `OneDb`'s base schema. A read route
+that touches such a store therefore changes `sqlite_schema` on the first call in a fresh workspace even though
+it writes no row. Where that is already avoided on `main`, the row says `read`:
+
+- `GET /api/team/rbac` and the stored-policy/`personId` reads of `POST /api/team/rbac/evaluate` probe
+  `sqlite_schema` and never install the team schema (#610); a legacy team workspace answers empty instead;
+- `GET /api/cli-permissions/probes` reads the table directly (`listProbeHistory`) and never opens the store;
+- `GET /api/layouts/presets` opens no store at all;
+- `GET /api/dashboard/summary`'s `teamRbac` section probes `sqlite_schema` and creates no team table (#604), and
+  its `cliPermissions` section reads the preset and probe tables directly instead of through
+  `CliPermissionStore` (#612), so it installs or migrates no CLI schema either.
+
+The **write** routes of `/api/team/rbac/*` still go through `Team.of()` (`requireTeam`), which installs the team
+schema on an older team workspace — expected for a write.
+
+---
+
+## 2. What merged in this batch
+
+112 route registrations (111 distinct `Method + Path` pairs — the pair to the dead duplicate of
+`DELETE /api/conversations/:id` is one of them) were added to `app.ts` since `0456fd08` (the commit before
+#527/#529, #524/#530, #525/#531 and #517/#532 started landing on 2026-12-30; 222 registrations before, 334 now).
+The issues this brief names account for **82** of them; the other 29 distinct routes belong to #385 (Home
+conversation, Task receipts, auto-summary, timeline context) and #132 (OpenCode free models), merged in the same
+window.
+
+| Issue | Routes on `main` | Handler module(s) | PRs |
+| --- | --- | --- | --- |
+| **#517** One DB task routing | 6 (`/api/tasks/routing/*`, `/api/tasks/:id/routing`) | `taskRouting.ts`, core `db/taskRoutingStore.ts` | #532, #549, #559, #579 |
+| **#518 / #519** Layouts | 10 (`/api/layouts/*`) | `layoutRoutes.ts`, core `settings/layoutStore.ts` | #542, #550, #555, #582, #586 |
+| **#519** Landing dashboard summary | 1 (`GET /api/dashboard/summary`) | `dashboardSummary.ts` | #571, #602, #603, #604, #612 |
+| **#520** Screen annotations | 4 (`/api/annotations/*`) | `annotationRoutes.ts` | #551, #561, #567, #580 |
+| **#521** Connectors / Google Workspace / connection grants | 19 (`/api/connectors/*`, `/api/connection-grants/*`) | `connectors.ts`, `googleStatus.ts`, `drivePicker.ts`, `pickerConfig.ts`, `connectionGrants.ts` | #544, #548, #574, #587, #600 |
+| **#524** Memory Forest grants & proposal queue | 13 (`/api/forest-grants/*`, `/api/forest-proposals/*`) | `forestGrants.ts`, `forestProposals.ts` | #533, #564, #566 |
+| **#525** CLI permission presets | 9 (`/api/cli-permissions/*`) | `cliPermissions.ts` | #547, #562, #576, #606 |
+| **#527** New-model suggestions | 11 (`/api/models/suggestions/*`, `/api/models/providers/:id/mute`) | `modelUpdateRoutes.ts` | #536, #569, #584 |
+| **#159** Team retrieval policy & team search | 8 (`/api/team/*`) | `teamRbacRoutes.ts` | #594, #599, #605, #610 |
+| **#476** Local model deletion guard | 1 new route (`GET /api/models/local/:id/references`) + guard on existing `/api/local-models*` | `modelRoutes.ts`, `modelDeletionGuard.ts` | #597 |
+
+#476 adds no new write route: it wires `installModelDeletionGuard` into the daemon so existing
+`GET /api/local-models`, `POST /api/local-models/remove` refuse a delete while a chat, schedule, Task or download
+still references the model, and adds the read-only reference list. #523 (core barrels), #526 (research) and #522
+(UI hide) added no daemon route.
+
+---
+
+## 3. Route index by area
+
+Each table lists every registered route in the area, new and old, in `app.ts` order.
+
+### 3.1 Health, shell & settings (27)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/health` | — | read | — | — | `{ ok: true, workspaceDir, version }`; answers in recovery-only mode too |
+| GET | `/api/bootstrap` | — | read | — | — | Whole app state in one call (workspace key, settings, dashboards + evaluated, home models, memory status, scheduler, inbox/agent services, notices, limits, activity …); in recovery-only mode only the recovery status |
+| GET | `/api/activity` | — | read | — | #342 | Live activity: running/waiting work and recent finished work |
+| GET | `/api/tray-status` | — | read | — | — | Small badge state: workspace key, recording alive, agents busy, capture enabled |
+| GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
+| GET | `/api/notices` | — | read | — | — | Notices list |
+| POST | `/api/notices/seen` | — | write | — | — | Marks notices seen |
+| GET | `/api/doctor` | yes | read | — | — | Setup doctor: runs checks (may start programs) and returns the report |
+| POST | `/api/problem-report` | yes | pure | — | — | Builds the problem report text from the selected parts |
+| GET | `/api/privacy-overview` | yes | read | — | #384 | Privacy at a glance: what is here, what can leave, how long kept |
+| GET | `/api/settings` | — | read | — | — | `{ settings }` |
+| PATCH | `/api/settings` | — | write | — | — | Changes settings (typed patch) |
+| POST | `/api/settings/reset` | — | write | — | — | Restores default settings |
+| GET | `/api/security` | — | read | — | — | Security status (exclusions, gate state) |
+| PUT | `/api/security/exclusions` | — | write | — | — | Replaces the exclusion rules |
+| POST | `/api/security/test-gate` | — | pure | — | — | Tests the execution gate for a request without running it |
+| GET | `/api/usage` | — | read | — | — | Usage and routing history |
+| POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes); `automatic: true` needs onboarding finished (409) |
+| GET | `/api/onboarding` | — | read | — | #341 | Detects installed CLIs/agents for Setup (no sign-in check) |
+| GET | `/api/onboarding/sign-in` | yes | starts | — | #341 | Asks each installed CLI whether it is signed in (starts programs) |
+| POST | `/api/agents/check` | — | read | — | — | Read-only MCP server check and tool discovery |
+| GET | `/api/models/:id/sign-in` | yes | starts | — | — | Checks a model's sign-in (starts the CLI); a GET with `startsPrograms` since #404 |
+| POST | `/api/private-mode/try` | — | pure | — | #292 | Shows what private mode would strip from a text; sends and stores nothing |
+| GET | `/api/recovery` | — | read | — | — | Safe mode, unclean-stop marker and crash log state |
+| PUT | `/api/recovery/safe-mode` | — | write | — | — | Turns safe mode on/off |
+| DELETE | `/api/recovery/crashes` | — | write | — | — | Clears the local crash log |
+| POST | `/api/recovery/continue-empty` | — | write | — | — | Recovery choice: continue with an empty workspace. Allowed in recovery-only mode; there (any non-GET) it needs the managed credential + `X-Solum-Request: 1` + exact `X-Solum-Workspace`, else 403 |
+
+### 3.2 Records, capture, search & timeline (50)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/records` | — | read | — | — | Lists records (`ids`, `type`, `status`, `tag`, `q`, `bookmarked`) |
+| POST | `/api/records` | — | write | — | — | Creates a record |
+| PATCH | `/api/records/:id` | — | write | — | — | Updates a record |
+| DELETE | `/api/records/:id` | — | write | — | — | Moves a record to the trash |
+| POST | `/api/records/:id/summary` | — | write | — | — | Summarizes a meeting record (model call) |
+| GET | `/api/records/:id/auto-summary` | — | read | — | #385 | Meeting auto-summary status (completion + speech progress) |
+| POST | `/api/records/:id/auto-summary/cancel` | — | write | — | #385 | Cancels a running auto-summary |
+| POST | `/api/records/:id/auto-summary/retry` | yes (managed) | write | — | #385 | Retries a failed transcription/summary (body: `language` only) |
+| POST | `/api/records/:id/auto-summary/notice` | — | write | — | #385 | Claims the completion notice for a record |
+| GET | `/api/records/:id/saved-note` | — | read | — | #385 | Saved-note state of a chat-saved note (for Undo) |
+| POST | `/api/records/:id/saved-note/undo` | — | write | — | #385 | Undoes a chat-saved note |
+| GET | `/api/records/:id/history` | — | read | — | — | A record's change history |
+| POST | `/api/records/:id/revert` | — | write | — | — | Reverts a record to an earlier change |
+| GET | `/api/trash` | — | read | — | — | Trash list (`q`, `before`, `limit`) |
+| DELETE | `/api/trash` | — | write | — | — | Empties the trash |
+| POST | `/api/trash/:id/restore` | — | write | — | — | Restores one trashed item |
+| DELETE | `/api/trash/:id` | — | write | — | — | Purges one trashed item |
+| PUT | `/api/records/:id/bookmark` | — | write | — | — | Sets the bookmark flag |
+| DELETE | `/api/records/:id/bookmark` | — | write | — | — | Clears the bookmark flag |
+| PUT | `/api/records/:id/part-of/:whole` | — | write | — | — | Links record `:id` as part of `:whole` |
+| DELETE | `/api/records/:id/part-of/:whole` | — | write | — | — | Removes that link |
+| GET | `/api/attachments/:id/image` | — | read | — | — | Attachment image bytes |
+| GET | `/api/attachments/:id/audio` | — | read | — | — | Attachment audio bytes |
+| GET | `/api/recording` | — | read | — | — | `{ recording }` state |
+| POST | `/api/recording` | — | write | — | — | Starts a manual recording (`title`, optional `lease`) |
+| POST | `/api/recording/audio` | — | write | — | — | Accepts recorded audio for the active recording |
+| POST | `/api/recording/end` | cond. | write | — | — | Ends a recording; `completed: true` (a normal stop, needs `lease`) is honoured only with `X-Solum-Request: 1`, otherwise audio is kept without enrolling a transcript/summary |
+| POST | `/api/captions/translate` | — | pure | — | — | Translates live caption lines |
+| POST | `/api/captions/answer` | — | write | ⚠ sent text | — | Answers a question from meeting captions with the allowed tools: sends captions to a model (outbound, recorded in the sent log) |
+| POST | `/api/views` | — | write | — | — | Creates a saved view |
+| PATCH | `/api/views/:id` | — | write | — | — | Changes a saved view |
+| DELETE | `/api/views/:id` | — | write | — | — | Deletes a saved view |
+| GET | `/api/storage` | — | read | — | — | Capture storage audit |
+| POST | `/api/storage/clean` | — | write | — | — | Removes old captures per the plan |
+| POST | `/api/search` | — | read | — | — | Ranked search over records (with filters); `save: true` also stores the search in history (write) |
+| POST | `/api/search/session` | yes | read | — | #385 | Creates a local search session (`workspaceKey`, `query`, filters, optional memory) |
+| GET | `/api/search/session/:id` | yes | read | — | #385 | Reads the next slice of a local search session (`?workspace=`) |
+| POST | `/api/search/session/:id/remember` | yes | write | — | #385 | Remembers a search session's results into history |
+| POST | `/api/search/ask` | — | write | ⚠ sent text | — | Answers a question from the records found: sends the found records to the chosen model (outbound, recorded in the sent log). 409 when a stated `announcedDefault` is no longer the default model |
+| GET | `/api/searches` | — | read | — | — | Search history |
+| DELETE | `/api/searches` | — | write | — | — | Clears search history |
+| GET | `/api/searches/:id` | — | read | — | — | Reopens one saved search |
+| DELETE | `/api/searches/:id` | — | write | — | — | Deletes one saved search |
+| GET | `/api/timeline` | — | read | — | — | Timeline window (`query`) |
+| GET | `/api/timeline/lines` | — | read | — | — | Timeline lines (`query`) |
+| GET | `/api/timeline/context` | — | read | — | #385 | Timeline context for the assistant |
+| GET | `/api/timeline/picture/:id` | — | read | — | #385 | Timeline frame image bytes |
+| POST | `/api/upload` | — | write | — | — | Uploads a file as a record attachment |
+| GET | `/api/dashboards` | — | read | — | — | Lists dashboards with evaluated results |
+| POST | `/api/dashboards` | — | write | — | — | Creates a dashboard |
+
+### 3.3 Screen annotations (#520) (4)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| POST | `/api/annotations/context` | — | pure | no secrets | #520 · #551 | Reads annotation v1 strictly and returns the bounded, injection-safe assistant context (`context`, `question`, `region`, `needsImage`, `askedByDefault`, `characters`, `provenance: "ocr"`), plus `cropRect`/`fitSize` when `imageSize` (and `maxEdge`) is given. Nothing stored, logged or sent |
+| POST | `/api/annotations/image-policy` | — | pure | no secrets | #520 · #561 | Fail-closed decision whether the crop may be sent: `{ allowed, reason, summary?, cropRect?, fitSize? }` using the workspace's own `privacy.homeLocalOnly`/`privateMode`/`privateLocalOnly` and the machine's offline state (never the request body). Never returns OCR text, question, title or picture |
+| POST | `/api/annotations/sent` | yes | write | no secrets | #520 · #567 | Records a sent crop in the sent log as its numbers-only summary (`textLength`, `includesImage`, `regionAreaRatio`, `destination`, optional `modelId`/`providerId`); every other field is ignored and never stored. Answers `{ ok: true, id }` |
+| POST | `/api/annotations/prepare` | yes | pure | no secrets | #520 · #580 | One integrated turn: `{ context, provenance, imageSend, crop?, sent }` from `prepareAnnotationTurn`; privacy flags and offline state are read on the server, body privacy fields are ignored. Writes nothing (`sent` is handed to `/sent` by the caller) |
+
+### 3.4 Tasks, routing & task runs (15)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/tasks/routing/audit` | — | read* | no secrets | #517 · #549 | One page of kept routing decisions, newest first (`limit` 1–200 default 50, `recordId`, `before` cursor → `nextBefore`). Audit rows hold fixed codes, ids and the fixed explanation only — never a task title, body or credential |
+| GET | `/api/tasks/routing/summary` | — | read | no secrets | #517 · #579 | Selector counts (`delegate`/`auto`/`local`/`cloud`/`unassigned`/`invalid`), 24h/7d audit counts by resolved target, and the workspace's own routing conditions now (`environment` snapshot; quota headroom `"unknown"` without a fresh signal). Writes nothing, creates no table, no task title/body/path/token |
+| POST | `/api/tasks/routing/plan` | — | pure / write | no secrets | #517 · #549 | Routes the waiting tasks together under one condition set (`ids`, `environment`, `needs`, optional `record: true`). Without `record` nothing is written; with `record: true` each decision is kept in the audit log (`recorded` count) |
+| GET | `/api/tasks/:id/routing` | — | read* | — | #517 · #549 | The task's selector (Auto + `defaulted: true` when none stored) and its current routing decision; any condition/need may be asked in the query as a "what if" (`?offline=true&requiresLocal=true` …). 404 unknown, 400 not a task; private mode still forces `privateOnly`/`localOnly` |
+| PUT | `/api/tasks/:id/routing` | — | write | — | #517 · #549 | Sets the selector (`{ target: "delegate", assignee }` / `{ target: "auto" }` / `local` / `cloud`), resolved under current conditions; kept on the record as `desktop_ui` and recorded in `task_routing_audit`. Returns `{ routing, audit }` |
+| DELETE | `/api/tasks/:id/routing` | — | write | — | #517 · #549 | Clears the selector (back to Auto) and records that decision in the audit log |
+| POST | `/api/task-runs` | yes (managed) | write | — | #385 | Admits a managed Task run |
+| GET | `/api/task-runs/reconciliation` | yes (managed) | read | — | #385 | Reconciliation blockers (eligible runs, uncertainty) |
+| GET | `/api/task-runs/:id` | yes (managed) | read | — | #385 | Inspects one Task run |
+| POST | `/api/task-runs/:id/reconcile` | yes (managed) | write | — | #385 | Reconciles a run after uncertainty |
+| POST | `/api/task-runs/:id/start` | yes (managed) | write | — | #385 | Starts a running Task |
+| POST | `/api/task-runs/:id/cancel` | yes (managed) | write | — | #385 | Cancels a Task run |
+| GET | `/api/inbox/tasks/:id` | — | read | — | #385 | One inbox task |
+| POST | `/api/inbox/tasks/:id/cancel` | — | write | — | — | Cancels an inbox task |
+| DELETE | `/api/inbox/tasks/:id` | — | write | — | — | Forgets an inbox task |
+
+### 3.5 Home, chat, conversations, channels & model providers (25)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
+| GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state |
+| PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
+| POST | `/api/home/ask` | yes | write | — | #385 | Asks Home (the continuous assistant conversation) |
+| POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
+| DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
+| POST | `/api/home/cancel` | yes | write | — | #385 | Cancels the running Home answer |
+| POST | `/api/home/reset` | yes | write | — | #385 | Resets the Home conversation |
+| POST | `/api/chat` | cond. | write | — | — | Legacy chat endpoint; if the body carries `sessionId` the request needs `X-Solum-Request: 1` (403 otherwise) |
+| POST | `/api/chat/calls/:id` | — | write | — | #385 | Legacy chat: answers a pending tool call (refuses legacy Home owners) |
+| DELETE | `/api/chat/calls/:id` | — | write | — | #385 | Legacy chat: drops a pending tool call |
+| DELETE | `/api/chat/queue/:id` | — | write | — | — | Drops a queued chat request |
+| POST | `/api/conversations/:id/hold` | — | write | — | — | Marks a conversation changed and returns its queue |
+| POST | `/api/online` | — | pure | — | — | Hint that the app is online (nudges chat/channel queues) |
+| GET | `/api/conversations` | — | read | — | — | Lists conversations (`q`) |
+| GET | `/api/conversations/:id` | — | read | — | — | One conversation |
+| PATCH | `/api/conversations/:id` | — | write | — | — | Renames or changes a conversation |
+| DELETE | `/api/conversations/:id` | — | write | — | #385 | Deletes a conversation (the first of two registrations — the guard — answers; the duplicate at line 2732 is dead) |
+| POST | `/api/models/learn-once` | — | write | — | — | "Use once" for a learn/train terms model — kept in memory for the next request only |
+| POST | `/api/channels/:id/chats` | — | read | — | — | Lists the confirmed chats of a channel (e.g. iMessage) |
+| POST | `/api/channels/:id` | — | write | — | — | Connects a channel |
+| PATCH | `/api/channels/:id` | — | write | — | — | Switches a channel's consent |
+| DELETE | `/api/channels/:id` | — | write | — | — | Disconnects a channel |
+| POST | `/api/chats/preview` | — | read | — | — | Previews a ChatGPT/Claude export import |
+| POST | `/api/chats/import` | — | write | — | — | Imports chats from an export |
+
+### 3.6 Local models (#231, #476) & new-model suggestions (#527) (19)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/local-models` | — | read | — | #231 | The local (Ollama) model list and download jobs; with the matching workspace header it also issues a short-lived `generation` receipt for `POST /api/local-models/remove` and `downloads` |
+| GET | `/api/models/local/:id/references` | — | read | — | **#476** · #597 | Safe reference labels and counts for one local model — which chats, schedules and Tasks use it, **without chat or Task text**. 409 for a stale workspace/restore |
+| GET | `/api/local-models/downloads` | — | read | — | #231 | Lists download jobs |
+| POST | `/api/local-models/downloads` | yes | write | — | #231 | Starts a download (`allowInitialPull: true`, model name, optional `host`; needs the `generation` receipt) |
+| POST | `/api/local-models/downloads/:id/go-on` | yes | write | — | #231 | Confirms the size and continues a download |
+| POST | `/api/local-models/downloads/:id/stop` | yes | write | — | #231 | Stops a download |
+| DELETE | `/api/local-models/downloads/:id` | yes | write | — | #231 | Forgets a finished download |
+| POST | `/api/local-models/remove` | yes | write | — | #231, **#476** | Deletes an Ollama model after the exact digest/size confirmation; with #476 it refuses (409) while any chat, schedule, Task or download references it, and requires the guard (`deletionAvailable`) |
+| GET | `/api/models/suggestions` | — | read (records) | — | **#527** · #536 | Runs the free-metadata check (CLI presence, OpenCode list, Ollama tags — no model request) and returns new-model suggestions with `comparison` against the current default and `changedFields`. **Records the snapshot in `model-updates.json` when the workspace key header is sent** (`stored: true`); without it nothing is stored |
+| GET | `/api/models/suggestions/summary` | — | read | — | **#527** · #569 | Same check but **never records** it: counts by provider, `requiresConsent`, `mutedProviders`, `baseline`, `checkedAt` — safe for a polling badge |
+| GET | `/api/models/suggestions/state` | — | read | — | **#527** · #584 | Stored decisions: ignored / dismissed / snoozed (with `expired`) and muted providers; reads the file only |
+| POST | `/api/models/suggestions/ignore` | — | write | — | **#527** · #536 | Never ask about `{ provider, modelId, fingerprint }` again (needs workspace key, 409 on mismatch) |
+| POST | `/api/models/suggestions/dismiss` | — | write | — | **#527** · #536 | Stays quiet for that version/fingerprint |
+| POST | `/api/models/suggestions/dismiss-all` | — | write | — | **#527** · #569 | Dismisses the named `suggestions` list (1–200) in one atomic write |
+| POST | `/api/models/suggestions/snooze` | — | write | — | **#527** · #536 | Asks again later (→ `until`, default 7 days) |
+| POST | `/api/models/suggestions/clear` | — | write | — | **#527** · #536 | Clears ignore/dismiss/snooze for `{ provider, modelId }` |
+| POST | `/api/models/suggestions/unignore` | **yes** | write | — | **#527** · #584 | "Show again" for `{ provider, modelId }`: clears the decision and drops the seen record; audited when a decision existed (`reopened: false` no-ops without audit). A muted provider stays muted |
+| POST | `/api/models/providers/:id/mute` | — | write | — | **#527** · #536 | Mutes a provider's suggestions |
+| DELETE | `/api/models/providers/:id/mute` | — | write | — | **#527** · #536 | Unmutes a provider |
+
+### 3.7 Memory & Memory Forest (26)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/memory/status` | — | read | — | — | Memory adapters' status, active kind, proposals, vectors |
+| GET | `/api/memory/search` | yes | read | — | — | Searches the active memory |
+| GET | `/api/memory/read` | yes | read | — | — | Reads a memory page |
+| GET | `/api/memory/timeline` | yes | read | — | — | Memory timeline |
+| GET | `/api/memory/recent` | yes | read | — | — | Recent memory changes |
+| GET | `/api/memory/plugins` | — | read | — | — | Lists memory plugins |
+| POST | `/api/memory/plugins` | yes | write | — | — | Adds a memory plugin (loads its code) |
+| DELETE | `/api/memory/plugins/:id` | — | write | — | — | Removes a memory plugin |
+| POST | `/api/memory/switch` | — | write | — | — | Switches the active memory kind |
+| POST | `/api/memory/connect` | — | write | — | — | Connects a memory folder |
+| POST | `/api/memory/migrate` | — | write | — | — | Migrates memory between kinds |
+| POST | `/api/memory/propose` | — | write | — | — | Proposes a memory change |
+| POST | `/api/memory/commit` | — | write | — | — | Commits a pending memory proposal |
+| POST | `/api/memory/reject` | — | write | — | — | Rejects a pending memory proposal |
+| GET | `/api/memory/pages` | yes | read | — | — | Memory page outline (`?instance=…`) |
+| GET | `/api/memory/page` | yes | read | — | — | Reads one memory page (`instance`, `path`) |
+| POST | `/api/memory/page` | — | write | — | — | Saves a memory page |
+| GET | `/api/forest` | yes | read | — | — | Memory Forest status |
+| POST | `/api/forest/preview` | yes | read | — | — | Previews setting up a Memory Forest |
+| POST | `/api/forest/setup` | yes | write | — | — | Sets up the Memory Forest |
+| GET | `/api/forest/passes` | — | read | — | — | The keeper's pass offer |
+| POST | `/api/forest/keeper/preview` | yes | read | — | — | Previews a keeper pass |
+| POST | `/api/forest/keeper` | yes | write | — | — | Runs a keeper pass |
+| POST | `/api/forest/doctor` | yes | read | — | — | Forest doctor report |
+| POST | `/api/forest/bring` | yes | write | — | — | Brings chats to the forest |
+| DELETE | `/api/forest` | yes | write | — | — | Leaves the Memory Forest |
+
+### 3.8 Memory Forest grants & proposal queue (#524) (13)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/forest-grants` | — | read* | no secrets | **#524** · #533 | Every per-agent read grant in whatever state, and every one-time prompt, newest first. Scope words only (folders/tags), no page content |
+| PUT | `/api/forest-grants/:agentId` | — | write | no secrets | **#524** · #533 | The user's explicit yes for one agent: `{ scope: { kind: "all" \| "folders" \| "tags", … }, mode?, expiresAt?, agentName? }`; enabled at once (read-only by default), replaces an earlier grant. Audited |
+| POST | `/api/forest-grants/revoke-all` | — | write | no secrets | **#524** · #533 | Revokes every grant not yet revoked; returns `revoked` count |
+| POST | `/api/forest-grants/:agentId/disable` | — | write | no secrets | **#524** · #533 | Switches an existing grant off at once (keeps its scope) |
+| POST | `/api/forest-grants/:agentId/enable` | — | write | no secrets | **#524** · #533 | Switches an existing grant back on; 409 if revoked or expired |
+| POST | `/api/forest-grants/:agentId/revoke` | — | write | no secrets | **#524** · #533 | Revokes for good; `revoked: false` when already revoked |
+| POST | `/api/forest-grants/:agentId/decline` | — | write | no secrets | **#524** · #533 | User says no: stays closed (any grant revoked), agent is not asked again until reopened |
+| POST | `/api/forest-grants/:agentId/reopen` | — | write | no secrets | **#524** · #533 | Lets the one-time prompt be shown again after a decline (`reopened: false` if none) |
+| GET | `/api/forest-proposals` | — | read* (sync) | — | **#524** · #564 | Proposal queue, newest first (`status`, `limit` 1–200 default 50, `before` cursor). May UPDATE pending rows to mirror a decision already made in the Memory Forest; waiting rows whose page changed carry `stale: true`. Returns proposal `content` and `path` (the approval screen needs them) |
+| GET | `/api/forest-proposals/summary` | — | read* (sync) | no secrets | **#524** · #566 | Counts for a badge (`pending`, `approved`, `rejected`, `lastDecidedAt`, optional `stale`) — never a path, text or secret |
+| POST | `/api/forest-proposals/prune` | **yes** | write | no secrets | **#524** · #566 | Deletes old decided rows only (`olderThanDays` default 90 clamped 1–36,500, `maxRows` default 10,000 clamped 100–1,000,000); a waiting proposal is never deleted; `delete_record` gate, audited with bounds only |
+| POST | `/api/forest-proposals/:id/approve` | — | write | — | **#524** · #564 | The user's yes: re-checks the agent's grant (active, `propose`, page in scope), refuses stale (409) / already decided (409) / no longer pending (409) / grant gone (403); moves `pending → approved` atomically and commits to the Memory Forest; returns `{ proposal, revisionId }`. If the commit fails the claim is put back |
+| POST | `/api/forest-proposals/:id/reject` | — | write | — | **#524** · #564 | The user's no: `pending → rejected` atomically, the Memory Forest forgets the proposal; 404 unknown, 409 already decided |
+
+### 3.9 Calendars, MCP servers, extensions & skills (30)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/calendars` | — | read | — | — | Lists calendar accounts (CalDAV / .ics) |
+| POST | `/api/calendars` | yes | write | — | — | Adds a calendar account |
+| PATCH | `/api/calendars/:id` | yes | write | — | — | Changes a calendar account |
+| DELETE | `/api/calendars/:id` | yes | write | — | — | Removes a calendar account |
+| POST | `/api/calendars/:id/look` | yes | read | — | — | Looks at a calendar (fetches events) |
+| POST | `/api/calendars/:id/sync` | yes | write | — | — | Syncs a calendar |
+| GET | `/api/mcp/servers` | — | read | no secrets | — | Lists MCP servers (secrets as **names** only) and current grants |
+| POST | `/api/mcp/servers` | yes | write | — | — | Adds an MCP server (starts/asks it once) |
+| POST | `/api/mcp/servers/:id/refresh` | yes | write | — | — | Refreshes an MCP server's tools |
+| PATCH | `/api/mcp/servers/:id` | — | write | — | — | Changes an MCP server or its tool modes |
+| DELETE | `/api/mcp/servers/:id` | yes | write | — | — | Removes an MCP server |
+| POST | `/api/mcp/servers/:id/sign-in` | yes | write | — | — | Starts/answers OAuth sign-in for a remote MCP server |
+| DELETE | `/api/mcp/servers/:id/sign-in` | — | write | — | — | Cancels an MCP sign-in |
+| DELETE | `/api/mcp/servers/:id/account` | yes | write | — | — | Signs out of an MCP server |
+| GET | `/api/extensions` | — | read | — | — | Extension state (MCP servers per CLI) |
+| PATCH | `/api/extensions` | — | write | — | — | Chooses CLIs |
+| GET | `/api/extensions/search` | yes | read | — | — | Searches for MCP servers |
+| POST | `/api/extensions/resolve` | yes | read | — | — | Resolves an extension request |
+| POST | `/api/extensions/preview` | yes | read | — | — | Previews installing an extension |
+| POST | `/api/extensions/apply` | yes | write | — | — | Applies an extension install |
+| POST | `/api/extensions/take` | yes | write | — | — | Takes back an extension |
+| DELETE | `/api/extensions/:id/places/:target` | — | write | — | — | Releases an extension from one target |
+| GET | `/api/skills` | — | read | — | — | Skills state (per CLI) |
+| POST | `/api/skills/find` | yes | read | — | — | Finds skills |
+| POST | `/api/skills/look` | yes | read | — | — | Looks at a skill |
+| POST | `/api/skills/preview` | yes | read | — | — | Previews a skill install |
+| POST | `/api/skills/apply` | yes | write | — | — | Applies a skill install |
+| POST | `/api/skills/take` | yes | write | — | — | Takes back a skill |
+| POST | `/api/skills/:id/check` | yes | read | — | — | Checks a skill |
+| DELETE | `/api/skills/:id/places/:folder` | — | write | — | — | Releases a skill from one folder |
+
+### 3.10 App plugins, devices & agent inbox (22)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/app-plugins` | — | read | — | — | Lists app plugins |
+| POST | `/api/app-plugins/preview` | — | read | — | — | Previews a plugin folder |
+| POST | `/api/app-plugins` | yes | write | — | — | Adds an app plugin |
+| PATCH | `/api/app-plugins/:id` | yes | write | — | — | Enables/changes an app plugin |
+| DELETE | `/api/app-plugins/:id` | — | write | — | — | Removes an app plugin |
+| POST | `/api/app-plugins/:id/commands/:command` | yes | write | — | — | Runs a plugin command |
+| POST | `/api/app-plugins/:id/panels/:panel` | yes | write | — | — | Calls a plugin panel |
+| GET | `/api/devices` | — | read | — | — | Paired devices, waiting requests, door state, code expiry |
+| PATCH | `/api/devices` | — | write | — | — | Changes the device door (enabled, port, address) |
+| POST | `/api/devices/code` | — | write | ⚠ token | — | Creates a pairing code: returns `code` for the screen to show once |
+| POST | `/api/devices/waiting/:id` | — | write | — | — | Lets a waiting device in |
+| DELETE | `/api/devices/waiting/:id` | — | write | — | — | Refuses a waiting device |
+| DELETE | `/api/devices/:id` | — | write | — | — | Ends a paired device |
+| GET | `/api/inbox` | — | read | no secrets | — | Inbox door state and agents (each with `token: "active" \| "revoked" \| "restored"`, never the token value) |
+| PATCH | `/api/inbox` | — | write | — | — | Changes the inbox door |
+| GET | `/api/inbox/tunnels` | yes | read | — | — | Checks inbox tunnels |
+| POST | `/api/inbox/agents` | — | write | ⚠ token | — | Adds an inbox agent: returns `token` **once** (the only answer that carries it) |
+| POST | `/api/inbox/agents/:id/token` | — | write | ⚠ token | — | Issues a new token for an agent (`token` returned once) |
+| POST | `/api/inbox/agents/:id/revoke` | — | write | — | #521 · #548 | Revokes the agent's token **and every connection grant it held** (#521) |
+| DELETE | `/api/inbox/agents/:id` | — | write | — | #521 · #548 | Removes the agent and revokes its connection grants (#521) |
+| GET | `/api/inbox/agents/:id/tasks` | — | read | — | — | Lists an agent's inbox tasks (`before`) |
+| POST | `/api/inbox/agents/:id/tasks` | — | write | — | — | Gives an agent a task |
+
+### 3.11 Connectors, Google Workspace & connection grants (#521) (19)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/connectors` | — | read* | ⚠ account | **#521** · #548 | Connector catalog with every service's state, granted scopes and enabled capabilities, the saved Google OAuth client (`clientId`, `hasClientSecret` — never the secret) and the account row. **The account row carries the Google address in `account.account`** — for a masked label use `/api/connectors/google/status` |
+| PUT | `/api/connectors/google/client` | — | write | no secrets | **#521** · #548 | Saves the user's own Google OAuth Desktop client `{ clientId, clientSecret? }` in `Credentials` (keychain); a different client disconnects the old one first. Returns `client` + catalog; never the secret |
+| POST | `/api/connectors/google/connect` | — | write | no secrets | **#521** · #548 | Starts connecting a service (or one more capability): `{ serviceId, capabilities? }` (default `["read"]`); answers `signIn` (consent URL to open) + catalog. 409 until a client is saved |
+| POST | `/api/connectors/google/disconnect` | — | write | no secrets | **#521** · #548 | Disconnects the Google account: deletes tokens here first, asks Google to revoke; `{ revoked, … }` |
+| POST | `/api/connectors/google/services/:serviceId/capabilities` | — | write | no secrets | **#521** · #548 | Turns one capability of a service on or off (`{ capability, enabled }`); on needs a connected service (409) and a built capability (400) |
+| GET | `/api/connectors/google/status` | — | read* | **masked** | **#521** · #600 | Read-only Google summary: `{ connected, accountLabel, services[], picker }`. `accountLabel` is masked (`o***@example.com`); `services` gives `{ id, available, state, scopesCount, grantedRead, hasAdvancedDriveReadonly? }` for the catalog in order (10 built + Chat listed with `available: []`); `picker` = `{ configured, appId, pickedCount }`. **Never** a token, refresh token, client secret, Picker API key, full address, or a picked file's name/id/body. No header, no audit, Google never called |
+| GET | `/api/connectors/google/drive/picked` | — | read* | — | **#521** · #574 | Picked Drive files, newest first (`limit` 1–200 default 50), `{ files, count, max }` |
+| POST | `/api/connectors/google/drive/picked` | **yes** | write | — | **#521** · #574 | Records one Picker pick `{ fileId, name?, mimeType? }`; idempotent (`created: false`), 409 beyond 200 files; only those three fields are read |
+| DELETE | `/api/connectors/google/drive/picked/:fileId` | **yes** | write | — | **#521** · #574 | Forgets one picked file (`removed: false` if not kept) |
+| DELETE | `/api/connectors/google/drive/picked` | **yes** | write | — | **#521** · #574 | Forgets every picked file (`cleared` count) |
+| GET | `/api/connectors/google/drive/picker-config` | — | read | no secrets | **#521** · #587 | `{ configured, appId }` — never the API key |
+| PUT | `/api/connectors/google/drive/picker-config` | **yes** | write | no secrets | **#521** · #587 | Saves `{ appId?, apiKey? }` (omitted value keeps what is stored); the API key goes to `Credentials`, never into the answer/audit/settings/DB |
+| DELETE | `/api/connectors/google/drive/picker-config` | **yes** | write | no secrets | **#521** · #587 | Removes the stored app ID and API key; `{ configured: false, appId: null }` |
+| GET | `/api/connection-grants` | — | read* | ⚠ account | **#521** · #544 | Every connection grant in whatever state, newest first; an agent only ever sees a masked account through `connections_list`, the owner list carries `account` |
+| POST | `/api/connection-grants` | — | write | — | **#521** · #544 | The user's explicit yes for one agent on one service: `{ agentId, connectorId, serviceId, capabilities, scopes?, agentName?, expiresAt? \| ttlMs? }` (default 24h, max 7 days); replaces the agent's earlier grant for that service. Returns `{ grant, grants }` |
+| POST | `/api/connection-grants/revoke-all` | — | write | — | **#521** · #544 | Revokes every grant not yet revoked |
+| POST | `/api/connection-grants/:id/disable` | — | write | — | **#521** · #544 | Switches a grant off at once |
+| POST | `/api/connection-grants/:id/enable` | — | write | — | **#521** · #544 | Switches a grant back on; 409 if revoked/expired/other workspace |
+| POST | `/api/connection-grants/:id/revoke` | — | write | — | **#521** · #544 | Revokes a grant for good |
+
+### 3.12 CLI permission presets (#525) (9)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/cli-permissions` | — | read* | no secrets | **#525** · #547 | Every CLI's preset (`manual`/`auto`/`bypass`), Bypass consent state (`missing`/`active`/`revoked`/invalidation reason), `termsVersion`, `bypassSupported`, plus the audit summary (`total`, 5 newest) |
+| GET | `/api/cli-permissions/audit` | — | read* | no secrets | **#525** · #547 | One page of Bypass audit rows, newest first (`limit` 1–500 default 50, `cli`, `before` cursor → `nextBefore`). Whitelisted audit record only; key-shaped text in `cwd`/arguments stays masked |
+| POST | `/api/cli-permissions/audit/prune` | **yes** | write | no secrets | **#525** · #576 | Deletes old/beyond-history Bypass audit rows only (`olderThanDays` default 90, `maxRows` default 10,000 kept); `delete_record` gate, audited with bounds only; returns the count |
+| GET | `/api/cli-permissions/probes` | — | read | no secrets | **#525** · #606 | Probe history, newest first (`limit` 1–500 default 50, `cli`). Reads the table directly — **no store, no schema, no CLI started**. Each entry: CLI, version, capability fingerprint, time (raw stdout/stderr/environment are never stored) |
+| POST | `/api/cli-permissions/probes/prune` | **yes** | write | no secrets | **#525** · #606 | Deletes old/beyond-history probe rows only, always keeping each CLI's newest row (the snapshot the next re-probe compares against) |
+| POST | `/api/cli-permissions/probe` | yes | starts | no secrets | **#525** · #562 | Re-probes installed CLI(s) (`{ agentId }` or all) with `--version`/`--help`; a changed version/capability set invalidates Auto/Bypass → Manual; a missing/failed CLI answers 200 with `status: "missing" \| "probe_failed"`. Never returns raw output, stderr, environment or tokens |
+| PUT | `/api/cli-permissions/:cli/preset` | — | write | — | **#525** · #547 | Sets `{ preset: "manual" \| "auto" }`; `"bypass"` is refused here with 400 (use accept-bypass); choosing another preset revokes a stored Bypass consent |
+| POST | `/api/cli-permissions/:cli/accept-bypass` | — | write | — | **#525** · #547 | Records the warning dialog's explicit consent: `{ affirmative: true, termsVersion, cliVersion, capabilityFingerprint }`; fingerprint must equal the Bypass plan of that CLI version, terms must be current (400 otherwise, nothing changes); on success Bypass is selected |
+| POST | `/api/cli-permissions/:cli/revoke-bypass` | — | write | — | **#525** · #547 | Revokes the CLI's Bypass consent and puts it back on Manual at once |
+
+### 3.13 Workspace layouts (#518, #519) (10)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/layouts/sidebar` | — | read* | — | **#518, #519** · #555 | Stored sidebar layout (safely restored), with `usedDefault`, `repaired`, `ignored`, `updatedAt` |
+| PUT | `/api/layouts/sidebar` | — | write | — | **#518, #519** · #555 | Saves the sidebar layout (body is the layout). Strict validation: wrong shape/version or a missing protected page (Home, Connections, Security) → 400, nothing saved |
+| DELETE | `/api/layouts/sidebar` | — | write | — | **#518, #519** · #555 | Resets the sidebar (removes the stored row) and returns the default |
+| GET | `/api/layouts/dashboard` | — | read* | — | **#518, #519** · #555 | Stored dashboard layout (safely restored) |
+| PUT | `/api/layouts/dashboard` | — | write | — | **#518, #519** · #555 | Saves the dashboard layout; a missing live-activity card → 400 |
+| DELETE | `/api/layouts/dashboard` | — | write | — | **#518, #519** · #555 | Resets the dashboard to its default |
+| GET | `/api/layouts/presets` | — | read | — | **#518, #519** · #582 | Built-in presets of both kinds (`default`, `minimal`, `focus`) with their layouts, plus the schema of both kinds (version, limits, allowed values, protected pages, live-activity anchor). No store opened |
+| POST | `/api/layouts/:kind/reset` | **yes** | write | — | **#518, #519** · #582 | Resets one kind to `default` (row removed) or a preset (`minimal`, `focus`); body `{ presetId? }` only; `settings_change` gate, audit names kind + preset id only |
+| GET | `/api/layouts/:kind/export` | — | read* | — | **#518, #519** · #586 | Returns the stored layout as `{ format: "solum-layout", formatVersion: 1, kind, layout }`; unknown kind 400 |
+| POST | `/api/layouts/:kind/import` | **yes** | write | — | **#518, #519** · #586 | Imports one export document (strict `validateLayoutImport`: unknown key/format/kind, over 1 MiB, missing protected page/live-activity → 400, nothing stored); `settings_change` gate, audit `workspace layout <kind> imported` — never the layout. Other kind untouched |
+
+### 3.14 Landing dashboard summary (#519) (1)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/dashboard/summary` | — | read* | **no secrets** | **#519** · #571, #602, #603, #604, #612 | One live summary for the landing dashboard: `generatedAt` + seven isolated sections (`forestProposals`, `modelSuggestions`, `connections` incl. `google`, `cliPermissions`, `layouts`, `taskRouting`, `teamRbac`). Each section is read now from its own store; a section that throws becomes `{ available: false }` while the rest and the 200 stand. `cliPermissions` = `{ manual, auto, bypass, probesCount, lastProbedAt }` (#612, read directly — no CLI schema installed). **Only counts, booleans, provider ids, a preset word and UTC timestamps** — no page path/text, proposal text, task title/body, prompt, token, secret, account address (not even masked), Picker key, picked file name/id, CLI command/version/fingerprint/probe output, team policy rule or person name/id/key. The `modelSuggestions` check records nothing; `teamRbac` probes `sqlite_schema` and creates no team table. First read may lazily create the other sections' own tables (see §1.3) |
+
+### 3.15 Team retrieval policy & team search (#159) (8)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/team/rbac` | — | read | — | **#159** · #594, #610 | `{ teamEnabled, policy, policies, memberships }`: the active stored policy, every stored policy with id + revision, and each person's stored role and group keys. Personal workspace → `{ teamEnabled: false, policy: null, policies: [], memberships: [] }`. Since #610 it probes `sqlite_schema` and reads the tables directly — a legacy team workspace without the #159 tables answers empty and **no schema is installed** |
+| PUT | `/api/team/rbac/policy` | **yes** | write | — | **#159** · #594 | Saves `{ id, policy }` as the active policy (revision +1 per save); validated with `validateRetrievalPolicy` before anything is audited/stored (400); audited with policy id + revision only — never the policy. 409 in a personal workspace |
+| POST | `/api/team/rbac/policy/active` | **yes** | write | — | **#159** · #594 | `{ id, active? }` switches a stored policy on (the only active one; default true) or off; unknown id 404; audited with the policy id only |
+| DELETE | `/api/team/rbac/policy/:id` | **yes** | write | — | **#159** · #594 | Removes a stored policy; unknown id 404; audited with the policy id only |
+| PUT | `/api/team/rbac/memberships/:personId` | **yes** | write | — | **#159** · #594 | Stores `{ roles, groups }` for one person (normalized/checked as the retrieval filter reads them; both empty removes the mapping); bad list/key 400, unknown person 404; audited with the person id only |
+| DELETE | `/api/team/rbac/memberships/:personId` | **yes** | write | — | **#159** · #594 | Removes a person's stored keys; unknown person 404; no-op without keys is not audited |
+| POST | `/api/team/rbac/evaluate` | **yes** | pure | no secrets | **#159** · #599, #610 | Dry run of the gate: `{ policy?, principal? \| personId?, items }` (≤ 100 items, each `{ id, path?, tags? }`) → `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource: "provided" \| "stored" \| "none" }`. Stores/changes/audits nothing, reads no document or page and (since #610) installs no team schema on any read path |
+| POST | `/api/team/search` | **yes** | write | — | **#159** · #605 | Local owner's **search-as preview** through the real `team.ask(caller)` path: `{ personId, query, limit? }` (default 10, clamped 1–50) → `{ hits, heldCount, policyId, policyRevision }`. The person's first verified channel identity opens the question (agent `team_search_preview`), so the stored policy and keys gate every candidate before ranking; a switched-off/unlinked person reads as nobody and gets nothing. `heldCount` only — never an id, title, path or text of what was held back. 409 personal workspace, 404 unknown person. **Not a member-facing authenticated API** — see §4.2 |
+
+### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (55)
+
+| Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/scheduler` | — | read | — | — | Scheduler status: jobs, time zone, pause |
+| GET | `/api/scheduler/:id/runs` | — | read | — | — | Runs of a job |
+| GET | `/api/scheduler/:id/runs/:run` | — | read | — | — | One run's detail |
+| GET | `/api/scheduler/:id/pipeline` | — | read | — | — | Pipeline view of a job |
+| PUT | `/api/scheduler/:id/pipeline` | — | write | — | — | Saves the pipeline steps (version-checked) |
+| POST | `/api/scheduler/:id/pipeline/reset` | — | write | — | — | Resets the pipeline to default |
+| POST | `/api/scheduler/:id/runs/:run/stop` | — | write | — | #385 | Stops one running run |
+| POST | `/api/scheduler/:id/stop` | — | write | — | — | Stops the job's current run |
+| POST | `/api/scheduler/:id/toggle` | — | write | — | — | Enables/disables a job |
+| POST | `/api/scheduler/:id/schedule` | — | write | — | — | Changes a job's schedule / memory trigger |
+| POST | `/api/scheduler/:id/run` | — | write | — | — | Runs a job now |
+| GET | `/api/permissions` | — | read | — | — | Permission center: everything that is allowed |
+| GET | `/api/permissions/log` | — | read | — | — | Permission log page (`before`, `limit` ≤ 200) |
+| POST | `/api/permissions/revoke` | yes | write | — | — | Takes permissions back |
+| GET | `/api/agent-asks` | — | read | — | — | Pending agent change questions |
+| POST | `/api/agent-asks/:id` | yes | write | — | — | Answers an agent's change question |
+| DELETE | `/api/agent-asks/:id` | — | write | — | — | Clears an agent ask |
+| GET | `/api/sent` | — | read | — | — | "What leaves your computer" log (`before`, `limit` ≤ 200) |
+| GET | `/api/sent/export` | — | read | ⚠ sent text | — | Exports the sent log (`format=json\|csv`), including kept text |
+| GET | `/api/sent/:id/text` | — | read | ⚠ sent text | — | Returns the kept text of one sent entry |
+| DELETE | `/api/sent` | — | write | — | — | Clears the sent log |
+| POST | `/api/notes/preview` | — | read | — | — | Previews a Markdown notes import |
+| POST | `/api/notes/import` | — | write | — | — | Imports notes |
+| POST | `/api/notes/export` | — | write | — | — | Exports notes to a folder |
+| GET | `/api/export/plan` | — | read | — | — | What a full data export would include |
+| GET | `/api/export` | — | read | — | — | Current export progress |
+| POST | `/api/export` | — | write | — | — | Starts a full data export |
+| DELETE | `/api/export/:id` | — | write | — | — | Stops an export |
+| GET | `/api/removal` | — | read | — | — | What Solum added to other programs (places), MCP URL, added entries — looks only |
+| POST | `/api/removal/added` | yes | write | — | — | Takes back what Solum added to other programs |
+| POST | `/api/removal/plan` | — | pure | — | — | Plans the removal steps for the chosen ids against the digest |
+| GET | `/api/backups` | — | read | — | — | Backup list, restore state, encryption state |
+| POST | `/api/backups` | — | write | — | — | Makes a backup now |
+| PUT | `/api/backups/encryption` | — | write | no secrets | — | Turns on backup encryption with `{ passphrase, seen }`; answers only `{ encryption: <id> }` (key material stays in memory/OS) |
+| DELETE | `/api/backups/encryption/:id` | — | write | — | — | Turns off encryption for new backups |
+| POST | `/api/backups/verify` | — | read | — | — | Verifies a named backup |
+| POST | `/api/backups/restore` | — | write | — | — | Prepares a restore at the next start (`confirm: true` + seen workspace/folder/digest); while in recovery-only mode it needs managed authority + `X-Solum-Request: 1` + exact workspace header |
+| DELETE | `/api/backups/restore/:id` | — | write | — | #385 | Cancels a waiting restore (managed authority + header in recovery-only mode, as above) |
+| GET | `/api/sync` | — | read | — | — | Device sync status |
+| POST | `/api/sync/look` | yes | read | — | — | Looks at the sync folder |
+| POST | `/api/sync` | yes | write | — | — | Starts sync — **403 "Device sync is not available in this build."** (all non-GET `/api/sync*` are switched off in the handler) |
+| DELETE | `/api/sync` | yes | write | — | — | Stops sync — 403 in this build |
+| POST | `/api/sync/now` | yes | write | — | — | Syncs now — 403 in this build |
+| DELETE | `/api/sync/devices/:id` | yes | write | — | — | Forgets a sync device — 403 in this build |
+| POST | `/api/sync/conflicts/:id` | — | write | — | — | Settles a sync conflict — 403 in this build |
+| GET | `/api/harness` | — | read | — | — | Standing model rules (harness) |
+| PUT | `/api/harness` | — | write | — | — | Saves the harness |
+| GET | `/api/harness/versions` | — | read | — | — | Harness version history |
+| POST | `/api/harness/versions/:id/restore` | — | write | — | — | Restores a harness version |
+| POST | `/api/harness/preview` | — | read | — | — | Previews a harness change |
+| POST | `/api/reprise/toggle` | — | write | — | — | Toggles Reprise capture |
+| POST | `/api/reprise/migrate` | — | write | — | — | Runs a Reprise migration |
+| GET | `/api/reprise/import` | — | read | — | — | Reprise import progress |
+| POST | `/api/reprise/import` | — | write | — | — | Starts a Reprise import |
+| DELETE | `/api/reprise/import/:id` | — | write | — | — | Stops a Reprise import |
+
+---
+
+## 4. UI wiring notes — what is not wired yet, and what to watch
+
+### 4.1 None of the new batch is called by the desktop app yet
+
+`apps/desktop/src` contains **no reference** to any path added by #517–#527, #159, #476, #600–#608
+(`grep -rn "dashboard/summary\|layouts/\|team/rbac\|team/search\|forest-grants\|forest-proposals\|connection-grants\|cli-permissions\|connectors/\|annotations/\|models/suggestions\|tasks/routing" apps/desktop/src` → 0
+route hits). Every one of the 82 routes in §2 is a daemon API waiting for its screen — a **wiring backlog, not a
+user-facing feature** until a desktop screen calls it: Connections (Google card, grants, Picker), Settings → CLI
+permissions, Settings → Models suggestions, Dashboard (layouts + summary), Tasks routing, Memory Forest
+permissions/proposals, Team RBAC admin, the annotation overlay.
+
+### 4.2 Caveats the UI work has to carry
+
+1. **`POST /api/team/search` is a local search-as preview, not a member API (#607).** `personId` comes from the
+   body; the route only checks the `X-Solum-Request: 1` marker. It must not be put on a shared transport until an
+   authenticated owner authority and a server-bound member identity are in front of it — that is open issue
+   **#607**. Do not treat it as enterprise completion, and do not build a "search as anyone" control into a
+   shared build.
+2. **Team RBAC reads are read-only without DDL since #610 (merged 2026-12-30, `17310264`).**
+   `GET /api/team/rbac` and the stored-policy/`personId` reads of `POST /api/team/rbac/evaluate` now probe
+   `sqlite_schema` and read directly instead of calling `Team.of()`; a legacy team workspace answers
+   `{ teamEnabled: true, policy: null, policies: [], memberships: [] }` with the schema untouched. The
+   `/api/team/rbac/*` **writes** still call `Team.of()` and install the #159 tables on an older team workspace
+   when the user saves something — that is the intended write path, not a read side effect.
+3. **Google Workspace is verified against the fake server only.** `docs/connectors.md` §Tests: *no real Google
+   account, client or Gmail API was used for this slice; the real-account check on the owner's machine is still
+   to be done and recorded.* The Connections screen can be built against the responses above, but a real-account
+   OAuth pass on a Mac (consent, loopback redirect, incremental scopes, Drive Picker with a real Cloud project,
+   disconnect/revoke) is still outstanding.
+4. **`GET /api/dashboard/summary` and the other new "read-only" routes are row-read-only, not schema-read-only.**
+   First call on a fresh workspace may create the section stores' tables (`task_routing_audit`, `forest_proposals`,
+   `workspace_layouts`, `connector_*`, `drive_picked_files`). The `teamRbac` (probe, #610) and `cliPermissions`
+   (direct table read, #612) sections install nothing, and `GET /api/cli-permissions/probes` (direct table read)
+   and `GET /api/layouts/presets` (no store) avoid it too. If a screen must be strictly no-DDL, open those
+   stores' tables by a write path first or read the consequence in §1.3.
+5. **Header split inside the new batch is not uniform.** Several new write routes do **not** require
+   `X-Solum-Request: 1`: all of `/api/forest-grants/*`, `/api/connection-grants/*`, `/api/connectors/*` except the
+   Picker routes, `/api/cli-permissions` writes except `probe` and `audit/prune`/`probes/prune`,
+   `/api/layouts/sidebar` + `/api/layouts/dashboard` PUT/DELETE, `/api/models/suggestions/*` except `unignore`,
+   and all of `/api/tasks/routing/*` and `/api/tasks/:id/routing`. They still go through the local boundary,
+   the workspace key check and (for changes) the `settings_change`/`delete_record` audit gate. Do not send the
+   header only on the routes that need it, and do not assume a header is mandatory because a neighbouring route
+   has it — send `X-Solum-Request: 1` on every non-GET app request (harmless on these) and the exact workspace
+   header the app already uses.
+6. **Workspace-key guard (409).** `GET /api/models/suggestions`, every suggestion decision, `GET /api/local-models`
+   receipt issuance, and the model download/remove routes check the `X-Solum-Workspace` header against the open
+   workspace and answer 409 "Solum has another workspace open now…" on mismatch, and on a recovery-only or
+   restored workspace. `GET /api/models/suggestions/summary` and `state` do **not** need the header; `summary`
+   also never records, so poll it, not `suggestions`, for a badge.
+7. **`GET /api/models/suggestions` writes the snapshot.** It is the one "GET" in the suggestions group that
+   records `model-updates.json` (and prunes expired snoozes) when the workspace header matches. A screen that
+   opens Settings → Models and calls it will consume the "new model" notice; the dashboard section calls
+   `summary` instead and records nothing.
+8. **Local model delete is two-step and exact.** `GET /api/local-models` must be called with the workspace header
+   to receive a `generation` receipt (valid 120 s, bound to the endpoint); `POST /api/local-models/remove` must
+   carry `{ endpoint, generation, model, digest, sizeBytes }` exactly as listed and the model must not be
+   `loaded` (409 otherwise). After #476 the daemon also refuses (409) while a chat, schedule, Task or download
+   references the model; call `GET /api/models/local/:id/references` to show the user why before offering delete.
+9. **`POST /api/team/rbac/evaluate` and `POST /api/annotations/context|image-policy` are pure but still need
+   care with bodies.** `evaluate` requires the header and only accepts `policy`/`principal`/`personId`/`items`
+   (≤ 100 items of `id`, `path`, `tags`); annotations require v1 annotations, refuse over-limit fields with 400
+   rather than clipping, ignore privacy fields in `/prepare`, and never echo values in errors.
+10. **Task routing vs. private mode.** `PUT/DELETE /api/tasks/:id/routing` and `plan` merge caller "what-if"
+    conditions on top of the workspace's real readings, but private mode (`privateOnly`, `localOnly`) always wins;
+    quota headroom stays `"unknown"` unless a fresh limit report confirms `true`, so Auto will not send to cloud
+    on an unknown signal. `POST /api/tasks/routing/plan` writes only with `record: true`.
+11. **Layouts: only reset and import are gated.** `PUT /api/layouts/sidebar` / `dashboard` and `DELETE` on them
+    are not behind `X-Solum-Request` (strict validation is the guard); `POST /api/layouts/:kind/reset` and
+    `/import` are. Both `PUT`s take the layout itself as the JSON body and refuse unknown keys (400).
+12. **`DELETE /api/conversations/:id` is registered twice** (lines 2728, 2732). The first (which runs
+    `refuseLegacyHome` before deleting) answers; the second is unreachable. Nothing to call differently — noted
+    so a grep of `app.ts` is not read as two behaviours.
+13. **Non-GET `/api/sync*` is hard-disabled in this build** (403 "Device sync is not available in this build.").
+    `GET /api/sync` still answers status. Do not wire sync controls until the build enables it.
+14. **`/api/task-runs*`, `GET /api/desktop/context`, `POST /api/records/:id/auto-summary/retry`** answer 403 to a
+    plain loopback call: they require the managed launch credential **plus** `X-Solum-Request: 1` **plus** the
+    exact `X-Solum-Workspace`. They are for the packaged/managed app only.
+15. **Sensitive responses to keep out of logs and screenshots:** `POST /api/inbox/agents` and
+    `POST /api/inbox/agents/:id/token` (the only answers carrying an inbox token — show once, never store in the
+    UI log), `POST /api/devices/code` (`code`), `GET /api/connectors` and `GET /api/connection-grants`
+    (`account.account` full address on the owner list — prefer `GET /api/connectors/google/status`'s
+    `accountLabel`), `GET /api/sent/:id/text` and `GET /api/sent/export` (kept outbound text).
+
+### 4.3 The `X-Solum-Request: 1` set, for reference
+
+Beyond the 72 `startsPrograms` routes (`yes` in the tables), these handlers check the header themselves:
+`POST /api/annotations/prepare`, `POST /api/annotations/sent`, `POST /api/cli-permissions/audit/prune`,
+`POST /api/cli-permissions/probes/prune`, `POST /api/forest-proposals/prune`,
+`POST /api/layouts/:kind/reset`, `POST /api/layouts/:kind/import`,
+`POST /api/models/suggestions/unignore`, all three `/api/connectors/google/drive/picker-config` non-GET routes,
+`POST /api/connectors/google/drive/picked`, `DELETE /api/connectors/google/drive/picked`,
+`DELETE /api/connectors/google/drive/picked/:fileId`, the seven writes/evaluate/search of `/api/team/*`
+(not `GET /api/team/rbac`). Conditional: `POST /api/chat` with `sessionId`, `POST /api/recording/end` with
+`completed: true`. Managed: the six `/api/task-runs*` routes, `GET /api/desktop/context`,
+`POST /api/records/:id/auto-summary/retry`. In **recovery-only mode**, every non-GET route still allowed
+(`POST /api/backups/restore`, `DELETE /api/backups/restore/:id`, `POST /api/recovery/continue-empty`) also needs
+the managed credential, `X-Solum-Request: 1` and the exact `X-Solum-Workspace` (403 otherwise).
+
+---
+
+## 5. Verification
+
+- Route count: `grep -o 'route("[A-Z]*", "[^"]*"' packages/daemon/src/app.ts | wc -l` → 334 registrations; this
+  document lists all 333 distinct pairs (the duplicate `DELETE /api/conversations/:id` once, noted above).
+- Every table row's path and method is in `app.ts` at `2db28428`; §2's per-issue counts sum to 82 new routes
+  (6 + 10 + 1 + 4 + 19 + 13 + 9 + 11 + 8 + 1, with the dashboard summary counted under #519 and the layout routes
+  under #518/#519).
+- `node scripts/hot-files.mjs` → `No hot files touched (see AGENTS.md).` (`app.ts` is a hot file and is not
+  changed by this document; `docs/` is not a hot group).
