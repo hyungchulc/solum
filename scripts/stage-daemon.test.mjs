@@ -91,7 +91,8 @@ test('staged daemon relocates, runs without pnpm or developer dependencies, and 
       const {records}=await (await fetch(url+'/api/records')).json();
       assert.equal(records.find(r=>r.id===id)?.body,'Only disposable content');
     });
-    assert.deepEqual(await readdir(home), []);
+    // PowerShell, which solumd asks about the drive, keeps something of its own there.
+    assert.deepEqual(await readdir(home), process.platform === 'win32' ? ['AppData'] : []);
   } finally { await rm(root,{recursive:true,force:true, maxRetries: 10}); }
 });
 

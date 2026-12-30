@@ -16,7 +16,7 @@ import { createServer } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { surroundings } from "./testing/stoppable.mjs";
+import { signal, stoppable, surroundings } from "./testing/stoppable.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
 const core = pathToFileURL(path.join(repo, "packages/core/dist/index.js")).href;
@@ -112,9 +112,9 @@ async function fill(workspaceDir, { records, captures, chats }) {
 
 async function start(workspaceDir, home) {
   const port = await freePort(), began = performance.now();
-  const child = spawn(process.execPath, [path.join(repo, "packages/daemon/dist/server.js")], {
+  const child = spawn(process.execPath, [...stoppable.args, path.join(repo, "packages/daemon/dist/server.js")], {
     // Only what Node needs. No CLI of the user is found, so none is asked.
-    env: { ...surroundings, PATH: path.dirname(process.execPath), HOME: home, USERPROFILE: home, SOLUM_WORKSPACE_DIR: workspaceDir, SOLUM_PORT: String(port) }, stdio: ["ignore", "ignore", "pipe"],
+    env: { ...surroundings, PATH: path.dirname(process.execPath), HOME: home, USERPROFILE: home, SOLUM_WORKSPACE_DIR: workspaceDir, SOLUM_PORT: String(port) }, stdio: ["ignore", "ignore", "pipe", ...stoppable.stdio],
   });
   let problem = "";
   child.stderr.on("data", (part) => { problem = (problem + part).slice(-2_000); });
@@ -130,9 +130,9 @@ async function start(workspaceDir, home) {
 }
 
 async function stop(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
   const gone = new Promise((resolve) => child.once("exit", resolve)), hard = setTimeout(() => child.kill("SIGKILL"), 10_000);
-  child.kill("SIGTERM");
+  signal(child, "SIGTERM");
   await gone;
   clearTimeout(hard);
 }
