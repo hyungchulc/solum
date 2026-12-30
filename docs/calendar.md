@@ -59,7 +59,7 @@ Each event is a record of kind `event` with the provenance `web`: title, start, 
 
 Every 15 minutes, and by hand with **Read now**. An account with `sync-collection` (RFC 6578) says what has changed, and for others
 the ETags are compared. Each file is one step in the database together with its ETag, so after a stop Solum goes on where it was. As an
-ETag can be wrong, and the window moves on, what is in the window is read again after a week.
+ETag can be wrong, and the window moves on, what is in the window is read again after a week. While Solum is [incognito](incognito.md), it reads calendars only by hand.
 
 When a server fails, nothing changes here, and Solum waits 5, 10, 20 … minutes, at most 6 hours, or as long as `Retry-After` says. After a
 wrong password it waits for the user, because more tries could lock the account. An answer that is cut off, is no XML,

@@ -67,7 +67,7 @@ A panel is data, and never HTML or a script. Every `open` and `action` returns a
 | `solum.storage.get(key)`, `.set(key, value)`, `.delete(key)`, `.keys()` keep JSON for this plugin alone, 100 keys and 256 KB in all | none |
 | `solum.dataDir` is an empty folder that is gone when the plugin ends | none |
 
-- The user can take a permission back at any time, and it counts for the next call. The call then fails with `error.code === "not_allowed"`. The other codes are `too_much` and `invalid`. Go on without what you did not get, as the sample does.
+- The user can take a permission back at any time, and it counts for the next call. The call then fails with `error.code === "not_allowed"`. The other codes are `too_much` and `invalid`. Go on without what you did not get, as the sample does. While Solum is [incognito](incognito.md), `records.create`, `storage.set` and `storage.delete` fail with `not_allowed` too.
 - These calls work only while the plugin answers a command, a panel or an action. A plugin does nothing by itself, and its process ends after a minute without use. So keep what has to last in `storage`.
 - A record that it makes has the property `plugin` with its id and counts as text from elsewhere, not as written by the user.
 
