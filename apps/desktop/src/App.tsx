@@ -10,6 +10,8 @@ import { OfflineNotice } from './components/OfflineNotice'
 import { RecoveryScreen, RecoveryNotice } from './components/RecoveryScreen'
 import { useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
+import { LayoutDashboard, Maximize2, X } from 'lucide-react'
+import { FirstScreen } from './components/FirstScreen'
 import { HomeView } from './components/HomeView'
 import { CompactUsage } from './components/CompactUsage'
 import { SentView } from './components/SentView'
@@ -66,7 +68,9 @@ export const navigation = [
   { label: 'Security', icon: ShieldCheck, group: 'Automation', subtitle: 'You stay in control' },
 ] as const
 const views = { Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
-export type Page = typeof navigation[number]['label']
+/** Above the sections of the sidebar, which are the user's own. */
+const firstScreen = { label: 'Dashboard', icon: LayoutDashboard, subtitle: 'What goes on, right now' } as const
+export type Page = typeof navigation[number]['label'] | typeof firstScreen.label
 /** How soon this window sees what another one did. */
 const INCOGNITO_MS = 5000
 /** Below these widths, a panel lies over the content instead of beside it. The same as in index.css. */
@@ -79,6 +83,9 @@ export default function App() {
   const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
   const loaded = useRef(false)
   const [page,setPage] = useState<Page>('Home')
+  /** The chat of Home beside the first screen. It is the same one, only in another place. */
+  const [chatBeside,setChatBeside] = useState(false)
+  const chatButton = useRef<HTMLButtonElement>(null)
   const [timelineDraftNotice,setTimelineDraftNotice] = useState<'unsynced'|'expired'>()
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
@@ -583,7 +590,7 @@ export default function App() {
     setSettingsTab(undefined)
   }}/></WorkspaceApi>
   const modelId = picked || defaultModel
-  const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Rules' || page==='Usage' ? null : views[page]
+  const View = page==='Dashboard' || page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
   const recordMeeting = (name = '') => {
@@ -618,10 +625,10 @@ export default function App() {
   }
   const {general} = data.settings
   const shown = (id: ShortcutId) => ' ('+shownKeys(id,general)[0]+')'
-  const focusComposer = () => {
-    showView('Home')
-    requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('[data-home-composer]')?.focus())
-  }
+  const toComposer = () => { requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('[data-home-composer]')?.focus()) }
+  const focusComposer = () => { showView('Home'); toComposer() }
+  const beside = page==='Dashboard'&&chatBeside
+  const closeBeside = () => { setChatBeside(false); requestAnimationFrame(()=>chatButton.current?.focus()) }
   const paletteActions: PaletteActions = {
     goToView: view => { openView(); if (view==='Search') focusComposer(); else showView(view as Page,true) },
     openSettings: tab => setSettingsTab(tab),
@@ -688,7 +695,7 @@ export default function App() {
     else if(target.kind==='command') commands[target.commandId as SidebarCommand]?.()
   }
   const props = {data,refresh,inspector,openInspector}
-  const current = navigation.find(item=>item.label===page)!
+  const current = page==='Dashboard' ? firstScreen : navigation.find(item=>item.label===page)!
   const identity=assistantIdentity(data.settings.general), homeName=identity.assistantName||t('Home')
   const displayPage=page==='Home'?homeName:t(page)
   return <WorkspaceApi value={here}><SidebarPresetsContext.Provider value={sidebarPresets}><div className="workspace-window" data-macos-overlay={macOverlay}>
@@ -696,6 +703,7 @@ export default function App() {
     <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
       <div className="brand" data-tauri-drag-region="deep"><Mark width={25}/><span>Solum</span></div>
       <nav aria-label={t('Workspace navigation')}>
+        <button className="source-row" aria-current={page==='Dashboard'?'page':undefined} onClick={()=>{showView('Dashboard',true);void refresh()}}><LayoutDashboard/><span className="truncate">{t('Dashboard')}</span></button>
         {sections.map(group=><div className="nav-group" key={group.id}>
           <h2><button type="button" className="group flex w-full items-center gap-1 uppercase text-start" aria-expanded={!group.collapsed} onClick={()=>void foldSection(group.id,!group.collapsed)}>
             <span className="truncate" dir="auto">{group.name??(group.id==='workspace'?t('Workspace'):group.id==='automation'?t('Automation'):t('Sidebar'))}</span>
@@ -764,7 +772,21 @@ export default function App() {
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
           {/* Nothing of one workspace stays on the screen of another, or of the same one after a restore. */}
           <Fragment key={data.workspaceKey}>
-          <HomeView {...props} inspectorOpen={inspectorOpen} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openSetup={()=>setSetup('connect')}/>
+          {/* Home keeps its place in here, so that its conversation and draft go on beside the first screen and back. */}
+          <div className="first-row" data-on={page==='Dashboard'||undefined}>
+          <div id="chat-beside" className="chat-place" data-beside={beside||undefined} {...(beside&&{role:'complementary','aria-label':homeName})} onKeyDown={event=>{
+            if(!beside||event.key!=='Escape'||event.defaultPrevented||isImeEvent(event.nativeEvent)||(event.target as Element).closest('dialog'))return
+            event.preventDefault();event.stopPropagation();closeBeside()
+          }}>
+          {beside&&<header className="chat-beside-heading"><AssistantAvatar icon={identity.assistantIcon} size={18}/><strong className="truncate" dir="auto">{homeName}</strong>
+            <button type="button" className="icon" aria-label={t('Open the whole chat')} title={t('Open the whole chat')} onClick={()=>{setChatBeside(false);showView('Home',true)}}><Maximize2/></button>
+            <button type="button" className="icon" aria-label={t('Close the chat')} title={t('Close the chat')} onClick={closeBeside}><X/></button></header>}
+          <HomeView {...props} onSend={()=>{if(beside){setChatBeside(false);showView('Home');toComposer()}}} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openSetup={()=>setSetup('connect')}/>
+          </div>
+          {page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')}
+            go={(next,recordId)=>{if(next==='Models'){setSettingsTab('models');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
+            chat={!beside&&<button ref={chatButton} type="button" className="btn chat-launcher" aria-expanded={false} aria-controls="chat-beside" onClick={()=>{setChatBeside(true);toComposer()}}><AssistantAvatar icon={identity.assistantIcon} size={22}/><span dir="auto">{identity.assistantName?t('Ask {assistant}',{assistant:identity.assistantName}):t('Ask Solum')}</span></button>}/>}
+          </div>
           <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)} openHome={focusComposer}/>}
           {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch} openSettings={()=>setSettingsTab('memory')}/>}
