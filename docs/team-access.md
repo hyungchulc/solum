@@ -5,8 +5,9 @@ Solum, as [decided on 2026-12-29](https://github.com/hyungchulc/solum/issues/159
 `packages/core/src/team/` with tests. **Nothing in the app or in solumd uses it yet**, so there is no server for a team to use, and
 today's routes still let any local caller read everything.
 
-A personal workspace has none of this. The tables are made by `Team.setUp` and by nothing else, `Team.of` answers null without them,
-and no other code asks for them, except for a restore and an export, which look whether they are there.
+A personal workspace has none of this. The tables are made by `Team.setUp` (and an older team is given the tables and columns added since when
+`Team.of` opens it) and by nothing else, `Team.of` answers null without them, and no other code asks for them, except for a restore and an
+export, which look whether they are there.
 
 ## The rules
 
@@ -54,6 +55,21 @@ A question can also carry the company policy of [#159](https://github.com/hyungc
 `security/retrievalRbac.ts`. It is a second gate in front of every candidate of that question, and it runs where the candidates are
 collected — so what it keeps back is in no ranking, no count, no request and no citation (`retrievalGate.ts`).
 
+A team also **stores** the policy and the role and group keys of each person, so a question gets the gate without passing `rbac`:
+
+- `saveRetrievalPolicy(id, policy)` stores a policy under an id, checked by the same reader the filter uses, and makes it the active
+  one; every save of the same id raises its `revision`. `retrievalPolicy()` is the active policy or null, `setRetrievalPolicyActive`
+  switches one on or off, and `deleteRetrievalPolicy` removes it. One policy is active at a time.
+- `setMemberships(personId, { roles, groups })` stores the role and group keys of one person (normalized as the filter reads them);
+  `memberships(personId)` reads them and `clearMemberships` takes them away. Both lists empty removes the mapping.
+- `team.ask(caller, opts)` uses an explicit `opts.rbac` when one is given. Without one, if a stored policy is active, the question
+  loads that policy and the stored keys of the verified caller. A policy is resolved again at every operation of the question, so a
+  save, a switch-off or a removed key applies at once, also to a question that is already open.
+- With a stored policy on and no role or group key for the caller — or a caller the team does not know — the principal is empty and
+  **everything is kept back**: there is no way around the policy by being unlisted.
+- With no stored policy, or every policy switched off, a question reads exactly as before. A stored policy that cannot be read back
+  denies everything, so a damaged row never opens a question.
+
 - A record is matched by its **tags**. A record has no folder, so a policy that names folders keeps every record back.
 - A memory page is matched by its **path** in the memory. Its front matter is not read here, so a policy that names tags keeps every
   page back. A company that needs both writes its policy for the collection it reads: folders for pages, tags for records.
@@ -77,18 +93,23 @@ It is a proposal, with the yes that every page of an agent needs. Its list is th
 ## The log
 
 One row for each question: time, person, channel, agent, model, the tools that were used, the ids of what was given out and **how many**
-were held back. No question, answer, title or text. Held back are records that match the words, memory pages that were left out unread
+were held back. With a stored policy the row also names its id and revision (`policy_id`, `policy_revision`); a question without one,
+and one with an explicit `rbac`, has neither. No question, answer, title or text, and no id, title or text of what the policy kept
+back. Held back are records that match the words, memory pages that were left out unread
 (all of them, matching or not), tools that were not offered, and refused ids of entries that exist. The number is only in the log, never in what the asker or a model gets.
 An unknown caller has a row without a person. A page id has its path, which can say something, so the log is for administrators.
 
 ## Export, removal and restore
 
-- **Export of everything:** people, identities, groups, sources, lists and the log go out as they are. What a source system last said stays behind.
+- **Export of everything:** people, identities, groups, sources, lists, the role keys of each person, the stored policies and the log go out as they are. What a source system last said stays behind.
 - **Removal:** everything is in `solum.db`, so it goes with the workspace. There is no new place on the disk.
 - **Restore:** somebody reads only what **both** the backup and the workspace of before let them read. The backup alone would give back
   what was taken away since. The workspace of before alone could open an older text to people for whom it was not meant. An entry
   whose source changed in between, or that got or lost a list of its own, is for nobody until somebody lists it again. If there was no team
   before, or its database is damaged, nothing says what was taken away, so every person is switched off. Look at the lists before you switch them on.
+  The role keys and the stored policy follow the same rule: a policy that only the workspace of before had stays, one that only the
+  backup had stays with the role keys of the backup, and two that differ leave **nothing** retrievable until somebody saves a policy
+  again. With the same policy a person keeps their role keys only where the workspace of before had the same.
 
 ## What it does not do yet
 
@@ -97,9 +118,9 @@ An unknown caller has a row without a person. A page id has its path, which can 
 - The front end has to verify who writes, and must show an answer only to the asker. Everybody in a shared channel would read it, and that is not checked here.
 - No earlier messages of a chat go into a request, and nothing keeps answers. Whoever adds that has to check their sources again.
 - `answer` and `stillAllowed` can only keep back what has not left yet. What a model or a person has read stays read.
-- A list has no deny, no roles or projects, and a source has no source above it. An entry has one source. Roles and groups are a second
-  gate in front of a question only when the caller passes a policy, and the policy itself has no place yet: no admin screen sets it, and
-  it is not in the log.
+- A list has no deny and a source has no source above it. An entry has one source. Roles and groups are a second gate in front of a
+  question: a policy and the role keys of each person can be stored and loaded, but no admin screen or route sets them yet, and
+  nothing checks who may change them. Only one policy is active at a time; there are no per-group policies or quotas.
 - Attachments, links between records and bookmarks are not given out at all. Tools: whether one may be used, not what it answers. That needs the rights of the asker at the tool.
 - Search by meaning (embeddings) is off here, because its vectors are kept for all pages together. An Agent Memory Forest finds nothing here, because its own program ranks over all pages. The search of a plugin is not used either; its pages are read one by one.
 - Of more than 1,000 readable matches, only the newest 1,000 are ranked.
