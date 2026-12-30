@@ -61,9 +61,10 @@ export type JobState = "on" | "off" | "once" | undefined;
 
 /**
  * What the last run of each job has failed for, by all runs that there are. Nothing is stored for it. `lowScore` gives
- * the score of a run that worked when it is below the mark. That is an outage of its own. Runs that the user has stopped say nothing.
+ * the score of a run that worked when it is below the mark. That is an outage of its own. Runs that the user has stopped say nothing,
+ * and neither do those in `except`.
  */
-export function outages(db: OneDb, lowScore: (type: string, metrics: string) => number | undefined, stateOf: (jobId: string) => JobState): { found: Outage[]; /** Ids of those of jobs that are off. */ held: Set<string> } {
+export function outages(db: OneDb, lowScore: (type: string, metrics: string) => number | undefined, stateOf: (jobId: string) => JobState, except: string[] = []): { found: Outage[]; /** Ids of those of jobs that are off. */ held: Set<string> } {
   const { sqlite } = db, steps = new Map<string, { cause: Cause; summary: string }[]>();
   if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'scheduler_run_steps'").get()) {
     for (const row of sqlite.prepare("SELECT s.run_id, s.summary, s.problem, json_extract(s.step, '$.prompt.name') AS name FROM scheduler_run_steps s JOIN scheduler_runs r ON r.id = s.run_id AND r.status = 'error' WHERE s.state = 'error' ORDER BY s.position").iterate()) {
@@ -74,6 +75,7 @@ export function outages(db: OneDb, lowScore: (type: string, metrics: string) => 
   const open = new Map<string, Map<string, Open>>(), all: Open[] = [];
   for (const row of sqlite.prepare("SELECT id, job_id, job_type, finished_at, status, summary, metrics FROM scheduler_runs WHERE status <> 'stopped' ORDER BY rowid").iterate()) {
     const run = row.id as string, jobId = row.job_id as string, at = row.finished_at as string, time = Date.parse(at);
+    if (except.includes(run)) continue;
     const causes = new Map<string, { cause: Cause; summary: string }>();
     if (row.status === "error") {
       const told = steps.get(run) ?? [{ cause: causeOf(row.summary as string), summary: row.summary as string }];

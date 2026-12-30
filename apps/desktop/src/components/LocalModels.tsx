@@ -261,7 +261,7 @@ export function LocalModels({ settings, nameOf, save, changed }: {
   const available=!!(ready&&local?.endpoint&&local.generation&&!lost)
   const known = parsed && models.find(model => sameModel(model.name, parsed.name))
 
-  return <section className="settings-group"><h3 ref={heading} tabIndex={-1}>{t('Local models in Ollama')}</h3><div className="settings-group-body">
+  return <section className="settings-group"><h3 ref={heading} id="local-models" tabIndex={-1}>{t('Local models in Ollama')}</h3><div className="settings-group-body">
     <div className="settings-list">
       <div className="local-model-head">
         <p role="status">{!local ? lost ? '' : t('Loading…') : local.state === 'ready' ? local.elsewhere ? t('Ollama answers at {address}, which is another computer. Get and delete its models there.', { address: local.address })

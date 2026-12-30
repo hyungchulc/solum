@@ -1,8 +1,11 @@
 import { join } from "node:path";
+import { accountIn } from "./models/accountIds.js";
+import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
 import { addColumn, type OneDb } from "./db/oneDb.js";
 import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
+import { stopNotice, stoppedRuns, type StopNotice } from "./recovery/stopped.js";
 import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
 import { modelUpdatePolicy } from "./models/modelUpdateCatalog.js";
@@ -36,6 +39,8 @@ export type Notice = {
    * the last one, and `runs` counts those of all. `signIn` names the programs that need nothing but a new sign-in.
    */
   | { kind: "job_failed"; run: string; job: JobName; summary: string; since: string; runs: number; others?: JobName[]; signIn?: string[] }
+  /** Solum stopped without a clean end. With no work, nothing was cut off. */
+  | { kind: "stopped" } & Pick<StopNotice, "work" | "reason">
   /** A job of the user has an answer, and they wanted to hear of it. */
   | { kind: "job_done"; run: string; job: JobName; noteId?: string }
   /** Runs by the schedule that came late, or that stand for earlier times without a run. One notice for all that were held up by the same thing. */
@@ -77,9 +82,11 @@ export class Notices {
 
   async list(now = new Date()): Promise<NoticeList> {
     const { found, unchecked } = await this.proposals();
-    const { notices: jobs, held } = this.jobs(now);
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
-    const all: Fresh[] = [...jobs, ...this.tasks(now), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.budget(now), ...this.limits(now), ...meetings];
+    const stop = this.stop(now), told = stop.length ? stoppedRuns(this.db.workspaceDir) : [];
+    // A run that the stop has cut off is named there already.
+    const { notices: jobs, held } = this.jobs(now, told);
+    const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     all.push(...this.newModels(now));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
@@ -124,7 +131,7 @@ export class Notices {
    * `held` are the last runs of jobs that are off or paused. They are no notice now, and not over either.
    * An answer that the user wanted to hear of is there whatever has become of the job since. So is a single run that failed: it is off by then.
    */
-  private jobs(now: Date): { notices: Fresh[]; held: Set<string> } {
+  private jobs(now: Date, cutOff: string[]): { notices: Fresh[]; held: Set<string> } {
     const { scheduler } = getSettings(this.db);
     const rows = this.db.sqlite.prepare(
       `SELECT j.id, j.name, j.type, j.enabled, j.owner, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics, r.late FROM scheduler_jobs j
@@ -167,7 +174,7 @@ export class Notices {
     });
     // Usually nothing fails. Then there is no need to go through all runs.
     if (!failing) return { notices: [...notices, ...lates.values()], held };
-    const { found, held: off } = outages(this.db, lowScore, (id) => jobs.get(id)?.state), groups = new Map<string, Outage[]>();
+    const { found, held: off } = outages(this.db, lowScore, (id) => jobs.get(id)?.state, cutOff), groups = new Map<string, Outage[]>();
     for (const id of off) held.add(id);
     for (const outage of found) groups.set(outage.id, [...groups.get(outage.id) ?? [], outage]);
     for (const [id, group] of groups) {
@@ -194,6 +201,13 @@ export class Notices {
       const outcome = row.state === "uncertain" ? "unclear" : row.failed ? "failed" : row.cancelled ? undefined : "done";
       return outcome ? [{ id: `task:${row.run_id}`, kind: "task_ended", at: row.finished_at as string, recordId: row.id as string, title: row.title as string, outcome }] : [];
     });
+  }
+
+  /** The last stop that was not a clean one, also when the app has told it: once, and for as long as the user may still look for it. */
+  private stop(now: Date): Fresh[] {
+    const stop = stopNotice(this.db);
+    if (!stop || stop.at < new Date(now.getTime() - TELL_FOR_MS).toISOString()) return [];
+    return [{ id: `stop:${stop.id}`, kind: "stopped", at: stop.at, work: stop.work, ...(stop.reason && { reason: stop.reason }) }];
   }
 
   /** What an agent over MCP wants to change, which ends by itself after an hour, and what a stop has left unclear. That is news also to who has seen the question. */
@@ -259,7 +273,7 @@ export class Notices {
     if (!limitWarnings) return [];
     return new LimitLog(this.db).list(now).flatMap(({ model, window, usedPct, reached, resetsAt, at, over, knownAs }): Fresh[] =>
       over || !knownAs || !(reached || (usedPct ?? 0) >= limitWarningPct) ? []
-        : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model, window, usedPct, reached, resetsAt }]);
+        : [{ id: `limit:${model}:${window ?? ""}:${knownAs}`, kind: "limit", at, model: accountIn(model) ? accountPlace(model, accountIn(model)!.program === "claude" ? "Claude" : "Codex") : model, window, usedPct, reached, resetsAt }]);
   }
 
   /** What a check for new models has found and the user has not decided about, by what stands in its file. */
