@@ -38,13 +38,19 @@ import { StatusPill } from './ui'
  *
  * Removing a file is an explicit two-step action: the first press changes the row to a confirmation with a confirm
  * and a cancel button, and only the confirm button calls `removePicked(fileId)`; after it succeeds the card re-reads
- * the picked list from `loadPicked` (applying the answer's own `files`/`count`/`max` first, if present).
+ * the picked list from `loadPicked` (applying the answer's own `files`/`count`/`max` first, if present). An open
+ * confirmation is closed by any read (refresh, retry or a source change), the confirm button is disabled while a
+ * read or another removal is in flight, and the handler itself refuses to remove while busy — so a stale
+ * confirmation cannot remove a file against a list that is being replaced.
  *
  * The read is the component's source: when `client` or `workspaceKey` changes, the old reads and any removal in
  * flight are aborted, what they showed is cleared at once, and the new source is read — a late answer from the
  * previous workspace is ignored, and a failure of the new source never leaves the previous workspace's files on
  * screen. Pass a stable `client` object (a `useMemo` or the workspace's own bound methods) so a parent re-render
- * does not restart the read.
+ * does not restart the read. When mounting, pass a `workspaceKey` that identifies the exact workspace **and** the
+ * connected Google account (a reconnect or another account is a new source), and have `loadPicked` read the whole
+ * bounded registry (`limit=200`, the route's maximum) rather than the default newest 50, so every picked file can be
+ * removed — the card notes when the answer lists only newer entries of a larger count.
  *
  * Copy for the card lives in `COPY` below and is rendered through expressions; the locale catalogs
  * (`i18n/locales/*`) are a hot file this lane does not edit (AGENTS.md section 1), so the labels move into
@@ -241,6 +247,9 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
   const generation = useRef(0)
   const abortRef = useRef<AbortController | undefined>(undefined)
   const removalRef = useRef<AbortController | undefined>(undefined)
+  /** Synchronous mirrors of `busy` and `removing`, so a handler cannot act on a stale render. */
+  const busyRef = useRef(true)
+  const removingRef = useRef(false)
   const [data, setData] = useState<CardData | undefined>(undefined)
   const [busy, setBusy] = useState(true)
   const [failed, setFailed] = useState(false)
@@ -256,13 +265,17 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
     abortRef.current = controller
     if (reset) {
       removalRef.current?.abort()
+      removingRef.current = false
       setData(undefined)
-      setConfirming(undefined)
       setRemoving(undefined)
-      setRemoveFailed(false)
     }
+    // Any read closes an open confirmation: the row it was opened on may belong to a list that is being replaced, so
+    // nothing can be removed until the new answer is shown and the user opens the confirmation again.
+    setConfirming(undefined)
+    busyRef.current = true
     setBusy(true)
     setFailed(false)
+    setRemoveFailed(false)
     try {
       const [configResult, pickedResult] = await Promise.allSettled([
         source.loadConfig(controller.signal),
@@ -291,7 +304,10 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
       if (reset) setData(undefined)
       setFailed(true)
     } finally {
-      if (alive.current && mine === generation.current) setBusy(false)
+      if (alive.current && mine === generation.current) {
+        busyRef.current = false
+        setBusy(false)
+      }
     }
   }, [])
 
@@ -310,10 +326,14 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
 
   /** Removes one picked file after the row's confirmation, then re-reads the picked list from the source. */
   const removeFile = useCallback(async (row: PickedFileRow) => {
+    // A read in flight (refresh, retry or the reload after a removal) or another removal means the row the
+    // confirmation was opened on may not be the list on screen: refuse until a new review and confirmation.
+    if (busyRef.current || removingRef.current) return
     const mine = generation.current
     removalRef.current?.abort()
     const controller = new AbortController()
     removalRef.current = controller
+    removingRef.current = true
     setRemoving(row.key)
     setRemoveFailed(false)
     let done = false
@@ -333,7 +353,10 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
       setRemoveFailed(true)
       return
     } finally {
-      if (alive.current && mine === generation.current && removalRef.current === controller) setRemoving(undefined)
+      if (alive.current && mine === generation.current && removalRef.current === controller) {
+        removingRef.current = false
+        setRemoving(undefined)
+      }
     }
     if (!done || !alive.current || mine !== generation.current) return
     setConfirming(undefined)
@@ -412,7 +435,7 @@ export function DrivePickedFilesCard({ client, workspaceKey, heading = 'Google D
                     </div>
                     {isConfirming ? <div className="flex flex-wrap items-center gap-2">
                       <p>{fill(COPY.confirmRemove, { name })}</p>
-                      <button type="button" className="btn" aria-label={fill(COPY.confirmLabel, { name })} disabled={removing !== undefined}
+                      <button type="button" className="btn" aria-label={fill(COPY.confirmLabel, { name })} disabled={removing !== undefined || busy}
                         onClick={() => void removeFile(row)}>
                         <Trash2 aria-hidden="true"/>{isRemoving ? COPY.removing : COPY.confirm}
                       </button>

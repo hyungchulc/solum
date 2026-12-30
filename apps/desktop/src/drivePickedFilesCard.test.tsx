@@ -331,6 +331,45 @@ describe('DrivePickedFilesCard', () => {
     expect(screen.queryByText('Budget 2027')).toBeNull()
   })
 
+  it('closes an open confirmation on Refresh, blocks removal while the read runs, and never removes from the stale row', async () => {
+    const client = makeClient()
+    const refreshConfig = deferred<unknown>()
+    const refreshPicked = deferred<unknown>()
+    client.loadConfig
+      .mockResolvedValueOnce({ configured: true })
+      .mockImplementationOnce(() => refreshConfig.promise)
+    client.loadPicked
+      .mockResolvedValueOnce({ files: [FILE_A, FILE_B], count: 2, max: 200 })
+      .mockImplementationOnce(() => refreshPicked.promise)
+    render(<DrivePickedFilesCard client={client} />)
+    await screen.findByText('Picked files: 2 of 200')
+    // Open the confirmation, then start a refresh before confirming.
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Quarterly Report.pdf' }))
+    expect(screen.getByRole('button', { name: 'Confirm removing Quarterly Report.pdf' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    // The confirmation is closed at once, and while the refresh is pending the row cannot be removed or confirmed.
+    expect(screen.queryByRole('button', { name: 'Confirm removing Quarterly Report.pdf' })).toBeNull()
+    const removeButton = screen.getByRole('button', { name: 'Remove Quarterly Report.pdf' }) as HTMLButtonElement
+    expect(removeButton.disabled).toBe(true)
+    fireEvent.click(removeButton)
+    expect(screen.queryByRole('button', { name: 'Confirm removing Quarterly Report.pdf' })).toBeNull()
+    expect(client.removePicked).not.toHaveBeenCalled()
+    // The refreshed list still contains the file: the row shows Remove again, not a confirmation, so a fresh
+    // two-step confirmation is required before anything is removed.
+    await act(async () => {
+      refreshConfig.resolve({ configured: true })
+      refreshPicked.resolve({ files: [FILE_A], count: 1, max: 200 })
+    })
+    await screen.findByText('Picked files: 1 of 200')
+    expect(screen.queryByRole('button', { name: 'Confirm removing Quarterly Report.pdf' })).toBeNull()
+    expect(client.removePicked).not.toHaveBeenCalled()
+    const freshRemove = screen.getByRole('button', { name: 'Remove Quarterly Report.pdf' }) as HTMLButtonElement
+    expect(freshRemove.disabled).toBe(false)
+    fireEvent.click(freshRemove)
+    expect(client.removePicked).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Confirm removing Quarterly Report.pdf' })).toBeTruthy()
+  })
+
   it('ignores a late answer from the previous workspace and clears its files at once', async () => {
     const firstConfig = deferred<unknown>()
     const firstPicked = deferred<unknown>()
