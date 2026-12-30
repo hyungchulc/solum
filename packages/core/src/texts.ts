@@ -755,6 +755,7 @@ export const ERROR_TEXTS = [
   "Give the agent a name of at most {count} characters.",
   "There is an agent with this name already. Choose another name.",
   "These are {count} agents already. Remove one first.",
+  "A note can have at most {count} characters. This one has {length}.",
   "Write the task first.",
   "A task can have at most {count} characters. This one has {length}.",
   "This agent has no token, so it cannot come for a task. Make a new token first.",

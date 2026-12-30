@@ -783,6 +783,8 @@ export const api = {
   inboxTunnels: () => request<{tunnels:TunnelCheck[]}>('inbox/tunnels','GET',undefined,undefined,ASKED),
   /** The token is in this answer only. */
   addInboxAgent: (kind:InboxKind,name:string) => post<InboxState&{id:string;token:string}>('inbox/agents',{kind,name}),
+  /** The user's own note about the agent. Empty takes it away. */
+  noteInboxAgent: (agent:string,note:string) => request<InboxState>('inbox/agents/'+id(agent),'PATCH',{note}),
   renewInboxToken: (agent:string) => post<InboxState&{id:string;token:string}>('inbox/agents/'+id(agent)+'/token'),
   revokeInboxToken: (agent:string) => post<InboxState>('inbox/agents/'+id(agent)+'/revoke'),
   removeInboxAgent: (agent:string) => request<InboxState>('inbox/agents/'+id(agent),'DELETE'),
