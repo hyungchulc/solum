@@ -60,7 +60,8 @@ import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { appleContactsStatus, connectAppleContacts, disconnectAppleContacts, searchAppleContacts, stopAppleContacts } from "./appleContacts.js";
 import { appleMailboxes, appleMailStatus, chooseAppleMailboxes, disconnectAppleMail, draftInAppleMail, openAppleMail, searchAppleMail, stopAppleMail } from "./appleMail.js";
 import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyAppleNotes, disconnectAppleNotes, previewAppleNotes, searchAppleNotes, stopAppleNotes } from "./appleNotes.js";
-import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
+import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion, requireWorkspace, takeNotes } from "./noteTransfer.js";
+import { NotionImport } from "./notionImport.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
@@ -112,6 +113,7 @@ export interface SolumContext {
   /** Wired at context creation: refuses referenced local models and serializes deletion against new model sends. */
   modelDeletionGuard?: ModelDeletionGuard;
   dataExport: DataExport;
+  notionImport: NotionImport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
   taskLifecycle?: TaskLifecycle;
   /** Where this Solum has something, on this computer. */
@@ -399,7 +401,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(), modelDownloads: new ModelDownloads(db), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -528,6 +530,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     mcpServers, calendars,
     mcpListeners: new McpListeners({ db, memoryHub: unavailable("memoryHub") as MemoryHub, followSettings: async () => {} }),
     dataExport,
+    notionImport: new NotionImport(),
     funnel,
     modelDownloads,
     aiInstaller: unavailable("aiInstaller") as AiInstaller,
@@ -3310,6 +3313,10 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/sent", ({ ctx }) => ({ removed: new SentLog(ctx.db).clear() })),
   route("POST", "/api/notes/preview", ({ ctx, body }) => previewNotes(ctx, body)),
   route("POST", "/api/notes/import", ({ ctx, body }) => bringNotes(ctx, body)),
+  // The token comes only in here, and no answer has it.
+  route("GET", "/api/notes/notion", ({ ctx }) => ({ reading: ctx.notionImport.current() })),
+  route("POST", "/api/notes/notion", ({ ctx, body }) => readFromNotion(ctx, body)),
+  route("DELETE", "/api/notes/notion/:id", async ({ ctx, params }) => ({ reading: await ctx.notionImport.stop(params[0]!) })),
   route("POST", "/api/notes/export", ({ ctx, body }) => takeNotes(ctx, body)),
   route("GET", "/api/export/plan", ({ ctx }) => exportPlan(ctx)),
   route("GET", "/api/export", ({ ctx }) => ({ export: ctx.dataExport.current() })),

@@ -102,6 +102,7 @@ export type { MemoryCopyPreview, MemoryFolderLook }
 export type MemoryPluginLook = PluginLook & {/** The folder of the one with the same name that is there. */ replaces?:string}
 import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
 import type { ImportSource } from '../../../packages/core/src/transfer/notes'
+import type { NotionReadingState } from '../../../packages/core/src/transfer/notionApi'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
 import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
@@ -114,7 +115,7 @@ export type { Place, PlaceKind, RemovalStep }
 export type StoredPlaces = PlaceList & {mcp:string; added:AddedList}
 export type { AddedEntry, TakenEntry }
 export type { ElsewhereMemory, ExportPlan, ExportState, LeftOut }
-export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
+export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource, NotionReadingState }
 import type { GoogleStatusView } from './components/GoogleStatusCard'
 import type { GoogleSignIn } from '../../../packages/core/src/connectors/google'
 export interface GoogleSetupService { serviceId:string; name:string; state:string; available:string[]; enabledRead:boolean; readScopes:string[] }
@@ -366,7 +367,8 @@ export interface RecentMemory {
 
 /** What is imported, exactly as the preview was made for it. */
 export interface ChatsToImport { workspace:string; source:ImportSource }
-export interface NotesToImport { workspace:string; source:ImportSource; options:ImportOptions }
+/** `notion` is what solumd has read from there, by its id. */
+export interface NotesToImport { workspace:string; source:Pick<ImportSource,'path'|'files'>&{notion?:string}; options:ImportOptions }
 
 const sentQuery = ({left,...filter}:SentFilter,more:Record<string,string>|false) => new URLSearchParams({...filter,...(left&&{left:'true'}),...more})
 
@@ -537,6 +539,11 @@ export const api = {
   importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
   /** Does what the preview with this receipt showed, or nothing. */
   importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
+  /** What solumd reads from Notion itself. The token goes along once, and no answer has it. */
+  notionReading: async() => (await request<{reading:NotionReadingState|null}>('notes/notion')).reading,
+  readNotion: async(workspace:string,token:string) => (await post<{reading:NotionReadingState}>('notes/notion',{workspace,token})).reading,
+  /** Stops it, or throws away what it has read. */
+  stopNotion: async(which:string) => (await request<{reading:NotionReadingState|null}>('notes/notion/'+id(which),'DELETE')).reading,
   /** Into a new folder on this computer, or as a zip. */
   exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>
     post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string}>('notes/export',{workspace,...what}),
