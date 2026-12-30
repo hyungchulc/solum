@@ -927,6 +927,8 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       const local=http.createServer(async(req,res)=>{
         let body="";for await(const chunk of req)body+=chunk;
         if(req.url==="/api/tags"){res.end(JSON.stringify({models:[{name:"small"}]}));return;}
+        // What it is asked about its window has nothing of the user.
+        if(req.url!=="/api/chat"){expect(body).not.toContain(privateText);res.statusCode=404;res.end("{}");return;}
         calls.push(body);
         res.end(JSON.stringify({message:{content:calls.length===1?consider:keep(privateText)}}));
       });
