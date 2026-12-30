@@ -94,8 +94,8 @@ export function ConnectAi({ clis, checked, shown, ready, onBusy }: {
   }, [state, api])
   // What was begun for another workspace is not gone on with in this one.
   useEffect(() => () => { next.current = undefined }, [api])
-  // A sign-in ends with the window that shows it, with all that it has started. An installation goes on.
-  useEffect(() => () => { if (isBusy(last.current) && (signing.current || last.current!.step === 'sign_in')) void bound.current.stopInstall().catch(() => undefined) }, [])
+  // A sign-in ends with the window that shows it, with all that it has started. An installation goes on, and so does the sign-in of one more account, which belongs to Settings.
+  useEffect(() => () => { if (isBusy(last.current) && !last.current!.account && (signing.current || last.current!.step === 'sign_in')) void bound.current.stopInstall().catch(() => undefined) }, [])
   const install = state && products.get(state.id), names = install ? { product: install.product, maker: install.maker } : undefined
   const missing = clis.filter((cli): cli is Installable => !!cli.install && (!cli.installed || cli.install.script || checked && cli.signedIn === false && !!cli.install.signIn))
   const steps: Record<AiInstallState['step'], MessageKey> = {

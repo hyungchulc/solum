@@ -185,6 +185,11 @@ describe('Setup without an AI', () => {
 
     const third = open(); fireEvent.click(await screen.findByRole('button', { name: 'Install Claude Code' })); await screen.findByText('Getting Claude Code from Anthropic…')
     third.unmount(); await act(async () => { await vi.advanceTimersByTimeAsync(100) }); expect(stop).toHaveBeenCalledTimes(2)
+
+    // One that was begun in Settings for another account.
+    now = { id: 'codex', run: 't', step: 'sign_in', installed: true, account: 'codex@1a2b3c4d' }
+    const fourth = open(); await screen.findByText(/^Finish the sign-in in your browser/); fourth.unmount()
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) }); expect(stop).toHaveBeenCalledTimes(2)
   })
 
   it('opens the browser only when somebody looks at the window, and not after a stop', async () => {
