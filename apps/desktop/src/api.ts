@@ -1,9 +1,9 @@
 import type { DashboardSummary } from './components/DashboardSummaryCards'
 import type { KeptProject, ProjectView } from '../../../packages/core/src/db/projects'
-import type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
+import type { HomeConversationState, HomeDraft, HomeActive, HomeLive } from '../../../packages/core/src/db/homeConversationState'
 /** A run is what became of a Task of the project. `uncertain` also stands for one that nobody drives any more. */
 export type ProjectDetail = ProjectView & { runs: { runId:string; recordId:string; workers:number; state:'waiting'|'held'|'running'|'finished'|'uncertain'|'cancelled'; at:string }[] }
-export type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
+export type { HomeConversationState, HomeDraft, HomeActive, HomeNext, HomeLive } from '../../../packages/core/src/db/homeConversationState'
 /** Managed Task reconciliation wire DTO. Uncertainty remains even after acknowledgement. */
 export interface TaskReconciliationPreview {
   runId:string;recordId?:string;admissionState?:string;startedAt?:string;finishedAt?:string;
@@ -367,6 +367,8 @@ interface Reply {
 interface Waiting { waiting:ToolCall; tools:ToolStep[]; queued?:undefined }
 /** The service was not reached, and the message waits, as the user has chosen in Settings. */
 interface Queued { queued:QueuedMessage; conversation:Conversation; waiting?:undefined }
+/** It was sent while an answer is being made, so it is one of `next` now. */
+interface Next { next:{id:string}; queued?:undefined; waiting?:undefined }
 interface TurnReply { help:TurnAnswer; waiting?:undefined }
 
 /** Newest first. `truncated` when there are more than were asked for. */
@@ -746,7 +748,13 @@ export const api = {
   homeModelChoices: (signal?:AbortSignal) => request<{workspaceKey:string;defaultModel:string;models:Bootstrap['models']}>('home/models','GET',undefined,signal,ASKED),
   homeConversation: (signal?:AbortSignal) => request<HomeConversationState>('home/conversation','GET',undefined,signal,ASKED),
   saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number,selection?:{modelId?:string;effort?:Effort}) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision,...(selection&&Object.hasOwn(selection,"modelId")&&{modelId:selection.modelId??null}),...(selection&&Object.hasOwn(selection,"effort")&&{effort:selection.effort??null})},undefined,ASKED),
-  askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;web?:string;tools?:string;toolsGrant?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued>('home/ask','POST',body,undefined,ASKED),
+  askHome: (body:{message:string;modelId?:string;effort?:Effort;attachmentIds:string[];onDevice?:boolean;web?:string;tools?:string;toolsGrant?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued|Next>('home/ask','POST',body,undefined,ASKED),
+  /** All three are refused with 409 once the message has gone out. */
+  changeHomeNext: (next:string,message:string,expectedRevision:number) => request<unknown>('home/next/'+id(next),'PUT',{message,expectedRevision},undefined,ASKED),
+  takeBackHomeNext: (next:string) => request<unknown>('home/next/'+id(next),'DELETE',undefined,undefined,ASKED),
+  sendHomeNext: (next:string) => request<unknown>('home/next/'+id(next)+'/send','POST',{},undefined,ASKED),
+  /** Waits until there is more than `after`, for 20 seconds at most. */
+  homeLive: (turn:string,after:number,signal?:AbortSignal) => request<HomeLive>('home/live?'+new URLSearchParams({turn,after:String(after)}),'GET',undefined,signal,ASKED),
   taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];reconciliation?:TaskReconciliationPreview;startBlocker?:'budget_configuration_invalid'|'monthly_budget_insufficient'|'token_budget_insufficient'|'other_running_or_uncertain'|'policy_changed';workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number;uncertain:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
   taskReconciliationBlockers: (signal?:AbortSignal) => request<TaskReconciliationBlockers>('task-runs/reconciliation','GET',undefined,signal,ASKED),
   reconcileTaskRun: (runId:string,receiptDigest:string,acknowledgesPossibleDelivery:true) => request<{reconciliation:TaskReconciliationPreview}>('task-runs/'+id(runId)+'/reconcile','POST',{receiptDigest,acknowledgesPossibleDelivery},undefined,ASKED),
