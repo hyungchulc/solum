@@ -34,6 +34,9 @@ describe("a transcript", () => {
     expect(transcriptOf(withTranscript("", readTranscript(odd), "Transcript")).map(({ speaker }) => speaker)).toEqual(["ana", "José", "x".repeat(40), ""]);
     // Outside of subtitles, it is what the person wrote.
     expect(readTranscript("Ana: Write &amp; there")).toEqual([{ speaker: "Ana", text: "Write &amp; there" }]);
+    expect(readTranscript("Ana: If a < 5 and b > 3, stop\n[00:12] Bob: Mail <team@example.com>")).toEqual([
+      { speaker: "Ana", text: "If a < 5 and b > 3, stop" }, { ms: 12_000, speaker: "Bob", text: "Mail <team@example.com>" },
+    ]);
   });
 
   it("is read in a moment, also when a very long one is a single paragraph", () => {

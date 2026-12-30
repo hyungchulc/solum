@@ -49,7 +49,8 @@ export function readTranscript(input: string): SpokenLine[] {
       if (lead) { ms = msOf(lead); row = row.slice(lead[0].length); }
       const voice = VOICE.exec(row), named = voice ?? NAMED.exec(row);
       if (named) row = row.slice(named[0].length);
-      const bare = row.replace(/<[^>]*>/g, ""), text = (cue === undefined ? bare : withSigns(bare)).trim();
+      // Only subtitles have tags. Anywhere else, "<" is what the person wrote.
+      const text = (cue === undefined ? row : withSigns(row.replace(/<[^>]*>/g, ""))).trim();
       // A line that says neither when nor who goes on with the one before it.
       if (open && !lead && !named) { if (text) open.text += (open.text && " ") + text; continue; }
       open = { ...(ms !== undefined && { ms }), speaker: voice ? speakerName(withSigns(voice[1]!)) : named?.[1]!.trim() ?? "", text };
