@@ -1,8 +1,61 @@
 import { describe, expect, it } from "vitest";
-import { changeProse, parseMarkdown } from "./markdown.js";
+import { changeProse, parseMarkdown, plainMarkdown } from "./markdown.js";
 import { cite } from "./models/recordAnswers.js";
 
 const X = (text: string) => changeProse(text, (part) => part.replaceAll("[9]", "[?]"));
+
+describe("plainMarkdown", () => {
+  it("makes a whole answer readable where no Markdown is shown", () => {
+    expect(plainMarkdown(`## Your **week**
+
+You have *two* things to do, see [the plan](https://example.com/plan_a) or https://example.com/b_c_d:
+- Call \`Mina\`
+  - about **Friday**
+- [x] Pay _the_ plumber
+
+1. First
+2. Second
+
+| Day | What | Where |
+|---|---|---|
+| Mon | **Workshop** | Room 2 |
+| Tue | Lunch |  |
+
+\`\`\`sh
+echo "**not bold**" | wc
+\`\`\`
+
+> Quoted
+> twice
+
+---
+2026. 12. 29. is a date, 2 * 3 * 4 and snake_case_name stay.`)).toBe(`Your week
+You have two things to do, see the plan (https://example.com/plan_a) or https://example.com/b_c_d:
+• Call Mina
+   • about Friday
+☑ Pay the plumber
+
+1. First
+2. Second
+
+• Mon – What: Workshop, Where: Room 2
+• Tue – What: Lunch
+
+echo "**not bold**" | wc
+
+> Quoted
+> twice
+
+———
+
+2026. 12. 29. is a date, 2 * 3 * 4 and snake_case_name stay.`);
+  });
+
+  it.each([
+    ["Plain words.\nOn two lines.", "Plain words.\nOn two lines."], ["| Name | Age |\n|---|---|\n| Mina | 40 |", "• Mina – 40"], ["[https://a.test](https://a.test)", "https://a.test"], ["![A heron](https://a.test/h.png)", "A heron (https://a.test/h.png)"],
+    ["\\*no star\\*", "*no star*"], ["", ""], ["**한글** 굵게", "한글 굵게"], ["<!-- hidden -->Seen", "Seen"],
+  ])("turns %j into %j", (markdown, text) => { expect(plainMarkdown(markdown)).toBe(text); });
+});
 
 describe("changeProse", () => {
   it.each([

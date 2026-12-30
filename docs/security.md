@@ -112,6 +112,14 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - A sample or a decrypted library that is being imported lies in the workspace as it came, with mode 600, until the import ends. After a crash, solumd removes it at its next start.
 - `privacy.skipSecureFields` (on) leaves out a capture whole unless the native side says that no password field was active, before anything is acquired and again before it is stored. Only a number of how often that happened is kept (`capture.skippedSecureFields`), without a time, an app or a title. Core does not look for password fields itself, and nothing native calls it in this build. What the native side has to send is in [native capture](native-capture-ingest.md). An app that draws its own field and does not tell the system is not noticed, and a terminal with "Secure Keyboard Entry" switched on counts as a password field all the time.
 
+## Changes by the assistant and by agents
+
+- **Who can ask for one.** In the Home chat, a planner that has read earlier messages or records can only suggest that the user asks for a change. A second request then decides, and it gets the current message and the time, nothing else. So a note, a page, a tool or an earlier answer cannot ask for one. The title has to be in the message word for word, and Solum looks the record up itself: when none or several fit, nothing is changed. Nothing is deleted this way.
+- **The receipt.** A task or an event that was added or changed has a receipt in the history of its record (`record_changes.receipt`): who made the change and in which turn, what the changed fields were before and after, and a digest of the whole record after it. It is written in the transaction of the change and of the turn that shows it, so there is none without the others. "Added" and "Changed" in the chat come from the receipt, not from the model. An answer of a model in its own words can still claim something. Then there is no line with Undo under it.
+- **Undo** compares and writes in one transaction. It gives back exactly the changed fields, and only when the record is just as the change left it. A new record goes to the trash, and only when no file, bookmark or link hangs on it and nobody has restored it. Otherwise Undo refuses and shows what differs. Asked twice, it does it once.
+- **Identity.** The receipt goes to the trash and comes back with its record. Another record under the same id, such as after another import, does not have it, so Undo never touches that one. The receipts stay on this computer: sync and exports leave them out.
+- The history keeps the last 200 changes of a record. After that, an old change can no longer be undone.
+
 ## Deleted and changed records
 
 - A deleted record goes to the trash with its text, history and files. They stay in the workspace until the user deletes them for good, or until the days in the settings have passed. An old capture in the trash also goes with the nightly cleanup of captures.
@@ -376,6 +384,16 @@ A job of the user is a prompt that goes to a model by itself (`scheduler/ownJobs
 - A mail is text from elsewhere. It is shown as plain text, so nothing in it runs or loads, and with the warning for text that reads like orders to an AI when that setting is on. It goes to no model.
 - The answer goes to the window that asked. It is in no database, export, sync or log. The audit log has that it was connected or disconnected, how many mailboxes were chosen, and that a draft was opened, without a name, an address or a word of it. solumd remembers the numbers of the last found mails until the next search, and nothing else of them.
 
+## Location
+
+- Off until the user switches it on. Then a model that answers in Home can ask where they are, once in a message, and gets it only after a yes for that message. The question shows the exact text, the model, where it runs and whether it can search the web with it. There is no yes for good.
+- Only the main window of the packaged Mac app can get a position from macOS, one at a time and only while it is in front. solumd has no way to ask for one and no route that gives one. It takes one only together with the yes, makes the text itself from checked numbers, and refuses a text that is another one than was shown.
+- Rounded to about 1 km on the Mac side already, unless the user has chosen the exact one.
+- A model can ask only before anything of the workspace or the web was read in that turn. A record, a page or an answer of a tool that says "ask where the user is" does not reach a model that still can. A message with such words pasted in can, and so can what was said earlier in the same chat, and then the user sees the question.
+- The coordinates are in no database, export, sync or log, also not when the exact words of requests are kept. "What leaves your computer" says that a position went. The answer of the model stays in the chat and can name the area.
+- It is not there over MCP, in jobs, messengers, meetings, other chats, plugins or Incognito. The switch is off after every restore.
+- See [apple-connections.md](apple-connections.md#location).
+
 ## App plugins
 
 The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-does-not).
@@ -422,9 +440,9 @@ The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-doe
 ## Reports about a problem
 
 - Solum sends no telemetry and no report. Setup asks once whether to share anonymous usage. The choice is off unless the user opts in, and it is stored in the workspace as a preference. That preference does not authorize collection, collection stays unauthorized in this version, and this version still sends nothing either way. A later collection policy must ask again. A report is a text that solumd makes when the user asks for it. The app shows it whole, and saves or copies that same text. solumd keeps neither the report nor what the user wrote for it.
-- It is made from fixed lines and values of a known form (`packages/daemon/src/problemReport.ts`), and not by taking things out of a log: versions, the kind of system, the messages of `solum doctor`, numbers, switches, choices from fixed lists, and the kinds of jobs that failed. A setting that holds anything else is only "(default)" or "(changed)", so a new setting with text cannot get in by mistake. When a part cannot be read, the report says so without the error.
+- It is made from fixed lines and values of a known form (`packages/daemon/src/problemReport.ts`), and not by taking things out of a log: versions, the kind of system, the messages of `solum doctor`, whose AI programs are there with their versions as numbers and the folder where every computer can have it (“another folder” for any other), numbers, switches, choices from fixed lists, and the kinds of jobs that failed. A setting that holds anything else is only "(default)" or "(changed)", so a new setting with text cannot get in by mistake. When a part cannot be read, the report says so without the error.
 - solumd writes no log file, so none goes along.
-- `POST /api/problem-report` needs the header `X-Solum-Request: 1`, because the setup check asks installed commands whether they are signed in. Agents cannot ask for a report over MCP.
+- `POST /api/problem-report` needs the header `X-Solum-Request: 1`, because the setup check asks installed commands for their version and whether they are signed in. Agents cannot ask for a report over MCP.
 - What the user writes is not looked through. The app says so beside the field.
 
 ## Privacy at a glance

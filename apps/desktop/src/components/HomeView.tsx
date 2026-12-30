@@ -10,6 +10,7 @@ import { Disclosure, errorMessage, type ViewProps } from './ui'
 import { AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useUploads } from './uploads'
+import { Part } from './Part'
 import { HomeModelControls,availabilityOfChoice,providerOfChoice } from './HomeModelControls'
 import { useLearnChoice } from './LearnConsent'
 import { VoiceInput } from './VoiceInput'
@@ -31,7 +32,7 @@ import {helpOf,offersTools,searchesWeb} from '../homeHelp'
 import type {SourceDoor} from './ContextSources'
 import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
 import { useCanonicalHome, type HomeSnapshot } from '../useCanonicalHome'
-import { newestAsked, useDecision, useHomeSend, useLiveAnswer, useNextMessages, useTries, type Why } from '../useHomeTurn'
+import { isRunning, newestAsked, useDecision, useHomeSend, useLiveAnswer, useNextMessages, useTries, type Why } from '../useHomeTurn'
 import { useChatScroll } from '../useChatScroll'
 import { FORGETTING_CLIS } from '../../../../packages/core/src/incognito/clis'
 
@@ -225,7 +226,8 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             <button type="button" className="btn !px-2" disabled={preparing||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} disabled={!canonical.ready||preparing||canonical.conflict} change={selection=>canonical.editDraft(selection)} learn={learn}/>
             {/* A call that waits for a yes hears nothing said, so speech stays in the field and is never sent by itself. */}
-            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={why||preparing||active?.waiting?undefined:send} visible={visible} disabled={preparing} onDevice={onDevice}/>
+            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={why||preparing||active?.waiting?undefined:send} visible={visible} disabled={preparing} onDevice={onDevice}
+              chat={{last:asked,count:canonical.snapshot?.turns.length??0,asking:!!active?.waiting,running:preparing||isRunning(active)||next.items.some(item=>item.state!=='held')}}/>
             <button className="send" disabled={!!why||preparing||!draft.trim()} title={why&&t(why.key)} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
@@ -248,11 +250,11 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={!!why||preparing} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</>,inspector)}
-    {visible&&!hasInspector&&<HomeDashboardFallback workspaceKey={data.workspaceKey}>
+    {hasInspector&&inspector&&createPortal(<Part kind="inspector" visible={visible}><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</Part>,inspector)}
+    {visible&&!hasInspector&&<HomeDashboardFallback workspaceKey={data.workspaceKey}><Part kind="inspector">
       <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/>
       <DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>
-    </HomeDashboardFallback>}
+    </Part></HomeDashboardFallback>}
   </div>
 }
 
@@ -366,7 +368,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={effort} disabled={busy} change={selection=>{ if(Object.hasOwn(selection,'modelId')) selectModel(selection.modelId??''); if(Object.hasOwn(selection,'effort')) setEffort(selection.effort) }} learn={learn}/>
-            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={busy} onDevice={onDevice}/>
+            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={busy} onDevice={onDevice} chat={{last:turns.at(-1),count:turns.length,asking:false,running:busy}}/>
             <button className="send" disabled={locked||!draft.trim()} title={why&&t(why.key)} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
@@ -384,9 +386,9 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {prompts.filter(({label})=>label!=='Build a live dashboard').map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/></>,inspector)}
-    {visible&&!hasInspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
+    {hasInspector&&inspector&&createPortal(<Part kind="inspector" visible={visible}><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/></Part>,inspector)}
+    {visible&&!hasInspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}><Part kind="inspector">
       <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings} onOpenRecord={openTaskRecord}/>
-    </Disclosure></div>}
+    </Part></Disclosure></div>}
   </div>
 }

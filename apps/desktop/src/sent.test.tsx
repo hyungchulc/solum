@@ -9,7 +9,7 @@ import { initializeI18n } from './i18n'
 
 const models = [{ id: 'claude', name: 'Claude Code', kind: 'cli', available: true, note: '' }] as Bootstrap['models']
 const entry = (id: string, values: Partial<SentEntry> = {}): SentEntry => ({
-  id, number: Number(id), at: '2026-12-29T01:00:00Z', usedFor: 'chat', name: 'claude', place: { at: 'provider', name: 'Claude' }, reason: 'Chosen by you.', characters: 1234, web: false, status: 'ok',
+  id, number: Number(id), at: '2026-12-29T01:00:00Z', usedFor: 'chat', name: 'claude', place: { at: 'provider', name: 'Claude' }, reason: 'Chosen by you.', characters: 1234, web: false, status: 'ok', outcome: 'sent',
   parts: [{ kind: 'message' }, { kind: 'earlier', count: 2 }, { kind: 'memory', names: ['Heron', 'Trip'] }], tokens: { input: 300, output: 20, source: 'measured' }, hasText: false, ...values,
 })
 const page = (entries: SentEntry[], next?: number) => ({ entries, next, names: ['claude', 'Mail: find'] })

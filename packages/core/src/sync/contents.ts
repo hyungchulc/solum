@@ -29,7 +29,7 @@ const words = (text = "") => text.split(" ").filter(Boolean);
  * that nobody has decided about. `not` stays on the device.
  */
 export const SYNCED: Record<string, { sent: string; not?: string }> = {
-  records: { sent: "id type title body status priority due_at start_at end_at tags properties provenance created_at updated_at" },
+  records: { sent: "id type title body status priority due_at start_at end_at repeats tags properties provenance created_at updated_at" },
   bookmarks: { sent: "record_id created_at" },
   record_links: { sent: "part_id whole_id created_at" },
   // The files of attachments do not go, so a record says nothing about them elsewhere. The history is of what was done here.
@@ -48,7 +48,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   // A later part, if at all.
   "settings", "dashboards", "saved_views", "project_profiles", "project_profile_folders", "harness_versions", "attachments", "imported_notes",
   // What was done here.
-  "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "chat_queue", "recordings", "notices_seen", "deleted_files", "picture_compaction", "picture_compaction_pending",
+  "record_changes", "saved_searches", "saved_search_hits", "answer_feedback", "answer_eval_cases", "answer_eval_results", "chat_queue", "recordings", "quick_writes", "notices_seen", "deleted_files", "picture_compaction", "picture_compaction_pending",
   "scheduler_jobs", "scheduler_own_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory",
   "model_usage", "model_limits", "sent_requests", "security_audit",
   // Routing decisions of One DB tasks are kept on the device where they were made (#517).
@@ -80,6 +80,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "calendar_accounts", "calendars", "calendar_events", "calendar_files",
   // The same for lists of tasks. That Solum may write to one, or to a calendar, is a yes for this device.
   "calendar_task_lists", "calendar_tasks", "calendar_writes", "calendar_event_writes",
+  // Which tasks and events were told on this computer, and which calendars it tells of.
+  "due_told", "due_sources",
   // Of a workspace that a company shares: who is in it, who may read what, and the log. These belong to the one database of the team, not to the devices of one person.
   "team_people", "team_identities", "team_groups", "team_members", "team_sources", "team_entries", "team_made_from", "team_access", "team_log", "team_log_given", "team_checks",
   // The role and group keys of a person and the company retrieval policy: gates of a question on the one server of the team (#159).
@@ -96,7 +98,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
 const RECORD = words(SYNCED.records!.sent), TURN = words(SYNCED.conversation_turns!.sent), CHAT = words(SYNCED.conversations!.sent);
 /** They say when, and never what. Two devices that did the same thing have done the same. */
 const TIMES = new Set(["id", "created_at", "updated_at"]);
-const RECORD_SAYS = RECORD.filter((name) => !TIMES.has(name)), CHAT_SAYS = CHAT.filter((name) => !TIMES.has(name));
+const RECORD_SAYS = RECORD.filter((name) => !TIMES.has(name) && name !== "repeats"), CHAT_SAYS = CHAT.filter((name) => !TIMES.has(name));
 
 /** Links that wait here: the whole is not on this device, or two devices have made a circle together. And what has changed since the last look. */
 const SCHEMA = `
@@ -219,7 +221,8 @@ export class SyncContents {
       sqlite.prepare("DELETE FROM sync_links WHERE ?1 IN (part_id, whole_id)").run(id);
       return;
     }
-    const set = RECORD.filter((name) => name !== "id").map((name): [string, SQLInputValue] => [name, doc.row[name] ?? null]), names = set.map(([name]) => name), values = set.map(([, value]) => value);
+    // A device with an earlier version does not know how a task repeats, and so says nothing about it.
+    const set = RECORD.filter((name) => name !== "id" && (name !== "repeats" || Object.hasOwn(doc.row, name))).map((name): [string, SQLInputValue] => [name, doc.row[name] ?? null]), names = set.map(([name]) => name), values = set.map(([, value]) => value);
     if (!sqlite.prepare("SELECT 1 FROM records WHERE id = ?").get(id)) {
       const trashed = this.inTrash(id);
       if (trashed) this.trash.restore(trashed.id as number, "sync");
@@ -263,9 +266,10 @@ export class SyncContents {
 
   private writeChat(id: string, doc: SyncDoc | null): void {
     const { sqlite } = this.db;
-    // What a sync may not take away from here: a private turn, and the turn that a saved-note receipt is bound to (its Undo).
+    // What a sync may not take away from here: a private turn, and a turn that shows a receipt with its Undo.
     const kept = new Set((sqlite.prepare(`SELECT turn.id FROM conversation_turns turn WHERE turn.conversation_id = ? AND (turn.on_device = 1
-      OR EXISTS (SELECT 1 FROM chat_note_origins origin WHERE origin.turn_id = turn.id))`).all(id) as { id: number }[]).map((turn) => turn.id));
+      OR EXISTS (SELECT 1 FROM chat_note_origins origin WHERE origin.turn_id = turn.id)
+      OR EXISTS (SELECT 1 FROM json_each(turn.tools) WHERE json_extract(value, '$.change') IS NOT NULL))`).all(id) as { id: number }[]).map((turn) => turn.id));
     if (!doc) {
       // Deleted on another device: the shared turns go, and the chat goes when nothing that stays here is left in it.
       if (!kept.size) { this.chats.remove(id); return; }
@@ -314,7 +318,7 @@ function pathUp(from: string, to: string, above: (id: string) => LinkRow[]): Lin
 const namesOf = (files: string) => JSON.stringify((JSON.parse(files) as (string | { name: string })[]).map((file) => typeof file === "string" ? file : file.name));
 
 /**
- * The tool steps of a turn as they go to another device. A saved note, a Task plan and its results carry receipts of this computer — the record id,
+ * The tool steps of a turn as they go to another device. A saved note, a change of a record, a Task plan and its results carry receipts of this computer — the record id,
  * the receipt id, the run id — that mean nothing anywhere else, and that no other device may act on. A proposed job waits for a yes on this computer. They stay here. What comes in
  * goes through this as well, so a file from another device cannot put a receipt here either.
  */
@@ -324,7 +328,7 @@ function sharedTools(tools: SQLInputValue | undefined): string | null {
   if (!Array.isArray(steps)) return null;
   return JSON.stringify(steps.map((step) => {
     if (!step || typeof step !== "object") return step;
-    const { savedNote: _savedNote, taskProposal: _taskProposal, taskAnswer: _taskAnswer, jobProposal: _jobProposal, ...rest } = step as Record<string, unknown>;
+    const { savedNote: _savedNote, change: _change, taskProposal: _taskProposal, taskAnswer: _taskAnswer, jobProposal: _jobProposal, ...rest } = step as Record<string, unknown>;
     return rest;
   }));
 }
@@ -335,9 +339,18 @@ const turnSays = (turn: Row) => JSON.stringify(TURN.map((name) => name === "file
 /** Every new workspace makes the same ones. They come along once the user has changed them. */
 const isUntouchedSample = (row: Row) => row.created_at === row.updated_at && (JSON.parse(row.properties as string) as { demo?: unknown }).demo === true;
 
+/** How a task repeats, without the moment at which it was done: on two devices, that is another one for the same thing. */
+function repeatSays(repeats: SQLInputValue | undefined): string | null {
+  if (typeof repeats !== "string") return null;
+  const { closed: _, ...says } = JSON.parse(repeats) as { closed?: string };
+  return JSON.stringify(says);
+}
+
 /** Stands for what it says. Two that are equal need no choice. */
 export function hashOf({ row, bookmarked, partOf = [], trashed, turns }: SyncDoc): string {
-  const says = turns ? [CHAT_SAYS.map((name) => row[name] ?? null), turns.map(turnSays)] : [RECORD_SAYS.map((name) => row[name] ?? null), !!bookmarked, partOf.map(([whole]) => whole).sort(), !!trashed];
+  // Only where a task repeats, so that everything else stands for the same as before there was that.
+  const repeats = turns ? null : repeatSays(row.repeats);
+  const says = turns ? [CHAT_SAYS.map((name) => row[name] ?? null), turns.map(turnSays)] : [[...RECORD_SAYS.map((name) => row[name] ?? null), ...(repeats ? [repeats] : [])], !!bookmarked, partOf.map(([whole]) => whole).sort(), !!trashed];
   return createHash("sha256").update(JSON.stringify(says)).digest("hex");
 }
 
@@ -357,6 +370,7 @@ export function differences(mine: SyncDoc, theirs: SyncDoc): Difference[] {
   const found: Difference[] = [], put = (field: string, a: unknown, b: unknown) => { if (JSON.stringify(a) !== JSON.stringify(b)) found.push({ field, mine: a, theirs: b }); };
   const value = (name: string, { row }: SyncDoc) => name === "tags" || name === "properties" ? JSON.parse(row[name] as string) as unknown : row[name] ?? null;
   for (const name of mine.turns ? CHAT_SAYS : RECORD_SAYS) put(name, value(name, mine), value(name, theirs));
+  if (!mine.turns && repeatSays(mine.row.repeats) !== repeatSays(theirs.row.repeats)) put("repeats", ...([mine, theirs].map(({ row }) => (typeof row.repeats === "string" ? JSON.parse(row.repeats) as unknown : null)) as [unknown, unknown]));
   put("bookmarked", !!mine.bookmarked, !!theirs.bookmarked);
   put("partOf", mine.partOf?.map(([whole]) => whole), theirs.partOf?.map(([whole]) => whole));
   put("trashed", !!mine.trashed, !!theirs.trashed);

@@ -251,6 +251,22 @@ describe("changes on both sides", () => {
     expect([a.status.conflictCount, b.status.conflictCount, a.all()]).toEqual([0, 0, b.all()]);
   });
 
+  it("make one next task of one that repeats when it was done on both, and keep how it repeats", async () => {
+    const [a, b] = await two();
+    a.note("rent", "", { type: "task", dueAt: "2030-01-05", repeat: { rule: "FREQ=MONTHLY" } });
+    await settle(a, b);
+    expect(b.db.getRecord("rent")!.repeat).toEqual({ rule: "FREQ=MONTHLY;BYMONTHDAY=5", at: "2030-01-05", series: "rent" });
+    a.db.updateRecord("rent", { status: "done" }, "desktop_ui"); await wait(); b.db.updateRecord("rent", { status: "done" }, "desktop_ui");
+    await settle(a, b);
+    for (const { db, status } of [a, b]) expect([status.conflictCount, db.listRecords({ type: "task" }).map(({ dueAt }) => dueAt).sort()]).toEqual([0, ["2030-01-05", "2030-02-05"]]);
+    expect(a.all()).toEqual(b.all());
+    // Another rule is something to say about it.
+    const next = a.db.listRecords({ status: "todo" })[0]!.id;
+    a.db.updateRecord(next, { repeat: { rule: "FREQ=DAILY" } }, "desktop_ui"); b.db.updateRecord(next, { repeat: { rule: "FREQ=WEEKLY" } }, "desktop_ui");
+    await settle(a, b);
+    expect(a.conflict().differences.map(({ field }) => field)).toEqual(["repeats"]);
+  });
+
   it("are a conflict when the one is deleted, in the trash or for good", async () => {
     const [a, b] = await two(), ids = ["trashed", "gone", "back"];
     for (const id of ids) a.note(id);
@@ -643,15 +659,16 @@ describe("private turns and local receipts", () => {
     const [a, b] = await two();
     const steps = [
       { server: "Solum", tool: "save_note", input: { title: "buy milk" }, outcome: "answered" as const, text: "", savedNote: { recordId: "note-1", title: "buy milk", receiptId: "receipt-1" } },
+      { server: "Solum", tool: "change_record", input: { title: "work" }, outcome: "answered" as const, text: "", change: { recordId: "task-2", title: "work", receiptId: "receipt-2", made: "edit" as const, type: "task" as const } },
       { server: "Solum", tool: "plan_task", input: { title: "work" }, outcome: "answered" as const, text: "Plan", taskProposal: { runId: "run-1", recordId: "task-1", title: "work", workers: 1, state: "admitted" as const, start: "not_started" as const } },
       { server: "Solum", tool: "task_results", input: { title: "work" }, outcome: "answered" as const, text: "", taskAnswer: { runId: "run-1", recordId: "task-1", title: "work", workers: [] } },
       { server: "mcp", tool: "search", input: { q: "x" }, outcome: "answered" as const, text: "Found" },
     ];
-    const shared = steps.map(({ savedNote: _savedNote, taskProposal: _taskProposal, taskAnswer: _taskAnswer, ...step }) => step);
+    const shared = steps.map(({ savedNote: _savedNote, change: _change, taskProposal: _taskProposal, taskAnswer: _taskAnswer, ...step }) => step);
     const chat = a.chats.add(undefined, { message: "Make a note", reply: "Saved", modelUsed: "claude", onDevice: false, context: [], files: [], tools: steps })!.id;
     await settle(a, b);
     expect(b.chats.turns(chat)[0]!.tools).toEqual(shared);
-    expect(JSON.stringify(new SyncContents(a.db).read("chat", chat))).not.toMatch(/receipt-1|run-1|task-1|note-1/);
+    expect(JSON.stringify(new SyncContents(a.db).read("chat", chat))).not.toMatch(/receipt-|run-1|task-|note-1/);
     // This device keeps its own receipt.
     expect(a.chats.turns(chat)[0]!.tools![0]!.savedNote).toEqual({ recordId: "note-1", title: "buy milk", receiptId: "receipt-1" });
     // A document that comes in carrying a receipt is cut the same way.
@@ -689,6 +706,17 @@ describe("private turns and local receipts", () => {
     expect(a.trash.untouched("note-saved", "receipt-1")).toEqual({ state: "new", title: "buy milk" });
     expect(a.all()).toEqual(b.all());
   });
+});
+
+it("keeps the turn that shows a change with its Undo when the other version of the chat takes its place", async () => {
+  const [a, b] = await two(), chat = a.say(undefined, "Start");
+  await settle(a, b);
+  a.chats.add(chat, { message: "Mark work as done", reply: "Changed", modelUsed: "claude", onDevice: false, context: [], files: [],
+    tools: [{ server: "Solum", tool: "change_record", input: { title: "work" }, outcome: "answered", text: "", change: { recordId: "task-2", title: "work", receiptId: "receipt-2", made: "edit", type: "task" } }] });
+  a.say(chat, "On laptop"); b.say(chat, "On desktop");
+  await settle(a, b); a.keep("theirs", "chat");
+  expect(a.chats.turns(chat).map(({ message }) => message)).toEqual(["Start", "Mark work as done", "On desktop"]);
+  expect(a.chats.turns(chat)[1]!.tools![0]!.change).toMatchObject({ receiptId: "receipt-2" });
 });
 
 describe("any order of things", () => {
