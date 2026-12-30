@@ -29,6 +29,8 @@ export interface ToolCall {
   /** The server says itself that it reaches outside or can destroy something. */
   outside?: true;
   input: Record<string, unknown>;
+  /** It asks where the user is (#490), so the window looks that up and shows what would go, and to whom. `exact` is what the user has chosen. */
+  position?: { model: string; place: SentPlace; /** It can use it in a search of the web as well. */ web: boolean; exact: boolean };
 }
 
 /** Of one tool, for the record of permissions. */

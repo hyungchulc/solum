@@ -134,7 +134,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
 | GET | `/api/notices` | — | read | — | — | Notices list |
 | POST | `/api/notices/seen` | — | write | — | — | Marks notices seen |
-| GET | `/api/doctor` | yes | read | — | — | Setup doctor: runs checks (may start programs) and returns the report |
+| GET | `/api/doctor` | yes | read | — | — | Setup doctor: runs checks (may start programs) and returns the report, and beside it the whole paths of the AI programs |
 | POST | `/api/problem-report` | yes | pure | — | — | Builds the problem report text from the selected parts |
 | GET | `/api/privacy-overview` | yes | read | — | #384 | Privacy at a glance: what is here, what can leave, how long kept |
 | GET | `/api/settings` | — | read | — | — | `{ settings }` |
@@ -156,6 +156,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/onboarding/sign-in` | yes | starts | — | #341 | Asks each installed CLI whether it is signed in (starts programs) |
 | POST | `/api/agents/check` | — | read | — | — | Read-only MCP server check and tool discovery |
 | GET | `/api/models/:id/sign-in` | yes | starts | — | — | Checks a model's sign-in (starts the CLI); a GET with `startsPrograms` since #404 |
+| GET | `/api/programs` | yes | starts | — | #752 | Each AI program on this computer: where it is, what it says that it is, its version, the chosen one. Starts each for `--version` |
+| PUT | `/api/programs/:command` | yes | write | — | #752 | Which found `path` Solum uses, or null for the first one. 409 for one that is gone or is another program |
 | POST | `/api/private-mode/try` | — | pure | — | #292 | Shows what private mode would strip from a text; sends and stores nothing |
 | GET | `/api/recovery` | — | read | — | — | Safe mode, unclean-stop marker, what the last stop has cut off, crash log and log of errors |
 | PUT | `/api/recovery/safe-mode` | — | write | — | — | Turns safe mode on/off |
@@ -369,7 +371,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 ¹ In the packaged app also the credential of the start and the exact `X-Solum-Workspace` (403 without them, 409 for another
 workspace), checked in `forestGrants.ts`. The notice of an ask and the card in Security use these routes.
 
-### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, MCP servers, extensions & skills (30, and 8 of #491, 5 of #490 and 8 of #489 that came after the count above)
+### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, Location, MCP servers, extensions & skills (30, and 8 of #491, 7 of #490 and 8 of #489 that came after the count above)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -400,6 +402,8 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/apple-mail/open` | yes | starts | mail text | #489 | The text of one mail (`id`) that the last search has shown, and the names of its attachments. Stored and logged nowhere |
 | POST | `/api/apple-mail/draft` | yes | starts | addresses, text | #489 | Opens a draft in Mail with `to` (1–20, one address each), `subject` and `text`, and says whether Mail has exactly that. Sends nothing |
 | POST | `/api/apple-mail/stop` | yes | — | — | #489 | Ends what is being asked |
+| GET | `/api/apple-location` | — | read | — | #490 | Whether a model in Home may ask where this Mac is: `supported`, `on`, `exact`. Never a position, and never asks macOS |
+| PUT | `/api/apple-location` | yes | write | — | #490 | Switches that on or off (`on`, `exact`). Off, it also forgets `exact` |
 | GET | `/api/mcp/servers` | — | read | no secrets | — | Lists MCP servers (secrets as **names** only) and current grants |
 | POST | `/api/mcp/servers` | yes | write | — | — | Adds an MCP server (starts/asks it once) |
 | POST | `/api/mcp/servers/:id/refresh` | yes | write | — | — | Refreshes an MCP server's tools |
