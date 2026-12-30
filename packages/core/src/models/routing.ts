@@ -15,6 +15,7 @@ import { inEnglish, reasonOf, told, GROK_COMPATIBILITY_NOTES, type SolumText } f
 import { hasLearnConsent } from "./openCodeTerms.js";
 import { hasLearnOnce, takeLearnOnce } from "./learnOnce.js";
 import { withModelUse } from "./modelDeletionGuard.js";
+import { CliStart } from "./cliStart.js";
 
 export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   /** Ask only models that run on this computer. */
@@ -308,6 +309,9 @@ export interface RoutedCall {
   run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">, send: Send): Promise<AssistantReply>;
 }
 
+/** How long one may work that uses its own tools. */
+const ACT_MS = 15 * 60_000;
+
 const KEEPS: SolumText = { key: "Its program can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito." };
 
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
@@ -345,7 +349,7 @@ export async function runRouted(
     const asName = name ?? (Object.values(namesFor(db, accountingId)).some(Boolean) ? null : undefined);
     const { effort, why: level } = thinking(modelId, models);
     // Requests without the rules of the user bring a level of their own.
-    const why = [...because, ...(name ? [{ key: "Model: {model}." as const, params: { model: name } }] : []), ...(canAsk(modelId) && !bare ? level : [])], reason = why.map(inEnglish).join(" ");
+    let why = [...because, ...(name ? [{ key: "Model: {model}." as const, params: { model: name } }] : []), ...(canAsk(modelId) && !bare ? level : [])], reason = why.map(inEnglish).join(" ");
     const at = now();
     const started = performance.now();
     const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
@@ -360,21 +364,26 @@ export async function runRouted(
       // Only a place that askModel proves to be this computer gets the words as they are.
       const privateNow = privateMode(db), cover = privateNow.on && !localOnly ? privateNow.cover() : undefined;
       const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
-      const answer = await withModelUse(db, modelId, () => askModel(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
+      // Everything but a message of the user in the chat runs locked down, whatever is stored: jobs, messengers, meetings, choices of a tool.
+      const start = options.turn && usedFor === "chat" && !secret ? new CliStart(db, accountingId, options.turn) : undefined;
+      const answer = await withModelUse(db, modelId, () => askModel(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, ...(start?.wanted && options.timeoutMs === undefined && { timeoutMs: ACT_MS }), once, localOnly, start, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
         if (refused) throw new PassedOver(refused);
         const latest = privateMode(db);
         if (!localOnly && (latest.localOnly || latest.on && !cover)) throw told(ModelError, "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.");
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system, prompt }, incognito: secret });
+        if (start?.said) why = [...why, start.said], reason = why.map(inEnglish).join(" ");
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system: start?.system(system) ?? system, prompt }, incognito: secret });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
       } })).catch((error: unknown) => {
+        start?.end(error instanceof ModelError ? error.kind : "failed");
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         if (error instanceof ModelError && error.limits && !secret) limits.save(accountingId, error.limits, { answered: false, now: now() });
         throw error;
       });
+      start?.end("answered");
       sent.set(entry, answer.searched);
       if (!secret) limits.save(accountingId, answer.limits ?? [], { answered: true, name: asName, now: now() });
       return cover ? { ...answer, text: cover.show(answer.text) } : answer;

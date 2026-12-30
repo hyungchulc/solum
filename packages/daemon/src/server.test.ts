@@ -1961,7 +1961,7 @@ describe("models", () => {
       expect((await call("POST", route, { id: "claude" })).status).toBe(403);
       // The header alone is not enough: anything on this computer can send it. The app's own connection has to be the one that asks.
       expect((await call("POST", route, { id: "claude" }, { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey })).status).toBe(403);
-      for (const id of ["grok", "toString", "https://example.com/install.sh"]) expect((await call("POST", route, { id }, { "X-Solum-Request": "1" })).status).toBe(400);
+      for (const id of ["ollama", "toString", "https://example.com/install.sh"]) expect((await call("POST", route, { id }, { "X-Solum-Request": "1" })).status).toBe(400);
     }
     expect((await call("POST", "/api/onboarding/install/stop")).status).toBe(403);
     // Reading the state is for the app's own authenticated connection as well.
