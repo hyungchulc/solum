@@ -22,14 +22,18 @@ function useToday(): string {
  * What the pages of the memory date, newest day first. It goes through every page, so it is read when it is opened, when the
  * memory, its connection, its revision, the days or the date are others, and when the user asks. Never by a clock alone.
  */
-export function MemoryTimeline({memory,days,refresh}:{memory:MemoryAdapterStatus;days:number;refresh:()=>Promise<void>}) {
+export function MemoryTimeline({memory,days,refresh,openPage}:{memory:MemoryAdapterStatus;days:number;refresh:()=>Promise<void>;openPage?:(path:string)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const {kind,instance='',currentRevision} = memory
   const [open,setOpen] = useState(false)
   const [asked,setAsked] = useState(0)
   /** Everybody while it is undefined. '' is what nobody is known to have written. */
-  const [author,setAuthor] = useState<string>()
+  const connection=JSON.stringify([kind,instance])
+  const [authorChoice,setAuthorChoice]=useState<{connection:string;author?:string}>()
+  const author=authorChoice?.connection===connection?authorChoice.author:undefined
+  const setAuthor=(author?:string)=>setAuthorChoice({connection,author})
+  useEffect(()=>setAuthorChoice(undefined),[connection])
   const today = useToday()
   const scope = JSON.stringify([kind,instance,currentRevision,days,today,asked,author])
   /** Belongs to one scope. Under another one, nothing of it is shown. */
@@ -53,7 +57,7 @@ export function MemoryTimeline({memory,days,refresh}:{memory:MemoryAdapterStatus
   const {found,error} = answer?.scope===scope ? answer : {}
   const count = part.scope===scope ? part.count : PART
   /** Those of the last answer stay while the next one is on its way. */
-  const authors = [...new Set([...answer?.found?.instance===instance ? answer.found.authors : [],...author===undefined ? [] : [author]])].sort()
+  const authors = [...new Set([...answer?.found?.instance===instance&&answer.found.system===kind ? answer.found.authors : [],...author===undefined ? [] : [author]])].sort()
   const entries = found?.entries.slice(0,count) ?? []
   return <Disclosure title={t('Timeline of the last {days} days',{days})} onOpen={setOpen}>
     {open && <div className="space-y-4">
@@ -68,13 +72,13 @@ export function MemoryTimeline({memory,days,refresh}:{memory:MemoryAdapterStatus
       {[...new Set(entries.map(({date})=>date))].map(date=><section key={date} className="space-y-2">
         <h3>{longDate(date,locale)}</h3>
         <ul className="divide-y">{entries.filter(entry=>entry.date===date).map((entry,index)=><li key={index} className="py-2 space-y-1">
-          <div className="flex items-center gap-2 flex-wrap"><strong>{entry.title}</strong><span className="chip">{t(layers[entry.layer])}</span><span className="chip">{authorNames(entry.authors,t)}</span><span className="muted break-all">{entry.path}</span></div>
+          <div className="flex items-center gap-2 flex-wrap">{openPage?<button type="button" className="memory-timeline-page" title={entry.path} onClick={()=>openPage(entry.path)}>{entry.title}</button>:<strong>{entry.title}</strong>}<span className="chip">{t(layers[entry.layer])}</span><span className="chip">{authorNames(entry.authors,t)}</span><span className="muted break-all">{entry.path}</span></div>
           <p className="line-clamp-3 break-words">{entry.excerpt}</p>
         </li>)}</ul>
       </section>)}
       {found && found.entries.length>count ? <button className="btn" onClick={()=>setPart({scope,count:count+PART})}>{t('Show more')}</button>
         : found?.truncated && <p className="muted">{t(found.incomplete?'Only {count} are shown. There are more in these days.':'These are the newest {count}. There are older ones in these days.',{count:found.entries.length})}</p>}
-      <p className="muted">{t('How many days it goes back is in Settings, Memory.')} {t('Agents give their names themselves, and an Agent Memory Forest has them in its pages. Nobody checks that.')}</p>
+      <p className="muted">{t('How many days it goes back is in Settings, Memory.')} {t(kind==='memory-forest'?'Agents give their names themselves, and an Agent Memory Forest has them in its pages. Nobody checks that.':'Authors are reported by this memory. Attribution may be unknown or self-reported.')}</p>
     </div>}
   </Disclosure>
 }

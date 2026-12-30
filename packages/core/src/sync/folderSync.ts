@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS sync_conflicts (
 /** What there is to know about the folder and this device. The key itself is with the passwords, never here. */
 interface Stored {
   on: boolean;
+  /** This product cannot resume the old mixed sync scope or offer its files for removal. */
+  suspended?: true;
   /** Of the yes. Work that began before another one does not go on. */
   run: string;
   dir: string;
@@ -93,6 +95,7 @@ export interface SyncConflict {
   seen: string;
 }
 export interface SyncStatus {
+  unavailable?: true;
   on: boolean;
   dir: string;
   name: string;
@@ -125,6 +128,8 @@ const problemOf = (error: unknown): SyncProblem => { const text = textOf(error);
 const pause = () => new Promise((resolve) => setImmediate(resolve));
 
 interface Options {
+  /** Product gate: never touch the shared folder or serialize/apply workspace contents. */
+  disabled?: boolean;
   rules?: () => ExclusionRules;
   /** How much one file holds, and how much more than needed there may be in the folder. */
   fileBytes?: number;
@@ -151,10 +156,18 @@ export class FolderSync {
 
   constructor(private readonly db: OneDb, options: Options = {}) {
     const none = { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } };
-    this.options = { rules: () => none, fileBytes: 4 * 1024 * 1024, slackBytes: 4 * 1024 * 1024, filesystem: workspaceFilesystem, ...options };
+    this.options = { disabled: false, rules: () => none, fileBytes: 4 * 1024 * 1024, slackBytes: 4 * 1024 * 1024, filesystem: workspaceFilesystem, ...options };
     this.contents = new SyncContents(db);
     db.sqlite.exec(SCHEMA);
     this.credentials = new Credentials(db.workspaceDir, "credentials-sync");
+    if (this.options.disabled) {
+      // An older database or restore may say sync is on. Keep its local history and shared files intact.
+      this.db.transaction(() => {
+        this.contents.watch(false);
+        const stored = this.db.getSetting<Stored>(SYNC_KEY);
+        if (stored) this.save({ on: false, suspended: true });
+      });
+    }
   }
 
   /** What is stored, once it is sure that this is the workspace that it was stored for. */
@@ -277,6 +290,7 @@ export class FolderSync {
 
   /** What is in a folder, before the user is asked for a passphrase. */
   async look(dir: string): Promise<"new" | "join" | "wait"> {
+    if (this.options.disabled) throw new StoppedError("Device sync is not available in this build.");
     if (!isAbsolute(dir) || !(await stat(dir).catch(() => undefined))?.isDirectory()) throw told(TypeError, "The sync folder must be a whole path to a folder that is there.");
     const [folder, workspace] = await Promise.all([realpath(dir), realpath(this.db.workspaceDir)]);
     if (canBeWithin(workspace, folder) || canBeWithin(folder, workspace)) throw told(TypeError, "The sync folder must not be the workspace, in it or around it. A sync service would copy the open database.");
@@ -328,6 +342,7 @@ export class FolderSync {
 
   /** What is on this device stays. With `remove`, its files leave the folder, and the other devices keep what they have. */
   async stop({ remove }: { remove: boolean }): Promise<void> {
+    if (this.options.disabled) { if (remove) throw new StoppedError("Device sync is not available in this build."); return; }
     const stored = this.stored();
     if (!stored) return;
     // At once, and not after what is running: that ends by itself when it sees this.
@@ -356,6 +371,7 @@ export class FolderSync {
 
   /** Takes over what the others have changed, and writes down what was changed here. A problem is in the status. */
   run(): Promise<void> {
+    if (this.options.disabled) return Promise.resolve();
     this.current ??= this.work().then(() => { this.problem = undefined; }, (error: unknown) => {
       if (!(error instanceof StoppedError)) this.problem = problemOf(error);
     }).finally(() => { this.current = undefined; });
@@ -559,6 +575,7 @@ export class FolderSync {
 
   /** Counts for exactly the two versions that were shown. It goes to the other devices like any change. */
   resolve(id: number, keep: SyncChoice, seen: string): void {
+    if (this.options.disabled) throw new StoppedError("Device sync is not available in this build.");
     this.db.transaction(() => {
       const row = this.db.sqlite.prepare("SELECT * FROM sync_conflicts WHERE id = ?").get(id);
       if (!row || this.shown(row).seen !== seen) throw told(Error, "Stale choice: one of the two versions has changed since you looked. Look at them again.");
@@ -584,6 +601,7 @@ export class FolderSync {
    * first. A device that is still in use writes its files again.
    */
   async forget(id: string): Promise<void> {
+    if (this.options.disabled) throw new StoppedError("Device sync is not available in this build.");
     const unread = () => told(Error, "Not everything of this device was read yet, so its files stay.");
     await this.run();
     const stored = this.stored();
@@ -600,6 +618,7 @@ export class FolderSync {
   }
 
   status(): SyncStatus {
+    if (this.options.disabled) return { unavailable: true, on: false, dir: "", name: "", suggestedName: hostname(), running: false, toSend: 0, waiting: [], excluded: 0, others: 0, devices: [], conflicts: [], conflictCount: 0, filesThere: false };
     const stored = this.stored(), count = (sql: string) => this.db.sqlite.prepare(`SELECT count(*) AS n FROM ${sql}`).get()!.n as number;
     return {
       on: !!stored?.on, dir: stored?.dir ?? "", name: stored?.name ?? "", suggestedName: hostname(), ...(stored?.on && { since: stored.since }), ...(stored?.lastAt && { lastAt: stored.lastAt }),

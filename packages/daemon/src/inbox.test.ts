@@ -29,7 +29,7 @@ afterEach(async () => {
 
 /** The app. */
 async function app(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
-  const response = await fetch(`http://127.0.0.1:${ctx.port}/api/inbox${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+  const response = await fetch(`http://127.0.0.1:${ctx.port}/api/inbox${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey, ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) });
   return { status: response.status, data: await response.json() as any };
 }
 const ok = async (...args: Parameters<typeof app>) => { const { status, data } = await app(...args); expect(status, JSON.stringify(data)).toBe(200); return data; };
@@ -48,7 +48,7 @@ const bytes = (...parts: (string | Buffer)[]) => new Promise<string>((resolve) =
   let heard = ""; const socket = net.connect(port, "127.0.0.1").on("data", (chunk) => { heard += chunk; }).on("error", () => {}).on("close", () => resolve(heard));
   socket.write(Buffer.concat(parts.map((part) => Buffer.from(part as string))));
 });
-const open = () => ok("PATCH", "", { enabled: true, port });
+const open = (url = "") => ok("PATCH", "", { enabled: true, port, url });
 const connect = async (kind = "pickle", name = "Pickle") => await ok("POST", "/agents", { kind, name }) as { id: string; token: string };
 const give = async (id: string, text: string, key: string = crypto.randomUUID()) => (await ok("POST", `/agents/${id}/tasks`, { text, key })).agents.find((agent: any) => agent.id === id).tasks[0];
 
@@ -103,34 +103,64 @@ describe("the inbox for agents outside", () => {
     expect(ctx.inbox.task(task.id)).toMatchObject({ state: "waiting", claims: 0 });
   });
 
-  it("opens again when solumd starts, but never in the program for MCP over stdio", async () => {
+  it("opens nothing by itself when solumd starts again, and takes agents again only after a press with the exact port and address", async () => {
     await open();
+    const { token } = await connect();
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
     await ctx.inboxServer.close();
+    // A new solumd on the same workspace, also the one behind solumd for MCP over stdio, opens nothing.
     const other = await createSolumContext({ workspaceDir, port: 0 });
     try {
       expect(other.inboxServer.status()).toMatchObject({ enabled: true, open: false });
       await other.inboxServer.start();
-      expect((await outside("GET", "/v1/inbox/count")).status).toBe(401);
+      expect(other.inbox.door().enabled).toBe(false);
+      expect(other.inboxServer.status()).toMatchObject({ enabled: false, open: false });
+      expect(await outside("GET", "/v1/inbox/count", { token }).catch(() => ({ status: 0 }))).toMatchObject({ status: 0 });
+      // Without the exact port and the address that were shown, nothing opens.
+      expect(() => other.inboxServer.change({ enabled: true, port })).toThrow(/only with the exact port and address/);
+      expect(() => other.inboxServer.change({ enabled: true, port: 80, url: "" })).toThrow(/Choose a port/);
+      await expect(other.inboxServer.change({ enabled: true, port, url: "" })).resolves.toBeUndefined();
+      expect(other.inboxServer.status()).toMatchObject({ open: true, enabled: true, port });
+      expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+      // The port is taken when the user presses Open: they see why, and solumd goes on.
+      await other.inboxServer.change({ enabled: false });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const taken = net.createServer().listen(port, "127.0.0.1"); await new Promise((resolve) => taken.on("listening", resolve));
+      try { await expect(other.inboxServer.change({ enabled: true, port, url: "" })).rejects.toThrow(/Another program uses port/); }
+      finally { await new Promise((resolve) => taken.close(resolve)); }
     } finally { await other.inboxServer.close(); other.db.close(); }
-    // The port is taken when it starts: the user sees why, and solumd goes on.
-    const taken = net.createServer().listen(port, "127.0.0.1"); await new Promise((resolve) => taken.on("listening", resolve));
-    const third = await createSolumContext({ workspaceDir, port: 0 });
-    await third.inboxServer.start();
-    expect(third.inboxServer.status()).toMatchObject({ enabled: true, open: false, problem: { text: { key: "Another program uses port {port}. Choose another one.", params: { port } } } });
-    await third.inboxServer.close(); third.db.close(); await new Promise((resolve) => taken.close(resolve));
+  });
+
+  it("opens and checks only with the header of this exact workspace, and closes with a plain press", async () => {
+    await open(); await ok("PATCH", "", { enabled: false });
+    // Another workspace, no workspace header, or no request header opens and checks nothing.
+    expect((await app("PATCH", "", { enabled: true, port, url: "" }, { "X-Solum-Workspace": "another" })).status).toBe(409);
+    const bare = await fetch(`http://127.0.0.1:${ctx.port}/api/inbox`, { method: "PATCH", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ enabled: true, port, url: "" }) });
+    expect(bare.status).toBe(409);
+    expect((await app("PATCH", "", { enabled: true, port, url: "" }, { "X-Solum-Request": "" })).status).toBe(403);
+    expect((await app("POST", "/check", {}, { "X-Solum-Workspace": "another" })).status).toBe(409);
+    expect((await app("POST", "/check", {}, { "X-Solum-Request": "" })).status).toBe(403);
+    expect(ctx.inboxServer.status()).toMatchObject({ enabled: false, open: false });
+    // Without the address in the opening press, nothing opens either.
+    expect((await app("PATCH", "", { enabled: true, port })).data.text.key).toBe("The inbox opens only with the exact port and address that you were shown. Look at them again and say yes.");
+    expect(ctx.inboxServer.status()).toMatchObject({ enabled: false, open: false });
+    // The exact press opens it, and closing it always works.
+    expect((await ok("PATCH", "", { enabled: true, port, url: "" })).door).toMatchObject({ enabled: true, open: true, port });
+    expect((await app("POST", "/check")).status).toBe(400);
+    expect((await ok("PATCH", "", { enabled: false })).door).toMatchObject({ enabled: false, open: false });
   });
 
   it("keeps the open port when another one cannot be used, and refuses the one of the app", async () => {
     await open();
     const { token } = await connect(), taken = net.createServer().listen(0, "127.0.0.1"); await new Promise((resolve) => taken.on("listening", resolve));
-    expect((await app("PATCH", "", { port: (taken.address() as net.AddressInfo).port })).data.text.key).toBe("Another program uses port {port}. Choose another one.");
+    expect((await app("PATCH", "", { port: (taken.address() as net.AddressInfo).port, url: "" })).data.text.key).toBe("Another program uses port {port}. Choose another one.");
     // All of a change or nothing of it, also when only one part is bad.
     await ok("PATCH", "", { url: "https://mac.tail1.ts.net" });
     for (const change of [{ port: (taken.address() as net.AddressInfo).port, url: "https://other.tail1.ts.net" }, { port: 80, url: "https://other.tail1.ts.net" }, { enabled: false, url: "http://no" }]) {
       expect((await app("PATCH", "", change)).status, JSON.stringify(change)).toBeGreaterThanOrEqual(400);
       expect((await ok("GET", "")).door).toMatchObject({ open: true, enabled: true, port, url: "https://mac.tail1.ts.net" });
     }
-    for (const bad of [ctx.port, 80, 47822, 70_000]) expect((await app("PATCH", "", { port: bad })).status, String(bad)).toBe(400);
+    for (const bad of [ctx.port, 80, 47822, 70_000]) expect((await app("PATCH", "", { port: bad, url: "https://mac.tail1.ts.net" })).status, String(bad)).toBe(400);
     expect((await ok("GET", "")).door).toMatchObject({ open: true, port });
     expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
     const old = port; port = await freePort();
@@ -154,9 +184,25 @@ describe("the inbox for agents outside", () => {
     const gate = new Promise<void>((resolve) => { free = resolve; });
     void (ctx.inboxServer as unknown as { oneByOne(work: () => Promise<void>): Promise<void> }).oneByOne(() => gate);
     ctx.inboxServer.change = (...given) => { if (++asked === 3) free(); return change.apply(ctx.inboxServer, given); };
-    await Promise.all([ok("PATCH", "", { port: first }), ok("PATCH", "", { enabled: false }), ok("PATCH", "", { port: last })]);
+    await Promise.all([ok("PATCH", "", { port: first, url: "" }), ok("PATCH", "", { enabled: false }), ok("PATCH", "", { port: last, url: "" })]);
     expect((await ok("GET", "")).door).toMatchObject({ enabled: false, open: false });
     expect([first, last]).toContain(ctx.inbox.door().port);
+  });
+
+  it("refuses a request whose body is on its way when the inbox is opened again at the same port and address", async () => {
+    await open();
+    const { id, token } = await connect(), task = await give(id, "Later");
+    const body = JSON.stringify({ key: "k" }), slow = net.connect(port, "127.0.0.1"); let heard = "";
+    const gone = new Promise((resolve) => slow.on("data", (chunk) => { heard += chunk; }).on("close", resolve));
+    slow.write(`POST /v1/inbox/claim HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nContent-Length: ${body.length}\r\n\r\n${body.slice(0, 2)}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // A new press in the app is a new yes in memory, at the same port and address. What was on its way counts no more.
+    await ctx.inboxServer.change({ enabled: true, port, url: "" });
+    slow.write(body.slice(2)); await gone;
+    expect(heard).toMatch(/^HTTP\/1\.1 503 /);
+    expect(ctx.inbox.task(task.id)).toMatchObject({ state: "waiting", claims: 0 });
+    // The agent asks again, and the inbox is open as the user said.
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
   });
 
   it("gives nothing else of Solum away, with or without a token", async () => {
@@ -278,8 +324,8 @@ describe("the inbox for agents outside", () => {
     expect(Object.keys(hello.capabilities)).toEqual(["tools"]);
     expect((await outside("POST", "/mcp", { token, body: { jsonrpc: "2.0", method: "notifications/initialized" } })).status).toBe(202);
     const names = (await rpc("tools/list")).data.result.tools.map(({ name }: { name: string }) => name);
-    expect(names).toEqual(["inbox_count", "inbox_claim", "inbox_progress", "inbox_reply", "inbox_result"]);
-    for (const name of ["memory_search", "db_query", "settings_get", "constructor"]) expect((await tool(name)).error.message, name).toBe("Unknown tool.");
+    expect(names).toEqual(["inbox_count", "inbox_claim", "inbox_progress", "inbox_reply", "inbox_result", "connections_list", "connections_request", "connections_call", "memory_search", "memory_read", "memory_timeline", "memory_propose_write"]);
+    for (const name of ["memory_commit_write", "memory_rollback", "db_query", "settings_get", "constructor"]) expect((await tool(name)).error.message, name).toBe("Unknown tool.");
     for (const method of ["resources/list", "resources/read", "prompts/list"]) expect((await rpc(method)).data.error.code, method).toBe(-32601);
     expect((await tool("inbox_count")).result.structuredContent).toEqual({ count: 1 });
     const { claim } = (await tool("inbox_claim", { key: "a" })).result.structuredContent.task;

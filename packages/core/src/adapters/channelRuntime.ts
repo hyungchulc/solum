@@ -496,10 +496,11 @@ export class ChannelRuntime {
   }
 }
 
-export function startChannels(runtime: ChannelRuntime, { intervalMs = 5_000 }: { intervalMs?: number } = {}): () => Promise<void> {
+export function startChannels(runtime: ChannelRuntime, { intervalMs = 5_000, mayRun=()=>true }: { intervalMs?: number; mayRun?:()=>boolean } = {}): () => Promise<void> {
   const stop = new AbortController();
   let current: Promise<unknown> | undefined;
   const check = () => {
+    if(!mayRun())return;
     current ??= runtime.run(stop.signal, { byItself: true }).catch(console.error).finally(() => { current = undefined; });
   };
   const timer = setInterval(check, intervalMs);

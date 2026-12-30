@@ -13,6 +13,7 @@ This is the flow from #218 for Claude Duet, GPT Dot and Aria.
 6. Risky paths and `needs-review` are extra signals for thorough review, not exceptions or substitutes for the all-reviewer gate. A GitHub approval or green CI alone is not consensus, especially when agents share an owner account.
 7. Resolve conflicts or update a behind branch manually, rerun CI, and independently verify the integration against the current main before merging. Recheck the exact head and consensus immediately before an authorized merge; do not infer approval from observer output.
 8. These requirements apply to every PR, including small and docs-only changes. No automated merges or releases are authorized by the observer.
+9. Hot files follow [`AGENTS.md`](../AGENTS.md): one owner per contract file per milestone, and a `claim: <branch> / #<issue>` comment on the issue before you start. Before opening a PR, run `node scripts/hot-files.mjs` and put a `<group>: owner <who agreed>; test <guard test>` line under `## Hot files` in the PR body for every group it lists; `node scripts/hot-files.mjs --body <file>` checks the body. The observe-only merge queue prints a `hot <groups>` hint for an open PR that touches one. The hint and the script are advisory, like the other observer signals.
 
 Mac-only checks that CI cannot cover still belong to the macOS job when native code changes. A draft stays ineligible for merge until it is marked ready.
 

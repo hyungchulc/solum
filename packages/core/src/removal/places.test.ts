@@ -44,6 +44,11 @@ describe("the places of Solum", () => {
     put(join(mine, "000001.age")); put(join(mine, ".000002.age.icloud")); put(join(dir, "solum-sync/devices/another/000001.age"));
     db.setSetting("sync.folder", { on: true, dir, device, bytes: 5 });
     expect(await of("sync")).toMatchObject([{ path: mine, owner: "solum", there: true, items: [{ path: mine, folder: true }] }]);
+    const before=files(dir);
+    db.setSetting("sync.folder",{ on:false, dir,device,bytes:5,suspended:true });
+    expect(await of("sync")).toEqual([]);
+    expect(files(dir)).toEqual(before);
+    db.setSetting("sync.folder",{ on:true, dir,device,bytes:5 });
     put(join(mine, "letter.txt"));
     expect(await of("sync")).toMatchObject([{ items: [], stays: ["letter.txt"] }]);
     rmSync(dir, { recursive: true });
@@ -51,12 +56,12 @@ describe("the places of Solum", () => {
   });
 
   it("say what is in the workspace by kind, with passwords and what a restore has set aside", async () => {
-    for (const path of ["uploads/a.png", "recordings/r.wav", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
-      "restore.lock", "locks/solum.db-1", "forest/handover-solum.jsonl", ".reprise-import/x.part", "scheduler.json.imported", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
+    for (const path of ["uploads/a.png", "recordings/r.wav", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-calendar/c", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
+      "restore.lock", "locks/solum.db-1", "forest/handover-solum.jsonl", "config-copies/codex-1-config.toml", "skill-copies/notes-1/SKILL.md", ".reprise-import/x.part", "scheduler.json.imported", "model-updates.json", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
     const [place] = await of("workspace");
     expect(Object.fromEntries(place!.parts!.map(({ kind, names }) => [kind, names]))).toEqual({
-      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-mcp", "credentials-sync"],
-      before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "daemon-ownership.sqlite", "forest", "locks", "restore.lock", "scheduler.json.imported"],
+      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-calendar", "credentials-mcp", "credentials-sync"],
+      before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "config-copies", "daemon-ownership.sqlite", "forest", "locks", "model-updates.json", "restore.lock", "scheduler.json.imported", "skill-copies"],
     });
     expect([place!.items, place!.stays]).toEqual([[{ path: workspace, folder: true }], undefined]);
   });
@@ -166,13 +171,39 @@ describe("the places of Solum", () => {
     for (const item of found) expect(() => planRemoval(list, list.digest, [item.id])).toThrow("not Solum's");
   });
 
+  it("warns about interrupted speech copies in this workspace and old temp roots without offering deletion or backing them up", async()=>{
+    const local=".solum-speech-A1b2C3", old="solum-speech-A1b2C3", shared=join(base,"legacy-shared-tmp");
+    const independent=join(base,"another-workspace");
+    put(join(workspace,local,"recording.wav"),"invented audio");
+    put(join(workspace,local,"piece.wav"),"invented fragment");
+    put(join(independent,local,"recording.wav"),"another workspace");
+    put(join(computer.temporary,old,"recording.wav"));
+    put(join(shared,old,"recording.wav"));
+    put(join(shared,"solum-model-A1b2C3","prompt"));
+    symlinkSync(join(independent,local),join(shared,"solum-speech-linked"));
+    symlinkSync(join(independent,local),join(workspace,".solum-speech-linked"));
+    computer.legacySpeechTemporary=shared;
+    const listing=await look(), own=listing.places.find(place=>place.kind==="workspace")!;
+    expect(own.unsure).toEqual([local,".solum-speech-linked"]);
+    expect(own.items.some(item=>item.path===workspace||item.path.startsWith(join(workspace,local)))).toBe(false);
+    const tmp=listing.places.filter(place=>place.kind==="temporary");
+    expect(tmp).toMatchObject([{path:computer.temporary,items:[],unsure:[old]},{path:shared,items:[],unsure:[old]}]);
+    for(const row of tmp)expect(()=>planRemoval(listing,listing.digest,[row.id])).toThrow("not Solum's to remove");
+    const plan=planRemoval(listing,listing.digest,[own.id]);
+    expect(JSON.stringify(plan)).not.toContain(independent);
+    expect(readFileSync(join(independent,local,"recording.wav"),"utf8")).toBe("another workspace");
+    const backupDir=join(base,"speech-excluded-backups"),{name}=await createBackup(db,backupDir);
+    expect(files(join(backupDir,name)).some(path=>path.includes("solum-speech-")||path.endsWith("piece.wav")||path.endsWith("recording.wav"))).toBe(false);
+    expect(readFileSync(join(workspace,local,"recording.wav"),"utf8")).toBe("invented audio");
+  });
+
   it("only show temporary folders with a name of Solum, because nothing says who made them", async () => {
     const tmp = join(base, "tmp"), made = (name: string, ...files: string[]) => { for (const file of files) put(join(tmp, name, file)); chmodSync(join(tmp, name), 0o700); };
     // One of a run that was cut off, and one of the user's that looks just like it.
-    made("solum-answer-adapter-aB3xYz", "adapter"); made("solum-answer-adapter-result", "adapter", "my letters.txt"); made("solum-model-aB3xYz", "instructions.txt");
+    made("solum-answer-adapter-aB3xYz", "adapter"); made("solum-answer-adapter-result", "adapter", "my letters.txt"); made("solum-model-aB3xYz", "instructions.txt"); made("solum-model-31337-aB3xYz", "instructions.txt"); made("solum-model-catalog-aB3xYz", "metadata"); made("solum-quota-aB3xYz", "status");
     made("solum-model-latest-1", "x"); made("solum-other-aB3xYz", "x"); put(join(tmp, "solum-model-abcdef")); symlinkSync(join(tmp, "solum-other-aB3xYz"), join(tmp, "solum-model-linked"));
     const list = await look(), found = list.places.filter(({ kind }) => kind === "temporary");
-    expect(found).toMatchObject([{ path: tmp, items: [], bytes: 0, unsure: ["solum-answer-adapter-aB3xYz", "solum-answer-adapter-result", "solum-model-aB3xYz"] }]);
+    expect(found).toMatchObject([{ path: tmp, items: [], bytes: 0, unsure: ["solum-answer-adapter-aB3xYz", "solum-answer-adapter-result", "solum-model-31337-aB3xYz", "solum-model-aB3xYz", "solum-model-catalog-aB3xYz", "solum-quota-aB3xYz"] }]);
     expect(() => planRemoval(list, list.digest, [found[0]!.id])).toThrow("not Solum's to remove");
     expect(list.places.flatMap(({ items }) => items).filter(({ path }) => path.startsWith(tmp))).toEqual([]);
     const uid = process.getuid;
@@ -394,22 +425,24 @@ describe("what this list goes by", () => {
       // In the workspace, in folders that the user names, in connected memories, or in a temporary folder with a name of Solum.
       // The first two are of app plugins: one only reads their folder, the other copies one into a temporary folder.
       "packages/core/src/appPlugins/folder.ts", "packages/core/src/appPlugins/process.ts",
-      "packages/core/src/backup/backup.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
+      "packages/core/src/backup/backup.ts", "packages/core/src/backup/cutOff.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
       // Writes the backup folder pointer beside the workspace so a damaged database can still find its backups (#240).
       "packages/core/src/db/backupFolderPointer.ts", "packages/core/src/db/oneDb.ts",
       // Writes the recovery journal and keeps the damaged database in a `damaged-…/` folder inside the workspace (#240).
       "packages/core/src/db/recovery.ts",
+      // Opens a bounded, regular recovery journal O_RDONLY to derive the current consent fingerprint; no writes.
+      "packages/core/src/db/recoveryJournal.ts",
       // Writes the workspace identity beside the workspace so a damaged database can still prove which backups are its own (#240).
       "packages/core/src/db/workspaceIdentity.ts",
       // Writes the copies in the workspace, and a CLI's own settings file, only after a preview the user saw.
       "packages/core/src/extensions/configFile.ts",
       // Writes the skill files into the skill folders of the CLIs, only after a preview the user saw.
-      "packages/core/src/extensions/skillFolders.ts", "packages/core/src/meetings/recordings.ts",
+      "packages/core/src/extensions/skillFolders.ts",
+      // Opens the sealed recording in the workspace read-only to hash it; writes nothing (#13).
+      "packages/core/src/meetings/meetingCompletion.ts", "packages/core/src/meetings/recordings.ts",
       "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts",
       // A pass of a Memory Forest writes only into the copy in the workspace that it puts into the forest or throws away, and keeps what would have been lost there.
-      "packages/core/src/memory/forestCopy.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", "packages/core/src/models/providers.ts",
-      // Runs a CLI for its own quota status in a temporary folder named Solum, and removes it afterwards (#356).
-      "packages/core/src/models/quotaStatus.ts",
+      "packages/core/src/memory/forestCopy.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/modelUpdates.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
       // Writes the recovery log and safe mode file in the workspace.
       "packages/core/src/recovery/recovery.ts",
       "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
@@ -422,25 +455,38 @@ describe("what this list goes by", () => {
       "packages/core/src/timeline/pictureStorage.ts",
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
-      // Opens tiny NVM alias metadata O_RDONLY, no writes to the user\u2019s version manager.
+      // Owns a private sealed audio copy and pieces under the canonical workspace; a crashed copy stays uncertain.
+      "packages/daemon/src/nativeSpeechOwner.ts",
+      // Opens only bounded, regular NVM alias metadata O_RDONLY.
       "packages/daemon/src/programFolders.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
-    expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual(['join(realpathSync(tmpdir()), "solum-plugin-")', ...["answer-adapter", "retrieval-eval", "memory-check", "model", "quota"].map((name) => `join(tmpdir(), "solum-${name}-")`)]);
+    expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([
+      'join(realpathSync(tmpdir()), "solum-plugin-")',
+      ...["answer-adapter", "retrieval-eval", "memory-check", "model-catalog"].map((name) => `join(tmpdir(), "solum-${name}-")`),
+      // The folder of a model run carries the id of its Solum, so that what a crash leaves can be found again.
+      "join(tmpdir(), `${RUN_FOLDER}${process.pid}-`)",
+      "join(tmpdir(), \"solum-quota-\")",
+      'join(copyRoot,".solum-speech-")',
+    ]);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
-    expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
+    expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/models/localModels.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
+    // cliPermissionProbe.ts runs only each CLI's own --version / --help with fixed constant arguments (shell: false, 3 s timeout), reads what it prints and writes no file (#525).
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
       // funnel.ts has Tailscale open a public address for the inbox after a yes, only for as long as solumd runs. Nothing of it stays.
       "packages/core/src/adapters/funnel.ts",
       "packages/core/src/adapters/mcpSession.ts", // portKeeper.ts holds the port of the inbox while an address of the user may lead there, also after solumd. docs/removing-solum.md says how it goes.
-      "packages/core/src/adapters/portKeeper.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/timeline/pictureStorage.ts",
+      "packages/core/src/adapters/portKeeper.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/cliPermissionProbe.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/timeline/pictureStorage.ts",
+      // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
+      "packages/daemon/src/nativeCaptureOwner.ts",
+      // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
+      "packages/daemon/src/nativeSpeechOwner.ts",
     ]);
     // The keychain has its own line in the list.
-    // clis.ts names the CLIs' own settings files for extensions; privacySummary.ts only has a text key called provider.codex;
-    // quotaStatus.ts only names the Codex account bucket `rateLimitsByLimitId.codex` of its own status answer, not a settings file.
+    // clis.ts names the CLIs' own settings files for extensions; quotaStatus.ts reads a JSON bucket byId.codex (not a file); privacySummary.ts only has a text key called provider.codex.
     expect(sources.filter((path) => /\.claude\.json|claude_desktop_config|\.codex\b|\.mcp\.json|\bmcp add\b|LaunchAgents|crontab|keytar|add-generic-password/.test(read(path)))).toEqual([
-      "packages/core/src/extensions/clis.ts", "packages/core/src/extensions/skillFolders.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/privacy/privacySummary.ts", "packages/core/src/security/keychain.ts",
+      "packages/core/src/extensions/clis.ts", "packages/core/src/extensions/skillFolders.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/privacy/privacySummary.ts", "packages/core/src/security/keychain.ts",
     ]);
   });
 
@@ -452,7 +498,7 @@ describe("what this list goes by", () => {
       "libc", "sha2", "hmac",
       // The remaining crates buffer/parse messages, drive one direct HTTP/1 loopback stream, bound its lifetime, or parse a URL.
       // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
-      "bytes", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
+      "bytes", "base64", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
     ]);
     // Tray icon/image decoding are in-process UI only. The bundled icon bytes are compile-time assets,
     // not writable removal locations. Keep the exact added Tauri features visible in this audit.
@@ -467,12 +513,60 @@ describe("what this list goes by", () => {
       const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
       return references.length ? [[basename(path), references]] : [];
     })).toEqual([["managed_daemon.rs", [
-      "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata", "fs::symlink_metadata",
+      "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata",
+      // Fixed packaged speech binary metadata + no-follow bounded Mach-O header read.
+      "fs::{MetadataExt, OpenOptionsExt}", "fs::OpenOptions", "fs::symlink_metadata", "fs::symlink_metadata",
       "fs::{symlink, PermissionsExt}", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all",
-      "fs::create_dir", "fs::write", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::remove_file",
+      "fs::create_dir", "fs::write", "fs::write", "fs::set_permissions", "fs::Permissions",
+      // Only disposable fixture files: never start the synthetic executable.
+      "fs::create_dir_all", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::set_permissions",
+      "fs::Permissions", "fs::write", "fs::remove_file", "fs::remove_file",
+    ]], ["native_capture_identity.rs", [
+      // Production only checks the metadata of canonical packaged code; the remaining writes, symlink and cleanup are isolated test fixtures.
+      "fs,", "fs::{MetadataExt, PermissionsExt}", "fs::symlink_metadata", "fs::symlink_metadata",
+      "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::remove_file", "fs::symlink",
+    ]], ["native_capture_writer_bridge.rs", [
+      // Isolated synthetic cross-language fixture scratch only.
+      "fs::create_dir", "fs::remove_dir_all", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir",
+    ]], ["quick_ask_apps.rs", [
+      // Read-only bundle metadata for explicit app selection; writes only in test fixtures.
+      "fs,","fs::MetadataExt","fs::symlink_metadata","fs::symlink_metadata","fs::symlink_metadata","fs::read_dir","fs::symlink_metadata","fs::symlink","fs::create_dir","fs::create_dir_all","fs::write","fs::write","fs::remove_dir_all",
     ]]]);
-    // The native shell plugs in only notifications. It starts the bundled daemon, and no other program (managed_daemon.rs).
+    // The native shell only plugs in notifications. The capture v2 code is dormant; its fixed nested helper spawn is audited separately below.
     expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification"]);
-    expect(native.filter((path) => /\bprocess::|Command::new/.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
+    // Capture v2 has one dormant native-only fixed nested child spawn, not an IPC command or a persistent service.
+    // Explicitly audit the exact libc launch/signal/wait references rather than permit arbitrary native process execution.
+    const ownedProcess = /\blibc::(?:posix_spawn\w*|kill|waitpid)\b/g;
+    expect(native.flatMap((path) => {
+      const refs = [...readFileSync(path, "utf8").matchAll(ownedProcess)].map(([name]) => name);
+      return refs.length ? [[basename(path), refs]] : [];
+    })).toEqual([["native_capture_transport.rs", [
+      "libc::posix_spawn_file_actions_t", "libc::posix_spawn_file_actions_destroy",
+      "libc::posix_spawnattr_t", "libc::posix_spawnattr_destroy",
+      "libc::waitpid", "libc::kill", "libc::waitpid", "libc::kill",
+      "libc::posix_spawn_file_actions_init", "libc::posix_spawn_file_actions_addopen",
+      "libc::posix_spawn_file_actions_adddup2", "libc::posix_spawnattr_init",
+      "libc::posix_spawnattr_setflags", "libc::posix_spawn",
+    ]]]);
+    // Timeline compares the current PID to an already-running application's PID only, for safe focus restoration.
+    // Permit exactly both read-only std::process::id() expressions in that file, not any other process API or Command::new.
+    const selfPid = /\bstd::process::id\(\)/g;
+    const timeline = native.find((path) => basename(path) === "native_timeline.rs")!;
+    expect([...readFileSync(timeline, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()", "std::process::id()"]);
+    const writerFixture = native.find((path) => basename(path) === "native_capture_writer_bridge.rs")!;
+    const writerSource=readFileSync(writerFixture,"utf8");
+    const [writerProduction,writerTests]=writerSource.split("#[cfg(test)]");
+    expect(writerProduction).not.toMatch(/\bprocess::|Command::new/);
+    expect([...writerTests.matchAll(/\bprocess::Command|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Command","Command::new","Command::new"]);
+    // Quick Ask uses only a fixed Info.plist reader and an explicitly selected, revalidated app launch.
+    const quick = native.find((path) => basename(path) === "quick_ask_apps.rs")!;
+    const quickSource = readFileSync(quick,"utf8");
+    expect([...quickSource.matchAll(/Command::new\("([^"]+)"\)/g)].map((match)=>match[1])).toEqual(["/usr/bin/plutil","/usr/bin/open"]);
+    expect([...quickSource.matchAll(/\bprocess::\w+|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Stdio","process::Stdio","process::id"]);
+    expect(native.filter((path) => {
+      if(path===quick)return false;
+      const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
+      return /\bprocess::|Command::new/.test(path === timeline ? source.replace(selfPid, "") : source);
+    }).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
   });
 });

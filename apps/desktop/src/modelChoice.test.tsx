@@ -7,7 +7,10 @@ import type { SolumText } from '../../../packages/core/src/texts'
 import type { SettingsPatch, SolumSettings } from '../../../packages/core/src/types'
 import { api, type Bootstrap, type UsageReport } from './api'
 import App from './App'
+import { mockHome, homeConversationFixture } from './homeTestFixture'
 import { SettingsModal } from './components/SettingsModal'
+import { ModelPicker } from './components/ModelPicker'
+import { GROK_COMPATIBILITY_NOTES } from '../../../packages/core/src/texts'
 import { UsageView } from './components/UsageView'
 import { initializeI18n } from './i18n'
 import { whyText } from './i18n/said'
@@ -28,14 +31,15 @@ const fixture = () => ({
 }) as unknown as Bootstrap
 beforeEach(() => {
   stored=structuredClone(DEFAULT_SOLUM_SETTINGS)
-  // First-run Setup now owns the whole window, so these workspace tests start after setup was finished.
-  stored.general.onboardingCompleted=true
   window.matchMedia=vi.fn(()=>Object.assign(new EventTarget(),{matches:false})) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
   localStorage.clear(); act(()=>initializeI18n().syncFromSettings(stored.general))
   vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
   vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{stored=mergeSettings(stored,patch);return {settings:structuredClone(stored)}})
+  // The Settings modal now shows the models of Ollama, which asks its own endpoint as soon as it is shown.
+  vi.spyOn(api,'localModels').mockResolvedValue({local:{state:'missing',address:'127.0.0.1:11434',elsewhere:false,commandFound:false,version:null,models:[],loadedKnown:false,listedBytes:null,freeBytes:null},downloads:[]})
+  vi.spyOn(api,'modelDownloads').mockResolvedValue([])
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks();act(()=>initializeI18n().syncFromSettings(DEFAULT_SOLUM_SETTINGS.general))})
 const saved=()=>waitFor(()=>expect(document.querySelector('.settings-footer [role="status"]')?.textContent).toMatch(/Saved/))
@@ -99,8 +103,8 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
     press('Use an order of its own');await saved()
     const list=()=>within(screen.getByRole('list',{name:'Order for Main model'}))
     fireEvent.click(list().getByRole('button',{name:'Move Claude up'}));await saved()
-    fireEvent.click(list().getByRole('button',{name:'Remove grok from Order for Main model'}));await saved()
-    expect(stored.models.roles.chat).toEqual({effort:'max',min:'standard',max:'top',order:['claude','codex','agy','cursor-agent','ollama']})
+    fireEvent.click(list().getByRole('button',{name:'Remove Codex from Order for Main model'}));await saved()
+    expect(stored.models.roles.chat).toEqual({effort:'max',min:'standard',max:'top',order:['claude','ollama']})
     expect(stored.models.providerPriority[0]).toBe('codex')
     expect(screen.getByText('More for Main model: Maximum, Standard model to Top model, own order')).toBeTruthy()
     press('Follow the general order');await saved();expect(stored.models.roles.chat.order).toEqual([])
@@ -117,8 +121,8 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
     // It is the first one now, so it can only go down.
     await waitFor(()=>expect(document.activeElement).toBe(button('Move Claude down')))
     await press('Move Claude down');await waitFor(()=>expect(document.activeElement).toBe(button('Move Claude down')))
-    await press('Remove Claude from Provider priority');await waitFor(()=>expect(document.activeElement).toBe(button('Remove grok from Provider priority')))
-    await press('Remove ollama from Provider priority');await waitFor(()=>expect(document.activeElement).toBe(button('Remove cursor-agent from Provider priority')))
+    await press('Remove Claude from Provider priority');await waitFor(()=>expect(document.activeElement).toBe(button('Remove ollama from Provider priority')))
+    await press('Remove ollama from Provider priority');await waitFor(()=>expect(document.activeElement).toBe(button('Remove Codex from Provider priority')))
     for (const end of ['Cancel','Use this preset']) {
       fireEvent.change(box('Preset'),{target:{value:'all'}});button(end).focus();press(end)
       await waitFor(()=>expect(document.activeElement).toBe(box('Preset')))
@@ -131,30 +135,39 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
     set('spinbutton','Reserve of Claude (%)','25');await saved();set('spinbutton','Daily limit for Codex, in tokens','1000');await saved();set('spinbutton','All models together, in tokens a day','5000');await saved()
     expect(stored.models).toMatchObject({tierModels:{codex:{light:'mini'}},reserves:{claude:25},dailyTokenLimits:{codex:1000},tokenCapDay:5000})
     const calls=vi.mocked(api.updateSettings).mock.calls.length,input=set('textbox','Top model of Codex','--config x')
-    expect((await screen.findByRole('alert')).textContent).toContain('is not a name of a model');await waitFor(()=>expect(input.value).toBe(''))
+    expect((await screen.findByRole('alert')).textContent).toContain('is not a name of a model');expect(input.value).toBe('--config x'); expect(stored.models.tierModels.codex?.top).toBeUndefined()
     expect(vi.mocked(api.updateSettings).mock.calls).toHaveLength(calls)
   })
 })
 
-describe('the level of thinking in the chat',()=>{
-  const conversation={id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''}
-  const send=async()=>{
-    fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
-    await act(async()=>{press('Send message')});return vi.mocked(api.chat).mock.lastCall!
-  }
-  it('is a choice of its own with the levels of the model, and only for this chat',async()=>{
-    vi.spyOn(api,'chat').mockResolvedValue({conversation,reply:'Answer',modelUsed:'claude',contextSnippets:[],routing:{task:'chat',mode:'manual',reason:'Chosen by you.',why:[{key:'Chosen by you.'},{key:'Thinking: {level}.',params:{level:{key:'High'}}}],skipped:[]}})
-    render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    // Solum Local has none.
+describe('the level of thinking in the canonical chat',()=>{
+  it('changes next model and thinking by the same shared draft CAS without opening another conversation',async()=>{
+    stored.general.onboardingCompleted=true
+    const conversation=homeConversationFixture('continuous'),daemon=mockHome('key',{conversation})
+    daemon.ask.mockImplementation(async req=>daemon.accept(req,{conversation,reply:'Answer',modelUsed:req.modelId??'claude',contextSnippets:[],routing:{task:'chat',mode:'manual',reason:'Chosen by you.',why:[{key:'Chosen by you.'},{key:'Thinking: {level}.',params:{level:{key:'High'}}}],skipped:[]}}))
+    const send=async(text:string)=>{
+      fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:text}})
+      await waitFor(()=>expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(false))
+      await act(async()=>{press('Send message')})
+      await waitFor(()=>expect(daemon.ask.mock.lastCall?.[0].message).toBe(text))
+      return daemon.ask.mock.lastCall![0]
+    }
+    render(<App/>);await waitFor(()=>expect(box('Chat model').disabled).toBe(false))
     expect(screen.queryByRole('combobox',{name:'Thinking'})).toBeNull()
     fireEvent.change(box('Chat model'),{target:{value:'claude'}})
     expect([...box('Thinking').options].map(option=>option.value)).toEqual(['','low','medium','high','max'])
-    fireEvent.change(box('Thinking'),{target:{value:'max'}});expect((await send()).slice(1)).toEqual(['claude',[],false,undefined,'claude',undefined,undefined,'max'])
-    expect(document.querySelector('.routing-rationale')!.textContent).toBe('Manual Chosen by you. Thinking: High.')
-    // Home searches the web with a supported model by default; Codex has no such level, so nothing is sent that it would refuse.
-    fireEvent.change(box('Chat model'),{target:{value:'codex'}});expect(box('Thinking').value).toBe('');expect(await send()).toHaveLength(6)
+    fireEvent.change(box('Thinking'),{target:{value:'max'}})
+    expect(await send('First')).toMatchObject({modelId:'claude',effort:'max'})
+    expect(daemon.read().conversation?.id).toBe('continuous')
+    await waitFor(()=>expect(document.querySelector('.routing-rationale')?.textContent).toContain('Thinking: High.'))
+    fireEvent.change(box('Chat model'),{target:{value:'codex'}});expect(box('Thinking').value).toBe('')
+    expect(await send('Second')).toMatchObject({modelId:'codex',effort:undefined})
+    expect(daemon.read().conversation?.id).toBe('continuous')
+    expect(daemon.read().turns.map(turn=>turn.message)).toEqual(['First','Second'])
     fireEvent.change(box('Chat model'),{target:{value:'quota'}});expect(box('Thinking').options).toHaveLength(5)
-    fireEvent.change(box('Thinking'),{target:{value:'low'}});press('New chat');fireEvent.change(box('Chat model'),{target:{value:'claude'}});expect(box('Thinking').value).toBe('')
+    fireEvent.change(box('Thinking'),{target:{value:'low'}})
+    await waitFor(()=>expect(daemon.read().draft.effort).toBe('low'))
+    expect(daemon.read().draft.modelId).toBe('quota')
   })
 })
 
@@ -186,3 +199,21 @@ describe('why a model was asked',()=>{
     await waitFor(()=>expect(screen.queryByText('Number 1 for Quota now.')).toBeNull())
   })
 })
+
+it('keeps installed unchecked Grok disabled but offers a safe explicit compatibility check and refresh',async()=>{
+  const grok={id:'grok',name:'Grok',kind:'cli' as const,command:'grok',installed:true,available:false,compatibility:'unchecked' as const,note:GROK_COMPATIBILITY_NOTES.unchecked}
+  const data={...fixture(),models:[...fixture().models,grok]}
+  const refresh=vi.fn(async()=>{}),probe=vi.spyOn(api,'signIn').mockResolvedValue({signedIn:null,compatibility:'compatible',
+    compatibilityNote:GROK_COMPATIBILITY_NOTES.compatible,note:'This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in.'})
+  const screenView=render(<><ModelPicker models={data.models} label="Fixture picker" picked="" defaultModel="grok" disabled={false} onChange={vi.fn()}/><SettingsModal data={data} initialTab="models" close={vi.fn()} onSettings={vi.fn()} onData={refresh}/></>)
+  expect([...box('Fixture picker').options].find(option=>option.value==='grok')?.disabled).toBe(true)
+  expect(box('Fixture picker').options[0].disabled).toBe(true)
+  expect(probe).not.toHaveBeenCalled()
+  expect(screen.getByText(GROK_COMPATIBILITY_NOTES.unchecked)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Check compatibility and sign-in'}))
+  await waitFor(()=>expect(refresh).toHaveBeenCalledTimes(1));expect(probe).toHaveBeenCalledExactlyOnceWith('grok')
+  expect(screen.getByText(GROK_COMPATIBILITY_NOTES.compatible)).toBeTruthy()
+  const ready={...data,models:[...fixture().models,{...grok,available:false,compatibility:'compatible' as const,note:GROK_COMPATIBILITY_NOTES.compatible}]}
+  screenView.rerender(<><ModelPicker models={ready.models} label="Fixture picker" picked="" defaultModel="grok" disabled={false} onChange={vi.fn()}/><SettingsModal data={ready} initialTab="models" close={vi.fn()} onSettings={vi.fn()} onData={refresh}/></>)
+  expect([...box('Fixture picker').options].find(option=>option.value==='grok')?.disabled).toBe(true)
+});

@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import axe from 'axe-core'
 import { api, type Bootstrap, type OneDbRecord, type SkillPreview, type SkillsState, type UsageReport } from './api'
 import App from './App'
+import { mockHome } from './homeTestFixture'
 import { EmptyState } from './components/ui'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
 import { initializeTheme } from './theme'
@@ -46,6 +47,7 @@ beforeAll(() => {
   HTMLCanvasElement.prototype.getContext = (() => null) as never
 })
 beforeEach(() => {
+  mockHome(fixture().workspaceKey)
   vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => ({ settings: mergeSettings(structuredClone(DEFAULT_SOLUM_SETTINGS), patch) }))
   vi.spyOn(api, 'usage').mockResolvedValue(report)
@@ -68,8 +70,10 @@ beforeEach(() => {
     agents: [{ id: 'p', kind: 'pickle', name: 'Pickle', createdAt: '2026-12-01T00:00:00Z', token: 'active', tokenMadeAt: '2026-12-01T00:00:00Z', waiting: 1, claimed: 0,
       tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
   })
+  vi.spyOn(api, 'calendars').mockResolvedValue({ accounts: [] })
   vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
+  vi.spyOn(api, 'agentAsks').mockResolvedValue({ asks: [{ id: 'a', digest: 'd', at: '2026-12-29T10:00:00Z', until: '2026-12-29T11:00:00Z', way: 'mcp_stdio', agent: 'codex', change: { kind: 'record', record: { type: 'note', title: 'Ferns', body: 'Water them' } } }], unclear: [{ id: 'u', at: '2026-12-29T10:00:00Z', way: 'mcp_http', job: { id: 'brief', type: 'brief', name: 'Daily Workspace Brief' } }] })
   vi.spyOn(api, 'permissions').mockResolvedValue({ recordedSince: '2026-12-01T00:00:00Z', permissions: [
     { id: 'mcp:m', revision: 'r-mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 1, tracked: true },
     { id: 'mcp:m:send', revision: 'r-mcp:m:send', kind: 'mcp-tool', name: 'Mail: send', tool: 'send', server: 'm', digest: 'd', level: 'free', readOnly: false, tracked: true },
@@ -106,7 +110,7 @@ describe('automated accessibility check', () => {
     await screen.findByRole('heading', { name: 'Home' })
     await settle()
     await expectNoViolations('Home')
-    for (const page of ['Search', 'One DB', 'Memory', 'Meetings', 'Scheduler', 'Rules', 'Connections', 'Usage', 'Security']) {
+    for (const page of ['One DB', 'Memory', 'Meetings', 'Scheduler', 'Rules', 'Connections', 'Usage', 'Security']) {
       fireEvent.click(page === 'Usage' ? screen.getByRole('button', { name: /Open usage dashboard/ }) : within(screen.getByRole('navigation')).getByRole('button', { name: page }))
       await screen.findByRole('heading', { name: page })
       await settle()
@@ -204,8 +208,8 @@ describe('keyboard and landmarks', () => {
     const home = await screen.findByRole('heading', { name: 'Home', level: 1 })
     await settle()
     expect(document.activeElement).not.toBe(home)
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
-    const search = await screen.findByRole('heading', { name: 'Search', level: 1 })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'One DB' }))
+    const search = await screen.findByRole('heading', { name: 'One DB', level: 1 })
     await settle()
     expect(document.activeElement).toBe(search)
     expect(search.tabIndex).toBe(-1)
@@ -219,10 +223,10 @@ describe('keyboard and landmarks', () => {
     await screen.findByRole('heading', { name: 'Home', level: 1 })
     await settle()
     const palette = screen.getByRole('button', { name: /Open command palette/ })
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'One DB' }))
     palette.focus()
     await settle()
-    expect(screen.getByRole('heading', { name: 'Search', level: 1 })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'One DB', level: 1 })).toBeTruthy()
     expect(document.activeElement).toBe(palette)
   })
 

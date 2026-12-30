@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Check, Cloud, ExternalLink, Inbox } from 'lucide-react'
+import { inboxSight } from '../../../../packages/core/src/adapters/agentServices'
 import type { InboxKind, InboxState, InboxTask, TunnelCheck } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
@@ -14,8 +15,6 @@ type Door = InboxState['door']
 type Shown = (state:InboxState) => void
 
 const LOOK_MS = 5_000
-/** An agent comes every 5 minutes, and one of its visits can fail. */
-const LATE_MS = 15 * 60_000
 const SHOWN = 5, LONG = 600, MOST = 8_000
 
 /** The apps whose own ways in Solum knows. */
@@ -129,9 +128,12 @@ function NewToken({agent,token,forget}:{agent:Agent;token:string;forget:()=>void
 function AgentCard({agent,door,token,flag,shown,made,forget}:{agent:Agent;door:Door;token?:string;flag:boolean;shown:Shown;made:(answer:InboxState&{id:string;token:string})=>void;forget:()=>void}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
   const [asking,setAsking] = useState<'renew'|'revoke'|'remove'>()
-  const {name,kind,lastSeenAt,lastRoute} = agent, {next} = ROUTES[kind], active = agent.token==='active'
-  const late = !!lastSeenAt && Date.now()-Date.parse(lastSeenAt)>LATE_MS
-  const pill:{label:MessageKey;tone:StatusTone} = !active ? {label:'No good token',tone:'warning'} : !door.open||door.agentsOff ? {label:'Cannot come in now',tone:'neutral'} : !lastSeenAt ? {label:'No check-in yet',tone:'neutral'} : late ? {label:'No check-in lately',tone:'warning'} : {label:'Checks in',tone:'success'}
+  const {name,kind} = agent, {next} = ROUTES[kind], active = agent.token==='active'
+  const now=Date.now(), observed=Date.parse(agent.lastSeenAt??''), tokenAt=Date.parse(agent.tokenMadeAt)
+  const lastSeenAt=Number.isFinite(observed)&&observed>=tokenAt&&observed<=now?agent.lastSeenAt:undefined
+  const lastRoute=lastSeenAt?agent.lastRoute:undefined
+  const {status}=inboxSight(kind,[agent],door.open&&!door.agentsOff,now)
+  const pill:{label:MessageKey;tone:StatusTone} = !active ? {label:'No good token',tone:'warning'} : status==='inbox-closed' ? {label:'Cannot come in now',tone:'neutral'} : status==='seen-before' ? {label:'No check-in lately',tone:'warning'} : status==='seen-recently' ? {label:'Checks in',tone:'success'} : {label:'No check-in yet',tone:'neutral'}
   const change = {
     renew: { ask:'The token of now stops working at once. {name} gets nothing until you have put the new one there. Open tasks stay.', yes:'Make a new token', go:async()=>made(await api.renewInboxToken(agent.id)) },
     revoke: { ask:'{name} gets nothing more from its next request on. Its open tasks are cancelled. What it has begun already, it can still finish on its own.', yes:'Revoke', go:async()=>{ forget();shown(await api.revokeInboxToken(agent.id)) } },
@@ -209,7 +211,7 @@ function OtherWay({door,shown}:{door:Door;shown:Shown}) {
 
 const MAC_NOTE = 'On a Mac it depends on which Tailscale is installed. The open source one (brew install tailscale) can do it, as Tailscale describes it.' satisfies MessageKey
 const ASKS = 'For this, Solum asks two public name servers (1.1.1.1 of Cloudflare and 8.8.8.8 of Google) for the name, goes to the address as an agent would, and sees whether its own request comes in.' satisfies MessageKey
-const LASTS = 'It is there only while Solum runs. Solum opens it again each time it starts, until you switch it off here or close the inbox.' satisfies MessageKey
+const LASTS = 'It is there only while the inbox is open. Solum does not open it again by itself after a restart: press Open it again when you want it.' satisfies MessageKey
 const NOT_READY = {
   missing: 'Tailscale is not on this computer. Install it from tailscale.com, sign in there, and look again.',
   signed_out: 'Tailscale is installed, but not signed in. Open it, sign in, and look again.',
@@ -233,7 +235,7 @@ function Address({state,shown}:{state:InboxState;shown:Shown}) {
   const wanted = seen?.address
   const test = async() => shown(await api.checkInbox())
   const look = () => run('look',async()=>{ const next = await api.lookAtFunnel();shown(next);setAsking(next.tailscale?.state==='ready') })
-  const publish = (address:string) => run('open',async()=>{ const next = await api.openFunnel(address);shown(next);setAsking(next.tailscale?.state==='ready');if (next.tailscale?.state==='open') await test() })
+  const publish = (address:string) => run('open',async()=>{ const next = await api.openFunnel(address);shown(next);setAsking(next.tailscale?.state==='ready') })
   const off = () => run('off',async()=>{ setAsking(false);shown(await api.closeFunnel()) })
   const problem = seen?.problem && <p role="alert">{errorText(seen.problem.error,seen.problem.text,locale)}</p>
   const byHand = seen?.command && <><p>{t('You can switch it off yourself in a terminal:')}</p><CopyText text={seen.command}/></>
@@ -260,7 +262,7 @@ function Address({state,shown}:{state:InboxState;shown:Shown}) {
         <p>{t('This computer then has the public address {address}. Everybody on the internet can find it.',{address:wanted})}</p>
         <p>{t('Only the inbox can be reached there, and only with the token of an agent. Your notes, chats, memory and the app cannot.')}</p>
         <p>{t(LASTS)}</p>
-        <p>{t('Right after that, Solum tries the address once. It asks two public name servers (1.1.1.1 of Cloudflare and 8.8.8.8 of Google) for the name, goes there as an agent would, and sees whether its own request comes in.')}</p>
+        <p>{t('Solum does not try the address by itself. Press the button to try it.')}</p>
         <div className="actions"><button className="btn" autoFocus disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button>
           <button className="btn primary" disabled={!!busy} onClick={()=>void publish(wanted)}>{t(busy==='open'?'Opening…':'Make it public')}</button></div>
       </div> : seen?.state==='needs_approval' && wanted && seen.link ? <div className="space-y-2">
@@ -283,9 +285,9 @@ function Address({state,shown}:{state:InboxState;shown:Shown}) {
         {!seen && <p className="muted">{t('This first looks whether Tailscale is there and signed in. Nothing is opened before you say yes.')}</p>}
       </div>}
     </>}
-    {url && funnel && seen && seen.state!=='open' && !kept && <div className="warning rounded-lg p-3 space-y-2">
-      <p>{t('The address is closed now.')} {seen.state in NOT_READY && t(NOT_READY[seen.state as keyof typeof NOT_READY])}</p>{problem}
-      {seen.link && <p><a className="inline-flex items-center gap-1 text-accent hover:underline break-all" href={seen.link} target="_blank" rel="noreferrer">{seen.link}<ExternalLink/></a></p>}
+    {url && funnel && seen?.state!=='open' && !kept && <div className="warning rounded-lg p-3 space-y-2">
+      <p>{t('The address is closed now.')} {seen && seen.state in NOT_READY && t(NOT_READY[seen.state as keyof typeof NOT_READY])}</p>{problem}
+      {seen?.link && <p><a className="inline-flex items-center gap-1 text-accent hover:underline break-all" href={seen.link} target="_blank" rel="noreferrer">{seen.link}<ExternalLink/></a></p>}
       <button className="btn" disabled={!!busy} onClick={()=>void publish(url)}>{t(busy==='open'?'Opening…':'Open it again')}</button>
     </div>}
     {error && <p role="alert">{error}</p>}
@@ -318,7 +320,7 @@ function DoorCard({state,shown}:{state:InboxState;shown:Shown}) {
         <div className="flex items-center gap-3"><p className="muted flex-1 min-w-0">{door.enabled ? <>{t('Port {port} on this computer.',{port:door.port})}{door.refused>0 && ' '+t('Requests without a good token since Solum started: {count}. Programs that try out addresses find every public one, so some are normal.',{count:formatNumber(locale,door.refused)})}</> : t('It is closed until you open it.')}</p>
           <Toggle label={t('Open the inbox for agents')} checked={door.enabled} disabled={!!busy} onChange={on=>{ if (on) setAsking(true); else { setAsking(false);void change({enabled:false}) } }}/></div>
         {door.problem && <p role="alert">{errorText(door.problem.error,door.problem.text,locale)}</p>}
-        {asking && !door.enabled && <form role="group" aria-label={t('Open the inbox?')} className="warning rounded-lg p-3 space-y-2" onSubmit={e=>{ e.preventDefault();void change({enabled:true,port:portNumber}).then(done=>{ if (done) setAsking(false) }) }}>
+        {asking && !door.enabled && <form role="group" aria-label={t('Open the inbox?')} className="warning rounded-lg p-3 space-y-2" onSubmit={e=>{ e.preventDefault();void change({enabled:true,port:portNumber,url:door.url}).then(done=>{ if (done) setAsking(false) }) }}>
           <p>{t('Solum then takes requests on a second port of this computer. Only this inbox is there. Your notes, chats, memory and the app are not.')}</p>
           <p>{t('Whoever has the token of an agent can take the tasks that you leave for that agent, and answer them. Without a token there is nothing to see.')}</p>
           <p>{t('It is on the internet only once it has a public address. That is the next step.')}</p>

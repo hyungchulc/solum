@@ -3,6 +3,7 @@
 // Review comments and branch/check snapshots are hints, never merge authorization.
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { matchHotFiles } from "../../scripts/hot-files.mjs";
 
 const REPO = process.env.GITHUB_REPOSITORY || "hyungchulc/solum";
 const BASE = "main";
@@ -165,8 +166,10 @@ function main() {
     const tag = `#${pr.number}`;
     const labels = labelsOf(pr);
     const risky = riskyPaths(pr.files);
+    const hot = matchHotFiles(pr.files);
     const say = (decision, why) => console.log(`${tag} \t${decision}\t${why}\t${pr.title}`);
     if (risky.length) say("risk", risky.slice(0, 4).join(", "));
+    if (hot.length) say("hot", hot.map((group) => group.id).join(", "));
 
     if (pr.isDraft) { say("blocked", "draft"); continue; }
     if (labels.includes("hold")) { say("blocked", "hold label"); continue; }

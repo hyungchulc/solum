@@ -15,8 +15,11 @@ export interface OllamaInventoryModel {
   /** Size reported for this tag by Ollama; not the physical bytes freed on removal. */
   sizeBytes: number | null;
   digest: string | null;
+  family: string | null;
   parameterSize: string | null;
   quantization: string | null;
+  /** When Ollama last changed this tag here, as an ISO time. */
+  modifiedAt: string | null;
   /** Model's declared context capacity, not configured num_ctx or actual runtime availability. */
   contextLength: number | null;
   /** null means metadata unavailable; [] means the server explicitly listed no capabilities. */
@@ -39,6 +42,11 @@ const object = (value: unknown): Json | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Json : undefined;
 const text = (value: unknown): string | null =>
   typeof value === "string" && value.trim() ? value : null;
+/** Ollama writes nanoseconds and a zone, and year 1 where it has no time. */
+const time = (value: unknown): string | null => {
+  const at = typeof value === "string" && value.length < 64 ? Date.parse(value) : NaN;
+  return at > 0 ? new Date(at).toISOString() : null;
+};
 const integer = (value: unknown, minimum: number): number | null =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= minimum ? value : null;
 
@@ -94,7 +102,7 @@ export function parseOllamaTags(value: unknown, server: OllamaServerLocation): O
     const location = tagLocation(tag, server);
     const sizeBytes = integer(tag.size, 0);
     models.push({
-      name, location, sizeBytes, digest: text(tag.digest),
+      name, location, sizeBytes, digest: text(tag.digest), family: text(details?.family), modifiedAt: time(tag.modified_at),
       parameterSize: text(details?.parameter_size), quantization: text(details?.quantization_level),
       contextLength: null, capabilities: null,
     });

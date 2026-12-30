@@ -5,6 +5,7 @@ import {
   type ChannelId, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
+import { revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
 import { InputError, type Input } from "./validate.js";
 
 const UI_ACTOR = "desktop_ui";
@@ -49,7 +50,7 @@ function agents({ db, mcpEndpointUrl }: SolumContext): Found[] {
   if (!connections.mcpServerEnabled) return [];
   return [
     { id: "agents", kind: "agents", name: "", level: "on", tracked: true },
-    ...(privacy.gateStrictness === "strict" ? [] : [{ id: "agents-write", kind: "agents-write", name: "", level: "on", tracked: true } as const]),
+    ...(privacy.gateStrictness === "strict" ? [] : [{ id: "agents-write", kind: "agents-write", name: "", level: "ask", tracked: true } as const]),
     ...(connections.mcpHttpEnabled ? [{ id: "agents-http", kind: "agents-http", name: "", level: "on", place: mcpEndpointUrl, tracked: true } as const] : []),
   ];
 }
@@ -164,7 +165,7 @@ export function listPermissions(ctx: SolumContext): PermissionList {
 /** With the name of a server that is still there, because its id says nothing to anybody. */
 export function permissionLog({ db }: SolumContext, page: { before?: number; limit?: number }): { entries: PermissionLogEntry[]; next?: number } {
   const { entries, ...rest } = new PermissionStore(db).history(page), servers = new Map(new McpServers(db).list().map(({ id, name }) => [`mcp_server:${id}`, name]));
-  return { entries: entries.map((entry) => ({ ...entry, name: servers.get(entry.subject) ?? entry.name })), ...rest };
+  return { entries: entries.map((entry) => ({ ...entry, name: servers.get(entry.subject) ?? (entry.capability === "change_solum" ? entry.name.replace(/^mcp_\w+:/, "") : entry.name) })), ...rest };
 }
 
 async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
@@ -203,7 +204,12 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   "agents-http": ({ db }) => updateSettings(db, { connections: { mcpHttpEnabled: false } }),
   "agents-write": ({ db }) => updateSettings(db, { privacy: { gateStrictness: "strict" } }),
   inbox: ({ inboxServer }) => inboxServer.change({ enabled: false }),
-  "inbox-agent": ({ inbox }, { id }) => inbox.revoke(id.slice("inbox-agent:".length)),
+  "inbox-agent": (ctx, { id, name }) => {
+    const agentId = id.slice("inbox-agent:".length);
+    ctx.inbox.revoke(agentId);
+    // A token that was taken back ends every connection grant it held too (#521).
+    revokeConnectionsOfInboxAgent(ctx, agentId, name, "permission_taken_back");
+  },
   devices: ({ deviceServer }) => deviceServer.change({ enabled: false }),
   device: ({ deviceServer }, { id }) => deviceServer.end(id.slice("device:".length)),
   channel: ({ channels }, { id }) => channels.setEnabled(id.split(":")[1] as ChannelId, false),

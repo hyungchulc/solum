@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
   BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus, Puzzle,
-  RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, MessageSquarePlus, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen
+  RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
-import { type AppPluginInfo, type Bootstrap, type Conversation, type MemorySearchHit, type MemorySystemKind, type OneDbRecord, type RecordSearchHit, type SettingsSection } from '../api'
+import { type AppPluginInfo, type Bootstrap, type MemorySearchHit, type MemorySystemKind, type RecordSearchHit, type SettingsSection } from '../api'
 import { useApi } from '../workspace'
 import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { settingsTabs } from './SettingsModal'
+import { AssistantAvatar } from './AssistantIdentity'
+import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { helpTopics, type HelpPlace } from '../help'
 import { jobName } from '../i18n/jobLabels'
 import { pressed, shownKeys, type ShortcutId } from '../shortcuts'
@@ -29,8 +31,6 @@ export interface PaletteActions {
   meeting: () => void
   captions: () => void
   openMemoryPage: (hit: { path: string; title: string }) => void
-  newChat: () => void
-  openChat: (id: string) => void
   openSearch: () => void
   toggleTheme: () => Promise<unknown>
   switchLanguage: (language: SupportedLocale) => Promise<unknown>
@@ -69,7 +69,7 @@ interface Item {
 }
 
 const views = [
-  { label: 'Home', icon: House }, { label: 'Search', icon: Search }, { label: 'One DB', icon: Database }, { label: 'Memory', icon: Trees }, { label: 'Meetings', icon: Users },
+  { label: 'Home', icon: House }, { label: 'One DB', icon: Database }, { label: 'Memory', icon: Trees }, { label: 'Meetings', icon: Users },
   { label: 'Scheduler', icon: CalendarClock }, { label: 'Rules', icon: ScrollText }, { label: 'Connections', icon: Plug },
   { label: 'Usage', icon: BarChart3 }, { label: 'Security', icon: ShieldCheck },
 ] as const
@@ -79,15 +79,14 @@ const groupLabels = {
 } satisfies Record<PaletteGroup, MessageKey>
 
 const groupOrder: Record<PaletteMode, PaletteGroup[]> = {
-  commands: ['recent', 'views', 'settings', 'actions', 'chats', 'records', 'memory', 'help'],
-  goto: ['recent', 'views', 'settings', 'chats', 'records', 'memory', 'help'],
+  commands: ['recent', 'views', 'settings', 'actions', 'records', 'memory', 'help'],
+  goto: ['recent', 'views', 'settings', 'records', 'memory', 'help'],
 }
 
 const perGroup = 6
 
 /** What solumd found, and for what it was asked. */
-interface Answer { scope: string; records?: RecordSearchHit[]; pages?: MemorySearchHit[]; chats: Conversation[]; problem?: string }
-const none: Conversation[] = []
+interface Answer { scope: string; records?: RecordSearchHit[]; pages?: MemorySearchHit[]; problem?: string; over?: boolean }
 
 /** A command together with what it would act on. */
 const targetOf = (item: Item) => item.id + ' ' + (item.target ?? '')
@@ -102,7 +101,8 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   const list = useRef<HTMLDivElement>(null)
   const composing = useRef(false)
   const [query, setQuery] = useState('')
-  const [active, setActive] = useState(0)
+  // null means the chosen result disappeared; only deliberate navigation can choose again.
+  const [active, setActive] = useState<{ query: string; key: string | null }>()
   const [recent] = useState(() => readRecent())
   const [answer, setAnswer] = useState<Answer>()
   const [refusal, setRefusal] = useState('')
@@ -122,50 +122,57 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   }, [])
 
   const memory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)
+  const memoryAllowed = !!memory?.instance && !memory.unavailableDir && !memory.problem && !data.activeMemorySystem.startsWith('custom:')
+  const recordTitles = useMemo(() => data.records.map(({ id, title, type, tags }) => ({ id, title, type, keywords: tags })), [data.records])
+  const recordIds = useMemo(() => new Set(data.records.map(({ id }) => id)), [data.records])
   const newest = useMemo(() => data.records.reduce((latest, { updatedAt }) => updatedAt > latest ? updatedAt : latest, ''), [data.records])
   // An answer counts only for the words, the workspace and the memory it was asked for. So nothing of another one stays on
   // the screen, not even until the next search.
-  const scope = JSON.stringify([term, data.workspaceDir, data.activeMemorySystem, memory?.instance, memory?.rootDir, memory?.currentRevision, data.records.length, newest])
-  const { records, pages, chats = none, problem: failure } = answer?.scope === scope ? answer : {} as Partial<Answer>
-  const searching = !!term && answer?.scope !== scope
+  const scope = JSON.stringify([term, data.workspaceKey, data.workspaceDir, data.activeMemorySystem, memory?.instance, memory?.rootDir, memory?.currentRevision, memoryAllowed, data.records.length, newest])
+  const { records, pages, problem: failure } = answer?.scope === scope ? answer : {} as Partial<Answer>
+  const searching = !!term && !(answer?.scope === scope && answer.over)
   const problem = refusal || failure
 
-  // Live search of chats, One DB records and memory pages, debounced, and never kept in the search history.
+  // Live navigation search of One DB records and memory pages, debounced, and never kept in the search history.
   useEffect(() => {
     setRefusal('')
     const controller = new AbortController()
-    if (!term) {
-      // The newest ones. Without them the palette is as useful as before, so a failure says nothing here.
-      api.conversations('', controller.signal).then(({ conversations }) => { if (!controller.signal.aborted) setAnswer({ scope, chats: conversations }) }, () => {})
-      return () => controller.abort()
-    }
-    const timer = setTimeout(async () => {
-      const [found, memories, talks] = await Promise.allSettled([
-        api.searchRecords(term, {}, controller.signal, false),
-        // While its folder is away, no page of it can be opened.
-        memory?.unavailableDir ? [] : api.search(term, controller.signal, memory?.instance),
-        api.conversations(term, controller.signal),
-      ])
-      if (controller.signal.aborted) return
-      const failed = [found, memories, talks].find(result => result.status === 'rejected')?.reason
-      setAnswer({
-        scope,
-        records: found.status === 'fulfilled' ? found.value.hits : [],
-        pages: memories.status === 'fulfilled' ? memories.value : [],
-        chats: talks.status === 'fulfilled' ? talks.value.conversations : [],
-        problem: failed && errorMessage(failed),
-      })
-      if (memories.status === 'rejected' && memories.reason?.status === 409) void actions.stale()
+    if (!term) return () => controller.abort()
+    const timer = setTimeout(() => {
+      // The two read-only navigation lanes settle independently. In particular,
+      // a slow/unavailable memory must not hide the record results.
+      let left = 2
+      let problem: string | undefined
+      const take = async <T,>(search: () => Promise<T>, read: (value?: T) => Partial<Answer>, onError?: (error: unknown) => void) => {
+        if (controller.signal.aborted) return
+        let value: T | undefined
+        try { value = await search() } catch (error) {
+          if (controller.signal.aborted) return
+          problem ??= errorMessage(error)
+          onError?.(error)
+        }
+        if (controller.signal.aborted) return
+        const part = { ...read(value), problem, over: --left === 0 }
+        setAnswer(now => ({ ...(now?.scope === scope ? now : { scope }), ...part }))
+      }
+      void take(() => api.searchRecords(term, {}, controller.signal, false), value => ({ records: value?.hits ?? [] }))
+      // Never search through a custom, errored, disconnected or unbound memory adapter from the palette.
+      void take(
+        () => memoryAllowed ? api.search(term, controller.signal, memory!.instance) : Promise.resolve([]),
+        value => ({ pages: value ?? [] }),
+        error => { if ((error as { status?: number })?.status === 409) void actions.stale().catch(() => {}) },
+      )
     }, 180)
     return () => { clearTimeout(timer); controller.abort() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope])
 
   const recording = ['recording', 'paused'].includes(useRecorder().step)
+  const identity=assistantIdentity(data.settings.general)
   const catalog = useMemo(() => {
     const items: Item[] = []
     for (const view of views) items.push({
-      id: 'view:' + view.label, group: 'views', title: t(view.label), keywords: [view.label], icon: <view.icon />,
+      id: 'view:' + view.label, group: 'views', title: view.label==='Home'?identity.assistantName||t('Home'):t(view.label), keywords: [view.label,t(view.label)], icon: view.label==='Home'?<AssistantAvatar icon={identity.assistantIcon} size={18}/>:<view.icon />,
       run: () => actions.goToView(view.label),
     })
     for (const tab of settingsTabs) items.push({
@@ -179,8 +186,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     command({ id: 'action:timeline', title: t('Timeline'), keywords: ['timeline', 'history', 'screen', 'rewind', '타임라인', '화면 기록'], icon: <History />, shortcut: 'timeline', run: actions.timeline })
     command({ id: 'action:captions', title: t('Live captions'), keywords: ['captions', 'subtitles', 'translate', 'listen', '자막', '번역'], icon: <Captions />, shortcut: 'captions', run: actions.captions }),
     command({ id: 'action:meeting', title: t(recording ? 'End the recording' : 'Record a meeting'), keywords: ['meeting', 'record', 'microphone', '회의', '녹음'], icon: <Mic />, shortcut: 'meeting', run: actions.meeting })
-    command({ id: 'action:new-chat', title: t('New chat'), keywords: ['new chat', '새 채팅'], icon: <MessageSquarePlus />, run: actions.newChat })
-    command({ id: 'action:search', title: t('Search records'), keywords: ['search', 'find', '검색'], icon: <Search />, run: actions.openSearch })
+    command({ id: 'action:search', title: t('Ask {assistant}',{assistant:identity.assistantName||'Solum'}), keywords: ['search', 'find', 'memory', '검색', '메모리','chat'], icon: <Search />, run: actions.openSearch })
     command({ id: 'action:theme', title: t(dark ? 'Switch to light theme' : 'Switch to dark theme'), keywords: ['theme', 'dark', 'light', '테마', '다크', '라이트'], icon: dark ? <Sun /> : <Moon />, run: actions.toggleTheme })
     for (const code of SUPPORTED_LOCALES) if (code !== locale) command({ id: 'action:language-' + code, title: t('Switch to {language}', { language: LOCALES[code].name }), keywords: ['language', '언어', '言語', new Intl.DisplayNames(['en'], { type: 'language' }).of(code)!], icon: <Languages />, run: () => actions.switchLanguage(code) })
     command({ id: 'action:settings', title: t('Open Settings'), keywords: ['settings', 'preferences', '설정'], icon: <Settings2 />, shortcut: 'settings', run: () => actions.openSettings('general') })
@@ -211,13 +217,14 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       })
     }
     return items
-  }, [actions, dark, data.activeMemorySystem, data.appPlugins, data.jobs, data.memoryStatuses, locale, recording, t])
+  }, [actions, dark, data.activeMemorySystem, data.appPlugins, data.jobs, data.memoryStatuses, identity.assistantName, identity.assistantIcon, locale, recording, t])
 
   /** Only a command that is still there can be confirmed. */
-  const pending = asked === undefined ? undefined : catalog.find(item => item.confirm && targetOf(item) === asked)
+  const confirmationOf = (item: Item) => JSON.stringify([data.workspaceKey, term, mode, targetOf(item)])
+  const pending = asked === undefined ? undefined : catalog.find(item => item.confirm && confirmationOf(item) === asked)
   const execute = async (item: Item) => {
     if (busy.current) return
-    if (item.confirm && targetOf(item) !== asked) { setRefusal(''); setAsked(targetOf(item)); return }
+    if (item.confirm && confirmationOf(item) !== asked) { setRefusal(''); setAsked(confirmationOf(item)); return }
     if (!item.once) rememberRecent(item.id)
     busy.current = true
     setWaiting(true); setRefusal('')
@@ -240,9 +247,6 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     run: () => actions.openMemoryPage(page),
   })
 
-  const chatItems = chats.slice(0, perGroup).map((chat): Item => ({
-    id: 'chat:' + chat.id, group: 'chats', title: chat.title, icon: <MessageSquare />, once: true, run: () => actions.openChat(chat.id),
-  }))
 
   const sections = useMemo(() => {
     const byId = new Map(catalog.map(item => [item.id, item]))
@@ -257,7 +261,6 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       }
       if (recents.length) add('recent', recents)
       add('views', catalog.filter(item => item.group === 'views'))
-      add('chats', chatItems)
       if (mode === 'commands') add('actions', catalog.filter(item => item.group === 'actions'))
       else add('records', data.records.slice(0, perGroup).map(record => recordItem({ id: record.id, title: record.title, detail: t(recordTypes[record.type]) })))
     } else {
@@ -266,12 +269,11 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
         const matches = rankItems(term, local.filter(item => item.group === group))
         if (matches.length) add(group, matches.slice(0, group === 'actions' ? 8 : perGroup))
       }
-      add('chats', chatItems)
-      // Records that are loaded already show at once; the ranked daemon search replaces them when it arrives.
+      // Loaded titles and tags show immediately; bodies are searched only by the daemon.
       const recordHits: Item[] = records
-        ? records.filter(hit => hit.type === 'capture' || data.records.some(({ id }) => id === hit.recordId)).slice(0, perGroup).map(hit => recordItem({ id: hit.recordId, title: hit.title, detail: hit.excerpt }))
-        : rankItems(term, data.records.map(record => ({ ...record, keywords: [record.body, ...record.tags] })))
-          .slice(0, perGroup).map((record: OneDbRecord) => recordItem({ id: record.id, title: record.title, detail: t(recordTypes[record.type]) }))
+        ? records.filter(hit => hit.type === 'capture' || recordIds.has(hit.recordId)).slice(0, perGroup).map(hit => recordItem({ id: hit.recordId, title: hit.title, detail: hit.excerpt }))
+        : rankItems(term, recordTitles)
+          .slice(0, perGroup).map(record => recordItem({ id: record.id, title: record.title, detail: t(recordTypes[record.type]) }))
       if (recordHits.length) add('records', recordHits)
       const seen = new Set<string>()
       const pageHits = (pages ?? []).filter(hit => !seen.has(hit.path) && seen.add(hit.path)).slice(0, perGroup)
@@ -280,13 +282,28 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     }
     return groupOrder[mode].filter(group => found.get(group)?.length).map(group => ({ group, items: found.get(group)! }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [catalog, chats, data.records, mode, pages, recent, records, t, term])
+  }, [catalog, data.records, mode, pages, recent, records, recordTitles, recordIds, t, term])
 
   const flat = useMemo(() => sections.flatMap(section => section.items), [sections])
-  const index = Math.min(active, Math.max(flat.length - 1, 0))
-  const current = flat[index]
+  const selectionQuery = JSON.stringify([term, mode])
+  // A page at the same path after switching memory is a different source.
+  // Bind every choice to the workspace; retain stable static command ids.
+  const keyOf = (item: Item) => JSON.stringify([data.workspaceKey, item.group, item.id,
+    item.group === 'memory' ? [data.activeMemorySystem, memory?.instance, memory?.rootDir, memory?.currentRevision] : null])
+  const chosen = active?.query === selectionQuery ? active.key : undefined
+  const index = chosen === undefined ? (flat.length ? 0 : -1) : chosen === null ? -1 : flat.findIndex(item => keyOf(item) === chosen)
+  const current = index >= 0 ? flat[index] : undefined
+  const currentKey = current ? keyOf(current) : undefined
+  const choose = (at: number) => { if (flat[at]) setActive({ query: selectionQuery, key: keyOf(flat[at]) }) }
 
-  useEffect(() => { setActive(0); setAsked(undefined) }, [term, mode])
+  // Capture even the first presented result, not just arrow/mouse choices.
+  // If it goes away, clear before paint and do not silently select a new row,
+  // even if the old id later returns after another async result.
+  useLayoutEffect(() => {
+    if (chosen === undefined && currentKey) setActive({ query: selectionQuery, key: currentKey })
+    else if (chosen !== undefined && chosen !== null && index < 0) setActive({ query: selectionQuery, key: null })
+  }, [chosen, currentKey, index, selectionQuery])
+  useEffect(() => { setAsked(undefined) }, [term, mode])
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' })
   }, [index, flat.length])
@@ -294,13 +311,13 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   const onKeyDown = (event: ReactKeyboardEvent) => {
     if (isImeEvent(event) || composing.current) return
     if (pressed(event, 'next')) {
-      event.preventDefault(); if (flat.length) setActive((index + 1) % flat.length)
+      event.preventDefault(); if (flat.length) choose((index + 1) % flat.length)
     } else if (pressed(event, 'previous')) {
-      event.preventDefault(); if (flat.length) setActive((index - 1 + flat.length) % flat.length)
+      event.preventDefault(); if (flat.length) choose(index < 0 ? flat.length - 1 : (index - 1 + flat.length) % flat.length)
     } else if (pressed(event, 'first') && !query) {
-      event.preventDefault(); setActive(0)
+      event.preventDefault(); choose(0)
     } else if (pressed(event, 'last') && !query) {
-      event.preventDefault(); setActive(Math.max(flat.length - 1, 0))
+      event.preventDefault(); choose(flat.length - 1)
     } else if (pressed(event, 'run')) {
       event.preventDefault()
       const next = pending ?? current
@@ -324,7 +341,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
         <Search className="command-palette-glyph" aria-hidden />
         <input ref={input} role="combobox" aria-expanded="true" aria-controls="command-palette-list" aria-autocomplete="list"
           aria-activedescendant={current ? optionId(index) : undefined} aria-label={title} autoComplete="off" spellCheck={false}
-          placeholder={t(mode === 'goto' ? 'Go to a view, chat, record, or memory page…' : 'Search views, chats, records, memory, and commands…')}
+          placeholder={t(mode === 'goto' ? 'Go to a view, record, or memory page…' : 'Search views, records, memory, and commands…')}
           value={query} onChange={event => setQuery(event.target.value)}
           onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} />
         <kbd className="command-palette-key">{shownKeys(mode === 'goto' ? 'goto' : 'palette', data.settings.general)[0]}</kbd>
@@ -335,7 +352,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
           {section.items.map(item => {
             const position = flat.indexOf(item)
             return <div role="option" id={optionId(position)} key={section.group + item.id} aria-selected={position === index}
-              className="command-palette-option" onMouseMove={() => { if (position !== index) setActive(position) }}
+              className="command-palette-option" onMouseMove={() => { if (position !== index) choose(position) }}
               onMouseDown={event => event.preventDefault()} onClick={() => void execute(item)}>
               <span className="command-palette-icon" aria-hidden>{item.icon}</span>
               <span className="command-palette-text"><span className="command-palette-title">{item.title}</span>

@@ -58,13 +58,13 @@ export function AllowCall({call,model,busy,decide}:{call:ToolCall; model:string;
 
 const OUTCOMES = {answered:'Answered',failed:'Failed. It may have changed something all the same.',declined:'You did not allow it.',unused:'Not used'} as const
 
-export function ToolsUsed({steps}:{steps:ToolStep[]}) {
+export function ToolsUsed({steps,prominentWarnings=false}:{steps:ToolStep[];prominentWarnings?:boolean}) {
   const {t} = useI18n()
   return <Disclosure title={t('Tools used ({count})',{count:steps.length})}>
-    {steps.map((step,index)=><div key={index} className="mt-2 space-y-1"><p><strong>{step.server}: {step.tool}</strong> · {t(OUTCOMES[step.outcome])}</p>
+    {steps.map((step,index)=><div key={index} className="mt-2 space-y-1"><p><strong>{step.server}: {step.tool}</strong> · {t(prominentWarnings&&step.outcome==='failed'?'Failed':OUTCOMES[step.outcome])}</p>
       <pre className="whitespace-pre-wrap break-all max-h-40 overflow-auto">{shown(step.input)}</pre>
       {step.text && <pre className="muted whitespace-pre-wrap break-words max-h-40 overflow-auto">{step.text}</pre>}
-      {step.takenBack && <p className="muted">{t('You took the permission back while it ran, so Solum stopped it.')}</p>}
-      {step.withheld && <p className="muted">{t('This has words that you have excluded, so no model got it.')}</p>}</div>)}
+      {!prominentWarnings&&step.takenBack && <p className="muted">{t('You took the permission back while it ran, so Solum stopped it.')}</p>}
+      {!prominentWarnings&&step.withheld && <p className="muted">{t('This has words that you have excluded, so no model got it.')}</p>}</div>)}
   </Disclosure>
 }

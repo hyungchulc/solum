@@ -32,6 +32,13 @@ it('counts what is new behind the bell, and opens the view that it is about',asy
   fireEvent.click(button('Notices')); fireEvent.keyDown(document,{key:'Escape'}); expect(screen.queryByRole('region')).toBeNull()
 })
 
+it('says what is gone when the list of a memory was damaged, and where the old one is',async()=>{
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[{id:'m',at,seen:false,kind:'memory_list',system:'memory-forest',file:'/w/state-damaged.json'}],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  fireEvent.click(button('Notices, 1 new'))
+  expect(screen.getByRole('listitem').textContent).toMatch(/^Solum began a new list of proposals for Memory Forest.*What waited for your approval there is not in the new list.*\/w\/state-damaged\.json/)
+})
+
 it('announces only what comes up while the app is open, once',async()=>{
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('a')],unchecked:[]})
   const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[failed('a',true),{...proposal,seen:true}],unchecked:[]})
@@ -250,6 +257,21 @@ it('keeps polling when marking a notice seen overlaps a look that was already on
   // The failure that follows still gets its own retry a minute later.
   await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
   expect(get).toHaveBeenCalledTimes(4)
+})
+
+it('announces a completed local meeting only after winning its durable claim, even across an app restart',async()=>{
+  const meeting:Notice={id:'meeting-summary:fixture',kind:'meeting_summary',recordId:'fixture',title:'Synthetic meeting',at,seen:false}
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[meeting],unchecked:[]})
+  const claim=vi.spyOn(api,'claimMeetingNotice').mockResolvedValueOnce({claimed:true}).mockResolvedValue({claimed:false})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[{...meeting,seen:true}],unchecked:[]})
+  const first=render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>);await settle();await settle()
+  expect(screen.getByRole('status').textContent).toContain('Meeting summary saved on this computer')
+  expect(claim).toHaveBeenCalledExactlyOnceWith('fixture')
+  first.unmount()
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>);await settle();await settle()
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.click(button('Notices, 1 new'));fireEvent.click(button('Open Meetings'));await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','fixture')
 })
 
 it('opens the notices list when the system notification is clicked',async()=>{

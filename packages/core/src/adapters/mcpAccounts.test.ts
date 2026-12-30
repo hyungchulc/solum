@@ -617,7 +617,8 @@ describe("servers of 2026-07-28 and older ones", () => {
     const session = await servers.open(id);
     expect((await session.call("look", { at: "home" })).failed).toBe(false);
     session.close();
-    await vi.waitFor(() => expect(steps()).toEqual(["server/discover", "initialize", "notifications/initialized", "tools/list", "tools/call", "close"].map((method) => `${method} access`)));
+    // It is known by now, so it is not asked again what it is.
+    await vi.waitFor(() => expect(steps()).toEqual(["initialize", "notifications/initialized", "tools/list", "tools/call", "close"].map((method) => `${method} access`)));
   });
 
   it("renews in the middle of calls to a new server, with the same headers and a look at what is allowed before each try", async () => {

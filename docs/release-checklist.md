@@ -2,7 +2,7 @@
 
 Prepared for the owner's sign-off before Solum's first **public app release**.
 
-> **Owner decision (2026-12-29, #161):** Solum is proprietary, free for personal non-commercial use, and organizations need a separate license. The source repository remains private. The public app is distributed through a separate release channel (#173), not by making this repository public.
+> **Owner decision (2026-12-29, #161; updated 21:55–22:07 KST):** Solum is proprietary software, not open source. The source repository remains **private** with no publication or visibility change until fresh owner approval. `LICENSE` covers authorized Source and Builds: personal non-commercial self-build is free, official packaged/signed/auto-updating installers may be offered separately (free or paid), companies and organizations need a separate prior written license from `@hyungchulc` regardless of build method, and unauthorized resale, rebranding, repackaging, and redistribution are prohibited. Official app builds continue to target a separate release channel (#173).
 
 The checked source-audit items below are historical evidence, not current release certification. The unchecked artifact, website and owner gates apply to the exact release candidate.
 
@@ -72,7 +72,7 @@ See [`docs/security.md`](security.md) for the full boundary description and know
 - [x] README: overview, screenshots, core capabilities, **architecture diagram** (added), quick start (web/dev + Tauri), MCP connection, testing commands, documentation links, proprietary license.
 - [x] `CONTRIBUTING.md` (added): setup, commands, architecture rules to respect, PR rules (one feature per branch, issue link, tests, EN/KO i18n keys, independent FINAL on the same head, no personal data), memory plugin guide, security reporting.
 - [x] `docs/i18n.md` translation guide; `docs/memory-plugins.md`; `docs/ROADMAP.md`; `docs/decisions.md`.
-- [x] Licenses present: Solum proprietary license (`LICENSE`; free for personal, non-commercial use, companies and organizations need a separate license), Inter and Pretendard OFL texts, EvilCharts license in `apps/desktop`.
+- [x] Licenses present: Solum proprietary license (`LICENSE`; personal non-commercial self-build from authorized source free, official builds/updates offered separately, companies and organizations need a separate prior written license regardless of build method, unauthorized resale/rebranding/repackaging/redistribution prohibited), Inter and Pretendard OFL texts, EvilCharts license in `apps/desktop`, Reprise MIT notice in `docs/third-party/reprise-MIT.txt`.
 - [ ] **CI on every PR** — no `.github/workflows` exists yet. Issue #70 has the workflow ready, but pushing `.github/workflows/ci.yml` needs the GitHub App **Workflows** permission (or a manual commit in the GitHub UI).
 - [ ] Public-facing quickstart, screenshots, privacy/data policy, license and company contact guidance (#174) are consistent with the exact app version and known limitations.
 - [ ] Select and review any developer docs that will be copied to public materials. The source repository and its historical design/blueprint docs remain private by default.

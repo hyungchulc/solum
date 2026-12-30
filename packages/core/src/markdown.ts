@@ -126,8 +126,8 @@ function codeIn(text:string,offset=0,depth=0):[number,number][] {
   return found
 }
 
-/** The same Markdown with `change` made to everything but its code. */
-export function changeProse(source:string,change:(text:string)=>string):string {
+/** Code ranges in the original source, including their delimiters. */
+function markdownCodeRanges(source:string):[number,number][] {
   const parts = source.split(/(\r\n|\r|\n)/), starts:number[] = []
   for (let i = 0, at = 0; i<parts.length; at += parts[i]!.length, i++) if (i%2===0) starts.push(at)
   const whole = (line:number) => parts[line*2]??'', kept:[number,number][] = [], read = new Set<number>()
@@ -142,7 +142,51 @@ export function changeProse(source:string,change:(text:string)=>string):string {
     }
   })
   starts.forEach((start,line)=>{ if (!read.has(line)) kept.push(...codeIn(whole(line),start)) })
+  return kept.sort(([a],[b])=>a-b)
+}
+
+/** The same Markdown with `change` made to everything but its code. */
+export function changeProse(source:string,change:(text:string)=>string):string {
   let changed = '', at = 0
-  for (const [from,to] of kept.sort(([a],[b])=>a-b)) { changed += change(source.slice(at,from))+source.slice(from,to); at = to }
+  for (const [from,to] of markdownCodeRanges(source)) { changed += change(source.slice(at,from))+source.slice(from,to); at = to }
   return changed+change(source.slice(at))
+}
+
+
+/** Hide complete HTML comments in the rendered view only. Source line breaks
+ * remain intact for editable checklists; an escaped opener or code is literal.
+ * Other HTML is still displayed inertly by the React renderer. */
+export function hideMarkdownComments(source:string):string {
+  if (!source.includes('<!--')) return source
+  let ranges=markdownCodeRanges(source), cursor=0, output='', previous=0, rangeIndex=0, reparses=0
+  const hidden:[number,number][]=[]
+  while (cursor<source.length) {
+    const from=source.indexOf('<!--',cursor)
+    if (from<0) break
+    cursor=from+4
+    while (rangeIndex<ranges.length && ranges[rangeIndex]![1]<=from) rangeIndex++
+    const range=ranges[rangeIndex]
+    if (range && range[0]<=from) { cursor=range[1]; continue }
+    let slashes=0
+    for(let at=from-1;at>=0&&source[at]==='\\';at--) slashes++
+    if (slashes%2 || source[from+4]==='>' || source.slice(from+4,from+6)==='->') continue
+    const end=source.indexOf('-->',cursor)
+    if (end<0) break
+    const to=end+3, comment=source.slice(from,to)
+    output+=source.slice(previous,from)+comment.replace(/[^\r\n]/g,'')
+    previous=cursor=to
+    // If Markdown-looking content inside this comment affected code parsing,
+    // recompute the subsequent ranges from the masked source. Preserve offsets.
+    // Bound reparses for deliberately adversarial text; keep the remainder visible.
+    hidden.push([from,to])
+    let overlap=rangeIndex
+    while (overlap<ranges.length && ranges[overlap]![1]<=to) overlap++
+    if (ranges[overlap] && ranges[overlap]![0]<to) {
+      if (++reparses>16) break
+      let masked='', at=0
+      for(const [start,end] of hidden) { masked+=source.slice(at,start)+source.slice(start,end).replace(/[^\r\n]/g,' '); at=end }
+      ranges=markdownCodeRanges(masked+source.slice(at)); rangeIndex=0
+    }
+  }
+  return output+source.slice(previous)
 }

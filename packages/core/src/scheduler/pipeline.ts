@@ -207,10 +207,10 @@ export class Pipelines {
   }
 
   /** The caller holds the job's lock. */
-  begin(jobId: string, startedAt: string): { runId: string; steps: PipelineStep[] } {
+  begin(jobId: string, startedAt: string, withSteps = true): { runId: string; steps: PipelineStep[] } {
     const runId = randomUUID();
     return this.db.transaction(() => {
-      const { steps } = this.read(jobId);
+      const steps = withSteps ? this.read(jobId).steps : [];
       this.db.sqlite.prepare("INSERT INTO scheduler_open_runs (job_id, run_id, started_at) VALUES (?, ?, ?)").run(jobId, runId, startedAt);
       const add = this.db.sqlite.prepare("INSERT INTO scheduler_run_steps (run_id, position, job_id, step_id, step, state) VALUES (?, ?, ?, ?, ?, ?)");
       for (const [position, step] of steps.entries()) add.run(runId, position, jobId, step.id, JSON.stringify(step), step.enabled ? "waiting" : "off");
@@ -244,15 +244,16 @@ export class Pipelines {
     const left: typeof RUN_TEXTS[number] = restored ? "Not known. The backup was made before that." : "Not run, because the run ended before that.";
     this.db.sqlite.prepare("UPDATE scheduler_run_steps SET state = 'not_run', summary = ? WHERE run_id = ? AND state = 'waiting'").run(left, runId);
     const all = this.stepsOf(runId), steps = all.filter(({ state }) => state !== "off");
-    const head = `Finished steps: ${steps.filter(isDone).length} of ${steps.length}.`;
+    // Of a job without steps, nothing more is known.
+    const head = steps.length > 0 && `Finished steps: ${steps.filter(isDone).length} of ${steps.length}.`;
     this.close(job.id);
     return {
       id: runId, jobId: job.id, jobName: job.name, jobType: job.type, owner: job.owner, startedAt,
       // The last moment that is known.
       finishedAt: [startedAt, ...steps.flatMap(({ startedAt: from, finishedAt: to }) => [from, to])].filter((at) => at !== undefined).sort().at(-1)!,
       status: restored ? "stopped" : "error",
-      summary: [restored ? "This run was still going on when the backup was made that you restored." : "Solum was stopped or could not go on in the middle of this run.", head].join("\n"),
-      metrics: runMetrics(steps), steps: all.length,
+      summary: [restored ? "This run was still going on when the backup was made that you restored." : "Solum was stopped or could not go on in the middle of this run.", head].filter(Boolean).join("\n"),
+      metrics: runMetrics(steps), ...(all.length && { steps: all.length }),
     };
   }
 }

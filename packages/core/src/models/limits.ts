@@ -3,6 +3,7 @@ import type { SolumText } from "../texts.js";
 
 /** The windows that programs name in their output, with how long each one lasts. A name that is not here is not known, and gives no value. */
 export const WINDOW_MS = { five_hour: 5 * 3_600_000, seven_day: 7 * 86_400_000, seven_day_opus: 7 * 86_400_000, seven_day_sonnet: 7 * 86_400_000 };
+export const LIMIT_WINDOW_MS = WINDOW_MS;
 export type LimitWindow = keyof typeof WINDOW_MS;
 /** Whether a limit counts for one model of a program. Those that are only for some models name them. `model` is missing when the program chooses. */
 export const countsFor = (window: LimitWindow | undefined, model?: string): boolean => {
@@ -33,7 +34,7 @@ const REACHED = new Map<unknown, boolean>([["rejected", true], ["allowed", false
 
 const HOUR_MS = 3_600_000;
 /** No window is longer than a month, and one with a name resets within its length. The hour is for a clock that is not exact. */
-const furthest = (window?: LimitWindow) => (window ? WINDOW_MS[window] + HOUR_MS : 32 * 86_400_000);
+const furthest = (window?: LimitWindow) => (window ? LIMIT_WINDOW_MS[window] + HOUR_MS : 32 * 86_400_000);
 /** A time further away, or one that is over, is not a reset that Solum understands. */
 const resetTime = (ms: number, now: Date, window?: LimitWindow) => (ms > now.getTime() && ms < now.getTime() + furthest(window) ? { resetsAt: new Date(ms).toISOString() } : {});
 
@@ -141,7 +142,7 @@ CREATE TABLE IF NOT EXISTS model_limits (
 const SAME_WINDOW_MS = 5 * 60_000;
 
 /** A value this old says little about now, because the subscription can have been used elsewhere. */
-export const FRESH_MS = 3_600_000;
+export const LIMIT_READING_FRESH_MS = 3_600_000;
 const ROOM_PCT = 25;
 
 export interface ModelLimit extends LimitReading {
@@ -180,7 +181,7 @@ export class LimitLog {
         const reset = resetsAt ?? (row?.resets_at && row.resets_at > now.toISOString() ? row.resets_at : null);
         const same = row?.known_as && reset && Math.abs(Date.parse(row.known_as) - Date.parse(reset)) < SAME_WINDOW_MS;
         // A report that does not say whether the limit is reached leaves what was known, as long as it is about the same window.
-        const running = row && (row.resets_at ? row.resets_at > now.toISOString() && same : Date.parse(row.at) > Date.parse(reset ?? now.toISOString()) - (window ? WINDOW_MS[window] : 0));
+        const running = row && (row.resets_at ? row.resets_at > now.toISOString() && same : Date.parse(row.at) > Date.parse(reset ?? now.toISOString()) - (window ? LIMIT_WINDOW_MS[window] : 0));
         sqlite.prepare("INSERT OR REPLACE INTO model_limits (model, window, used_pct, reached, resets_at, known_as, at) VALUES (?, ?, ?, ?, ?, ?, ?)")
           .run(model, window, usedPct ?? null, Number(reached ?? Boolean(running && row.reached === 1)), reset, same ? row.known_as : reset, now.toISOString());
       }
@@ -191,7 +192,7 @@ export class LimitLog {
     return this.db.sqlite.prepare("SELECT * FROM model_limits ORDER BY model, window").all().flatMap((row) => {
       const window = row.window as string, at = row.at as string, age = now.getTime() - Date.parse(at);
       if (window && !isWindow(window)) return [];
-      const length = window ? WINDOW_MS[window as LimitWindow] : undefined;
+      const length = window ? LIMIT_WINDOW_MS[window as LimitWindow] : undefined;
       const left = row.resets_at === null ? undefined : Date.parse(row.resets_at as string) - now.getTime();
       const over = left === undefined ? length !== undefined && age >= length : left <= 0;
       const usedPct = row.used_pct as number | null, reached = row.reached === 1;
@@ -204,7 +205,7 @@ export class LimitLog {
         ...(row.resets_at !== null && { resetsAt: row.resets_at as string }),
         ...(row.known_as !== null && { knownAs: row.known_as as string }),
         // The last fifth of the window: an hour of five, and a day and a half of a week.
-        room: !over && !reached && usedPct !== null && usedPct <= 100 - ROOM_PCT && age >= 0 && age < FRESH_MS && left !== undefined && length !== undefined && left <= length / 5,
+        room: !over && !reached && usedPct !== null && usedPct <= 100 - ROOM_PCT && age >= 0 && age < LIMIT_READING_FRESH_MS && left !== undefined && length !== undefined && left <= length / 5,
       }];
     });
   }

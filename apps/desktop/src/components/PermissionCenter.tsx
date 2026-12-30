@@ -6,6 +6,7 @@ import { errorText } from '../i18n/said'
 import { nativeNotices } from '../nativeNotices'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
+import { AGENT_WAYS, agentWords } from './AgentAsks'
 import { RIGHTS } from './PairedDevices'
 import { Disclosure, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
 
@@ -48,6 +49,8 @@ const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 
 function useTexts(data: ViewProps['data']) {
   const { t, locale } = useI18n(), model = (id: string) => data.models.find(known => known.id === id)?.name ?? id
+  /** Of a change that an agent over MCP asked for. The log has a job by its id. */
+  const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target
   const title = (item: Pick<Item, 'kind' | 'name'>) => TITLES[item.kind] ? t(TITLES[item.kind]!) : item.name
   function what(item: Item): string[] {
     switch (item.kind) {
@@ -56,7 +59,7 @@ function useTexts(data: ViewProps['data']) {
       case 'mcp-tool': return [t(!item.readOnly ? 'It may change something.' : item.outside ? 'The server says that it changes nothing, but reaches outside.' : 'The server says that it changes nothing. Solum cannot check that.'),
         ...(item.exact ? [t('Only the exact call you allowed goes without a question. Any other call asks again.')] : [])]
       case 'agents': return [t('An agent that is connected over MCP can read memory, records, the timeline, meetings, usage and settings, and propose changes to memory. Those wait for your yes.')]
-      case 'agents-write': return [t('Such an agent can also add records, start a job of Solum and change how Solum looks.')]
+      case 'agents-write': return [t('Such an agent can also ask to add a record, run a job of Solum or change how Solum looks. Each change waits for your yes.')]
       case 'agents-http': return [t('Every program on this computer can connect there, and another computer through a tunnel. Without it, only agents that start solum-mcp themselves can.')]
       case 'inbox': return [t('Agents in the cloud can come in through a tunnel of yours, with a token. On this port there is only the inbox.')]
       case 'inbox-agent': return [t(item.level === 'off' ? 'The inbox is closed, or access for agents is off. The token counts again when that is on.' : 'It takes the tasks that you leave for it, and answers. It gets nothing else of Solum.')]
@@ -77,7 +80,7 @@ function useTexts(data: ViewProps['data']) {
     }
   }
   // With the year, because this can be long ago.
-  return { t, locale, title, what, time: (at: string) => new Date(at).toLocaleString(intlLocale(locale), { dateStyle: 'medium', timeStyle: 'short' }) }
+  return { t, locale, title, what, changeName, time: (at: string) => new Date(at).toLocaleString(intlLocale(locale), { dateStyle: 'medium', timeStyle: 'short' }) }
 }
 type Texts = ReturnType<typeof useTexts>
 
@@ -112,7 +115,7 @@ function Row({ item, recordedSince, texts, busy, takeBack, askAgain }: RowProps)
   </div>
 }
 
-const BY: Record<string, MessageKey> = { user: 'You', model: 'A model that uses your tools', mcp_http: 'An agent at the MCP address', mcp_stdio: 'An agent through solum-mcp', inbox: 'An agent through the inbox', device: 'A paired device', solum: 'Solum itself' }
+const BY: Record<string, MessageKey> = { user: 'You', model: 'A model that uses your tools', ...AGENT_WAYS, inbox: 'An agent through the inbox', device: 'A paired device', solum: 'Solum itself' }
 function eventOf({ event, level }: PermissionLogEntry): MessageKey {
   if (event === 'used') return 'Used'
   if (event === 'denied') return 'Refused'
@@ -123,7 +126,7 @@ function eventOf({ event, level }: PermissionLogEntry): MessageKey {
 }
 
 /** Read when the user opens it, and again when something was changed here. */
-function History({ changes, texts: { t, title, time } }: { changes: number; texts: Texts }) {
+function History({ changes, texts: { t, title, changeName, time } }: { changes: number; texts: Texts }) {
   const api = useApi(), [open, setOpen] = useState(false), [entries, setEntries] = useState<PermissionLogEntry[]>(), [next, setNext] = useState<number>(), [error, setError] = useState(''), newest = useRef(0)
   const load = (before?: number) => {
     const mine = ++newest.current
@@ -134,6 +137,7 @@ function History({ changes, texts: { t, title, time } }: { changes: number; text
   }
   useEffect(() => { if (open) load(); return () => { newest.current++ } }, [api, open, changes])
   const about = ({ subject, name, capability, target }: PermissionLogEntry) => {
+    if (capability === 'change_solum') return `${agentWords(t, subject.split(':')[1] as keyof typeof AGENT_WAYS, name)} ${changeName(target)}`
     if (capability) return [name, t(MAY[capability]), target === '*' ? t('Without a limit') : target].filter(Boolean).join(' · ')
     const kind = subject.split(':', 1)[0]!, known = Object.hasOwn(TITLES, kind) ? title({ kind: kind as Kind, name: '' }) : ''
     return [known, name].filter(Boolean).join(': ')
@@ -179,8 +183,9 @@ export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 're
   ]
   const items: Item[] = [...found?.permissions ?? [], ...own], toolsOf = (server: string) => items.filter((item): item is Permission => item.kind === 'mcp-tool' && item.server === server)
   const allowed = items.filter(item => item.kind !== 'mcp-tool' && !isRefusal(item))
-  const query = words.trim().toLocaleLowerCase(locale)
-  const fits = (item: Item): boolean => !query || [title(item), 'place' in item ? item.place : '', 'description' in item ? item.description : '', ...('people' in item ? item.people ?? [] : [])].some(text => text?.toLocaleLowerCase(locale).includes(query))
+  // The Finder keeps Korean names of folders in parts.
+  const plain = (text = '') => text.normalize('NFC').toLocaleLowerCase(locale), query = plain(words.trim())
+  const fits = (item: Item): boolean => !query || [title(item), 'place' in item ? item.place : '', 'description' in item ? item.description : '', ...('people' in item ? item.people ?? [] : [])].some(text => plain(text).includes(query))
   const nameOf = (item: Item) => item.name || title(item)
 
   /** The focus goes to what became of it, because its button is gone. */

@@ -1,5 +1,7 @@
 # Sync between your own devices
 
+**Prototype only.** Device sync is disabled in the grouped product; the API rejects all sync mutations and the daemon does not start a sync timer. Existing local and shared files are left intact, including after backup restoration. The design below describes the retained prototype, not a shipping capability.
+
 Settings, Advanced, Sync between your devices. It is off until you turn it on. Solum has no server and needs no account for it: your devices meet in a folder that something else brings to each of them, such as iCloud Drive, Dropbox, Syncthing or a network drive.
 
 ## What is synced

@@ -1,3 +1,6 @@
+import { GROK_COMPATIBILITY_NOTES } from "./models/grokCompatibilityText.js";
+export { GROK_COMPATIBILITY_NOTES };
+
 /**
  * What Solum itself says to the user from core and solumd. The code writes it in English, and so it is stored and sent to
  * agents. The app shows it in the user's language: an error by the key that comes with it, and the other texts by looking
@@ -45,6 +48,8 @@ export const RUN_TEXTS = [
   "The highlights are up to date.",
   "Compacted {notes} daily notes into {facts} highlights for owner review.",
   "{grounded}/{count} answers cited stored evidence. Rejected {rejected} untrusted sources.",
+  "{passed}/{count} saved cases passed.",
+  "{count} saved cases got no answer.",
   "Top 1 {top1}%, top 3 {top3}%, hit at 5 {hit5}% across {count} queries.",
   "Read {lines} lines in {notes} daily notes.",
   "Left out {count} repeated lines.",
@@ -122,7 +127,12 @@ export const STEP_TEXTS = [
   "Hit at 5",
   "Queries",
   "Answer & Provenance Eval",
-  "Has Solum Local answer about up to 12 stored pages, and measures how many answers cite what is stored. It also checks that content from outside cannot approve a change of memory.",
+  "Has Solum Local answer about up to 12 stored pages, and measures how many answers cite what is stored. It also checks that content from outside cannot approve a change of memory. After that it asks the cases that you saved from rated answers again, each with the model that you picked for it.",
+  "Your saved cases",
+  "The result of each saved case",
+  "Saved cases",
+  "Saved cases that passed",
+  "Saved cases without an answer",
   "Grounded answers",
   "Answers",
   "Untrusted rejected",
@@ -179,6 +189,9 @@ export const GATE_TEXTS = [
 
 /** The first line of an answer of Solum Local. The lines after it are the user's notes. */
 export const LOCAL_TEXTS = [
+  "No AI is connected yet. Connect one and I can answer.",
+  "Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.",
+  "None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.",
   "Created “{title}” with live One DB queries.",
   "From your workspace",
   "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.",
@@ -199,14 +212,21 @@ export const DASHBOARD_TEXTS = [
 
 /** About a model (`note`), a sign-in, an agent service (`description` and `configHint`) and the capture. */
 export const NOTE_TEXTS = [
+  ...Object.values(GROK_COMPATIBILITY_NOTES),
+  "This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in.",
+  "Grok's account status could not be checked. Solum did not start sign-in.",
+
   "Picks for each message and says why. It may ask {models}.",
   "None of the models Auto may ask is available.",
   "Picks by what is left of your subscriptions and when that expires, and says why. It may ask {models}.",
   "Auto picks how strong a model answers, and Quota picks whose. It may ask {models}.",
-  "Offline workspace search and live dashboards.",
+  "Offline workspace tools; no language model.",
   "Command unavailable on PATH.",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.",
-  "Installed, but Solum cannot use it yet.",
+  "Installed, but Solum does not ask it yet: no documented way was found to run it locked down, without your plugins and hooks.",
+  "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that the provider keeps nothing of them and does not train on them.",
+  "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they are kept for 30 days and not used for training.",
+  "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.",
   "Installed but not running. Open Ollama to use its models.",
   "Installed. Running state has not been checked.",
   "Running, but no model is downloaded yet.",
@@ -217,15 +237,27 @@ export const NOTE_TEXTS = [
   "{name} is signed in.",
   "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.",
   "{name} did not say whether an account is signed in. An older version may not be able to.",
-  "Connect to Solum over MCP. An optional Tailscale SSH bridge supports a remote VM.",
-  "Connect an external agent through MCP or an HTTP webhook.",
-  "Provide the endpoint URL and authentication settings.",
+  "Pickle supports scheduling; Solum provides a scoped inbox setup guide, not a verified provider API.",
+  "Muse supports user-created connectors; Solum provides a scoped inbox setup guide, not a verified provider API.",
+  "Register your own HTTPS or MCP agent. It can access only its assigned inbox tasks.",
+  "Dots accepts tasks by owner email. Solum has no verified direct Dots API or automatic email handoff.",
+  "No verified Grok Bot-specific connection. A generic MCP or SSH bridge is not a Grok account connection.",
+  "No sign-in or message is sent by Solum.",
+  "Register the agent in the scoped inbox below. An authenticated check-in is not proof of a live session.",
   "Native capture is not available in this build. Preferences are kept, but nothing is recorded.",
   "Capture is not planned for platform \"{platform}\".",
 ] as const;
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
 export const ERROR_TEXTS = [
+  "The selected model or Fast mode is no longer available. No request was sent.",
+  "This model does not support the selected thinking level. No request was sent.",
+  "The selected model is no longer in the provider catalog. No request was sent.",
+  "The selected Antigravity model already specifies its listed mode. No request was sent.",
+  "The model executable changed after catalog verification. No request was sent.",
+  "Fast requires an explicit supported named model. No request was sent.",
+  ...Object.values(GROK_COMPATIBILITY_NOTES),
+
   // models/routing.ts: why a model was asked. The first two are above as well, for what earlier versions of Solum have stored.
   "Your choice for {task}.",
   "First available in your list for {task}.",
@@ -258,6 +290,7 @@ export const ERROR_TEXTS = [
   "Maximum",
   // models/routing.ts
   "It is no longer in your list.",
+  "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",
   "It is not available.",
   "This month's budget of ${limit} is used up.",
@@ -286,6 +319,8 @@ export const ERROR_TEXTS = [
   "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
   "Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself.",
   "Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.",
+  "The memory or model settings changed while the answer was being prepared. Nothing more was sent.",
+  "Another model would receive the message. Nothing more was sent.",
   "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
   "Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.",
   "This goes out with words that you exclude, so Solum does not send it by itself.",
@@ -304,9 +339,15 @@ export const ERROR_TEXTS = [
   "Solum could not reach the service of {name}. {reason}",
   "The {command} command was not found on PATH.",
   "It returned no answer.",
+  "It used a tool although it has none here, so its answer was thrown away.",
+  "It reported something that Solum does not know, so its answer was thrown away.",
+  "It wrote more than Solum can take in, so it was stopped.",
   "It stopped with exit code {code}.",
   "It returned no answer ({status}).",
   "Solum cannot run the model \"{model}\".",
+  // models/answerEvalCases.ts
+  "This answer has changed since you rated it. Rate it again first.",
+  "There are {count} saved cases already. Delete one first.",
   "{name} did not answer within {seconds} seconds.",
   "{name} was stopped.",
   "{name}: {reason}",
@@ -315,6 +356,33 @@ export const ERROR_TEXTS = [
   "Ollama did not answer within 60 seconds.",
   "Ollama has no model \"{model}\". Download it with: ollama pull {model}",
   "\"{model}\" runs on Ollama's servers, not on this computer.",
+  // models/localModels.ts and the downloads of solumd
+  "What answers at {address} is not Ollama, or a version that Solum does not know.",
+  "There is not enough free space for this model.",
+  "This model needs a newer version of Ollama. Update Ollama, then try again.",
+  "{host} has no model \"{model}\". Check the name and what stands behind the colon.",
+  "Ollama could not reach {host}. Check the internet connection, then go on.",
+  "Ollama has said nothing new for {minutes} minutes, so Solum has stopped this download.",
+  "Ollama ended the download before all of it was there.",
+  "Ollama says that it is done, but the model is not in its list.",
+  "A size check can start downloading before Ollama reports the size. Allow this initial pull first.",
+  "Deleting Ollama models is unavailable until Solum can verify active conversation and Task model use.",
+  "Ollama runs on another computer. Get and delete its models there.",
+  "Ollama does not say which models are loaded, so Solum does not know whether this one is in use. Nothing was deleted.",
+  "Stale list: this model is loaded now, so something may be using it. Nothing was deleted. Ollama lets go of it some minutes after its last use.",
+  "Stale request: this download began at another Ollama ({address}) than the one that Solum asks now. Take it off the list and get the model again.",
+  "Stale list: this model has changed or is gone since you looked. Nothing was deleted.",
+  "This model is not on this computer, so there is nothing to delete here.",
+  "Ollama did not say whether the model was deleted. Look at the list again.",
+  "Give only the name of the model, such as gemma3:4b, and no web address.",
+  "This is not a name that Ollama knows, such as gemma3:4b.",
+  "The first part of this name would be another server, and it is not the public name of one. Solum gets nothing from there.",
+  "This name leads to another server than Ollama's: {host}. Nothing was downloaded. Allow that server first.",
+  "Stale request: this model is being downloaded already.",
+  "Stale request: this download has changed meanwhile. Look at it again.",
+  "Stale request: {count} models are being downloaded. Wait until one of them has ended.",
+  "This model is being downloaded. Stop that first.",
+  "The settings of this workspace use this model. Choose another one there first, then delete it.",
   // settings
   "\"{name}\" is not a name of a model that Solum can pass on. Use letters, digits and . _ : / - only.",
   "Claude can charge for {name} beyond your subscription, so Auto and Quota do not use it.",
@@ -447,6 +515,9 @@ export const ERROR_TEXTS = [
   "The server does not offer prompts.",
   "The server does not support protocol version {version}.",
   "The server needs something that Solum cannot give.",
+  "The server spoke MCP {version} before and does not any more. Look at it again under Connections.",
+  "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.",
+  "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.",
   "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.",
   "Enter the address of BlueBubbles Server, such as http://127.0.0.1:1234.",
   "Use an address on this computer, or one that starts with https.",
@@ -511,6 +582,7 @@ export const ERROR_TEXTS = [
   "There is no such backup.",
   "This backup is damaged: its database is not sound.",
   "This backup cannot be opened: {path} is not a file that Solum has encrypted.",
+  "Windows cannot hold a file with this name, so this backup can be restored only on a Mac or on Linux: {path}",
   "The folder for backups cannot be used: {reason}",
   "This backup is damaged: {path} is missing.",
   "This backup is damaged: {path} is not what it was.",
@@ -534,6 +606,8 @@ export const ERROR_TEXTS = [
   "Another memory is in use now, or it was connected again. Nothing is shown from it yet.",
   // memory pages
   "This page was changed elsewhere while it was open here. Nothing was saved.",
+  "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}",
+  "This page or folder of the memory cannot be read: {path}",
   "This is not a page of this memory: {path}",
   "This memory is read-only in Solum.",
   "This page is too large to save here.",
@@ -542,6 +616,7 @@ export const ERROR_TEXTS = [
   "This picture is too large to show.",
   "This file is not a picture that Solum can show.",
   "This chat was deleted while Solum was answering.",
+  "This note was changed since it was saved, so it was not removed. Open it to delete it.",
   "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.",
   "A quote in the command is not closed.",
   "Give it a name with 80 characters at most.",
@@ -562,8 +637,12 @@ export const ERROR_TEXTS = [
   "Stale tool: the server says something else about it now. Look at it again.",
   "Only a tool that says it changes nothing can be used without a question.",
   "The job was switched off while this backup was made, so it was thrown away.",
+  "Solum was stopped while this backup was made, so it was thrown away.",
   "It is still allowed, or was allowed again at the same moment. Look at it again.",
   "It has changed since you saw it, so it was not taken back. Look at it again.",
+  "This does not wait any more, so nothing was done.",
+  "It has changed since you saw it, so nothing was done. Look at it again.",
+  "Job is not started any more, because Solum is closing.",
   "Only for the exact call that was shown can a tool that acts be allowed without a question.",
   "This server was removed meanwhile.",
   "The saved secret is gone. Remove this server and add it again.",
@@ -572,6 +651,23 @@ export const ERROR_TEXTS = [
   "The sign-in at this server has ended. Sign in again under Connections.",
   "You are signed out of this server. Sign in again under Connections.",
   "Could not reach {host}.",
+  "Write the address of the calendar, such as https://example.com/calendar.ics.",
+  "Leave the name and the password out of the address. There are fields for them.",
+  "Solum reads calendars only over https, or from this computer.",
+  "The server's answer is damaged, so Solum has not used it.",
+  "{host} sends Solum on to {other}. Your password goes only to an address that you wrote. If you trust that one, write it yourself.",
+  "{host} sends Solum around in a circle.",
+  "{host} did not accept the name or the password. iCloud and Fastmail want a password that you make there for one app.",
+  "{host} answered with the error {status}.",
+  "{host} does not answer like a calendar server.",
+  "This calendar has more events than Solum can take in.",
+  "This calendar is connected already.",
+  "Write your name at the calendar server and its password.",
+  "Solum cannot use this name or password.",
+  "The address of this calendar is not on this computer, such as after a backup was restored. Enter it again.",
+  "The password of this calendar is not on this computer, such as after a backup was restored. Enter it again.",
+  "Stale choice: this calendar was changed elsewhere. Look at it again.",
+  "What is at this address is not a calendar that Solum can read.",
   "Nobody came back from the sign-in in time.",
   "Solum can sign in only at a server with https or on this computer, and only without an access token of your own.",
   "Switch this server on before you sign in.",
@@ -649,6 +745,7 @@ export const ERROR_TEXTS = [
   "An agent in the cloud cannot reach this address. It needs a public name, such as the one that your tunnel shows.",
   "Choose a port from 1024 to 65535 that Solum does not use for something else.",
   "Another program uses port {port}. Choose another one.",
+  "The inbox opens only with the exact port and address that you were shown. Look at them again and say yes.",
   "Another program has port {port} now, and a public address may still lead there. Switch that address off at once where you opened it, because Solum cannot do that. Then give your agents new tokens.",
   "Solum could not start the small program that keeps port {port} when Solum ends. So the inbox is closed there. Switch it on again to try once more.",
   "Solum could not start the small program that keeps port {port} when Solum ends. An address may only lead to a port that is kept, so nothing was changed. Try it again.",
@@ -829,6 +926,8 @@ export const ERROR_TEXTS = [
   "Stale request: an export of everything is running already.",
   "Stale request: this export has ended, and another one may be running.",
   "Stale list: something is in another place since you looked. Look at the list again.",
+  "Stale list: what Solum has added to other programs, or a file of theirs, has changed since you looked. So nothing was taken out now. Look at the list again.",
+  "There is nothing here that Solum can take out.",
   "This is not Solum's to remove, or nothing is there.",
   // Sync between the user's own devices. See sync/folderSync.ts.
   "The sync folder must be a whole path to a folder that is there.",
@@ -848,7 +947,8 @@ export const ERROR_TEXTS = [
   "Not everything of this device was read yet, so its files stay.",
 ] as const;
 
-export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...STEP_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;
+/** Categories overlap (a note may also be a typed error). The vocabulary enumerates each key once. */
+export const SOLUM_TEXTS = Object.freeze([...new Set([...PICK_TEXTS, ...RUN_TEXTS, ...STEP_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const)]);
 
 /** One of the errors, before it is put into words. What is put in is shown as it is, unless it is such a text itself. */
 export interface SolumText {

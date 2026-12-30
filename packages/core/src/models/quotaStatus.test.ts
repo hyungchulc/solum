@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync, chmodSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, chmodSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agyQuota, codexQuota, refreshQuotaStatus } from "./quotaStatus.js";
@@ -43,12 +43,16 @@ describe("reported subscription quota",()=>{
         else if(m.method!=="initialized")process.exit(9);
       });`);
     install("agy", `const args=process.argv.slice(2).join(" ");if(args==="login --status")process.exit(0);if(args!=="usage --json")process.exit(9);console.log(${JSON.stringify(JSON.stringify(agy))});`);
-    install("claude", 'process.exit(process.argv.slice(2).join(" ")==="auth status"?0:9)');
+    install("claude", `require("node:fs").appendFileSync(${JSON.stringify(join(dir,"claude-started"))},"x");process.exit(process.argv.slice(2).join(" ")==="auth status"?0:9)`);
     install("grok", 'process.exit(1)');
     const results=await refreshQuotaStatus();
     expect(results.find(x=>x.model==="codex")).toMatchObject({supported:true,signedIn:true,readings:[{window:"five_hour",usedPct:32},{window:"seven_day",usedPct:71}]});
     expect(results.find(x=>x.model==="agy")).toMatchObject({supported:true,signedIn:true,readings:[{window:"seven_day"},{window:"five_hour"}]});
     expect(results.find(x=>x.model==="claude")).toMatchObject({supported:false,signedIn:true,readings:[]});
     expect(JSON.stringify(results)).not.toContain("PRIVATE");
+    const automatic=await refreshQuotaStatus(undefined,{supportedOnly:true});
+    expect(automatic.map(x=>x.model)).toEqual(["codex","agy"]);
+    expect(automatic.every(x=>x.signedIn===true&&x.supported&&x.readings.length)).toBe(true);
+    expect(readFileSync(join(dir,"claude-started"),"utf8")).toBe("x");
   });
 });

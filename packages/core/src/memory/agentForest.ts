@@ -7,6 +7,7 @@ import type {
 import { validatePath } from "./memoryForest.js";
 import { isBy, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
+import { plain } from "./ranking.js";
 import { told } from "../texts.js";
 
 /** Runs `forest <args>` and resolves to the JSON it printed. Rejects when the forest refuses. */
@@ -169,24 +170,26 @@ export class AgentForestAdapter implements MemoryAdapter {
     };
   }
 
-  async search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}): Promise<MemorySearchHit[]> {
+  async search(query: string, options: { limit?: number; layer?: MemoryLayer; only?: (path: string) => boolean } = {}): Promise<MemorySearchHit[]> {
+    // The program of the forest ranks and cuts over all pages, and what comes back would tell of the others.
+    if (options.only) return [];
     const limit = Math.max(0, options.limit ?? 20);
-    const tokens = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu))];
+    const tokens = [...new Set(plain(query).match(/[\p{L}\p{N}]+/gu))];
     if (!tokens.length || !limit) return [];
     // Ask for more than needed: raw lanes and other layers are dropped below.
-    const { results } = await this.ask(["search"], query, ["--limit", String(limit * 4)]);
+    const { results } = await this.ask(["search"], query.normalize("NFC"), ["--limit", String(limit * 4)]);
     const hits: { hit: MemorySearchHit; section: Section; at: number }[] = [];
     for (const [rank, { path, sections }] of results.entries()) {
       const layer = layerOf(path);
       if (!layer || (options.layer && layer !== options.layer)) continue;
       const weight = (section: Section) => {
-        const text = section.text?.toLowerCase() ?? "";
+        const text = plain(section.text ?? "");
         return (section.status ? 0 : 1000) + tokens.filter((token) => text.includes(token)).length;
       };
       const best = sections.reduce<Section | undefined>((a, b) => (a && weight(a) >= weight(b) ? a : b), undefined);
       if (!best) continue;
       const lines = (best.text ?? "").split(/\r?\n/);
-      const score = (line: string) => line.startsWith("<!--") ? 0 : tokens.filter((token) => line.toLowerCase().includes(token)).length;
+      const score = (line: string) => line.startsWith("<!--") ? 0 : tokens.filter((token) => plain(line).includes(token)).length;
       // On a tie, a line of text says more than the heading above it.
       const value = (line: string) => score(line) * 2 + (/^(#|\s*$)/.test(line) ? 0 : 1);
       const at = lines.reduce((a, line, i) => (value(line) > value(lines[a]!) ? i : a), 0);
@@ -295,14 +298,14 @@ export class AgentForestAdapter implements MemoryAdapter {
   /** `full` when the forest gave as many pages as it was allowed to, so there can be more. */
   private async dated(since: string, until: string, pages: number, { subject: about, author, onAuthors, signal }: NonNullable<Parameters<MemoryAdapter["timeline"]>[0]>) {
     const { results } = await this.ask(["timeline", "query"], `${since}..${until}`, ["--limit", String(pages)], signal);
-    const subject = about?.toLowerCase();
+    const subject = about && plain(about);
     const entries: MemoryTimelineEntry[] = [];
     for (const { path, sections } of results) {
       const layer = layerOf(path);
       if (!layer) continue;
       const add = (date: string, excerpt: string, authors: string[]) => {
         if (date < since || date > until || !isDay(date)) return;
-        if (subject && !`${path} ${excerpt}`.toLowerCase().includes(subject)) return;
+        if (subject && !plain(`${path} ${excerpt}`).includes(subject)) return;
         entries.push({ date, path, title: pageOf(path), layer, excerpt: excerpt.slice(0, 280), authors });
       };
       for (const { text = "", why = [] } of sections) {

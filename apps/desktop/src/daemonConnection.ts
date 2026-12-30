@@ -4,7 +4,9 @@ import { initializeI18n, translate } from './i18n'
 export const usesManagedDaemon = () =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window && !import.meta.env.DEV
 
-export type ManagedStatus = { state:'starting'|'ready'|'unavailable'; reason?:'not-bundled'|'startup-failed'|'exited'|'unsupported' }
+const reasons=['not-bundled','startup-failed','workspace-unavailable','port-unavailable','launch-timeout','launch-rejected','child-exited','child-state-unknown','health-unavailable','health-proof-rejected','health-response-invalid','health-proof-timeout','health-connect-unavailable','health-handshake-unavailable','health-proof-setup-unavailable','health-proven-stream-unavailable','health-proven-request-failed','health-proven-stream-timeout','health-admission-rejected','health-timed-out','exited','unsupported'] as const
+export type ManagedReason=(typeof reasons)[number]
+export type ManagedStatus = { state:'starting'|'ready'|'unavailable'; reason?:ManagedReason }
 const unavailable:ManagedStatus={state:'unavailable'}
 let status:ManagedStatus=unavailable, generation=0, statusCheck=0
 const listeners=new Set<()=>void>(), pending=new Set<()=>void>()
@@ -28,17 +30,18 @@ function publish(next:ManagedStatus) {
 }
 export function resetManagedDaemon() { statusCheck++;publish(unavailable) }
 const invokeNative=async()=> (await import('@tauri-apps/api/core')).invoke
-const reasons=['not-bundled','startup-failed','exited','unsupported'] as const
 function checkedStatus(value:unknown):ManagedStatus {
   if(!value||typeof value!=='object'||Object.keys(value).some(key=>key!=='state'&&key!=='reason'))return unavailable
   const {state,reason}=value as Partial<ManagedStatus>
   if(state!=='starting'&&state!=='ready'&&state!=='unavailable')return unavailable
-  if(reason!==undefined&&!reasons.includes(reason))return unavailable
+  if(reason!==undefined&&(state!=='unavailable'||!reasons.includes(reason)))return unavailable
   return {state,...(reason!==undefined&&{reason})}
 }
 /** Status contains no endpoint or credential. A missing/failed native method remains closed. */
+let retryInFlight:Promise<void>|undefined
 export async function refreshManagedDaemon():Promise<void> {
   if(!usesManagedDaemon())return
+  if(retryInFlight)return retryInFlight
   const mine=++statusCheck
   let timer:ReturnType<typeof setTimeout>|undefined
   try {
@@ -49,6 +52,24 @@ export async function refreshManagedDaemon():Promise<void> {
     if(mine===statusCheck)publish(checkedStatus(result))
   }catch{if(mine===statusCheck)publish(unavailable)}
   finally{clearTimeout(timer)}
+}
+
+/** Explicit main-window retry. Native refuses a live or already starting
+ * host, and repeats its owned launch / receipt / proof with a new secret. */
+export function retryManagedDaemon():Promise<void> {
+  if(retryInFlight)return retryInFlight
+  if(!usesManagedDaemon()||status.state!=='unavailable')return Promise.resolve()
+  const mine=++statusCheck
+  publish({state:'starting'})
+  let timer:ReturnType<typeof setTimeout>|undefined
+  const attempt=Promise.race([
+    invokeNative().then(invoke=>invoke<unknown>('managed_daemon_retry')),
+    new Promise<unknown>(resolve=>{timer=setTimeout(()=>resolve(unavailable),2500)}),
+  ]).then(value=>{if(mine===statusCheck)publish(checkedStatus(value))})
+    .catch(()=>{if(mine===statusCheck)publish(unavailable)})
+    .finally(()=>{clearTimeout(timer);if(retryInFlight===attempt)retryInFlight=undefined})
+  retryInFlight=attempt
+  return attempt
 }
 
 export type ManagedMethod='GET'|'POST'|'PUT'|'PATCH'|'DELETE'

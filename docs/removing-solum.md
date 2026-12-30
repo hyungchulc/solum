@@ -1,10 +1,23 @@
 # Removing Solum
 
-Settings, Advanced, Prepare to remove Solum. It shows every place on this computer where this Solum has stored something, and makes a plan for the ones that you choose. **Solum deletes nothing.** solumd runs in the workspace that would go, and a wrong path here would take data that nobody can bring back. So you move things to the trash of the system yourself, after you have quit Solum.
+Settings, Advanced, Prepare to remove Solum. It shows every place on this computer where this Solum has stored something, and makes a plan for the ones that you choose. **Solum deletes none of its own data.** solumd runs in the workspace that would go, and a wrong path here would take data that nobody can bring back. So you move things to the trash of the system yourself, after you have quit Solum.
 
 1. Take your data with you: [export everything](notes-import-export.md#everything), or make a [backup](backups.md).
 2. Press "Look for everything". Only what is really there is listed, with its path and size.
-3. Choose, and press "Show the plan". Copy it, because you need it when Solum is closed. When something is in another place by then, there is no plan, and you look again.
+3. Take out [what Solum has added to other programs](#what-solum-has-added-to-other-programs), as long as Solum is still there.
+4. Choose, and press "Show the plan". Copy it, because you need it when Solum is closed. When something is in another place by then, there is no plan, and you look again.
+
+## What Solum has added to other programs
+
+[Extensions](security.md#extensions-settings-files-of-other-programs) that you installed stand in the settings of Claude Code, Codex, Cursor, Grok, Gemini CLI, Antigravity and OpenCode, and skills in their folders. The first list names each one with its program and its file. "Take all of these out" takes out exactly these, and nothing else:
+
+- The yes is for the list on the screen. When you, another window or another program has changed one of the entries or files since, nothing is taken out, and you see the list as it is now.
+- An entry that was changed after Solum wrote it is yours, and stays. So does one in a file that Solum cannot read, that is gone, or that is behind another link than before. For Claude Code its own command makes the change, so without that command its entries stay too. Each is listed with the reason.
+- The rest of a file stays as it is, with its comments. Where Solum had to make the list of servers first, an empty one stays. Claude Code writes its file in its own way.
+- Each one is a try of its own. When one fails, the app says which and why, and the next press goes on with what is left.
+- A copy of each settings file from before is in `config-copies` in the workspace. When you remove the workspace, it goes too.
+
+Solum keeps its own list of extensions, and what the chat of Solum uses. Do this before you remove the workspace, because only the workspace knows which entries are Solum's.
 
 ## What is listed
 
@@ -12,9 +25,10 @@ Settings, Advanced, Prepare to remove Solum. It shows every place on this comput
 | --- | --- |
 | The workspace (`~/.solum`, or the folder that you chose), by what is in it: records and chats, files, memory, passwords, what a restore has set aside, and files for Solum's own work | Yours to choose. The whole folder only when nothing else is in it. Otherwise the plan names what is Solum's one by one, and what stays |
 | Backups of this workspace in the folder that is set now, and ones that were cut off | Yours to choose, when the manifest or the database in them names this workspace. Those of other workspaces, and ones that cannot be read, stay. What was cut off and does not say whose it is, also an export, is listed as "not sure whose" and is in no plan. Encrypted backups name their workspace in `manifest.json`, which is not encrypted, so this needs no passphrase. The app counts them and says, in the plan too, that without the passphrase that was set when one was made nobody can open it |
-| The files of this device in the [sync folder](sync.md) | Yours to choose. Turning sync off can remove them too. The files of your other devices and the key there stay |
+| The files of this device in the [sync folder](sync.md) | The grouped build keeps prior shared sync files untouched; they are not in an automatic removal plan. |
 | What the system keeps for the app under `dev.solum.app` or `solum-desktop`, such as WebKit, Caches and Preferences in the Library of a Mac, `AppData` on Windows, and `~/.local/share`, `~/.cache` and `~/.config` on Linux | Yours to choose, with a command for the trash |
 | Temporary folders with a name that Solum gives (`solum-model-`, `solum-plugin-`, `solum-memory-check-`, `solum-retrieval-eval-`, `solum-answer-adapter-`), such as ones that a crash has left | They stay. Anybody can name a folder so, and nothing in one proves who made it, so the app only names them as "not sure whose". The system clears its temporary folder by itself after a while |
+| Private speech work folders (`.solum-speech-XXXXXX` in this workspace, or older `solum-speech-XXXXXX` in system temp, including `/private/tmp` on macOS) | Normal completion removes only the exact owned copy. A crash can leave plaintext recording audio; Solum lists these folders as uncertain, never auto-deletes them and never includes the whole workspace in a removal plan while one remains. Stop Solum and verify the folder belongs to your interrupted session before removing it manually. |
 | `.solum-meta` in a memory folder that you connected: proposals, and what pages were before | Yours to choose. The pages stay |
 | Memory folders and plugins that you connected, a Memory Forest in which Solum is an agent, another workspace of Solum in the usual place, and the program itself | They stay, always |
 | On a Mac, passwords of messengers and tool servers in the keychain, under `com.solum.credentials` | Disconnecting them in Connections deletes them. The app says how many are there, and in which keychain |
@@ -24,7 +38,7 @@ What you connected wins over everything else here. A place that has a memory fol
 
 The plan has a command only for what holds no work of yours and is Solum's beyond doubt. It moves things to the trash (`mv` on a Mac, `gio trash` on Linux, the recycle bin on Windows), and Solum never runs it.
 
-Beyond that, Solum adds no login item. It changes the configuration of another program only when the user adds or removes an extension there, and those files are listed as the user's own, with its entries in them, which Connections takes out. The shortcut for [quick capture](native-quick-capture.md) in every app is off until you turn it on, and the system has it only while Solum runs. `packages/core/src/removal/places.test.ts` checks the code for this. Another test lets a real solumd work on a computer of its own and compares every file that it made with the list. A change that writes somewhere else has to add that place.
+Beyond that, Solum adds no login item. It changes the configuration of another program only when the user adds or removes an extension there, and those files are listed as the user's own, with its entries in them, which go with the button above or one by one in Connections. The shortcut for [quick capture](native-quick-capture.md) in every app is off until you turn it on, and the system has it only while Solum runs. `packages/core/src/removal/places.test.ts` checks the code for this. Another test lets a real solumd work on a computer of its own and compares every file that it made with the list. A change that writes somewhere else has to add that place.
 
 When the [inbox for agents](integrations/agent-inbox.md) has an address of a tunnel of your own, take the address out and stop the tunnel before you quit Solum. Otherwise a small program goes on keeping the port of the inbox and refusing everybody there, until the computer is switched off.
 

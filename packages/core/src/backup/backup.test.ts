@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { McpServers } from "../adapters/mcpServers.js";
+import { Calendars } from "../calendar/calendars.js";
 import { PermissionStore } from "../security/permissions.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
@@ -161,6 +163,27 @@ describe("a backup", () => {
     expect(counts).toMatchObject({ attachments: 0, memoryFiles: 1 });
     expect(leftOut).toContainEqual(expect.stringMatching(/^uploads\//));
     if (process.platform !== "win32") expect(leftOut).toContain("memory-forest/outside");
+  });
+
+  it.runIf(process.platform !== "win32")("comes back with a page whose name has a colon or a backslash, as Finder and other editors write them", async () => {
+    const odd = ["memory-forest/04-stm/10:12 회의.md", "memory-forest/04-stm/a\\..\\b.md"];
+    for (const path of odd) page(path, `# ${path}`);
+    const backup = await createBackup(db, folder);
+    expect(await listBackups(db, folder)).toEqual([backup]);
+    expect(await verifyBackup(db, folder, backup.name)).toEqual(backup);
+    await prepareRestore(db, folder, backup.name);
+    for (const path of odd) rmSync(join(workspace, path));
+    expect(await restart()).toMatchObject({ done: true });
+    expect(odd.map((path) => readFileSync(join(workspace, path), "utf8"))).toEqual(odd.map((path) => `# ${path}`));
+    // On Windows a colon opens a stream and a backslash another folder, so nothing of it is touched there, and it is not called damaged.
+    const system = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...system, value: "win32" });
+    try {
+      expect(await listBackups(db, folder)).toEqual([{ name: backup.name, problem: expect.stringMatching(/^Windows cannot hold .*10:12 회의\.md$/), text: expect.anything() }]);
+      await expect(prepareRestore(db, folder, backup.name)).rejects.toThrow(/^Windows cannot hold/);
+    } finally {
+      Object.defineProperty(process, "platform", system);
+    }
   });
 
   it("lets no damaged one push out the last good one, and removes none that is damaged", async () => {
@@ -575,6 +598,7 @@ describe("a restore", () => {
     };
     db.setSetting(CONNECTED_DIRS_KEY, { "llm-wiki": "/mine/wiki", "memory-forest": "/theirs/forest" });
     db.setSetting(FOREST_AGENT_KEY, { dir: "/theirs/forest", id: "solum" });
+    db.setSetting(MODEL_DOWNLOADS_KEY, [{ id: "a", state: "running" }]);
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
     const { name } = await createBackup(db, folder);
@@ -585,12 +609,16 @@ describe("a restore", () => {
     expect(await restart()).toMatchObject({ done: true, foldersLeftOut: ["/theirs/forest"], jobsOff: ["b", "backup"] });
     expect(db.getSetting(CONNECTED_DIRS_KEY)).toEqual({ "llm-wiki": "/mine/wiki" });
     expect(db.getSetting(FOREST_AGENT_KEY) ?? null).toBeNull();
+    expect(db.getSetting(MODEL_DOWNLOADS_KEY) ?? null).toBeNull();
     expect(getSettings(db).advanced.backupDir).toBe(folder);
     expect(db.sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all()).toEqual([{ id: "a" }]);
   });
 
   it("keeps off what the user has switched off here since, and lets no tool go on without a question", async () => {
     void new McpServers(db);
+    const calendars = () => new Calendars(db, () => ({ excludeApps: [], excludeNotifications: { apps: [], keywords: [] } })).list();
+    void calendars();
+    db.sqlite.exec("INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'file', 1, '', NULL, 0, '2026-01-01', NULL)");
     const tools = [{ name: "send", mode: "free", warned: true }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
     db.sqlite.prepare("INSERT INTO mcp_servers (id, name, secrets, enabled, tools, last_check) VALUES ('m', 'Mail', '[]', 1, ?, '{\"ok\":true}')").run(JSON.stringify(tools));
     updateSettings(db, { models: { defaultProvider: "claude", routingMode: "auto" }, connections: { repriseCaptureEnabled: true }, privacy: { privateNames: ["Heron"] } });
@@ -605,6 +633,19 @@ describe("a restore", () => {
     expect(privacy).toMatchObject({ privateMode: true, privateLocalOnly: false, privateNames: ["Fern", "Heron"] });
     expect(new McpServers(db).get("m")).toMatchObject({ enabled: false, tools: [{ name: "send", mode: "ask" }, { name: "find", mode: "ask" }, { mode: "ask" }, { mode: "off" }] });
     expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("warned");
+    expect(calendars()).toMatchObject([{ name: "Team", enabled: false }]);
+  });
+
+  it("keeps explicitly allowed settings when the prior database is readable, but treats an unreadable consent setting as off", async () => {
+    updateSettings(db, { connections: { mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "auto", defaultProvider: "claude" }, privacy: { homeLocalOnly: false, homeWebSearch: true } });
+    const { name } = await createBackup(db, folder);
+    // The malformed stored value must not count as consent, even when its ordinary default is enabled.
+    db.sqlite.prepare("UPDATE settings SET value = ? WHERE key = 'connections.mcpServerEnabled'").run('"unreadable"');
+    await prepareRestore(db, folder, name);
+    const restored = await restart();
+    expect(restored).toMatchObject({ done: true });
+    expect(restored?.consentReset).toBeUndefined();
+    expect(getSettings(db)).toMatchObject({ connections: { mcpServerEnabled: false, mcpHttpEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "auto", defaultProvider: "claude" }, privacy: { homeLocalOnly: false, homeWebSearch: true } });
   });
 
   it("brings back no rule that allows something, and keeps every refusal, of the backup and of now", async () => {

@@ -33,7 +33,7 @@ it('opens the inbox only after saying what can be reached then',async()=>{
   fireEvent.change(group.getByLabelText('Port on this computer'),{target:{value:'40000'}})
   api.changeInbox.mockResolvedValueOnce({door:{...door,enabled:true,open:true,port:40000,refused:3},agents:[]})
   await click('Open the inbox')
-  expect(api.changeInbox).toHaveBeenCalledExactlyOnceWith({enabled:true,port:40000})
+  expect(api.changeInbox).toHaveBeenCalledExactlyOnceWith({enabled:true,port:40000,url:''})
   screen.getByText('The inbox is open'); screen.getByText('tailscale funnel --bg 40000'); screen.getByText(/since Solum started: 3/)
   api.inboxTunnels.mockResolvedValueOnce({tunnels:[{program:'tailscale',state:'ready',address:'https://mac.tail1.ts.net'},{program:'cloudflared',state:'missing'}]})
   expect(api.inboxTunnels).not.toHaveBeenCalled()
@@ -50,25 +50,42 @@ const HOST = 'https://mac.tail1.ts.net', listens = {...door,enabled:true,open:tr
 const funnel = {address:HOST}
 const at = '2026-12-01T00:00:00Z'
 
-it('makes the inbox public with one button, after a yes to the address, and tries it at once',async()=>{
+it('makes the inbox public with one button, after a yes to the address, and does not try it by itself',async()=>{
   const view = await show({door:listens})
   expect(view.container.textContent).not.toMatch(/sheet/i)
   api.lookAtFunnel.mockResolvedValueOnce({door:listens,agents:[],tailscale:{state:'ready',at,address:HOST}})
   await click('Get an address with Tailscale')
   const group = within(screen.getByRole('group',{name:'Make the inbox public?'}))
-  group.getByText(/public address https:\/\/mac\.tail1\.ts\.net\. Everybody/); group.getByText(/Only the inbox can be reached/); group.getByText(/only while Solum runs/)
-  // Whom Solum asks for the name right after the yes stands there before it.
-  group.getByText(/1\.1\.1\.1 of Cloudflare and 8\.8\.8\.8 of Google/)
+  group.getByText(/public address https:\/\/mac\.tail1\.ts\.net\. Everybody/); group.getByText(/Only the inbox can be reached/); group.getByText(/only while the inbox is open/); group.getByText(/does not open it again by itself after a restart/)
+  group.getByText(/does not try the address by itself/)
   expect(api.openFunnel).not.toHaveBeenCalled()
   const now = {...listens,url:HOST,funnel}, seen = {state:'open' as const,at,address:HOST}
-  let tried!:(state:InboxState)=>void
-  api.openFunnel.mockResolvedValueOnce({door:now,agents:[],tailscale:seen}); api.checkInbox.mockReturnValueOnce(new Promise(resolve=>{ tried = resolve }))
-  await click('Make it public'); expect(api.openFunnel).toHaveBeenCalledExactlyOnceWith(HOST); expect(api.checkInbox).toHaveBeenCalledOnce(); screen.getByText('Trying it…'); expect(screen.queryByText(/^Yes\./)).toBeNull()
-  await act(async()=>tried({door:{...now,check:{result:'not_public',at}},agents:[],tailscale:seen})); screen.getByText(/^Not public yet/)
+  api.openFunnel.mockResolvedValueOnce({door:now,agents:[],tailscale:seen})
+  await click('Make it public'); expect(api.openFunnel).toHaveBeenCalledExactlyOnceWith(HOST)
+  // The check is its own press: making the address public tries nothing.
+  expect(api.checkInbox).not.toHaveBeenCalled(); expect(screen.queryByText(/^Yes\./)).toBeNull()
+  api.checkInbox.mockResolvedValueOnce({door:{...now,check:{result:'not_public',at}},agents:[],tailscale:seen})
+  await click('Does it reach this computer?'); expect(api.checkInbox).toHaveBeenCalledOnce(); screen.getByText(/^Not public yet/)
   api.checkInbox.mockResolvedValueOnce({door:{...now,check:{result:'reaches',at}},agents:[],tailscale:seen})
   await click('Does it reach this computer?'); screen.getByText(/^Yes\. The request came in here/); screen.getByText(/Now press Connect in the card/)
   api.closeFunnel.mockResolvedValueOnce({door:listens,agents:[]})
   await click('Switch the address off'); screen.getByRole('button',{name:'Get an address with Tailscale'})
+})
+
+it('after a restart opens the inbox again only with a press that names the port and address shown, and the address with its own press',async()=>{
+  const closed = {...door,enabled:false,open:false,url:HOST,funnel}
+  const view = await show({door:closed})
+  expect(view.container.textContent).not.toMatch(/Open it again/)
+  fireEvent.click(screen.getByRole('switch',{name:'Open the inbox for agents'}))
+  const group = within(screen.getByRole('group',{name:'Open the inbox?'}))
+  api.changeInbox.mockResolvedValueOnce({door:{...closed,enabled:true,open:true},agents:[]})
+  await click('Open the inbox')
+  expect(api.changeInbox).toHaveBeenCalledExactlyOnceWith({enabled:true,port:47823,url:HOST})
+  expect(api.openFunnel).not.toHaveBeenCalled()
+  // The address that the user opened before stays closed until its own button.
+  screen.getByText(/The address is closed now\./)
+  api.openFunnel.mockResolvedValueOnce({door:{...listens,url:HOST,funnel},agents:[],tailscale:{state:'open',at,address:HOST}})
+  await click('Open it again'); expect(api.openFunnel).toHaveBeenCalledExactlyOnceWith(HOST); expect(api.checkInbox).not.toHaveBeenCalled()
 })
 
 it('says what is missing for the address, and never offers to open it then',async()=>{
@@ -211,4 +228,11 @@ it('registers a named custom agent only after explicit token creation and does n
   card('My custom agent').getByText('No check-in yet')
   expect(api.changeInbox).not.toHaveBeenCalled()
   expect(api.postInboxTask).not.toHaveBeenCalled()
+})
+
+it('does not show an older token check-in as evidence for a newly issued token',async()=>{
+  const now=Date.now()
+  await show({door:{...door,enabled:true,open:true},agents:[agent({tokenMadeAt:new Date(now-1000).toISOString(),lastSeenAt:new Date(now-2000).toISOString(),lastRoute:'http'})]})
+  expect(card().getByText('No check-in yet')).toBeTruthy()
+  expect(card().queryByText('Checks in')).toBeNull()
 })

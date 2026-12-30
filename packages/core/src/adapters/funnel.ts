@@ -76,7 +76,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, asked);
 /**
  * Tailscale Funnel to the inbox, after a yes of the user to the exact address. It runs in the foreground as a child of the guard, never with
  * `--bg`: Tailscale drops the address when the program ends, and keeps nothing in its settings. So Solum never has to switch anything off
- * there, and touches nothing else that the user serves. When solumd starts again, it opens the same address again.
+ * there, and touches nothing else that the user serves. A start of solumd opens nothing: the address waits for the user's press again.
  */
 export class InboxFunnel {
   private seen?: FunnelLook;
@@ -107,14 +107,6 @@ export class InboxFunnel {
   open(address: string): Promise<void> {
     this.tries = 0;
     return this.oneByOne(() => this.raise(address));
-  }
-
-  /** After solumd has started or the inbox has moved: the address of the last yes, and no other one. */
-  async resume(): Promise<void> {
-    await this.oneByOne(async () => {
-      const { enabled, funnel } = this.inbox.door();
-      if (enabled && funnel && this.listening() && !this.isLive()) await this.raise(funnel.address);
-    });
   }
 
   /** Takes the yes back. The inbox stays open. True when nothing public leads to it any more. */
@@ -225,7 +217,7 @@ export class InboxFunnel {
   private later(wanted: string, worthIt: boolean) {
     if (!worthIt || this.stopped || this.inbox.door().funnel?.address !== wanted) return;
     clearTimeout(this.again);
-    this.again = setTimeout(() => void this.resume().catch(() => {}), Math.min(this.limits.againMs * 2 ** this.tries++, 5 * 60_000));
+    this.again = setTimeout(() => void this.oneByOne(() => this.raise(wanted)).catch(() => {}), Math.min(this.limits.againMs * 2 ** this.tries++, 5 * 60_000));
     this.again.unref();
   }
 

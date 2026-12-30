@@ -31,15 +31,21 @@ CREATE INDEX IF NOT EXISTS idx_sent_requests_at ON sent_requests(at);`;
 /** Where a request went. A program on this computer can send on what it gets, and Solum cannot see that. */
 export type SentPlace = { at: "here" | "unknown" } | { at: "provider" | "host" | "program"; name: string };
 
-export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool" | "record_plan" | "record_answer" | "captions" | "meeting_answer" | "meeting_summary" | "scheduled_prompt" | "forest_pass" | "agent_task";
+export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool" | "record_plan" | "record_answer" | "captions" | "meeting_answer" | "meeting_summary" | "scheduled_prompt" | "forest_pass" | "answer_eval" | "agent_task" | "annotation";
 
 /** One thing that a request had in it. `names` are titles of pages and records, names of files, or addresses. */
 export interface SentPart {
-  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | "answer" | "hidden";
+  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | "answer" | "hidden" | "crop";
   count?: number;
   names?: string[];
   /** Of "hidden": how many different values of each kind private mode has taken out. */
   kinds?: HiddenCounts;
+  /** Of "crop": whether the cropped picture of the annotated region was sent with the annotation context. */
+  includesImage?: boolean;
+  /** Of "crop": the part of the frame the selected region covers, from 0 to 1. */
+  regionAreaRatio?: number;
+  /** Of "crop": a model on this computer (`"local"`) or a model elsewhere (`"cloud"`). */
+  destination?: "local" | "cloud";
 }
 
 export interface SentEntry {
@@ -72,8 +78,10 @@ export interface NewSent extends Pick<SentEntry, "usedFor" | "name" | "place" | 
   task?: string;
   reason?: string;
   web?: boolean;
-  /** What is sent, by its parts, such as the instructions and the prompt. */
-  text: Record<string, unknown>;
+  /** What is sent, by its parts, such as the instructions and the prompt. Left out when only a summary is recorded. */
+  text?: Record<string, unknown>;
+  /** How many characters were sent, when that is known apart from `text` (a numbers-only summary). Without it, the length of `text`. */
+  characters?: number;
 }
 
 export interface SentFilter {
@@ -85,7 +93,7 @@ export interface SentFilter {
   until?: string;
 }
 
-export const SENT_USES: readonly SentUse[] = ["chat", "channel", "web_search", "tool_choice", "tool", "record_plan", "record_answer", "captions", "meeting_answer", "meeting_summary", "scheduled_prompt", "forest_pass", "agent_task"];
+export const SENT_USES: readonly SentUse[] = ["chat", "channel", "web_search", "tool_choice", "tool", "record_plan", "record_answer", "captions", "meeting_answer", "meeting_summary", "scheduled_prompt", "forest_pass", "answer_eval", "agent_task", "annotation"];
 const SELECT = `SELECT s.rowid AS number, s.id, s.at, s.used_for, s.name, s.place, s.task, s.reason, s.parts, s.characters, s.web, s.searched, s.status, s.text IS NOT NULL AS has_text,
   u.input_tokens, u.output_tokens, u.usage_source, u.rules FROM sent_requests s LEFT JOIN model_usage u ON u.id = s.usage_id`;
 const DAY = 86_400_000;
@@ -102,12 +110,13 @@ export class SentLog {
   }
 
   /** Called when nothing can stop the request any more. When this fails, it must not go out. */
-  begin({ usedFor, name, place, task, reason, parts, web = false, text }: NewSent): string {
+  begin({ usedFor, name, place, task, reason, parts, web = false, text, characters: given }: NewSent): string {
     const id = randomUUID(), { keepSentText } = getSettings(this.db).privacy;
-    const characters = Object.values(text).reduce<number>((sum, value) => sum + (typeof value === "string" ? value : JSON.stringify(value) ?? "").length, 0);
+    if (given !== undefined && (!Number.isSafeInteger(given) || given < 0)) throw new TypeError("characters must be a non-negative whole number.");
+    const characters = given ?? Object.values(text ?? {}).reduce<number>((sum, value) => sum + (typeof value === "string" ? value : JSON.stringify(value) ?? "").length, 0);
     this.db.sqlite.prepare("INSERT INTO sent_requests (id, at, used_for, name, place, task, reason, parts, characters, web, status, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)")
       .run(id, this.now().toISOString(), usedFor, name, JSON.stringify(place), task ?? null, reason ?? null, JSON.stringify(parts.filter(({ count, names }) => count !== 0 && names?.length !== 0)),
-        characters, Number(web), keepSentText ? JSON.stringify(text) : null);
+        characters, Number(web), keepSentText && text ? JSON.stringify(text) : null);
     return id;
   }
 

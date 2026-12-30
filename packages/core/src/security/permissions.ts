@@ -29,6 +29,8 @@ export const PERMISSION_CAPABILITIES = [
   "outside_action",
 ] as const;
 export type PermissionCapability = typeof PERMISSION_CAPABILITIES[number];
+/** Of an agent over MCP: one change in this workspace, `create_record`, `settings_change` or `run_job:<job>`. It is only in the log, and no rule allows it. */
+export type LoggedCapability = PermissionCapability | "change_solum";
 
 /**
  * Capabilities that act outside Solum (send a message, post, delete, pay). They always ask, unless the person made a
@@ -104,8 +106,8 @@ export interface PermissionLogEntry {
   name: string;
   /** What it was from then on. */
   level?: PermissionLevel | PermissionMode;
-  /** Of a rule in this store: what it is about. */
-  capability?: PermissionCapability;
+  /** Of a rule in this store, or of a change that an agent asked for: what it is about. */
+  capability?: LoggedCapability;
   target?: string;
   by?: string;
 }
@@ -116,7 +118,7 @@ export interface PermissionAuditEntry {
   event: PermissionAuditEvent;
   /** For a switch of a feature, `kind` is its area and `target` its name, and there is no capability. */
   subject?: { kind: string; id: string };
-  capability?: PermissionCapability;
+  capability?: LoggedCapability;
   target?: string;
   scope?: string;
   mode?: PermissionMode | PermissionLevel;
@@ -353,7 +355,7 @@ function auditFromRow(row: Row): PermissionAuditEntry {
     ...(row.subject_kind !== null && row.subject_id !== null && {
       subject: { kind: row.subject_kind as string, id: row.subject_id as string },
     }),
-    ...(row.capability !== null && { capability: row.capability as PermissionCapability }),
+    ...(row.capability !== null && { capability: row.capability as LoggedCapability }),
     ...(row.target !== null && { target: row.target as string }),
     ...(row.scope !== null && { scope: row.scope as string }),
     ...(row.mode !== null && { mode: row.mode as PermissionMode | PermissionLevel }),
@@ -522,7 +524,7 @@ export class PermissionStore {
     return row ? grantFromRow(row) : undefined;
   }
 
-  /** Every grant, or those of one subject and capability. Newest first. */
+  /** Every grant, or those of one subject and capability. Newest first. One for something that this version does not know allows nothing, so it is left out. */
   list(filter: PermissionFilter = {}): PermissionGrant[] {
     const clauses: string[] = [];
     const values: string[] = [];
@@ -537,7 +539,7 @@ export class PermissionStore {
     }
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
     return (this.db.sqlite.prepare(`SELECT * FROM permission_grants ${where} ORDER BY created_at DESC, rowid DESC`)
-      .all(...values) as Row[]).map(grantFromRow);
+      .all(...values) as Row[]).filter(({ capability }) => isCapability(capability)).map(grantFromRow);
   }
 
   /** Removes one grant. The next matching request asks again. The actor is checked before anything changes. */
@@ -586,6 +588,64 @@ export class PermissionStore {
   /** A feature was used through its own switch, or the user or that switch refused it. */
   noteFeature(event: "used" | "denied", { id, name }: Pick<FeaturePermission, "id" | "name">, by: PermissionActor): void {
     this.recordAudit({ event, subject: partsOf(id), target: name.slice(0, 300), decision: event === "used" ? "allow" : "deny", reason: `The switch of the feature ${event === "used" ? "allowed" : "refused"} it.`, actor: by });
+  }
+
+  /** The answer of the user to one change of an agent over MCP. It makes no rule. The agent is the way that it came and what it calls itself. */
+  noteAnswer(yes: boolean, agent: string, target: string): void {
+    this.recordAudit({ event: yes ? "granted" : "denied", subject: { kind: "agent", id: agent }, capability: "change_solum", target, ...(yes && { mode: "once" }), decision: yes ? "allow" : "deny", reason: `${yes ? "Allowed" : "Refused"} agent ${agent} ${target} once.`, actor: "user" });
+  }
+
+  /**
+   * A brokered connection decision (#521): only the agent, connector, service, action and verdict. The connector
+   * broker builds the draft with `buildConnectionAuditEntry`; nothing here accepts a message body, a token or a secret.
+   */
+  noteConnection(draft: {
+    event: "granted" | "revoked" | "used" | "denied";
+    subject: { kind: "connector"; id: string };
+    target: string;
+    actor: string;
+    decision: "allow" | "deny" | "ask";
+    reason: string;
+    grantId?: string;
+  }): void {
+    if (!draft || typeof draft !== "object") throw new TypeError("A connection audit entry is required.");
+    if (draft.subject?.kind !== "connector") throw new TypeError("A connection audit entry belongs to a connector.");
+    if (!["granted", "revoked", "used", "denied"].includes(draft.event)) throw new TypeError("Unknown connection audit event.");
+    if (!["allow", "deny", "ask"].includes(draft.decision)) throw new TypeError("Unknown connection audit decision.");
+    const subject = checkSubject(draft.subject);
+    const target = cleanText(draft.target, "The target", MAX_TARGET);
+    const actor = cleanText(draft.actor, "The actor", MAX_ACTOR);
+    const reason = cleanText(draft.reason, "The reason", MAX_REASON);
+    this.recordAudit({
+      event: draft.event as PermissionAuditEvent,
+      subject,
+      target,
+      decision: draft.decision as PermissionDecision,
+      reason,
+      actor,
+      ...(draft.grantId !== undefined && { grantId: cleanText(draft.grantId, "The grant id", MAX_ID) }),
+    });
+  }
+
+  /** The connector broker's entries in the permission audit log (#521), newest first. */
+  listConnectionAudit(limit = 100): PermissionAuditEntry[] {
+    const bounded = Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), MAX_AUDIT_LIMIT) : 100;
+    return (this.db.sqlite.prepare("SELECT * FROM permission_audit WHERE subject_kind = 'connector' ORDER BY rowid DESC LIMIT ?").all(bounded) as Row[]).map(auditFromRow);
+  }
+
+  /**
+   * One Memory Forest read or proposal that the per-agent grant of #524 allowed or refused: the agent that asked, the tool, the
+   * grant's scope and the decision. Never the page or what is in it. It is only in the log (capability `read_files`):
+   * no rule is made, and `list()` and `evaluate()` never read it.
+   */
+  noteForestRead(event: "used" | "denied", agent: string, { tool, scope, reason, by }: { tool: string; scope?: string; reason?: string; by: PermissionActor }): void {
+    const id = agent.slice(0, MAX_ID), decision = event === "used" ? "allow" : "deny";
+    this.recordAudit({
+      event, subject: { kind: "agent", id }, capability: "read_files", target: tool.slice(0, MAX_TARGET),
+      ...(scope !== undefined && { scope: scope.slice(0, MAX_TARGET) }), decision,
+      reason: reason?.slice(0, MAX_REASON) ?? `The Memory Forest grant of agent ${id} ${decision === "allow" ? "allowed" : "refused"} the read.`,
+      actor: by,
+    });
   }
 
   /** What the log has said last about each switch of a feature, and since when. Nobody asks this what is allowed. */

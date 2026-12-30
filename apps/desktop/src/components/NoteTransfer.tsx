@@ -5,6 +5,7 @@ import { isImeEvent } from '../commandPalette'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { inLocale } from '../i18n/said'
 import { useApi } from '../workspace'
+import { saveFile } from '../desktopFiles'
 import { errorMessage, Modal, SegmentedControl } from './ui'
 import { encode } from './uploads'
 import { fields as recordFields } from './RecordHistory'
@@ -47,11 +48,7 @@ function useful(files: File[]) {
   return files.filter(file => file === settings || !pathOf(file).split('/').some(part => part.startsWith('.') || part === 'node_modules' || part === '__MACOSX'))
 }
 
-function save(content: BlobPart, type: string, name: string) {
-  const url = URL.createObjectURL(new Blob([content], { type }))
-  Object.assign(document.createElement('a'), { href: url, download: name }).click()
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
-}
+const zipOf=(base64:string)=>new Blob([Uint8Array.from(atob(base64),char=>char.charCodeAt(0))],{type:'application/zip'})
 
 /** Notes of other apps come in, and records and memory pages go out, all on this computer. */
 export function NoteTransfer({ workspace, captures, records, shown, refresh, close }: { workspace: string; captures: number; records: OneDbRecord[]; shown: OneDbRecord[]; refresh: () => Promise<unknown>; close: () => void }) {
@@ -148,7 +145,7 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
       <p className="flex flex-wrap gap-2">{(Object.keys(totals) as Note['action'][]).map(action => <span key={action} className="chip">{t(totals[action], count(preview.counts[action]))}</span>)}</p>
       {preview.readOnly && <p role="alert">{t('This memory is read-only in Solum.')}</p>}
       {!!preview.others && <p>{t(preview.destination === 'records' ? 'This export also has memory pages: {count}. Import them into the memory in use.' : 'This export also has records: {count}. Import them into One DB.', count(preview.others))}</p>}
-      {preview.format === 'notion' && <Differences preview={preview}/>}
+      {preview.format === 'notion' && <Differences preview={preview} run={run} busy={!!busy}/>}
       {!!preview.leftOut.length && <details><summary>{t('Left out: {count}', count(preview.leftOut.length))}</summary>
         <ul className="muted max-h-40 overflow-y-auto break-all">{preview.leftOut.slice(0, MOST_SHOWN).map(file => <li key={file.path}>{file.path}: {t(leftOut[file.reason])}</li>)}</ul></details>}
       {preview.notes.length ? <ul className="space-y-2 max-h-72 overflow-y-auto" aria-label={t('What would happen')}>{preview.notes.slice(0, MOST_SHOWN).map(note => <Planned key={note.source} note={note} memory={preview.destination === 'memory'}/>)}</ul> : <p>{t('No notes were found.')}</p>}
@@ -165,7 +162,8 @@ function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Pro
 }
 
 /** What is not in Solum as it was in Notion, by kind and then by page. The list on the screen can be cut, and the saved one is whole. */
-function Differences({ preview }: { preview: ImportPreview }) {
+function Differences({ preview, run, busy }: { preview: ImportPreview; run:Shared["run"]; busy:boolean }) {
+  const api=useApi()
   const { t, locale } = useI18n()
   const count = (value: number) => ({ count: formatNumber(locale, value) })
   const found = useMemo(() => {
@@ -183,18 +181,18 @@ function Differences({ preview }: { preview: ImportPreview }) {
   const kindsOf = (texts: Partial<Record<Difference, MessageKey>>) => (Object.entries(texts) as [Difference, MessageKey][]).flatMap(([what, text]) => found.has(what) ? [[text, found.get(what)!] as const] : [])
   const groups = [['Comes over in another way: {count}', kindsOf(otherwise)], ['Does not come over: {count}', kindsOf(lost)]] as const
   const total = (kinds: ReturnType<typeof kindsOf>) => count(kinds.reduce((sum, [, items]) => sum + items.length, 0))
-  const saveAll = () => save([
+  const saveAll = (trusted:boolean) => void run('export',async()=>{const content=[
     ...groups.flatMap(([heading, kinds]) => kinds.length ? [t(heading, total(kinds)), ...kinds.flatMap(([text, items]) => ['', t(text), ...items.map(item => '- ' + line(item))]), ''] : []),
     ...(preview.leftOut.length ? [t('Left out: {count}', count(preview.leftOut.length)), ...preview.leftOut.map(file => `- ${file.path}: ${t(leftOut[file.reason])}`), ''] : []),
     t('Solum does not read comments, and an export does not say who changed a page and when.'), '',
-  ].join('\n'), 'text/plain', `solum-notion-${new Date().toLocaleDateString('sv')}.txt`)
+  ].join('\n'); await saveFile(api,`solum-notion-${new Date().toLocaleDateString('sv')}.txt`,new Blob([content],{type:'text/plain;charset=utf-8'}),trusted)})
   return <div className="space-y-2">
     {groups.map(([heading, kinds]) => !!kinds.length && <details key={heading}><summary>{t(heading, total(kinds))}</summary>
       <div className="space-y-2 max-h-72 overflow-y-auto pt-1">{kinds.map(([text, items]) => <div key={text}><p>{t(text)}</p>
         <ul className="muted break-words">{items.slice(0, MOST_SHOWN).map((item, i) => <li key={i}>{line(item)}</li>)}</ul>
         {items.length > MOST_SHOWN && <p className="muted">{t('The first {count} are shown.', count(MOST_SHOWN))}</p>}</div>)}</div></details>)}
     <p className="muted">{t('Solum does not read comments, and an export does not say who changed a page and when.')}</p>
-    <button type="button" className="btn" onClick={saveAll}><Download />{t('Save the whole list')}</button>
+    <button type="button" className="btn" disabled={busy} onClick={event=>saveAll(event.nativeEvent.isTrusted)}><Download />{t('Save the whole list')}</button>
   </div>
 }
 
@@ -232,10 +230,10 @@ function Export({ workspace, busy, run, captures, records: all, shown: inView }:
   // One that was deleted since it was chosen is not asked for.
   const wanted = scope === 'none' ? [] : scope === 'all' ? records : scope === 'shown' ? shown : records.filter(({ id }) => chosen.has(id))
   const target = folder.trim()
-  const take = () => void run('export', async () => {
+  const take = (trusted:boolean) => void run('export', async () => {
     setDone(undefined)
     const answer = await api.exportNotes(workspace, { records: !!wanted.length, ...(scope !== 'all' && wanted.length && { ids: wanted.map(({ id }) => id) }), memory, ...(target && { folder: target }) })
-    if (answer.zipBase64) save(Uint8Array.from(atob(answer.zipBase64), char => char.charCodeAt(0)), 'application/zip', `solum-notes-${new Date().toLocaleDateString('sv')}.zip`)
+    if (answer.zipBase64 && !await saveFile(api,`solum-notes-${new Date().toLocaleDateString('sv')}.zip`,zipOf(answer.zipBase64),trusted)) return
     setDone(answer)
   })
   const toggle = (id: string) => setChosen(now => { const next = new Set(now); if (!next.delete(id)) next.add(id); return next })
@@ -250,7 +248,7 @@ function Export({ workspace, busy, run, captures, records: all, shown: inView }:
     </fieldset>
     {captures > 0 && <p className="muted">{t('Captures stay out: {count}. A backup has them.', count(captures))}</p>}
     <label className="block space-y-1">{t('New folder on this computer')}<input className="field" placeholder={t('Whole path of a new folder, or empty for a zip file')} value={folder} disabled={!!busy} onChange={e => setFolder(e.target.value)}/></label>
-    <div className="actions"><button className="btn primary" disabled={!!busy || (!wanted.length && !memory)} onClick={take}><Download />{t(target ? 'Save into the folder' : 'Save a zip file')}</button></div>
+    <div className="actions"><button className="btn primary" disabled={!!busy || (!wanted.length && !memory)} onClick={event=>take(event.isTrusted)}><Download />{t(target ? 'Save into the folder' : 'Save a zip file')}</button></div>
     {done && <div role="status" className="space-y-2">
       <p>{t('Exported. Records: {records}. Memory pages: {pages}.', { records: formatNumber(locale, done.records), pages: formatNumber(locale, done.pages) })} {done.folder && <span className="muted break-all">{done.folder}</span>}</p>
       {!!done.leftOut.length && <details open><summary>{t('Attachments that are not in it: {count}', count(done.leftOut.length))}</summary>

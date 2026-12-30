@@ -4,7 +4,7 @@ import {
 import type { SolumContext } from "./app.js";
 
 const projectsOf = (db: SolumContext["db"]): LiveProject[] =>
-  db.listRecords({ type: "project", status: "in_progress" }).map(({ id, title }) => ({ id, title }));
+  db.listRecords({ type: "project" }).map(({ id, title }) => ({ id, title }));
 
 const modelName = (id: string) => id === "auto" ? "Auto" : id;
 
@@ -26,12 +26,12 @@ function inboxWork(ctx: SolumContext): { live: LiveWork[]; recent: LiveWork[] } 
   for (const agent of ctx.inbox.agents()) {
     for (const task of inboxTasks(ctx, agent.id)) {
       const item: LiveWork = {
-        id: "inbox-" + task.id, kind: "inbox", agent: agent.name, task: task.text,
-        status: task.state === "claimed" ? "running" : task.state === "waiting" ? "waiting" : task.state === "failed" ? "failed" : "done",
+        id: "inbox-" + task.id, kind: "inbox", agent: agent.name, task: task.text, inboxTaskId:task.id,
+        status: task.state === "claimed" ? "running" : task.state === "waiting" ? "waiting" : task.state === "failed" ? "failed" : task.state==="cancelled"?"cancelled":"done",
         startedAt: task.createdAt, ...(task.finishedAt && { finishedAt: task.finishedAt }),
       };
       if (task.state === "waiting" || task.state === "claimed") live.push(item);
-      else if ((task.state === "done" || task.state === "failed") && task.finishedAt && Date.parse(task.finishedAt) >= since) recent.push(item);
+      else if ((task.state === "done" || task.state === "failed" || task.state==="cancelled") && task.claims>0 && task.finishedAt && Date.parse(task.finishedAt) >= since) recent.push(item);
     }
   }
   return { live, recent };
@@ -46,8 +46,8 @@ function queueWork(ctx: SolumContext): LiveWork[] {
 }
 
 function jobWork(ctx: SolumContext): LiveWork[] {
-  return ctx.scheduler.runningJobs().map((job) => ({
-    id: "job-" + job.id, kind: "job" as const, agent: "Solum", ...(job.model && { model: job.model }),
+  return ctx.scheduler.runningJobs().filter(job=>job.owned===true).map((job) => ({
+    id: "job-" + (job.runId??job.id), kind: "job" as const, jobId:job.id,...(job.runId&&{jobRunId:job.runId}),stoppable:job.stoppable===true, agent: "Solum", ...(job.model && { model: job.model }),
     task: job.step ? `${job.name}: ${job.step}` : job.name,
     status: "running" as const, startedAt: job.startedAt,
   }));
@@ -57,6 +57,7 @@ function jobWork(ctx: SolumContext): LiveWork[] {
 export function liveActivity(ctx: SolumContext): LiveActivity {
   const projects = projectsOf(ctx.db);
   const inbox = inboxWork(ctx);
+  const tasks=ctx.taskLifecycle?.activity(projects)??{live:[],recent:[]};
   const recording = new Recordings(ctx.db).state();
   const importing = ctx.repriseImport.current();
   const live: LiveWork[] = [
@@ -64,9 +65,14 @@ export function liveActivity(ctx: SolumContext): LiveActivity {
     ...queueWork(ctx),
     ...jobWork(ctx),
     ...inbox.live,
+    ...tasks.live,
     // A recording whose lease stopped delivering is left behind, not active work.
     ...(recording?.alive ? [{ id: "recording-" + recording.recordId, kind: "recording" as const, agent: "Solum", task: recording.title, status: "running" as const, startedAt: recording.startedAt }] : []),
     ...(importing?.running ? [{ id: "import-" + importing.id, kind: "import" as const, agent: "Solum", task: "Import from Reprise", status: "running" as const, startedAt: new Date().toISOString() }] : []),
   ];
-  return assembleLiveActivity(live, [...ctx.live.recent(), ...inbox.recent], projects);
+  const jobs=(ctx.scheduler.activityRuns?.()??[]).map(run=>({
+    id:"job-"+run.id,kind:"job" as const,jobId:run.jobId,jobRunId:run.id,agent:"Solum",task:run.jobName,
+    status:run.status==="ok"?"done" as const:run.status==="error"?"failed" as const:"cancelled" as const,startedAt:run.startedAt,finishedAt:run.finishedAt,
+  }));
+  return assembleLiveActivity(live, [...jobs, ...inbox.recent,...tasks.recent], projects);
 }

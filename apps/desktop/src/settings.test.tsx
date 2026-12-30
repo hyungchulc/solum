@@ -5,16 +5,20 @@ import { DEFAULT_SOLUM_SETTINGS, mergeSettings, STAGED_SETTINGS } from '../../..
 import type { SettingsSection, SolumSettings } from '../../../packages/core/src/types'
 import { api, apiOf, showWorkspace, type Bootstrap } from './api'
 import App from './App'
+import { mockHome, homeSnapshot } from './homeTestFixture'
+import { ModelPicker } from './components/ModelPicker'
 import { SettingsModal, settingsTabFromUrl, settingsTabs } from './components/SettingsModal'
 import { createThemeController, initializeTheme } from './theme'
 import { initializeI18n } from './i18n'
 
 let stored: SolumSettings
+let home: ReturnType<typeof mockHome>
 function fixture(): Bootstrap {
   return {
     settings: structuredClone(stored), workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
     budget: {limitUsd:0,spentUsd:0,callsWithoutCost:0,since:'2026-12-01T00:00:00Z',resetsAt:'2027-01-01T00:00:00Z',warning:false,usedUp:false,models:[]},
     models: [
+      {id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:'Local workspace'},
       {id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:'Detected'},
       {id:'claude',name:'Claude',kind:'cli',command:'claude',available:false,note:'Command unavailable on PATH.'},
       {id:'ollama/small',name:'Small',kind:'local',command:'ollama',available:true,note:'On this computer'},
@@ -33,8 +37,10 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close=function(){this.open=false}
   localStorage.clear(); window.history.replaceState({},'', '/')
   act(()=>{ initializeTheme().syncFromSettings(stored.appearance); initializeI18n().syncFromSettings(stored.general) })
+  home=mockHome()
   vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
   vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{stored=mergeSettings(stored,patch);return {settings:structuredClone(stored)}})
+  vi.spyOn(api,'allowLearnOnce').mockImplementation(async()=>({allowed:true}))
   vi.spyOn(api,'resetSettings').mockImplementation(async section=>{
     stored=mergeSettings(stored,section ? {[section]:DEFAULT_SOLUM_SETTINGS[section]} : DEFAULT_SOLUM_SETTINGS)
     return {settings:structuredClone(stored)}
@@ -47,6 +53,18 @@ const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('comb
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
+  it('offers a device-local Quick Ask shortcut opt-in and manual open without changing workspace settings',()=>{
+    const open=vi.fn(),toggle=vi.fn(),changeShortcut=vi.fn(async()=>true)
+    render(<SettingsModal data={fixture()} close={vi.fn()} onSettings={vi.fn()} quickAsk={{shortcut:'Alt+Space',enabled:false,status:'inactive',open,toggle,changeShortcut}}/>)
+    const switcher=screen.getByRole('switch',{name:'Global Quick Ask on this device'})
+    expect(switcher.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(switcher);expect(toggle).toHaveBeenCalledExactlyOnceWith(true)
+    fireEvent.click(screen.getByRole('button',{name:'Open Quick Ask'}));expect(open).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button',{name:/^Quick Ask shortcut:/}))
+    fireEvent.keyDown(window,{key:'j',code:'KeyJ',metaKey:true,shiftKey:true})
+    expect(changeShortcut).toHaveBeenCalledTimes(1)
+    expect(api.updateSettings).not.toHaveBeenCalled()
+  })
   it('opens and toggles with Cmd+, closes with Escape and exposes one Settings button',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     expect(screen.getAllByRole('button',{name:/^Settings/})).toHaveLength(1)
@@ -57,6 +75,34 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('button',{name:/^Settings/}))
     fireEvent.keyDown(window,{key:'Escape'})
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+  it('saves a personal assistant identity explicitly and uses the same local icon and name across Home and header',async()=>{
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    const dialog=within(screen.getByRole('dialog',{name:'Settings'}))
+    const name=dialog.getByRole('textbox',{name:'Assistant name'})
+    fireEvent.change(name,{target:{value:'x'.repeat(41)}})
+    expect((dialog.getByRole('button',{name:'Save assistant identity'}) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(name,{target:{value:'아리아'}})
+    fireEvent.click(dialog.getByRole('button',{name:'Orbit icon'}))
+    expect(stored.general.assistantName).toBe('')
+    expect(stored.general.assistantIcon).toBe('solum')
+    fireEvent.click(dialog.getByRole('button',{name:'Save assistant identity'}));await saved()
+    expect(stored.general).toMatchObject({assistantName:'아리아',assistantIcon:'orbit'})
+    fireEvent.keyDown(window,{key:'Escape'})
+    const nav=within(screen.getByRole('navigation')).getByRole('button',{name:'아리아'})
+    const heading=screen.getByRole('heading',{name:'아리아',level:1})
+    expect(nav.querySelector('[data-assistant-icon="orbit"]')).not.toBeNull()
+    expect(heading.querySelector('[data-assistant-icon="orbit"]')).not.toBeNull()
+    expect(screen.getByRole('textbox',{name:'Message 아리아'})).toBeTruthy()
+    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    const again=within(screen.getByRole('dialog',{name:'Settings'}))
+    fireEvent.change(again.getByRole('textbox',{name:'Assistant name'}),{target:{value:''}})
+    fireEvent.click(again.getByRole('button',{name:'Solum icon'}))
+    fireEvent.click(again.getByRole('button',{name:'Save assistant identity'}));await saved()
+    expect(stored.general).toMatchObject({assistantName:'',assistantIcon:'solum'})
+    fireEvent.keyDown(window,{key:'Escape'})
+    expect(screen.getByRole('heading',{name:'Home'})).toBeTruthy()
   })
   it('keeps one Settings button in the window chrome and reopens the Setup Wizard from Settings',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
@@ -188,10 +234,41 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('radio',{name:'Auto'}));await saved()
     const choices=[...(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).options].map(option=>option.value)
     expect(choices.sort()).toEqual(['codex','ollama/small','solum-local'])
+    const legacy=(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).selectedOptions[0]
+    expect(legacy.textContent).toBe('No model');expect(legacy.disabled).toBe(true)
+    expect(screen.queryByRole('option',{name:'Solum Local'})).toBeNull()
     select('Default provider','codex');await saved();select('Coding','ollama/small');await saved()
     fireEvent.click(screen.getByRole('button',{name:'Move Claude up'}));await saved()
     expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})
     expect(stored.models.providerPriority[0]).toBe('claude')
+  })
+  it('lets Auto ask a new program only after you add it, says what it does with a message, and takes it off again',async()=>{
+    const learns='Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.'
+    const pickle={id:'opencode/big-pickle',name:'Big Pickle (OpenCode)',kind:'cli' as const,command:'opencode',model:'big-pickle',available:true,learns:true,note:learns}
+    const data=fixture();render(<SettingsModal data={{...data,models:[...data.models,pickle]}} initialTab="models" close={vi.fn()} onSettings={vi.fn()}/>)
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+    // With the program, and before it can be added to Auto.
+    expect(screen.getAllByText(learns)).toHaveLength(1)
+    expect(screen.getAllByRole('button',{name:'Check sign-in'})).toHaveLength(1)
+    // And wherever else it can be chosen.
+    for (const name of ['Default provider','Chat']) expect(within(screen.getByRole('combobox',{name})).getByRole('option',{name:'Big Pickle (OpenCode) · May learn from what you send'})).toBeTruthy()
+    // Auto asks nothing new before the user adds it by name, and adding says what the model may learn.
+    expect((screen.getByRole('combobox',{name:'Add a model to Provider priority'}) as HTMLSelectElement).querySelector('option[value="opencode/big-pickle"]')!.textContent).toBe('Big Pickle (OpenCode) · May learn from what you send')
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+    select('Add a model to Provider priority','opencode/big-pickle')
+    // A model whose terms say that what is sent to it may learn asks first, for that model alone.
+    const question=await screen.findByRole('dialog',{name:'Big Pickle (OpenCode) may learn from what you send'})
+    fireEvent.click(within(question).getByRole('button',{name:'Don’t ask again for this model'}))
+    await waitFor(()=>expect(stored.models.providerPriority).toEqual(['codex','claude','ollama','opencode/big-pickle']))
+    expect(stored.models.learnsConsent).toEqual({'opencode/big-pickle':'2026-12-29'})
+    expect(screen.getByText('4. Big Pickle (OpenCode) · May learn from what you send')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:/^Remove Big Pickle \(OpenCode\)/}));await saved()
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+  })
+  it('says at every picker which model may learn from a message, also when it is the default',()=>{
+    const pickle={id:'opencode/big-pickle',name:'Big Pickle (OpenCode)',kind:'cli' as const,command:'opencode',available:true,learns:true,note:''}
+    render(<ModelPicker models={[pickle]} label="Model" picked="" defaultModel={pickle.id} disabled={false} onChange={vi.fn()}/>)
+    expect(screen.getAllByRole('option').map(option=>option.textContent)).toEqual(['Workspace default: Big Pickle (OpenCode) · May learn from what you send','Big Pickle (OpenCode) · May learn from what you send'])
   })
   it('sets a monthly limit of tokens for one model, and shows one of a model that is gone until it is taken away',async()=>{
     stored.models.tokenLimits={grok:500};modal('models')
@@ -236,11 +313,11 @@ describe('Settings window integration',()=>{
     // Collection stays unauthorized and has no switch, so Settings shows no control for it.
     expect(disabled.sort()).toEqual([...STAGED_SETTINGS].filter(path => path !== 'privacy.telemetryCollectionAuthorized').sort())
   })
-  it('puts back a value that is refused and stays usable',async()=>{
+  it('keeps a refused draft visible while retaining the saved value and stays usable',async()=>{
     modal('scheduler');const zone=screen.getByRole('textbox',{name:'Time zone'}) as HTMLInputElement
     fireEvent.change(zone,{target:{value:'Nowhere'}});fireEvent.blur(zone)
     expect((await screen.findByRole('alert')).textContent).toContain('time zone')
-    await waitFor(()=>expect(zone.value).toBe(''));expect(api.updateSettings).not.toHaveBeenCalled()
+    await waitFor(()=>expect(zone.value).toBe('Nowhere'));expect(stored.scheduler.timeZone).toBe('');expect(api.updateSettings).not.toHaveBeenCalled()
     fireEvent.change(zone,{target:{value:'Asia/Seoul'}});fireEvent.blur(zone);await saved()
     expect(stored.scheduler.timeZone).toBe('Asia/Seoul')
   })
@@ -249,47 +326,48 @@ describe('Settings window integration',()=>{
     const shown=()=>picker().selectedOptions[0].textContent
     const send=async()=>{
       fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
-      const calls=vi.mocked(api.chat).mock.calls.length
+      const calls=vi.mocked(api.askHome).mock.calls.length
       await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Send message'}))})
-      expect(vi.mocked(api.chat).mock.calls.length).toBe(calls+1)
-      return vi.mocked(api.chat).mock.lastCall![1]
+      await waitFor(()=>expect(vi.mocked(api.askHome).mock.calls.length).toBe(calls+1))
+      return vi.mocked(api.askHome).mock.lastCall![0].modelId
     }
-    const open=async()=>{render(<App/>);await screen.findByRole('heading',{name:'Home'})}
-    beforeEach(()=>{vi.spyOn(api,'chat').mockResolvedValue({conversation:{id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''},reply:'Answer',modelUsed:'codex',contextSnippets:[]})})
+    const blocked=()=>{fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true)}
+    const open=async()=>{render(<App/>);await screen.findByRole('heading',{name:'Home'});await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))}
 
-    it('ignores a choice that an earlier version stored, and leaves the default to solumd',async()=>{
+
+    it('ignores stale model storage and lets Settings choose the default when no explicit shared model was selected',async()=>{
       localStorage.setItem('solum.model','codex');await open()
-      expect(shown()).toBe('Workspace default: solum-local');expect(await send()).toBeUndefined()
+      expect(shown()).toBe('No model');blocked()
     })
-    it('sends a choice for this chat only, and stores it nowhere',async()=>{
+    it('shares the explicit next model in the canonical draft, not local storage or a new chat',async()=>{
       await open();select('Chat model','codex')
       expect(await send()).toBe('codex');expect(await send()).toBe('codex')
       expect(Object.values({...localStorage})).not.toContain('codex')
-      fireEvent.click(screen.getByRole('button',{name:'New chat'}))
-      expect(picker().value).toBe('');expect(await send()).toBeUndefined()
-      select('Chat model','codex');select('Chat model','');expect(await send()).toBeUndefined()
-      select('Chat model','codex');cleanup();await open();expect(await send()).toBeUndefined()
+      expect(screen.queryByRole('button',{name:'New chat'})).toBeNull();expect(picker().value).toBe('codex')
+      expect([...picker().options].map(item=>item.value)).not.toContain('')
+      select('Chat model','codex');await waitFor(()=>expect(home.read().draft.modelId).toBe('codex'));cleanup();await open();expect(await send()).toBe('codex')
     })
     it('drops the choice and the chat when solumd serves another workspace',async()=>{
       await open();select('Chat model','codex');await send()
+      home.replace(homeSnapshot('after a restore'))
       vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),workspaceKey:'after a restore'}))
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(picker().value).toBe('');expect(screen.queryByText('Answer')).toBeNull();expect(await send()).toBeUndefined()
+      expect(picker().value).toBe('__no_ai__');expect(screen.queryByText('Answer')).toBeNull();blocked()
     })
     it('shows a default that another window changed, and keeps an explicit choice',async()=>{
       await open();stored.models.defaultProvider='codex'
-      expect(await send()).toBeUndefined()
+      blocked()
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('Workspace default: Codex')
+      expect(shown()).toBe('Codex')
       select('Chat model','ollama/small');stored.models.routingMode='auto'
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(picker().options[0].textContent).toBe('Workspace default: Auto');expect(await send()).toBe('ollama/small')
+      expect(shown()).toBe('Small');expect(await send()).toBe('ollama/small');select('Chat model','');expect(shown()).toBe('Auto');expect(await send()).toBeUndefined()
     })
     it('never swaps a chosen model that is gone for another one',async()=>{
       await open();select('Chat model','ollama/small')
       vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),models:fixture().models.filter(model=>model.id!=='ollama/small')}))
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('ollama/small · Unavailable');expect(await send()).toBe('ollama/small')
+      expect(shown()).toBe('ollama/small · Unavailable');fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true);expect(api.askHome).not.toHaveBeenCalled();select('Chat model','codex');expect(await send()).toBe('codex')
     })
   })
   it('adds and removes privacy exclusions without overwriting the other lists',async()=>{
@@ -326,14 +404,40 @@ describe('Settings window integration',()=>{
     fireEvent.click(skip);await saved()
     await waitFor(()=>expect(stored.privacy).toEqual({...DEFAULT_SOLUM_SETTINGS.privacy,scrubCaptures:false,skipSecureFields:false}))
   })
+  it('keeps engine registration and switching in Memory settings without running a plugin or external Forest',async()=>{
+    const add=vi.spyOn(api,'addMemoryPlugin'),forest=vi.spyOn(api,'forest')
+    modal('memory')
+    expect(screen.getByRole('combobox',{name:'Active memory system'})).toBeTruthy()
+    const disclosure=screen.getByText('Memory folders, plugins and migration').closest('details')!
+    disclosure.open=true;fireEvent(disclosure,new Event('toggle'))
+    expect(within(disclosure).getByRole('heading',{name:'LLM Wiki'})).toBeTruthy()
+    expect(within(disclosure).getByRole('heading',{name:'Add another memory'})).toBeTruthy()
+    expect(add).not.toHaveBeenCalled();expect(forest).not.toHaveBeenCalled()
+    const folder=within(disclosure).getByRole('textbox',{name:'Plugin folder'})
+    fireEvent.change(folder,{target:{value:'/synthetic/plugin'}})
+    fireEvent.click(within(disclosure).getByRole('button',{name:/^Add$/}))
+    expect(within(disclosure).getByRole('group',{name:'Run this plugin?'})).toBeTruthy();expect(add).not.toHaveBeenCalled()
+    fireEvent.click(within(disclosure).getByRole('button',{name:'Cancel'}));expect(add).not.toHaveBeenCalled()
+  })
   it('saves memory, connections, scheduler, usage, and advanced controls',async()=>{
-    modal('memory');select('Active memory system','custom:notes');await saved();select('Search method','keyword');await saved()
-    tab('Connections');fireEvent.click(screen.getByRole('switch',{name:'Reprise capture enabled'}));await saved()
+    modal('memory');select('Active memory system','custom:notes');expect(stored.memory.activeSystem).toBe('memory-forest');fireEvent.click(screen.getByRole('button',{name:'Switch memory system'}));await saved();select('Search method','keyword');await saved()
+    tab('Connections');expect(screen.queryByRole('switch',{name:'Reprise capture enabled'})).toBeNull();expect(screen.queryByText(/Reprise/)).toBeNull()
     fireEvent.click(screen.getByRole('switch',{name:'MCP server enabled'}));await saved()
     tab('Scheduler');fireEvent.click(screen.getByRole('switch',{name:'Unified scheduler enabled'}));await saved()
     tab('Usage');const threshold=screen.getByRole('spinbutton',{name:'Budget warning at (%)'});fireEvent.change(threshold,{target:{value:'90'}});fireEvent.blur(threshold);await saved()
-    tab('Advanced');const days=screen.getByRole('spinbutton',{name:'Keep captures for (days)'});fireEvent.change(days,{target:{value:'90'}});fireEvent.blur(days);await saved()
+    tab('Advanced');fireEvent.click(screen.getByRole('switch',{name:'Reprise capture enabled'}));await saved()
+    const days=screen.getByRole('spinbutton',{name:'Keep captures for (days)'});fireEvent.change(days,{target:{value:'90'}});fireEvent.blur(days);await saved()
     expect(stored).toMatchObject({memory:{activeSystem:'custom:notes',retrievalMode:'keyword'},connections:{repriseCaptureEnabled:true,mcpServerEnabled:false},scheduler:{enabled:false},usage:{quotaWarningThresholdPct:90},advanced:{dataRetentionDays:90}})
+  })
+  it('keeps the Reprise import and capture under Advanced, out of the main views and Connections',()=>{
+    modal('connections')
+    expect(screen.queryByText(/Reprise/)).toBeNull()
+    tab('Privacy & Security')
+    expect(screen.queryByText(/Reprise/)).toBeNull()
+    tab('Advanced')
+    expect(screen.getByRole('heading',{name:'Import from Reprise'})).toBeTruthy()
+    expect(screen.getByRole('heading',{name:'Reprise Import'})).toBeTruthy()
+    expect(screen.getByRole('switch',{name:'Reprise capture enabled'})).toBeTruthy()
   })
   it('only tells about a missing connection until the user chooses otherwise',async()=>{
     modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
@@ -356,6 +460,90 @@ describe('Settings window integration',()=>{
     expect(within(screen.getByRole('radiogroup',{name:'Theme'})).getByRole('radio',{name:'System'}).getAttribute('aria-checked')).toBe('true')
     fireEvent.click(screen.getByRole('radio',{name:'Dark'}));await saved();expect(document.documentElement.dataset.theme).toBe('dark')
   })
+  it('saves what was typed when the window closes before the field is left, and only if it is valid',async()=>{
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    const type=(value:string)=>{
+      fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Usage')
+      const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
+      day.focus();fireEvent.change(day,{target:{value}})
+    }
+    type('15');fireEvent.keyDown(document.activeElement!,{key:'Escape'})
+    await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());expect(api.updateSettings).toHaveBeenCalledExactlyOnceWith({usage:{resetDayOfMonth:15}})
+    await act(async()=>{})
+    // Neither what is not valid nor what is saved already.
+    for(const value of ['32','15']) {type(value);fireEvent.click(screen.getByRole('button',{name:'Close'}));expect(screen.queryByRole('dialog')).toBeNull()}
+    expect(api.updateSettings).toHaveBeenCalledOnce()
+  })
+  it('keeps Settings and the exact draft open when a close save is refused, then retries once',async()=>{
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Usage')
+    const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
+    day.focus();fireEvent.change(day,{target:{value:'17'}})
+    vi.mocked(api.updateSettings).mockRejectedValueOnce(Error('Fixture save refused'))
+    fireEvent.keyDown(day,{key:'Escape'})
+    await screen.findByText(/Fixture save refused/)
+    expect(screen.getByRole('dialog',{name:'Settings'})).toBeTruthy()
+    expect((screen.getByRole('spinbutton',{name:'Reset day of month'}) as HTMLInputElement).value).toBe('17')
+    expect(api.updateSettings).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button',{name:'Close'}))
+    await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
+    expect(api.updateSettings).toHaveBeenCalledTimes(2)
+    expect(stored.usage.resetDayOfMonth).toBe(17)
+  })
+  it('can explicitly discard a refused draft and close without another write, only after the pending save fails',async()=>{
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Usage')
+    const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
+    day.focus();fireEvent.change(day,{target:{value:'17'}})
+    let reject!:(err:Error)=>void
+    vi.mocked(api.updateSettings).mockImplementationOnce(()=>new Promise((_,fail)=>{reject=fail}))
+    fireEvent.keyDown(day,{key:'Escape'})
+    expect(screen.getByRole('dialog',{name:'Settings'})).toBeTruthy()
+    expect(screen.queryByRole('button',{name:'Discard unsaved changes and close'})).toBeNull()
+    expect(api.updateSettings).toHaveBeenCalledOnce()
+    await act(async()=>reject(Error('Fixture offline')))
+    await screen.findByText(/Fixture offline/)
+    fireEvent.click(await screen.findByRole('button',{name:'Discard unsaved changes and close'}))
+    expect(screen.queryByRole('dialog')).toBeNull();expect(api.updateSettings).toHaveBeenCalledOnce()
+    expect(stored.usage.resetDayOfMonth).toBe(1)
+  })
+  it('joins an in-flight blur save when Escape closes and never sends a duplicate',async()=>{
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    fireEvent.click(screen.getByRole('button',{name:/^Settings/}));tab('Usage')
+    let finish!:()=>void
+    vi.mocked(api.updateSettings).mockImplementationOnce(patch=>new Promise(resolve=>{finish=()=>{stored=mergeSettings(stored,patch);resolve({settings:structuredClone(stored)})}}))
+    const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
+    day.focus();fireEvent.change(day,{target:{value:'18'}});fireEvent.blur(day)
+    fireEvent.keyDown(window,{key:'Escape'})
+    expect(api.updateSettings).toHaveBeenCalledOnce();expect(screen.getByRole('dialog',{name:'Settings'})).toBeTruthy()
+    await act(async()=>finish())
+    await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
+    expect(api.updateSettings).toHaveBeenCalledOnce()
+  })
+  it('never saves a draft on forced workspace teardown, nor applies a delayed old preference to another workspace',async()=>{
+    showWorkspace('key')
+    const view=modal('usage'),day=screen.getByRole('spinbutton',{name:'Reset day of month'})
+    fireEvent.change(day,{target:{value:'19'}})
+    showWorkspace('second');view.unmount()
+    expect(api.updateSettings).not.toHaveBeenCalled()
+    showWorkspace('key')
+    let reject!:(err:Error)=>void
+    vi.mocked(api.updateSettings).mockImplementationOnce(()=>new Promise((_,fail)=>{reject=fail}))
+    const old=modal('appearance')
+    fireEvent.click(screen.getByRole('radio',{name:'Dark'}))
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    showWorkspace('second');old.unmount()
+    act(()=>initializeTheme().syncFromSettings({...stored.appearance,theme:'dark'}))
+    await act(async()=>reject(Error('Old workspace completion')))
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    showWorkspace(undefined)
+  })
+  it('keeps the field while Enter ends a Korean or Japanese word',async()=>{
+    modal('advanced');const folder=screen.getByRole('textbox',{name:'Folder for backups'})
+    folder.focus();fireEvent.change(folder,{target:{value:'/Users/me/백업'}})
+    fireEvent.keyDown(folder,{key:'Enter',keyCode:229});expect(document.activeElement).toBe(folder);expect(api.updateSettings).not.toHaveBeenCalled()
+    fireEvent.keyDown(folder,{key:'Enter',keyCode:13});await saved();expect(stored.advanced.backupDir).toBe('/Users/me/백업')
+  })
   it('rejects invalid numeric input locally',()=>{
     modal('usage');const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
     fireEvent.change(day,{target:{value:'32'}});fireEvent.blur(day)
@@ -373,4 +561,13 @@ describe('extended appearance controller',()=>{
     values.set('solum.density','compact');events.dispatchEvent(new StorageEvent('storage',{key:'solum.density'}));expect(root.dataset.density).toBe('compact')
     controller.dispose()
   })
+})
+
+it('describes automatic meeting recording as unavailable without offering an enable control',()=>{
+  modal('privacy')
+  screen.getByText('Automatic meeting recording');screen.getByText('Unavailable in this build')
+  expect(screen.queryByRole('switch',{name:'Automatic meeting recording'})).toBeNull()
+  const automatic=screen.getByRole('combobox',{name:'Transcript and summary after a recording'}) as HTMLSelectElement
+  expect(automatic.value).toBe('solum-local')
+  expect([...automatic.options].map(option=>option.value)).toEqual(['solum-local','off'])
 })

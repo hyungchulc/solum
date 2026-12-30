@@ -34,7 +34,7 @@ export function software(locale: Locale) {
     publisher: { "@id": ORGANIZATION },
     inLanguage: ["en", "ko", "ja"],
     image: `${SITE_URL}/og-${locale}.png`,
-    offers: { "@type": "Offer", price: "0", priceCurrency: "USD", description: t.about.license },
+    license: `${SITE_URL}/license.txt`,
   };
 }
 

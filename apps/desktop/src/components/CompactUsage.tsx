@@ -1,23 +1,32 @@
 import type { QuotaRow, QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
 import { BarChart3 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { FRESH_MS, LIMIT_NAMES, WINDOW_MS } from '../../../../packages/core/src/models/limits'
+import { LIMIT_NAMES, LIMIT_READING_FRESH_MS, LIMIT_WINDOW_MS } from '../../../../packages/core/src/models/limits'
 import type { Bootstrap, ModelLimit } from '../api'
 import { formatMoment, formatNumber, useI18n } from '../i18n'
 import { ago } from '../limits'
+import { quotaGroups,quotaPercent,quotaGroupName } from '../quotaPresentation'
 
 /** A missing, reset or stale reading is not a current quota. Never infer utilization from a limit error. */
 export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'remaining'; percent: number } | { kind: 'reset' | 'stale' | 'reached' | 'unknown' } {
   const at = Date.parse(limit.at), age = now - at
   const reset = limit.resetsAt === undefined ? undefined : Date.parse(limit.resetsAt)
-  const length = limit.window && WINDOW_MS[limit.window]
+  const length = limit.window && LIMIT_WINDOW_MS[limit.window]
   if (limit.over || (reset !== undefined && Number.isFinite(reset) && reset <= now) ||
     (reset === undefined && length !== undefined && age >= length)) return { kind: 'reset' }
-  if (!Number.isFinite(age) || age < 0 || age >= FRESH_MS || (reset !== undefined && !Number.isFinite(reset))) return { kind: 'stale' }
+  if (!Number.isFinite(age) || age < 0 || age >= LIMIT_READING_FRESH_MS || (reset !== undefined && !Number.isFinite(reset))) return { kind: 'stale' }
   if (limit.reached) return { kind: 'reached' }
   const used = limit.usedPct
   if (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100) return { kind: 'unknown' }
   return { kind: 'remaining', percent: 100 - used }
+}
+
+/** A new explicit check that cannot verify its account or a supported quota must not revive an earlier account's numbers. */
+export function quotaReadings(stored: QuotaRow[], status?: QuotaStatus): QuotaRow[] {
+  if (!status) return stored
+  if (status.signedIn !== true) return []
+  if (status.readings.length) return status.readings
+  return status.supported ? [] : stored
 }
 
 /** Show only actual readings for installed providers, in the user's preference order. An installed CLI is not necessarily signed in. */
@@ -30,7 +39,7 @@ function quotaProviders(data: Bootstrap, live?:QuotaStatus[]) {
   return data.models.filter(model => model.kind === 'cli' && model.available)
     .map(model => ({ model, status:live?.find(x=>x.model===model.id), activity: data.providerActivity?.find(item=>item.model===model.id && Number.isFinite(Date.parse(item.at))), windows: (data.limits ?? []).filter(limit => limit.model === model.id && (!limit.window || Object.hasOwn(LIMIT_NAMES, limit.window)))
       .sort((a,b) => windows.indexOf(a.window ?? '') - windows.indexOf(b.window ?? '')) }))
-    .map(item => ({ ...item, windows: item.status?.signedIn===false ? [] : item.status?.readings.length ? item.status.readings : item.windows as QuotaRow[] }))
+    .map(item => ({ ...item, windows: quotaReadings(item.windows as QuotaRow[], item.status) }))
     .filter(({ windows, activity, status }) => status?.signedIn!==false && (windows.length || activity || status?.signedIn===true))
     .sort((a,b) => rank(a.model.id) - rank(b.model.id))
 }
@@ -55,19 +64,20 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
     {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity }) => <span className="compact-quota-provider" key={model.id}>
       <span className="compact-quota-name">{model.name}</span>
       {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t('No quota reported')}</span></span>}
-      {windows.map(limit => {
+      {quotaGroups(windows).map(group=><span className="compact-quota-group" key={group.name??''}>{group.name&&<span className="compact-quota-group-name" title={quotaGroupName(locale,group.name)}>{quotaGroupName(locale,group.name)}</span>}{group.windows.map(limit => {
         const state = compactQuotaState(limit, now)
-        const name = (limit.window ? t(LIMIT_NAMES[limit.window]) : t('Limit')) + (limit.group ? " · " + limit.group : "")
-        const text = state.kind === 'remaining' ? t('{percent}% left', { percent: formatNumber(locale, state.percent) })
+        const name = limit.window ? t(LIMIT_NAMES[limit.window]) : t('Limit')
+        const amount=state.kind==='remaining'?quotaPercent(locale,state.percent):undefined
+        const text = amount ? amount.compact
           : state.kind === 'reset' ? t('Started over since') : state.kind === 'stale' ? t('Report is stale')
           : state.kind === 'reached' ? t('Limit reached') : t('Not reported')
-        const detail = [limit.group, Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.',{ago:ago(locale, limit.at, now)}),
+        const detail = [amount?.text, limit.group&&quotaGroupName(locale,limit.group), Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.',{ago:ago(locale, limit.at, now)}),
           limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt)) && t('Resets {time}.',{time:formatMoment(locale,limit.resetsAt)})].filter(Boolean).join(' ')
         return <span className="compact-quota-window" key={(limit.group ?? '')+':'+(limit.window ?? '')} title={detail || undefined}>
-          <span className="compact-quota-line"><span className="compact-quota-label">{name}</span><strong>{text}</strong></span>
+          <span className="compact-quota-line"><span className="compact-quota-label">{name}</span><strong aria-hidden={amount&&amount.compact!==amount.text?true:undefined}>{text}</strong>{amount&&amount.compact!==amount.text&&<span className="sr-only">{amount.text}</span>}</span>
           {state.kind === 'remaining' && <progress aria-hidden="true" max={100} value={state.percent}/>}
         </span>
-      })}
+      })}</span>)}
     </span>)}{all.length > providers.length && <small>{t('{count} more services in Usage',{count:formatNumber(locale,all.length-providers.length)})}</small>}</span> : <small>{t('No quota reported')}</small>)}
     <span className="sr-only">{t('Open usage dashboard')}</span>
   </button>

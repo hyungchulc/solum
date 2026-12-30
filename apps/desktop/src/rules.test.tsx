@@ -42,6 +42,9 @@ describe('Rules',()=>{
     expect(MAX_RULES_LENGTH).toBe(CORE_LIMIT)
     expect(ruleScopes(models,['codex'])).toEqual(['global','claude','ollama','ollama/small','codex'])
     expect(ruleScopes(models.slice(0,1),['task:coding'])).toEqual(['global'])
+    const pickle={...models[0],id:'opencode/big-pickle',name:'Big Pickle (OpenCode)'}
+    expect(ruleScopes([pickle],[])).toEqual(['global','opencode','opencode/big-pickle'])
+    expect(['opencode',pickle.id].every(canAsk)).toBe(true)
     expect(RULE_TASKS.map(([scope])=>scope).sort()).toEqual([...TASK_SCOPES].sort())
   })
   it('knows the same commands as solumd',async()=>{

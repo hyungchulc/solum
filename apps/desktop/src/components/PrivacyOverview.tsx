@@ -5,6 +5,7 @@ import { SETTINGS_SECTIONS } from '../../../../packages/core/src/settings/settin
 import type { SettingsSection, SolumSettings } from '../api'
 import { formatMoment, useI18n } from '../i18n'
 import { useApi } from '../workspace'
+import { saveFile } from '../desktopFiles'
 import { Disclosure, errorMessage, StatusPill } from './ui'
 
 const GROUPS: readonly PrivacyGroup[] = ['can-leave', 'on-this-computer', 'kept-for', 'never-sent']
@@ -42,12 +43,11 @@ export function PrivacyOverview({ settings, open, openSent }: { settings: SolumS
   useEffect(() => { void load(); return () => { pending.current?.abort(); pending.current = undefined } }, [settings])
 
   const text = (key: keyof typeof PRIVACY_SUMMARY_TEXTS) => PRIVACY_SUMMARY_TEXTS[key][locale]
-  const save = (made: PrivacySummary) => {
+  const save = async (made: PrivacySummary,trusted:boolean) => {
     const name = `solum-privacy-${made.generatedAt.slice(0, 10)}.md`
-    const url = URL.createObjectURL(new Blob([privacySummaryMarkdown(made, locale)], { type: 'text/markdown;charset=utf-8' }))
-    Object.assign(document.createElement('a'), { href: url, download: name }).click()
-    setTimeout(() => URL.revokeObjectURL(url), 60_000)
-    setNote(t('{name} should be in your downloads now. If it is not, copy it instead.', { name }))
+    try { const saved=await saveFile(api,name,new Blob([privacySummaryMarkdown(made,locale)],{type:'text/markdown;charset=utf-8'}),trusted)
+      if(saved)setNote(t('{name} should be in your downloads now. If it is not, copy it instead.',{name:saved}))
+    } catch(failure){setError(errorMessage(failure))}
   }
   const copy = async (made: PrivacySummary) => {
     try { await navigator.clipboard.writeText(privacySummaryMarkdown(made, locale)); setNote(t('Copied')) } catch { setNote(t('It could not be copied. Save it as a file instead.')) }
@@ -73,7 +73,7 @@ export function PrivacyOverview({ settings, open, openSent }: { settings: SolumS
       })}
     </>}
     <div className="flex flex-wrap gap-2">
-      {summary && <><button type="button" className="btn" onClick={() => void copy(summary)}><Copy/>{t('Copy')}</button><button type="button" className="btn" onClick={() => save(summary)}><Download/>{t('Save as a file')}</button></>}
+      {summary && <><button type="button" className="btn" onClick={() => void copy(summary)}><Copy/>{t('Copy')}</button><button type="button" className="btn" onClick={event => void save(summary,event.nativeEvent.isTrusted)}><Download/>{t('Save as a file')}</button></>}
       <button type="button" className="btn" aria-disabled={busy} onClick={() => { if (!busy) void load() }}><RefreshCw/>{t('Refresh')}</button>
     </div>
     <p role="status">{note}</p>
