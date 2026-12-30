@@ -31,6 +31,7 @@ import {
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools } from "./homeReadTools.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
+import { homeJobOffer } from "./homeJobPlanner.js";
 import { mayKeepProjects } from "./homeProjects.js";
 import { placeInProject,projectView } from "./projectRoutes.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
@@ -1407,6 +1408,11 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     ?()=>homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&!ctx.recoveryOnly;}catch{return false;}
     },signal):undefined;
+  // A job at set times is only proposed: nothing is saved, so it needs no more than the user's own words in the app.
+  const jobOffer=home&&asked&&beforeSettings.models.autoTaskProposals===true&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!findings&&!answered.length&&!files.length&&!attached.length&&!ctx.recoveryOnly
+    ?()=>homeJobOffer(ctx.db,ctx.scheduler,{message,modelId:chosen,onDevice:!!onDevice||home.localOnly},()=>{
+      try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message);}catch{return false;}
+    }):undefined;
   // Only an explicitly admitted canonical Home turn uses the shared-assistant
   // tool and continuity protocol. Historical /api/chat and queued compatibility
   // requests remain single legacy answer attempts, without implicit Home reads.
@@ -1418,7 +1424,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // Only here can a program of the user get more than Manual, by what they chose for it in Security. The core decides that at the start.
   const turn=direct&&canonicalHome&&taskAuthorized&&!check?{picked:!isChoosing(chosen),outside:!!findings||!!answered.length}:undefined;
   const answerApart=turn&&((id:string)=>mayAct(ctx.db,providerOfChoice(id),turn).acts);
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
   // In a session, memory is searched only when the user allows it (reads). Otherwise main's admission holds: the canonical
@@ -1432,6 +1438,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   if(run?.taskProposal)return {reply:"",modelUsed:run.modelId,routing:run.routing,contextSnippets:[],recordStats,taskProposal:run.taskProposal,...(run.project&&{project:run.project})};
   // Not saved yet either.
   if(run?.note!==undefined)return {reply:"Saved as a note.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,note:run.note};
+  if(run?.jobProposal)return {reply:"This is the job as Solum would save it. Nothing is saved before your yes.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:[...run.steps,{server:"Solum",tool:"plan_job",input:{title:run.jobProposal.name},outcome:"answered",text:"",jobProposal:{id:crypto.randomUUID(),job:run.jobProposal}}]};
   if(run?.dashboard)return {reply:`Created “${run.dashboard.title}” with live One DB queries.`, modelUsed:run.modelId,generatedDashboard:run.dashboard,contextSnippets:[],recordStats,readSteps:run.steps};
   const actualModel=run?.modelId??chosen;
   if(canonicalHome&&actualModel===LOCAL_MODEL&&(chosen!==LOCAL_MODEL||!isDashboardRequest(message)))
@@ -2290,9 +2297,10 @@ async function rejectMemory({ ctx, body }: RouteCall) {
   return { proposal: await ctx.memoryHub.rejectWrite(reqString(body, "proposalId"), "user_direct") };
 }
 
-async function runJob({ ctx, params, asked }: RouteCall) {
-  const id = params[0]!, { type } = found(await ctx.scheduler.getJob(id), "Job");
-  if (type === "app_plugin") requireAsked({ asked });
+async function runJob(call: RouteCall) {
+  const { ctx, params } = call, id = params[0]!, job = found(await ctx.scheduler.getJob(id), "Job");
+  if (job.type === "own") startsPrograms(() => {})(call);
+  if (job.type === "app_plugin") requireAsked(call);
   const run = await ctx.scheduler.runJobNow(id, ctx.memoryHub);
   return { run, job: await ctx.scheduler.getJob(id) };
 }
@@ -2305,6 +2313,13 @@ async function scheduleJob({ ctx, params, body }: RouteCall) {
 async function toggleJob({ ctx, params, body }: RouteCall) {
   found(await ctx.scheduler.getJob(params[0]!), "Job");
   return { job: await ctx.scheduler.toggleJob(params[0]!, optBoolean(body, "enabled")) };
+}
+
+/** The version of their own job that the user has seen. */
+function jobVersion({ ctx, body, query, params }: RouteCall): [string, number] {
+  const version = optCount("version" in body ? body : query, "version");
+  if (version === undefined) throw new InputError("version is required.");
+  return [found(ctx.scheduler.ownJobs().find(({ id }) => id === params[0]), "Job").id, version];
 }
 
 /** The steps of a job, with what the app needs to describe each kind. */
@@ -3267,6 +3282,12 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/channels/:id", switchChannel),
   route("DELETE", "/api/channels/:id", disconnectChannel),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
+  route("GET", "/api/scheduler/own", ({ ctx }) => ({ jobs: ctx.scheduler.ownJobs() })),
+  // Each saves a prompt that will go to a model by itself, so each needs the yes to what the preview has shown.
+  route("POST", "/api/scheduler/own/preview", ({ ctx, body }) => ({ preview: ctx.scheduler.previewOwnJob(body.job) })),
+  route("POST", "/api/scheduler/own", startsPrograms(({ ctx, body }) => ({ job: ctx.scheduler.createOwnJob(body.job, reqString(body, "yes"), optString(body, "proposalId")) }))),
+  route("PUT", "/api/scheduler/own/:id", startsPrograms(async (call) => ({ job: await call.ctx.scheduler.changeOwnJob(...jobVersion(call), call.body.job, reqString(call.body, "yes")) }))),
+  route("DELETE", "/api/scheduler/own/:id", (call) => { call.ctx.scheduler.deleteOwnJob(...jobVersion(call)); return { deleted: true }; }),
   route("GET", "/api/scheduler/:id/runs", async ({ ctx, params, query }) => {
     found(await ctx.scheduler.getJob(params[0]!), "Job");
     return { runs: await ctx.scheduler.listRuns(optCount(query, "limit") ?? 100, params[0]!) };
@@ -3282,7 +3303,7 @@ const ROUTES: Route[] = [
     return {stopping:true};
   }),
   route("POST", "/api/scheduler/:id/stop", ({ ctx, params }) => {
-    pipelineOf(ctx, params[0]!);
+    if (!ctx.scheduler.ownJobs().some(({ id }) => id === params[0])) pipelineOf(ctx, params[0]!);
     ctx.scheduler.stopRun(params[0]!);
     return { stopping: true };
   }),

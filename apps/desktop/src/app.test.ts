@@ -1084,6 +1084,16 @@ describe('desktop workflow preservation', () => {
     expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true},models:{routingMode:'manual',defaultProvider:'claude'}})
   })
 
+  it('keeps an exact version that is the default, and shows its program as the chosen one', async () => {
+    const data=unset('claude','codex')
+    data.homeModels=[...data.models,{...data.models[1],id:'claude/opus',name:'Claude Opus',provider:'claude',model:'opus'}]
+    const {settings,close}=first(data,[],{defaultModel:'claude/opus'})
+    expect(tile(/^Claude/).checked).toBe(true);expect(tile(/^Codex/).checked).toBe(false)
+    next();done()
+    await waitFor(()=>expect(close).toHaveBeenCalledOnce())
+    expect(settings.mock.calls[0][0]).not.toHaveProperty('models')
+  })
+
   it('starts with Auto when more than one AI is signed in', async () => {
     const {settings,complete}=first(unset('auto','claude','codex'),[{id:'claude',name:'Claude',signedIn:true},{id:'codex',name:'Codex',signedIn:true}])
     await waitFor(()=>expect(tile(/^Auto/).checked).toBe(true))

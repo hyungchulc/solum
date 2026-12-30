@@ -48,6 +48,7 @@ import type { DatabaseRecovery, DatabaseIntegrityReport } from '../../../package
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
 import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
 import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
+import type { OwnJob, OwnJobPreview, OwnJobSettings } from '../../../packages/core/src/scheduler/ownJobs'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
@@ -185,6 +186,7 @@ export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> 
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
+export type { OwnJob, OwnJobPreview, OwnJobSettings }
 export type { AgentAsk, BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
@@ -974,6 +976,13 @@ export const api = {
   /** Removes what the plan showed. solumd removes nothing when that has changed. */
   cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),
   /** Newest first. */
+  ownJobs: async () => (await request<{jobs:OwnJob[]}>('scheduler/own')).jobs,
+  /** Saves nothing. `yes` of it goes back with the job when the user agrees. */
+  previewOwnJob: async (job:OwnJobSettings) => (await request<{preview:OwnJobPreview}>('scheduler/own/preview','POST',{job})).preview,
+  saveOwnJob: ({job,yes}:OwnJobPreview,as:{of?:OwnJob;proposalId?:string}={}) => as.of
+    ? request<{job:SchedulerJob}>('scheduler/own/'+id(as.of.id),'PUT',{job,yes,version:as.of.version},undefined,ASKED)
+    : request<{job:SchedulerJob}>('scheduler/own','POST',{job,yes,proposalId:as.proposalId},undefined,ASKED),
+  deleteOwnJob: (job:OwnJob) => request<{deleted:true}>('scheduler/own/'+id(job.id)+'?version='+job.version,'DELETE'),
   jobRuns: (key:string,limit:number) => request<{runs:SchedulerRunRecord[]}>('scheduler/'+id(key)+'/runs?limit='+limit),
   /** With what each step did. `run` is missing while it goes on. */
   jobRun: (key:string,run:string,signal?:AbortSignal) => request<{detail:RunDetail}>('scheduler/'+id(key)+'/runs/'+id(run),'GET',undefined,signal),
