@@ -343,6 +343,40 @@ describe('new model suggestions (#527 desktop UI)', () => {
     expect(listMock).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps undecided cards when the consuming check returns nothing again, and adds newly announced models', async () => {
+    // The real daemon records an announced version once: a second GET returns no suggestions for it.
+    summary = summaryOf(1)
+    listMock
+      .mockImplementationOnce(async () => answerOf([makeSuggestion('ollama/qwen4:72b')]))
+      .mockImplementationOnce(async () => answerOf([]))
+      .mockImplementationOnce(async () => answerOf([makeSuggestion('ollama/qwen5:32b')]))
+    await show()
+    await waitFor(() => expect(screen.getByText('1 new')).toBeTruthy())
+    await openList('Review new models (1)')
+    expect(screen.getByText('ollama/qwen4:72b')).toBeTruthy()
+
+    // "Check again" gets the empty answer of the consuming endpoint, yet the undecided card stays actionable.
+    await press('Check again')
+    await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2))
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByText('ollama/qwen4:72b')).toBeTruthy()
+    expect(screen.getByLabelText('New model suggestions: 1')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Ignore ollama/qwen4:72b' })).toBeTruthy()
+    expect(screen.queryByText('No new models right now.')).toBeNull()
+
+    // A model announced by the next check is added beside the card that is still undecided.
+    await press('Check again')
+    await waitFor(() => expect(screen.getByText('ollama/qwen5:32b')).toBeTruthy())
+    expect(screen.getByText('ollama/qwen4:72b')).toBeTruthy()
+    expect(screen.getByLabelText('New model suggestions: 2')).toBeTruthy()
+
+    // Deciding the first card leaves the newly announced one in place.
+    await press('Ignore ollama/qwen4:72b')
+    await waitFor(() => expect(screen.queryByText('ollama/qwen4:72b')).toBeNull())
+    expect(screen.getByText('ollama/qwen5:32b')).toBeTruthy()
+    expect(screen.getByLabelText('New model suggestions: 1')).toBeTruthy()
+  })
+
   it('lets a caller supply translated labels without editing the component', async () => {
     summary = summaryOf(1)
     listAnswer = answerOf([makeSuggestion('ollama/qwen4:72b')])

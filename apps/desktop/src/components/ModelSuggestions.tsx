@@ -18,6 +18,11 @@ import { errorMessage, StatusPill } from './ui'
  * through the daemon; already-decided models can be shown again. Nothing here switches a default, a role or an Auto
  * route, and no token or provider secret is shown.
  *
+ * The daemon records an announced version once, so a later check no longer returns cards the user has not decided:
+ * this component keeps them while it stays mounted and a re-check adds only newly announced models. Decided models
+ * are kept in the daemon store (`/state`) and can be shown again; an undecided card has no daemon record yet, so it
+ * is lost when the component unmounts (a later daemon slice would need to store reviewed-but-undecided suggestions).
+ *
  * The text lives here as English defaults and can be overridden through `labels`, so the locale catalogs can be
  * translated by their own owner without touching this component.
  */
@@ -324,7 +329,9 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
     }
   }
 
-  // Opening the list runs one recorded check: what it announces is not announced again.
+  // Opening the list runs one recorded check: what it announces is not announced again. A later check ("Check again",
+  // or reopening after the summary saw new models) no longer carries cards the user has not decided yet, so keep
+  // those and add only what is new instead of letting the next answer wipe the list.
   async function loadList() {
     const round = ++listRound.current
     setListLoading(true)
@@ -332,7 +339,11 @@ export function ModelSuggestions({ pollMs = 60_000, defaultOpen = false, onChang
     try {
       const next = await api.modelSuggestions()
       if (!live.current || round !== listRound.current) return
-      setList(next)
+      setList(previous => {
+        if (!previous) return next
+        const known = new Set(previous.suggestions.map(one => one.id))
+        return { ...next, suggestions: [...previous.suggestions, ...next.suggestions.filter(one => !known.has(one.id))] }
+      })
       if (next.stored) {
         setSummary(previous => previous ? {
           ...previous, count: 0, byProvider: {}, requiresConsent: 0, checkedAt: next.checkedAt,
