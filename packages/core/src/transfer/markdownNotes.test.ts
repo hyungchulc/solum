@@ -176,17 +176,20 @@ describe("names and dates", () => {
     try {
       for (const TZ of ["Asia/Seoul", "America/Los_Angeles"]) {
         process.env.TZ = TZ;
-        expect(["May 3, 2026", "3 May 2026", "2026/5/3", "2026. 5. 3.", "2026년 5월 3일", "2026-05-03"].map(dateOf)).toEqual(Array(6).fill("2026-05-03"));
+        expect(["May 3, 2026", "3 May 2026", "2026/5/3", "2026. 5. 3.", "2026년 5월 3일", "2026年5月3日", "2026-05-03"].map(dateOf)).toEqual(Array(7).fill("2026-05-03"));
       }
       process.env.TZ = "Asia/Seoul";
       expect(dateOf("May 3, 2026 9:00 AM")).toBe("2026-05-03T00:00:00.000Z");
       expect(dateOf("2026-05-03T09:00")).toBe("2026-05-03T00:00:00.000Z");
+      // As Notion writes it for somebody who uses it in Korean or Japanese.
+      expect(["2026년 5월 3일 오후 2:00", "2026년 5월 3일 오전 1:00 (GMT-4)", "2026年5月3日 14:00", "2026/05/03 14:00", "2026/05/03 2:00 PM", "2026. 5. 3. 오후 2:00"].map(dateOf)).toEqual(Array(6).fill("2026-05-03T05:00:00.000Z"));
+      expect(["2026년 5월 3일 오전 12:30", "2026년 5월 3일 오후 12:30", "2026년 5월 3일 오후 12:30 (GMT-3:30)"].map(dateOf)).toEqual(["2026-05-02T15:30:00.000Z", "2026-05-03T03:30:00.000Z", "2026-05-03T16:00:00.000Z"]);
     } finally {
       if (zone === undefined) delete process.env.TZ;
       else process.env.TZ = zone;
     }
     expect(dateOf("2026-05-03T00:00:00Z")).toBe("2026-05-03T00:00:00Z");
-    expect(["2026-02-30", "soon", "3", "2026", "Version 3, 2026", ""].map(dateOf)).toEqual(Array(6).fill(undefined));
+    expect(["2026-02-30", "soon", "3", "2026", "Version 3, 2026", "", "2026년 2월 30일 오후 2:00", "2026년 5월 3일 오후 14:00", "2026/05/03 24:10", "2026년 계획 회의 9:00"].map(dateOf)).toEqual(Array(10).fill(undefined));
   });
 
   it("of a table can be quoted", () => {

@@ -52,12 +52,17 @@ export function parseCsv(text: string): string[][] {
 
 const two = (n: number) => String(n).padStart(2, "0");
 
+/** "2026년 5월 3일 오후 2:00 GMT+9" or "2026/05/03 14:00", as Notion writes them outside of English. The time is behind the day. */
+const CLOCK = /^(\d{4}[./年년].{3,12}?)\s+(?:(오전|午前)|(오후|午後))?\s*(\d{1,2}):([0-5]\d)(?:\s*(?:(AM)|(PM)))?(?: (?:GMT|UTC)(?:([+-]\d{1,2})(?::?(\d\d))?)?)?$/i;
+
 /** A day as YYYY-MM-DD, or a moment in UTC when there is a time. Nothing for what is not a date. */
 export function dateOf(text: string): string | undefined {
   // Notion writes "May 3, 2026 9:00 AM (GMT+9)", and what is in brackets would be left unread.
   const value = text.trim().replace(/ \(((?:GMT|UTC)(?:[+-]\d{1,2}(?::?\d\d)?)?)\)$/, " $1");
   if (/\d \([A-Z]|[AP]M \(/.test(value)) return undefined;
-  const day = /^(\d{4})(?:-|[./]\s?|년\s?)(\d{1,2})(?:-|[./]\s?|월\s?)(\d{1,2})(?:일|\.)?$/.exec(value);
+  const clock = CLOCK.exec(value);
+  if (clock) return momentOf(clock);
+  const day = /^(\d{4})(?:-|[./]\s?|[년年]\s?)(\d{1,2})(?:-|[./]\s?|[월月]\s?)(\d{1,2})(?:[일日]|\.)?$/.exec(value);
   if (day) {
     const [year, month, date] = day.slice(1).map(Number) as [number, number, number];
     const made = new Date(Date.UTC(year, month - 1, date));
@@ -70,6 +75,15 @@ export function dateOf(text: string): string | undefined {
   // As it is written, so that a record comes back from its file exactly as it was.
   if (time) return /Z$/.test(value) ? value : at.toISOString();
   return /\d:\d\d/.test(value) ? at.toISOString() : `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+}
+
+function momentOf([whole, day, am, pm, hour, minute, AM, PM, zone, more]: RegExpExecArray): string | undefined {
+  const date = dateOf(day!), written = Number(hour), half = am || AM ? 0 : pm || PM ? 12 : undefined;
+  if (!date || (half === undefined ? written > 23 : written < 1 || written > 12)) return undefined;
+  const time = `${date}T${two(half === undefined ? written : written % 12 + half)}:${minute}`;
+  if (!/(?:GMT|UTC)/i.test(whole)) return new Date(time).toISOString();
+  const minutes = zone ? (zone[0] === "-" ? -1 : 1) * (Math.abs(Number(zone)) * 60 + Number(more ?? 0)) : 0;
+  return new Date(Date.parse(time + "Z") - minutes * 60_000).toISOString();
 }
 
 export type Fields = Pick<ReadNote, "type" | "status" | "priority" | "dueAt" | "startAt" | "endAt" | "tags" | "properties">;

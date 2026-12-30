@@ -122,6 +122,12 @@ describe("moving from an export of Notion in Markdown and CSV", () => {
     expect(titled("Call")).toMatchObject({ dueAt: "2026-05-04", properties: {} });
   });
 
+  it("knows when something is due that has a time in Korean", async () => {
+    await bring({ [`할 일 ${TASKS}.csv`]: "이름,마감일\n보고서,2026년 5월 3일 오후 2:00 (GMT+9)\n여행,2026년 5월 5일 오전 9:00 (GMT+9) → 2026년 5월 7일 오후 6:00 (GMT+9)\n" });
+    expect(titled("보고서")).toMatchObject({ dueAt: "2026-05-03T05:00:00.000Z", properties: {} });
+    expect(titled("여행")).toMatchObject({ startAt: "2026-05-05T00:00:00.000Z", endAt: "2026-05-07T09:00:00.000Z", dueAt: "2026-05-07T09:00:00.000Z" });
+  });
+
   it("makes quotes of callouts, but not of those in code", async () => {
     const { seen } = await bring({ [`집 ${HOME}.md`]: "# 집\n\n<aside>\n💡 Mind this\n\nand that\n\n</aside>\n\n```\n<aside>\nx\n</aside>\n```\n\n<aside>\n\n</aside>\n\n<aside>\nopen" });
     expect(titled("집").body).toBe("> 💡 Mind this\n>\n> and that\n\n\n\n```\n<aside>\nx\n</aside>\n```\n\n\n\n\n\n<aside>\nopen");
