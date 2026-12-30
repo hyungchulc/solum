@@ -537,7 +537,7 @@ export default function App() {
     return()=>{live=false;stops.forEach(stop=>stop())}
   },[data?.workspaceKey])
   if(waiting)return <RecoveryScreen waiting={waiting} refresh={refresh} refreshing={refreshing} problem={error}/>
-  if (!data) return <main className="loading-screen">
+  if (!data) return <main className="loading-screen" data-tauri-drag-region>
     <Mark width={40}/>
     {error ? <>
       <h1>{t('Couldn’t load your workspace')}</h1>

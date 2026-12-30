@@ -152,7 +152,7 @@ export function RecoveryScreen({waiting,refresh,refreshing,problem}:{waiting:Wai
   return <main className="recovery-screen" aria-labelledby="recovery-heading">
     <div className="recovery-content">
       <Mark width={40}/>
-      <header className="recovery-heading">
+      <header className="recovery-heading" data-tauri-drag-region="deep">
         <h1 id="recovery-heading" ref={heading} tabIndex={-1}>{t('Your workspace needs recovery')}</h1>
         <p className="muted">{t('Solum is waiting without opening the database. Captures, jobs, connected agents and chat are unavailable in this state.')}</p>
       </header>
