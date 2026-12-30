@@ -4268,6 +4268,7 @@ export const en = {
   "Ollama ended the download before all of it was there.": "Ollama ended the download before all of it was there.",
   "Ollama says that it is done, but the model is not in its list.": "Ollama says that it is done, but the model is not in its list.",
   "A size check can start downloading before Ollama reports the size. Allow this initial pull first.": "A size check can start downloading before Ollama reports the size. Allow this initial pull first.",
+  "Ollama has changed meanwhile, so nothing was started. Allow it again if you still want it.": "Ollama has changed meanwhile, so nothing was started. Allow it again if you still want it.",
   "Deleting Ollama models is unavailable until Solum can verify active conversation and Task model use.": "Deleting Ollama models is unavailable until Solum can verify active conversation and Task model use.",
   "Solum stopped its pull request; Ollama may keep partial data.": "Solum stopped its pull request; Ollama may keep partial data.",
   "Solum stopped tracking this download. Recheck Ollama before resuming.": "Solum stopped tracking this download. Recheck Ollama before resuming.",
