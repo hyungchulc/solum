@@ -10,7 +10,7 @@ import { Disclosure, EmptyState, MetricWidget, StatusPill, memoryNames, stamp, u
 
 type Notice = {key:MessageKey;params:Record<string,string|number>}
 
-type MemoryViewProps = ViewProps & {page?:{path:string;instance?:string};openSearch?:()=>void;openSettings?:()=>void}
+type MemoryViewProps = ViewProps & {page?:{path:string;instance?:string;line?:number};openSearch?:()=>void;openSettings?:()=>void}
 
 /** `page` is one that the command palette asked for. */
 export function MemoryView({data,refresh,page,openSearch,openSettings}:MemoryViewProps) {
@@ -31,8 +31,8 @@ export function MemoryView({data,refresh,page,openSearch,openSettings}:MemoryVie
   const [message,setMessage]=useState<{token:symbol;notice:Notice}>()
   const [actionToken,setActionToken]=useState<symbol>()
   /** Only for the connection that it was asked for, because another one has other pages. */
-  const [requested,setRequested] = useState<{instance?:string; page:{path:string}}>()
-  const request = (page:{path:string;instance?:string}) => {
+  const [requested,setRequested] = useState<{instance?:string; page:{path:string;line?:number}}>()
+  const request = (page:{path:string;instance?:string;line?:number}) => {
     if (page.instance && page.instance!==current?.instance) return
     setRequested({instance:current?.instance,page})
   }
