@@ -38,7 +38,8 @@ export type ProtectedActionType =
   | "agent_service_call"
   | "settings_change"
   | "create_record"
-  | "run_job";
+  | "run_job"
+  | "team_search_preview";
 
 export interface ExecutionGateRequest {
   action: ProtectedActionType;
