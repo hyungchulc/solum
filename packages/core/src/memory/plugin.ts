@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { access, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { MemoryAdapter, MemoryAdapterStatus, MemoryExportEntry, MemoryLayer, MemorySearchHit, MemorySystemKind } from "../types.js";
+import type { MemoryAbout, MemoryAdapter, MemoryAdapterStatus, MemoryExportEntry, MemoryLayer, MemorySearchHit, MemorySystemKind } from "../types.js";
 import { folders, MarkdownAdapter, meta, titleOf, validatePath, type MemoryAudit } from "./memoryForest.js";
 import { told } from "../texts.js";
 
@@ -53,7 +54,18 @@ export interface MemoryPluginManifest {
   name: string;
   /** The JavaScript module to load, relative to the folder. */
   main: string;
+  /** How long something stays there, in a few words for the user. Without it, Solum says that it is not known. */
+  keeps?: string;
+  /** What leaves this computer and where it goes, in a few words for the user, or false for nothing. Without it, Solum says that it is not known. */
+  outside?: string | false;
 }
+
+/** What a plugin says of itself before any of its code runs. */
+export type PluginClaims = Pick<MemoryPluginManifest, "keeps" | "outside">;
+
+export const pluginAbout = ({ keeps, outside }: PluginClaims, search: MemoryAbout["search"] = "unknown"): MemoryAbout => ({
+  search, pages: "edit", links: true, copy: true, keeps: keeps ? { says: keeps } : "unknown", outside: outside === undefined ? "unknown" : { says: outside },
+});
 
 export const MANIFEST = "solum-memory.json";
 
@@ -68,17 +80,35 @@ export async function readManifest(pluginDir: string): Promise<MemoryPluginManif
   } catch {
     throw told(TypeError, "{file} is not valid JSON.", { file: MANIFEST });
   }
-  const { id, name, main } = manifest ?? {};
+  const { id, name, main, keeps, outside } = manifest ?? {};
   if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) {
     throw new TypeError(`${MANIFEST}: "id" must be lowercase letters, digits and hyphens.`);
   }
   if (typeof name !== "string" || !name.trim()) throw new TypeError(`${MANIFEST}: "name" is missing.`);
   if (typeof main !== "string" || !main) throw new TypeError(`${MANIFEST}: "main" is missing.`);
+  const said = (value: unknown) => typeof value === "string" && !!value.trim() && value.length <= 300;
+  if (keeps !== undefined && !said(keeps)) throw new TypeError(`${MANIFEST}: "keeps" must be a text of up to 300 characters.`);
+  if (outside !== undefined && outside !== false && !said(outside)) throw new TypeError(`${MANIFEST}: "outside" must be false or a text of up to 300 characters.`);
   const mainPath = resolve(pluginDir, main);
   const inside = relative(resolve(pluginDir), mainPath);
   if (!inside || inside.startsWith("..") || isAbsolute(inside)) throw new TypeError(`${MANIFEST}: "main" must be a file in the plugin's folder.`);
   await access(mainPath).catch(() => { throw new TypeError(`${MANIFEST}: "main" points to a missing file, ${main}.`); });
-  return { id, name: name.trim(), main, mainPath };
+  return { id, name: name.trim(), main, mainPath, ...(keeps !== undefined && { keeps: (keeps as string).trim() }), ...(outside !== undefined && { outside: outside === false ? false : (outside as string).trim() }) };
+}
+
+export interface PluginLook {
+  id: string;
+  name: string;
+  about: MemoryAbout;
+  /** Stands for its description and its main file. What that file loads itself is not in it. */
+  digest: string;
+}
+
+/** What is in the folder of a plugin. Runs none of it. */
+export async function lookAtPlugin(pluginDir: string): Promise<PluginLook> {
+  const { id, name, mainPath, ...claims } = await readManifest(pluginDir);
+  const [manifest, main] = await Promise.all([join(pluginDir, MANIFEST), mainPath].map((path) => readFile(path)));
+  return { id, name, about: pluginAbout(claims), digest: createHash("sha256").update(manifest!).update("\0").update(main!).digest("hex") };
 }
 
 /** Runs the plugin's code in this process, with everything this process may do. Call it only for a plugin that the user added. */
@@ -140,6 +170,8 @@ export class PluginAdapter extends MarkdownAdapter {
     private readonly store: MemoryStore,
     onAudit?: MemoryAudit,
     workspaceDir?: string,
+    /** Missing for a plugin that is not loaded. Nothing is known of it then. */
+    private readonly claims?: PluginClaims,
   ) {
     super(stateDir, onAudit, workspaceDir);
   }
@@ -184,14 +216,16 @@ export class PluginAdapter extends MarkdownAdapter {
   /** `updatedAt` of a plugin can be as coarse as a day. */
   protected override async stampOf() { return undefined; }
 
+  private about() { return this.claims && pluginAbout(this.claims, this.store.search ? "own" : "solum"); }
+
   /** Never rejects, so a plugin that fails does not take the rest of Solum with it. */
   override async status(): Promise<MemoryAdapterStatus> {
     try {
-      return { ...(await super.status()), name: this.name };
+      return { ...(await super.status()), name: this.name, about: this.about() };
     } catch (error) {
       return {
         kind: this.kind, name: this.name, rootDir: this.rootDir, fileCount: 0, pendingProposals: 0, currentRevision: "",
-        problem: error instanceof Error ? error.message : String(error),
+        problem: error instanceof Error ? error.message : String(error), about: this.about(),
       };
     }
   }

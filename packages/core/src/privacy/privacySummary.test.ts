@@ -85,6 +85,13 @@ describe("privacy at a glance", () => {
     expect(byId["never.telemetry"]!.tag).toBe("local");
   });
 
+  it("says that the sound of voice input can leave only while that is allowed", () => {
+    expect(keyed(buildPrivacySummary(input()))["can-leave.voice"]).toBeUndefined();
+    const on = keyed(buildPrivacySummary(input({ settings: withSettings((s) => { s.general.voiceElsewhere = true; }) })))["can-leave.voice"]!;
+    expect(on).toMatchObject({ group: "can-leave", tag: "leaves", setting: "general.voiceElsewhere" });
+    expect(privacySummaryLine(on, "en")).toContain("such as Apple or Google");
+  });
+
   it("shows a changed setting without a restart", () => {
     const settings = withSettings((s) => {
       s.advanced.dataRetentionDays = 14;

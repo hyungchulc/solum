@@ -67,6 +67,8 @@ interface RestoreState {
   serversOff?: string[];
   /** The ids of chats that ask another model than in the backup, or stay on this computer. */
   chatsKept?: string[];
+  /** The ids of saved answer eval cases that ask Solum on this computer now, because this workspace did not have the same ones with that model. */
+  casesHere?: string[];
   /** The previous database could not establish current consent. No backed-up authorization is revived. */
   consentReset?: boolean;
   /** The same for memory folders outside the workspace. */
@@ -107,7 +109,7 @@ const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
   ["models.autoFallbackOnRateLimit", false], ["models.whenOffline", "tell"],
   ["privacy.skipSecureFields", true], ["privacy.scrubCaptures", true], ["privacy.flagSuspiciousDirectives", true],
   ["privacy.meetingAutoSummary", "off"], ["privacy.keepSentText", false], ["privacy.telemetryShare", false], ["privacy.telemetryCollectionAuthorized", false],
-  ["general.launchAtLogin", false],
+  ["general.voiceElsewhere", false], ["general.voiceSendOnRelease", false],
 ];
 /** A damaged or absent current database provides no consent, even when the backed-up setting was once enabled.
  * Preserve ordinary records/appearance/history, but require new user action before outward or automatic work. */
@@ -511,6 +513,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     state.settingsKept = add(state.settingsKept, keptByRestore.settings);
     state.serversOff = add(state.serversOff, keptByRestore.servers);
     state.chatsKept = add(state.chatsKept, keptByRestore.chats);
+    state.casesHere = add(state.casesHere, keptByRestore.cases);
     // Written down first. After a stop below, neither the database nor a second pass over it tells what was kept.
     writeState(workspaceDir, state);
     // By itself and before the rest, so that everything below sees the settings as they will be. Doing it again after a stop changes nothing.
@@ -545,6 +548,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     }
     // Neither are calendars. Their passwords are not in the backup either.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_accounts'").get()) sqlite.exec("UPDATE calendar_accounts SET enabled = 0");
+    // Nothing is written to a task list or a calendar before the user says so again, and no yes to a deletion there counts any more.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_task_lists'").get()) {
+      sqlite.exec("UPDATE calendar_task_lists SET writes = 0, new_since = NULL, mark = NULL, missing = 0, missing_go = NULL; UPDATE calendar_tasks SET wish = NULL WHERE wish = 'delete'");
+    }
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_writes'").get()) sqlite.exec("DELETE FROM calendar_writes; UPDATE calendar_event_writes SET wish = NULL WHERE wish = 'delete'");
     restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
     clearRestoredAsks(sqlite);

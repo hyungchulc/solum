@@ -126,7 +126,16 @@ and executable mode through the bundle and DMG staging copy. It never launches
 the helper or asks for authorization. This is packaging preparation, not a
 signed installed Speech permission grant or a recording integration.
 
-The future trusted host must only schedule a helper after successful owned
+`solumd` starts the helper for two things (`nativeSpeechOwner.ts`): a finished
+recording, and since #184 a message that the user has spoken into the message
+field, once the button was let go of. That press is the consent, and the sound is
+complete and sealed in a private file of its own before the helper gets it. The
+route for it takes the sound itself, never a path. To know whether a language
+works before anybody speaks, `solumd` also names a file that does not exist: the
+session checks authorization and language first, so `invalidFile` says that both
+are fine. Keep that order.
+
+For a recording, the host must only schedule a helper after successful owned
 recording finalization and an explicitly permitted local transcription policy.
 The recording completion claim, exact workspace and recording lease, sealed
 canonical file identity/digest, helper deadline and single terminal response

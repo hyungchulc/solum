@@ -228,7 +228,9 @@
   dialog { margin: auto; width: 540px; max-width: 94vw; max-height: 90dvh; overflow: auto; overscroll-behavior: none; border: 1px solid var(--separator); border-radius: 14px; padding: 24px; background: var(--bg-elevated); color: var(--label-primary); box-shadow: 0 24px 80px var(--shadow-color); }
   dialog::backdrop { background: var(--scrim); backdrop-filter: blur(8px); }
   table { width: 100%; text-align: start; font-size: calc(13px * var(--text-scale)); border-collapse: separate; border-spacing: 0; }
-  th, td { padding: 10px 14px; overflow-wrap: anywhere; }
+  /* `anywhere` lets a column shrink to one letter, so whole words keep the column and the wrapper scrolls. Text beside them, such as a path or a hash, can still break. */
+  th, td { padding: 10px 14px; overflow-wrap: break-word; }
+  td .muted { overflow-wrap: anywhere; }
   th { font: 500 calc(11px * var(--text-scale))/calc(15px * var(--text-scale)) var(--font-sans); letter-spacing: 0.02em; color: var(--label-tertiary); background: var(--fill-subtle); white-space: nowrap; }
   td { border-top: 1px solid var(--separator); }
   tbody td:first-child { font-weight: 500; color: var(--label-primary); }
@@ -272,7 +274,9 @@
   [data-macos-overlay="true"] .unified-toolbar[data-sidebar-hidden="true"] { padding-left: 88px; }
   .toolbar-heading { min-width: 0; flex: 1; display: flex; align-items: center; gap: 10px; }
   .toolbar-heading h1 { font: 600 calc(13.5px * var(--text-scale))/calc(18px * var(--text-scale)) var(--font-sans); letter-spacing: -0.016em; }
-  .toolbar-heading > span { font: var(--type-caption); color: var(--label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The name of the view stays whole. What is said about it gives way first. */
+  .toolbar-heading h1 { flex-shrink: 0; max-inline-size: 100%; }
+  .toolbar-heading > span { min-width: 0; font: var(--type-caption); color: var(--label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .toolbar-actions { display: flex; align-items: center; gap: 6px; }
   .notices { position: relative; }
   .notice-count { position: absolute; top: -2px; inset-inline-end: -4px; min-width: 15px; padding: 0 4px; border-radius: 99px; background: var(--accent); color: var(--accent-contrast); font-size: calc(10px * var(--text-scale)); line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }
@@ -314,7 +318,6 @@
   /* Read words rather than squeezing every column into a narrow pane; the wrapper owns horizontal scroll. */
   .one-db-table table { min-inline-size: max(100%, 760px); }
   .one-db-table th button, .one-db-table td .chip, .scheduler-run-button { white-space: nowrap; }
-  .one-db-table td { overflow-wrap: break-word; }
   .scheduler-run-button svg { flex-shrink: 0; }
   .scheduler-jobs-table table { min-inline-size: max(100%, 780px); }
   .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
@@ -383,7 +386,7 @@
   .home-view { display: flex; flex: 1; min-height: 0; position: relative; flex-direction: column; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; contain: paint; }
   .home-actions { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding: 12px 24px 0; }
   .home-actions h2 { font: 500 calc(12.5px * var(--text-scale))/calc(17px * var(--text-scale)) var(--font-sans); color: var(--label-secondary); }
-  .chat-list { position: absolute; z-index: 5; inset-block: 48px 16px; inset-inline-end: 24px; width: min(340px, calc(100% - 48px)); display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; overscroll-behavior: none; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 14px; box-shadow: var(--composer-shadow); }
+  .chat-list { max-height: 60dvh; display: flex; flex-direction: column; gap: 10px; padding: 2px; overflow: auto; overscroll-behavior: none; }
   .chat-list li { display: flex; align-items: center; gap: 2px; border-radius: 8px; padding: 2px 4px; }
   .chat-list li > form, .chat-list li > [role="group"] { flex: 1; min-width: 0; padding: 6px 4px; }
   .chat-list li:hover { background: var(--fill-subtle); }
@@ -825,6 +828,8 @@ dialog.quick-capture { width: 560px; margin: 12vh auto auto; padding: 0; }
 dialog.timeline[open] { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto auto auto; }
 dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; overflow: hidden; background: var(--bg-canvas); color: var(--label-primary); }
 .timeline > .timeline-header { grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 20px; border-bottom: 1px solid var(--separator); }
+/* In the main window the three buttons of macOS are over the content. */
+[data-macos-overlay="true"] .timeline > .timeline-header { padding-left: 88px; }
 .timeline > .timeline-header > time { color: var(--label-secondary); font-variant-numeric: tabular-nums; }
 .timeline-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-inline-start: auto; }
 .timeline-tools .field { width: auto; }
@@ -1110,6 +1115,9 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .chat-answer-header { display:flex; align-items:center; gap:6px; margin-block-end:4px; color:var(--label-secondary); font:var(--type-caption); }
 .chat-answer-header svg { flex:none; }
 .chat-answer-actions { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 8px; align-items:start; margin-block-start:5px; }
+.chat-answer-actions:has(> .answer-thumbs) { grid-template-columns:auto auto minmax(0,1fr); }
+.answer-thumbs ~ .chat-answer-details { grid-area:1 / 3; }
+.answer-rating { grid-column:1 / -1; min-width:0; }
 .chat-answer-buttons { display:flex; gap:2px; }
 .chat-answer-buttons > .icon { position:static; min-width:28px; min-height:28px; }
 .chat-answer-details { min-width:0; font:var(--type-caption); color:var(--label-secondary); }
@@ -1133,6 +1141,10 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
   inline-size:auto; max-inline-size:min(100%, 230px); min-inline-size:0; min-block-size:28px;
   flex:0 1 auto; border:1px solid var(--separator); background:var(--bg-elevated); color:var(--label-primary);
   border-radius:var(--radius-control); padding:4px 8px; font:var(--type-caption);
+}
+/* As wide as the choice that is shown, not as the longest one. The row wraps when it does not fit. */
+@supports (field-sizing: content) {
+  :is(.composer,.timeline-conversation-compose) .home-model-controls .model-picker { field-sizing:content; max-inline-size:100%; }
 }
 :is(.composer,.timeline-conversation-compose) .home-model-controls .model-picker:hover { background:var(--fill-subtle); }
 .home-model-controls .home-fast-mode { display:inline-flex; align-items:center; gap:4px; padding:4px 8px; min-block-size:28px; font:var(--type-caption); }

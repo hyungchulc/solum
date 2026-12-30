@@ -31,9 +31,11 @@ const perRole = <T>(make: () => T) => Object.fromEntries(MODEL_ROLES.map((role) 
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     assistantName: "", assistantIcon: "solum",
-    launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
+    defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
+    // The sound leaves this computer, and a message goes without being read first, only once the user says so.
+    voiceLanguage: "", voiceSendOnRelease: false, voiceElsewhere: false,
     onboardingCompleted: false, defaultRecordView: "Table",
   },
   appearance: {
@@ -87,7 +89,6 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
  * The change that makes a setting work takes it off this list.
  */
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
-  "general.launchAtLogin",
   "models.openaiAuthMode",
   "privacy.telemetryCollectionAuthorized",
 ]);
@@ -107,6 +108,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "general.defaultLandingView": ["Home", "One DB", "Memory", "Scheduler", "Connections", "Security"],
   "general.defaultRecordView": [...VIEW_MODES, "last"],
   "general.language": ["system", ...LANGUAGES],
+  "general.voiceLanguage": ["", ...CAPTION_LANGUAGES],
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],
