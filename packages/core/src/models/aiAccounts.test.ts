@@ -16,6 +16,7 @@ import { refreshQuotaStatus } from "./quotaStatus.js";
 import { answerChat, quotaOrder, reachOf, staysWithin, type ChatRequest } from "./routing.js";
 import { SentLog } from "./sentLog.js";
 import { UsageLog } from "./usage.js";
+import { STEPS, type StepCall } from "../scheduler/steps.js";
 import { taskWorkerProvider } from "../scheduler/taskWorkerRoute.js";
 
 let base: string, bin: string, home: string, store: string, db: OneDb;
@@ -248,7 +249,14 @@ describe("Auto and limits", () => {
   });
 });
 
-describe("Tasks", () => {
+describe("jobs and Tasks", () => {
+  it("start a prompt of the scheduler with the account that is chosen at that moment", async () => {
+    const work = add("claude", "Work", { email: "work@example.com" }), signal = new AbortController().signal;
+    const run = () => STEPS.prompt!.run({ db, prompt: { name: "Morning", prompt: "Good morning", modelId: "claude", onDevice: false }, signal } as unknown as StepCall);
+    expect(await run()).toMatchObject({ log: "From me@example.com" });
+    chooseAccount(work.id);
+    expect(await run()).toMatchObject({ log: "From work@example.com", summary: expect.stringContaining("claude (Work) answered") });
+  });
   it("name the account in what the user agrees to", async () => {
     const work = add("claude", "Work"), to = { model: `${work.id}/opus`, place: await placeOf(`${work.id}/opus`) };
     expect(to.place).toEqual({ at: "provider", name: "Claude (Work)" });

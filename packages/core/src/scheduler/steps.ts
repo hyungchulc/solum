@@ -14,6 +14,7 @@ import { runEvalCases } from "../models/answerEvalCases.js";
 import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
 import { canAsk, canUseTools, ModelError, placeOf } from "../models/providers.js";
 import { classifyTask, roleOf, runRouted } from "../models/routing.js";
+import { accountLabel } from "../models/aiAccounts.js";
 import { budgetStatus } from "../models/usage.js";
 import { getSettings, isChoosing } from "../settings/settings.js";
 import { told, type RUN_TEXTS, type SolumText, type STEP_TEXTS } from "../texts.js";
@@ -500,5 +501,5 @@ async function ask({ db, prompt: settings, signal }: StepCall): Promise<StepResu
       return { reply: text, modelUsed: id, ...(usage && { usage }) };
     },
   });
-  return { summary: `${modelUsed} answered with ${reply.length} characters.`, metrics: { answerCharacters: reply.length }, log: reply };
+  return { summary: `${accountLabel(modelUsed)} answered with ${reply.length} characters.`, metrics: { answerCharacters: reply.length }, log: reply };
 }
