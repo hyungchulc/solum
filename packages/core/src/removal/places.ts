@@ -10,6 +10,7 @@ import { sizeOf } from "../db/storage.js";
 import { keychainsOf } from "../security/keychain.js";
 import { FOREST_AGENT_KEY, type ForestAgentInfo } from "../memory/forestAgent.js";
 import { meta } from "../memory/memoryForest.js";
+import { accountOfFolder } from "../models/accountIds.js";
 import { accountsFolder } from "../models/aiAccounts.js";
 import { canBeWithin } from "../paths.js";
 import { getSettings } from "../settings/settings.js";
@@ -247,7 +248,7 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
   for (const path of appFolders(computer)) await one("app_data", path);
   // Logins of this computer, which every workspace of this user has.
   const logins = accountsFolder(computer.home);
-  await one("ai_accounts", logins, { count: (await namesIn(logins)).filter((name) => /^(?:claude|codex)-[0-9a-f]{8}$/.test(name)).length });
+  await one("ai_accounts", logins, { count: (await namesIn(logins)).filter(accountOfFolder).length });
   const uid = process.getuid?.();
   const warnTemporary = async (root:string,pattern:RegExp) => {
     const temporary:string[]=[];

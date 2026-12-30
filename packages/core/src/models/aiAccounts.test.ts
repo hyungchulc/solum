@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { updateSettings } from "../settings/settings.js";
 import { AiInstaller } from "../onboarding/install.js";
-import { accountIn, withoutAccount } from "./accountIds.js";
+import { ACCOUNT_PROGRAMS, accountIn, withoutAccount, type AccountProgram } from "./accountIds.js";
 import { accountById, accountHome, accountInUse, accounts, addAccount, atAccount, chooseAccount, chosenAccount, removeAccount, renameAccount, seeAccount, tidyAccounts, withAccounts, type AiAccount } from "./aiAccounts.js";
 import { installPrograms } from "./aiAccounts.testPrograms.js";
 import { accountStatus, signOutAccount } from "./accountStatus.js";
@@ -28,7 +28,7 @@ const starts = (program?: string) => (existsSync(join(bin, "starts.jsonl")) ? re
 const messages = (program: string) => starts(program).filter(({ args }) => args.includes("-p") || args.includes("exec"));
 const signedIn = (folder: string, who: object) => { mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, "who.json"), JSON.stringify(who)); };
 const flag = (name: string, on = true) => on ? writeFileSync(join(bin, name), "") : rmSync(join(bin, name));
-const add = (program: "claude" | "codex", name: string, who?: object): AiAccount => { const made = addAccount(program, name); if (who) signedIn(accountHome(made.id)!, who); return made; };
+const add = (program: AccountProgram, name: string, who?: object): AiAccount => { const made = addAccount(program, name); if (who) signedIn(accountHome(made.id)!, who); return made; };
 const chat = (modelId: string, more: Partial<ChatRequest> = {}) => answerChat(db, { message: "What is new?", modelId, contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 }, ...more });
 const order = (...ids: string[]) => updateSettings(db, { models: { providerPriority: ids } });
 
@@ -78,7 +78,7 @@ describe("the accounts of this computer", () => {
   });
   it("have ids that keep the model behind them", () => {
     expect(accountIn("claude@1a2b3c4d/opus")).toEqual({ program: "claude", account: "1a2b3c4d", model: "/opus" });
-    expect([withoutAccount("codex@1a2b3c4d/gpt-9/fast"), withoutAccount("claude@login"), withoutAccount("grok@1a2b3c4d")]).toEqual(["codex/gpt-9/fast", "claude", "grok@1a2b3c4d"]);
+    expect([withoutAccount("codex@1a2b3c4d/gpt-9/fast"), withoutAccount("claude@login"), withoutAccount("agy@1a2b3c4d")]).toEqual(["codex/gpt-9/fast", "claude", "agy@1a2b3c4d"]);
   });
 });
 
@@ -332,5 +332,46 @@ describe("signing in and removing", () => {
     writeFileSync(join(store, "seen-codex.json"), "[");
     seeAccount("codex", "a", new Date("2030-01-02T00:00:00Z"));
     expect(JSON.parse(readFileSync(join(store, "seen-codex.json"), "utf8"))).toEqual({ mark: "a", changedAt: "2030-01-02T00:00:00.000Z" });
+  });
+});
+
+describe("each program that can keep several logins", () => {
+  it.each(ACCOUNT_PROGRAMS)("of %s signs in, says who it is and signs out in the folder of its account alone, without a key or token from the environment", async (program) => {
+    installPrograms(bin, { grok: true });
+    signedIn(join(home, `.${program}`), { email: "me@example.com" });
+    const keys = { claude: ["ANTHROPIC_API_KEY"], codex: ["OPENAI_API_KEY", "CODEX_ACCESS_TOKEN"], grok: ["XAI_API_KEY", "GROK_AUTH", "GROK_AUTH_PATH", "GROK_HOME"] }[program];
+    for (const name of keys) vi.stubEnv(name, join(home, `.${program}`));
+    writeFileSync(join(bin, "next.json"), JSON.stringify({ email: "work@example.com" }));
+    const work = add(program, "Work"), folder = accountHome(work.id)!, installer = new AiInstaller({ home, platform: "linux" });
+    expect((await accountStatus(work.id)).signedIn).toBe(false);
+    installer.signIn(program, undefined, undefined, work.id);
+    await installer.settled();
+    expect(installer.state()).toMatchObject({ id: program, step: "done", account: work.id });
+    expect(await accountStatus(work.id)).toMatchObject({ signedIn: true, ...(program !== "grok" && { who: { email: "work@example.com" } }) });
+    expect(existsSync(join(folder, "who.json"))).toBe(true);
+    let end: unknown;
+    expect(await removeAccount(work.id, async (run) => { end = run; return signOutAccount(run); })).toEqual({ signedOut: true });
+    expect(end).toMatchObject({ home: folder });
+    for (const start of starts(program)) { expect(start.home).toBe(folder); for (const name of keys.filter((name) => name !== "GROK_HOME")) expect(start.env).not.toContain(name); }
+    expect(existsSync(join(home, `.${program}`, "who.json"))).toBe(true);
+    await installer.close();
+  });
+  it("is asked nothing with a word that its own help does not list, because Grok would send that to its model", async () => {
+    installPrograms(bin, { grok: true }); flag("old-grok");
+    const work = add("grok", "Work", { email: "work@example.com" });
+    expect(await accountStatus(work.id)).toMatchObject({ signedIn: null, problem: { key: expect.stringContaining("does not name the commands") } });
+    expect((await removeAccount(work.id, signOutAccount)).signedOut).toBe(false);
+    expect(starts("grok").map(({ args }) => args)).toEqual([["--help"], ["--help"]]);
+  });
+  it("answers with none of its accounts while Solum sends nothing to it, and nothing about them is asked beside the button", async () => {
+    installPrograms(bin, { grok: true });
+    const work = add("grok", "Work", { email: "work@example.com" });
+    expect(() => chooseAccount(work.id)).toThrow("Solum sends nothing to Grok CLI yet");
+    expect(() => chooseAccount("grok@login")).toThrow("Solum sends nothing to Grok CLI yet");
+    expect(atAccount("grok")).toBe("grok");
+    expect(withAccounts(await detectAvailableModels()).map(({ id }) => id)).not.toContain(work.id);
+    await expect(askModel(work.id, { system: "s", prompt: "p" })).rejects.toMatchObject({ unsent: true });
+    expect((await refreshQuotaStatus()).map(({ model }) => model)).not.toContain(work.id);
+    expect(starts("grok").filter(({ home }) => home === accountHome(work.id))).toEqual([]);
   });
 });

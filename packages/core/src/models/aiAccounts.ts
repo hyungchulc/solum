@@ -3,11 +3,12 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, wr
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelProviderInfo } from "../types.js";
-import { told } from "../texts.js";
-import { accountIn, bindAccountChanges, isAccountProgram, OWN_LOGIN, withoutAccount, type AccountProgram } from "./accountIds.js";
+import { told, type SolumText } from "../texts.js";
+import { accountIn, accountOfFolder, bindAccountChanges, isAccountProgram, OWN_LOGIN, withoutAccount, type AccountProgram } from "./accountIds.js";
+import { ACCOUNT_KINDS } from "./accountPrograms.js";
 
 /**
- * More than one account of Claude Code and of Codex. Each has a folder of its own, which only the program itself fills: Solum tells it
+ * More than one account of an AI program. Each has a folder of its own, which only the program itself fills: Solum tells it
  * the folder, and never opens what it keeps there. They are logins of this computer, as the one in ~/.claude is, so they are neither in
  * a workspace nor in a backup, an export or the sync, and every workspace of this user has the same ones.
  */
@@ -24,12 +25,17 @@ export interface AiAccountsOf {
   program: AccountProgram;
   product: string;
   installed: boolean;
+  /** Whether Solum sends messages to it. */
+  asked: boolean;
   /** Which one answers: an id, or "claude@login" for the login of this computer. Null when that cannot be read, and then none does. */
   answers: string | null;
   accounts: AiAccount[];
 }
 
-const FOLDER = /^(claude|codex)-([0-9a-f]{8})$/, GONE = /^(?:claude|codex)-[0-9a-f]{8}\.gone$/;
+/** A program that has one login on this computer, and why Solum adds no other one. */
+export interface AiOneLogin { program: string; product: string; why: SolumText }
+
+const GONE = ".gone";
 export const ACCOUNT_NAME_MAX = 40;
 
 /** Tests never meet the accounts of a person. */
@@ -67,11 +73,11 @@ export function accounts(program?: AccountProgram): AiAccount[] {
   let names: string[];
   try { names = readdirSync(accountsFolder()); } catch { return []; }
   return names.flatMap((name) => {
-    const [, of, key] = FOLDER.exec(name) ?? [];
-    if (!of || program && of !== program || leaving.has(`${of}@${key}`) || !isFolder(join(accountsFolder(), name))) return [];
+    const id = accountOfFolder(name), of = id && accountIn(id);
+    if (!of || program && of.program !== program || leaving.has(id) || !isFolder(join(accountsFolder(), name))) return [];
     let about: Record<string, unknown> | undefined;
     try { about = read(join(accountsFolder(), name, "account.json")); } catch { /* It can still be removed. */ }
-    return [{ id: `${of}@${key}`, program: of as AccountProgram, name: typeof about?.name === "string" ? about.name : key!, createdAt: typeof about?.createdAt === "string" ? about.createdAt : "" }];
+    return [{ id, program: of.program, name: typeof about?.name === "string" ? about.name : of.account, createdAt: typeof about?.createdAt === "string" ? about.createdAt : "" }];
   }).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
@@ -113,6 +119,8 @@ export function chosenAccount(program: AccountProgram): string | undefined {
 export function chooseAccount(id: string): void {
   const found = accountIn(id);
   if (!found || found.model || found.account !== OWN_LOGIN && !accountById(id)) throw told(TypeError, "This account is not here any more.");
+  const { asked, product } = ACCOUNT_KINDS[found.program];
+  if (!asked) throw told(TypeError, "Solum sends nothing to {product} yet, so no account of it can answer.", { product });
   mkdirSync(accountsFolder(), { recursive: true, mode: 0o700 });
   write(choicePath(found.program), { account: found.account });
 }
@@ -142,7 +150,7 @@ export const accountPlace = (id: string, company: string): string => accountHome
 
 /** The accounts as rows of their own, for the order of Auto and for the names of what they did. None while there is only the login of this computer. */
 export function withAccounts(models: readonly ModelProviderInfo[]): ModelProviderInfo[] {
-  const all = accounts();
+  const all = accounts().filter(({ program }) => ACCOUNT_KINDS[program].asked);
   if (!all.length) return [...models];
   return models.flatMap((model): ModelProviderInfo[] => {
     const own = isAccountProgram(model.id) ? all.filter(({ program }) => program === model.id) : [];
@@ -150,11 +158,6 @@ export function withAccounts(models: readonly ModelProviderInfo[]): ModelProvide
       ...own.map(({ id, program, name }) => ({ ...model, id, name: `${model.name} (${name})`, account: { program, account: accountIn(id)!.account, name } }))] : [model];
   });
 }
-
-/** What would let a program answer with something else than what is signed in in its folder: keys, tokens and other services. */
-const OTHERS: Record<AccountProgram, RegExp> = { claude: /^(?:ANTHROPIC_|CLAUDE|AWS_BEARER_TOKEN_BEDROCK$)/i, codex: /^(?:CODEX_|OPENAI_)/i };
-/** How a network of a company is reached says nothing about an account. */
-const NETWORK = /^(?:CLAUDE_CODE_CLIENT_(?:CERT|KEY|KEY_PASSPHRASE)|CLAUDE_CODE_CERT_STORE|CODEX_CA_CERTIFICATE)$/i;
 
 export interface AccountRun {
   id: string;
@@ -168,15 +171,9 @@ export interface AccountRun {
 export function accountRun(id: string, from: NodeJS.ProcessEnv = process.env): AccountRun | undefined {
   const found = accountIn(id), home = accountHome(id);
   if (!found || !home) return undefined;
-  const { program, account } = found;
-  const env = Object.fromEntries(Object.entries(from).filter(([name]) => !OTHERS[program].test(name) || NETWORK.test(name)));
-  return {
-    id: `${program}@${account}`, home, ...(program === "claude"
-      // The second one is where Claude Code looks for a sign-in of the Console that it keeps outside of the first.
-      ? { env: { ...env, CLAUDE_CONFIG_DIR: home, ANTHROPIC_CONFIG_DIR: join(home, "anthropic") }, args: [] }
-      // By its own words this store is a file in that folder. For the keychain it promises nothing of the kind.
-      : { env: { ...env, CODEX_HOME: home }, args: ["-c", 'cli_auth_credentials_store="file"'] }),
-  };
+  const { program, account } = found, { others, network, folder, args } = ACCOUNT_KINDS[program];
+  const env = Object.fromEntries(Object.entries(from).filter(([name]) => !others.test(name) || network?.test(name)));
+  return { id: `${program}@${account}`, home, env: { ...env, ...folder(home) }, args };
 }
 /** Read again right before a start: the account can have been removed since. */
 export const accountIsThere = ({ id, home }: AccountRun): boolean => !leaving.has(id) && isFolder(home);
@@ -201,7 +198,7 @@ export async function removeAccount(id: string, signOut: (run: AccountRun) => Pr
     const signedOut = await signOut(run).catch(() => false);
     if (chosenAccount(found.program) === accountIn(id)!.account) write(choicePath(found.program), { account: OWN_LOGIN });
     // First out of sight in one step. What a crash leaves then belongs to no account, and goes with `tidyAccounts`.
-    renameSync(folderOf(id), `${folderOf(id)}.gone`);
+    renameSync(folderOf(id), `${folderOf(id)}${GONE}`);
     rmSync(seenPath(id), { force: true });
     tidyAccounts();
     return { signedOut };
@@ -211,7 +208,7 @@ export async function removeAccount(id: string, signOut: (run: AccountRun) => Pr
 export function tidyAccounts(): void {
   let names: string[];
   try { names = readdirSync(accountsFolder()); } catch { return; }
-  for (const name of names.filter((name) => GONE.test(name))) rmSync(join(accountsFolder(), name), { recursive: true, force: true });
+  for (const name of names.filter((name) => name.endsWith(GONE) && accountOfFolder(name.slice(0, -GONE.length)))) rmSync(join(accountsFolder(), name), { recursive: true, force: true });
 }
 
 /** By what is counted: "claude" for the login of this computer, "claude@1a2b3c4d" for another one. */

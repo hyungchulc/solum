@@ -88,7 +88,7 @@ import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { OnboardingConnections } from '../../../packages/core/src/onboarding/connections'
 import type { AiInstallState } from '../../../packages/core/src/onboarding/install'
-import type { AiAccountsOf } from '../../../packages/core/src/models/aiAccounts'
+import type { AiAccountsOf, AiOneLogin } from '../../../packages/core/src/models/aiAccounts'
 import type { AccountStatus } from '../../../packages/core/src/models/accountStatus'
 /** What becomes of a recording by itself. `canAsk` is for one that Solum may still transcribe, while nothing else is transcribed. */
 export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; speech:{here:boolean;canAsk:boolean;progress?:{doneMs:number;totalMs:number}} }
@@ -652,7 +652,7 @@ export const api = {
   resumeModelNotices: (provider:string, signal?:AbortSignal) => request<{state:ModelUpdateState}>('models/providers/'+id(provider)+'/mute','DELETE',undefined,signal,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
-  aiAccounts: async (signal?:AbortSignal) => (await request<{programs:AiAccountsOf[]}>('ai-accounts','GET',undefined,signal,ASKED)).programs,
+  aiAccounts: (signal?:AbortSignal) => request<{programs:AiAccountsOf[];oneLogin:AiOneLogin[]}>('ai-accounts','GET',undefined,signal,ASKED),
   addAiAccount: (program:string,name:string) => request<{added:string;programs:AiAccountsOf[]}>('ai-accounts','POST',{program,name},undefined,ASKED),
   renameAiAccount: async (account:string,name:string) => (await request<{programs:AiAccountsOf[]}>('ai-accounts/'+id(account),'PATCH',{name},undefined,ASKED)).programs,
   chooseAiAccount: async (account:string) => (await request<{programs:AiAccountsOf[]}>('ai-accounts/choice','POST',{account},undefined,ASKED)).programs,

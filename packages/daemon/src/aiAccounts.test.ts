@@ -65,6 +65,18 @@ afterEach(async () => {
 });
 
 describe("the accounts of AI programs", () => {
+  it("name each program that is here: those with accounts, and those with one login and why", async () => {
+    installPrograms(bin, { grok: true });
+    for (const name of ["agy", "opencode"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
+    const { data } = await call("GET", "/api/ai-accounts");
+    expect(data.programs.map(({ program, asked, installed }: Record<string, unknown>) => [program, asked, installed])).toEqual([["claude", true, true], ["codex", true, true], ["grok", false, true]]);
+    expect(data.oneLogin.map(({ program, why }: { program: string; why: { key: string } }) => [program, why.key.slice(0, 27)])).toEqual([["agy", "{product} keeps one login f"], ["opencode", "Solum asks {product} only f"]]);
+    const work = await add("Work", undefined, "grok");
+    expect((await call("POST", "/api/ai-accounts/choice", { account: work })).status).toBe(400);
+    expect((await call("POST", "/api/ai-accounts", { program: "agy", name: "Work" })).status).toBe(400);
+    expect((await call("DELETE", at(work))).data).toMatchObject({ signedOut: true });
+    expect(starts().map(({ program, args }) => [program, ...args])).toEqual([["grok", "--help"], ["grok", "logout"]]);
+  });
   it("are changed only by the app itself, and nobody else learns their names or who they are", async () => {
     const work = await add("Work", { email: "work@example.com" }), before = readdirSync(join(base, "accounts"));
     for (const [method, path, body] of [["GET", "/api/ai-accounts"], ["POST", "/api/ai-accounts", { program: "claude", name: "Mine" }], ["POST", "/api/ai-accounts/choice", { account: work }],
@@ -82,10 +94,10 @@ describe("the accounts of AI programs", () => {
   });
 
   it("are added, signed in to, chosen, renamed and removed, each with its line in the audit log", async () => {
-    expect(of(await call("GET", "/api/ai-accounts"))).toEqual({ program: "claude", product: "Claude Code", installed: true, answers: "claude@login", accounts: [] });
+    expect(of(await call("GET", "/api/ai-accounts"))).toEqual({ program: "claude", product: "Claude Code", asked: true, installed: true, answers: "claude@login", accounts: [] });
     const work = await add("Work");
     expect((await call("POST", "/api/ai-accounts", { program: "claude", name: "work" })).status).toBe(400);
-    expect((await call("POST", "/api/ai-accounts", { program: "grok", name: "Work" })).status).toBe(400);
+    expect((await call("POST", "/api/ai-accounts", { program: "cursor-agent", name: "Work" })).status).toBe(400);
     expect((await call("POST", `${at(work)}/status`, {})).data).toEqual({ status: { signedIn: false } });
     writeFileSync(join(bin, "next.json"), JSON.stringify({ email: "work@example.com" }));
     expect((await call("POST", `${at(work)}/sign-in`, {})).data.install).toMatchObject({ id: "claude", account: work });

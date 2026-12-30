@@ -2,15 +2,15 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * Stand-ins for `claude` and `codex`. Who is signed in is in a file of the folder that they are told to use, as `who.json`, and every
+ * Stand-ins for `claude`, `codex` and, with `more`, `grok`. Who is signed in is in a file of the folder that they are told to use, as `who.json`, and every
  * start is written down in `starts.jsonl` with its folder and every variable of its maker, since one could carry another login.
  */
-export function installPrograms(dir: string): void {
+export function installPrograms(dir: string, more: { grok?: boolean } = {}): void {
   mkdirSync(dir, { recursive: true });
   const head = `#!${process.execPath}
 const fs = require("node:fs"), path = require("node:path"), args = process.argv.slice(2), said = args.join(" "), DIR = ${JSON.stringify(dir)};
 const flag = (name) => fs.existsSync(path.join(DIR, name));
-const start = (program, home) => fs.appendFileSync(path.join(DIR, "starts.jsonl"), JSON.stringify({ program, args, home, env: Object.keys(process.env).filter((name) => (program === "claude" ? /^(ANTHROPIC|CLAUDE|AWS_BEARER)/ : /^(OPENAI|CODEX)/).test(name)).sort() }) + "\\n");
+const start = (program, home) => fs.appendFileSync(path.join(DIR, "starts.jsonl"), JSON.stringify({ program, args, home, env: Object.keys(process.env).filter((name) => ({ claude: /^(ANTHROPIC|CLAUDE|AWS_BEARER)/, codex: /^(OPENAI|CODEX)/, grok: /^(GROK|XAI)/ })[program].test(name)).sort() }) + "\\n");
 const who = (home) => { try { return JSON.parse(fs.readFileSync(path.join(home, "who.json"), "utf8")); } catch { return null; } };
 const line = (value) => console.log(JSON.stringify(value));
 `;
@@ -53,5 +53,15 @@ if (words === "app-server --listen stdio://") {
   line({ type: "item.completed", item: { type: "agent_message", text: "From " + me.email } }); line({ type: "turn.completed", usage: { input_tokens: 7, output_tokens: 3 } });
 }
 `;
-  for (const [name, body] of Object.entries({ claude, codex })) { writeFileSync(join(dir, name), body); chmodSync(join(dir, name), 0o755); }
+  // It takes an unknown word for a message, names no account, and ends "models" with 0 in any case, as its source does.
+  const grok = `${head}
+const home = process.env.GROK_HOME || path.join(process.env.HOME, ".grok"); start("grok", home);
+const me = who(home);
+if (said === "--help") console.log("Grok\\n\\nUsage: grok [OPTIONS] [COMMAND]\\n\\nCommands:\\n  login    Sign in to Grok\\n  logout   Sign out and clear cached credentials\\n" + (flag("old-grok") ? "" : "  models   List available models and exit\\n") + "\\nOptions:\\n  --model <MODEL>  Model ID");
+else if (said === "models") console.log((process.env.XAI_API_KEY ? "You are using XAI_API_KEY." : me ? "You are logged in with grok.com." : "You are not authenticated.") + "\\n\\nDefault model: grok-9");
+else if (said === "login") fs.writeFileSync(path.join(home, "who.json"), fs.readFileSync(path.join(DIR, "next.json")));
+else if (said === "logout") fs.rmSync(path.join(home, "who.json"), { force: true });
+else process.exit(2);
+`;
+  for (const [name, body] of Object.entries({ claude, codex, ...(more.grok && { grok }) })) { writeFileSync(join(dir, name), body); chmodSync(join(dir, name), 0o755); }
 }

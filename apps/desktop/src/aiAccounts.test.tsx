@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
-import type { AiAccountsOf } from '../../../packages/core/src/models/aiAccounts'
+import type { AiAccountsOf, AiOneLogin } from '../../../packages/core/src/models/aiAccounts'
+import { ONE_LOGIN } from '../../../packages/core/src/models/accountPrograms'
 import { apiOf, showWorkspace, type Bootstrap } from './api'
 import { AiAccounts } from './components/AiAccounts'
 import { ChatAnswer } from './components/ChatAnswer'
@@ -14,15 +15,15 @@ import { modelName } from './modelChoice'
 import { WorkspaceApi } from './workspace'
 
 const WORK = 'claude@1a2b3c4d'
-let programs: AiAccountsOf[], sent: { method: string; path: string; body?: any; asked: boolean }[], answers: Record<string, () => [number, object]>
+let programs: AiAccountsOf[], oneLogin: AiOneLogin[], sent: { method: string; path: string; body?: any; asked: boolean }[], answers: Record<string, () => [number, object]>
 beforeEach(() => {
   localStorage.clear(); act(() => initializeI18n().setPreference('en'))
-  programs = [{ program: 'claude', product: 'Claude Code', installed: true, answers: 'claude@login', accounts: [] }, { program: 'codex', product: 'Codex', installed: false, answers: 'codex@login', accounts: [] }]
-  sent = []; answers = { 'GET onboarding/install': () => [200, { install: null }] }
+  programs = [{ program: 'claude', product: 'Claude Code', installed: true, asked: true, answers: 'claude@login', accounts: [] }, { program: 'codex', product: 'Codex', installed: false, asked: true, answers: 'codex@login', accounts: [] }]
+  oneLogin = []; sent = []; answers = { 'GET onboarding/install': () => [200, { install: null }] }
   vi.stubGlobal('fetch', async (url: string, { method, body, headers }: RequestInit) => {
     const path = decodeURIComponent(url.slice('/api/'.length))
     sent.push({ method: method!, path, asked: new Headers(headers).get('X-Solum-Request') === '1', ...(body !== undefined && { body: JSON.parse(body as string) }) })
-    const [status, answer] = answers[`${method} ${path}`]?.() ?? [200, { programs }]
+    const [status, answer] = answers[`${method} ${path}`]?.() ?? [200, { programs, oneLogin }]
     return new Response(JSON.stringify(answer), { status })
   })
   showWorkspace('key')
@@ -49,6 +50,20 @@ describe('the accounts of a program', () => {
     answers['GET ai-accounts'] = () => [500, { error: 'It broke.' }]
     await show()
     expect(screen.getByRole('alert').textContent).toContain('It broke.')
+  })
+  it('are offered for a program that answers nothing yet with that said, and one that keeps one login says why', async () => {
+    programs = [{ program: 'grok', product: 'Grok CLI', installed: true, asked: false, answers: 'grok@login', accounts: [{ id: 'grok@1a2b3c4d', program: 'grok', name: 'Work', createdAt: '' }] }]
+    oneLogin = [{ program: 'agy', ...ONE_LOGIN.agy! }]
+    await show()
+    const grok = screen.getByRole('article', { name: 'Accounts of Grok CLI' })
+    expect(grok.textContent).toContain('Solum sends nothing to Grok CLI yet, so none of its accounts answers.')
+    expect(within(grok).queryByRole('combobox')).toBeNull()
+    expect(within(grok).getByRole('button', { name: 'Sign in to the account Work' })).toBeTruthy()
+    const agy = screen.getByRole('article', { name: 'Antigravity CLI' })
+    expect(agy.textContent).toContain('Antigravity CLI keeps one login for the whole computer')
+    expect(within(agy).queryByRole('button')).toBeNull()
+    act(() => initializeI18n().setPreference('ko'))
+    expect(agy.textContent).toContain('로그인을 하나만 보관하고')
   })
   it('are added with a name, and the sign-in of the program follows until it is done', async () => {
     vi.useFakeTimers()

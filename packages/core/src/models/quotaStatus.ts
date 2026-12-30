@@ -6,7 +6,8 @@ import { checkSignIn, findExecutable } from "./providers.js";
 import type { ModelLimit } from "./limits.js";
 import { accountChangedAt, accountIn } from "./accountIds.js";
 import { accountRun, accounts, type AccountRun } from "./aiAccounts.js";
-import { accountStatus, bindCodexAccount, noteAccount, readCodexAccount } from "./accountStatus.js";
+import { accountStatus, bindCodexAccount, noteAccount } from "./accountStatus.js";
+import { ACCOUNT_KINDS, readCodexAccount } from "./accountPrograms.js";
 
 export type QuotaRow = ModelLimit & { group?: string };
 export type QuotaStatus = { model: string; at: string; signedIn: boolean | null; readings: QuotaRow[]; supported: boolean; /** What was reported before that is about another account. */ since?: string };
@@ -158,5 +159,5 @@ export async function refreshQuotaStatus(signal?: AbortSignal, {supportedOnly=fa
       } catch { /* no raw error or account information */ }
     }
     return { model, at: new Date().toISOString(), signedIn: signIn?.signedIn ?? null, supported, readings };
-  }), ...accounts().filter(({ program }) => !supportedOnly || program === "codex").map(({ id }) => accountQuota(id, bounded))])).flatMap((status) => status ? { ...status, ...(accountChangedAt(status.model) && { since: accountChangedAt(status.model) }) } : []);
+  }), ...accounts().filter(({ program }) => supportedOnly ? program === "codex" : ACCOUNT_KINDS[program].asked).map(({ id }) => accountQuota(id, bounded))])).flatMap((status) => status ? { ...status, ...(accountChangedAt(status.model) && { since: accountChangedAt(status.model) }) } : []);
 }

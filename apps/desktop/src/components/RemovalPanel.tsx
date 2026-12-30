@@ -13,7 +13,7 @@ const kinds: Record<PlaceKind,MessageKey> = {
   backups:'Backups of this workspace',
   unfinished_backups:'Backups that were cut off. Keep them while another Solum could be writing one.',
   app_data:'What the system keeps for the app, such as its window, its cache and its preferences',
-  ai_accounts:'Folders of the {count} accounts that you have added for Claude Code and Codex, with their logins. Every workspace of yours uses them. Remove them in Settings under Models first, so that each program signs out.',
+  ai_accounts:'Folders of the {count} accounts that you have added for your AI programs, with their logins. Every workspace of yours uses them. Remove them in Settings under Models first, so that each program signs out.',
   temporary:'Temporary folders',
   memory_notes:'Notes of Solum in the memory folder {name}: proposals, and what pages were before. The pages stay. Keep this when another Solum uses the folder.',
   memory:'Your memory folder {name}',

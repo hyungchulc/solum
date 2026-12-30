@@ -1,6 +1,6 @@
 import {
-  ACCOUNT_PROGRAMS, accountById, accountIn, accountInUse, accounts, accountStatus, addAccount, chooseAccount, chosenAccount, findExecutable, forgetAccountCheck, getSettings, isAccountProgram,
-  assertExecutionAllowed, OWN_LOGIN, PROGRAM_NAMES, removeAccount, renameAccount, signOutAccount, tidyAccounts, updateSettings, workspaceKey, type AccountStatus, type AiAccount, type AiAccountsOf, type AiInstallState, type ModelRole, type OneDb,
+  ACCOUNT_KINDS, ACCOUNT_PROGRAMS, accountById, accountIn, accountInUse, accounts, accountStatus, addAccount, chooseAccount, chosenAccount, findExecutable, forgetAccountCheck, getSettings, isAccountProgram,
+  assertExecutionAllowed, OWN_LOGIN, ONE_LOGIN, removeAccount, renameAccount, signOutAccount, tidyAccounts, updateSettings, workspaceKey, type AccountProgram, type AccountStatus, type AiAccount, type AiAccountsOf, type AiInstallState, type AiOneLogin, type ModelRole, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
@@ -9,6 +9,7 @@ import { InputError, reqString, type Input } from "./validate.js";
 interface Call { ctx: SolumContext; params: string[]; body: Input; signal: AbortSignal; asked: boolean; taskAuthorized?: boolean }
 
 const UI = "desktop_ui";
+const productOf = (program: AccountProgram) => ACCOUNT_KINDS[program].product;
 /** Only the window itself. Whoever else is on this computer must not lead what the user writes to another account. */
 function owner({ ctx, asked, taskAuthorized }: Call): void {
   if (ctx.recoveryOnly || !asked || !taskAuthorized || workspaceKey(ctx.db) !== ctx.workspaceKey) throw refuse(403, "Only the app itself can change the accounts of your AI programs.");
@@ -24,18 +25,23 @@ const known = (id: string): AiAccount => {
 async function list(): Promise<{ programs: AiAccountsOf[] }> {
   return { programs: await Promise.all(ACCOUNT_PROGRAMS.map(async (program): Promise<AiAccountsOf> => {
     const answers = chosenAccount(program);
-    return { program, product: PROGRAM_NAMES[program], installed: await findExecutable(program) !== undefined, answers: answers === undefined ? null : `${program}@${answers}`, accounts: accounts(program) };
+    return { program, product: productOf(program), asked: ACCOUNT_KINDS[program].asked, installed: await findExecutable(program) !== undefined, answers: answers === undefined ? null : `${program}@${answers}`, accounts: accounts(program) };
   })) };
 }
 
-export function listAiAccounts(call: Call) { owner(call); tidyAccounts(); return list(); }
+export async function listAiAccounts(call: Call): Promise<{ programs: AiAccountsOf[]; oneLogin: AiOneLogin[] }> {
+  owner(call); tidyAccounts();
+  // Those that are here and cannot have a second login are named too, or it would look as if Solum had forgotten them.
+  const others = await Promise.all(Object.entries(ONE_LOGIN).map(async ([program, about]) => await findExecutable(program) === undefined ? [] : [{ program, ...about }]));
+  return { ...await list(), oneLogin: others.flat() };
+}
 
 export async function addAiAccount(call: Call) {
   owner(call);
   const program = reqString(call.body, "program"), name = reqString(call.body, "name");
   if (!isAccountProgram(program)) throw new InputError("Solum keeps no accounts for this program.");
   const added = addAccount(program, name);
-  note(call.ctx, `add the account ${added.name} (${added.id}) for ${PROGRAM_NAMES[program]}`);
+  note(call.ctx, `add the account ${added.name} (${added.id}) for ${productOf(program)}`);
   return { added: added.id, ...await list() };
 }
 
@@ -52,7 +58,7 @@ export async function chooseAiAccount(call: Call) {
   const id = reqString(call.body, "account"), found = accountIn(id);
   if (!found || found.model) throw new InputError("account must be one of the accounts.");
   const name = found.account === OWN_LOGIN ? "the login of this computer" : `the account ${known(id).name} (${id})`;
-  note(call.ctx, `let ${name} answer for ${PROGRAM_NAMES[found.program]}`);
+  note(call.ctx, `let ${name} answer for ${productOf(found.program)}`);
   chooseAccount(id);
   return list();
 }
@@ -72,7 +78,7 @@ export function signInAiAccount(call: Call): { install: AiInstallState } {
   owner(call);
   const { id, program, name } = known(call.params[0]!), installer = call.ctx.aiInstaller, workspace = call.ctx.workspaceKey;
   if (installer.busyFor(workspace)) throw refuse(409, "Another AI is being installed. Wait until that is done, or stop it.");
-  assertExecutionAllowed({ action: "shell_exec", target: `Sign in to ${PROGRAM_NAMES[program]} with the account ${name} (${id})`, provenance: "user_direct", actor: UI }, (decision) => call.ctx.db.recordAudit({ ...decision, actor: UI }));
+  assertExecutionAllowed({ action: "shell_exec", target: `Sign in to ${productOf(program)} with the account ${name} (${id})`, provenance: "user_direct", actor: UI }, (decision) => call.ctx.db.recordAudit({ ...decision, actor: UI }));
   return { install: installer.signIn(program, undefined, workspace, id) };
 }
 
@@ -93,7 +99,7 @@ export async function removeAiAccount(call: Call) {
   owner(call);
   const { id, program, name } = known(call.params[0]!);
   if (accountInUse(id)) throw refuse(409, "This account is answering or signing in now. Wait until that is done, or stop it.");
-  note(call.ctx, `remove the account ${name} (${id}) of ${PROGRAM_NAMES[program]}`);
+  note(call.ctx, `remove the account ${name} (${id}) of ${productOf(program)}`);
   const { signedOut } = await removeAccount(id, signOutAccount);
   forgetAccountCheck(id);
   takeOut(call.ctx.db, id);

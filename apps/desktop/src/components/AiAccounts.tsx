@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { AiInstallState } from '../../../../packages/core/src/onboarding/install'
-import type { AiAccountsOf } from '../../../../packages/core/src/models/aiAccounts'
+import type { AiAccountsOf, AiOneLogin } from '../../../../packages/core/src/models/aiAccounts'
 import type { AccountStatus } from '../../../../packages/core/src/models/accountStatus'
 import { inEnglish } from '../../../../packages/core/src/texts'
 import { useApi } from '../workspace'
@@ -20,17 +20,17 @@ function NameForm({ label, value = '', submit, busy, save, close }: { label: str
     <div className="actions"><button type="button" className="btn" disabled={busy} onClick={close}>{t('Cancel')}</button><button className="btn" disabled={busy || !name.trim()}>{submit}</button></div></form>
 }
 
-/** The accounts of Claude Code and of Codex: which one answers, who is signed in by the program's own word, and one more or one less. */
+/** The accounts of each AI program: which one answers, who is signed in by the program's own word, and one more or one less. */
 export function AiAccounts({ changed }: { changed?: () => void | Promise<void> }) {
   const api = useApi(), { t, locale } = useI18n(), { busy, error, run } = useAction()
-  const [programs, setPrograms] = useState<AiAccountsOf[]>(), [failure, setFailure] = useState('')
+  const [programs, setPrograms] = useState<AiAccountsOf[]>(), [oneLogin, setOneLogin] = useState<AiOneLogin[]>([]), [failure, setFailure] = useState('')
   const [statuses, setStatuses] = useState<Record<string, AccountStatus>>({}), [install, setInstall] = useState<AiInstallState | null>(null)
   const [open, setOpen] = useState<{ what: 'add' | 'rename' | 'remove'; id: string }>(), [left, setLeft] = useState('')
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   useEffect(() => {
     let here = true
-    void api.aiAccounts().then(found => { if (here) setPrograms(found) }, problem => {
+    void api.aiAccounts().then(found => { if (here) { setPrograms(found.programs); setOneLogin(found.oneLogin) } }, problem => {
       if (!here) return
       // In a browser, without the app, nobody may see or change them. Then there is nothing to show.
       if ((problem as { status?: number }).status === 403) setPrograms([]); else setFailure(errorMessage(problem))
@@ -95,21 +95,23 @@ export function AiAccounts({ changed }: { changed?: () => void | Promise<void> }
     </li>
   }
   const shown = programs?.filter(({ installed, accounts }) => installed || accounts.length)
-  if (programs && !shown?.length) return null
+  if (programs && !shown?.length && !oneLogin.length) return null
   return <Group title={t('Several accounts')} hint={t('Each account that you add has a folder of its own on this computer, where its program signs in and keeps its login. Solum never reads that, and no backup, export or sync has it. Limits and usage are counted for each account. Auto goes on to another account only when you put it into its order below.')}>
     {shown?.map(of => <article key={of.program} className="settings-list space-y-3" aria-label={t('Accounts of {product}', { product: of.product })}>
       <h4>{of.product}</h4>
+      {!of.asked && <p className="muted">{t('Solum sends nothing to {product} yet, so none of its accounts answers. You can already sign in to them here.', { product: of.product })}</p>}
       {(!!of.accounts.length || of.answers !== `${of.program}@login`) && <>
-        <Row id={`answers-${of.program}`} label={t('Answers with')} hint={t('From the next message, job or Task on, in all of your workspaces.')}>
+        {of.asked && <Row id={`answers-${of.program}`} label={t('Answers with')} hint={t('From the next message, job or Task on, in all of your workspaces.')}>
           <select id={`answers-${of.program}`} aria-label={t('Account that answers for {product}', { product: of.product })} disabled={locked} value={of.answers && (of.answers.endsWith('@login') || of.accounts.some(({ id }) => id === of.answers)) ? of.answers : ''}
             onChange={event => { const next = event.target.value; void act('choose', () => api.chooseAiAccount(next)) }}>
             {!(of.answers?.endsWith('@login') || of.accounts.some(({ id }) => id === of.answers)) && <option value="" disabled>{t('Not known. Choose one.')}</option>}
             {[`${of.program}@login`, ...of.accounts.map(({ id }) => id)].map(id => <option key={id} value={id}>{nameIn(of, id)}</option>)}
-          </select></Row>
+          </select></Row>}
         <ul className="space-y-3">{account(of, `${of.program}@login`, true)}{of.accounts.map(({ id }) => account(of, id, false))}</ul></>}
       {open?.what === 'add' && open.id === of.program ? <NameForm label={t('Name of the account')} submit={t('Add and sign in')} busy={locked} close={() => setOpen(undefined)} save={name => void add(of.program, name)}/>
         : of.installed && <button type="button" className="btn" disabled={locked} aria-label={t('Add an account for {product}', { product: of.product })} onClick={() => setOpen({ what: 'add', id: of.program })}>{t('Add an account')}</button>}
     </article>)}
+    {oneLogin.map(({ program, product, why }) => <article key={program} className="settings-list space-y-1" aria-label={product}><h4>{product}</h4><p className="muted">{errorText(inEnglish(why), why, locale)}</p></article>)}
     {left && <p role="status">{left}</p>}
     {(error || failure) && <p role="alert">{error || failure}</p>}
   </Group>

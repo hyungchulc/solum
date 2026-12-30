@@ -1,12 +1,18 @@
-/** Programs whose makers document that each folder of settings has a sign-in of its own. See docs/research/ai-accounts.md. */
-export const ACCOUNT_PROGRAMS = ["claude", "codex"] as const;
+/** Programs whose makers document that each folder of settings has a sign-in of its own. How each works is in accountPrograms.ts. */
+export const ACCOUNT_PROGRAMS = ["claude", "codex", "grok"] as const;
 export type AccountProgram = (typeof ACCOUNT_PROGRAMS)[number];
 export const isAccountProgram = (id: string): id is AccountProgram => (ACCOUNT_PROGRAMS as readonly string[]).includes(id);
 
 /** The login that the program has on this computer anyway, next to those that were added in Solum. */
 export const OWN_LOGIN = "login";
 
-const ID = /^(claude|codex)@(login|[0-9a-f]{8})(\/.*)?$/;
+const NAMES = ACCOUNT_PROGRAMS.join("|"), ID = new RegExp(`^(${NAMES})@(login|[0-9a-f]{8})(/.*)?$`), FOLDER = new RegExp(`^(${NAMES})-([0-9a-f]{8})$`);
+
+/** The id of the account that a folder of this name belongs to. */
+export function accountOfFolder(name: string): string | undefined {
+  const [, program, key] = FOLDER.exec(name) ?? [];
+  return program && `${program}@${key}`;
+}
 
 /**
  * "claude" is the account that the user has chosen for Claude, whichever that is. "claude@1a2b3c4d" is one certain account, and

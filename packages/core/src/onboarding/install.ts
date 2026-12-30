@@ -7,6 +7,8 @@ import { delimiter, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import { checkSignIn, findExecutable } from "../models/providers.js";
+import { accountIn } from "../models/accountIds.js";
+import { ACCOUNT_KINDS } from "../models/accountPrograms.js";
 import { accountIsThere, accountRun, useAccount } from "../models/aiAccounts.js";
 import { accountStatus, forgetAccountCheck } from "../models/accountStatus.js";
 import { inEnglish, textOf, told, withText, type SolumText } from "../texts.js";
@@ -266,7 +268,8 @@ export class AiInstaller {
    */
   signIn(id: InstallableId, after?: string, scope?: string, account?: string): AiInstallState {
     if (after !== undefined && !this.awaits(id, after, scope)) throw told(Error, "This installation is over. Press the button to sign in.");
-    const { signIn }: Installer = INSTALLERS[id];
+    // A program that Solum asks nothing yet has no sign-in in Setup. One for an account is asked for by its own button.
+    const program = account === undefined ? undefined : accountIn(account)?.program, signIn = program ? ACCOUNT_KINDS[program].signIn : (INSTALLERS[id] as Installer).signIn;
     if (!signIn) throw told(Error, "Solum starts no sign-in for this.");
     return this.begin(id, "check", (now) => this.login(now, signIn, after !== undefined), scope, account);
   }
