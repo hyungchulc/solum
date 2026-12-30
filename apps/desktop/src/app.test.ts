@@ -442,7 +442,8 @@ const fixture = (): Bootstrap => ({
   agentServices: [{ id: 'grok-bot', name: 'Grok Bot', kind: 'mcp-client', connected: false, enabled: true, provenanceRequired: true, description: 'External assistant', configHint: 'Connect MCP' }],
   grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://127.0.0.1:47821/mcp' } } },
   exclusionRules: { excludeApps: ['Diary'], excludeNotifications: { apps: [], keywords: [] } },
-  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
+  incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
+  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, incognito: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
 })
 // Synthetic connected LLM; Solum Local is no longer a selectable chat model.
 const llmFixture = (): Bootstrap => {
@@ -453,6 +454,7 @@ const conversation = { id: 'c1', title: 'Chat', pinned: false, onDevice: false, 
 const refresh = vi.fn(async () => {})
 const openMemoryManagement = () => { const details=screen.getByText('Memory folders, plugins and migration').closest('details')!;details.open=true;fireEvent(details,new Event('toggle'));return details }
 beforeEach(() => {
+  vi.spyOn(api, 'installState').mockResolvedValue({ install: null })
   // Setup asks this by itself.
   vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:true}})
   mockHome(fixture().workspaceKey)
@@ -1083,7 +1085,7 @@ describe('desktop workflow preservation', () => {
 
   it('says so when no AI is signed in, and can look again', async () => {
     const {signIn}=first(unset('claude'),[{id:'claude',name:'Claude',signedIn:false}])
-    const text='No AI on this computer is signed in yet. Sign in to one, then press “Check again”.'
+    const text='No AI on this computer is signed in yet. Connect one here, or sign in to one and press “Check again”.'
     expect(await screen.findByText(text)).toBeTruthy()
     expect(tile(/^Solum Local/).checked).toBe(true)
     signIn.mockResolvedValue(detected([{id:'claude',name:'Claude',signedIn:true}],true))

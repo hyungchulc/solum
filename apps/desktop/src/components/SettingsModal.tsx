@@ -9,6 +9,7 @@ import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } 
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { BackupPanel } from './BackupPanel'
+import { IncognitoSettings } from './Incognito'
 import { SyncPanel } from './SyncPanel'
 import { ExportPanel } from './ExportPanel'
 import { PrivacyOverview } from './PrivacyOverview'
@@ -146,13 +147,18 @@ function NativeNoticeSetting() {
 }
 type Option = { value: string; label: string; disabled?: boolean }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, openPermissions, openSetup, help = () => {} }: {
+
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, openPermissions, openSetup, openConnect, help = () => {} }: {
+
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
+  incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
   openSent?: () => void
   openPermissions?: () => void
   /** Runs the Setup Wizard again. */
   openSetup?: () => void
+  /** Setup at the step where an AI is installed, signed in to and chosen. */
+  openConnect?: () => void
   /** Records were removed. */
   onData?: () => Promise<void>
   help?: (place: HelpPlace) => void
@@ -362,6 +368,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
+          {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
           {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
         <Group title={t('Model discovery')}>
@@ -431,6 +438,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {field('scheduler','evalAlertPct','Tell me when an evaluation scores below (%)',undefined,'By top 1 for retrieval and grounded answers for answers. 0 turns it off.')}
       </Group>
       case 'privacy': return <>
+        {incognito && <IncognitoSettings state={data.incognito} {...incognito}/>}
         <Group title={t('Home chat privacy')}>
           {field('privacy','homeLocalOnly','Keep Home chats on this computer',undefined,'No web search or external tools. Private turns and drafts stay private even after switching this off. Waiting messages are held.')}
           {field('privacy','homeWebSearch','Allow automatic web search in Home',undefined,'Claude and Codex can look up what your message needs. No web search when Home chats stay on this computer.')}

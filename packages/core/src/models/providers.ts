@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { FORGETTING_CLIS } from "../incognito/clis.js";
 import type { Effort, ModelProviderInfo, GrokCompatibility } from "../types.js";
 import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
@@ -242,6 +243,8 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
     // The default keeps retrying for minutes, also when the sign-in is wrong.
     env: { CLAUDE_CODE_MAX_RETRIES: "2" },
+    // The documented switches for keeping no transcript, no history of prompts and no memory of its own.
+    lockEnv: { CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
     once: {
       env: { CLAUDE_CODE_MAX_RETRIES: "0", CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1", CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES: "0", CLAUDE_CODE_RETRY_WATCHDOG: "" },
       // The result has to be all that it wrote. Events before it, such as those of a search of the web, may belong to an answer.
@@ -479,6 +482,8 @@ export interface CallOptions {
   timeoutMs?: number;
   /** Throws when the request may not go out any more. Asked right before that, after everything that takes time, with who gets it. */
   check?: (to: Destination) => void;
+  /** It belongs to an incognito chat, so the logs get only their minimum. See `IncognitoChats`. A session asks for that by itself. */
+  incognito?: boolean;
 }
 
 /** A model, and where a request to it goes. */
@@ -773,6 +778,9 @@ export const OLLAMA_PREFIX = "ollama/";
 export const canAsk = (modelId: string) =>
   runnerOf(modelId) !== undefined || Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
+/** Whether an incognito chat may go to this model. Ollama has no history of its API, only a log. */
+export const forgets = (modelId: string) => !Object.hasOwn(CLI_PROVIDERS, modelId) || FORGETTING_CLIS.includes(modelId);
+
 /** How long a model can be told to think. Empty for one that has no such choice. */
 export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]!.efforts ?? ["low", "medium", "high"] : [];
 
@@ -937,11 +945,14 @@ export interface SignInCheck {
  * Whether the command of a model has an account signed in, without asking the model anything. Null for a model that needs none.
  * Only the exit code is used: the output can name the account, which Solum has no reason to read.
  */
-export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 }: CallOptions = {}): Promise<SignInCheck | null> {
+export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000, exactly }: CallOptions & {
+  /** This file with this environment and nothing else, instead of what is on the PATH with the environment of solumd. */
+  exactly?: { program: string; env: NodeJS.ProcessEnv };
+} = {}): Promise<SignInCheck | null> {
   const { cli } = runnerOf(modelId) ?? {};
   if (!cli?.signInStatus) return null;
   const { name, signInStatus, env, signedIn } = cli;
-  const path = await findExecutable(modelId);
+  const path = exactly?.program ?? await findExecutable(modelId);
   if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -959,13 +970,17 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 
   }
   const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
     const child = spawn(executable, signInStatus, {
-      cwd: tmpdir(), signal: combined, ...(modelId === "grok" && { killSignal: "SIGKILL" }),
-      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" }) },
+      cwd: tmpdir(), ...(exactly ? { detached: process.platform !== "win32" } : { signal: combined }), ...(modelId === "grok" && { killSignal: "SIGKILL" }),
+      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: exactly ? { ...env, ...exactly.env } : { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" }) },
     });
     let stdout = "";
+    // With all that it has started, and not only asked to end. The answer waits until it is gone.
+    const end = () => { if (child.pid) try { process.kill(process.platform === "win32" ? child.pid : -child.pid, "SIGKILL"); } catch { /* It has ended by itself. */ } };
+    if (exactly) { if (combined.aborted) end(); else combined.addEventListener("abort", end, { once: true }); }
+    const over = (result: { code: number | null; stdout: string }) => { combined.removeEventListener("abort", end); resolve(result); };
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
-    child.on("error", () => resolve({ code: null, stdout: "" }));
-    child.on("close", (code) => resolve({ code, stdout }));
+    child.on("error", () => over({ code: null, stdout: "" }));
+    child.on("close", (code) => over({ code, stdout }));
   });
   if(verifiedIdentity&&(await grokIdentity(path))?.key!==verifiedIdentity.key)return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",compatibility:"unchecked",compatibilityNote:GROK_COMPATIBILITY_NOTES.unchecked};
   const known = signedIn ? (code === 0 ? signedIn(stdout) : null) : code === 0 ? true : code === 1 ? false : null;

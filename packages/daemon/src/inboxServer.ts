@@ -201,6 +201,8 @@ export interface InboxServerOptions {
   workspace?: () => string;
   /** Whether Setup is done here, so that the user may open the inbox. */
   ready?: () => boolean;
+  /** Solum is incognito, so nothing is given out or taken in. */
+  resting?: () => boolean;
   /** The connection broker's tools; absent only when this build has no broker to give (tests without one). */
   connectionTools?: InboxConnectionTools;
   /** The Memory Forest read tools, for the agent of the token only; a function, because the workspace they read is the one that holds this server. */
@@ -258,6 +260,9 @@ export class InboxServer {
     /** Whether the user lets agents in at all. */ private readonly allowed: () => boolean,
     private readonly options: InboxServerOptions = {},
   ) {}
+
+  /** Whether Solum is incognito, so that nothing is given out or taken in. */
+  private resting(): boolean { return this.options.resting?.() ?? false; }
 
   /** The inbox tools, the connection broker's when there is one, and the Memory Forest reads. */
   private actions(): Action[] {
@@ -673,6 +678,8 @@ export class InboxServer {
     if (this.server !== server || intent !== this.generation || !this.activated(server) || this.activation !== yes) throw closed();
     if (this.inbox.whose(token!) !== agent) throw unknown();
     if (!this.allowed()) throw new Refused(403, "The user has switched off access for agents in Solum's settings.");
+    // It is none of the agent's business why.
+    if (this.resting()) throw new Refused(503, "The inbox takes and gives out nothing at the moment. Try again later.", { "Retry-After": "600" });
     this.inbox.seen(agent, (mcp ? "mcp" : "http") satisfies InboxRoute);
     if (mcp) return this.answerMcp(req, raw, agent);
     let args: Input = Object.fromEntries(url.searchParams);

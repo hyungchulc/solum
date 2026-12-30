@@ -5,6 +5,7 @@ import { McpError } from "../adapters/mcpReach.js";
 import { McpRpcError, type McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
+import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import type { ChatWeb } from "./chatSources.js";
@@ -332,6 +333,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     // Whether a tool has said something before this call. The call itself is added to `heard` early, and the check before sending must not count it.
     const heardBefore = this.heard.size > 0;
     const allowed = () => {
+      if (isIncognito(this.db)) throw told(IncognitoError, "Tools are off in incognito, because Solum cannot see what a tool or its server keeps.");
       this.checkPolicy?.();
       this.question.said?.check(this.shown);
       if (this.question.said?.excluded(input)) throw told(McpError, "What the tool {tool} should get has words that you have excluded, so it was not used.", { tool: tool.name });

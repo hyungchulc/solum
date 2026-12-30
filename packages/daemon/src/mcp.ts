@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, budgetStatus, checkReaderPath, getSettings, isAgentWritable, PermissionStore, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, UsageLog, validateSettingsPatch,
+  assertExecutionAllowed, budgetStatus, INCOGNITO_USE, isIncognito, checkReaderPath, getSettings, isAgentWritable, PermissionStore, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
   type AgentWay, type ProtectedActionType,
 } from "@solum/core";
 import { AgentAnswer, callerName, changeFor, type AgentCaller } from "./agentChanges.js";
@@ -58,6 +58,9 @@ export class RpcError extends Error {
     super(message);
   }
 }
+
+/** Refused because Solum is incognito, and not by a switch. So the log of permissions does not have it. */
+class Resting extends RpcError {}
 
 interface Tool {
   description: string;
@@ -331,7 +334,7 @@ const TOOLS: Record<string, Tool> = {
     properties: { calls: count(`How many of the last calls, 0 when it is left out, ${MAX_CALLS} at most`) },
     run: async (args, ctx) => {
       const last = Math.min(optCount(args, "calls") ?? 0, MAX_CALLS);
-      return { budget: budgetStatus(ctx.db), calls: last ? new UsageLog(ctx.db).list(last).map(({ error: _, ...call }) => call) : [] };
+      return { budget: budgetStatus(ctx.db), calls: last ? new UsageLog(ctx.db).list(last).filter(({ task }) => task !== INCOGNITO_USE).map(({ error: _, ...call }) => call) : [] };
     },
   },
   db_create_record: {
@@ -451,10 +454,12 @@ async function callTool(params: Input, ctx: SolumContext, transport: McpTranspor
     await ctx.followSettings();
     // The settings pass can wait on connected folders; the user may have switched agents off meanwhile.
     assertSwitchedOn(ctx, transport);
-    // Cancelled while it waited, so it does not begin. What has begun to change something is finished.
-    signal?.throwIfAborted();
-    const called = toolAgentName(params, caller, name, args);
-    const output = await TOOLS[name]!.run(args, ctx, `mcp_${transport}`, { ...(called !== undefined && { name: called }) }, signal).catch((error: unknown) => {
+      // Before anything of it is looked at, because a refusal in the audit log would have its words. Reading goes on.
+      if (TOOLS[name]!.writes && isIncognito(ctx.db)) throw new Resting(EXECUTION_DENIED, "Solum takes no changes from agents at the moment. Try again later.");
+      // Cancelled while it waited, so it does not begin. What has begun to change something is finished.
+      signal?.throwIfAborted();
+      const called = toolAgentName(params, caller, name, args);
+      const output = await TOOLS[name]!.run(args, ctx, `mcp_${transport}`, { ...(called !== undefined && { name: called }) }, signal).catch((error: unknown) => {
       // It got past the switches, and may have done a part of it.
       if (!(error instanceof RpcError || error instanceof InputError || error instanceof AgentAnswer)) note(ctx, "used", "tools/call", name, transport);
       throw error;
@@ -631,7 +636,7 @@ async function dispatch(method: string, params: Input, ctx: SolumContext, transp
     if (method === "resources/list" || method === "resources/read") note(ctx, "used", method, undefined, transport);
     return answer;
   } catch (error) {
-    if (error instanceof RpcError && error.code === EXECUTION_DENIED && /^(tools\/call|resources\/(list|read)|subscriptions\/listen)$/.test(method)) note(ctx, "denied", method, params.name, transport);
+      if (error instanceof RpcError && !(error instanceof Resting) && error.code === EXECUTION_DENIED && /^(tools\/call|resources\/(list|read)|subscriptions\/listen)$/.test(method)) note(ctx, "denied", method, params.name, transport);
     throw error;
   }
 }

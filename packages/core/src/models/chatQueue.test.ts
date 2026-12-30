@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Conversations } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { getSettings, resetSettings, updateSettings } from "../settings/settings.js";
 import { ChatQueue, type AnswerQueued, type NewQueued } from "./chatQueue.js";
 import { ModelError } from "./providers.js";
@@ -233,6 +234,28 @@ it("holds what waits when its chat stays here or goes on with another model", as
   during = () => { updateSettings(db, { models: { whenOffline: "tell" } }); queue.settle(); };
   await queue.run(go);
   expect(reasons(queue, third)).toEqual([["Off", "held", MIDWAY]]);
+});
+
+it("sends and takes in nothing while Solum is incognito, and goes on afterwards", async () => {
+  const queue = open(), { conversation: { id } } = put(queue, "Hello");
+  // What is still on this computer waits on. What was out may have arrived.
+  const early = new ChatQueue(db, async (queued, { check, take }) => { beginIncognito(db, true); queue.rest(); return answer(queued, { signal: go, check, take }); }, () => now, () => network);
+  await early.run(go);
+  expect([sent, reasons(queue, id)]).toEqual([[], [["Hello", "waiting"]]]);
+  const before = db.sqlite.prepare("SELECT * FROM chat_queue").all();
+  await queue.run(go);
+  expect(put(queue, "Secret", { conversationId: id })).toBeNull();
+  expect([sent, db.sqlite.prepare("SELECT * FROM chat_queue").all()]).toEqual([[], before]);
+  endIncognito(db);
+  await queue.run(go);
+  expect([sent, reasons(queue, id)]).toEqual([["Hello"], []]);
+  for (const stops of [true, false]) {
+    const next = put(queue, "Again").conversation.id;
+    during = () => { beginIncognito(db, true); if (stops) queue.rest(); };
+    await queue.run(go);
+    expect([reasons(queue, next), new Conversations(db).turns(next)]).toEqual([[["Again", "held", MIDWAY]], []]);
+    endIncognito(db);
+  }
 });
 
 it("holds queued Home messages across another connection's privacy change and off/on round trip", async () => {

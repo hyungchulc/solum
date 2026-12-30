@@ -185,6 +185,8 @@ export const RESTORED: {
     "sync.folder": "now", "ollama.downloads": "now",
     // They say that a cleanup of this version was done once here. A true from a backup would keep the cleanup from running here.
     "models.learnsCleared": "now", "auto.listCleared": "now",
+    // Whether Solum is incognito is about now, not about the time of the backup: the session of now goes on through the restore.
+    "incognito.session": "now",
   },
   tables: {
     settings: "narrower",

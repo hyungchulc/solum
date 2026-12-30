@@ -27,6 +27,7 @@ import { exactRecoveryJournal, recoveryJournalFingerprint } from "../db/recovery
 import { pinnedWorkspaceId } from "../db/workspaceIdentity.js";
 import { switchOffRestoredPlugins } from "../appPlugins/note.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
+import { INCOGNITO_KEY } from "../incognito/session.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { endRestoredDevices } from "../adapters/devices.js";
 import { restoreRights, rightsIn } from "../team/restore.js";
@@ -434,6 +435,7 @@ const reaches = (sqlite: DatabaseSync) => {
     plugins: dirs(sqlite, PLUGIN_DIRS_KEY), folders: dirs(sqlite, CONNECTED_DIRS_KEY), jobs: jobsOn(sqlite), pipelines: pipelinesIn(sqlite),
     backups: BACKUP_KEYS.map((key) => textIn(sqlite, key)), encryption: (setting(sqlite, ENCRYPTION_KEY) ?? textIn(sqlite, ENCRYPTION_KEY)) as unknown,
     off, names: (setting(sqlite, PRIVATE_NAMES_KEY) ?? []) as string[], refusals: refusalsIn(sqlite), rights: rightsIn(sqlite),
+    incognito: textIn(sqlite, INCOGNITO_KEY),
   };
 };
 
@@ -492,7 +494,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     const now = old ? withDatabase(old, reaches) : {
       plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES,
       backups: [] as (string | undefined)[], encryption: undefined as unknown, off: UNKNOWN_CONSENT, names: [] as string[],
-      refusals: [] as PermissionGrant[], rights: undefined as ReturnType<typeof rightsIn>,
+      refusals: [] as PermissionGrant[], rights: undefined as ReturnType<typeof rightsIn>, incognito: undefined as string | undefined,
     };
     const keptByRestore = narrower(sqlite, old);
     // A damaged workspace cannot establish consent. All outward/automatic actions remain disabled until a new choice,
@@ -580,7 +582,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     for (const [key, off] of now.off) set(key, JSON.stringify(off));
     if (now.names.length) set(PRIVATE_NAMES_KEY, JSON.stringify([...new Set([...now.names, ...(setting(sqlite, PRIVATE_NAMES_KEY) ?? []) as string[]])]));
     const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? from : undefined);
-    const keptRows = [...BACKUP_KEYS.map((key, index) => [key, now.backups[index]] as const), [ENCRYPTION_KEY, encryption === undefined ? undefined : JSON.stringify(encryption)] as const];
+    // Whether Solum is incognito is about now, not about the time of the backup. A session goes on through the restore.
+    const keptRows = [[INCOGNITO_KEY, now.incognito] as const, ...BACKUP_KEYS.map((key, index) => [key, now.backups[index]] as const), [ENCRYPTION_KEY, encryption === undefined ? undefined : JSON.stringify(encryption)] as const];
     for (const [key, value] of keptRows) {
       if (value === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
       else set(key, value);

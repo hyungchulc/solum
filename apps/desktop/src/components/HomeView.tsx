@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, Monitor, Paperclip, X } from 'lucide-react'
+import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, Monitor, Paperclip, VenetianMask, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { inEnglish, PICK_TEXTS } from '../../../../packages/core/src/texts'
-import { type AttachmentMeta, type ConversationTurn, type EvaluatedDashboard, type LiveActivity as LiveActivityData } from '../api'
+import { type AttachmentMeta, type Bootstrap, type ConversationTurn, type Effort, type EvaluatedDashboard, type LiveActivity as LiveActivityData } from '../api'
 import { useApi } from '../workspace'
-import { errorMessage, type ViewProps } from './ui'
+import { Disclosure, errorMessage, type ViewProps } from './ui'
 import { AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useUploads } from './uploads'
@@ -26,6 +26,7 @@ import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
 import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
 import { useCanonicalHome } from '../useCanonicalHome'
+import { FORGETTING_CLIS } from '../../../../packages/core/src/incognito/clis'
 
 const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
@@ -33,13 +34,22 @@ const prompts = [
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
 type Message = {text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; recordContext?:ConversationTurn['recordContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
 
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openModelSettings,openSetup}:ViewProps & {
+type HomeProps = ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean; inspectorOpen?:boolean
   activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void;openModelSettings?:()=>void
   /** Setup at the step where an AI is chosen. */
   openSetup?:()=>void
-}) {
+}
+
+/** While Solum is incognito for all of it, Home is the chat that is only in the memory of solumd. The shared conversation is left as it is. */
+export function HomeView(props: HomeProps) {
+  const session=props.data.incognito?.session
+  return session ? <IncognitoHome {...props} session={session}/> : <CanonicalHome {...props}/>
+}
+
+/** The one shared Home conversation, saved in One DB. */
+function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openModelSettings,openSetup}:HomeProps) {
   const api = useApi()
   const hasInspector = !!inspector && inspectorOpen !== false
   const { t, locale } = useI18n()
@@ -252,5 +262,136 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
       <DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>
     </HomeDashboardFallback>}
+  </div>
+}
+
+type IncognitoSession = NonNullable<Bootstrap['incognito']['session']>
+
+/**
+ * Home while Solum is incognito: the chat is only in the memory of solumd and is discarded when the user leaves. Nothing is saved,
+ * the shared conversation is not written, and files are uploaded into the memory of solumd only. A program that can keep a history
+ * of its own (anything but Claude and Codex) gets nothing here.
+ */
+function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,activity,openTaskRecord,openModelSettings,openSetup,session}:HomeProps & {session:IncognitoSession}) {
+  const api=useApi()
+  // A hidden inspector cannot be the only route to the live dashboard in a narrow window.
+  const hasInspector=!!inspector&&inspectorOpen!==false
+  const {t}=useI18n()
+  const identity=assistantIdentity(data.settings.general)
+  const models=data.homeModels??data.models
+  const learn=useLearnChoice(data,refresh)
+  const [draft,setDraft]=useState('')
+  const [files,setFiles]=useState<AttachmentMeta[]>([])
+  const [turns,setTurns]=useState<ConversationTurn[]>([])
+  const [held,setHeld]=useState<string>()
+  const [effort,setEffort]=useState<Effort>()
+  const [busy,setBusy]=useState(false)
+  const [recentError,setError]=useState('')
+  const onDevice=!!data.settings?.privacy?.homeLocalOnly
+  const isLocal=(id:string)=>isChoosing(id)||id==='solum-local'||models.some(item=>item.id===id&&item.kind==='local')
+  const requestedModel=picked||defaultModel
+  const model=onDevice&&!isLocal(requestedModel)?'auto':requestedModel
+  const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&WEB_MODELS.includes(providerOfChoice(models,model))
+  const modelAvailable=availabilityOfChoice(models,model)
+  const provider=providerOfChoice(models,model)
+  /** Its program can keep what it gets, so solumd gives it nothing of an incognito chat. */
+  const keeps=!isChoosing(model)&&models.some(item=>item.id===provider&&item.kind==='cli')&&!FORGETTING_CLIS.includes(provider)
+  const uploads=useUploads(file=>setFiles(list=>[...list,file]),undefined,true)
+  const fileInput=useRef<HTMLInputElement>(null)
+  const chat=useRef<HTMLDivElement>(null)
+  const composer=useRef<HTMLTextAreaElement>(null)
+  const locked=busy||!!uploads.pending||!modelAvailable||keeps
+  const messages:Message[]=turns.flatMap(turn=>[
+    {text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice},
+    {text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools},
+  ])
+  const modelName=(id:string)=>models.find(o=>o.id===id)?.name??id
+  const empty=!messages.length&&!busy
+  useEffect(()=>{
+    if(visible&&chat.current) chat.current.scrollTop=chat.current.scrollHeight
+  },[turns.length,busy,visible])
+  // Another window may have begun this session's chat already; solumd holds it in memory only.
+  const newest=data.incognito?.chats?.[0]?.id
+  useEffect(()=>{
+    if(!newest||held) return
+    let alive=true
+    api.conversation(newest).then(({conversation,turns})=>{ if(alive&&!held){ setHeld(conversation.id); setTurns(turns) } },()=>{})
+    return ()=>{alive=false}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[newest,held,session.id])
+  // A held chat that was ended in another window goes from here too.
+  const heldStill=data.incognito?.chats?.some(item=>item.id===held)
+  useEffect(()=>{
+    if(!busy&&held&&data.incognito&&!heldStill){ setHeld(undefined); setTurns([]); setError('') }
+  },[busy,held,heldStill,data.incognito])
+  async function send(text:string) {
+    const message=text.trim()
+    if(!message||locked) return
+    setBusy(true);setError('')
+    const sentFiles=files, beganHeld=held
+    setDraft('');setFiles([])
+    try {
+      const answer=await api.chatIncognito({message,modelId:picked||undefined,attachmentIds:sentFiles.map(f=>f.id),onDevice,conversationId:beganHeld,web:web?model:undefined,reads:session.reads,...(effort&&{effort})})
+      setHeld(answer.conversation.id)
+      const at=new Date().toISOString()
+      setTurns(list=>[...list,{message,reply:answer.reply,modelUsed:answer.modelUsed,onDevice,routing:answer.routing,rules:answer.rules,web:answer.web,context:answer.contextSnippets??[],files:sentFiles.map(f=>({id:f.id,name:f.name})),createdAt:at}])
+      await refresh()
+    } catch(failure){
+      setError(errorMessage(failure))
+      setDraft(message);setFiles(sentFiles)
+    } finally {setBusy(false)}
+  }
+  return <div className="home-view" hidden={!visible}>
+      {!empty && <div ref={chat} role="log" className="chat-thread">
+        <div className="chat-thread-inner">
+          {messages.map((m,i)=>{
+            return m.model?<ChatAnswer key={i} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/>:<div key={i} className="message-user">
+            {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
+          </div>})}
+          {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t('Thinking…')}</div>}
+        </div>
+      </div>}
+      <div className={'compose-area '+(empty?'welcome':'')}>
+        {empty&&<><AssistantAvatar icon={identity.assistantIcon} size={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
+        <form className="composer" {...(busy?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
+          <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
+          {(!!files.length||uploads.pending)&&<div className="flex flex-wrap gap-2 mb-3">
+            {files.map(f=>{
+              const Icon=f.kind==='folder'?Folder:f.kind==='image'?Image:File
+              return <span className="chip max-w-full" key={f.id}><Icon/><span className="truncate">{f.name}</span>
+                <button type="button" aria-label={t('Remove {item}',{item:f.name})} onClick={()=>{void api.dropUpload(f.id).catch(()=>{});setFiles(list=>list.filter(item=>item.id!==f.id))}}><X/></button>
+              </span>
+            })}
+            {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
+          </div>}
+          <textarea ref={composer} data-home-composer rows={3} disabled={busy} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
+            onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
+              if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
+            }}/>
+          <div className="flex flex-wrap gap-2 items-center">
+            <input hidden multiple type="file" ref={fileInput} onChange={e=>{
+              void uploads.add(Array.from(e.target.files??[]));e.target.value=''
+            }}/>
+            <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
+            <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={effort} disabled={busy} change={selection=>{ if(Object.hasOwn(selection,'modelId')) selectModel(selection.modelId??''); if(Object.hasOwn(selection,'effort')) setEffort(selection.effort) }} learn={learn}/>
+            <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
+          </div>
+        </form>
+        <div className="home-composer-notices">
+          <span className="home-privacy-note" role="status"><VenetianMask size={14} aria-hidden="true"/> {t('Incognito')} · {t('This chat is only in the memory of solumd until you leave incognito.')}</span>
+          {keeps&&<span role="status">{t('{model} can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.',{model:modelName(model)})}</span>}
+          {!modelAvailable&&!keeps&&<span role="status">{t('Selected model is unavailable.')}</span>}
+          {!session.reads&&<span>{t('Off, a chat gets only what you write and attach in it, and your rules. This holds for the whole time that Solum is incognito.')}</span>}
+          {!empty&&!keeps&&<p>{t('Of each request, Solum notes only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended. What the provider of the model keeps is its own matter.')}</p>}
+        </div>
+        {(recentError||uploads.error)&&<p role="alert">{recentError||uploads.error}</p>}
+        {empty&&!draft.trim()&&!files.length&&<div className="prompts">
+          {prompts.filter(({label})=>label!=='Build a live dashboard').map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
+        </div>}
+      </div>
+    {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/></>,inspector)}
+    {visible&&!hasInspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
+    </Disclosure></div>}
   </div>
 }

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { OneDb } from "../db/oneDb.js";
+import { INCOGNITO_KEY, isIncognito } from "../incognito/session.js";
 import { checkSecureField, evaluateIngestFilter } from "../security/ingestFilter.js";
 import { removeSecrets } from "../security/scrubSecrets.js";
 import { getSettings, settingsToExclusionRules } from "../settings/settings.js";
@@ -32,7 +33,9 @@ export interface NativeCaptureSample {
   capturedAt: string;
 }
 
+/** With the session, so that a ticket from before one is worth nothing in it, and one from before its end nothing after it. */
 const POLICY_KEYS = [
+  INCOGNITO_KEY,
   "connections.repriseCaptureEnabled", "connections.captureIntervalSec", "workspace.generation", "privacy.excludeApps",
   "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords", "privacy.skipSecureFields", "privacy.scrubCaptures",
 ].map(key => `'${key}'`).join(",");
@@ -165,6 +168,8 @@ export class NativeCaptureWriter {
     const source = fingerprint(context);
     if (!source) return null;
     this.pending = this.db.transaction(() => {
+      // First of all, so that not even a number is written.
+      if (isIncognito(this.db)) return null;
       const settings = getSettings(this.db);
       if (this.meetsSecureField(context, settings) || !allows(context, settings)) return null;
       return { ticket: randomUUID(), generation: this.generation(), fingerprint: source,
@@ -202,6 +207,7 @@ export class NativeCaptureWriter {
         capturedAt < pending.startedAt || capturedAt > Date.now()) return null;
 
     return this.db.transaction(() => {
+      if (isIncognito(this.db)) return null;
       const settings = getSettings(this.db);
       if (this.meetsSecureField(sample.context, settings) || this.generation() !== pending.generation || !this.permission() ||
           !allows(sample.context, settings, sample.text)) return null;

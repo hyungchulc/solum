@@ -12,7 +12,7 @@ import { Disclosure, dateOf, errorMessage, StatusPill, useAction, type StatusTon
 const USES: Record<SentEntry['usedFor'], MessageKey> = {
   // The annotation crop reuses the screen-capture words until the annotation UI slice adds its own locale keys (the catalogs are a hot file).
   chat: 'Chat', channel: 'Answer in a messenger', web_search: 'Search of the web', tool_choice: 'Choice of a tool', tool: 'Call of a tool', record_plan: 'Plan of a search in your records',
-  record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting', scheduled_prompt: 'Your prompt in a scheduled run', forest_pass: 'A pass in the Memory Forest', answer_eval: 'A saved case of the answer eval', agent_task: 'Task for an agent', annotation: 'Capture of the screen',
+  record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting', scheduled_prompt: 'Your prompt in a scheduled run', forest_pass: 'A pass in the Memory Forest', answer_eval: 'A saved case of the answer eval', agent_task: 'Task for an agent', annotation: 'Capture of the screen', incognito: 'Incognito',
 }
 const PARTS: Record<SentEntry['parts'][number]['kind'], MessageKey> = {
   message: 'Your message', earlier: 'Earlier messages', files: 'Files', memory: 'Memory pages', records: 'Records', said: 'What was said', transcript: 'Transcript of a meeting',
@@ -50,7 +50,7 @@ function Entry({ entry, models, locale }: { entry: SentEntry; models: Bootstrap[
       : t((entry.status === 'ok' ? placeKey : unsureKey)[place.at], { name: 'name' in place ? place.name : '' })}</strong></p>
     {/* Names are what the user has called things, so they stand apart from the words of the app. */}
     <ul className="sent-parts">{parts.map(({ kind, count, names, kinds }) => <li key={kind}>{t(PARTS[kind])}{count !== undefined && ` (${number(count)})`}{names && <>: <span className="break-words">{names.join(' · ')}</span></>}{kinds && <>: <HiddenKinds kinds={kinds}/></>}</li>)}</ul>
-    <p>{[t('{count} characters', { count: number(entry.characters) }), tokens && t(tokens.source === 'measured' ? '{input} tokens in, {output} out' : 'about {input} tokens in, {output} out', { input: number(tokens.input), output: number(tokens.output) }),
+    <p>{[entry.usedFor === 'incognito' ? t('Incognito: only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended are noted.') : t('{count} characters', { count: number(entry.characters) }), tokens && t(tokens.source === 'measured' ? '{input} tokens in, {output} out' : 'about {input} tokens in, {output} out', { input: number(tokens.input), output: number(tokens.output) }),
       entry.web && (searched?.length ? t('Searched the web for: {words}', { words: searched.join(' · ') }) : t('It could search the web.'))].filter(Boolean).join(' · ')}</p>
     {entry.reason && <p>{said(entry.reason, PICK_TEXTS, locale)}</p>}
     {!!entry.rules?.length && <RulesUsed ids={entry.rules} models={models}/>}

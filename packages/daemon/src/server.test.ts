@@ -253,7 +253,7 @@ describe("server basics", () => {
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "activity", "agentServices", "appPlugins", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
-      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
+      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "homeModels", "incognito", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "providerActivity", "records", "recordsRevision", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
@@ -1954,6 +1954,20 @@ describe("settings", () => {
 });
 
 describe("models", () => {
+  it("installs an AI and signs in only for the app itself, and only for one from its own list", async () => {
+    for (const route of ["/api/onboarding/install", "/api/onboarding/install/sign-in"]) {
+      expect((await call("POST", route, { id: "claude" })).status).toBe(403);
+      // The header alone is not enough: anything on this computer can send it. The app's own connection has to be the one that asks.
+      expect((await call("POST", route, { id: "claude" }, { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey })).status).toBe(403);
+      for (const id of ["grok", "toString", "https://example.com/install.sh"]) expect((await call("POST", route, { id }, { "X-Solum-Request": "1" })).status).toBe(400);
+    }
+    expect((await call("POST", "/api/onboarding/install/stop")).status).toBe(403);
+    // Reading the state is for the app's own authenticated connection as well.
+    expect((await call("GET", "/api/onboarding/install")).status).toBe(403);
+    expect((await call("GET", "/api/onboarding/install", undefined, ASKED)).status).toBe(403);
+    expect((await call("GET", "/api/onboarding/install", undefined, { ...ASKED, "X-Solum-Workspace": ctx.workspaceKey })).status).toBe(403);
+  });
+
   it("lets only the model search the web that the user allowed", async () => {
     // The default is another one by now.
     const { status, data } = await call("POST", "/api/chat", { message: "Is it open?", web: "claude" });

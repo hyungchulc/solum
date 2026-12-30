@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
+import { isIncognito } from "../incognito/session.js";
 
 const MAX_ROWS=96, RECENT_CHARS=24_000, COMPACT_CHARS=16_000, SUMMARY_CHARS=3_000;
 const TABLE=`CREATE TABLE IF NOT EXISTS home_conversation_summaries(
@@ -75,6 +76,8 @@ const earlier=(summary:string,covered:number,pending:number):EarlierMessage=>({f
  * session. External scope never reads local-only turns or inherits local
  * summaries. Edits/deletes invalidate both caches via SQL triggers. */
 export function prepareHomeContinuity(db:OneDb,id:string,localOnly:boolean):HomeContinuity|undefined{
+  // A rolling summary is a write of its own: none is made, cached or removed while Solum is incognito.
+  if(isIncognito(db))return;
   if(!db.sqlite.prepare("SELECT 1 FROM conversations WHERE id=?").get(id))return;
   installHomeContinuitySchema(db);
   const scope=localOnly?"local":"shareable", all=rows(db,id,localOnly), version=digest(all), {recent,bottom}=packRecent(all);
@@ -100,7 +103,7 @@ export function prepareHomeContinuity(db:OneDb,id:string,localOnly:boolean):Home
   })}}:{}),
     current,save:(text,model)=>{
       const summary=text.trim();
-      if(saved||!source.length||!summary||summary.length>SUMMARY_CHARS||!model||model.length>200)return;
+      if(isIncognito(db)||saved||!source.length||!summary||summary.length>SUMMARY_CHARS||!model||model.length>200)return;
       return db.transaction(()=>{
         if(!current())return;
         const first=cached?.first_id??sourceIds[0]!,through=sourceIds.at(-1)!,covered=(cached?.covered_count??0)+sourceIds.length;
