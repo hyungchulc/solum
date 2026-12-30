@@ -176,7 +176,7 @@ export function SecurityView({data,refresh}:ViewProps) {
       <AgentAsks data={data} refresh={refresh}/>
       <PermissionCenter data={data} refresh={refresh}/>
       <ForestGrantsCard client={forest} workspaceKey={data.workspaceKey}/>
-      <CliCapabilityReview key={data.workspaceKey}/>
+      <CliCapabilityReview key={data.workspaceKey} refresh={refresh}/>
       <section className="card space-y-4">
         <h2>{t('Privacy exclusions')}</h2>
         <p className="muted">{t('Filter sensitive content before storage. Press Enter to add a tag or paste a comma-separated list.')}</p>
