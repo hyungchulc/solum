@@ -589,6 +589,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/reprise/migrate` | — | write | — | — | Runs a Reprise migration |
 | GET | `/api/reprise/import` | — | read | — | — | Reprise import progress |
 | POST | `/api/reprise/import` | — | write | — | — | Starts a Reprise import |
+| POST | `/api/reprise/size` | — | read | — | — | How much a Reprise import would bring, and the free space |
 | DELETE | `/api/reprise/import/:id` | — | write | — | — | Stops a Reprise import |
 
 ---
