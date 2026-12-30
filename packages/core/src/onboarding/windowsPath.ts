@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
-import { homedir } from "node:os";
 import { win32 } from "node:path";
 import { withNewFolders } from "../models/programNames.js";
 import { findPowerShell } from "../security/windowsCredentialManager.js";
+import { programFolder } from "./install.js";
 
 /**
  * Says the PATH that a terminal opened now would have. It is asked of Windows' own PowerShell, which also puts in what stands between
@@ -25,10 +25,10 @@ export function savedWindowsPath(signal?: AbortSignal, powershell = findPowerShe
  * calls this whenever it looks, and what is new is put at the end, for the chat as well. The folder of Claude Code is always looked at,
  * because its installer only says that it has to be on the PATH. macOS and Linux keep theirs.
  */
-export async function takeNewFolders({ platform = process.platform, env = process.env, home = homedir(), read = savedWindowsPath, signal }: {
-  platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; home?: string; read?: (signal?: AbortSignal) => Promise<string>; signal?: AbortSignal;
+export async function takeNewFolders({ platform = process.platform, env = process.env, own = programFolder(), read = savedWindowsPath, signal }: {
+  platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; own?: string; read?: (signal?: AbortSignal) => Promise<string>; signal?: AbortSignal;
 } = {}): Promise<void> {
   if (platform !== "win32") return;
-  const saved = await read(signal), path = env.PATH ?? "", next = withNewFolders(path, [...saved.split(win32.delimiter), win32.join(home, ".local", "bin")]);
+  const saved = await read(signal), path = env.PATH ?? "", next = withNewFolders(path, [...saved.split(win32.delimiter), own]);
   if (next !== path) env.PATH = next;
 }

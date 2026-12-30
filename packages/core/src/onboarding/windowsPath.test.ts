@@ -11,12 +11,12 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const powershell = (script: string) => { const path = join(dir, "powershell"); writeFileSync(path, `#!/bin/sh\necho "$@" > "${dir}/asked"\n${script}\n`); chmodSync(path, 0o755); return path; };
 
 it("takes on Windows what an installer has put on the PATH after Solum was started, and the folder of Claude Code", async () => {
-  const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows\\system32" }, home = "C:\\Users\\민수";
-  await takeNewFolders({ platform: "win32", env, home, read: async () => "C:\\Windows\\System32;C:\\Users\\민수\\AppData\\Local\\Programs\\AI" });
+  const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows\\system32" }, own = "C:\\Users\\민수\\.local\\bin";
+  await takeNewFolders({ platform: "win32", env, own, read: async () => "C:\\Windows\\System32;C:\\Users\\민수\\AppData\\Local\\Programs\\AI" });
   const all = "C:\\Windows\\system32;C:\\Users\\민수\\AppData\\Local\\Programs\\AI;C:\\Users\\민수\\.local\\bin";
   expect(env.PATH).toBe(all);
   // Looked at again, also when Windows says nothing, it stays as it is.
-  for (const said of ["C:\\WINDOWS\\system32", ""]) { await takeNewFolders({ platform: "win32", env, home, read: async () => said }); expect(env.PATH).toBe(all); }
+  for (const said of ["C:\\WINDOWS\\system32", ""]) { await takeNewFolders({ platform: "win32", env, own, read: async () => said }); expect(env.PATH).toBe(all); }
 });
 
 it("asks nothing and changes nothing on macOS and Linux", async () => {
