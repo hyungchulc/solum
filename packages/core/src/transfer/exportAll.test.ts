@@ -48,6 +48,7 @@ import { SkillSources } from "../extensions/skillSources.js";
 import { AnswerEvalCases } from "../models/answerEvalCases.js";
 import { AnswerFeedbackStore } from "../models/answerFeedback.js";
 import { LimitLog } from "../models/limits.js";
+import { ApiKeys } from "../models/apiKeys.js";
 import { createBackup } from "../backup/backup.js";
 import { encryptBackups } from "../backup/encryption.js";
 import { workspaceKey } from "../db/workspaceKey.js";
@@ -94,7 +95,7 @@ async function everything() {
   void new WorkspaceLayoutStore(db);
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
-  new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new AnswerEvalCases(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
+  new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new AnswerEvalCases(db); new LimitLog(db); new ApiKeys(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
   const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: () => false }));
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());
   const chats=new Conversations(db); installHomeConversationSchema(db); installHomeContinuitySchema(db);

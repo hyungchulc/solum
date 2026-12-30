@@ -280,6 +280,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/local-models/downloads/:id/stop` | yes | write | — | #231 | Stops a download |
 | DELETE | `/api/local-models/downloads/:id` | yes | write | — | #231 | Forgets a finished download |
 | POST | `/api/local-models/remove` | yes | write | — | #231, **#476** | Deletes an Ollama model after the exact digest/size confirmation; with #476 it refuses (409) while any chat, schedule, Task or download references it, and requires the guard (`deletionAvailable`) |
+| GET | `/api/model-keys` | — | read | no secrets | **#516** | For each model company: whether there is a key, the models that it lists and the chosen ones. Never the key |
+| PUT | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | `{ key, agreed }`; keeps the key in `Credentials` (`credentials-models`). `agreed` is the version of the words about the bill. Asks nobody |
+| DELETE | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | Removes the key and stops what runs with it |
+| POST | `/api/model-keys/:vendor/check` | yes | write | no secrets | **#516** | Reads the list of models with the key. No model is asked |
+| PUT | `/api/model-keys/:vendor/models` | yes | write | no secrets | **#516** | `{ models }`: which of them Solum may ask |
 | GET | `/api/models/suggestions` | — | read (records) | — | **#527** · #536 | Runs the free-metadata check (CLI presence, OpenCode list, Ollama tags — no model request) and returns new-model suggestions with `comparison` against the current default and `changedFields`. **Records the snapshot in `model-updates.json` when the workspace key header is sent** (`stored: true`); without it nothing is stored |
 | GET | `/api/models/suggestions/summary` | — | read | — | **#527** · #569 | Same check but **never records** it: counts by provider, `requiresConsent`, `mutedProviders`, `baseline`, `checkedAt` — safe for a polling badge |
 | GET | `/api/models/suggestions/state` | — | read | — | **#527** · #584 | Stored decisions: ignored / dismissed / snoozed (with `expired`) and muted providers; reads the file only |

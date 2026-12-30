@@ -12,6 +12,7 @@ import { clearRestoredConnectors } from "../connectors/connectorStore.js";
 import { clearRestoredPickedDriveFiles } from "../connectors/pickedDriveFiles.js";
 import { clearRestoredConnectionGrants } from "../connectors/connectionGrants.js";
 import { clearRestoredCliPermissions } from "../models/cliPermissionStore.js";
+import { clearRestoredApiKeys } from "../models/apiKeys.js";
 import { refusalsIn, restorePermissions, type PermissionGrant } from "../security/permissions.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { McpToolChoice } from "../adapters/mcpServers.js";
@@ -545,6 +546,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     clearRestoredPickedDriveFiles(sqlite);
     clearRestoredConnectionGrants(sqlite);
     clearRestoredCliPermissions(sqlite);
+    clearRestoredApiKeys(sqlite);
     endRestoredDevices(sqlite);
     switchOffRestoredPlugins(sqlite);
     restoreRights(sqlite, now.rights);
