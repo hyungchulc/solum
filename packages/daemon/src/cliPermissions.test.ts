@@ -554,4 +554,35 @@ describe("CLI permission probe history API (#525, Slice 7)", () => {
     expect(probeRows()).toHaveLength(3);
     expect(await ok("POST", "/api/cli-permissions/probes/prune", { olderThanDays: 1, maxRows: 100 }, ASKED)).toEqual({ deleted: 0 });
   });
+
+  it("serves the first GET on a legacy workspace without creating or migrating any schema", async () => {
+    // No store has been constructed yet in this workspace: the table is still the pre-Slice-7 one-row-per-CLI shape.
+    ctx.db.sqlite.exec("DROP TABLE IF EXISTS cli_permission_probes");
+    ctx.db.sqlite.exec("CREATE TABLE cli_permission_probes (cli TEXT PRIMARY KEY, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    ctx.db.sqlite.prepare("INSERT INTO cli_permission_probes VALUES (?, ?, ?, ?)")
+      .run("codex", "0.163.0", "legacy-fp", "2026-12-29T00:00:00.000Z");
+    const columns = () => (ctx.db.sqlite.prepare("PRAGMA table_info(cli_permission_probes)").all() as { name: string }[]).map(({ name }) => name);
+    const tables = () => (ctx.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'cli_permission_probes%' ORDER BY name").all() as { name: string }[]).map(({ name }) => name);
+    const count = () => Number((ctx.db.sqlite.prepare("SELECT COUNT(*) AS count FROM cli_permission_probes").get() as { count: number }).count);
+
+    expect(columns()).toEqual(["cli", "cli_version", "capability_fingerprint", "probed_at"]);
+    const listed = await ok("GET", "/api/cli-permissions/probes");
+    expect(listed).toEqual({ entries: [{
+      id: 1, cli: "codex", cliVersion: "0.163.0", capabilityFingerprint: "legacy-fp", probedAt: "2026-12-29T00:00:00.000Z",
+    }], limit: 50 });
+
+    // The read-only GET wrote nothing: the legacy table and its columns are untouched and no orphan was made.
+    expect(columns()).toEqual(["cli", "cli_version", "capability_fingerprint", "probed_at"]);
+    expect(tables()).toEqual(["cli_permission_probes"]);
+    expect(count()).toBe(1);
+
+    // The first write opens the store, which migrates the legacy snapshot atomically in place; the re-probe guard holds.
+    const migrated = store();
+    expect(columns()).toEqual(["id", "cli", "cli_version", "capability_fingerprint", "probed_at"]);
+    expect(tables()).toEqual(["cli_permission_probes"]);
+    expect(migrated.getProbeSnapshot("codex")).toMatchObject({ cliVersion: "0.163.0", capabilityFingerprint: "legacy-fp" });
+    migrated.setPreset("codex", "auto");
+    expect(migrated.applyProbe({ cli: "codex", status: "ok", capabilities: gptCaps("0.164.0") }))
+      .toMatchObject({ invalidated: true, previousMode: "auto", currentMode: "manual", reason: "version_changed" });
+  });
 });

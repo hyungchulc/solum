@@ -44,6 +44,14 @@ const PRESET_SQL = CLI_PERMISSION_PRESETS.map((preset) => `'${preset}'`).join(",
 const OUTCOME_SQL = CLI_BYPASS_AUDIT_OUTCOMES.map((outcome) => `'${outcome}'`).join(", ");
 const INVALIDATION_SQL = "'version_changed', 'capability_changed', 'terms_changed'";
 
+const PROBE_HISTORY_COLUMNS = `(
+  id INTEGER PRIMARY KEY,
+  cli TEXT NOT NULL,
+  cli_version TEXT NOT NULL,
+  capability_fingerprint TEXT NOT NULL,
+  probed_at TEXT NOT NULL
+)`;
+
 const TABLE = `
 CREATE TABLE IF NOT EXISTS cli_permission_presets (
   cli TEXT PRIMARY KEY,
@@ -76,13 +84,7 @@ CREATE TABLE IF NOT EXISTS cli_bypass_audit (
   exit_code INTEGER,
   recorded_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS cli_permission_probes (
-  id INTEGER PRIMARY KEY,
-  cli TEXT NOT NULL,
-  cli_version TEXT NOT NULL,
-  capability_fingerprint TEXT NOT NULL,
-  probed_at TEXT NOT NULL
-);`;
+CREATE TABLE IF NOT EXISTS cli_permission_probes ${PROBE_HISTORY_COLUMNS};`;
 
 /** Why the store expired a stored consent by itself. Never chosen by the user: the user revokes. */
 export type BypassInvalidationReason = Extract<BypassConsentStatus, "version_changed" | "capability_changed" | "terms_changed">;
@@ -338,8 +340,11 @@ function auditFromRow(row: Row): CliBypassAuditEntry {
  */
 export class CliPermissionStore {
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
-    db.sqlite.exec(TABLE);
-    migrateProbeHistoryTable(db.sqlite);
+    // The schema decision and the probe-history migration are one atomic step (BEGIN IMMEDIATE).
+    db.transaction(() => {
+      db.sqlite.exec(TABLE);
+      migrateProbeHistoryTable(db.sqlite);
+    });
   }
 
   /** The preset stored for one CLI. Manual when nothing was stored or the stored value is not a preset. */
@@ -562,14 +567,7 @@ export class CliPermissionStore {
    * refused. No raw stdout/stderr, environment or token is stored, so none can be returned.
    */
   listProbes(options: CliProbeListOptions = {}): CliProbeHistoryEntry[] {
-    const raw = options.limit;
-    const limit = typeof raw === "number" && Number.isFinite(raw)
-      ? Math.min(CLI_PERMISSION_PROBES_LIMITS.max, Math.max(1, Math.floor(raw))) : CLI_PERMISSION_PROBES_LIMITS.default;
-    const cli = options.cli === undefined ? undefined : cleanCli(options.cli);
-    const rows = (cli === undefined
-      ? this.db.sqlite.prepare("SELECT * FROM cli_permission_probes ORDER BY id DESC LIMIT ?").all(limit)
-      : this.db.sqlite.prepare("SELECT * FROM cli_permission_probes WHERE cli = ? ORDER BY id DESC LIMIT ?").all(cli, limit)) as Row[];
-    return rows.map(probeFromRow);
+    return listProbeHistory(this.db, options);
   }
 
   /**
@@ -703,25 +701,59 @@ export class CliPermissionStore {
 const hasTable = (sqlite: DatabaseSync, name: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name);
 
 /**
- * Turns a database made before Slice 7 — where `cli_permission_probes` held one snapshot per CLI (cli PRIMARY KEY) —
- * into the append-only probe history without losing that snapshot. Runs once; a fresh table already has `id`.
+ * Reads the probe history without creating, migrating or writing anything: safe for the first read of a workspace
+ * whose `cli_permission_probes` is still the pre-Slice-7 one-row-per-CLI table (its implicit rowid is the id). No
+ * table returns no rows. The caller clamps `limit` to `CLI_PERMISSION_PROBES_LIMITS` and an unknown `cli` throws.
+ */
+export function listProbeHistory(db: OneDb, options: CliProbeListOptions = {}): CliProbeHistoryEntry[] {
+  const raw = options.limit;
+  const limit = typeof raw === "number" && Number.isFinite(raw)
+    ? Math.min(CLI_PERMISSION_PROBES_LIMITS.max, Math.max(1, Math.floor(raw))) : CLI_PERMISSION_PROBES_LIMITS.default;
+  const cli = options.cli === undefined ? undefined : cleanCli(options.cli);
+  const table = hasTable(db.sqlite, "cli_permission_probes") ? "cli_permission_probes"
+    : hasTable(db.sqlite, "cli_permission_probes_snapshot") ? "cli_permission_probes_snapshot" : null;
+  if (table === null) return [];
+  const rows = (cli === undefined
+    ? db.sqlite.prepare(`SELECT rowid AS id, cli, cli_version, capability_fingerprint, probed_at FROM ${table} ORDER BY rowid DESC LIMIT ?`).all(limit)
+    : db.sqlite.prepare(`SELECT rowid AS id, cli, cli_version, capability_fingerprint, probed_at FROM ${table} WHERE cli = ? ORDER BY rowid DESC LIMIT ?`).all(cli, limit)) as Row[];
+  return rows.map(probeFromRow);
+}
+
+/**
+ * Brings `cli_permission_probes` to the Slice 7 append-only history in one transaction (the caller holds it):
+ *
+ * - A legacy pre-Slice 7 table (one row per CLI, `cli` as its key) is rebuilt as the history, its rows kept.
+ * - An orphan `cli_permission_probes_snapshot` from an interrupted earlier migration is never ignored: its rows are
+ *   merged with what the main table holds (deduplicated, oldest first) so the last snapshot stays for the recheck.
+ *   An empty new-shaped main table next to the orphan is therefore recovered rather than taken as "no snapshot".
+ * - All DDL and copies run under the caller's BEGIN IMMEDIATE, so a stop at any point rolls back to the legacy table
+ *   (or the orphan) instead of leaving a half-migrated one.
  */
 function migrateProbeHistoryTable(sqlite: DatabaseSync): void {
   const columns = sqlite.prepare("PRAGMA table_info(cli_permission_probes)").all() as Row[];
-  if (columns.length > 0 && !columns.some((column) => column.name === "id")) {
-    sqlite.exec(`
-      ALTER TABLE cli_permission_probes RENAME TO cli_permission_probes_snapshot;
-      CREATE TABLE cli_permission_probes (
-        id INTEGER PRIMARY KEY,
-        cli TEXT NOT NULL,
-        cli_version TEXT NOT NULL,
-        capability_fingerprint TEXT NOT NULL,
-        probed_at TEXT NOT NULL
-      );
-      INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at)
-        SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes_snapshot ORDER BY probed_at, cli;
-      DROP TABLE cli_permission_probes_snapshot;
-    `);
+  const isHistory = columns.some((column) => column.name === "id");
+  const orphan = hasTable(sqlite, "cli_permission_probes_snapshot");
+  if (isHistory && !orphan) {
+    sqlite.exec("CREATE INDEX IF NOT EXISTS cli_permission_probes_cli_id ON cli_permission_probes (cli, id)");
+    return;
+  }
+  const rows: Row[] = [];
+  if (columns.length > 0) {
+    rows.push(...sqlite.prepare("SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes").all() as Row[]);
+  }
+  if (orphan) {
+    rows.push(...sqlite.prepare("SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes_snapshot").all() as Row[]);
+  }
+  rows.sort((a, b) => String(a.probed_at).localeCompare(String(b.probed_at)) || String(a.cli).localeCompare(String(b.cli)));
+  sqlite.exec("DROP TABLE IF EXISTS cli_permission_probes; DROP TABLE IF EXISTS cli_permission_probes_snapshot;");
+  sqlite.exec(`CREATE TABLE cli_permission_probes ${PROBE_HISTORY_COLUMNS}`);
+  const insert = sqlite.prepare("INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at) VALUES (?, ?, ?, ?)");
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.cli, row.cli_version, row.capability_fingerprint, row.probed_at]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    insert.run(row.cli as string, row.cli_version as string, row.capability_fingerprint as string, row.probed_at as string);
   }
   sqlite.exec("CREATE INDEX IF NOT EXISTS cli_permission_probes_cli_id ON cli_permission_probes (cli, id)");
 }

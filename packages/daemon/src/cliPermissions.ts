@@ -1,7 +1,7 @@
 import {
   assertExecutionAllowed, bypassCapabilityFingerprint, cliPermissionMapping, CLI_BYPASS_AUDIT_LIMITS,
   CLI_BYPASS_AUDIT_PRUNE_LIMITS, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_PROBES_LIMITS,
-  CLI_PERMISSION_PROBES_PRUNE_LIMITS, CliPermissionStore, isCliPermissionCli, probeCliCapabilities,
+  CLI_PERMISSION_PROBES_PRUNE_LIMITS, CliPermissionStore, isCliPermissionCli, listProbeHistory, probeCliCapabilities,
   type BypassConsentRecord, type BypassInvalidationReason, type CliBypassAuditEntry, type CliPermissionCli,
   type CliPermissionPreset, type CliProbeHistoryEntry, type CliProbeOutcome, type CliProbeRunner, type CliProbeStatus,
   type OneDb,
@@ -197,17 +197,18 @@ export interface CliProbeHistoryAnswer {
 
 /**
  * `GET /api/cli-permissions/probes`: the probe history, newest first. Read-only and not audited: no CLI is started,
- * nothing is written and no preset, consent or snapshot changes. `limit` is clamped to 1–500 (default 50) and `cli`
- * filters to one CLI; a bad `limit` or `cli` is 400. Each entry carries only the CLI, CLI version, capability
- * fingerprint and time (plus its row id) — raw stdout/stderr, the child environment and any token are never stored,
- * so they can never appear here.
+ * nothing is written and no preset, consent or snapshot changes — it reads the table directly (`listProbeHistory`) and
+ * never opens the store, so the first read of a legacy workspace does not create or migrate a schema either. `limit`
+ * is clamped to 1–500 (default 50) and `cli` filters to one CLI; a bad `limit` or `cli` is 400. Each entry carries only
+ * the CLI, CLI version, capability fingerprint and time (plus its row id) — raw stdout/stderr, the child environment
+ * and any token are never stored, so they can never appear here.
  */
 export function cliProbeHistory({ ctx, query }: CliCall): CliProbeHistoryAnswer {
   const requested = optCount(query, "limit");
   const limit = Math.min(CLI_PERMISSION_PROBES_LIMITS.max, Math.max(1, requested ?? CLI_PERMISSION_PROBES_LIMITS.default));
   const wanted = optString(query, "cli");
   const cli = wanted === undefined ? undefined : cliOf(wanted.trim());
-  const entries = cliPermissionsOf(ctx.db).listProbes({ limit, ...(cli !== undefined && { cli }) });
+  const entries = listProbeHistory(ctx.db, { limit, ...(cli !== undefined && { cli }) });
   return { entries, limit };
 }
 

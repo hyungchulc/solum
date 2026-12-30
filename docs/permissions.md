@@ -367,8 +367,12 @@ and the wiring into `providers.ts` / `askModel` come in following slices.
   needs the header `X-Solum-Request: 1` (403 without it), goes through the `delete_record` gate as the user's own
   (`user_direct`, actor `desktop_ui`), is audited with the bounds only, refuses a negative or non-integer bound with
   `400` and returns only `{ deleted }`. `CliPermissionStore.pruneProbes` holds the same bounds and clamps them
-  again. A pre-Slice-7 database (one row per CLI, `cli` as key) is migrated in place on first open without losing
-  that snapshot.
+  again. A pre-Slice-7 database (one row per CLI, `cli` as key) is migrated in place on the first store open inside a
+  `BEGIN IMMEDIATE` transaction (schema creation and migration are one atomic step) without losing that snapshot; an
+  orphan `cli_permission_probes_snapshot` left by an interrupted older migration is merged back rather than ignored,
+  and a failure inside the migration rolls back to the legacy table. `GET /api/cli-permissions/probes` reads the
+  table directly (`listProbeHistory`) without opening the store, so the first read of a legacy workspace creates or
+  migrates no schema.
 - **Daemon API** (`packages/daemon/src/cliPermissions.ts`). `GET /api/cli-permissions` lists each CLI's preset,
   whether it has a Bypass mode (and why not), the stored consent and its state (`missing`, `active`, `revoked`,
   `version_changed`, `capability_changed`, `terms_changed`), the current terms version, and the audit summary.

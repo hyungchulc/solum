@@ -781,4 +781,73 @@ describe("probe history listing and pruning (#525, Slice 7)", () => {
     expect(migrated.applyProbe({ cli: "codex", status: "ok", capabilities: verified("codex", "auto", "0.164.0") }))
       .toMatchObject({ invalidated: true, reason: "version_changed" });
   });
+
+  it("recovers an interrupted migration at every boundary atomically and keeps the re-probe guard", () => {
+    const legacyTable = (name: string) => `CREATE TABLE ${name} (
+      cli TEXT PRIMARY KEY, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL
+    )`;
+    const insertLegacy = (table: string, cli: string, version: string, at: string) =>
+      db.sqlite.prepare(`INSERT INTO ${table} VALUES (?, ?, ?, ?)`).run(cli, version, `fp-${version}`, at);
+    const reset = () => db.sqlite.exec("DROP TABLE IF EXISTS cli_permission_probes; DROP TABLE IF EXISTS cli_permission_probes_snapshot;");
+    const tables = () => (db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'cli_permission_probes%' ORDER BY name").all() as { name: string }[]).map(({ name }) => name);
+
+    // Stopped right after the old migration renamed the table: only the orphan snapshot table exists.
+    reset();
+    db.sqlite.exec(legacyTable("cli_permission_probes_snapshot"));
+    insertLegacy("cli_permission_probes_snapshot", "codex", "0.163.0", "2026-12-29T00:00:00.000Z");
+    const afterRename = new CliPermissionStore(db, clock);
+    expect(afterRename.getProbeSnapshot("codex")).toEqual({
+      cli: "codex", cliVersion: "0.163.0", capabilityFingerprint: "fp-0.163.0", probedAt: "2026-12-29T00:00:00.000Z",
+    });
+    expect(afterRename.listProbes()).toHaveLength(1);
+    expect(tables()).toEqual(["cli_permission_probes"]);
+    afterRename.setPreset("codex", "auto");
+    expect(afterRename.applyProbe({ cli: "codex", status: "ok", capabilities: verified("codex", "auto", "0.164.0") }))
+      .toMatchObject({ invalidated: true, previousMode: "auto", currentMode: "manual", reason: "version_changed" });
+
+    // Stopped after the new-shaped table was created but before the orphan was copied: the empty main table must not hide the orphan.
+    reset();
+    db.sqlite.exec(legacyTable("cli_permission_probes_snapshot"));
+    insertLegacy("cli_permission_probes_snapshot", "claude", "2.1.197", "2026-12-28T00:00:00.000Z");
+    db.sqlite.exec("CREATE TABLE cli_permission_probes (id INTEGER PRIMARY KEY, cli TEXT NOT NULL, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    const afterCreate = new CliPermissionStore(db, clock);
+    expect(afterCreate.listProbes()).toEqual([{
+      id: 1, cli: "claude", cliVersion: "2.1.197", capabilityFingerprint: "fp-2.1.197", probedAt: "2026-12-28T00:00:00.000Z",
+    }]);
+    expect(tables()).toEqual(["cli_permission_probes"]);
+    afterCreate.setPreset("claude", "auto");
+    expect(afterCreate.applyProbe({ cli: "claude", status: "ok", capabilities: verified("claude", "auto", "2.1.198") }))
+      .toMatchObject({ invalidated: true, currentMode: "manual", reason: "version_changed" });
+
+    // Stopped after the copy but before dropping the orphan: the duplicate is kept once and another CLI's row is merged.
+    reset();
+    db.sqlite.exec("CREATE TABLE cli_permission_probes (id INTEGER PRIMARY KEY, cli TEXT NOT NULL, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    db.sqlite.prepare("INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at) VALUES (?, ?, ?, ?)")
+      .run("codex", "0.163.0", "fp-0.163.0", "2026-12-29T00:00:00.000Z");
+    db.sqlite.exec(legacyTable("cli_permission_probes_snapshot"));
+    insertLegacy("cli_permission_probes_snapshot", "codex", "0.163.0", "2026-12-29T00:00:00.000Z");
+    insertLegacy("cli_permission_probes_snapshot", "claude", "2.1.197", "2026-12-29T01:00:00.000Z");
+    const afterCopy = new CliPermissionStore(db, clock);
+    expect(afterCopy.listProbes().map(({ cli, cliVersion }) => `${cli}@${cliVersion}`)).toEqual(["claude@2.1.197", "codex@0.163.0"]);
+    expect(afterCopy.getProbeSnapshot("codex")).toMatchObject({ cliVersion: "0.163.0" });
+    expect(tables()).toEqual(["cli_permission_probes"]);
+    afterCopy.setPreset("codex", "auto");
+    expect(afterCopy.applyProbe({ cli: "codex", status: "ok", capabilities: verified("codex", "auto", "0.164.0") }))
+      .toMatchObject({ invalidated: true, currentMode: "manual", reason: "version_changed" });
+
+    // A failure inside the migration rolls back to the legacy table and its row, leaves no orphan, and a retry succeeds.
+    reset();
+    db.sqlite.exec(legacyTable("cli_permission_probes"));
+    insertLegacy("cli_permission_probes", "grok", "1.0.116", "2026-12-27T00:00:00.000Z");
+    db.sqlite.exec("CREATE TABLE cli_permission_probes_cli_id (x)");
+    expect(() => new CliPermissionStore(db, clock)).toThrow();
+    const columns = db.sqlite.prepare("PRAGMA table_info(cli_permission_probes)").all() as { name: string }[];
+    expect(columns.map(({ name }) => name)).toEqual(["cli", "cli_version", "capability_fingerprint", "probed_at"]);
+    expect((db.sqlite.prepare("SELECT cli FROM cli_permission_probes").all() as { cli: string }[]).map(({ cli }) => cli)).toEqual(["grok"]);
+    expect(tables()).toEqual(["cli_permission_probes", "cli_permission_probes_cli_id"]);
+    db.sqlite.exec("DROP TABLE cli_permission_probes_cli_id");
+    const retried = new CliPermissionStore(db, clock);
+    expect(retried.getProbeSnapshot("grok")).toMatchObject({ cliVersion: "1.0.116", capabilityFingerprint: "fp-1.0.116" });
+    expect(tables()).toEqual(["cli_permission_probes"]);
+  });
 });
