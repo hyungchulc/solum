@@ -150,7 +150,7 @@ describe('Solum on a computer that is no Mac', () => {
       const all = seen.join('\n')
       if (locale === 'en') expect(ONLY_THERE.exec(all)?.[0], name).toBeUndefined()
       expect(macTexts.map(t).filter(text => all.includes(text)), name + locale).toEqual([])
-      for (const promise of ['Nothing is captured yet', 'What Solum captures from the screen appears here in the order of its time.', 'Native capture is staged; nothing is recorded in this build.', 'Reprise capture enabled', 'Capture interval (sec)', 'Reprise capture',
+      for (const promise of ['Nothing is captured yet', 'What Solum captures from the screen appears here in the order of its time.', 'Native capture is staged; nothing is recorded in this build.', 'Reprise capture enabled', 'Capture interval (sec)', 'Reprise capture', 'Apple device connections',
         'Skip capture while a password field is active', 'Shrink old capture pictures (days)', 'Solum may capture the screen. This version captures nothing yet.', 'Transcript and summary after a recording', 'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.', 'Waiting until you leave: capture and OCR, the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.', 'Native capture is not available in this build. Preferences are kept, but nothing is recorded.'] as const)
         expect(all.includes(t(promise)), `${name} ${locale}: ${promise}`).toBe(false)
       cleanup(); await settle()
