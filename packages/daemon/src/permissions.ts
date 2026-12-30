@@ -13,7 +13,7 @@ const MEMORY_NAMES: Record<string, string> = { "memory-forest": "Memory Forest",
 type Found = Omit<Permission, "since" | "before" | "lastUsed" | "revision"> & { /** Known without the record. */ since?: string; lastUsed?: string };
 
 /** Everything that decides what a permission is, without what only says when it was made or used. */
-const REVISION_SKIP = new Set(["revision", "since", "before", "lastUsed", "tracked", "away"]);
+const REVISION_SKIP = new Set(["revision", "since", "maySince", "before", "lastUsed", "tracked", "away"]);
 function revisionOf(item: object): string {
   const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable)
     : value && typeof value === "object" ? Object.fromEntries(Object.keys(value as object).sort().map((key) => [key, stable((value as Record<string, unknown>)[key])]))
@@ -70,7 +70,7 @@ function devices({ devices, deviceServer }: SolumContext): Found[] {
   const { enabled, port, address, problem } = deviceServer.status(), all = devices.list(), level = enabled ? "on" : "off", lastUsed = all.map(({ lastSeenAt }) => lastSeenAt ?? "").sort().at(-1);
   return [
     ...(enabled ? [{ id: "devices", kind: "devices", name: "", level, place: address || `http://127.0.0.1:${port}`, ...(problem && { away: true as const }), tracked: true, ...(lastUsed && { lastUsed }) } as const] : []),
-    ...all.map(({ id, name, may, pairedAt, lastSeenAt }): Found => ({ id: devicePermission(id), kind: "device", name, level, may, since: pairedAt, ...(lastSeenAt && { lastUsed: lastSeenAt }), tracked: true })),
+    ...all.map(({ id, name, may, since, pairedAt, lastSeenAt }): Found => ({ id: devicePermission(id), kind: "device", name, level, may, maySince: since, since: pairedAt, ...(lastSeenAt && { lastUsed: lastSeenAt }), tracked: true })),
   ];
 }
 

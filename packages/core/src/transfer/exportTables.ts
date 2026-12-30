@@ -172,7 +172,7 @@ export const EXPORTED: Record<string, Kept> = {
   sync_conflicts: { file: "sync-conflicts", plain: "id kind item_id device found_at", json: "content", not: "version" },
   inbox_notes: { file: "inbox-notes", plain: "number task_id claim_id at text", not: "note_key" },
   // The phones and other devices of the user, never the hash of a token.
-  devices: { file: "paired-devices", plain: "id name paired_at last_seen_at", json: "may", not: "token_hash" },
+  devices: { file: "paired-devices", plain: "id name paired_at last_seen_at", json: "may rights", not: "token_hash" },
   // Of a workspace that a company shares: who is in it, who may read what, and the log. An import gives nobody a right.
   team_people: { file: "team-people", plain: "id name created_at", flags: "active" },
   team_identities: { file: "team-identities", plain: "channel external_id person_id verified_at" },
@@ -231,7 +231,7 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
  */
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen", "due_told",
-  "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
+  "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "highlight_lines", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
   // What agents have asked to change. It waits for an hour at most, and what the user allowed is where it was made.
   "agent_asks",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
@@ -267,6 +267,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   // CLI permission presets, Bypass consents, the Bypass audit log and the last verified CLI probe. A choice and a yes count only in this workspace, a restore drops the
   // presets, consents and probe snapshots, and the log names folders of this computer (#525).
   "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes",
+  // By which a request that a paired device sends again is known: hashes, and nothing for the user. What came of each is in the history of its record.
+  "device_requests",
   // For which model companies there is a key, by the name of the key in the keychain, and which of their models were chosen. The yes to the bill counts only here (#516).
   "model_api_keys",
   // Connector states and granted scopes. Tokens are not in a backup either, and a restore starts the connector over (#521).

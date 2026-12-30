@@ -54,6 +54,8 @@ function useTexts(data: ViewProps['data']) {
   const { t, locale } = useI18n(), { capture } = useComputer(), model = (id: string) => everyModel(data).find(known => known.id === id)?.name ?? orderedName(data.models, id, t)
   /** Of a change that an agent over MCP asked for. The log has a job by its id. */
   const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target
+  // With the year, because this can be long ago.
+  const time = (at: string) => new Date(at).toLocaleString(intlLocale(locale), { dateStyle: 'medium', timeStyle: 'short' })
   const title = (item: Pick<Item, 'kind' | 'name'>) => TITLES[item.kind] ? t(TITLES[item.kind]!) : item.name
   function what(item: Item): string[] {
     switch (item.kind) {
@@ -67,7 +69,7 @@ function useTexts(data: ViewProps['data']) {
       case 'inbox': return [t('Agents in the cloud can come in through a tunnel of yours, with a token. On this port there is only the inbox.')]
       case 'inbox-agent': return [t(item.level === 'off' ? 'The inbox is closed, or access for agents is off. The token counts again when that is on.' : 'It takes the tasks that you leave for it, and answers. Memory pages it gets only after your yes under “Memory Forest access”.')]
       case 'devices': return [t('Devices that you have paired can come in on a port of their own. There is only what they are allowed.')]
-      case 'device': return [...(item.may ?? []).map(right => t(RIGHTS[right])), ...(item.level === 'off' ? [t('No device is let in now. This one gets in again when you let devices in.')] : [])]
+      case 'device': return [...(item.may ?? []).map(right => [t(RIGHTS[right]), ...(item.maySince?.[right] ? [t('Since {time}', { time: time(item.maySince[right]) })] : [])].join(' · ')), ...(item.may?.length ? [] : [t('It may do nothing now.')]), ...(item.level === 'off' ? [t('No device is let in now. This one gets in again when you let devices in.')] : [])]
       case 'channel': return [t('Solum reads the chat “{chat}” and answers there. An answer can hold your notes.', { chat: item.place ?? '' }), ...(item.people?.length ? [t('In it: {people}', { people: item.people.join(', ') })] : [])]
       case 'folder': return [t('Solum reads the pages in this folder, and writes there what you approve.')]
       case 'plugin': return [t('This code runs in Solum with all your rights, and has the pages of its memory.')]
@@ -83,8 +85,7 @@ function useTexts(data: ViewProps['data']) {
       case 'speech': return [t(speech.get().local ? 'It is listening now, and the sound stays on this computer.' : 'It is listening now, and the maker of the speech recognition may get the sound.')]
     }
   }
-  // With the year, because this can be long ago.
-  return { t, locale, title, what, changeName, time: (at: string) => new Date(at).toLocaleString(intlLocale(locale), { dateStyle: 'medium', timeStyle: 'short' }) }
+  return { t, locale, title, what, changeName, time }
 }
 type Texts = ReturnType<typeof useTexts>
 
@@ -142,6 +143,7 @@ function History({ changes, texts: { t, title, changeName, time } }: { changes: 
   useEffect(() => { if (open) load(); return () => { newest.current++ } }, [api, open, changes])
   const about = ({ subject, name, capability, target }: PermissionLogEntry) => {
     if (capability === 'change_solum') return `${agentWords(t, subject.split(':')[1] as keyof typeof AGENT_WAYS, name)} ${changeName(target)}`
+    if (capability === 'device_right') return t('{name} may: {what}', { name, what: Object.hasOwn(RIGHTS, target ?? '') ? t(RIGHTS[target as keyof typeof RIGHTS]) : target ?? '' })
     if (capability) return [name, t(MAY[capability]), target === '*' ? t('Without a limit') : target].filter(Boolean).join(' · ')
     const kind = subject.split(':', 1)[0]!, known = Object.hasOwn(TITLES, kind) ? title({ kind: kind as Kind, name: '' }) : ''
     return [known, name].filter(Boolean).join(': ')

@@ -312,6 +312,8 @@ export interface MemoryAdapter {
    * An adapter with a search of its own may ignore `retrieval`, but never `only`: a page that it turns down is not read and changes
    * nothing about the others. One that cannot do that finds nothing then.
    */
+  /** False for one that cannot search within some of its pages only. Its answer to `only` is then always empty, which does not mean that nothing is there. */
+  readonly searchesPart?: false;
   search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions; only?: (path: string) => boolean }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
@@ -336,6 +338,8 @@ export interface MemoryAdapter {
      * may have changed since, but this one may not, whoever changed it. Otherwise it rejects with a StalePageError.
      */
     seen?: string;
+    /** Ids of proposals by the same author that still wait. This one has what they said and takes their place. It rejects when one of them was decided meanwhile. */
+    replaces?: string[];
   }): Promise<MemoryProposal>;
   /**
    * Stands for the text of a page now, or null without the page. With the one from `before`, a page that is the same is not read again.

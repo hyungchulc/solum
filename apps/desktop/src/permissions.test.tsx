@@ -113,6 +113,15 @@ it('shows the record when it is asked for, by whom and in pages', async () => {
 })
 
 const call = (more: Partial<ToolCall> = {}): ToolCall => ({ id: '1', server: { id: 'm', name: 'Mail' }, tool: 'send', readOnly: false, input: { to: 'Kim' }, ...more })
+it('shows each right of a paired device with the day since when, and in the record which one was given later or taken away', async () => {
+  permissions = [{ id: 'device:d', revision: 'r-d', kind: 'device', name: 'Phone', level: 'on', may: ['note', 'done'], maySince: { note: at, done: '2026-12-05T10:00:00Z' }, since: at, tracked: true }, { id: 'device:e', revision: 'r-e', kind: 'device', name: 'Tablet', level: 'on', may: [], maySince: {}, since: at, tracked: true }]
+  entries = [{ number: 2, at, event: 'granted', subject: 'device:d', name: 'Phone', capability: 'device_right', target: 'done', by: 'user' }, { number: 3, at, event: 'revoked', subject: 'device:d', name: 'Phone', capability: 'device_right', target: 'a newer one', by: 'user' }]
+  await open()
+  expect(text()).toMatch(/Write quick notes · Since Dec 2, 2026/); expect(text()).toMatch(/Check off tasks that are due today or overdue · Since Dec 5, 2026/); screen.getByText('It may do nothing now.')
+  await act(async () => { const record = [...document.querySelectorAll('details')].find(({ textContent }) => textContent!.includes('What was allowed'))!; record.open = true; fireEvent(record, new Event('toggle')) })
+  await screen.findByText('Phone may: Check off tasks that are due today or overdue'); screen.getByText('Phone may: a newer one')
+})
+
 it('allows a tool for good only after it has said what that means, and for another call only after another press', async () => {
   const decide = vi.fn(), page = render(<AllowCall call={call()} model="Claude" busy={false} decide={decide}/>)
   await click('Always allow this tool…'); expect(decide).not.toHaveBeenCalled(); expect(document.activeElement!.textContent).toBe('Always allow send of Mail?')
