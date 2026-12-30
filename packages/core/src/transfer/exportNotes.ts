@@ -21,13 +21,14 @@ export interface ExportedNotes {
   leftOut: { record: string; name: string; reason: "missing" | "folder" }[];
 }
 
-const OWN = /^(?:title|tags?|status|type|priority|(?:due|start|end)(?:[\s_-]*(?:at|date))?|solum_id|solum_properties|part_of|attachments)$/i;
+const OWN = /^(?:title|tags?|status|type|priority|(?:due|start|end)(?:[\s_-]*(?:at|date))?|repeat|solum_id|solum_properties|part_of|attachments)$/i;
 
 /** A record as a note. `readNotes` takes it back as it was. */
 function recordText(record: OneDbRecord, body: string, attachments: string[]): string {
   const front: [string, unknown][] = [["title", record.title], ["solum_id", record.id], ["type", record.type], ["status", record.status], ["priority", record.priority]];
   if (record.tags.length) front.push(["tags", record.tags]);
   for (const [key, value] of [["due", record.dueAt], ["start", record.startAt], ["end", record.endAt]] as const) if (value) front.push([key, value]);
+  if (record.repeat) front.push(["repeat", record.repeat]);
   if (record.partOf?.length) front.push(["part_of", record.partOf]);
   if (attachments.length) front.push(["attachments", attachments]);
   const properties = Object.entries(record.properties), taken = properties.filter(([key]) => OWN.test(key.trim()) || key !== key.trim() || !key);

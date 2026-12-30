@@ -144,3 +144,16 @@ it('leaves the one that waits its microphone when the other gives up, and asks a
   void three.stream().catch(() => {}); await pass(0); expect(ask).toHaveBeenCalledTimes(3)
   three.release(); answer.yes(streamOf(newTrack())); await pass(0)
 })
+
+it('takes the stream of a conversation away with it, and gives whoever comes a new one', async () => {
+  const owner = createMicrophone(), ended = vi.fn(), lost = vi.fn(), talk = owner.hold('talk', false, ended), stream = await talk.stream()
+  expect(getUserMedia.mock.calls.at(-1)).toEqual([{ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }])
+  // One recognition of the conversation itself has the same one, and may leave first.
+  const words = owner.hold('voice', false, lost); expect(await words.stream()).toBe(stream); words.release(); expect(open()).toBe(1)
+  const recording = owner.hold('recording', false, lost); expect([owner.has('recording'), owner.others('talk'), owner.others('recording')]).toEqual([true, true, true])
+  talk.release(); expect([open(), lost.mock.calls.length]).toEqual([0, 0])
+  expect(await recording.stream()).not.toBe(stream); expect(getUserMedia.mock.calls.at(-1)).toEqual([{ audio: { channelCount: 1 } }])
+  // Whoever still listens to the one that goes is told.
+  recording.release(); const again = owner.hold('talk', false, ended), late = owner.hold('voice', false, lost); await again.stream(); await late.stream(); again.release()
+  expect([open(), lost.mock.calls, ended.mock.calls.length, owner.used()]).toEqual([0, [['gone']], 0, false])
+})
