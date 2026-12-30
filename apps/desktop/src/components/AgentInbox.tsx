@@ -31,13 +31,13 @@ const ROUTES: Record<InboxKind,{first:MessageKey;next?:MessageKey}> = {
 const USED = { http:'The inbox over HTTPS', mcp:'The inbox over MCP' } as const satisfies Record<string,MessageKey>
 
 const STATES: Record<InboxTask['state'],{label:MessageKey;tone:StatusTone}> = {
-  waiting: { label:'Waits for the agent', tone:'neutral' }, claimed: { label:'Picked up', tone:'info' }, done: { label:'Answered', tone:'success' },
+  waiting: { label:'Waits for the agent', tone:'neutral' }, claimed: { label:'Picked up', tone:'info' }, silent: { label:'No word from the agent', tone:'warning' }, done: { label:'Answered', tone:'success' },
   failed: { label:'Did not work', tone:'destructive' }, cancelled: { label:'Cancelled', tone:'neutral' },
 }
 
 /** Only what is known: a task that was picked up can be half done, whatever became of it. */
 function outcome({state,reason,claims}:InboxTask):MessageKey|undefined {
-  if (state==='waiting') return claims ? 'It was picked up before, and no answer came in time. Something may be done already.' : undefined
+  if (state==='waiting') return claims ? 'You gave it out again. Something may be done already from the time before.' : undefined
   if (state!=='failed' && state!=='cancelled') return undefined
   if (reason==='agent') return 'The agent says that it did not work.'
   if (reason==='restored') return 'Taken back when a backup was restored, because it can have been done since then.'
@@ -59,7 +59,7 @@ function Written({text,flag}:{text:string;flag:boolean}) {
 function Task({task,name,flag,shown}:{task:InboxTask;name:string;flag:boolean;shown:Shown}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
   const [sure,setSure] = useState(false)
-  const {state,answer,notes,noteCount,late} = task, over = state!=='waiting' && state!=='claimed', why = outcome(task)
+  const {state,answer,notes,noteCount,late} = task, over = state!=='waiting' && state!=='claimed' && state!=='silent', why = outcome(task)
   return <li className="py-3 space-y-2">
     <div className="flex items-center gap-2 flex-wrap"><StatusPill tone={STATES[state].tone}>{t(STATES[state].label)}</StatusPill><time className="muted" dateTime={task.createdAt}>{stamp(task.createdAt,locale)}</time>
       <button className="btn ml-auto" disabled={!!busy} aria-label={t(over?'Delete the task: {task}':'Cancel the task: {task}',{task:task.text.slice(0,60)})}
@@ -71,7 +71,10 @@ function Task({task,name,flag,shown}:{task:InboxTask;name:string;flag:boolean;sh
     <LongText text={task.text}/>
     {why && <p className={over&&!task.claims?'muted':'warning rounded-lg p-2'}>{t(why)}</p>}
     {state==='claimed' && <p className="muted">{t('{name} has it until {time}, and longer when it says how it goes.',{name,time:stamp(task.leaseUntil!,locale)})}</p>}
-    {!!notes.length && <Disclosure title={t('How it goes: {count}',{count:formatNumber(locale,noteCount)})} defaultOpen={state==='claimed'}>
+    {state==='silent' && <div className="warning rounded-lg p-2 space-y-2"><p>{t('{name} has it, and has said nothing since {time}. It can be slow or have stopped. Its answer still counts when it comes.',{name,time:stamp(task.silentSince!,locale)})}</p>
+      <p>{t('Look first at what is done already. Give the task out again only when nobody works on it any more, or it is done twice.')}</p>
+      <button className="btn" disabled={!!busy} aria-label={t('Give the task out again: {task}',{task:task.text.slice(0,60)})} onClick={()=>void run('again',async()=>shown(await api.giveInboxTaskAgain(task.id)))}>{t('Give it out again')}</button></div>}
+    {!!notes.length && <Disclosure title={t('How it goes: {count}',{count:formatNumber(locale,noteCount)})} defaultOpen={state==='claimed'||state==='silent'}>
       {noteCount>notes.length && <p className="muted">{t('Only the newest ones are shown.')}</p>}
       <ul className="space-y-2">{notes.map((note,index)=><li key={note.at+index}><time className="muted" dateTime={note.at}>{stamp(note.at,locale)}</time><Written text={note.text} flag={flag}/></li>)}</ul></Disclosure>}
     {answer && <div className="border-t pt-2 space-y-1"><p className="muted">{t('Answer of {name}, {time}',{name,time:stamp(answer.at,locale)})}</p><Written text={answer.text} flag={flag}/></div>}

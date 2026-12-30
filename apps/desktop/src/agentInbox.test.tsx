@@ -11,7 +11,7 @@ const door:InboxState['door'] = {enabled:false,open:false,agentsOff:false,port:4
 const agent = (extra:Partial<Agent>={}):Agent => ({id:'p',kind:'pickle',name:'Pickle',createdAt:'2026-12-01T00:00:00Z',token:'active',tokenMadeAt:'2026-12-01T00:00:00Z',waiting:0,claimed:0,tasks:[],...extra})
 const task = (number:number,extra:Partial<InboxTask>={}):InboxTask => ({number,id:'t'+number,text:'Task '+number,createdAt:'2026-12-01T00:00:00Z',state:'waiting',claims:0,notes:[],noteCount:0,late:[],...extra})
 const TOKEN = 'solum_inbox_made-up'
-const api = {inbox:vi.fn(),changeInbox:vi.fn(),lookAtFunnel:vi.fn(),openFunnel:vi.fn(),closeFunnel:vi.fn(),checkInbox:vi.fn(),inboxTunnels:vi.fn(),addInboxAgent:vi.fn(),renewInboxToken:vi.fn(),revokeInboxToken:vi.fn(),removeInboxAgent:vi.fn(),inboxTasks:vi.fn(),postInboxTask:vi.fn(),cancelInboxTask:vi.fn(),deleteInboxTask:vi.fn()}
+const api = {inbox:vi.fn(),changeInbox:vi.fn(),lookAtFunnel:vi.fn(),openFunnel:vi.fn(),closeFunnel:vi.fn(),checkInbox:vi.fn(),inboxTunnels:vi.fn(),addInboxAgent:vi.fn(),renewInboxToken:vi.fn(),revokeInboxToken:vi.fn(),removeInboxAgent:vi.fn(),inboxTasks:vi.fn(),postInboxTask:vi.fn(),cancelInboxTask:vi.fn(),giveInboxTaskAgain:vi.fn(),deleteInboxTask:vi.fn()}
 const click = async(name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 const show = async(state:Partial<InboxState>,flag=true) => {
   api.inbox.mockResolvedValue({door,agents:[],...state})
@@ -189,6 +189,16 @@ it('shows what an agent wrote as text, marks what reads like orders, and says wh
   api.cancelInboxTask.mockResolvedValueOnce({cancelled:true,door,agents:[agent({tasks:[]})]})
   await click('Cancel the task: Task 9'); expect(api.cancelInboxTask).toHaveBeenCalledExactlyOnceWith('t9')
   cleanup(); await show({agents:[agent({tasks})]},false); expect(card().queryByText(/reads like orders/)).toBeNull()
+})
+
+it('shows a task whose agent has gone silent, and gives it out again only when the user presses that',async()=>{
+  const silent = task(1,{state:'silent',claims:1,silentSince:'2026-12-01T00:10:00Z',notes:[{at:'2026-12-01T00:01:00Z',text:'Calling'}],noteCount:1})
+  await show({agents:[agent({tasks:[silent]})]})
+  card().getByText('No word from the agent'); card().getByText(/has said nothing since/); card().getByText(/or it is done twice/); card().getByText('Calling')
+  expect(card().queryByText(/look before you send it again/)).toBeNull(); card().getByRole('button',{name:'Cancel the task: Task 1'}); expect(api.giveInboxTaskAgain).not.toHaveBeenCalled()
+  api.giveInboxTaskAgain.mockResolvedValueOnce({again:true,door,agents:[agent({tasks:[task(1,{claims:1})]})]})
+  await click('Give the task out again: Task 1'); expect(api.giveInboxTaskAgain).toHaveBeenCalledExactlyOnceWith('t1')
+  card().getByText(/You gave it out again/); expect(card().queryByRole('button',{name:/Give the task out again/})).toBeNull()
 })
 
 it('looks again by itself, and what the user did last wins over a look from before',async()=>{

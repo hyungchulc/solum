@@ -73,14 +73,20 @@ Meta has a [Muse Gadget SDK](https://github.com/meta/muse-gadget-sdk) (Apache-2.
 
 ```
 waiting ──claim──▶ claimed ──reply──▶ done | failed
-   ▲                  │
-   └── the lease ends ┘        cancelled: by you at any time, by a revoke, or by a restore
+   ▲                │   ▲
+   │         no word│   │progress       cancelled: by you at any time, by a revoke, or by a restore
+   │                ▼   │
+   └── only you ── silent ──reply──▶ done | failed
 ```
 
 - A claim holds for 10 minutes. Each note of progress gives 10 more.
-- When it runs out, the task is offered again, 3 times in all. Then it is `failed`. A task that nobody takes for 7 days is `failed` too.
-- Each claim has an id, and progress and reply need it. When the time of a claim is over:
-  - The last claim can still answer while nobody has got the task again. The work is done, so the answer counts.
+- When it runs out, the task is `silent`. The agent can have stopped, or can be slow and still at work, and Solum cannot tell which. So the task is **not** offered again by itself, because it would then be done twice:
+  - Solum shows you that there was no word, and since when. It also counts under live activity as something to look at.
+  - The next progress or answer of that agent counts as before, however late it is.
+  - **Give it out again** is yours to press. Look first at what is done already. If the agent is heard of before the next run takes the task, it keeps it.
+- A task that nobody takes for 7 days is `failed`, and so is one with no word for 7 days. An answer after that still counts.
+- Each claim has an id, and progress and reply need it. After you have given a task out again:
+  - The claim before can still answer while nobody has got the task again. The work is done, so the answer counts.
   - Any other late answer (another claim has the task or has answered it, or you have cancelled it) gets 409. Solum keeps it and shows it to you as late, because the agent may have done something twice or after the cancel.
 - A cancel or a revoke cannot stop an agent that has begun. It hears of a cancel with its next request.
 

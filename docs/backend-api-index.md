@@ -234,6 +234,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/task-runs/:id/cancel` | yes (managed) | write | — | #385 | Cancels a Task run |
 | GET | `/api/inbox/tasks/:id` | — | read | — | #385 | One inbox task |
 | POST | `/api/inbox/tasks/:id/cancel` | — | write | — | — | Cancels an inbox task |
+| POST | `/api/inbox/tasks/:id/again` | — | write | — | — | Lets a task that its agent went silent on be picked up once more |
 | DELETE | `/api/inbox/tasks/:id` | — | write | — | — | Forgets an inbox task |
 
 ### 3.5 Home, chat, conversations, channels & model providers (25)

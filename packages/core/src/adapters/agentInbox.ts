@@ -11,8 +11,11 @@ import type { KeptPort } from "./portKeeper.js";
  * The inbox for agents that live in the cloud and cannot reach this computer, such as Pickle and Muse. The user leaves a task here,
  * and the agent looks for it, claims it and leaves its answer. Nothing in here knows how a request came in.
  *
- *   waiting -> claimed -> done | failed | cancelled
- *      ^---------'  when the lease of the claim runs out, up to `INBOX_LIMITS.claims` times
+ *   waiting -> claimed <-> silent -> done | failed | cancelled
+ *      ^---------------------'  only when the user says so
+ *
+ * An agent that says nothing for `INBOX_LIMITS.leaseMs` can have stopped, or can be slow and still at work. Solum cannot tell which, and
+ * a task that is given out again by itself is then done twice. So the task stays with that agent, its next word counts, and the user decides.
  *
  * What an agent writes is untrusted (`agent_service`). It is kept as text for the user and starts nothing.
  */
@@ -44,6 +47,7 @@ CREATE TABLE IF NOT EXISTS inbox_tasks (
   -- How often it was given out, and the last claim, also when that is over.
   claims INTEGER NOT NULL DEFAULT 0,
   claim_id TEXT,
+  -- While it is claimed: until when the agent can say nothing. While it is silent: since when. While it waits: when the user gave it out again.
   lease_until INTEGER,
   UNIQUE (agent_id, post_key)
 );
@@ -88,18 +92,19 @@ export const INBOX_LIMITS = {
   /** Of one agent. */
   openTasks: 20,
   /** Of one task. */
-  notes: 100, claims: 3,
+  notes: 100,
   /** How often one claim is answered again with the same key. */
   repeats: 5,
   leaseMs: 10 * MINUTE,
-  /** Nobody expects a task to begin after that. */
+  /** Nobody expects a task to begin after that, or an answer after such a silence. */
   waitMs: 7 * DAY,
 } as const;
 
 export const INBOX_KINDS = ["pickle", "muse", "other"] as const;
 export type InboxKind = typeof INBOX_KINDS[number];
 export type InboxRoute = "http" | "mcp";
-export type InboxTaskState = "waiting" | "claimed" | "done" | "failed" | "cancelled";
+/** `silent`: an agent has it, and has said nothing for longer than its lease. */
+export type InboxTaskState = "waiting" | "claimed" | "silent" | "done" | "failed" | "cancelled";
 /** Why a task ended without an answer that says "done". */
 export type InboxReason = "agent" | "leases" | "not_picked_up" | "user" | "revoked" | "restored";
 
@@ -118,6 +123,8 @@ export interface InboxTask {
   claims: number;
   /** While an agent has it. */
   leaseUntil?: string;
+  /** While it is silent. */
+  silentSince?: string;
   /** The newest ones, oldest first. `noteCount` is all of them. */
   notes: InboxNote[];
   noteCount: number;
@@ -217,7 +224,7 @@ export class AgentInbox {
   revoke(id: string): InboxAgent | null {
     this.act(() => {
       this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = NULL, token_ended = 'revoked' WHERE id = ?").run(id);
-      this.db.sqlite.prepare("UPDATE inbox_tasks SET state = 'cancelled', reason = 'revoked', finished_at = ?, lease_until = NULL WHERE agent_id = ? AND state IN ('waiting', 'claimed')").run(this.now(), id);
+      this.db.sqlite.prepare(`UPDATE inbox_tasks SET state = 'cancelled', reason = 'revoked', finished_at = ?, lease_until = NULL WHERE agent_id = ? AND state IN (${OPEN})`).run(this.now(), id);
     });
     // The token is what the agent's access was tied to, so its Memory Forest permission goes with it (#524).
     new ForestReadGrants(this.db).revoke(id);
@@ -262,14 +269,20 @@ export class AgentInbox {
 
   /** One that an agent has can be half done already. It hears of this with its next request. Null when it is not open any more. */
   cancel(id: string): InboxTask | null {
-    const changes = this.act(() => this.db.sqlite.prepare("UPDATE inbox_tasks SET state = 'cancelled', reason = 'user', finished_at = ?, lease_until = NULL WHERE id = ? AND state IN ('waiting', 'claimed')").run(this.now(), id).changes);
+    const changes = this.act(() => this.db.sqlite.prepare(`UPDATE inbox_tasks SET state = 'cancelled', reason = 'user', finished_at = ?, lease_until = NULL WHERE id = ? AND state IN (${OPEN})`).run(this.now(), id).changes);
+    return changes ? this.task(id) : null;
+  }
+
+  /** The user's own decision, because the agent can still be at work and the task can be half done. Null when it is not silent any more. */
+  again(id: string): InboxTask | null {
+    const changes = this.act(() => this.db.sqlite.prepare("UPDATE inbox_tasks SET state = 'waiting', lease_until = ? WHERE id = ? AND state = 'silent'").run(this.now(), id).changes);
     return changes ? this.task(id) : null;
   }
 
   /** Only one that is over. */
   forget(id: string): boolean {
     return this.act(() => {
-      if (!this.db.sqlite.prepare("DELETE FROM inbox_tasks WHERE id = ? AND state NOT IN ('waiting', 'claimed')").run(id).changes) return false;
+      if (!this.db.sqlite.prepare(`DELETE FROM inbox_tasks WHERE id = ? AND state NOT IN (${OPEN})`).run(id).changes) return false;
       for (const table of ["inbox_notes", "inbox_claims"]) this.db.sqlite.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(id);
       return true;
     });
@@ -287,6 +300,11 @@ export class AgentInbox {
     this.settleNow();
     const row = this.db.sqlite.prepare("SELECT * FROM inbox_tasks WHERE id = ?").get(id);
     return row ? this.toTask(row) : null;
+  }
+
+  /** Whether this task is one of this agent. */
+  has(agentId: string, id: string): boolean {
+    return !!this.db.sqlite.prepare("SELECT 1 FROM inbox_tasks WHERE id = ? AND agent_id = ?").get(id, agentId);
   }
 
   // The agent. Every method gets the id that `whose` gave for the token of the same request.
@@ -334,7 +352,10 @@ export class AgentInbox {
     });
   }
 
-  /** Also gives the agent more time. When this is refused, the task is not the agent's any more. */
+  /**
+   * Also gives the agent more time, and after a silence the task is its own again, as long as nobody else has got it. When this is refused,
+   * the task is not the agent's any more.
+   */
   progress(agentId: string, { claim, text: given, key }: { claim: string; text: string; key?: string }): { leaseUntil: string; replayed: boolean } {
     checkKey(key);
     const text = checkText(given, INBOX_LIMITS.note);
@@ -342,20 +363,20 @@ export class AgentInbox {
       const { sqlite } = this.db, found = this.claimRow(agentId, claim);
       if (!found) return unknownClaim();
       const task = this.taskRow(found.task_id);
-      if (!isLive(task, found)) return over(task);
+      if (task.claim_id !== claim || !["claimed", "silent", "waiting"].includes(task.state as string)) return over(task);
       const before = key === undefined ? undefined : sqlite.prepare("SELECT text FROM inbox_notes WHERE claim_id = ? AND note_key = ?").get(claim, key);
       if (before) return before.text === text ? { leaseUntil: iso(task.lease_until), replayed: true } : new InboxRefusal("conflict", "This key belongs to another note. Use a new key.");
       if (sqlite.prepare("SELECT COUNT(*) AS n FROM inbox_notes WHERE task_id = ?").get(task.id as string)!.n as number >= INBOX_LIMITS.notes) return new InboxRefusal("too_many", `A task takes at most ${INBOX_LIMITS.notes} notes. Send the answer.`);
       const until = this.now() + INBOX_LIMITS.leaseMs;
       sqlite.prepare("INSERT INTO inbox_notes (task_id, claim_id, note_key, at, text) VALUES (?, ?, ?, ?, ?)").run(task.id as string, claim, key ?? null, this.now(), text);
-      sqlite.prepare("UPDATE inbox_tasks SET lease_until = ? WHERE id = ?").run(until, task.id as string);
+      sqlite.prepare("UPDATE inbox_tasks SET state = 'claimed', lease_until = ? WHERE id = ?").run(until, task.id as string);
       this.sent.end(found.sent_id as string, "ok");
       return { leaseUntil: iso(until), replayed: false };
     });
   }
 
   /**
-   * The answer of the last claim counts also when its lease has run out, as long as nobody has got the task again, because the work is
+   * The answer of the last claim counts however late it is, as long as nobody has got the task again, because the work is
    * done. Any other late one is refused, but kept for the user: the agent may have done something twice, or after a cancel.
    * The claim stands for the one answer. The same again is the same request, and another one never replaces it.
    */
@@ -369,7 +390,7 @@ export class AgentInbox {
         if (text !== found.answer || status !== found.answer_status) return new InboxRefusal("conflict", "This claim has another answer already. Nothing was changed.");
         return found.late ? over(task, KEPT) : { task: task.id as string, state: task.state as InboxTaskState, replayed: true };
       }
-      const counts = task.claim_id === claim && (task.state === "waiting" || task.state === "claimed" || task.state === "failed" && (task.reason === "leases" || task.reason === "not_picked_up"));
+      const counts = task.claim_id === claim && (["waiting", "claimed", "silent"].includes(task.state as string) || task.state === "failed" && (task.reason === "leases" || task.reason === "not_picked_up"));
       sqlite.prepare("UPDATE inbox_claims SET answer = ?, answer_status = ?, answered_at = ?, late = ? WHERE id = ?").run(text, status, this.now(), Number(!counts), claim);
       this.sent.end(found.sent_id as string, "ok");
       if (!counts) return over(task, KEPT);
@@ -396,21 +417,23 @@ export class AgentInbox {
   }
 
   private settleNow() {
-    const due = this.db.sqlite.prepare("SELECT 1 FROM inbox_tasks WHERE (state = 'claimed' AND lease_until NOT BETWEEN ? AND ?) OR (state = 'waiting' AND created_at <= ?) LIMIT 1");
-    if (due.get(this.now() + 1, this.now() + INBOX_LIMITS.leaseMs, this.now() - INBOX_LIMITS.waitMs)) this.act(() => undefined);
+    const due = this.db.sqlite.prepare("SELECT 1 FROM inbox_tasks WHERE (state = 'claimed' AND lease_until NOT BETWEEN ? AND ?) OR (state = 'waiting' AND COALESCE(lease_until, created_at) <= ?) OR (state = 'silent' AND lease_until <= ?) LIMIT 1");
+    if (due.get(this.now() + 1, this.now() + INBOX_LIMITS.leaseMs, this.now() - INBOX_LIMITS.waitMs, this.now() - INBOX_LIMITS.waitMs)) this.act(() => undefined);
   }
 
   private settle() {
     const now = this.now(), { sqlite } = this.db;
     // Only after the clock was put back. The agent would keep the task for as long as that was.
     sqlite.prepare("UPDATE inbox_tasks SET lease_until = ? WHERE state = 'claimed' AND lease_until > ?").run(now + INBOX_LIMITS.leaseMs, now + INBOX_LIMITS.leaseMs);
-    sqlite.prepare("UPDATE inbox_tasks SET state = 'failed', reason = 'leases', finished_at = ?, lease_until = NULL WHERE state = 'claimed' AND lease_until <= ? AND claims >= ?").run(now, now, INBOX_LIMITS.claims);
-    sqlite.prepare("UPDATE inbox_tasks SET state = 'waiting', lease_until = NULL WHERE state = 'claimed' AND lease_until <= ?").run(now);
-    sqlite.prepare("UPDATE inbox_tasks SET state = 'failed', reason = 'not_picked_up', finished_at = ? WHERE state = 'waiting' AND created_at <= ?").run(now, now - INBOX_LIMITS.waitMs);
+    const long = now - INBOX_LIMITS.waitMs;
+    // The time that it is silent since stays in lease_until. It is given to nobody else: see the top of this file.
+    sqlite.prepare("UPDATE inbox_tasks SET state = 'silent' WHERE state = 'claimed' AND lease_until <= ?").run(now);
+    sqlite.prepare("UPDATE inbox_tasks SET state = 'failed', reason = 'leases', finished_at = ?, lease_until = NULL WHERE state = 'silent' AND lease_until <= ?").run(now, long);
+    sqlite.prepare("UPDATE inbox_tasks SET state = 'failed', reason = 'not_picked_up', finished_at = ?, lease_until = NULL WHERE state = 'waiting' AND COALESCE(lease_until, created_at) <= ?").run(now, long);
   }
 
   private open(agentId: string) {
-    return this.db.sqlite.prepare("SELECT COUNT(*) AS n FROM inbox_tasks WHERE agent_id = ? AND state IN ('waiting', 'claimed')").get(agentId)!.n as number;
+    return this.db.sqlite.prepare(`SELECT COUNT(*) AS n FROM inbox_tasks WHERE agent_id = ? AND state IN (${OPEN})`).get(agentId)!.n as number;
   }
 
   private leaves(agentId: string, task: Row): string {
@@ -430,7 +453,7 @@ export class AgentInbox {
     return {
       number: row.number as number, id, text: row.text as string, createdAt: iso(row.created_at), state: row.state as InboxTaskState,
       ...(row.reason !== null && { reason: row.reason as InboxReason }), ...(row.finished_at !== null && { finishedAt: iso(row.finished_at) }), claims: row.claims as number,
-      ...(row.state === "claimed" && { leaseUntil: iso(row.lease_until) }),
+      ...(row.state === "claimed" && { leaseUntil: iso(row.lease_until) }), ...(row.state === "silent" && { silentSince: iso(row.lease_until) }),
       noteCount: sqlite.prepare("SELECT COUNT(*) AS n FROM inbox_notes WHERE task_id = ?").get(id)!.n as number,
       notes: sqlite.prepare("SELECT at, text FROM inbox_notes WHERE task_id = ? ORDER BY number DESC LIMIT ?").all(id, SHOWN_NOTES).reverse().map(({ at, text }) => ({ at: iso(at), text: text as string })),
       ...(answer && { answer: toAnswer(answer) }), late: answers.filter(({ late }) => late === 1).map(toAnswer),
@@ -446,7 +469,7 @@ export function closeRestoredInbox(sqlite: DatabaseSync, now = Date.now()): void
   sqlite.prepare("DELETE FROM settings WHERE key = ?").run(DOOR_KEY);
   if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_agents'").get()) return;
   sqlite.exec("UPDATE inbox_agents SET token_hash = NULL, token_ended = 'restored' WHERE token_hash IS NOT NULL");
-  sqlite.prepare("UPDATE inbox_tasks SET state = 'cancelled', reason = 'restored', finished_at = ?, lease_until = NULL WHERE state IN ('waiting', 'claimed')").run(now);
+  sqlite.prepare(`UPDATE inbox_tasks SET state = 'cancelled', reason = 'restored', finished_at = ?, lease_until = NULL WHERE state IN (${OPEN})`).run(now);
 }
 
 /** The address as it goes into the text for the agent. Refuses what an agent in the cloud could not reach. Empty for none. */
@@ -464,13 +487,14 @@ export function publicAddress(text: string): string {
 /** With a beginning by which programs that look for secrets can know it. */
 const newToken = () => `solum_inbox_${randomBytes(32).toString("base64url")}`;
 
+/** The states of a task that is not over. */
+const OPEN = "'waiting', 'claimed', 'silent'";
 const KEPT = "Your answer was not taken as the answer of the task, but the user can read it. Do not send it again.";
 const isLive = (task: Row, claim: Row) => task.state === "claimed" && task.claim_id === claim.id;
 const unknownClaim = () => new InboxRefusal("not_found", "There is no such claim for you.");
 
 function over(task: Row, more = "Stop working on it."): InboxRefusal {
-  const why = task.state === "cancelled" ? "The user has cancelled this task." : task.state === "claimed" ? "The time of this claim ran out, and the task was given out again."
-    : task.state === "waiting" ? "The time of this claim ran out, and the task waits again." : "This task is over.";
+  const why = task.state === "cancelled" ? "The user has cancelled this task." : task.state === "claimed" || task.state === "silent" || task.state === "waiting" ? "The time of this claim ran out." : "This task is over.";
   return new InboxRefusal("claim_over", `${why} ${more}`);
 }
 
