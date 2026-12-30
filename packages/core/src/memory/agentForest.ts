@@ -106,6 +106,7 @@ function pageOf(path: string) {
  */
 export class AgentForestAdapter implements MemoryAdapter {
   readonly kind = "memory-forest";
+  readonly searchesPart = false;
   readonly rootDir: string;
   private readonly reader: () => string | undefined;
   private readonly run: ForestRunner;

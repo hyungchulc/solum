@@ -6,6 +6,7 @@ import path from "node:path";
 import { forestProposalReviewDigest, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { MEMORY_SEARCH_TEXT, MEMORY_TIMELINE_TEXT } from "./mcp.js";
 
 /**
  * The Memory Forest read path of the agent inbox (#524, Slice 7): a cloud agent that comes in with an inbox token
@@ -234,6 +235,13 @@ describe("Memory Forest over the agent inbox with a grant (#524)", () => {
     // A proposal is the only change an inbox agent can ask for; no tool here approves, commits or rolls back one.
     expect(memory.find(({ name }: { name: string }) => name === "memory_propose_write").annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     for (const name of ["memory_commit_write", "memory_rollback"]) expect((await tool(token, name, { proposalId: "x" })).error, name).toMatchObject({ code: -32602, message: "Unknown tool." });
+
+    // The same words as over MCP, and the same way with a limit.
+    for (const [name, text] of [["memory_search", MEMORY_SEARCH_TEXT], ["memory_timeline", MEMORY_TIMELINE_TEXT]]) expect(memory.find((each: { name: string }) => each.name === name).description, name).toContain(text);
+    const entries = async (args: object) => (await tool(token, "memory_timeline", args)).result.structuredContent, all = (await entries({})).entries;
+    expect(all.length).toBeGreaterThan(1);
+    expect(await entries({ limit: 1 })).toEqual({ entries: [all.at(-1)], note: expect.stringContaining("There are older ones") });
+    expect((await entries({ limit: 1, keep: "oldest" })).entries).toEqual([all[0]]);
 
     for (const [name, args, message] of [["memory_search", {}, "query is required."], ["memory_read", {}, "path is required."], ["memory_timeline", { since: "not a date" }, "since must be a date."], ["memory_propose_write", { path: INDEX }, "layer is required."]] as const) {
       expect((await tool(token, name, { ...args })).error, name).toMatchObject({ code: -32602, message: expect.stringContaining(message) });
