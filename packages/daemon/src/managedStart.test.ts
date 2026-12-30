@@ -106,6 +106,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
+// The app does not start solumd on Windows yet, and how it ends there is #757. So the tests of that are only for macOS and Linux.
 it.runIf(process.platform !== "win32")("ends within seconds after its app was killed, and the next start opens at the first try", async () => {
   const first = await ready(await open({ KEEP: "1" })), pid = first.pid();
   // An app that is there and does nothing is no reason to end.

@@ -26,7 +26,7 @@ import { NOT_WATCHED, Outages, WATCHED } from "./outages.js";
 import { CONNECTOR_CATALOG } from "./registry.js";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, NOW = Date.UTC(2026, 11, 28, 9), PASSWORD = "made-up-secret", HOST = "calendar-of-ann";
-const CONTEXT = new URL("..", import.meta.url).pathname;
+const CONTEXT = join(import.meta.dirname, "..");
 let dir: string, db: OneDb, now: number, after: (() => unknown)[];
 
 beforeEach(() => {

@@ -39,13 +39,13 @@ async function configuredFolder() {
 
 /** Puts a file in the place of another. Windows refuses that while a program has the other one open, such as one that searches the notes. */
 async function replace(from, to) {
-  for (let wait = 5; ; wait *= 2) {
+  for (const until = Date.now() + 5000; ;) {
     try {
       return await rename(from, to);
     } catch (error) {
-      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(error?.code) || wait > 1000) throw error;
+      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(error?.code) || Date.now() > until) throw error;
     }
-    await new Promise((resolve) => setTimeout(resolve, wait));
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
 
