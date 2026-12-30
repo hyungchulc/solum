@@ -1750,6 +1750,8 @@ export const ko = {
   "one capture": "캡처 하나",
   "30 seconds": "30초",
   "Nothing was captured on that day. This is the nearest moment.": "그날 캡처한 내용이 없습니다. 가장 가까운 순간입니다.",
+  "This is the moment you were at. “Newest” goes to the latest capture.": "아까 보던 순간입니다. ‘최신’을 누르면 가장 최근 캡처로 갑니다.",
+  "Nothing was captured here: Solum or its screen capture was off, nothing changed on the screen, or it was left out by your privacy rules.": "여기에는 캡처한 내용이 없습니다. Solum이나 화면 캡처가 꺼져 있었거나, 화면이 바뀌지 않았거나, 개인정보 규칙에 따라 제외된 때입니다.",
   "This record is no longer there.": "이 기록은 이제 없습니다.",
   "Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.": "캡처 {total}개 중에서 최신 캡처와 별표, 상태, 연결이 있는 캡처만 여기에 있습니다. 검색과 타임라인에는 모두 있습니다.",
   "What was said could not be loaded.": "말한 내용을 불러오지 못했습니다.",

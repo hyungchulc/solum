@@ -1750,6 +1750,8 @@ export const ja = {
   "one capture": "キャプチャ1つ",
   "30 seconds": "30秒",
   "Nothing was captured on that day. This is the nearest moment.": "その日にキャプチャした内容はありません。最も近い瞬間です。",
+  "This is the moment you were at. “Newest” goes to the latest capture.": "先ほど見ていた瞬間です。「最新」を押すと一番新しいキャプチャに移ります。",
+  "Nothing was captured here: Solum or its screen capture was off, nothing changed on the screen, or it was left out by your privacy rules.": "ここにはキャプチャがありません。Solumか画面キャプチャがオフだった、画面に変化がなかった、またはプライバシーのルールで除外された時間です。",
   "This record is no longer there.": "このレコードはもうありません。",
   "Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.": "キャプチャ{total}件のうち、最新のものと、星、ステータス、リンクが付いたものだけがここにあります。検索とタイムラインにはすべてあります。",
   "What was said could not be loaded.": "話した内容を読み込めませんでした。",
