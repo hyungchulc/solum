@@ -5371,4 +5371,7 @@ export const ja = {
   "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "現在は Solum がモデルを選んでおり、このプロバイダーのモデルを使う役割はありません。このモデルは「役割」またはチャットで選べます。",
   "You use this model already.": "このモデルはすでに使われています。",
   "“{model}” is used now. {change}": "「{model}」を使うようになりました。{change}",
+  "{count} jobs failed": "{count} 個のジョブが失敗しました",
+  "{count} failed runs since {time}.": "{time} から {count} 回失敗しています。",
+  "Sign in to {programs} again, then it can go on at the next time.": "{programs} にもう一度サインインすると、次の時刻から続けられます。",
 } satisfies Record<MessageKey, string>

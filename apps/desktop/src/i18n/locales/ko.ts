@@ -5371,4 +5371,7 @@ export const ko = {
   "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "지금은 Solum이 모델을 고르고, 이 제공자의 모델을 쓰는 역할이 없습니다. “역할” 또는 채팅에서 이 모델을 고를 수 있습니다.",
   "You use this model already.": "이미 사용 중인 모델입니다.",
   "“{model}” is used now. {change}": "이제 “{model}”을(를) 사용합니다. {change}",
+  "{count} jobs failed": "작업 {count}개 실패",
+  "{count} failed runs since {time}.": "{time}부터 {count}번 실패했습니다.",
+  "Sign in to {programs} again, then it can go on at the next time.": "{programs}에 다시 로그인하면 다음 시각부터 이어서 실행할 수 있습니다.",
 } satisfies Record<MessageKey, string>

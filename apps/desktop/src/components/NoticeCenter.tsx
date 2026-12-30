@@ -38,7 +38,13 @@ function useWords(memory:MemorySystemKind) {
       case 'meeting_summary': return {title:t('Meeting summary saved on this computer'),detail:notice.title}
       case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
         detail:notice.title+(notice.outcome==='unclear'?' · '+t('Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
-      case 'job_failed': return {title:t('{job} failed',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)}),detail:notice.summary}
+      case 'job_failed': {
+        const all=[notice.job,...notice.others??[]].map(({id,type,name})=>jobName(id,type,name,t))
+        // What to do comes first, because long words of a program are cut off.
+        return {title:all.length>1?t('{count} jobs failed',{count:formatNumber(locale,all.length)}):t('{job} failed',{job:all[0]}),
+          detail:[notice.runs>1&&t('{count} failed runs since {time}.',{count:formatNumber(locale,notice.runs),time:formatMoment(locale,notice.since)}),
+            notice.signIn&&t('Sign in to {programs} again, then it can go on at the next time.',{programs:notice.signIn.join(', ')}),all.length>1&&all.join(', ')+'.',notice.summary].filter(Boolean).join(' ')}
+      }
       case 'job_done': return {title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
       case 'jobs_late': {
         const name=(job:typeof notice.jobs[number])=>jobName(job.id,job.type,job.name,t),[first,...others]=notice.jobs
@@ -207,7 +213,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     setOpen(false); setPopup([]); if(notice.kind==='meeting_summary'||notice.kind==='task_ended')go(pages[notice.kind],notice.recordId)
     // One run is what the notice is about. Several are in the list of the Scheduler.
     else if(notice.kind==='jobs_late'&&notice.jobs.length===1)go('Scheduler',notice.jobs[0].run,notice.jobs[0].id)
-    else if('run' in notice)go('Scheduler',notice.run,notice.job.id)
+    else if('run' in notice&&!('others' in notice&&notice.others?.length))go('Scheduler',notice.run,notice.job.id)
     else go(pages[notice.kind])
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])

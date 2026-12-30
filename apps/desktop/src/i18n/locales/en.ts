@@ -5369,5 +5369,8 @@ export const en = {
   "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.": "Solum picks the model by itself now, and no role has one of this provider. You can choose this one under “Roles” or in the chat.",
   "You use this model already.": "You use this model already.",
   "“{model}” is used now. {change}": "“{model}” is used now. {change}",
+  "{count} jobs failed": "{count} jobs failed",
+  "{count} failed runs since {time}.": "{count} failed runs since {time}.",
+  "Sign in to {programs} again, then it can go on at the next time.": "Sign in to {programs} again, then it can go on at the next time.",
 } as const
 export type MessageKey = keyof typeof en
