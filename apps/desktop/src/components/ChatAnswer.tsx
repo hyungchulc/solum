@@ -70,6 +70,7 @@ export function ChatAnswer({answer,modelName,models=[],visible,onOpenRecord,open
       {detailsExist&&<details ref={details} className="chat-answer-details" onToggle={event=>setShown(event.currentTarget.open)}>
         <summary><ChevronRight/>{t('Answer details')}{count>0&&<> · {t('Sources ({count})',{count})}</>}</summary>
         <div className="chat-answer-detail-body">
+          {/^codex\/.+\/fast$/.test(answer.modelUsed)&&<p className="muted">{t('Fast mode was asked for. Solum is not told whether the provider used it.')}</p>}
           {answer.routing&&<p className="routing-rationale"><span>{t(answer.routing.mode?MODE_NAMES[answer.routing.mode]:'Routing rationale')}</span> {whyText(answer.routing,locale)}</p>}
           {answer.web&&<AnswerSources sources={answer.web.pages.map(page=>({...page,kind:'page'}))} searched={answer.web.searched}/>}
           <ContextSources turn={answer} shown={shown} door={openSource}/>
