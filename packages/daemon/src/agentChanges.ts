@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  AGENT_ASK_LIMITS, AgentAsks, assertExecutionAllowed, getSettings, PermissionStore, putSettings, recoveryStatus, settingPaths, told,
+  AGENT_ASK_LIMITS, AgentAsks, ChangeReceipts, assertExecutionAllowed, getSettings, PermissionStore, putSettings, recoveryStatus, settingPaths, told,
   type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type CreateRecordInput, type OneDbRecord, type ProtectedActionType, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -28,8 +28,8 @@ interface Change {
   target(input: never): string;
   /** With what it is about as that is now. Nothing when it is so already. Throws when it cannot be done at all. It waits for nothing, so that it can be read in the transaction that makes the change. */
   shown(ctx: SolumContext, input: never): AgentChange | undefined;
-  /** In the transaction of the yes. */
-  make?(ctx: SolumContext, input: never): object;
+  /** In the transaction of the yes, for this question. */
+  make?(ctx: SolumContext, input: never, ask: AgentAskRow): object;
   /** What takes longer than a transaction can. It has to call `take` in the one in which it begins. */
   start?(ctx: SolumContext, input: never, take: () => void): Promise<object>;
   /** How long the same call hears that it is done, and does nothing again. */
@@ -44,7 +44,12 @@ const CHANGES: Record<string, Change> = {
   db_create_record: {
     action: "create_record", keepMs: DAY, target: () => "create_record",
     shown: (_ctx, record: Omit<CreateRecordInput, "provenance">) => ({ kind: "record", record }),
-    make: ({ db }, record: Omit<CreateRecordInput, "provenance">) => ({ record: db.createRecord({ ...record, provenance: "agent_service" }) }),
+    // The question that the user said yes to is the receipt.
+    make: ({ db }, input: Omit<CreateRecordInput, "provenance">, { id, way, agent }) => {
+      const record = db.createRecord({ ...input, provenance: "agent_service" });
+      new ChangeReceipts(db).created(record.id, way, { by: "agent", way, ...(agent && { name: agent }) }, id);
+      return { record };
+    },
     idOf: ({ record }: { record: OneDbRecord }) => record.id,
     again: ({ db }, id) => ({ record: db.getRecord(id!) }),
   },
@@ -119,13 +124,25 @@ function unclearAsk({ scheduler }: SolumContext, { id, at, way, agent, input }: 
   return { id, at: new Date(at).toISOString(), way, ...(agent && { agent }), job: { id: jobId, type, name } };
 }
 
-export function listAsks(ctx: SolumContext): { asks: AgentAsk[]; unclear: UnclearAsk[] } {
+/** A record that an agent added after a yes. `receiptId` is what Undo goes by. */
+export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent"> { receiptId: string; recordId: string; title: string }
+/** Of the last day, newest first. What came of an older one is in the history of its record. */
+function madeByAgents({ db }: SolumContext): AgentMade[] {
+  const receipts = new ChangeReceipts(db);
+  return new AgentAsks(db).done("db_create_record").flatMap(({ id: receiptId, result: recordId, until, way, agent }) => {
+    const title = recordId && receipts.look(recordId, receiptId).title;
+    return title ? [{ receiptId, recordId, title, at: new Date(until - DAY).toISOString(), way, ...(agent && { agent }) }] : [];
+  });
+}
+
+export function listAsks(ctx: SolumContext): { asks: AgentAsk[]; unclear: UnclearAsk[]; made?: AgentMade[] } {
   const store = new AgentAsks(ctx.db), asks: AgentAsk[] = [];
   for (const row of store.waiting()) {
     const ask = look(ctx, row);
     if (ask) asks.push(ask); else store.forget(row.id, "waiting");
   }
-  return { asks, unclear: store.unclear().map((row) => unclearAsk(ctx, row)) };
+  const made = madeByAgents(ctx);
+  return { asks, unclear: store.unclear().map((row) => unclearAsk(ctx, row)), ...(made.length && { made }) };
 }
 
 /** The user has looked at what a stop left unclear. The same call is a new question from then on. */
@@ -157,7 +174,7 @@ export async function answerAsk(ctx: SolumContext, id: string, body: Input): Pro
   };
   const done = (output: object) => asks.end(id, "done", change.keepMs, change.idOf?.(output as never));
   if (answer === "refuse") db.transaction(() => { take(); asks.end(id, "refused", DAY); });
-  else if (change.make) db.transaction(() => { take(); done(change.make!(ctx, input)); });
+  else if (change.make) db.transaction(() => { take(); done(change.make!(ctx, input, row)); });
   else try {
     done(await change.start!(ctx, input, take));
   } catch (error) {
