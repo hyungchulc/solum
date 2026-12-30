@@ -31,6 +31,9 @@ const READ = ["codex", "claude", "agy"];
 const ROW = "*";
 const scopeOf = (window?: LimitWindow) => /_(opus|sonnet)$/.exec(window ?? "")?.[1] ?? "";
 
+/** No wait is longer than that, so one that seems to be is from before the clock was set back. */
+const goesOn = ({ until }: Wait, now: Date) => until > now.toISOString() && Date.parse(until) <= now.getTime() + LONGEST_MS;
+
 /** What the limits that count for a model say together. Undefined when one of them is not known, such as the one that was hit. */
 function roomFor(program: string, windows: readonly Window[], hit: LimitWindow | undefined, name: string | undefined): "room" | "used" | undefined {
   const counting = windows.filter(({ window, group }) => group === undefined ? countsFor(window, name) || window === hit
@@ -66,7 +69,7 @@ export class LimitChecks {
         // Whoever signs in next can be somebody else.
         if (signedIn === false) { this.db.sqlite.prepare("DELETE FROM model_limits WHERE model = ? AND window = ?").run(model, ROW); continue; }
         const check = this.get(model);
-        if (!whole || !readings.length || !asked || (check.read && check.read.at >= asked)) continue;
+        if (!whole || !readings.length || !asked || (check.read && check.read.at >= asked && check.read.at <= now.toISOString())) continue;
         // A number about a window that is over says nothing about the one that runs now.
         const windows = readings.map(({ window, group, usedPct, reached, over }): Window => ({ window, reached, ...(group && { group }), ...(!over && { usedPct }) }));
         const waits = Object.fromEntries(Object.entries(check.waits).filter(([scope]) => roomFor(model, windows, undefined, scope || undefined) !== "used"));
@@ -91,7 +94,7 @@ export class LimitChecks {
       // Two that went out together are one refusal, and so is one that the user asks for in between.
       const isNew = !wait || wait.until <= began.toISOString();
       // The first refusal has a wait of its own when it comes with a time. Without one, only the number can tell.
-      const counts = !!wait || room === "room" && (!!refused && read!.at > refused.at || !resetsAt && now.getTime() - Date.parse(read!.at) < FRESH_MS);
+      const counts = !!wait || room === "room" && (!!refused && read!.at > refused.at && read!.at <= began.toISOString() || !resetsAt && now.getTime() - Date.parse(read!.at) < FRESH_MS);
       if (room === "used") delete check.waits[scope];
       else if (counts && isNew) {
         const times = (wait?.times ?? 0) + 1, until = new Date(now.getTime() + Math.min(LONGEST_MS, HOUR_MS * 2 ** (times - 1))).toISOString();
@@ -113,7 +116,7 @@ export class LimitChecks {
 
   /** Until when a program is left alone. `own` says that it chooses the model itself, and that this is what met the limit before. */
   waits(model: string, name: string | undefined, own: boolean, now: Date): { until: string; only: boolean } | undefined {
-    const [last] = Object.entries(this.get(model).waits).filter(([scope, { until }]) => until > now.toISOString() && (!scope || own || !!name?.toLowerCase().includes(scope)))
+    const [last] = Object.entries(this.get(model).waits).filter(([scope, wait]) => goesOn(wait, now) && (!scope || own || !!name?.toLowerCase().includes(scope)))
       .sort(([, a], [, b]) => b.until.localeCompare(a.until));
     return last && { until: last[1].until, only: !!last[0] };
   }
@@ -132,7 +135,7 @@ export class LimitChecks {
     return (["codex", "claude"] as const).filter((model) => {
       if (!listed.has(model)) return false;
       const { waits, refused } = this.get(model), last = usage.lastOutcome(model);
-      return Object.values(waits).some(({ until }) => until > at)
+      return Object.values(waits).some((wait) => goesOn(wait, now))
         || last?.status === "limit" && !!last.limit?.resetsAt && last.limit.resetsAt > at && !this.ended(model, last, refused?.name, now)
         || limits.some((one) => one.model === model && !one.over && !!one.resetsAt && (one.reached || one.usedPct === 100));
     });

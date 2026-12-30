@@ -178,6 +178,22 @@ describe("a limit and what the program says later", () => {
     expect(checks.waits("claude", undefined, false, at(7))).toEqual({ until: at(81).toISOString(), only: false });
   });
 
+  it("does not hold a request that went out before the reading against its number, nor a wait or a reading from before the clock was set back", async () => {
+    const checks = new LimitChecks(db), began = new Date(Date.now() - 60_000), resetsAt = inHours(20).toISOString();
+    claude({ usage: ROOM });
+    checks.refused("claude", { window: "seven_day", resetsAt }, { began, now: began });
+    await read();
+    checks.refused("claude", { window: "seven_day", resetsAt }, { began, now: new Date() });
+    expect(checks.waits("claude", undefined, false, new Date())).toBeUndefined();
+    await read();
+    checks.refused("claude", {}, { began: new Date(), now: new Date() });
+    expect(checks.waits("claude", undefined, false, inHours(0.5))).toBeDefined();
+    expect(checks.waits("claude", undefined, false, inHours(-500))).toBeUndefined();
+    // The number says something else by now, and it is taken in although the stored one seems to be of a later time.
+    checks.read([{ model: "claude", at: "", asked: inHours(-500).toISOString(), signedIn: true, supported: true, whole: true, readings: [{ model: "claude", window: "seven_day", usedPct: 100, at: "", reached: false, over: false, room: false }] }], inHours(-499.9));
+    expect(checks.waits("claude", undefined, false, inHours(0.5))).toBeUndefined();
+  });
+
   it("goes by the account that is signed in now: another one with room ends the limit, and one that is signed out leaves nothing behind", async () => {
     claude({ refuses: "seven_day", resets: inHours(26), usage: "signed out" });
     await chat(); await read();
