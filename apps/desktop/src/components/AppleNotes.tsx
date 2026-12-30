@@ -3,12 +3,10 @@ import { NotebookText } from 'lucide-react'
 import { type AppleNotesFolder, type AppleNotesHits, type AppleNotesPreview, type AppleNotesStatus, type ImportOptions } from '../api'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { useApi } from '../workspace'
+import { appleStates } from './appleStates'
 import { Planned } from './NoteTransfer'
-import { Disclosure, StatusPill, errorMessage, stamp, useAction, type StatusTone } from './ui'
+import { Disclosure, StatusPill, errorMessage, stamp, useAction } from './ui'
 
-const states: Record<AppleNotesStatus['state'], readonly [MessageKey, StatusTone]> = {
-  'not-asked': ['Not asked yet', 'neutral'], allowed: ['Allowed', 'success'], refused: ['Not allowed', 'destructive'], 'no-answer': ['Did not answer', 'destructive'], unknown: ['Unknown', 'neutral'],
-}
 const left: Record<AppleNotesPreview['left'][number]['reason'], MessageKey> = {
   locked: 'It has a password.', gone: 'It is not in a chosen folder any more.', long: 'It is too long to be copied together with these.',
 }
@@ -52,7 +50,7 @@ export function AppleNotes({ refresh }: { refresh?: () => Promise<unknown> }) {
   const stop = () => void api.stopAppleNotes().catch(failure => setFailed(errorMessage(failure)))
   const disconnect = () => void api.disconnectAppleNotes().then(({ status }) => { setStatus(status); clear() }, failure => setFailed(errorMessage(failure)))
 
-  const reading = ['folders', 'search', 'preview', 'copy'].includes(busy), chosen = status?.chosen ?? [], [state, tone] = states[status?.state ?? 'unknown']
+  const reading = ['folders', 'search', 'preview', 'copy'].includes(busy), chosen = status?.chosen ?? [], [state, tone] = appleStates[status?.state ?? 'unknown']
   const writes = seen ? seen.preview.counts.create + seen.preview.counts.copy + seen.preview.counts.update : 0
   return <section className="space-y-3">
     <h2>{t('Apple Notes')}</h2>
