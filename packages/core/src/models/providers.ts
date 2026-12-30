@@ -945,11 +945,14 @@ export interface SignInCheck {
  * Whether the command of a model has an account signed in, without asking the model anything. Null for a model that needs none.
  * Only the exit code is used: the output can name the account, which Solum has no reason to read.
  */
-export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 }: CallOptions = {}): Promise<SignInCheck | null> {
+export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000, exactly }: CallOptions & {
+  /** This file with this environment and nothing else, instead of what is on the PATH with the environment of solumd. */
+  exactly?: { program: string; env: NodeJS.ProcessEnv };
+} = {}): Promise<SignInCheck | null> {
   const { cli } = runnerOf(modelId) ?? {};
   if (!cli?.signInStatus) return null;
   const { name, signInStatus, env, signedIn } = cli;
-  const path = await findExecutable(modelId);
+  const path = exactly?.program ?? await findExecutable(modelId);
   if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -967,13 +970,17 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 
   }
   const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
     const child = spawn(executable, signInStatus, {
-      cwd: tmpdir(), signal: combined, ...(modelId === "grok" && { killSignal: "SIGKILL" }),
-      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" }) },
+      cwd: tmpdir(), ...(exactly ? { detached: process.platform !== "win32" } : { signal: combined }), ...(modelId === "grok" && { killSignal: "SIGKILL" }),
+      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: exactly ? { ...env, ...exactly.env } : { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" }) },
     });
     let stdout = "";
+    // With all that it has started, and not only asked to end. The answer waits until it is gone.
+    const end = () => { if (child.pid) try { process.kill(process.platform === "win32" ? child.pid : -child.pid, "SIGKILL"); } catch { /* It has ended by itself. */ } };
+    if (exactly) { if (combined.aborted) end(); else combined.addEventListener("abort", end, { once: true }); }
+    const over = (result: { code: number | null; stdout: string }) => { combined.removeEventListener("abort", end); resolve(result); };
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });
-    child.on("error", () => resolve({ code: null, stdout: "" }));
-    child.on("close", (code) => resolve({ code, stdout }));
+    child.on("error", () => over({ code: null, stdout: "" }));
+    child.on("close", (code) => over({ code, stdout }));
   });
   if(verifiedIdentity&&(await grokIdentity(path))?.key!==verifiedIdentity.key)return {signedIn:null,note:"Grok's account status could not be checked. Solum did not start sign-in.",compatibility:"unchecked",compatibilityNote:GROK_COMPATIBILITY_NOTES.unchecked};
   const known = signedIn ? (code === 0 ? signedIn(stdout) : null) : code === 0 ? true : code === 1 ? false : null;
