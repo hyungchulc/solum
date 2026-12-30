@@ -1,5 +1,7 @@
 {
   "id": "markdown-folder",
   "name": "Markdown folder",
-  "main": "index.mjs"
+  "main": "index.mjs",
+  "keeps": "As Markdown files in your folder, until somebody deletes them.",
+  "outside": false
 }
