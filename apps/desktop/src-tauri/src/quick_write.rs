@@ -76,9 +76,9 @@ trait Desk {
     fn field(&self, pid: i32) -> Field;
     fn keys_held(&self) -> bool;
     fn activate(&self, pid: i32);
-    /// Takes everything on the pasteboard aside and puts the text there. The count of the pasteboard after that.
-    fn lend(&self, text: &str) -> Option<i64>;
-    fn count(&self) -> Option<i64>;
+    /// Takes everything on the pasteboard aside and puts the text there.
+    fn lend(&self, text: &str) -> bool;
+    /// Puts it back, however late, unless somebody has copied something since: that is newer. One step, so nobody comes in between.
     fn give_back(&self);
     fn forget(&self);
     fn paste(&self) -> bool;
@@ -167,9 +167,9 @@ fn insert(desk: &impl Desk, target: &Front, text: &str) -> Outcome {
     if desk.keys_held() {
         return copied(desk, text, Why::Keys);
     }
-    let Some(ours) = desk.lend(text) else {
+    if !desk.lend(text) {
         return copied(desk, text, Why::Failed);
-    };
+    }
     // A large pasteboard takes a while, so once more, with nothing in between.
     if let Some(why) = refusal(desk, target) {
         desk.forget();
@@ -180,12 +180,7 @@ fn insert(desk: &impl Desk, target: &Front, text: &str) -> Outcome {
         return copied(desk, text, Why::Failed);
     }
     desk.wait(TAKES_MS);
-    // What somebody has copied meanwhile is newer than what was there before.
-    if desk.count() == Some(ours) {
-        desk.give_back();
-    } else {
-        desk.forget();
-    }
+    desk.give_back();
     Outcome {
         inserted: true,
         copied: false,
@@ -304,7 +299,7 @@ mod mac {
     use super::*;
     use crate::native_shortcuts::Action;
     use std::{
-        ffi::{c_char, c_long, c_longlong, c_void, CStr, CString},
+        ffi::{c_char, c_long, c_void, CStr, CString},
         sync::{
             atomic::{AtomicBool, AtomicU64, Ordering},
             mpsc, Arc, Mutex,
@@ -336,8 +331,7 @@ mod mac {
             draft: *mut *mut c_char,
         );
         fn solum_qw_window(pid: i32, most: c_long) -> *mut c_char;
-        fn solum_qw_count() -> c_longlong;
-        fn solum_qw_lend(text: *const c_char) -> c_longlong;
+        fn solum_qw_lend(text: *const c_char) -> bool;
         fn solum_qw_give_back();
         fn solum_qw_forget();
         fn solum_qw_copy(text: *const c_char) -> bool;
@@ -413,16 +407,17 @@ mod mac {
         fn activate(&self, pid: i32) {
             on_main(&self.0, move || unsafe { solum_qw_activate(pid) });
         }
-        fn lend(&self, text: &str) -> Option<i64> {
-            let text = CString::new(text).ok()?;
-            on_main(&self.0, move || unsafe { solum_qw_lend(text.as_ptr()) })
-                .filter(|count| *count >= 0)
-        }
-        fn count(&self) -> Option<i64> {
-            on_main(&self.0, || unsafe { solum_qw_count() })
+        fn lend(&self, text: &str) -> bool {
+            let Ok(text) = CString::new(text) else {
+                return false;
+            };
+            on_main(&self.0, move || unsafe { solum_qw_lend(text.as_ptr()) }) == Some(true)
         }
         fn give_back(&self) {
-            on_main(&self.0, || unsafe { solum_qw_give_back() });
+            // Not `on_main`: a main thread that is busy for three seconds must not cost the user what they had copied.
+            let _ = self
+                .0
+                .run_on_main_thread(|| unsafe { solum_qw_give_back() });
         }
         fn forget(&self) {
             on_main(&self.0, || unsafe { solum_qw_forget() });
@@ -529,7 +524,7 @@ mod mac {
             let at = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |since| since.as_millis() as u64);
-            // Not on the main thread, and still at its place in the order.
+            // Here and not on a worker, so that nothing is heard before it is known.
             let why = begins.then(|| at_press(&AtPress, front.as_ref())).flatten();
             let ticket = state.ticket;
             let app = if begins { front } else { None };
@@ -543,6 +538,10 @@ mod mac {
             });
         }
         if !press {
+            if name == "cancel" {
+                // At once, also when the window does not answer any more. If it goes on, it takes it again.
+                crate::native_shortcuts::take_escape(app, false);
+            }
             tell(app);
             return;
         }
@@ -577,11 +576,8 @@ mod mac {
             false
         }
         fn activate(&self, _: i32) {}
-        fn lend(&self, _: &str) -> Option<i64> {
-            None
-        }
-        fn count(&self) -> Option<i64> {
-            None
+        fn lend(&self, _: &str) -> bool {
+            false
         }
         fn give_back(&self) {}
         fn forget(&self) {}
@@ -593,12 +589,14 @@ mod mac {
         }
         fn wait(&self, _: u64) {}
     }
+    /// Longer than two minutes of speech and the four that a model has, together: neither shows the window anew.
+    const SILENT: Duration = Duration::from_secs(420);
     /// A window that says nothing any more gives Escape and the microphone back.
     fn watch(app: &AppHandle) {
         let step = STEP.fetch_add(1, Ordering::AcqRel) + 1;
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(300)).await;
+            tokio::time::sleep(SILENT).await;
             let target = handle.clone();
             let _ = handle.run_on_main_thread(move || {
                 let shown = target
@@ -628,6 +626,10 @@ mod mac {
         if let Some(target) = target.filter(|_| back && focused) {
             unsafe { solum_qw_activate(target.pid) };
         }
+    }
+    /// Solum ends, perhaps in the moment in which its text is on the pasteboard. On the main thread.
+    pub fn shutdown() {
+        unsafe { solum_qw_give_back() };
     }
     /// The user has turned Quick write off, or another workspace is open.
     pub fn switched_off(app: &AppHandle) {
@@ -902,7 +904,8 @@ mod tests {
         held: Cell<u32>,
         board: RefCell<Vec<String>>,
         count: Cell<i64>,
-        lent: RefCell<Option<Vec<String>>>,
+        /// With the count of the pasteboard after the text was put there.
+        lent: RefCell<Option<(i64, Vec<String>)>>,
         typed: RefCell<Vec<(i32, String)>>,
         works: Cell<bool>,
         later: RefCell<Vec<(&'static str, fn(&Fake))>>,
@@ -973,21 +976,21 @@ mod tests {
         fn activate(&self, pid: i32) {
             *self.front.borrow_mut() = app(pid);
         }
-        fn lend(&self, text: &str) -> Option<i64> {
+        fn lend(&self, text: &str) -> bool {
             if !self.works.get() {
-                return None;
+                return false;
             }
-            *self.lent.borrow_mut() = Some(self.board.borrow().clone());
+            let items = self.board.borrow().clone();
             let count = self.write(vec![text.into()]);
+            *self.lent.borrow_mut() = Some((count, items));
             self.happens("lend");
-            Some(count)
-        }
-        fn count(&self) -> Option<i64> {
-            Some(self.count.get())
+            true
         }
         fn give_back(&self) {
-            let items = self.lent.borrow_mut().take().unwrap();
-            self.write(items);
+            let (count, items) = self.lent.borrow_mut().take().unwrap();
+            if self.count.get() == count {
+                self.write(items);
+            }
         }
         fn forget(&self) {
             self.lent.borrow_mut().take();

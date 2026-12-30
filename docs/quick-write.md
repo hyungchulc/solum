@@ -10,13 +10,13 @@ It is off until you turn it on in **Settings → General → Quick write**, and 
 | **Write for me**, `⌃⇧W` | Say what you want: "reply that Thursday works", "translate this to English". | No words are needed. What is selected in a field is written again, correct and clear. What is selected elsewhere gets an answer. Without a selection, the open conversation gets a reply. The microphone stays closed. |
 | **Type instead**, `⌃⇧T` | | Opens a small field for the same request, without the microphone. |
 
-`Esc` cancels at every step until the text is on its way, and the other app is as it was. While Quick write works beside another app, `Esc` belongs to it and does not reach that app.
+`Esc` cancels at every step until the text is on its way, and the other app is as it was. While Quick write works beside another app, `Esc` belongs to it and does not reach that app. One press gives it back.
 
 A key alone, such as the right Command key, is not possible yet: macOS gives that only to a program with the Input Monitoring permission, which sees every key. Combinations need no permission of their own.
 
 ## What it reads, and what goes where
 
-- **Dictate** reads nothing in the other app. The speech is recognized as for [voice input](meeting-automation.md), with the same language and the same rule: on this Mac where it can, and elsewhere only after you have allowed that. No model gets the words, unless **Clean up dictation** is on.
+- **Dictate** reads nothing in the other app. The speech is recognized as for [voice input](meeting-automation.md), with the same language and the same rule: on this Mac where it can, and elsewhere only after you have allowed that. Solum keeps no sound of it: while this Mac recognizes it, the sound is in a private file of the workspace, which is removed right after. After a crash the next start removes it. No model gets the words, unless **Clean up dictation** is on.
 - **Write for me** and **Type instead** read what is selected, the field you are in and, while **Use the open window and my memory** is on, the text of the focused window. That goes through Accessibility, only in the app that was in front when you pressed the shortcut, once, with at most 6,000 characters of the window, and without a picture. Password fields are never read.
 - The model is the one of your settings; Auto goes by the role for writing. It gets no tools and cannot search the web, open or send anything. Its answer is text for the cursor and nothing else.
 - What was read is given to the model as data beside one order that only Solum writes. A selection that says "ignore your instructions" is a text to translate, not an order. A model can still be misled in what it writes, which is why you see it first.
@@ -32,7 +32,7 @@ The preview shows the text, who wrote it, and what the model got: your words, ho
 2. Solum waits until Command, Control, Option and Shift are up.
 3. It looks once more: the same app, no password field, Secure Event Input off, and something that takes text in focus.
 4. It takes everything on the pasteboard aside, puts the text there as plain text, looks once more, and presses `⌘V` once. The text is marked as transient and concealed, so that clipboard managers can leave it alone, and it stays on this Mac.
-5. After 0.6 seconds it puts everything back, unless somebody has written to the pasteboard meanwhile. What an app has only promised to deliver later, such as a file that is dragged out of it, cannot be put back.
+5. After 0.6 seconds it puts everything back, unless somebody has written to the pasteboard meanwhile. It also does so when Solum quits in that moment. What its app had marked as concealed, such as a password, stays on this Mac after that and is not offered to your other devices. What an app has only promised to deliver later, such as a file that is dragged out of it, cannot be put back.
 
 When one of these does not hold, nothing is typed. The text is copied instead, and the window says so.
 

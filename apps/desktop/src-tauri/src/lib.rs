@@ -252,6 +252,8 @@ pub fn run() {
                 #[cfg(desktop)]
                 tray::shutdown(app);
                 #[cfg(target_os = "macos")]
+                quick_write::shutdown();
+                #[cfg(target_os = "macos")]
                 // ExitRequested may be cancelled; close admission only at final exit.
                 if let Some(host) = app.try_state::<managed_daemon::ManagedDaemonHost>() {
                     if let Some(Err(error)) = host.close() {
