@@ -36,6 +36,7 @@ export async function enterIncognito({ ctx, body }: { ctx: SolumContext; body: I
     ctx.chatQueue.rest();
     ctx.channels.forget();
     ended.jobs = ctx.scheduler.rest();
+    await ctx.calendars.rest();
     const running = ctx.repriseImport.current();
     if (running?.running) { await ctx.repriseImport.stop(running.id); ended.import = true; }
     // What is saved already gets into the index for the search now, so that a search in the session has nothing to write.

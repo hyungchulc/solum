@@ -17,6 +17,8 @@ import { NativeCaptureWriter, SECURE_SKIPS_KEY, type NativeCaptureContext } from
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { resetSettings, updateSettings } from "../settings/settings.js";
 import { AnswerEvalCases, runEvalCases } from "../models/answerEvalCases.js";
+import { answerChat } from "../models/routing.js";
+import { forgets } from "../models/providers.js";
 import { AnswerFeedbackStore } from "../models/answerFeedback.js";
 import { Conversations } from "../db/conversations.js";
 import { MeetingCompletion } from "../meetings/meetingCompletion.js";
@@ -233,4 +235,17 @@ it("takes no rating, save and run of an answer eval case while it is on", async 
   expect(await runEvalCases({ db, hub: {} as never })).toEqual(empty);
   expect(db.sqlite.prepare("SELECT * FROM answer_eval_results").all()).toEqual([]);
   endIncognito(db);
+});
+
+it("goes by the program and not by the name of one of its models", () => {
+  expect(["claude", "claude/opus", "codex", "codex/gpt-5/fast", "ollama/small", "ollama", "auto"].filter((id) => !forgets(id))).toEqual([]);
+  expect(["agy", "agy/gemini-3-pro", "grok", "grok/grok-5", "opencode", "opencode/big-pickle", "opencode/new-one", "agy/a/b"].filter(forgets)).toEqual([]);
+});
+
+it("sends nothing to a program that keeps a history when the session begins while the request gets ready", async () => {
+  vi.stubEnv("PATH", dir); vi.stubEnv("TMPDIR", dir); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+  writeFileSync(join(dir, "opencode"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(join(dir, "started"))}, "");`); chmodSync(join(dir, "opencode"), 0o755);
+  const request = { message: "Hello", modelId: "opencode/deepseek-v4.1-flash-free", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } };
+  await expect(answerChat(db, request, { check: () => { beginIncognito(db, true); } })).rejects.toThrow("so it gets nothing in incognito");
+  expect([existsSync(join(dir, "started")), new SentLog(db).list().entries]).toEqual([false, []]);
 });
