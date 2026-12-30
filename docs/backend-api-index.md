@@ -143,6 +143,13 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | PUT | `/api/security/exclusions` | — | write | — | — | Replaces the exclusion rules |
 | POST | `/api/security/test-gate` | — | pure | — | — | Tests the execution gate for a request without running it |
 | GET | `/api/usage` | — | read | — | — | Usage and routing history |
+| GET | `/api/ai-accounts` | yes | read | app only | #629 | The added accounts of Claude Code, Codex and Grok by name, which one answers, and the programs that keep one login, with the reason. Starts nothing |
+| POST | `/api/ai-accounts` | yes | write | app only | #629 | Adds one: `program`, `name` |
+| POST | `/api/ai-accounts/choice` | yes | write | app only | #629 | Which `account` answers from the next start on |
+| PATCH | `/api/ai-accounts/:id` | yes | write | app only | #629 | Its name |
+| DELETE | `/api/ai-accounts/:id` | yes | starts | app only | #629 | Has the program sign out, then deletes the folder. 409 while it works |
+| POST | `/api/ai-accounts/:id/status` | yes | starts | app only | #629 | Who is signed in, by the program's own word |
+| POST | `/api/ai-accounts/:id/sign-in` | yes | starts | app only | #629 | The program's own sign-in; its state is `/api/onboarding/install` |
 | POST | `/api/usage/subscription-quotas` | yes | starts | — | #385 | Refreshes reported subscription quotas (starts the CLI probes); `automatic: true` needs onboarding finished (409) |
 | GET | `/api/onboarding` | — | read | — | #341 | Detects installed CLIs/agents for Setup (no sign-in check) |
 | GET | `/api/onboarding/sign-in` | yes | starts | — | #341 | Asks each installed CLI whether it is signed in (starts programs) |
@@ -253,7 +260,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/home/ask` | yes | write | — | #385 | Asks Home (the continuous assistant conversation) |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
-| POST | `/api/home/moment` | yes | write | — | #479 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model |
+| POST | `/api/home/moment` | yes | write | — | #479 · #520 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model. With `region` (`{ x, y, width, height }`, 0 to 1 of the picture) the text also says where the marked part is, and with `picture` (Base64 of a JPEG, at most 1.5 MB, only together with `region`) that part becomes a second file, `picture` in the answer |
 | POST | `/api/home/cancel` | yes | write | — | #385 | Cancels the running Home answer |
 | POST | `/api/home/reset` | yes | write | — | #385 | Resets the Home conversation |
 | POST | `/api/chat` | cond. | write | — | — | Legacy chat endpoint; if the body carries `sessionId` the request needs `X-Solum-Request: 1` (403 otherwise) |
@@ -287,6 +294,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/local-models/downloads/:id` | yes | write | — | #231 | Forgets a finished download |
 | POST | `/api/local-models/remove` | yes | write | — | #231, **#476** | Deletes an Ollama model after the exact digest/size confirmation; with #476 it refuses (409) while any chat, schedule, Task or download references it, and requires the guard (`deletionAvailable`) |
 | GET | `/api/model-keys` | — | read | no secrets | **#516** | For each model company: whether there is a key, the models that it lists and the chosen ones. Never the key |
+| POST | `/api/model-keys` | yes | write | no secrets | **#629** | `{ vendor, name, key, agreed }`: one more key for a company. In the routes below `:vendor` is then its `slot`, such as `openai-api@1a2b3c4d` |
 | PUT | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | `{ key, agreed }`; keeps the key in `Credentials` (`credentials-models`). `agreed` is the version of the words about the bill. Asks nobody |
 | DELETE | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | Removes the key and stops what runs with it |
 | POST | `/api/model-keys/:vendor/check` | yes | write | no secrets | **#516** | Reads the list of models with the key. No model is asked |

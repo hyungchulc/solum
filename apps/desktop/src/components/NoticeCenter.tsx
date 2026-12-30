@@ -9,6 +9,7 @@ import { nativeNotices } from '../nativeNotices'
 import { openedModels } from '../openedModels'
 import { jobName } from '../i18n/jobLabels'
 import { windowName } from '../limits'
+import { lateReason, lateText } from '../runText'
 import { cliNames } from './DoctorPanel'
 import { useOnline } from './OfflineNotice'
 import { openedAsk } from '../openedAsk'
@@ -17,7 +18,7 @@ const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
 export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'
-const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models'} as const satisfies Record<Notice['kind'],NoticePage>
+const pages = {task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models'} as const satisfies Record<Notice['kind'],NoticePage>
 const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them',Connections:'Open Connections'} as const satisfies Record<NoticePage,MessageKey>
 
 /** Bring the Solum window forward after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
@@ -39,6 +40,11 @@ function useWords(memory:MemorySystemKind) {
         detail:notice.title+(notice.outcome==='unclear'?' · '+t('Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
       case 'job_failed': return {title:t('{job} failed',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)}),detail:notice.summary}
       case 'job_done': return {title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
+      case 'jobs_late': {
+        const name=(job:typeof notice.jobs[number])=>jobName(job.id,job.type,job.name,t),[first,...others]=notice.jobs
+        return others.length?{title:t('{count} jobs did not run on time',{count:formatNumber(locale,notice.jobs.length)}),detail:lateReason(notice,t,locale)+' '+notice.jobs.map(name).join(', ')}
+          :{title:t('{job} did not run on time',{job:name(first)}),detail:lateText({...notice,...first},t,locale)}
+      }
       case 'eval_low': return {title:t('{job} scored {score}%',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t),score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
       case 'case_failed': return {title:t('Saved cases that failed: {failed} of {count}',{failed:formatNumber(locale,notice.failed),count:formatNumber(locale,notice.cases)}),detail:t('{job} has asked the questions again that you saved from rated answers.',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)})}
       case 'memory_list': return {title:t('Solum began a new list of proposals for {memory}',{memory:memoryNames[notice.system]}),detail:t('The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}',{file:notice.file})}
@@ -63,7 +69,7 @@ function useWords(memory:MemorySystemKind) {
 }
 
 /** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again. */
-export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(page:NoticePage,recordId?:string)=>void}) {
+export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(page:NoticePage,recordId?:string,jobId?:string)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const words = useWords(memory)
@@ -105,7 +111,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     const newlyFound = before ? list.filter(notice=>notice.kind!=='meeting_summary'&&!notice.seen&&!before.has(notice.id)).map(notice=>notice.id) : []
     unread.current = new Set(list.filter(notice=>!notice.seen).map(notice=>notice.id))
     // Keep an in-flight native delivery eligible across routine refreshes; only a removed/seen notice or unmount cancels it.
-    void nativeNotices.observe(newlyFound.length>0,locale,()=>mounted.current&&newlyFound.some(id=>unread.current.has(id)))
+    void nativeNotices.observe(newlyFound.length>0,locale,()=>mounted.current&&newlyFound.some(id=>unread.current.has(id)),newlyFound)
     const added = announce.current ? newlyFound : []
     setNotices(list); setUnchecked(away)
     setPopup(shown=>[...added,...shown].filter(id=>list.some(notice=>notice.id===id&&!notice.seen)))
@@ -116,7 +122,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
       if(!announce.current&&!nativeNotices.enabled()) continue
       void api.claimMeetingNotice(notice.recordId).then(({claimed})=>{
         if(!claimed||!mounted.current||!unread.current.has(notice.id))return
-        void nativeNotices.observe(true,locale,()=>mounted.current&&unread.current.has(notice.id))
+        void nativeNotices.observe(true,locale,()=>mounted.current&&unread.current.has(notice.id),[notice.id])
         if(announce.current)setPopup(shown=>[notice.id,...shown.filter(id=>id!==notice.id)])
       }).catch(()=>{})
     }
@@ -153,9 +159,15 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     }
   }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
-  // A click on the generic system notification has no notice to point at, so it brings Solum forward and opens
-  // the list, where each notice leads to its own view.
-  useEffect(()=>nativeNotices.onTap(()=>{ setOpen(true); setPopup([]); void showWindow() }),[])
+  // The system notification says nothing of the notice, but this window knows which ones it was shown for. One that is still
+  // there is opened at once. For several, or one that is over or of another workspace, the list is.
+  const tapped = useRef<(about:readonly string[])=>void>(undefined)
+  tapped.current = about => {
+    const notice = about.length===1 ? notices.find(({id})=>id===about[0]) : undefined
+    if (notice) follow(notice); else { setOpen(true); setPopup([]) }
+    void showWindow()
+  }
+  useEffect(()=>nativeNotices.onTap(about=>tapped.current?.(about)),[])
   useEffect(()=>{ void load() },[fresh])
   useEffect(()=>{ mounted.current=true; return ()=>{ mounted.current=false; ++asked.current; clearTimeout(timer.current) } },[])
   // When the connection comes back after a failed look, try again at once instead of waiting out the backoff.
@@ -193,7 +205,11 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   },[open])
   function follow(notice:Notice) {
     if (notice.kind==='forest_ask') openedAsk.set(notice.agentId)
-    setOpen(false); setPopup([]); if(notice.kind==='meeting_summary'||notice.kind==='task_ended')go(pages[notice.kind],notice.recordId);else go(pages[notice.kind])
+    setOpen(false); setPopup([]); if(notice.kind==='meeting_summary'||notice.kind==='task_ended')go(pages[notice.kind],notice.recordId)
+    // One run is what the notice is about. Several are in the list of the Scheduler.
+    else if(notice.kind==='jobs_late'&&notice.jobs.length===1)go('Scheduler',notice.jobs[0].run,notice.jobs[0].id)
+    else if('run' in notice)go('Scheduler',notice.run,notice.job.id)
+    else go(pages[notice.kind])
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])
     // Before the settings are drawn, which look for it then.

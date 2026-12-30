@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS agent_history_records (
   digest TEXT NOT NULL,
   redactions INTEGER NOT NULL DEFAULT 0,
   handed_at TEXT,
+  project TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (receipt, record_id)
 );
 CREATE INDEX IF NOT EXISTS idx_agent_history_records_order ON agent_history_records(receipt, position);
@@ -41,6 +42,11 @@ CREATE TABLE IF NOT EXISTS agent_history_imported (
   digest TEXT NOT NULL,
   receipt TEXT NOT NULL,
   imported_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_history_runs (
+  receipt TEXT PRIMARY KEY REFERENCES agent_history_imports(receipt) ON DELETE CASCADE,
+  state TEXT NOT NULL,
+  run TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_agent_history_imported_digest ON agent_history_imported(digest);
 `;
@@ -71,6 +77,8 @@ export interface StagedAgentRecord {
   locator: string;
   digest: string;
   redactions: number;
+  /** The folder that the program worked in, or "". */
+  project: string;
 }
 
 export interface StoredAgentRecord extends StagedAgentRecord {
@@ -101,19 +109,28 @@ export class AgentHistoryStore {
   }
 
   addRecord(receipt: string, position: number, record: StagedAgentRecord): void {
-    this.sqlite.prepare(`INSERT INTO agent_history_records (receipt, position, record_id, provider, session_id, at, role, text, locator, digest, redactions, handed_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`)
-      .run(receipt, position, record.recordId, record.provider, record.sessionId, record.at, record.role, record.text, record.locator, record.digest, record.redactions);
+    this.sqlite.prepare(`INSERT INTO agent_history_records (receipt, position, record_id, provider, session_id, at, role, text, locator, digest, redactions, project, handed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`)
+      .run(receipt, position, record.recordId, record.provider, record.sessionId, record.at, record.role, record.text, record.locator, record.digest, record.redactions, record.project);
   }
 
   /** The next records of the frozen batch that were not handed over yet, in their fixed order. */
   pending(receipt: string, limit: number): StoredAgentRecord[] {
-    const rows = this.sqlite.prepare(`SELECT position, record_id, provider, session_id, at, role, text, locator, digest, redactions, handed_at
-      FROM agent_history_records WHERE receipt = ? AND handed_at IS NULL ORDER BY position LIMIT ?`).all(receipt, limit) as Record<string, unknown>[];
+    return this.rows("receipt = ? AND handed_at IS NULL ORDER BY position LIMIT ?", receipt, limit);
+  }
+
+  /** All that was said in one folder, in the fixed order. */
+  ofProject(receipt: string, project: string): StoredAgentRecord[] {
+    return this.rows("receipt = ? AND project = ? AND role <> 'tool' ORDER BY position", receipt, project);
+  }
+
+  private rows(where: string, ...values: (string | number)[]): StoredAgentRecord[] {
+    const rows = this.sqlite.prepare(`SELECT position, record_id, provider, session_id, at, role, text, locator, digest, redactions, project, handed_at
+      FROM agent_history_records WHERE ${where}`).all(...values) as Record<string, unknown>[];
     return rows.map((row) => ({
       position: row.position as number, recordId: row.record_id as string, provider: row.provider as AgentHistoryProvider, sessionId: row.session_id as string,
       at: row.at as string, role: row.role as StagedAgentRecord["role"], text: row.text as string, locator: row.locator as string,
-      digest: row.digest as string, redactions: row.redactions as number, handedAt: (row.handed_at as string | null) ?? null,
+      digest: row.digest as string, redactions: row.redactions as number, project: row.project as string, handedAt: (row.handed_at as string | null) ?? null,
     }));
   }
 
@@ -138,6 +155,12 @@ export class AgentHistoryStore {
   /** Whether a record with this stable ID or this scoped content digest was handed over before, in this workspace. */
   imported(recordId: string, digest: string): boolean {
     return !!this.sqlite.prepare("SELECT 1 FROM agent_history_imported WHERE record_id = ? OR digest = ? LIMIT 1").get(recordId, digest);
+  }
+
+  /** Takes a batch out with all that is known of it, so that the same records can come in again. */
+  forget(receipt: string): void {
+    this.sqlite.prepare("DELETE FROM agent_history_imported WHERE receipt = ?").run(receipt);
+    this.sqlite.prepare("DELETE FROM agent_history_imports WHERE receipt = ?").run(receipt);
   }
 
   counts(receipt: string): { total: number; handed: number; remaining: number } {
