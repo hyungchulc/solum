@@ -158,22 +158,6 @@ export class Notices {
     });
   }
 
-  /** Tasks that Solum ran in the background. One that the user has cancelled, or whose unclear end they have looked at, is no news, and neither is one that is in the trash. */
-  private tasks(now: Date): Fresh[] {
-    const { sqlite } = this.db;
-    if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_api_starts'").get()) return [];
-    return sqlite.prepare(
-      `SELECT s.run_id, s.state, s.finished_at, r.id, r.title,
-         (SELECT COUNT(*) FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state IN ('failed', 'held')) AS failed,
-         (SELECT COUNT(*) FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state = 'cancelled') AS cancelled
-       FROM task_api_starts s JOIN task_admissions a ON a.id = s.run_id JOIN records r ON r.id = a.record_id AND r.type = 'task'
-       WHERE s.finished_at >= ? AND s.reconciled_at IS NULL AND s.state <> 'running'`,
-    ).all(new Date(now.getTime() - TASK_FOR_MS).toISOString()).flatMap((row): Fresh[] => {
-      const outcome = row.state === "uncertain" ? "unclear" : row.failed ? "failed" : row.cancelled ? undefined : "done";
-      return outcome ? [{ id: `task:${row.run_id}`, kind: "task_ended", at: row.finished_at as string, recordId: row.id as string, title: row.title as string, outcome }] : [];
-    });
-  }
-
   /** What an agent over MCP wants to change, which ends by itself after an hour, and what a stop has left unclear. That is news also to who has seen the question. */
   private agentChanges(now: Date): Fresh[] {
     const asks = new AgentAsks(this.db, () => now.getTime());
