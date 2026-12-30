@@ -61,7 +61,7 @@ function useWords(memory:MemorySystemKind) {
       }
       case 'meeting_summary': return {title:t('Meeting summary saved on this computer'),detail:notice.title}
       case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
-        detail:notice.title+(notice.outcome==='unclear'?' · '+t('Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
+        detail:notice.title+(notice.outcome==='unclear'?' · '+t(notice.cutOff?'Solum stopped while it ran. It may have done a part of its work. Open it to see what is known.':'Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
       case 'stopped': return {title:t('Solum stopped unexpectedly'),detail:notice.work.length?t('Cut off: {work}',{work:notice.work.map(work=>workName(work,t)).join(', ')}):t('Nothing was cut off.')}
       case 'job_failed': return {title:t('{job} failed',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)}),detail:notice.summary}
       case 'job_done': return {title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
