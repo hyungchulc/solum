@@ -12,6 +12,7 @@ import { assistantIdentity } from '../../../../packages/core/src/settings/assist
 import { useUploads } from './uploads'
 import { HomeModelControls,availabilityOfChoice,providerOfChoice } from './HomeModelControls'
 import { useLearnChoice } from './LearnConsent'
+import { VoiceInput } from './VoiceInput'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
@@ -249,6 +250,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             }}/>
             <button type="button" className="btn !px-2" disabled={preparing||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} disabled={!canonical.ready||preparing||canonical.conflict} change={selection=>canonical.editDraft(selection)} learn={learn}/>
+            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={preparing} onDevice={onDevice}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
@@ -256,7 +258,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {onDevice&&<span className="home-privacy-note">{t('This Home chat stays on this computer.')}</span>}
           {/* Only the way to Setup. What is written here, its files, its model and its privacy stay as they are. */}
           {withoutAi&&!(last&&isNoAi({reply:last.text,modelUsed:last.model}))&&<span role="status">{t(!others?NO_AI_TEXTS.none:alone?NO_AI_TEXTS.picked:'None of the models Auto may ask is available.')}{openSetup&&<> <button type="button" className="btn" onClick={openSetup}>{t('Connect an AI')}</button></>}</span>}
-          {!modelAvailable&&!withoutAi&&<span role="status">{t('This model is not available now. Choose another one here. What you wrote stays.')}</span>}
+          {!modelAvailable&&!withoutAi&&<span role="status">{t(!sharedPick&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</span>}
           {(!empty||web||tools||onDevice)&&<details className="home-context-details"><summary>{t('Context & privacy')}{web&&<span> · {t('Web allowed')}</span>}{tools&&<span> · {t('Tools allowed')}</span>}</summary>
             {!empty&&!alone&&<p>{t(withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
             {onDevice&&<p>{t('Manage new chats in Settings, Privacy & Security.')}</p>}
@@ -383,13 +385,14 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={effort} disabled={busy} change={selection=>{ if(Object.hasOwn(selection,'modelId')) selectModel(selection.modelId??''); if(Object.hasOwn(selection,'effort')) setEffort(selection.effort) }} learn={learn}/>
+            <VoiceInput data={data} refresh={refresh} field={composer} draft={draft} setDraft={setDraft} send={locked?undefined:send} visible={visible} disabled={busy} onDevice={onDevice}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
         <div className="home-composer-notices">
           <span className="home-privacy-note" role="status"><VenetianMask size={14} aria-hidden="true"/> {t('Incognito')} · {t('This chat is only in the memory of solumd until you leave incognito.')}</span>
           {keeps&&<span role="status">{t('{model} can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.',{model:modelName(model)})}</span>}
-          {!modelAvailable&&!keeps&&<span role="status">{t('This model is not available now. Choose another one here. What you wrote stays.')}</span>}
+          {!modelAvailable&&!keeps&&<span role="status">{t(!picked&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</span>}
           {!session.reads&&<span>{t('Off, a chat gets only what you write and attach in it, and your rules. This holds for the whole time that Solum is incognito.')}</span>}
           {!empty&&!keeps&&<p>{t('Of each request, Solum notes only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended. What the provider of the model keeps is its own matter.')}</p>}
         </div>

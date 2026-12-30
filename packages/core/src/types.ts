@@ -241,6 +241,24 @@ export interface MemoryExportEntry {
   updatedAt: string;
 }
 
+/**
+ * What a memory can do and what is known of it, so that somebody can choose. What nobody has told Solum is "unknown", never left out.
+ * A text in `says` comes from a plugin itself, in its own words, and Solum has not checked it.
+ */
+export interface MemoryAbout {
+  /** Who finds pages: Solum in the way that the settings say, or the memory itself. */
+  search: "solum" | "own" | "unknown";
+  pages: "edit" | "read";
+  /** Whether Solum shows where the links between pages lead. */
+  links: boolean;
+  /** Whether pages can be copied to another memory and exported. */
+  copy: boolean;
+  /** How long something stays. */
+  keeps: "until-changed" | "own-rules" | "unknown" | { says: string };
+  /** What leaves this computer because of the memory itself, apart from what a model gets for an answer. */
+  outside: "nothing" | "unknown" | { says: string | false };
+}
+
 export interface MemoryAdapterStatus {
   kind: MemorySystemKind;
   /** Set for a memory plugin. */
@@ -259,6 +277,19 @@ export interface MemoryAdapterStatus {
   pluginDir?: string;
   /** Why a memory gives no answers at the moment. */
   problem?: string;
+  /** Missing for one that is not loaded, such as a plugin in safe mode. */
+  about?: MemoryAbout;
+}
+
+/** What copying pages from one memory to another would do. */
+export interface MemoryCopyPreview {
+  pages: number;
+  /** Those that are there already with the same text. Nothing happens to them. */
+  same: number;
+  /** Those that get a number, because another page has their name. */
+  renamed: number;
+  /** Stands for exactly these pages and what is there. */
+  digest: string;
 }
 
 export interface PageMark { /** Of the text. */ hash: string; /** What the file had when it was read. */ stamp?: string }
@@ -322,6 +353,8 @@ export interface MemoryAdapter {
   /** Lists of proposals that could not be read any more. Each was kept, and a new one was begun. */
   damagedStates?(): Promise<{ file: string; at: string }[]>;
   exportEntries(): Promise<MemoryExportEntry[]>;
+  /** What `importEntries` would do with these. Writes nothing. */
+  previewImport?(entries: MemoryExportEntry[]): Promise<Omit<MemoryCopyPreview, "pages">>;
   importEntries(entries: MemoryExportEntry[], actor: string): Promise<{ imported: number }>;
   /** Refresh one importer-owned capture page, never overwriting a locally edited page. */
   upsertImportedCapture?(entry: MemoryExportEntry, previousPageHash?: string, copiedPageHashes?: string[]): Promise<string>;
@@ -335,6 +368,8 @@ export type SchedulerJobType =
   | "benchmark_eval"
   | "backup"
   | "reprise_sync"
+  /** A prompt of the user at set times. See scheduler/ownJobs.ts. */
+  | "own"
   /** Brought by an app plugin, which also runs it. */
   | "app_plugin"
   | "custom";
@@ -522,6 +557,12 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
+    /** What is spoken into the message field of a chat. Empty is the language of the captions, and without one that of the app. */
+    voiceLanguage: "" | CaptionLanguage;
+    /** Letting go of the microphone button of a chat also sends the message. */
+    voiceSendOnRelease: boolean;
+    /** Voice input may use a speech recognition that cannot promise to keep the sound on this computer. */
+    voiceElsewhere: boolean;
     /** False until the user finishes the first-run Setup. A new workspace opens Setup by itself until then. */
     onboardingCompleted: boolean;
   };

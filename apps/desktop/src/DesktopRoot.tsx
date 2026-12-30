@@ -11,6 +11,8 @@ import { NativeTimelineWindow } from './components/NativeTimelineWindow'
 import {isNativeQuickAskWindow} from './nativeQuickAsk'
 import { isImeEvent } from './commandPalette'
 import { useI18n } from './i18n'
+import { isCaptionsOverlay } from './captionsOverlay'
+import { CaptionsOverlay } from './components/CaptionsOverlay'
 import { publishTrayLabels,trayLabels } from './nativeTray'
 
 function WorkspaceRoot() {return isNativeTimelineWindow()?<NativeTimelineWindow/>:isNativeCaptureWindow() ? <NativeQuickCaptureWindow/> : <App/>}
@@ -43,8 +45,10 @@ function ManagedRoot() {
 export function DesktopRoot() {
   const {t,locale}=useI18n()
   useEffect(()=>{
-    if (!isNativeQuickCapture() || isNativeCaptureWindow() || isNativeTimelineWindow()) return
+    if (!isNativeQuickCapture() || isNativeCaptureWindow() || isNativeTimelineWindow() || isCaptionsOverlay()) return
     void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
   },[locale,t])
+  // It has no connection of its own, so there is none to wait for.
+  if (isCaptionsOverlay()) return <CaptionsOverlay/>
   return usesManagedDaemon()?<ManagedRoot/>:<WorkspaceRoot/>
 }
