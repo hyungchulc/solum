@@ -3,6 +3,7 @@ import { ShieldOff } from 'lucide-react'
 import type { Permission, PermissionList, PermissionLogEntry } from '../api'
 import { formatNumber, intlLocale, useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
+import { everyModel } from '../modelChoice'
 import { nativeNotices } from '../nativeNotices'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
@@ -48,7 +49,7 @@ const TOLD: readonly Kind[] = ['folder', 'plugin', 'forest', 'models', 'agents-w
 const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 
 function useTexts(data: ViewProps['data']) {
-  const { t, locale } = useI18n(), model = (id: string) => data.models.find(known => known.id === id)?.name ?? id
+  const { t, locale } = useI18n(), model = (id: string) => everyModel(data).find(known => known.id === id)?.name ?? id
   /** Of a change that an agent over MCP asked for. The log has a job by its id. */
   const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target
   const title = (item: Pick<Item, 'kind' | 'name'>) => TITLES[item.kind] ? t(TITLES[item.kind]!) : item.name

@@ -144,7 +144,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
         {localOnly&&<span className="muted">{t('Only on this computer')}</span>}
         <button type="submit" className="btn primary" disabled={!ready||!available||needsYes||pending||sending||conflict||!!(snapshot?.active&&snapshot.active.phase!=='interrupted')||!!snapshot?.queue.length||!draft.value.trim()}>{t('Ask')}</button>
       </div>
-      {models&&model&&!available&&<p className="muted" role="status">{t(model==='solum-local'?'Connect a language model to ask your assistant. See Help under “Connect a model”.':'This model is not available now. Choose another one here. What you wrote stays.')}</p>}
+      {models&&model&&!available&&<p className="muted" role="status">{t(model==='solum-local'?'Connect a language model to ask your assistant. See Help under “Connect a model”.':!draft.modelId&&model===defaultModel?'The default model from Settings is not available now. Choose another one here, or change it in Settings → Models. What you wrote stays.':'This model is not available now. Choose another one here. What you wrote stays.')}</p>}
       {model&&available&&needsYes&&<p className="muted" role="status">{t('{model} may learn from what you send. Choose it in Home first, where you can agree to that. What you wrote stays.',{model:friendly(model)})}</p>}
       {modelError&&<p role="alert">{modelError}</p>}
       {saving&&<span role="status" className="muted">{t('Saving…')}</span>}

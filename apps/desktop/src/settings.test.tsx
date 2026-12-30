@@ -260,7 +260,7 @@ describe('Settings window integration',()=>{
     expect(screen.queryByRole('combobox',{name:/Claude.*auth/})).toBeNull()
     fireEvent.click(screen.getByRole('radio',{name:'Auto'}));await saved()
     const choices=[...(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).options].map(option=>option.value)
-    expect(choices.sort()).toEqual(['codex','ollama/small','solum-local'])
+    expect(choices.sort()).toEqual(['__no_ai__','codex','ollama/small'])
     const legacy=(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).selectedOptions[0]
     expect(legacy.textContent).toBe('No model');expect(legacy.disabled).toBe(true)
     expect(screen.queryByRole('option',{name:'Solum Local'})).toBeNull()
@@ -268,6 +268,39 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Move Claude up'}));await saved()
     expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})
     expect(stored.models.providerPriority[0]).toBe('claude')
+  })
+  it('holds an exact version and Fast as the default, only where the program offers them, and never puts another one in place of one that is gone',async()=>{
+    const row=(model:string,fast?:'fast')=>({id:['codex',model,fast].filter(Boolean).join('/'),provider:'codex',model,serviceTier:fast,name:model+' (Codex)',kind:'cli' as const,available:true,note:''})
+    const exact=[row('fixture-one'),row('fixture-one','fast'),row('fixture-two')]
+    const open=(named=exact)=>{const data=fixture();return render(<SettingsModal data={{...data,homeModels:[...data.models,...named]}} initialTab="models" close={vi.fn()} onSettings={vi.fn()}/>)}
+    const box=(name:string)=>screen.getByRole('combobox',{name}) as HTMLSelectElement,fast=()=>screen.queryByRole('button',{name:'Fast mode'})
+    const page=open()
+    expect(box('Default provider').closest('[role="group"]')?.getAttribute('aria-label')).toBe('Default provider')
+    expect(screen.queryByRole('combobox',{name:'Model version'})).toBeNull()
+    select('Default provider','codex');await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex'))
+    expect([...box('Model version').options].map(option=>option.value)).toEqual(['','codex/fixture-one','codex/fixture-two'])
+    // How long to think is one setting for every model, right below.
+    expect(screen.queryByRole('combobox',{name:'Thinking'})).toBeNull();expect(box('Reasoning effort')).toBeTruthy()
+    expect(fast()).toBeNull()
+    select('Model version','codex/fixture-two');await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex/fixture-two'))
+    expect(fast()).toBeNull()
+    select('Model version','codex/fixture-one');await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex/fixture-one'))
+    fireEvent.click(fast()!)
+    expect(screen.getByRole('group',{name:'Turn on Fast mode?'}).textContent).toContain('may use your subscription limits faster')
+    expect(stored.models.defaultProvider).toBe('codex/fixture-one')
+    fireEvent.click(screen.getByRole('button',{name:'Turn on Fast mode'}));await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex/fixture-one/fast'))
+    expect(fast()!.getAttribute('aria-pressed')).toBe('true')
+    // Roles take no exact version.
+    expect([...box('Coding').options].some(option=>option.value.startsWith('codex/'))).toBe(false)
+    expect(screen.queryByText(/The default model is not available now/)).toBeNull()
+    page.unmount();vi.mocked(api.updateSettings).mockClear()
+    // The provider has taken Fast away.
+    open([row('fixture-one')])
+    expect(screen.getByText(/The default model is not available now\. No other model answers in its place/)).toBeTruthy()
+    expect(box('Default provider').selectedOptions[0].textContent).toBe('codex/fixture-one/fast · Unavailable')
+    expect(stored.models.defaultProvider).toBe('codex/fixture-one/fast');expect(api.updateSettings).not.toHaveBeenCalled()
+    select('Default provider','codex');await waitFor(()=>expect(stored.models.defaultProvider).toBe('codex'))
+    expect(screen.queryByText(/The default model is not available now/)).toBeNull()
   })
   it('lets Auto ask a new program only after you add it, says what it does with a message, and takes it off again',async()=>{
     const learns='Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.'

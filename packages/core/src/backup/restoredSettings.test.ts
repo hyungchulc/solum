@@ -98,6 +98,8 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ["models.defaultProvider", "codex", "solum-local", "solum-local"], ["models.defaultProvider", "solum-local", "codex", "solum-local"], ["models.defaultProvider", "codex", "claude", "claude"],
   // By its name alone nobody knows where it runs.
   ["models.defaultProvider", "ollama/big-cloud", "claude", "claude"], ["models.defaultProvider", "ollama", "claude", "ollama"],
+  // An exact version and Fast are another model too, so a restore neither turns Fast on nor changes the version.
+  ["models.defaultProvider", "codex/a/fast", "codex/a", "codex/a"], ["models.defaultProvider", "codex/a/fast", "solum-local", "solum-local"],
   ...[["wait", "wait", "wait"], ["local", "local", "local"], ["wait", "tell", "tell"], ["tell", "wait", "tell"], ["wait", "local", "tell"], ["local", "wait", "tell"]].map((all) => ["models.whenOffline", ...all] as [string, unknown, unknown, unknown]),
   ["models.providerPriority", ["codex", "claude", "ollama"], ["ollama", "claude"], ["ollama", "claude"]], ["models.providerPriority", ["ollama"], ["codex", "ollama"], ["ollama"]],
   ["models.taskOverrides", { coding: "codex", chat: "ollama" }, { chat: "claude", analysis: "grok" }, { chat: "ollama", coding: "", analysis: "grok", quick_lookup: "", summary: "", writing: "", local_private: "" }],
