@@ -298,6 +298,12 @@ describe('the record form',()=>{
     expect(await move(meeting,'Due date','2026-12-31','task')).toEqual({type:'task',dueAt:at(31,0),startAt:null,endAt:null})
     expect(await move(meeting,'Event date','')).toEqual({startAt:null,endAt:null})
     expect(await move({},'Due date','2026-12-31')).toEqual({dueAt:'2026-12-31'})
+    // A time is one more thing that the date can have. An event goes on for as long as before.
+    expect(await move({dueAt:'2026-12-29'},'Time (optional)','17:30')).toEqual({dueAt:at(29,17)})
+    expect(await move({dueAt:at(29,17)},'Time (optional)','')).toEqual({dueAt:'2026-12-29'})
+    expect(await move(meeting,'Time (optional)','23:30')).toEqual({startAt:at(29,23),endAt:at(30,1)})
+    expect(await move(meeting,'Time (optional)','')).toEqual({startAt:'2026-12-29',endAt:null})
+    expect(await move({type:'event',startAt:'2026-12-29',endAt:'2026-12-31'},'Time (optional)','09:30')).toEqual({startAt:at(29,9)})
   })
   it('does not let the details of a capture be changed, and makes a new record with notes and properties',async()=>{
     form(record('c',{type:'capture',properties:{appName:'Safari'}})); expect(screen.getByText('Safari')).toBeTruthy()
