@@ -141,6 +141,13 @@ it('shows on every page that it records, and why it does not any more', async ()
   const none = { step: 'off' as const, ms: 0, keptMs: 0, quiet: false, waiting: false, problem: new Error('No microphone was found.'), lostMs: 61_000 }
   get.mockReturnValue(none); render(<><RecordingBar/><RecordingProblem/></>)
   expect([screen.queryByRole('group'), screen.getByRole('alert').textContent]).toEqual([null, 'No microphone was found. The last 01:01 may be missing.Close'])
+  // The microphone gave nothing for a while. Nothing else went wrong, and it is said all the same.
+  cleanup(); const seen = vi.spyOn(recorder, 'seen').mockReturnValue(undefined)
+  get.mockReturnValue({ ...none, problem: undefined, lostMs: undefined, gapMs: 61_000 }); render(<RecordingProblem/>)
+  expect(screen.getByRole('alert').textContent).toBe('The microphone gave nothing for 01:01, such as while the computer slept. That time is not in the recording.Close')
+  fireEvent.click(button('Close')); expect(seen).toHaveBeenCalledTimes(1)
+  cleanup(); get.mockReturnValue({ ...states, quiet: false, gapMs: 61_000 }); render(<><RecordingBar/><RecordingProblem/></>)
+  expect([screen.getByRole('status').textContent, screen.queryByRole('alert')]).toEqual(['Recording · 01:01 of this recording is missing.', null])
 })
 
 describe('a summary', () => {
