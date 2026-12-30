@@ -24,7 +24,6 @@ const mailPreflightText:Record<MailReadPreflight,MessageKey>={
 const deferred=[
   {name:'Mail',note:'Mail requires a separate scoped mailbox or Apple Automation integration.'},
   {name:'Messages',note:'Messages requires a separate verified integration. Solum does not read the Messages database.'},
-  {name:'Notes',note:'Notes requires a separate verified integration.'},
 ] as const satisfies readonly {name:MessageKey;note:MessageKey}[]
 const canVerify=(row:ApplePermissionRow)=>row.service!=='location'&&row.service!=='photos'&&!row.pending&&(row.permission==='allowed'||(row.service==='contacts'&&row.permission==='limited'))
 export function AppleConnections({client=appleConnectionClient}:{client?:AppleConnectionClient}) {
