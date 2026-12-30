@@ -509,13 +509,13 @@ function googleAccountRequest<T>(path:string,method:ManagedMethod='GET',body?:un
 
 export const api = {
   sidebarLayout: (signal?:AbortSignal) => request<unknown>('layouts/sidebar','GET',undefined,signal),
-  dashboardLayout: (signal?:AbortSignal) => request<{layout:unknown}>('layouts/dashboard','GET',undefined,signal),
   resetSidebarPreset: (presetId:import('../../../packages/core/src/settings/layoutPresets').LayoutPresetId,signal?:AbortSignal) => request<unknown>('layouts/sidebar/reset','POST',{presetId},signal,ASKED),
   dashboardSummary: (signal?:AbortSignal) => request<DashboardSummary>('dashboard/summary','GET',undefined,signal),
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
   previewChats: ({workspace,source}:ChatsToImport) => request<{preview:ChatPreview}>('chats/preview','POST',{workspace,...source}),
   importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
   /** Does what the preview with this receipt showed, or nothing. */
+  dashboardLayout: (signal?:AbortSignal) => request<{layout:unknown}>('layouts/dashboard','GET',undefined,signal),
   importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
   /** Into a new folder on this computer, or as a zip. */
   exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>

@@ -711,7 +711,7 @@ export default function App() {
           {beside&&<header className="chat-beside-heading"><AssistantAvatar icon={identity.assistantIcon} size={18}/><strong className="truncate" dir="auto">{homeName}</strong>
             <button type="button" className="icon" aria-label={t('Open the whole chat')} title={t('Open the whole chat')} onClick={()=>{setChatBeside(false);showView('Home',true)}}><Maximize2/></button>
             <button type="button" className="icon" aria-label={t('Close the chat')} title={t('Close the chat')} onClick={closeBeside}><X/></button></header>}
-          <HomeView {...props} aside={beside} onSend={()=>{if(beside){setChatBeside(false);showView('Home');toComposer()}}} inspectorOpen={inspectorOpen} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openModelSettings={()=>setSettingsTab('models')} openSetup={()=>setSetup('connect')}/>
+          <HomeView {...props} onSend={()=>{if(beside){setChatBeside(false);showView('Home');toComposer()}}} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openModelSettings={()=>setSettingsTab('models')} openSetup={()=>setSetup('connect')}/>
           </div>
           {page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')}
             go={(next,recordId)=>{if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}

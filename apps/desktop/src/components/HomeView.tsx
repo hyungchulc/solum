@@ -40,8 +40,6 @@ type HomeProps = ViewProps & {
   activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void;openModelSettings?:()=>void
   /** Setup at the step where an AI is chosen. */
   openSetup?:()=>void
-  /** Beside the first screen instead of alone. What that one shows already is left out here. */
-  aside?:boolean
   /** Right when a message is on its way. */
   onSend?:()=>void
 }
@@ -53,7 +51,7 @@ export function HomeView(props: HomeProps) {
 }
 
 /** The one shared Home conversation, saved in One DB. */
-function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openModelSettings,openSetup,aside,onSend}:HomeProps) {
+function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,openInspector,activity,openTaskRecord,openModelSettings,openSetup,onSend}:HomeProps) {
   const api = useApi()
   const hasInspector = !!inspector && inspectorOpen !== false
   const { t, locale } = useI18n()
@@ -263,7 +261,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
         </div>}
       </div>
     {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/><DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>{visible&&<DashboardSummaryDisclosure key={data.workspaceKey} workspaceKey={data.workspaceKey}/>}</>,inspector)}
-    {visible&&!aside&&!hasInspector&&<HomeDashboardFallback workspaceKey={data.workspaceKey}>
+    {visible&&!hasInspector&&<HomeDashboardFallback workspaceKey={data.workspaceKey}>
       <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
       <DashboardPicker boards={allBoards} records={data.records} selectedId={dashboardId} onSelectedChange={setDashboardId}/>
     </HomeDashboardFallback>}
@@ -277,7 +275,7 @@ type IncognitoSession = NonNullable<Bootstrap['incognito']['session']>
  * the shared conversation is not written, and files are uploaded into the memory of solumd only. A program that can keep a history
  * of its own (anything but Claude and Codex) gets nothing here.
  */
-function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,activity,openTaskRecord,openModelSettings,openSetup,session,aside,onSend}:HomeProps & {session:IncognitoSession}) {
+function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,inspector,inspectorOpen,activity,openTaskRecord,openModelSettings,openSetup,session,onSend}:HomeProps & {session:IncognitoSession}) {
   const api=useApi()
   // A hidden inspector cannot be the only route to the live dashboard in a narrow window.
   const hasInspector=!!inspector&&inspectorOpen!==false
@@ -396,7 +394,7 @@ function IncognitoHome({data,refresh,picked,defaultModel,selectModel,visible,ins
         </div>}
       </div>
     {hasInspector&&inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/></>,inspector)}
-    {visible&&!aside&&!hasInspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
+    {visible&&!hasInspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
       <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
     </Disclosure></div>}
   </div>

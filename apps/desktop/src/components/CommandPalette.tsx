@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
-  BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, LayoutDashboard, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus, Puzzle,
+  BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus, Puzzle,
   RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen, VenetianMask
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
@@ -9,6 +9,7 @@ import { useApi } from '../workspace'
 import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { settingsTabs } from './SettingsModal'
 import { AssistantAvatar } from './AssistantIdentity'
+import { LayoutDashboard } from 'lucide-react'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { helpTopics, type HelpPlace } from '../help'
 import { jobName } from '../i18n/jobLabels'
