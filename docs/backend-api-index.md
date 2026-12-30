@@ -106,7 +106,7 @@ window.
 | **#521** Connectors / Google Workspace / connection grants | 19 (`/api/connectors/*`, `/api/connection-grants/*`) | `connectors.ts`, `googleStatus.ts`, `drivePicker.ts`, `pickerConfig.ts`, `connectionGrants.ts` | #544, #548, #574, #587, #600 |
 | **#524** Memory Forest grants & proposal queue | 13 (`/api/forest-grants/*`, `/api/forest-proposals/*`) | `forestGrants.ts`, `forestProposals.ts` | #533, #564, #566 |
 | **#525** CLI permission presets | 9 (`/api/cli-permissions/*`) | `cliPermissions.ts` | #547, #562, #576, #606 |
-| **#527** New-model suggestions | 11 (`/api/models/suggestions/*`, `/api/models/providers/:id/mute`) | `modelUpdateRoutes.ts` | #536, #569, #584 |
+| **#527** New-model suggestions | 12 (`/api/models/suggestions/*`, `/api/models/providers/:id/mute`) | `modelUpdateRoutes.ts` | #536, #569, #584 |
 | **#159** Team retrieval policy & team search | 8 (`/api/team/*`) | `teamRbacRoutes.ts` | #594, #599, #605, #610 |
 | **#476** Local model deletion guard | 1 new route (`GET /api/models/local/:id/references`) + guard on existing `/api/local-models*` | `modelRoutes.ts`, `modelDeletionGuard.ts` | #597 |
 
@@ -253,6 +253,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/home/ask` | yes | write | — | #385 | Asks Home (the continuous assistant conversation) |
 | POST | `/api/home/calls/:id` | yes | write | — | #385 | Answers a pending Home tool call question |
 | DELETE | `/api/home/calls/:id` | yes | write | — | #385 | Drops a pending Home tool call |
+| POST | `/api/home/moment` | yes | write | — | #479 | Text of one timeline moment as a file for the shared draft; nothing is sent to a model |
 | POST | `/api/home/cancel` | yes | write | — | #385 | Cancels the running Home answer |
 | POST | `/api/home/reset` | yes | write | — | #385 | Resets the Home conversation |
 | POST | `/api/chat` | cond. | write | — | — | Legacy chat endpoint; if the body carries `sessionId` the request needs `X-Solum-Request: 1` (403 otherwise) |
@@ -273,7 +274,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/chats/preview` | — | read | — | — | Previews a ChatGPT/Claude export import |
 | POST | `/api/chats/import` | — | write | — | — | Imports chats from an export |
 
-### 3.6 Local models (#231, #476) & new-model suggestions (#527) (19)
+### 3.6 Local models (#231, #476) & new-model suggestions (#527) (20)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -290,9 +291,10 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | Removes the key and stops what runs with it |
 | POST | `/api/model-keys/:vendor/check` | yes | write | no secrets | **#516** | Reads the list of models with the key. No model is asked |
 | PUT | `/api/model-keys/:vendor/models` | yes | write | no secrets | **#516** | `{ models }`: which of them Solum may ask |
-| GET | `/api/models/suggestions` | — | read (records) | — | **#527** · #536 | Runs the free-metadata check (CLI presence, OpenCode list, Ollama tags — no model request) and returns new-model suggestions with `comparison` against the current default and `changedFields`. **Records the snapshot in `model-updates.json` when the workspace key header is sent** (`stored: true`); without it nothing is stored |
+| GET | `/api/models/suggestions` | — | read (records) | — | **#527** · #536 | Runs the free-metadata check (CLI presence, OpenCode list, the model file of Codex, the help of Claude Code, Ollama tags — no model request) and returns new-model suggestions with `comparison` against the current default and `changedFields`. **Records the snapshot in `model-updates.json` when the workspace key header is sent** (`stored: true`); without it nothing is stored |
 | GET | `/api/models/suggestions/summary` | — | read | — | **#527** · #569 | Same check but **never records** it: counts by provider, `requiresConsent`, `mutedProviders`, `baseline`, `checkedAt` — safe for a polling badge |
 | GET | `/api/models/suggestions/state` | — | read | — | **#527** · #584 | Stored decisions: ignored / dismissed / snoozed (with `expired`) and muted providers; reads the file only |
+| POST | `/api/models/suggestions/use` | **yes** | write | — | **#527** | Puts the model where the body says: `{ provider, modelId, fingerprint, from, to, places }`, as the app has shown it. 409 when the model is not listed so any more or something else stands in these places; changes the default model or these roles and nothing else; audited; returns `settings` |
 | POST | `/api/models/suggestions/ignore` | — | write | — | **#527** · #536 | Never ask about `{ provider, modelId, fingerprint }` again (needs workspace key, 409 on mismatch) |
 | POST | `/api/models/suggestions/dismiss` | — | write | — | **#527** · #536 | Stays quiet for that version/fingerprint |
 | POST | `/api/models/suggestions/dismiss-all` | — | write | — | **#527** · #569 | Dismisses the named `suggestions` list (1–200) in one atomic write |
@@ -510,11 +512,16 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/team/rbac/evaluate` | **yes** | pure | no secrets | **#159** · #599, #610 | Dry run of the gate: `{ policy?, principal? \| personId?, items }` (≤ 100 items, each `{ id, path?, tags? }`) → `{ results: [{ id, allowed, reason }], allowedCount, deniedCount, policySource: "provided" \| "stored" \| "none" }`. Stores/changes/audits nothing, reads no document or page and (since #610) installs no team schema on any read path |
 | POST | `/api/team/search` | **yes** | write | — | **#159** · #605 · #607 | Local owner's **search-as preview** through the real `team.ask(caller)` path, behind the managed exact-workspace owner request (`taskAuthorized`, #607): `{ personId, query, limit? }` (default 10, clamped 1–50) → `{ hits, heldCount, policyId, policyRevision }`. The person's first verified channel identity opens the question (agent `team_search_preview`) and one `security_audit` row (`team_search_preview`, actor `workspace_owner`) names the simulated person, policy revision and exact returned ids; a switched-off/unlinked person reads as nobody and gets nothing. `heldCount` only — never an id, title, path or text of what was held back. 403 unproven, 409 personal workspace, 404 unknown person. **Not a member-facing authenticated API** — see §4.2 |
 
-### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (58)
+### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (63)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/scheduler` | — | read | — | — | Scheduler status: jobs, time zone, pause |
+| GET | `/api/scheduler/own` | — | read | — | #638 | The user's own jobs: prompt, model, times, what they read, where the answer goes |
+| POST | `/api/scheduler/own/preview` | — | read | — | #638 | `{ job }` → the job as it would be saved, its next three times and `yes`, which stands for exactly that; saves nothing |
+| POST | `/api/scheduler/own` | **yes** | write | — | #638 | `{ job, yes, proposalId? }` saves it; 409 when anything of it is not what `yes` stands for; one proposal makes one job |
+| PUT | `/api/scheduler/own/:id` | **yes** | write | — | #638 | `{ job, yes, version }` changes it |
+| DELETE | `/api/scheduler/own/:id?version=` | — | write | — | #638 | Deletes it with its history; the notes that it made stay |
 | GET | `/api/scheduler/:id/runs` | — | read | — | — | Runs of a job |
 | GET | `/api/scheduler/:id/runs/:run` | — | read | — | — | One run's detail |
 | GET | `/api/scheduler/:id/pipeline` | — | read | — | — | Pipeline view of a job |
@@ -524,7 +531,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/scheduler/:id/stop` | — | write | — | — | Stops the job's current run |
 | POST | `/api/scheduler/:id/toggle` | — | write | — | — | Enables/disables a job |
 | POST | `/api/scheduler/:id/schedule` | — | write | — | — | Changes a job's schedule / memory trigger |
-| POST | `/api/scheduler/:id/run` | — | write | — | — | Runs a job now. One of an app plugin (`app-plugin:<plugin>:<job>`) needs `X-Solum-Request: 1` |
+| POST | `/api/scheduler/:id/run` | own jobs | write | — | #638 | Runs a job now. One of an app plugin (`app-plugin:<plugin>:<job>`) needs `X-Solum-Request: 1` |
 | GET | `/api/permissions` | — | read | — | — | Permission center: everything that is allowed |
 | GET | `/api/permissions/log` | — | read | — | — | Permission log page (`before`, `limit` ≤ 200) |
 | POST | `/api/permissions/revoke` | yes | write | — | — | Takes permissions back |
@@ -629,8 +636,9 @@ revoke and decline).
    also never records, so poll it, not `suggestions`, for a badge.
 7. **`GET /api/models/suggestions` writes the snapshot.** It is the one "GET" in the suggestions group that
    records `model-updates.json` (and prunes expired snoozes) when the workspace header matches. A screen that
-   opens Settings → Models and calls it will consume the "new model" notice; the dashboard section calls
-   `summary` instead and records nothing.
+   opens Settings → Models calls it, and so does solumd once a day (`startModelLooks`). What it finds stays
+   `pending` and in the bell (`new_models` in `GET /api/notices`) until the user decides; the dashboard section
+   calls `summary` instead and records nothing.
 8. **Local model delete is two-step and exact.** `GET /api/local-models` must be called with the workspace header
    to receive a `generation` receipt (valid 120 s, bound to the endpoint); `POST /api/local-models/remove` must
    carry `{ endpoint, generation, model, digest, sizeBytes }` exactly as listed and the model must not be

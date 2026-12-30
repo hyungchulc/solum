@@ -83,6 +83,10 @@ export const RUN_TEXTS = [
   "Solum was stopped or could not go on in the middle of this run.",
   "This run was still going on when the backup was made that you restored.",
   "Finished steps: {done} of {all}.",
+  "It ran later than planned, because Solum was not running or had other work at that time.",
+  "The answer is a new note in One DB.",
+  "The memory could not be read, so the answer is without it.",
+  "Kept back because of words that you exclude, or because it looks like a secret: {count}.",
 ] as const;
 
 /** What there is to know about a kind of step in a scheduled run. See scheduler/steps.ts. */
@@ -326,6 +330,7 @@ export const ERROR_TEXTS = [
   "Maximum",
   // models/routing.ts
   "It is no longer in your list.",
+  "This moment has no text to ask about.",
   "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",
   "It is not available.",
@@ -679,6 +684,14 @@ export const ERROR_TEXTS = [
   "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.",
   "A quote in the command is not closed.",
   "Give it a name with 80 characters at most.",
+  "Choose a day and a time for the single run.",
+  "Your own job can run at most once every {count} minutes.",
+  "Choose a note or a notice for the answer.",
+  "That time is over or never comes. Choose another one.",
+  "You can have {count} jobs of your own at most. Delete one that you no longer need.",
+  "Stale yes: the job or its next times are not the ones that you saw any more, so nothing was saved. Look at it again.",
+  "Stale job: it was changed or deleted somewhere else meanwhile, so nothing was changed from here. Look at it as it is now.",
+  "What the job had read was changed or deleted before it went out, so nothing was sent.",
   "This server is in the list already.",
   "Give the whole path of the folder.",
   "The forest asks something else first: {question}",
@@ -795,6 +808,8 @@ export const ERROR_TEXTS = [
   "Request body is too large.",
   "Solum has another workspace open now, so nothing was saved there.",
   "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.",
+  "This model is not offered as it was shown any more. Nothing was changed. Check again.",
+  "Your choice of models has changed since this was shown. Nothing was changed. Check again.",
   "Model discovery settings changed. Nothing was recorded. Check again.",
   // adapters/agentInbox.ts
   "Give the agent a name of at most {count} characters.",

@@ -54,7 +54,7 @@ beforeEach(async () => {
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on('data', part => { log += part })
   await vi.waitFor(() => { if (!log.includes('listening on')) throw new Error('solumd is not ready: ' + log) }, { timeout: 15_000, interval: 50 })
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => network(`http://127.0.0.1:${port}${path}`, { ...init, signal: undefined }))
-  await solumd('settings', 'PATCH', { general: { language: 'en', onboardingCompleted: true }, models: { routingMode: 'manual', defaultProvider: 'claude' } })
+  await solumd('settings', 'PATCH', { general: { language: 'en', onboardingCompleted: true, defaultLandingView: 'Home' }, models: { routingMode: 'manual', defaultProvider: 'claude' } })
   key = (await solumd<Bootstrap>('bootstrap')).workspaceKey
   act(() => initializeI18n().setPreference('en'))
 }, 20_000)
@@ -253,3 +253,14 @@ it('is switched in Settings, which say what is kept, and asks before it ends', a
   expect(await screen.findByText('Leave incognito and discard what is in it?')).toBeTruthy()
   expect((await solumd<{ incognito: Bootstrap['incognito'] }>('incognito')).incognito.session).toMatchObject({ reads: true })
 }, 20_000)
+
+it('shows on every page that private mode is on, and leads to its settings', async () => {
+  await open()
+  expect(screen.queryByTitle(/^Private mode is on/)).toBeNull()
+  await solumd('settings', 'PATCH', { privacy: { privateMode: true } })
+  await press('Refresh workspace')
+  const sign = await screen.findByTitle(/^Private mode is on/)
+  expect(sign.textContent).toBe('Private mode')
+  await click(sign)
+  expect(await screen.findByRole('heading', { name: 'Private mode' })).toBeTruthy()
+})
