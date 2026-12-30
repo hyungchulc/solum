@@ -415,7 +415,7 @@ describe("what this list goes by", () => {
   });
 
   /**
-   * The app says that Solum has added no login item, no shortcut that stays without it, and has changed no
+   * The app says that Solum is a login item only when its switch was turned on (login_item.rs in the Mac shell), has no shortcut that stays without it, and has changed no
    * configuration of other programs. When one of these fails, that is not true any more, or somebody has to look whether it is:
    * then add the new place to `findPlaces`, and change what the app says.
    */
