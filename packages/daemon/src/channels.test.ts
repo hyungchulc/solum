@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { fromEarlierDay, messengerSituation } from "./channelPlace.js";
 
@@ -104,7 +105,7 @@ const check = (signal = new AbortController().signal) => ctx.channels.run(signal
 async function fakeModel(search: Record<string, object>, answers: Record<string, string> = {}) {
   const bin = path.join(workspaceDir, "fake-bin"), log = path.join(workspaceDir, "fake-prompts");
   await mkdir(bin);
-  await writeFile(path.join(bin, "claude"), `#!${process.execPath}
+  runnable(path.join(bin, "claude"), `#!${process.execPath}
 const fs = require("node:fs"), prompt = fs.readFileSync(0, "utf8"), log = ${JSON.stringify(log)};
 fs.appendFileSync(log, JSON.stringify(prompt + "\\n" + process.argv.join(" ")) + "\\n");
 const question = /"question":"((?:[^"\\\\]|\\\\.)*)"/.exec(prompt)?.[1] ?? prompt.split("The message to answer:").at(-1), search = ${JSON.stringify(search)}, answers = ${JSON.stringify(answers)};
@@ -112,7 +113,7 @@ const word = Object.keys(search).find((one) => question.includes(one)), said = O
 const looked = prompt.includes('"observations":');
 const titles = [...prompt.matchAll(/\\[[RM]\\d\\] (.*?) \\((?:task|event|note|capture|project|memory)/g)].map((one) => one[1]);
 const result = word && !looked && prompt.includes('"question":') ? JSON.stringify(search[word]) : prompt.includes('"question":') ? JSON.stringify({ answer: said ? answers[said] : titles.length ? titles.join(", ") + " [R1]" : "Nothing found." }) : said ? answers[said] : "Plain answer";
-console.log(JSON.stringify({ type: "result", result }));`, { mode: 0o755 });
+console.log(JSON.stringify({ type: "result", result }));`);
   vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   updateSettings(ctx.db, { models: { defaultProvider: "claude" } });
   return async () => (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string);
