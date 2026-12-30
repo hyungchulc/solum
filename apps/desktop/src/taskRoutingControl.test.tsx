@@ -37,3 +37,22 @@ it('clears only the observed target and keeps the rest of the record form editab
   fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Renamed'}})
   await click('Save changes');expect(update).toHaveBeenCalledWith(record.id,{title:'Renamed'},{title:'Fixture task'})
 })
+
+it('keeps the target of a new task with the task, and needs a name to hand it to somebody',async()=>{
+  const create=vi.spyOn(api,'create').mockResolvedValue({record})
+  const fresh=()=>{cleanup();create.mockClear();render(<RecordForm records={[]} close={close} open={()=>{}} refresh={refresh} flagDirectives={false}/>);fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Call the florist'}})}
+  const pick=(value:string)=>fireEvent.change(screen.getByLabelText('Execution target'),{target:{value}})
+  fresh();pick('delegate')
+  const name=screen.getByLabelText('Assignee') as HTMLInputElement, details=name.closest('details')!
+  expect(details.open).toBe(false);await click('Create record')
+  expect([name.validity.valueMissing,details.open,create.mock.calls.length]).toEqual([true,true,0])
+  fireEvent.change(name,{target:{value:' Mina '}});await click('Create record')
+  expect(create.mock.calls[0]![0].properties).toEqual({taskExecutionTarget:'{"target":"delegate","assignee":"Mina"}'})
+  fresh();pick('local');await click('Create record')
+  expect(create.mock.calls[0]![0].properties).toEqual({taskExecutionTarget:'{"target":"local"}'})
+  // Auto is what a task without a target has. Something else than a task has none.
+  fresh();await click('Create record');expect(create.mock.calls[0]![0]).not.toHaveProperty('properties')
+  fresh();pick('local');fireEvent.change(screen.getByLabelText('Type'),{target:{value:'note'}})
+  expect(screen.queryByLabelText('Execution target')).toBeNull();await click('Create record');expect(create.mock.calls[0]![0]).not.toHaveProperty('properties')
+  expect(api.saveTaskRouting).not.toHaveBeenCalled()
+})

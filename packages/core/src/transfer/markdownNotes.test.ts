@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
+import { readTaskExecutionTarget, withTaskExecutionTarget } from "../db/taskRoutingStore.js";
 import { MemoryForestAdapter } from "../memory/memoryForest.js";
 import { pageIndex, resolveLinks } from "../memory/pages.js";
 import type { OneDbRecord } from "../types.js";
@@ -447,7 +448,7 @@ describe("exporting", () => {
       type: "project", title: 'Plan: "A/B" #1', status: "in_progress", priority: "high", tags: ["두 단어", "a, b"], dueAt: "2026-12-31", startAt: "2026-12-01T09:00:00.000Z", endAt: "2026-12-01T10:00:00.000Z", provenance: "user_direct",
       properties: { count: 3, code: "007", yes: true, empty: "", none: null, nested: { a: [1] }, list: ["x"], status: "mine", due: "never", " odd ": 1, "Due  Date": "x", Tags: "y" }, body: "  indented  \n\n---\nnot: front\n---\n#tag stays in the text, like [[Part]]\n\n",
     });
-    const part = db.createRecord({ type: "task", title: "Part", body: `[the (plan)](solum://record/${whole.id}) [gone](solum://record/none) [file](x.pdf)`, provenance: "user_direct" });
+    const part = db.createRecord({ type: "task", title: "Part", body: `[the (plan)](solum://record/${whole.id}) [gone](solum://record/none) [file](x.pdf)`, provenance: "user_direct", properties: withTaskExecutionTarget({}, { target: "delegate", assignee: "Mina: 1" }) });
     setPartOf(db, part.id, whole.id, true);
     for (const bytes of ["one", "two", "three"]) db.addAttachment({ recordId: whole.id, name: bytes === "three" ? "SAME.txt" : "same.txt", mimeType: "text/plain", bytes: Buffer.from(bytes) });
     const { files, records, leftOut } = await exportNotes(db, { records: true });
@@ -464,6 +465,7 @@ describe("exporting", () => {
       expect(same(newWhole)).toEqual(same(db.getRecord(whole.id)!));
       expect(same(newPart)).toEqual({ ...same(db.getRecord(part.id)!), body: `[the (plan)](solum://record/${newWhole.id}) [gone](solum://record/none) [file](x.pdf)` });
       expect(newPart.partOf).toEqual([newWhole.id]);
+      expect(readTaskExecutionTarget(newPart)).toEqual({ target: "delegate", assignee: "Mina: 1" });
       expect(await Promise.all(newWhole.attachments.map(({ relativePath }) => readFile(path.join(other.workspaceDir, relativePath), "utf8")))).toEqual(["one", "two", "three"]);
       expect((await preview(zip, RECORDS, other)).counts.duplicate).toBe(2);
     } finally {

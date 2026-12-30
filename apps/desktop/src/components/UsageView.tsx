@@ -1,6 +1,6 @@
 import type { QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowRight, RefreshCw } from 'lucide-react'
+import { ArrowRight, ChevronRight, RefreshCw } from 'lucide-react'
 import { type Bootstrap, type ModelCall, type ModelLimit, type ModelUsageTotal, type UsageReport } from '../api'
 import { useApi } from '../workspace'
 import { intlLocale, formatCurrency, formatDate, formatMoment, formatNumber, useI18n, type MessageKey } from '../i18n'
@@ -148,8 +148,12 @@ export function UsageView({ data, refresh, openModelSettings, live, onQuotaStatu
     </header>
     <ProviderLimits limits={report?.limits??data.limits??[]} models={data.models} priority={data.settings.models.providerPriority} showBadges={showBadges} quota={data.settings.models.routingMode.includes("quota")&&report?.quota||[]} live={live}
       busy={quotaCheck?.busy??quotaBusy} refresh={quotaCheck?.refresh??(()=>void checkQuotas())} error={quotaCheck?.error??quotaError}/>
-    <div className="usage-panel-heading"><h3>{t('Usage history')}</h3><button className="btn" disabled={busy} onClick={() => { void load(); void refresh() }}><RefreshCw className={busy ? 'animate-spin' : ''}/>{t('Refresh')}</button></div>
     {error && <p role="alert">{t('Couldn’t load usage.')} {error}</p>}
+    {report && (report.budget.warning || report.budget.usedUp) && <p className="usage-warning" role="status">
+      {t(report.budget.usedUp ? 'The budget is used up. Auto now asks only models on this computer.' : 'You reached your warning mark for this budget.')}</p>}
+    {/* What Solum has counted itself. What is left of a subscription is above, and comes from the provider. */}
+    <details className="disclosure usage-history"><summary><ChevronRight/><h3>{t('Usage history')}</h3></summary><div className="disclosure-content">
+    <div className="usage-panel-heading"><p className="usage-note">{t('Counted by Solum from its own requests. Use outside Solum is not in it.')}</p><button className="btn" disabled={busy} onClick={() => { void load(); void refresh() }}><RefreshCw className={busy ? 'animate-spin' : ''}/>{t('Refresh')}</button></div>
     {!report && !error && <p role="status">{t('Loading usage…')}</p>}
     {report && <>
       <div className="usage-kpis">{kpis(report).map(({ label, value, hint, source }) => <div className="usage-kpi" key={label}>
@@ -161,12 +165,11 @@ export function UsageView({ data, refresh, openModelSettings, live, onQuotaStatu
         {report.budget.callsWithoutCost > 0 && <p>{t('{count} requests reported no cost, so the real spend can be higher. Models on this computer are free.', { count: number(report.budget.callsWithoutCost) })}</p>}
         {sum(report.totals, total => total.unknownCalls) > 0 && <p>{t('{count} requests reported no usage and are missing from the tokens.', { count: number(sum(report.totals, total => total.unknownCalls)) })}</p>}
       </div>
-      {(report.budget.warning || report.budget.usedUp) && <p className="usage-warning" role="status">
-        {t(report.budget.usedUp ? 'The budget is used up. Auto now asks only models on this computer.' : 'You reached your warning mark for this budget.')}</p>}
-      <div className="usage-charts">
+      {/* Two empty charts say less than the line below. */}
+      {!!report.totals.length && <div className="usage-charts">
         <section className="usage-panel"><div className="usage-panel-heading"><h3>{t('Daily usage over time')}</h3><SegmentedControl label={t('Usage metric')} value={metric} onChange={setMetric} options={[{ value: 'tokens', label: t('Tokens') }, { value: 'requests', label: t('Requests') }]}/></div><UsageTrendAreaChart data={dailyPoints(report)} metric={metric}/></section>
         <section className="usage-panel"><div className="usage-panel-heading"><h3>{t('Usage by model')}</h3><span className="usage-note">{t('Input tokens')} / {t('Output tokens')}</span></div><ModelBreakdownBarChart totals={report.totals.map(total => ({ ...total, name: modelName(total.model) }))}/></section>
-      </div>
+      </div>}
       <section aria-label={t('Models')}><h3 className="usage-section-title">{t('Models')}</h3>
         {!!report.budget.models.length && <ul className="provider-quota-grid" aria-label={t('Soft limits for Auto')}>{report.budget.models.map(limit => <li className="usage-panel provider-quota-card" key={limit.model}>
           <div className="usage-panel-heading"><strong>{modelName(limit.model)}</strong><SourceBadge source="Estimated" show={showBadges}/></div>
@@ -191,5 +194,6 @@ export function UsageView({ data, refresh, openModelSettings, live, onQuotaStatu
         </li>)}</ol>}
       </section>
     </>}
+    </div></details>
   </div>
 }

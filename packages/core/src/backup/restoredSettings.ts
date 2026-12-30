@@ -79,6 +79,8 @@ export const RESTORED: {
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
       // What Solum calls itself, and how it looks. Neither lets it do anything.
       assistantName: "back", assistantIcon: "back",
+      // How One DB opens.
+      defaultRecordView: "back",
       // Setup is about this computer, and asks what nobody has answered here.
       onboardingCompleted: "now",
     },
@@ -179,6 +181,8 @@ export const RESTORED: {
     "agentInbox.door": "narrower", "agentInbox.keptPorts": "now",
     // The CLIs that new servers are meant for.
     "extensions.choices": "narrower",
+    // Which folders of Apple Notes may be read is a yes for one Mac. No restore brings one back, and the one of now ends with it.
+    "appleNotes.choice": "narrower",
     // The door for the user's own devices is closed after every restore, see `endRestoredDevices`.
     "devices.door": "now",
     // The folder of device sync and the list of downloaded models are of this computer. A restore ends no sync and downloads nothing.
@@ -247,6 +251,8 @@ export const RESTORED: {
     agent_asks: "narrower", forest_read_grants: "narrower", forest_read_prompts: "narrower", forest_proposals: "narrower",
     // Every CLI goes back to Manual, see `clearRestoredCliPermissions`. What was probed of it stays as a record.
     cli_permission_presets: "narrower", cli_bypass_consents: "narrower", cli_permission_probes: "back", cli_bypass_audit: "back",
+    // No key for a model company comes back, and no yes to its bill, see `clearRestoredApiKeys`.
+    model_api_keys: "narrower",
     // No start, token, reservation or attempt of the backup comes back, so that no Task runs again or waits for a run that is over.
     task_dispatch_workers: "narrower", task_api_starts: "narrower", task_api_tokens: "narrower", task_api_policy: "now",
     // How the sidebar and the dashboard are laid out. That is only how it looks.

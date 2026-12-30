@@ -3,7 +3,7 @@ import { useI18n } from '../i18n'
 import { sidebarPresetOf, type SidebarPresetsState } from '../sidebarPresets'
 import type { LayoutPresetId } from '../../../../packages/core/src/settings/layoutPresets'
 
-/** Actual built-in presets. The separate full layout editor/import/export is not exposed until its targets work. */
+/** The built-in presets. SidebarEditor below them changes single items. */
 export function SidebarPresetSettings({sidebar}:{sidebar:SidebarPresetsState}) {
   const {t}=useI18n(), [choice,setChoice]=useState<LayoutPresetId>(), [confirm,setConfirm]=useState(false)
   const confirmation=useRef<HTMLButtonElement>(null), trigger=useRef<HTMLButtonElement>(null)
