@@ -35,6 +35,23 @@ A stop that somebody asked for is no crash: quitting the app, an update, a resta
 
 **Reopen last session is left out on purpose.** The app opens with one Home, which has its conversation, its draft and a question that was cut off, and the view to open first is a setting. What else was on the screen is a click away, and after a crash it can be the very thing that made Solum stop.
 
+## When the app is gone and solumd is not
+
+The packaged app starts solumd as its child. solumd must not outlive it, whatever ended the app (#725):
+
+- **solumd ends with its app.** The app keeps its end of solumd's standard input open for as long as it lives. A crash, **Force Quit**, `kill -9` or a power-off closes it, and solumd then ends as with `SIGTERM`, within about three seconds, or five while it is still starting. Only the app has that end, so no program that solumd has started can keep it open, and sleep, a closed window or a switch to another user do not touch it. The run still counts as cut off: solumd exits with 1, and its marker stays for the next start.
+- **A new start waits** up to ten seconds for the lock of the workspace, because the old solumd may just be ending.
+- **When the lock is still held**, the window says so, and since when that service has been running. It offers **End it and start Solum** only when the process is proved to be a solumd of this workspace that this app has started: the process number and the start time of the marker, the program file, the script, the account, and that its own app is gone. All of it is looked at again right before each signal: `SIGTERM`, and `SIGKILL` after six seconds. The window never sees a process number.
+- **Anything else is never ended**, such as a solumd that you started in a terminal, `solum-mcp`, or another program that has the same number by now. A solumd that was started by hand does not look at who started it.
+
+What can take longer: while SQLite checks or opens a large database, solumd does not hear anything until that is done.
+
+## A start that takes long
+
+While it starts, solumd says what it is doing: it waits for the lock, checks the copy of a restore, puts it in place, checks the database, looks for a sound backup, opens the database, the memory and the rest. The window shows that step, and for a restore the percentage and the number of files. The app gives up when nothing **new** has come for 25 seconds, not after a total (#726). A step that cannot say how far it is, because SQLite tells nothing until it is done, says beforehand how long it may be quiet: a minute, and a second more for each 5 MB of the database, at most half an hour. When a start is given up, the window names the step where it stopped.
+
+A restore that waits can be called off in that window, also when solumd does not come up. See [Backup and restore](backups.md#restoring).
+
 ## Safe mode
 
 Safe mode starts Solum without the things that run on their own:
@@ -131,8 +148,7 @@ Everything is in `<workspace>/recovery/` (folder 700, files 600 where the drive 
 ## Still open
 
 - A Task that was running when Solum stopped is named, and still keeps later Tasks from starting (#716).
-- A restore or a check of the database that takes too long is ended by the app at every start (#726). Each of those counts as an unclean stop here.
-- When the app itself is ended by force, solumd keeps running, so there is nothing to tell at the next start (#725).
+- A start that the app gives up because it went silent counts as an unclean stop here.
 - Sending a crash report is not built, and would be off until the user switches it on (#170).
 
 ## A mistake in the window
