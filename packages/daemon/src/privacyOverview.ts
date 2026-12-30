@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import {
-  buildPrivacySummary, encryptionId, getSettings, McpServers, ollamaPlace, UsageLog, WORKSPACE_DATABASE_FILES, workspaceFilesystem,
+  apiChoice, ApiKeys, buildPrivacySummary, encryptionId, getSettings, McpServers, ollamaPlace, UsageLog, WORKSPACE_DATABASE_FILES, workspaceFilesystem,
   type ModelProviderInfo, type PrivacySummary, type PrivacySummaryInput, type WorkspaceFilesystem,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -42,13 +42,16 @@ export function privacyOverview(ctx: SolumContext, { version, models, memoryPage
   const used = new Map(new UsageLog(db).totals(new Date(now.getTime() - 30 * DAY_MS), now).map(({ model, calls }) => [model, calls]));
   const servers = new McpServers(db).list().filter(({ enabled }) => enabled), tools = servers.flatMap((server) => server.tools);
   const door = inboxServer.status();
+  const withKeys = new ApiKeys(db).list().map(({ vendor, ready, chosen }) => ({
+    id: vendor, available: ready && chosen.length > 0, usedLast30Days: [...used].reduce((sum, [model, calls]) => sum + (apiChoice(model)?.vendor === vendor ? calls : 0), 0),
+  }));
   return buildPrivacySummary({
     appVersion: version, generatedAt: now.toISOString(), settings,
     // Nothing encrypts the database yet. Who can read the file is only known where the system has such rights.
     database: { bytes: databaseBytes(workspaceDir), encrypted: false, filePermissionsPrivate: db.rights === "private" },
     counts: { ...counts(ctx), memoryPages },
     backups: { encrypted: encryptionId(db) !== null, folder: backupDir ? backupPlace(backupDir, workspaceDir) : "unknown" },
-    models: { providers: models.filter(({ kind }) => kind === "cli").map(({ id, available }) => ({ id, available, usedLast30Days: used.get(id) ?? 0 })), ollama: ollamaPlace(models) },
+    models: { providers: [...models.filter(({ kind }) => kind === "cli").map(({ id, available }) => ({ id, available, usedLast30Days: used.get(id) ?? 0 })), ...withKeys], ollama: ollamaPlace(models) },
     mcp: { servers: {
       enabled: servers.length, programs: servers.filter(({ command }) => command).length, remoteAddresses: servers.filter(({ url }) => url).length,
       toolsAsk: tools.filter(({ mode }) => mode === "ask").length, toolsFree: tools.filter(({ mode }) => mode === "free").length,
