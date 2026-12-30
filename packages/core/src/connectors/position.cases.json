@@ -1,0 +1,14 @@
+[
+  {"name": "Seoul", "latitude": 37.56654, "longitude": 126.97796, "accuracy": 35, "coarse": [37.57, 126.98, 1000]},
+  {"name": "Stockholm", "latitude": 59.33258, "longitude": 18.0649, "accuracy": 35, "coarse": [59.33, 18.06, 1000]},
+  {"name": "south and west", "latitude": -33.86882, "longitude": -151.20929, "accuracy": 65, "coarse": [-33.87, -151.21, 1000]},
+  {"name": "half way", "latitude": 0.005, "longitude": -0.005, "accuracy": 0, "coarse": [0.01, -0.01, 1000]},
+  {"name": "no negative zero", "latitude": -0.001, "longitude": -0.004, "accuracy": 10, "coarse": [0.0, 0.0, 1000]},
+  {"name": "date line east", "latitude": 12.5, "longitude": 179.9969, "accuracy": 20, "coarse": [12.5, 180.0, 1000]},
+  {"name": "date line west", "latitude": 12.5, "longitude": -179.9969, "accuracy": 20, "coarse": [12.5, 180.0, 1000]},
+  {"name": "near the north pole", "latitude": 89.9512, "longitude": 77.1234, "accuracy": 40, "coarse": [89.95, 80.0, 1000]},
+  {"name": "near the south pole", "latitude": -89.21, "longitude": -120.5678, "accuracy": 40, "coarse": [-89.21, -120.5, 1000]},
+  {"name": "pole", "latitude": 89.998, "longitude": 45.4, "accuracy": 10, "coarse": [90.0, 0.0, 1000]},
+  {"name": "far off", "latitude": 37.56654, "longitude": 126.97796, "accuracy": 4300, "coarse": [37.57, 126.98, 6000]},
+  {"name": "high north", "latitude": 78.2232, "longitude": 15.6267, "accuracy": 12, "coarse": [78.22, 15.65, 1000]}
+]

@@ -99,6 +99,21 @@ describe("a key for a model company", () => {
     expect(companies.got).toHaveLength(0);
   });
 
+  it("can have another one beside it, which the app names, and the answers never have either", async () => {
+    await ready(); answers = "";
+    const other = "sk-proj-Openai0Work1Key2Value3", body = { vendor: "openai-api", name: "Work", key: other, agreed: API_BILLING_TERMS };
+    expect((await call("POST", "/api/model-keys", body, { "X-Solum-Request": "0" })).status).toBe(403);
+    expect((await call("POST", "/api/model-keys", { ...body, vendor: "openai-api@1a2b3c4d" })).status).toBe(400);
+    const { slot } = (await call("POST", "/api/model-keys", body)).data.keys.find(({ name }: any) => name === "Work"), at = `/api/model-keys/${encodeURIComponent(slot)}`;
+    await call("POST", `${at}/check`, {}); await call("PUT", `${at}/models`, { models: ["gpt-6.3-astra"] });
+    expect((await call("POST", "/api/chat", { message: "What is new?", modelId: `${slot}/gpt-6.3-astra` })).data.modelUsed).toBe(`${slot}/gpt-6.3-astra`);
+    const privacy = (await call("GET", "/api/privacy/summary")).data;
+    expect(JSON.stringify(privacy).split("Solum asks OpenAI").length).toBeLessThanOrEqual(2);
+    expect((await call("DELETE", at)).data.keys.map(({ slot }: any) => slot)).toEqual(["openai-api", "anthropic-api", "xai-api", "gemini-api"]);
+    expect(JSON.stringify(ctx.db.listAudit({ limit: 100 }))).toContain("remove your key for OpenAI API (Work)");
+    expect(answers).not.toContain(other.slice(3));
+  });
+
   it("stops a chat that runs with it when it is removed", async () => {
     await ready();
     const arrived = new Promise<void>((resolve) => { companies.onAsk = (res) => { streamed(res, ANSWERS["openai-api"].slice(0, 2)); resolve(); }; });

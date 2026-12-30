@@ -4,6 +4,7 @@ import { withheldLines } from "../captions/withheld.js";
 import type { OneDb } from "../db/oneDb.js";
 import type { RecordSearchHit } from "../db/recordSearch.js";
 import { transcriptPlaces } from "../meetings/transcript.js";
+import { taskResultsText } from "../scheduler/taskResults.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { getSettings, settingsToExclusionRules } from "../settings/settings.js";
 import type { OneDbRecord, RecordType } from "../types.js";
@@ -83,12 +84,14 @@ export function recordReceipt(db:OneDb,hit:Pick<RecordSearchHit,"recordId"|"type
   const places=row.properties.kind==="meeting"?transcriptPlaces(body):undefined,{startLine,endLine,text}=around(lines,line,hit.excerpt,size);
   const source=checkedChatRecordContext({sources:[{recordId:row.id,type:row.type,title:row.title,at:hit.at,updatedAt:row.updatedAt,cited:false,...(hit.inText&&{line}),...(hit.inText&&places?.has(line)&&{ms:places.get(line)})}]})?.sources[0];
   if(!source)return;
-  const hash=()=>{const record=db.getRecord(row.id);return record&&mayAnswerFrom(db,record)&&createHash("sha256").update(JSON.stringify(record)).digest("hex");};
+  // What the workers of a Task returned stays with its run, so the record alone would not say it.
+  const results=()=>row.type==="task"?taskResultsText(db,row.id):undefined;
+  const hash=()=>{const record=db.getRecord(row.id);return record&&mayAnswerFrom(db,record)&&createHash("sha256").update(JSON.stringify([record,results()])).digest("hex");};
   const before=hash();
   if(!before)return;
   // Of what was said in a meeting, the lines with a word that the user excludes stay here, as they do in the live captions.
   const shown=text.split("\n"),held=new Set(places?withheldLines(db,shown,lines.slice(Math.max(0,startLine-3),startLine-1),lines[endLine]??""):[]);
   const safe=held.size?shown.map((each,index)=>held.has(index)?"(kept back by the user)":each).join("\n"):text;
   const lastRead=new Outages(db).lastReads([row.id]).get(row.id);
-  return {source,text:safe,startLine,endLine,totalLines:lines.length,...(lastRead&&{lastRead}),current:()=>hash()===before};
+  return {source,text:[safe,results()].filter(Boolean).join("\n\n"),startLine,endLine,totalLines:lines.length,...(lastRead&&{lastRead}),current:()=>hash()===before};
 }

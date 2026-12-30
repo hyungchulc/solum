@@ -32,3 +32,5 @@ export * from "./appleNotes.js";
 export * from "./appleContacts.js";
 export * from "./appleMail.js";
 export * from "./appleMailDraft.js";
+export * from "./position.js";
+export * from "./appleLocation.js";

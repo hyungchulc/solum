@@ -51,6 +51,18 @@ it('says how a task in the background ended, and leads to its record',async()=>{
   expect(go).toHaveBeenCalledExactlyOnceWith('One DB','r-failed'); expect(see).toHaveBeenCalledExactlyOnceWith(['task:failed'])
 })
 
+it('names what a crash has cut off in one line, and leads to it, or only to the log',async()=>{
+  const stopped=(work:Extract<Notice,{kind:'stopped'}>['work']):Notice=>({id:'stop:'+work.length,at,seen:false,kind:'stopped',work})
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[stopped([{kind:'home',title:'What is due?'},{kind:'import',what:'reprise'},{kind:'job',job:{id:'nightly_maintenance',type:'nightly_maintenance',name:'Nightly Memory Maintenance'}}]),stopped([])],unchecked:[]})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  // It is behind the bell and does not pop up.
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.click(button('Notices, 2 new'))
+  expect(screen.getAllByRole('listitem').map(item=>item.textContent)).toEqual([expect.stringMatching(/^Solum stopped unexpectedlyCut off: What is due\?, Import from Reprise, Nightly Memory Maintenance/),expect.stringMatching(/^Solum stopped unexpectedlyNothing was cut off\./)])
+  fireEvent.click(button('Show what was cut off')); expect(go).toHaveBeenLastCalledWith('Stop'); await settle()
+})
+
 it('says what is gone when the list of a memory was damaged, and where the old one is',async()=>{
   vi.spyOn(api,'notices').mockResolvedValue({notices:[{id:'m',at,seen:false,kind:'memory_list',system:'memory-forest',file:'/w/state-damaged.json'}],unchecked:[]})
   render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()

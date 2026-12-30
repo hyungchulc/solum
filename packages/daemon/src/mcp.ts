@@ -377,12 +377,15 @@ const TOOLS: Record<string, Tool> = {
     },
   },
   settings_get: {
-    description: "Read Solum's settings, or one section of them.",
+    description: "Read Solum's settings, or one section of them. Lists of what the user keeps from models are left out, and only counted.",
     properties: { section: oneOf(SETTINGS_SECTIONS) },
     run: async (args, ctx) => {
-      const section = optEnum(args, "section", SETTINGS_SECTIONS);
-      const settings = getSettings(ctx.db);
-      return { settings: section ? { [section]: settings[section] } : settings };
+      const section = optEnum(args, "section", SETTINGS_SECTIONS), all = getSettings(ctx.db);
+      // Whatever an agent reads goes to the model behind it, and these are what the user keeps from models.
+      const { privateNames, excludeNotificationKeywords, excludeApps, excludeNotificationApps, ...privacy } = all.privacy;
+      const keptBack = Object.entries({ privateNames, excludeNotificationKeywords, excludeApps, excludeNotificationApps }).map(([field, list]) => [`privacy.${field}`, list.length]);
+      const settings = { ...all, privacy };
+      return { settings: section ? { [section]: settings[section] } : settings, ...((!section || section === "privacy") && { keptBack: Object.fromEntries(keptBack) }) };
     },
   },
   settings_update: {
