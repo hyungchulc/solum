@@ -14,10 +14,10 @@ import {
   AnswerEvalCases, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
-  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
+  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
@@ -71,7 +71,7 @@ import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyApple
 import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { NotionImport } from "./notionImport.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
-import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
+import { listPermissions, noLongerInHome, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
@@ -1517,10 +1517,12 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,directReply:true,situation,allow,fromEarlierDay:earlierDay},signal,requireCurrent):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
+  // Before anything is taken from it, because a page that has changed is read again here. An answer that is there already was checked with it.
+  if(!run?.directReply)await run?.revalidate();
   // In a session, memory is searched only when the user allows it (reads). Otherwise main's admission holds: the canonical
   // Home reads for itself, a legacy /api/chat caller without the app's own header reads nothing, a channel reads as always.
   const hits=(incognito?!reads:canonicalHome||run||home&&!canonicalToken&&!asked&&usedFor!=="channel")?[]:(await ctx.memoryHub.search(message,{limit:5})).filter(hit=>!allow||allow(hit.title,hit.excerpt));
-  const contextSnippets=[...attached,...(run?.snippets??hits.map(hit=>hit.excerpt).filter(Boolean))];
+  const contextSnippets=[...attached,...(run?.snippets??hits.map(excerptOf).filter(Boolean))];
   const recordStats=!reads?{total:0,tasks:0,projects:0,events:0}:{
     total:ctx.db.countRecords(),tasks:ctx.db.countRecords({type:"task"}),projects:ctx.db.countRecords({type:"project"}),events:ctx.db.countRecords({type:"event"}),
   };
@@ -1535,7 +1537,6 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   if(canonicalHome&&actualModel===LOCAL_MODEL&&(chosen!==LOCAL_MODEL||!isDashboardRequest(message)))
     return {reply:NO_AI_TEXTS[await noAiReason(ctx,chosen)],modelUsed:LOCAL_MODEL,contextSnippets:[],recordStats,...(run?.routing&&{routing:run.routing})};
   const citationRules=run&&sourceRules(run);
-  await run?.revalidate();
   const answer:Awaited<ReturnType<typeof answerChatFromWeb>>=run?.directReply??await((canonicalHome?run?.webRequested:web)?answerChatFromWeb:answerChat)(ctx.db,{
     onDevice:run?.onDevice??onDevice,message,history,contextSnippets,recordStats,place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
     situation,noImplicitDashboard:!!situation||canonicalHome&&chosen!==LOCAL_MODEL,
@@ -2218,6 +2219,8 @@ async function addPlugin({ ctx, body }: RouteCall) {
     throw refuse(409, "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.");
   }
   authorizeUserAction(ctx, "settings_change", `memory plugin ${id} in ${dirPath}`);
+  // The yes to search it in Home was for the code in the folder of then.
+  if (storedPlugins(ctx.db)[id] !== dirPath) noLongerInHome(ctx.db, id);
   // Whatever the plugin's code throws is for the user to see, not an error of Solum.
   const kind = await ctx.memoryHub.usePlugin(dirPath).catch((error: Error) => {
     throw new InputError(`The plugin could not be loaded: ${error?.message ?? error}`);
@@ -2234,6 +2237,7 @@ function removePlugin({ ctx, params }: RouteCall) {
   authorizeUserAction(ctx, "settings_change", `remove memory plugin ${id}`);
   ctx.memoryHub.removePlugin(`custom:${id}`);
   ctx.db.setSetting(MEMORY_PLUGINS_KEY, others);
+  noLongerInHome(ctx.db, id);
   return { removed: `custom:${id}` };
 }
 
@@ -2976,7 +2980,7 @@ async function checkInbox(call: RouteCall) {
 
 function deviceStatus({ devices, deviceServer }: SolumContext) {
   const until = devices.codeUntil();
-  return { door: deviceServer.status(), ...(until && { codeUntil: until }), waiting: devices.waiting(), devices: devices.list() };
+  return { door: deviceServer.status(), ...(until && { codeUntil: until }), waiting: devices.waiting(), wishes: devices.wishes(), devices: devices.list() };
 }
 
 async function changeDeviceDoor({ ctx, body }: RouteCall) {
@@ -2994,12 +2998,37 @@ function newDeviceCode({ ctx }: RouteCall) {
   return { code: text, ...deviceStatus(ctx) };
 }
 
-/** A yes to the one that was shown, with the name, the number and the rights that it had. None of them can change while it waits. */
-function allowDevice({ ctx, params }: RouteCall) {
-  const waits = ctx.devices.waiting().find(({ id }) => id === params[0]);
+/** Without a choice, all that was shown. */
+function chosenRights(body: Input): DeviceRight[] | undefined {
+  const may = optStrings(body, "may"), other = may?.find((right) => !(DEVICE_RIGHTS as readonly string[]).includes(right));
+  if (other !== undefined) throw new InputError(`may can have: ${DEVICE_RIGHTS.join(", ")}.`);
+  return may as DeviceRight[] | undefined;
+}
+
+/** A yes to the one that was shown, with the name, the number and the rights that it had, or some of these. None of them can change while it waits. */
+function allowDevice({ ctx, params, body }: RouteCall) {
+  const waits = ctx.devices.waiting().find(({ id }) => id === params[0]), may = chosenRights(body);
   if (!waits) throw refuse(409, "This device does not wait any more. Make a new code and try again.");
-  authorizeUserAction(ctx, "settings_change", `let the device ${waits.name} in for: ${waits.may.join(", ")}`);
-  ctx.devices.allow(waits.id);
+  authorizeUserAction(ctx, "settings_change", `let the device ${waits.name} in for: ${(may ?? waits.may).join(", ")}`);
+  ctx.devices.allow(waits.id, may);
+  return deviceStatus(ctx);
+}
+
+/** The same for a device that is let in and wants to do more. The id is the one of exactly this question. */
+function allowDeviceWish({ ctx, params, body }: RouteCall) {
+  const wish = ctx.devices.wishes().find(({ id }) => id === params[0]), may = chosenRights(body);
+  if (!wish) throw refuse(409, "This does not wait any more, so nothing was done.");
+  authorizeUserAction(ctx, "settings_change", `let the device ${wish.name} also do: ${(may ?? wish.more).join(", ")}`);
+  ctx.devices.allowMore(wish.id, may);
+  return deviceStatus(ctx);
+}
+
+/** One right of a device that is let in, on or off. What is off counts at once, also for a request that is on its way. */
+function changeDevice({ ctx, params, body }: RouteCall) {
+  const { id, name } = found(ctx.devices.get(params[0]!), "Device"), right = reqEnum(body, "right", DEVICE_RIGHTS), allowed = optBoolean(body, "allowed");
+  if (allowed === undefined) throw new InputError("allowed is required.");
+  authorizeUserAction(ctx, "settings_change", `${allowed ? "allow" : "take from"} the device ${name}: ${right}`);
+  ctx.devices.setRight(id, right, allowed);
   return deviceStatus(ctx);
 }
 
@@ -3133,6 +3162,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/devices/code", newDeviceCode),
   route("POST", "/api/devices/waiting/:id", allowDevice),
   route("DELETE", "/api/devices/waiting/:id", ({ ctx, params }) => { ctx.devices.refuse(params[0]!); return deviceStatus(ctx); }),
+  route("POST", "/api/devices/wishes/:id", allowDeviceWish),
+  route("DELETE", "/api/devices/wishes/:id", ({ ctx, params }) => { ctx.devices.refuseMore(params[0]!); return deviceStatus(ctx); }),
+  route("PATCH", "/api/devices/:id", changeDevice),
   route("DELETE", "/api/devices/:id", endDevice),
   route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
   route("PATCH", "/api/inbox", startsPrograms(changeInboxDoor)),

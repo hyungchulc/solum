@@ -13,7 +13,7 @@ not rollback of a completed mutation. Media playback uses only the verified
 native `solum-media://localhost/attachments/<id>/audio?workspace=<key>` address.
 Desktop external links and exports use separate native commands, not
 loopback mutation routes. Only a trusted primary click or explicit Save from
-the focused packaged main can reach an exact, one-time macOS native review;
+the focused packaged main can reach an exact, one-time native review;
 Wry's public navigation callback does not expose a reliable user-gesture
 bit. The owned daemon and current workspace are reverified before an action.
 Only HTTP(S) URLs without userinfo or encoded controls, and single bare mailto

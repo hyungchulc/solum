@@ -144,6 +144,8 @@ export const RESTORED: {
       activeSystem: { pick: (now, backup) => backup.startsWith("custom:") && backup !== now ? now : backup, narrowest: "memory-forest" }, autoIndexCaptures: offWins, defaultSearchLimit: "back", timelineWindowDays: "back",
       // Solum embeds only with a model on this computer, whatever is written here.
       retrievalMode: "back", keywordWeight: "back", vectorWeight: "back", hierarchyWeight: "back", rerank: "back", embeddingModel: "back",
+      // A yes in a backup is none here, and the plugin of that name can be another one by now.
+      homePlugin: { pick: (now, backup) => now === backup ? now : "", narrowest: "" },
     },
     connections: {
       mcpServerEnabled: offWins, mcpHttpEnabled: offWins, repriseCaptureEnabled: offWins,
@@ -246,11 +248,11 @@ export const RESTORED: {
     // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, runs on Solum Local.
     answer_eval_cases: "narrower",
     channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", disk_space: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
-    sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back",
+    sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back", highlight_lines: "back",
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",
     // A phone or another device is let in again by hand, see `endRestoredDevices`.
-    devices: "narrower",
+    devices: "narrower", device_requests: "narrower",
     // App plugins are all off until the user has looked at each of them again. What they have stored comes back.
     app_plugins: "narrower", app_plugin_storage: "back",
     // A note beside the workspace about a backup that was cut off. It is about this very disk.

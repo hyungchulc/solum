@@ -887,7 +887,7 @@ export class SchedulerEngine {
         else if (stop.signal.aborted) end = { state: "not_run", summary: "Not run, because the run ended before that." satisfies RunText };
         else {
           this.pipelines.start(runId, position);
-          const done: StepCall["done"] = ({ problem: _, ...result }) => this.pipelines.end(runId, position, { ...result, state: "ok" });
+          const done: StepCall["done"] = ({ problem: _, ...result }, goesOn) => this.pipelines.end(runId, position, { ...result, state: goesOn ? "running" : "ok" });
           const isOn = () => this.pipelines.read(job.id).steps.some(({ id, enabled }) => id === step.id && enabled);
           end = await this.runStep(step, { ...call, run: { runId, position }, done, isOn }, stop.signal);
           failed = end.state === "error" && step.onFailure === "stop";

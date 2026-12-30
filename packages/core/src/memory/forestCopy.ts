@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import {
   closeSync, constants, existsSync, fchmodSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync, writeSync,
 } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, readdir, readFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { told } from "../texts.js";
 import { ForestError } from "./agentForest.js";
@@ -120,6 +120,86 @@ export async function checkChanges(copy: string, was: Snapshot, books: Buffer[],
   }
 }
 
+const isBook = (path: string) => GROWING.includes(path);
+export const isRegistry = (path: string) => path === REGISTRY;
+/** Whether a change is of one page by itself: nothing was taken out, moved or put into the archive with it. */
+export const isPlain = ({ path, after }: FileChange) => !isBook(path) && !path.startsWith(ARCHIVE) && after !== null;
+
+/** Puts one file somewhere, or takes it away with the folders that are empty then. The forest finds fault with an empty one. */
+async function setFile(root: string, path: string, bytes: Buffer | null) {
+  const target = join(root, path);
+  if (bytes) {
+    await mkdir(dirname(target), { recursive: true, mode: 0o700 });
+    return writeFile(target, bytes, { mode: 0o600 });
+  }
+  await rm(target, { force: true });
+  for (let folder = dirname(path); folder.includes("/"); folder = dirname(folder)) try { await rmdir(join(root, folder)); } catch { break; }
+}
+
+/** The copy that a pass works on. It can go back to what was whole, and takes in what others have changed in the forest meanwhile. */
+export class PassCopy {
+  /** The copy with everything as it was before the model began, and what the forest itself was when that was copied. */
+  private constructor(readonly root: string, private readonly origin: string, public start: Snapshot, public books: Buffer[], public base: Snapshot) {}
+  private whole?: Map<string, Buffer | null>;
+
+  /** `base` is of the forest. The commands that Solum has run in the copy since can have changed some of it already. */
+  static async of(root: string, origin: string, base: Snapshot): Promise<PassCopy> {
+    const start = await snapshot(root, { all: true });
+    for (const path of writable(start).keys()) {
+      await mkdir(dirname(join(origin, path)), { recursive: true, mode: 0o700 });
+      await copyFile(join(root, path), join(origin, path), constants.COPYFILE_FICLONE);
+    }
+    return new PassCopy(root, origin, start, await booksOf(root), base);
+  }
+
+  /** What was changed in the copy since the model began. */
+  async changes(): Promise<FileChange[]> { return changesBetween(writable(this.start), await snapshot(this.root)); }
+
+  private read(root: string, path: string) { return readFile(join(root, path)).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; }); }
+
+  /** Everything up to now is whole. */
+  async keep(): Promise<void> {
+    this.whole = new Map(await Promise.all((await this.changes()).map(async ({ path }) => [path, await this.read(this.root, path)] as const)));
+  }
+
+  /** Takes away what came after that. False when nothing was ever whole. */
+  async backToWhole(): Promise<boolean> {
+    for (const { path } of await this.changes()) if (!this.whole?.has(path)) await this.drop([path]);
+    for (const [path, bytes] of this.whole ?? []) await setFile(this.root, path, bytes);
+    return this.whole !== undefined;
+  }
+
+  async drop(paths: string[]): Promise<void> {
+    for (const path of paths) await setFile(this.root, path, await this.read(this.origin, path));
+  }
+
+  /**
+   * Takes in what others have changed in the forest, which is `now`. The caller holds its lock. Where both have changed a page, theirs
+   * stands. The books of the forest only grow, so both have their lines in them. Gives the paths that both have changed.
+   */
+  async takeIn(real: string, now: Snapshot, ours: FileChange[]): Promise<{ theirs: string[]; both: string[] }> {
+    const both: string[] = [], theirs = changesBetween(this.base, now);
+    for (const { path } of theirs) {
+      const bytes = await this.read(real, path), mine = ours.some((change) => change.path === path);
+      if (mine && isBook(path) && bytes) {
+        const added = (await this.read(this.root, path))!.subarray((await this.read(this.origin, path))?.length ?? 0);
+        await setFile(this.root, path, Buffer.concat([bytes, added]));
+      } else {
+        if (mine) both.push(path);
+        await setFile(this.root, path, bytes);
+      }
+      await setFile(this.origin, path, bytes);
+      if (bytes) this.start.set(path, sha256(bytes)); else this.start.delete(path);
+    }
+    this.books = await booksOf(this.origin);
+    this.base = now;
+    return { theirs: theirs.map(({ path }) => path), both };
+  }
+}
+
+/** The step in its run. `before` is what the earlier parts of the same pass have brought, which stays when this one goes back. */
+export interface PassRun { runId: string; position: number; before?: { summary: string; metrics: object; log?: string; pages?: object[] } }
+
 interface Journal {
   version: 1;
   id: string;
@@ -127,7 +207,7 @@ interface Journal {
   real: string;
   ino: number;
   /** Of the step in the run, whose state says otherwise when all of it is taken back. */
-  run?: { runId: string; position: number };
+  run?: PassRun;
   files: (FileChange & { mode: number })[];
   /** Folders that were not there before. */
   made: string[];
