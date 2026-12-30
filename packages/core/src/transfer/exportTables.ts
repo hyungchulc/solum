@@ -134,6 +134,11 @@ export const EXPORTED: Record<string, Kept> = {
   calendars: { file: "calendars", plain: "id account_id name synced_at", flags: "chosen", not: "href token" },
   // Which event became which record.
   calendar_events: { file: "calendar-events", plain: "calendar_id uid day record_id", flags: "gone", not: "href starts seen" },
+  // What the user has let Solum write there.
+  calendar_writes: { file: "calendar-writing", plain: "calendar_id new_since", flags: "writes readonly", not: "missing missing_go" },
+  // The lists of tasks, what the user has allowed for each, and which task became which record.
+  calendar_task_lists: { file: "calendar-task-lists", plain: "id account_id name new_since synced_at", flags: "chosen writes readonly", not: "href mark unread withheld missing missing_go" },
+  calendar_tasks: { file: "calendar-tasks", plain: "list_id uid record_id", flags: "gone", not: "href etag seen record_at sent held wish" },
   // A rating of an answer in a chat, and the fixed reason for a down vote. The hash that matches it to the answer stays.
   answer_feedback: { file: "answer-feedback", plain: "id conversation_id turn_id rating reason model task created_at updated_at", json: "rules", not: "answer_revision" },
   // What the user has inserted into other apps with Quick write.
@@ -149,10 +154,10 @@ export const EXPORTED: Record<string, Kept> = {
     as: { content: ["contentBase64", (value) => Buffer.from(value as Uint8Array).toString("base64")] },
   },
   // App plugins, and what each has kept for itself. The yes to its files and to what it may do counts only here.
-  app_plugins: { file: "app-plugins", plain: "id dir", json: "manifest", flags: "enabled", not: "digest granted note" },
+  app_plugins: { file: "app-plugins", plain: "id dir", json: "manifest", flags: "enabled", not: "digest granted note terms" },
   app_plugin_storage: { file: "app-plugin-storage", plain: "plugin_id key", as: { value: ["value", (value) => parsed(scrubSecrets(String(value)))] } },
   // The inbox for agents in the cloud: the agents (never the hash of a token), the tasks the user left and what came back.
-  inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route", not: "token_hash" },
+  inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route last_claim_at last_done_at hello hello_at note", not: "token_hash" },
   inbox_tasks: { file: "inbox-tasks", plain: "number id agent_id text created_at state reason finished_at claims claim_id lease_until", not: "post_key" },
   inbox_claims: { file: "inbox-claims", plain: "id task_id agent_id at given sent_id answer answer_status answered_at late", not: "claim_key" },
   // Versions from another device that the user has not decided about yet.
@@ -186,6 +191,12 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY,
   // Which CLIs extensions are written to, and the open doors for agents and for devices: state of Solum's own files and server, not a setting.
   "extensions.choices", "agentInbox.door", "agentInbox.keptPorts", "devices.door",
+  // Which folders of Apple Notes Solum may read on this Mac: a yes that counts only here.
+  "appleNotes.choice",
+  // That Solum may look people up in Apple Contacts on this Mac: the same.
+  "appleContacts.connection",
+  // Which mailboxes of Apple Mail Solum may look in on this Mac: the same.
+  "appleMail.connection",
   // Models that Ollama is getting for Solum right now, or was when it was stopped.
   MODEL_DOWNLOADS_KEY,
   // Where the sync folder is, and how far this device is with it.
@@ -215,6 +226,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "extension_places",
   // What was last read of each file of a calendar: marks of its server, without a word of an event.
   "calendar_files",
+  // What is still to go to a calendar, and answers about deleted events: about this computer and its server.
+  "calendar_event_writes",
   // What each program last reported about its limits; it comes again with the next answer.
   "model_limits",
   // Derived LLM context caches are reconstructed from canonical turns, not exported.
@@ -242,6 +255,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   // CLI permission presets, Bypass consents, the Bypass audit log and the last verified CLI probe. A choice and a yes count only in this workspace, a restore drops the
   // presets, consents and probe snapshots, and the log names folders of this computer (#525).
   "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes",
+  // For which model companies there is a key, by the name of the key in the keychain, and which of their models were chosen. The yes to the bill counts only here (#516).
+  "model_api_keys",
   // Connector states and granted scopes. Tokens are not in a backup either, and a restore starts the connector over (#521).
   "connector_accounts", "connector_services",
   // Files picked in the Google Drive Picker: the pick belongs to this device's Google connection (whose tokens are not in a backup either) and its drive.file grant (#521).

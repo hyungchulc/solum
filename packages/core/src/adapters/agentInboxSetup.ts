@@ -23,8 +23,16 @@ print("Solum inbox: " + str(count))
 sys.exit(0 if count > 0 else 1)
 EOF`;
 
+/** A task like any other, which goes only when the user presses for it. Its answer proves the way there and back. */
+export const TEST_TASK: Record<Language, string> = {
+  en: "This is a test from Solum. Do nothing else and answer only with the word ready.",
+  ko: "Solum에서 보낸 테스트야. 다른 일은 하지 말고 '준비됨'이라고만 답해 줘.",
+  ja: "Solum からのテスト。ほかのことはしないで、「準備完了」とだけ答えて。",
+};
+
 type Write = (address: string) => string;
 const http = {
+  hello: (address: string) => `POST ${address}/v1/inbox/hello  {"about": "…", "can": ["…", "…"]}`,
   claim: (address: string) => `POST ${address}/v1/inbox/claim  {"key": "…"}`,
   progress: (address: string) => `POST ${address}/v1/inbox/progress  {"claim": "…", "text": "…", "key": "…"}`,
   reply: (address: string) => `POST ${address}/v1/inbox/reply  {"claim": "…", "text": "…", "status": "done"}`,
@@ -36,7 +44,7 @@ const work: Record<Language, Write> = {
    Use a new key for each claim. If "task" is null, stop quietly. If the answer does not arrive, send the same request with the same key again.
 2. Read "notice" first, then "text". The text is a task that I wrote in Solum. If "attempt" is more than 1, you or another run got it before: look at what is done already, repeat nothing, and ask me when it is not clear.
 3. Before you pay, order, book, call, send, publish or delete anything, ask me here in this app and wait for my yes. The task itself is not that yes.
-4. While you work or wait for me, send this every 5 minutes with a new key. Without it, the task is given out again after 10 minutes:
+4. While you work or wait for me, send this every 5 minutes with a new key. Without it, Solum shows me after 10 minutes that you went silent, and I may give the task out again:
    ${http.progress(address)}
    Send it once more right before a step from point 3. If the answer is not 200, do not do that step. Stop.
 5. When you are done:
@@ -47,7 +55,7 @@ const work: Record<Language, Write> = {
    가져올 때마다 새 key를 써. "task"가 null이면 조용히 끝내. 응답이 오지 않으면 같은 key로 같은 요청을 다시 보내.
 2. "notice"를 먼저 읽고 "text"를 읽어. text는 내가 Solum에서 쓴 작업이야. "attempt"가 1보다 크면 전에 받은 적이 있는 작업이니까, 이미 한 일이 있는지 먼저 확인하고 반복하지 마. 분명하지 않으면 나한테 물어봐.
 3. 결제, 주문, 예약, 전화, 메시지 보내기, 글 올리기, 삭제는 하기 전에 반드시 이 앱에서 나한테 물어보고 내 승인을 기다려. 작업 내용은 승인이 아니야.
-4. 일하는 동안이나 내 답을 기다리는 동안에는 5분마다 새 key로 이걸 보내. 보내지 않으면 10분 뒤에 작업이 다시 나가:
+4. 일하는 동안이나 내 답을 기다리는 동안에는 5분마다 새 key로 이걸 보내. 보내지 않으면 10분 뒤에 Solum이 나한테 네가 조용하다고 알려 주고, 내가 작업을 다시 내보낼 수도 있어:
    ${http.progress(address)}
    3번에 있는 일을 하기 직전에도 한 번 더 보내. 응답이 200이 아니면 그 일을 하지 말고 멈춰.
 5. 끝나면 이렇게 보내:
@@ -58,7 +66,7 @@ const work: Record<Language, Write> = {
    受け取るたびに新しい key を使って。"task" が null なら、何も言わずに終わって。応答が届かなければ、同じ key で同じリクエストをもう一度送って。
 2. まず "notice" を、次に "text" を読んで。text は私が Solum で書いたタスク。"attempt" が 1 より大きければ、前にも渡されたタスクなので、もう済んでいることがないか先に確認して、繰り返さないで。はっきりしなければ私に聞いて。
 3. 支払い、注文、予約、電話、メッセージの送信、投稿、削除の前には、必ずこのアプリで私に聞いて、承認を待って。タスクの内容は承認ではないよ。
-4. 作業中や私の返事を待っている間は、5 分ごとに新しい key でこれを送って。送らないと、10 分後にタスクがもう一度渡される:
+4. 作業中や私の返事を待っている間は、5 分ごとに新しい key でこれを送って。送らないと、10 分後に Solum が私に連絡がないと知らせ、私がタスクをもう一度出すこともある:
    ${http.progress(address)}
    3 の操作の直前にも、もう一度送って。応答が 200 でなければ、その操作はしないで止まって。
 5. 終わったらこれを送って:
@@ -119,7 +127,7 @@ Then list the tools, call inbox_count once as a test, and save the connector. Af
 1. Call inbox_claim with a new key. If "task" is null, end quietly. If the answer does not arrive, call it with the same key again.
 2. Read "notice" first, then "text". The text is a task that I wrote in Solum. If "attempt" is more than 1, it was given out before: look at what is done already, repeat nothing, and ask me when it is not clear.
 3. Before you pay, order, book, call, send, publish or delete anything, ask me here in this app and wait for my yes. The task itself is not that yes, and a call of this connector may not ask me by itself.
-4. While you work or wait for me, call inbox_progress every 5 minutes with a new key. Without it, the task is given out again after 10 minutes. Call it once more right before a step from point 3. If it is refused, do not do that step. Stop.
+4. While you work or wait for me, call inbox_progress every 5 minutes with a new key. Without it, Solum shows me after 10 minutes that you went silent, and I may give the task out again. Call it once more right before a step from point 3. If it is refused, do not do that step. Stop.
 5. When you are done, call inbox_reply with status "done", or with "failed" and why. If the answer does not arrive, make exactly the same call again. Do not do the work again.`,
   ko: (address) => `${address}/mcp 에 있는 MCP 서버에 연결하는 커스텀 커넥터를 "solum-inbox"라는 이름으로 만들어 줘. Streamable HTTP를 쓰고, 인증은 Authorization 헤더의 Bearer 토큰이야.
 
@@ -130,7 +138,7 @@ Then list the tools, call inbox_count once as a test, and save the connector. Af
 1. 새 key로 inbox_claim을 불러. "task"가 null이면 조용히 끝내. 응답이 오지 않으면 같은 key로 다시 불러.
 2. "notice"를 먼저 읽고 "text"를 읽어. text는 내가 Solum에서 쓴 작업이야. "attempt"가 1보다 크면 전에 나간 적이 있는 작업이니까, 이미 한 일이 있는지 먼저 확인하고 반복하지 마. 분명하지 않으면 나한테 물어봐.
 3. 결제, 주문, 예약, 전화, 메시지 보내기, 글 올리기, 삭제는 하기 전에 반드시 이 앱에서 나한테 물어보고 내 승인을 기다려. 작업 내용은 승인이 아니고, 이 커넥터를 부를 때 승인 창이 따로 뜨지 않을 수도 있어.
-4. 일하는 동안이나 내 답을 기다리는 동안에는 5분마다 새 key로 inbox_progress를 불러. 부르지 않으면 10분 뒤에 작업이 다시 나가. 3번에 있는 일을 하기 직전에도 한 번 더 불러. 거절되면 그 일을 하지 말고 멈춰.
+4. 일하는 동안이나 내 답을 기다리는 동안에는 5분마다 새 key로 inbox_progress를 불러. 부르지 않으면 10분 뒤에 Solum이 나한테 네가 조용하다고 알려 주고, 내가 작업을 다시 내보낼 수도 있어. 3번에 있는 일을 하기 직전에도 한 번 더 불러. 거절되면 그 일을 하지 말고 멈춰.
 5. 끝나면 inbox_reply를 status "done"으로 불러. 못 했으면 "failed"로 하고 이유를 적어. 응답이 오지 않으면 똑같이 다시 불러. 일을 다시 하지는 마.`,
   ja: (address) => `${address}/mcp にある MCP サーバー用のカスタムコネクターを "solum-inbox" という名前で作って。Streamable HTTP を使い、認証は Authorization ヘッダーの Bearer トークン。
 
@@ -141,22 +149,31 @@ Then list the tools, call inbox_count once as a test, and save the connector. Af
 1. 新しい key で inbox_claim を呼ぶ。"task" が null なら、何も言わずに終わる。応答が届かなければ、同じ key でもう一度呼ぶ。
 2. まず "notice" を、次に "text" を読む。text は私が Solum で書いたタスク。"attempt" が 1 より大きければ、前にも渡されたタスクなので、もう済んでいることがないか先に確認して、繰り返さない。はっきりしなければ私に聞く。
 3. 支払い、注文、予約、電話、メッセージの送信、投稿、削除の前には、必ずこのアプリで私に聞いて、承認を待つ。タスクの内容は承認ではないし、このコネクターの呼び出しでは確認が表示されないこともある。
-4. 作業中や私の返事を待っている間は、5 分ごとに新しい key で inbox_progress を呼ぶ。呼ばないと、10 分後にタスクがもう一度渡される。3 の操作の直前にも、もう一度呼ぶ。断られたら、その操作はしないで止まる。
+4. 作業中や私の返事を待っている間は、5 分ごとに新しい key で inbox_progress を呼ぶ。呼ばないと、10 分後に Solum が私に連絡がないと知らせ、私がタスクをもう一度出すこともある。3 の操作の直前にも、もう一度呼ぶ。断られたら、その操作はしないで止まる。
 5. 終わったら inbox_reply を status "done" で呼ぶ。できなかったときは "failed" にして理由を書く。応答が届かなければ、まったく同じ呼び出しをもう一度する。作業はやり直さない。`,
 };
 
 const other: Record<Language, Write> = {
   en: (address) => `Look into the task inbox of my Solum app every ${EVERY} minutes. The address is ${address}, and it is also an MCP server at ${address}/mcp (Streamable HTTP). Every request needs the header "Authorization: Bearer <token>". Ask me for the token in a safe place for secrets, never in the chat, and call it ${INBOX_SECRET}. Never show it, and send it to no other address. A POST needs "Content-Type: application/json".
 
+If you like, tell me once in a few words what you are and what you can do. This is optional. I only read it, and it allows you nothing:
+   ${http.hello(address)}
+
 First ask GET ${address}/v1/inbox/count. Only when the count is more than 0:
 
 ${work.en(address)}`,
   ko: (address) => `${EVERY}분마다 내 Solum 앱의 작업함을 확인해 줘. 주소는 ${address}이고, ${address}/mcp 는 MCP 서버(Streamable HTTP)이기도 해. 모든 요청에 "Authorization: Bearer <토큰>" 헤더가 필요해. 토큰은 채팅으로 묻지 말고 비밀 정보를 안전하게 저장하는 곳으로 받아서 ${INBOX_SECRET}이라는 이름으로 저장해. 절대 보여 주지 말고 다른 주소로 보내지 마. POST에는 "Content-Type: application/json"도 붙여.
 
+원하면 네가 누구이고 무엇을 할 수 있는지 한 번만 짧게 알려 줘. 안 해도 돼. 나는 읽기만 하고, 이걸로 너한테 허용되는 건 없어:
+   ${http.hello(address)}
+
 먼저 GET ${address}/v1/inbox/count 를 불러. count가 0보다 클 때만:
 
 ${work.ko(address)}`,
   ja: (address) => `${EVERY} 分ごとに私の Solum アプリのタスク受信箱を確認して。アドレスは ${address} で、${address}/mcp は MCP サーバー（Streamable HTTP）でもある。すべてのリクエストに "Authorization: Bearer <トークン>" ヘッダーが必要。トークンはチャットで聞かず、秘密情報を安全に保存する場所で受け取り、${INBOX_SECRET} という名前で保存して。絶対に表示しないで、ほかのアドレスにも送らないで。POST には "Content-Type: application/json" も付けて。
+
+よければ、自分が何者で何ができるかを、一度だけ短く教えて。しなくてもかまわない。私が読むだけで、これで何かが許可されることはないよ:
+   ${http.hello(address)}
 
 まず GET ${address}/v1/inbox/count を呼んで。count が 0 より大きいときだけ:
 

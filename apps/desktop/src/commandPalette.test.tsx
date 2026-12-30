@@ -143,6 +143,19 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
+it('goes from the notice of a task that ended to its record, and says so when that is gone', async () => {
+  const task = (recordId: string) => ({ id: `task:${recordId}`, at: '2026-12-01T00:00:00Z', seen: true, kind: 'task_ended' as const, recordId, title: 'Weekly planning', outcome: 'done' as const })
+  vi.spyOn(api, 'notices').mockResolvedValue({ notices: [task('r1'), task('gone')], unchecked: [] })
+  vi.spyOn(api, 'recordsOf').mockResolvedValue({ records: [] } as never)
+  await openApp()
+  const open = async (at: number) => { fireEvent.click(screen.getByRole('button', { name: /^Notices/ })); fireEvent.click((await screen.findAllByRole('button', { name: 'Open the record' }))[at]!) }
+  await open(1)
+  expect(await screen.findByText('This record is no longer there.')).toBeTruthy()
+  await open(0)
+  expect(await screen.findByRole('dialog', { name: 'Edit record' })).toBeTruthy()
+  expect(screen.queryByText('This record is no longer there.')).toBeNull()
+})
+
 describe('command palette in the app', () => {
   it('opens with Cmd+K from a text field, toggles closed, and restores focus', async () => {
     await openApp()
@@ -708,5 +721,65 @@ describe('command palette in the app', () => {
     expect(within(screen.getByRole('listbox', { name: 'Results' })).queryAllByRole('option')).toHaveLength(0)
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(palette()).toBeTruthy()
+  })
+})
+
+// jsdom has no showModal, so this does what the HTML standard says: a dialog that closes while it is in the page gives the focus back.
+describe('modal dialogs and the focus (#154)', () => {
+  let closed: [name: string | null, inPage: boolean][]
+  beforeEach(() => {
+    closed = []
+    const opener = new WeakMap<HTMLElement, HTMLElement>()
+    HTMLDialogElement.prototype.showModal = function () {
+      opener.set(this, document.activeElement as HTMLElement); this.open = true
+      this.querySelector<HTMLElement>('button, input, textarea')?.focus()
+    }
+    HTMLDialogElement.prototype.close = function () {
+      if (!this.open) return
+      this.open = false; closed.push([this.getAttribute('aria-label'), this.isConnected])
+      if (this.isConnected && !document.querySelector('dialog[open]')) opener.get(this)?.focus()
+    }
+  })
+  const opened = (name: string) => screen.findByRole('dialog', { name })
+
+  it('closes each one in the page and gives the focus back to its button, also the second time', async () => {
+    await openApp()
+    for (const [button, name] of [[/^Settings/, 'Settings'], ['Quick capture', 'Quick capture'], [/^Help: /, 'Solum Help'], [/Open command palette/, 'Command palette'], ['Timeline', 'Timeline'], [/^Settings/, 'Settings']] as const) {
+      const from = screen.getByRole('button', { name: button })
+      from.focus(); fireEvent.click(from)
+      const dialog = await opened(name)
+      await waitFor(() => expect([name, dialog.contains(document.activeElement)]).toEqual([name, true]))
+      act(() => { dialog.dispatchEvent(new Event('cancel', { cancelable: true })) })
+      await waitFor(() => expect(screen.queryByRole('dialog', { name })).toBeNull())
+      expect(closed.at(-1)).toEqual([name, true])
+      // The app asks for it once more in the next frame.
+      await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)) })
+      expect(document.activeElement).toBe(from)
+    }
+  })
+
+  it('closes the palette in the page before it opens a record', async () => {
+    await openApp()
+    const composer = screen.getByRole('textbox', { name: 'Message Solum' })
+    composer.focus()
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'plan' } })
+    fireEvent.click(await within(palette()!).findByRole('option', { name: /Weekly planning/ }))
+    const dialog = await opened('Edit record')
+    await waitFor(() => expect(palette()).toBeNull())
+    expect(closed).toEqual([['Command palette', true]])
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    act(() => { dialog.dispatchEvent(new Event('cancel', { cancelable: true })) })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit record' })).toBeNull())
+    expect(closed.at(-1)).toEqual(['Edit record', true])
+  })
+
+  it('still moves the focus to the heading of a view that was chosen in the palette', async () => {
+    await openApp()
+    screen.getByRole('textbox', { name: 'Message Solum' }).focus()
+    await openPalette()
+    fireEvent.click(await within(await screen.findByRole('group', { name: 'Views' })).findByRole('option', { name: /^Security/ }))
+    await waitFor(() => expect(palette()).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Security', level: 1 })))
   })
 })

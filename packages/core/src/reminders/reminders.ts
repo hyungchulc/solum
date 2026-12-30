@@ -1,6 +1,6 @@
 // Reminders integration — provider contract and pure two-way sync planner (#144, first slice).
 //
-// Nothing here talks to Reminders, CalDAV, Google Tasks or Microsoft To Do. This file defines what every provider
+// Nothing here talks to Reminders, CalDAV, Google Tasks or Microsoft To Do (CalDAV: `calendar/tasks.ts`). This file defines what every provider
 // adapter must offer and decides, from a snapshot of local tasks, links and remote items, which changes to make.
 // It does no I/O, writes nothing and sends nothing. A provider adapter does the calls and the caller records the new
 // links. Deletes are only ever proposed for the user to approve.
@@ -15,7 +15,7 @@ export type ReminderPriority = typeof REMINDER_PRIORITIES[number];
 export interface ReminderFields {
   title: string;
   notes?: string;
-  /** ISO 8601 instant or date-time, kept as given after validation. */
+  /** ISO 8601 instant or date-time, kept as given after validation, or `YYYY-MM-DD` for a day without a time. */
   dueAt?: string;
   /** ISO 8601 instant of the alarm, when one is set. */
   alarmAt?: string;
@@ -116,6 +116,7 @@ function iso(value: unknown, field: string): string {
   if (typeof value !== "string" || !ISO.test(value) || Number.isNaN(Date.parse(value))) throw new TypeError(`${field} must be an ISO 8601 date-time with a zone.`);
   return value;
 }
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const optionalIso = (value: unknown, field: string): string | undefined => (value === undefined ? undefined : iso(value, field));
 
 function text(value: unknown, field: string): string {
@@ -132,7 +133,8 @@ function fieldsOf(value: ReminderFields, label: string): ReminderFields {
   const title = text(value.title, `${label}.title`).trim();
   if (!title) throw new TypeError(`${label}.title must not be empty.`);
   const notes = value.notes === undefined ? undefined : text(value.notes, `${label}.notes`);
-  const dueAt = optionalIso(value.dueAt, `${label}.dueAt`);
+  // A deadline can be a whole day, which is no moment in any zone.
+  const dueAt = typeof value.dueAt === "string" && DAY.test(value.dueAt) && !Number.isNaN(Date.parse(value.dueAt)) ? value.dueAt : optionalIso(value.dueAt, `${label}.dueAt`);
   const alarmAt = optionalIso(value.alarmAt, `${label}.alarmAt`);
   if (typeof value.completed !== "boolean") throw new TypeError(`${label}.completed must be true or false.`);
   return { title, ...(notes !== undefined && { notes }), ...(dueAt && { dueAt }), ...(alarmAt && { alarmAt }), priority: checkPriority(value.priority), completed: value.completed };

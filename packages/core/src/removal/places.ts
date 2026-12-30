@@ -78,7 +78,7 @@ const PARTS: [PartKind, RegExp][] = [
   ["database", /^solum\.db(?:-wal|-shm|-journal)?$/],
   ["files", /^(?:uploads|recordings)$/],
   ["memory", /^(?:memory-forest|llm-wiki|memory-plugins)$/],
-  ["passwords", /^(?:credentials(?:-(?:mcp|calendar|sync))?|\.solum-keychain|\.solum-keyring)$/],
+  ["passwords", /^(?:credentials(?:-(?:mcp|calendar|sync|models))?|\.solum-keychain|\.solum-keyring)$/],
   ["before_restore", /^(?:before-restore-[\d_-]+|damaged-\d{8}-\d{6}(?:_\d+)?|restore)$/],
   ["upkeep", /^(?:locks|forest|recovery|config-copies|skill-copies|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?|model-updates\.json(?:\.[0-9a-f-]{36}\.tmp)?|\.backup-folder(?:\.[0-9a-f-]{36}\.tmp)?|\.workspace-identity(?:\.[0-9a-f-]{36}\.tmp)?|\.recovery-journal\.json(?:\.[0-9a-f-]{36}\.tmp)?)$/],
 ];
@@ -88,8 +88,7 @@ const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;
 // A run of a model has the id of the Solum that made it after "model", so that a crash can leave its folder to that Solum.
 const TEMPORARY = /^solum-(?:model(?:-\d+)?|model-catalog|plugin|memory-check|retrieval-eval|answer-adapter|quota|speech|install)-[A-Za-z0-9]{6}$/;
 const LEGACY_SPEECH = /^solum-speech-[A-Za-z0-9]{6}$/;
-// Of a recording, or of a message that was spoken. solumd removes the second kind itself when it starts, if there is only its own in it.
-const WORKSPACE_SPEECH = /^\.solum-(?:speech|voice)-[A-Za-z0-9]{6}$/;
+const WORKSPACE_SPEECH = /^\.solum-speech-[A-Za-z0-9]{6}$/;
 const UNFINISHED_BACKUP = /^\.solum-(?:backup|export)-\d{8}-\d{6}(?:-\d{1,3})?-[0-9a-f]{8}\.partial$/;
 /** The files of this device in the sync folder, also half written or only in iCloud. */
 const SYNCED_FILE = /^(?:\d{6,12}\.age|\.\d{6,12}\.age\.icloud|\.solum-[0-9a-f-]{36}\.tmp)$/;

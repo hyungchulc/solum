@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Plus, ShieldCheck, X } from 'lucide-react'
 import { type Bootstrap, type ExclusionRules, type ExecutionGateDecision, type ProtectedActionType, type ProvenanceTag } from '../api'
 import { useApi } from '../workspace'
@@ -8,6 +8,7 @@ import { said } from '../i18n/said'
 import { GATE_TEXTS } from '../../../../packages/core/src/texts'
 import { CliCapabilityReview } from './CliCapabilityReview'
 import { AgentAsks } from './AgentAsks'
+import { ForestGrantsCard, type ForestGrantsClient } from './ForestGrantsCard'
 import { PermissionCenter } from './PermissionCenter'
 import { Disclosure, MetricWidget, StatusPill, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
@@ -162,6 +163,7 @@ export function SecurityView({data,refresh}:ViewProps) {
   const {run,busy,error} = useAction(refresh)
   const {t} = useI18n()
   const [saved,setSaved] = useState(0)
+  const forest = useMemo<ForestGrantsClient>(()=>({load:api.forestGrants,grant:api.allowForestAgent,revoke:api.revokeForestAgent,decline:api.declineForestAgent}),[api])
   return <>
     <div className="page">
       <div className="metric-grid">
@@ -173,7 +175,8 @@ export function SecurityView({data,refresh}:ViewProps) {
       {data.databaseRights==='unknown' && <p role="status">{t('Unverified: Solum could not check whether other accounts on this computer can read your database.')}</p>}
       <AgentAsks data={data} refresh={refresh}/>
       <PermissionCenter data={data} refresh={refresh}/>
-      <CliCapabilityReview key={data.workspaceKey}/>
+      <ForestGrantsCard client={forest} workspaceKey={data.workspaceKey}/>
+      <CliCapabilityReview key={data.workspaceKey} refresh={refresh}/>
       <section className="card space-y-4">
         <h2>{t('Privacy exclusions')}</h2>
         <p className="muted">{t('Filter sensitive content before storage. Press Enter to add a tag or paste a comma-separated list.')}</p>

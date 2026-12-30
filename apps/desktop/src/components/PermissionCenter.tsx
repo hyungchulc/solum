@@ -20,7 +20,7 @@ const TITLES: Partial<Record<Kind, MessageKey>> = {
   capture: 'Capture of the screen', backup: 'Scheduled backups', sync: 'Sync between your devices', notices: 'System notifications', speech: 'Speech recognition',
 }
 const AREAS: readonly (readonly [MessageKey, readonly Kind[]])[] = [
-  ['Tools of MCP servers', ['mcp-server']], ['Other agents over MCP', ['agents', 'agents-write', 'agents-http']], ['Agents in the cloud', ['inbox', 'inbox-agent']], ['Your phone and other devices', ['devices', 'device']], ['Messengers', ['channel']], ['Memory outside the workspace', ['folder', 'plugin', 'forest']], ['App plugins', ['app-plugin']],
+  ['Tools of MCP servers', ['mcp-server']], ['Other agents over MCP', ['agents', 'agents-write', 'agents-http']], ['Agents in the cloud', ['inbox', 'inbox-agent']], ['Your phone and other devices', ['devices', 'device']], ['Messengers', ['channel']], ['Memory outside the workspace', ['folder', 'plugin', 'forest']], ['App plugins', ['app-plugin']], ['Programs that answer in the chat', ['cli']],
   ['Models', ['models']], ['This computer', ['capture', 'speech', 'notices', 'backup', 'sync']], ['Rules that you have set', ['rule']],
 ]
 const CHATS = {
@@ -36,14 +36,14 @@ const AFTER: Partial<Record<Kind, MessageKey>> = {
   'mcp-server': 'It is switched off, and so is each of its tools. A call that is under way is stopped.', 'mcp-tool': 'The tool is off. A call that is under way is stopped.',
   folder: 'Solum uses its own folder in the workspace again. Nothing in this folder is changed.', plugin: 'If it is the memory in use, Memory Forest takes its place. Its pages stay. What its code has started itself ends when Solum starts again.',
   'app-plugin': 'What it is doing is stopped. What it has stored stays until you remove it in Connections.',
-  forest: 'It gets no more chats. What it has stays there.', models: 'Solum Local answers unless you choose another model. It sends nothing.', channel: 'Solum reads and answers nothing there until you switch it on again.',
+  forest: 'It gets no more chats. What it has stays there.', cli: 'It is in Manual again, so it can only write answers. What is running with it is stopped.', models: 'Solum Local answers unless you choose another model. It sends nothing.', channel: 'Solum reads and answers nothing there until you switch it on again.',
   'agents-write': 'The execution gate is strict from then on.', backup: 'One that is being made is thrown away.', sync: 'What is on this device stays, and its files stay in the folder.', speech: 'It stops listening now.',
   rule: 'Solum asks again the next time.', inbox: 'The inbox is closed at once. A task that an agent has already got stays with it.', 'inbox-agent': 'Its token is worth nothing from then on, and its open tasks are cancelled.',
   devices: 'No device comes in any more. Those that are paired stay so, and get in again only when you let devices in again.', device: 'It is cut off at once. To come in again, it has to be paired anew.',
 }
 
 /** Where one would not expect what follows from a single press. */
-const TOLD: readonly Kind[] = ['folder', 'plugin', 'forest', 'models', 'agents-write', 'rule', 'inbox-agent', 'devices', 'device']
+const TOLD: readonly Kind[] = ['cli', 'folder', 'plugin', 'forest', 'models', 'agents-write', 'rule', 'inbox-agent', 'devices', 'device']
 /** A refusal allows nothing, so it is not in what is taken back at once. */
 const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 
@@ -58,18 +58,19 @@ function useTexts(data: ViewProps['data']) {
         ...(item.secrets ? [t('It gets these secrets of yours: {names}', { names: item.secrets.join(', ') })] : [])]
       case 'mcp-tool': return [t(!item.readOnly ? 'It may change something.' : item.outside ? 'The server says that it changes nothing, but reaches outside.' : 'The server says that it changes nothing. Solum cannot check that.'),
         ...(item.exact ? [t('Only the exact call you allowed goes without a question. Any other call asks again.')] : [])]
-      case 'agents': return [t('An agent that is connected over MCP can read memory, records, the timeline, meetings, usage and settings, and propose changes to memory. Those wait for your yes.')]
+      case 'agents': return [t('An agent that is connected over MCP can read records, the timeline, meetings, usage and settings. Memory pages need your yes for each agent, under “Memory Forest access”.')]
       case 'agents-write': return [t('Such an agent can also ask to add a record, run a job of Solum or change how Solum looks. Each change waits for your yes.')]
       case 'agents-http': return [t('Every program on this computer can connect there, and another computer through a tunnel. Without it, only agents that start solum-mcp themselves can.')]
       case 'inbox': return [t('Agents in the cloud can come in through a tunnel of yours, with a token. On this port there is only the inbox.')]
-      case 'inbox-agent': return [t(item.level === 'off' ? 'The inbox is closed, or access for agents is off. The token counts again when that is on.' : 'It takes the tasks that you leave for it, and answers. It gets nothing else of Solum.')]
+      case 'inbox-agent': return [t(item.level === 'off' ? 'The inbox is closed, or access for agents is off. The token counts again when that is on.' : 'It takes the tasks that you leave for it, and answers. Memory pages it gets only after your yes under “Memory Forest access”.')]
       case 'devices': return [t('Devices that you have paired can come in on a port of their own. There is only what they are allowed.')]
       case 'device': return [...(item.may ?? []).map(right => t(RIGHTS[right])), ...(item.level === 'off' ? [t('No device is let in now. This one gets in again when you let devices in.')] : [])]
       case 'channel': return [t('Solum reads the chat “{chat}” and answers there. An answer can hold your notes.', { chat: item.place ?? '' }), ...(item.people?.length ? [t('In it: {people}', { people: item.people.join(', ') })] : [])]
       case 'folder': return [t('Solum reads the pages in this folder, and writes there what you approve.')]
       case 'plugin': return [t('This code runs in Solum with all your rights, and has the pages of its memory.')]
-      case 'app-plugin': return [t('Solum starts this program when you use one of its commands or panels. Nothing keeps it from the network, so it can reach everything in Solum.')]
+      case 'app-plugin': return [t('Solum starts this program when you use one of its commands or panels, and for its jobs if you let it run by itself.'), ...(item.gaps?.includes('network') ? [t('Nothing keeps it from the network, so it can reach everything in Solum.')] : [])]
       case 'forest': return [t(CHATS[item.chats ?? 'none'])]
+      case 'cli': return [t(item.level === 'free' ? 'For a message in the chat where you have chosen it, it uses its own tools and asks nobody.' : 'For a message in the chat, it uses its own tools and checks itself what is safe.')]
       case 'models': return [t(item.auto ? 'Auto may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (item.models ?? []).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]
       case 'capture': return [t('Solum may capture the screen. This version captures nothing yet.')]
       case 'backup': return [t(item.encrypted ? 'A copy of the whole workspace goes to this folder by itself, encrypted.' : 'A copy of the whole workspace goes to this folder by itself, without encryption.')]

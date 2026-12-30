@@ -1,13 +1,16 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { CalendarSync } from 'lucide-react'
-import { type CalendarAccountInfo } from '../api'
+import { type CalendarAccountInfo, type TaskListChange, type TaskListInfo } from '../api'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
+import type { MessageKey } from '../i18n/locales/en'
 import { StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
 
 /** How often the app looks while a calendar is being read. */
 const LOOK_MS = 1500
+/** How many deleted tasks or events are asked about at once. Each has its own answer. */
+const ASKED = 5
 
 function AddCalendar({added}:{added:(account:CalendarAccountInfo)=>void}) {
   const api = useApi(), {t} = useI18n(), group = useId()
@@ -38,11 +41,59 @@ function AddCalendar({added}:{added:(account:CalendarAccountInfo)=>void}) {
   </form>
 }
 
+/** A list of tasks and a calendar have the same choices, in words of their own. */
+const WORDS = {
+  tasks: {
+    count:'Tasks: {count}',write:'Write my changes to this list',readonly:'The server only lets you read this list.',add:'Put new tasks into this list',
+    onlyRead:'Tasks that Solum only reads, such as ones that repeat: {count}. What you change in them stays here.',refused:'Changes that the server did not accept: {count}. They stay here.',
+    missing:'{count} tasks are missing at the server all at once. Solum has changed nothing here and writes nothing there until you say what to do, or until they are there again.',asked:'You deleted “{title}” here. It is still in this list.',leave:'Leave it there',remove:'Delete it there too',
+  },
+  events: {
+    count:'Events: {count}',write:'Write my changes to this calendar',readonly:'The server only lets you read this calendar.',add:'Put new events into this calendar',
+    onlyRead:'Events that Solum only reads: {count}. They repeat, have guests or an organizer, or have something that Solum does not know. What you change in them stays here, so the server sends nobody an invitation.',refused:'Changes and new events that could not be written there: {count}. They stay here.',
+    missing:'{count} events are missing at the server all at once. Solum has not taken them away here and writes nothing there until you say what to do, or until they are there again.',asked:'You deleted “{title}” here. It is still in this calendar.',leave:'Leave it in the calendar',remove:'Delete it in the calendar too',
+  },
+} as const satisfies Record<string,Record<string,MessageKey>>
+type Choice = {chosen:boolean}|{writes:boolean}|{takesNew:boolean}|{missing:'trash'|'keep'}|{asked:string;there:'delete'|'keep'}
+
+/** That Solum reads it, that it writes to it, and that new ones go there are three choices, and each is off at first. */
+function Place({kind,place,count,busy,change,children}:{kind:keyof typeof WORDS; place:Omit<TaskListInfo,'tasks'|'unread'|'withheld'>; count:number; busy:boolean; change:(what:Choice)=>void; children?:ReactNode}) {
+  const {t} = useI18n(), {name} = place, words = WORDS[kind]
+  const tick = (label:string,checked:boolean,set:(on:boolean)=>void,off=false) => <label className="flex items-center gap-2 ml-6"><input type="checkbox" checked={checked} disabled={off} onChange={e=>set(e.target.checked)}/><span className="break-words min-w-0">{label}</span></label>
+  return <div className="space-y-1" role="group" aria-label={name}>
+    <label className="flex items-center gap-2"><input type="checkbox" checked={place.chosen} disabled={busy} onChange={e=>change({chosen:e.target.checked})}/>
+      <span className="break-words min-w-0">{name}</span>{!!count && <span className="muted">{t(words.count,{count})}</span>}</label>
+    {place.chosen && <>
+      {tick(t(words.write),place.writes&&!place.readonly,writes=>change({writes}),busy||place.readonly)}
+      {place.readonly && <p className="muted ml-6">{t(words.readonly)}</p>}
+      {place.writes && !place.readonly && tick(t(words.add),place.takesNew,takesNew=>change({takesNew}),busy)}
+      {!!place.onlyRead && <p className="muted">{t(words.onlyRead,{count:place.onlyRead})}</p>}
+      {children}
+      {!!place.refused && <p className="muted">{t(words.refused,{count:place.refused})}</p>}
+      {!!place.missing && <div role="status" className="warning rounded-lg p-3 space-y-2"><p>{t(words.missing,{count:place.missing})}</p>
+        <div className="actions"><button type="button" className="btn" disabled={busy} onClick={()=>change({missing:'keep'})}>{t('Keep them here')}</button>
+          <button type="button" className="btn" disabled={busy} onClick={()=>change({missing:'trash'})}>{t('Move them to the trash')}</button></div></div>}
+      {place.asks.slice(0,ASKED).map(({id,title})=><div key={id} role="group" aria-label={title} className="space-y-1"><p className="break-words">{t(words.asked,{title})}</p>
+        <div className="actions"><button type="button" className="btn" disabled={busy} onClick={()=>change({asked:id,there:'keep'})}>{t(words.leave)}</button>
+          <button type="button" className="btn danger" disabled={busy} onClick={()=>change({asked:id,there:'delete'})}>{t(words.remove)}</button></div></div>)}
+      {place.asks.length>ASKED && <p className="muted">{t('And {count} more',{count:place.asks.length-ASKED})}</p>}
+    </>}
+  </div>
+}
+
+function TaskList({list,busy,change}:{list:TaskListInfo; busy:boolean; change:(what:TaskListChange)=>void}) {
+  const {t} = useI18n()
+  return <Place kind="tasks" place={list} count={list.tasks} busy={busy} change={what=>change('asked' in what?{task:what.asked,there:what.there}:what)}>
+    {!!list.unread && <p className="muted">{t('Tasks that Solum could not read: {count}. What was here of them stays as it was.',{count:list.unread})}</p>}
+    {!!list.withheld && <p className="muted">{t('Tasks that your exclusion rules keep out, or whose notes they keep out: {count}',{count:list.withheld})}</p>}
+  </Place>
+}
+
 function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; changed:(account:CalendarAccountInfo)=>void; removed:()=>void}) {
-  const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction(), {problem,calendars} = account
+  const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction(), {problem,calendars,taskLists} = account
   const [leaving,setLeaving] = useState(false), [secret,setSecret] = useState<string>()
   const change = (key:string,what:Parameters<typeof api.changeCalendar>[1]) => run(key,async()=>changed((await api.changeCalendar(account.id,what)).account))
-  const chosen = calendars.filter(one=>one.chosen), sum = (field:'events'|'unread'|'withheld') => calendars.reduce((all,one)=>all+one[field],0), subscription = account.kind==='ics'
+  const chosen = [...calendars,...taskLists].filter(one=>one.chosen), sum = (field:'events'|'unread'|'withheld') => calendars.reduce((all,one)=>all+one[field],0), subscription = account.kind==='ics'
   const remove = (records:'keep'|'trash') => run('remove',async()=>{ await api.removeCalendar(account.id,records);removed() })
   return <article className="card space-y-3" aria-label={account.name}>
     <div className="flex items-center gap-2 flex-wrap"><CalendarSync className="text-accent"/><h3 className="break-words min-w-0">{account.name}</h3>
@@ -51,10 +102,12 @@ function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; cha
     <p className="muted break-all">{[account.host,account.username].filter(Boolean).join(' · ')}</p>
     {problem && <div role="status" className="warning rounded-lg p-3 space-y-1"><p>{errorText(problem.error,problem.errorText,locale)}</p>
       {account.enabled && account.nextAt && <p>{t('Solum tries again at {time}.',{time:stamp(account.nextAt,locale)})}</p>}</div>}
-    {!subscription && <fieldset className="space-y-1" disabled={!!busy}><legend className="mb-1">{t('Calendars that Solum reads')}</legend>
-      {calendars.map(one=><label key={one.id} className="flex items-center gap-2"><input type="checkbox" checked={one.chosen} onChange={e=>void change('choose',{calendar:one.id,chosen:e.target.checked})}/>
-        <span className="break-words min-w-0">{one.name}</span>{!!one.events && <span className="muted">{t('Events: {count}',{count:one.events})}</span>}</label>)}
+    {!subscription && <fieldset className="space-y-2"><legend className="mb-1">{t('Calendars that Solum reads')}</legend>
+      {calendars.map(one=><Place key={one.id} kind="events" place={one} count={one.events} busy={!!busy} change={what=>void change('choose',{calendar:one.id,...('asked' in what?{event:what.asked,there:what.there}:what)})}/>)}
       {!calendars.length && <p className="muted">{t('There is no calendar with events in this account.')}</p>}
+    </fieldset>}
+    {!!taskLists.length && <fieldset className="space-y-2"><legend className="mb-1">{t('Task lists')}</legend>
+      {taskLists.map(list=><TaskList key={list.id} list={list} busy={!!busy} change={what=>void change('tasks',{taskList:list.id,...what})}/>)}
     </fieldset>}
     {subscription && <p className="muted">{t('Events: {count}',{count:sum('events')})}</p>}
     {!!sum('unread') && <p className="muted">{t('Events that Solum could not read in full: {count}. What was here of them stays as it was.',{count:sum('unread')})}</p>}
@@ -63,7 +116,7 @@ function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; cha
     {secret!==undefined && <form className="flex gap-2 flex-wrap" onSubmit={e=>{ e.preventDefault();void change('secret',subscription?{address:secret.trim()}:{password:secret}).then(ok=>{ if (ok) setSecret(undefined) }) }}>
       <input className="field" autoFocus required type={subscription?'text':'password'} spellCheck={false} autoComplete="off" aria-label={t(subscription?'Address of the calendar':'Password for apps')} value={secret} disabled={!!busy} onChange={e=>setSecret(e.target.value)}/>
       <button className="btn" disabled={!!busy||!secret.trim()}>{t('Save')}</button><button type="button" className="btn" disabled={!!busy} onClick={()=>setSecret(undefined)}>{t('Cancel')}</button></form>}
-    {leaving ? <div role="group" aria-label={t('Remove {item}',{item:account.name})} className="space-y-2"><p>{t('Solum forgets this connection and its password. Nothing changes in the calendar itself. What should happen to the events that came from it?')}</p>
+    {leaving ? <div role="group" aria-label={t('Remove {item}',{item:account.name})} className="space-y-2"><p>{t('Solum forgets this connection and its password. Nothing changes in the calendar itself. What should happen to the events and tasks that came from it?')}</p>
       <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setLeaving(false)}>{t('Cancel')}</button>
         <button className="btn" disabled={!!busy} onClick={()=>void remove('keep')}>{t('Keep them here')}</button>
         <button className="btn danger" disabled={!!busy} onClick={()=>void remove('trash')}>{t('Move them to the trash')}</button></div></div>
@@ -75,7 +128,7 @@ function AccountCard({account,changed,removed}:{account:CalendarAccountInfo; cha
   </article>
 }
 
-/** Calendars of other programs that Solum reads into One DB. */
+/** Calendars of other programs that Solum reads into One DB, and writes to where the user has allowed it. */
 export function CalendarAccounts() {
   const api = useApi(), {t} = useI18n()
   const [accounts,setAccounts] = useState<CalendarAccountInfo[]>(), [error,setError] = useState('')
@@ -91,7 +144,8 @@ export function CalendarAccounts() {
   const changed = (next:CalendarAccountInfo) => setAccounts(list=>list?.map(item=>item.id===next.id?next:item))
   return <section className="space-y-3">
     <h2>{t('Calendars')}</h2>
-    <p className="muted">{t('Events of your other calendars come into One DB and stay up to date. Solum only reads them: what you change or delete here is not changed there.')}</p>
+    <p className="muted">{t('Events of your other calendars come into One DB and stay up to date. While Solum only reads a calendar, what you change in an event stays here, and is replaced once that very thing changes there. In an account, you can let Solum write your changes to a calendar, also the ones that you have made before.')}</p>
+    <p className="muted">{t('An account can have task lists too. They come in as tasks. Solum changes something there only in a list where you have allowed it.')}</p>
     {error && <p role="alert">{error}</p>}
     <div className="grid md:grid-cols-2 gap-4 items-start">
       {accounts?.map(account=><AccountCard key={account.id} account={account} changed={changed} removed={()=>setAccounts(list=>list?.filter(({id})=>id!==account.id))}/>)}

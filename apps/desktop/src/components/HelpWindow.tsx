@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Bug, CircleHelp, Keyboard, X } from 'lucide-react'
 import type { SolumSettings } from '../api'
 import { isImeEvent } from '../commandPalette'
@@ -33,7 +33,7 @@ export function HelpWindow({ general, workspace, place, go, close }: {
 }) {
   const { t } = useI18n()
   const dialog = useRef<HTMLDialogElement>(null), pane = useRef<HTMLDivElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current!
     element.showModal()
     return () => element.close()

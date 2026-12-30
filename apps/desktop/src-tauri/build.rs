@@ -5,6 +5,7 @@ fn main() {
         println!("cargo:rerun-if-changed=src/native_capture_consent.m");
         println!("cargo:rerun-if-changed=src/desktop_actions.m");
         println!("cargo:rerun-if-changed=src/quick_write.m");
+        println!("cargo:rerun-if-changed=src/login_item.m");
         println!("cargo:rerun-if-changed=src/desktop_download.c");
         cc::Build::new().file("src/desktop_download.c").compile("solum_desktop_download");
         cc::Build::new()
@@ -13,6 +14,7 @@ fn main() {
             .file("src/native_capture_consent.m")
             .file("src/desktop_actions.m")
             .file("src/quick_write.m")
+            .file("src/login_item.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("solum_apple_connections");
@@ -22,7 +24,7 @@ fn main() {
         }
         cc::Build::new().file(format!("{capture_verifier}/host-preload.c"))
             .compile("solum_capture_preload");
-        for framework in ["Foundation", "AppKit", "Contacts", "EventKit", "CoreLocation", "Photos", "CoreServices", "Speech", "CoreGraphics", "ApplicationServices", "Carbon"] {
+        for framework in ["Foundation", "AppKit", "Contacts", "EventKit", "CoreLocation", "Photos", "CoreServices", "Speech", "CoreGraphics", "ApplicationServices", "Carbon", "ServiceManagement"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }

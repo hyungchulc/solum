@@ -24,11 +24,13 @@ function list(value: unknown, what: string, longest: number): unknown[] {
   if (!Array.isArray(value) || value.length > longest) throw new PluginShapeError(`${what} must be a list with at most ${longest} entries.`);
   return value;
 }
+/** An object can have a `toString` that is no function, and then `String` fails with words of its own. */
+const shown = (value: unknown) => (typeof value === "string" ? value.slice(0, 40) : "?");
 const unique = (names: string[], what: string) => { if (new Set(names).size !== names.length) throw new PluginShapeError(`${what} must differ.`); };
 
 function field(raw: unknown): PluginField {
   const given = object(raw, "A field"), { type, value } = given;
-  if (!FIELD_TYPES.includes(type as PluginField["type"])) throw new PluginShapeError(`A field has the type "${String(type).slice(0, 40)}". There are only: ${FIELD_TYPES.join(", ")}.`);
+  if (!FIELD_TYPES.includes(type as PluginField["type"])) throw new PluginShapeError(`A field has the type "${shown(type)}". There are only: ${FIELD_TYPES.join(", ")}.`);
   const kind = type === "checkbox" ? "boolean" : type === "number" ? "number" : "string";
   if (value !== undefined && (typeof value !== kind || (kind === "number" && !Number.isFinite(value)))) throw new PluginShapeError(`The value of a field with the type "${type as string}" must be a ${kind}.`);
   if (kind === "string" && value !== undefined) text(value, "The value of a field", TEXT);
@@ -69,7 +71,7 @@ function block(raw: unknown): PluginBlock {
       return { type: "form", id: name(given.id, "The id of a form"), submit: name(given.submit, "The submit label of a form"), fields };
     }
     case "button": return { type: "button", id: name(given.id, "The id of a button"), label: name(given.label, "The label of a button") };
-    default: throw new PluginShapeError(`There is no block of the type "${String(given.type).slice(0, 40)}".`);
+    default: throw new PluginShapeError(`There is no block of the type "${shown(given.type)}".`);
   }
 }
 

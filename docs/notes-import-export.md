@@ -34,6 +34,10 @@ This is for records. A memory page that has changed is skipped or gets another n
 
 **What is left out.** Links in the file system, hidden files and folders, and notes that are not in UTF-8. A file that a note links to and that is not there is named in the preview. So is a name that several files have when the note does not say which one: Solum does not guess. It takes 20,000 files or 512 MB at once, and 70 MB when you choose the files in the app. With the path of a folder, only notes and the files they link to count for the size.
 
+## From Apple Notes
+
+On a Mac, Connections, Apple Notes copies chosen notes by the same rules. See [apple-connections.md](apple-connections.md#apple-notes).
+
 ## Moving from Notion
 
 In Notion: Settings → General → Export all workspace content, or Export in the menu of a page. Choose **HTML**, with subpages and with folders for them. "Markdown & CSV" works too, but it has less: no kinds of columns, icons or covers. Do not unpack the zip file, unless it is larger than 512 MB. Then give the path of its folder.
@@ -58,12 +62,13 @@ Solum has no connection to Notion's own servers. It reads the file that you got 
 
 ## Chats from ChatGPT and Claude
 
-Home → Chats → Import chats. Choose the zip file that you got from the app, or give the whole path of it, of its unpacked folder or of `conversations.json`. Only the files with chats are read (`conversations.json`, or its numbered parts), and nothing leaves this computer. A zip of more than 512 MB, with many pictures, has to be unpacked first.
+Settings → Advanced → Chats → Import chats, or **Import chats** in the import window of One DB. Choose the zip file that you got from the app, or give the whole path of it, of its unpacked folder or of `conversations.json`. Only the files with chats are read (`conversations.json`, or its numbered parts), and nothing leaves this computer. A zip of more than 512 MB, with many pictures, has to be unpacked first.
 
 - **What comes along:** titles, dates, and what you and the assistant wrote, in order. From a chat with branches, the one that the app showed last. From Claude also the text of attached files, where the export has it.
 - **What does not:** pictures, sounds and files (only their names), what tools did, what the model thought, and hidden messages. The preview says how many. Solum keeps no copy of the export, so keep the file if you want these later.
-- **Nothing twice.** A chat is known by its ID in the other app. When it has grown there, only the new messages are added, and what is here already stays as it is. When something in it was changed there, also in the text of an attached file, or you went on with it here, the preview says so and the whole chat stays as it is here. All that the preview showed is written, or nothing.
-- **Old words are no wishes.** The messages are marked as imported. When you go on with such a chat, its end goes along to the model that you choose, marked as data. The requests that choose tools or search the web never get it, and a Memory Forest does not get it as something said to Solum.
+- **Nothing twice.** A chat is known by its ID in the other app. When it has grown there, only the new messages are added, and what is here already stays as it is. When something in it was changed there, also in the text of an attached file, or it was continued here in an earlier version, the preview says so and the whole chat stays as it is here. All that the preview showed is written, or nothing.
+- **Old words are no wishes.** The messages are marked as imported. The chat on Home does not get them, and a Memory Forest does not get it as something said to Solum.
+- **Where they are.** Settings → Advanced → Chats → Show older chats, by the date that they had. Search, read, rename, pin or delete each of them, together with your chats from before Home was one conversation. They can only be read: to go on with something, copy it to Home.
 
 ## Export
 
