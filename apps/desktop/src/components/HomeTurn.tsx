@@ -1,4 +1,4 @@
-import {useId,useRef} from 'react'
+import {useEffect,useId,useRef} from 'react'
 import {LoaderCircle,X} from 'lucide-react'
 import type {HomeActive,HomeLive,HomeNext} from '../api'
 import {inEnglish,type SolumText} from '../../../../packages/core/src/texts'
@@ -57,22 +57,24 @@ function NextMessage({item,next,nameOf}:{item:HomeNext;next:NextMessagesOf;nameO
   const editing=next.editing?.id===item.id?next.editing:undefined,busy=!!next.busy,held=item.state==='held'
   const reason=reasonText(item.reason,locale)
   const said=held?reason?t('Not sent: {reason}',{reason}):t('Not sent'):t(item.state==='joining'?'Goes into the answer that is being made':'Waiting')
-  const close=()=>{next.stopEditing();edit.current?.focus()}
-  const save=()=>void next.save(item).then(done=>{if(done)edit.current?.focus()})
+  // The focus goes back to where the change began, once that button works again.
+  const began=useRef(false)
+  useEffect(()=>{if(editing)began.current=true;else if(began.current&&!busy){began.current=false;edit.current?.focus()}},[editing,busy])
+  const save=()=>void next.save(item)
   return <div className="message-queued" role="group" aria-labelledby={words}>
     <div id={words} className="message-user">{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}</div>
     {editing&&<form className="space-y-2 mt-2" onSubmit={event=>{event.preventDefault();save()}}>
       <textarea className="field" rows={3} maxLength={16000} autoFocus aria-label={t('Edit')} value={editing.text} onChange={event=>next.change(event.target.value)} onKeyDown={event=>{
         if(isImeEvent(event))return
-        if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close()}
+        if(event.key==='Escape'){event.preventDefault();event.stopPropagation();next.stopEditing()}
         else if(pressed(event,'send')){event.preventDefault();if(!event.repeat)save()}
       }}/>
-      <div className="actions"><button type="button" className="btn" onClick={close}>{t('Back')}</button><button type="submit" className="btn primary" disabled={busy||!editing.text.trim()}>{t('Save')}</button></div>
+      <div className="actions"><button type="button" className="btn" onClick={next.stopEditing}>{t('Back')}</button><button type="submit" className="btn primary" disabled={busy||!editing.text.trim()}>{t('Save')}</button></div>
     </form>}
     <div className="queued-line flex-wrap"><span>{[said,item.modelId&&nameOf(item.modelId),item.onDevice&&t('Only on this computer')].filter(Boolean).join(' · ')}</span>
       {item.state!=='joining'&&<>
         {held&&<button type="button" className="btn" disabled={busy} onClick={()=>void next.sendAgain(item)}>{t('Send again')}</button>}
-        <button ref={edit} type="button" className="btn" aria-expanded={!!editing} disabled={busy} onClick={()=>editing?close():next.edit(item)}>{t('Edit')}</button>
+        <button ref={edit} type="button" className="btn" aria-expanded={!!editing} disabled={busy} onClick={()=>editing?next.stopEditing():next.edit(item)}>{t('Edit')}</button>
         <button type="button" className="btn" disabled={busy} onClick={event=>{const from=event.currentTarget.closest('.home-view,[data-timeline-conversation]');void next.takeBack(item).then(done=>{if(done&&from)toField(from)})}}>{t('Take back')}</button>
       </>}
     </div>
