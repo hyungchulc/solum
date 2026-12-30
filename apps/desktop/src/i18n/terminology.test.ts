@@ -57,6 +57,12 @@ describe('terminology consistency', () => {
     }
   })
 
+  it('uses the Korean product name 메모리 포레스트 and keeps Agent Memory Forest in English', () => {
+    expect(Object.entries(ko).filter(([, value]) => /(?<!Agent )Memory Forest/.test(value)).map(([key]) => key)).toEqual([])
+    expect(ko['Memory Forest']).toBe('메모리 포레스트')
+    expect(ko['Agent Memory Forest']).toBe('Agent Memory Forest')
+  })
+
   it('rejects new variants and an English-identical untranslated value', () => {
     expect(violations('ko', { 'New note': 'New note', 'A record': 'A record', 'Open chat': 'Open chat', Settings: 'Settings' }, {
       'New note': '새 노트', 'A record': '레코드 하나', 'Open chat': '대화 열기', Settings: 'Settings',
