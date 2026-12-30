@@ -56,8 +56,9 @@ import { EmptyState, SegmentedControl, StatusPill, type StatusTone } from './ui'
  *   (the list underneath may have changed), and a write is only reported as done when its own answer carries a
  *   complete status that shows exactly the outcome that was confirmed: the target agent's grant with the requested
  *   scope, mode, expiry and name (enabled, not revoked), or — for a revoke — the target grant revoked and switched
- *   off. A missing, malformed or different outcome is never shown as success: the card says the result could not be
- *   confirmed and reads the list again.
+ *   off. A missing, malformed or different outcome, or a reply that was refused or lost, is never shown as success or
+ *   as a certain failure: the card says the outcome is unconfirmed and reads the list again to show what the saved
+ *   state actually is.
  * - No false assurance: an answer row that does not validate, an unsafe id or a duplicate agent makes the whole
  *   list `incomplete` (the card says it could not be read completely and disables every change until a clean list
  *   is read), and a failed refresh keeps the last loaded list only as a marked stale, unverified view with changes
@@ -180,9 +181,9 @@ const COPY = {
   refreshFailed: 'Memory Forest access could not be refreshed. The last loaded list is shown, marked as not verified; changes are disabled until it is refreshed.',
   grantedNotice: 'Access saved. The agent can read the chosen scope from its next request.',
   revokedNotice: 'Access revoked. The next read from this agent is refused.',
-  revokeFailed: 'Access could not be revoked. The list was read again to show its current state.',
-  grantFailed: 'Access could not be saved. The list was read again to show its current state.',
-  unconfirmedNotice: 'The result could not be confirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.',
+  revokeFailed: 'The revoke outcome is unconfirmed: the reply was refused or lost. The list was read again to show its current state.',
+  grantFailed: 'The save outcome is unconfirmed: the reply was refused or lost. The list was read again to show its current state.',
+  unconfirmedNotice: 'The outcome is unconfirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.',
   stateActive: 'Can read',
   stateDisabled: 'Switched off',
   stateExpired: 'Expired',
@@ -814,8 +815,8 @@ export function ForestGrantsCard({ client, workspaceKey, heading = COPY.heading 
    * shown list is complete and fresh; it aborts and supersedes any read in flight (so a list answer can never land
    * after the write's own status). Success is claimed only when the answer is a complete status and `verify` finds
    * exactly the outcome that was confirmed in it; without a readable status, on a different outcome, or when the
-   * call rejects, the card says the result could not be confirmed (or that the action failed) and reads the list
-   * again — only a generic sentence is shown.
+   * call rejects, the card says the outcome is unconfirmed and reads the list again — only a generic sentence is
+   * shown; a refused or lost reply never promises that nothing changed.
    */
   const perform = useCallback(async (kind: WriteKind, call: () => Promise<unknown>, verify: (status: ForestGrantsStatusView) => boolean) => {
     if (busyRef.current || !writableRef.current) return

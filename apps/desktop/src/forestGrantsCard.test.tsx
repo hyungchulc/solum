@@ -620,7 +620,7 @@ describe('ForestGrantsCard — allowing and changing access', () => {
     fireEvent.click(button('Revoke access…', row(view.container, 'pickle')))
     fireEvent.click(button('Revoke access', row(view.container, 'pickle')))
     await waitFor(() => expect(revoke).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText('The result could not be confirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')).toBeTruthy()
+    expect(await screen.findByText('The outcome is unconfirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')).toBeTruthy()
     expect(screen.queryByText('Access revoked. The next read from this agent is refused.')).toBeNull()
     expect(load).toHaveBeenCalledTimes(2)
     expect(row(view.container, 'pickle').getAttribute('data-grant-state')).toBe('revoked')
@@ -690,7 +690,7 @@ describe('ForestGrantsCard — revoke (two-step)', () => {
     fireEvent.click(button('Revoke access…', row(view.container, 'pickle')))
     fireEvent.click(button('Revoke access', row(view.container, 'pickle')))
     await waitFor(() => expect(revoke).toHaveBeenCalledTimes(1))
-    expect((await screen.findByRole('alert')).textContent).toBe('Access could not be revoked. The list was read again to show its current state.')
+    expect((await screen.findByRole('alert')).textContent).toBe('The revoke outcome is unconfirmed: the reply was refused or lost. The list was read again to show its current state.')
     const text = document.body.textContent ?? ''
     expect(text).not.toContain('SECRET')
     expect(text).not.toContain('SQLITE')
@@ -801,7 +801,7 @@ describe('ForestGrantsCard — sensitive data never reaches the DOM', () => {
     fireEvent.click(button('Review access…'))
     fireEvent.click(button('Allow access', screen.getByRole('group', { name: 'Confirm the Memory Forest access' })))
     await waitFor(() => expect(grant).toHaveBeenCalledTimes(1))
-    expect((await screen.findByRole('alert')).textContent).toBe('Access could not be saved. The list was read again to show its current state.')
+    expect((await screen.findByRole('alert')).textContent).toBe('The save outcome is unconfirmed: the reply was refused or lost. The list was read again to show its current state.')
     const text = document.body.textContent ?? ''
     expect(text).not.toContain('SECRET')
     expect(text).not.toContain('/Users/')
@@ -876,7 +876,7 @@ describe('ForestGrantsCard — review fixes: exact confirmation, verified outcom
     fireEvent.click(button('Save new access', screen.getByRole('group', { name: 'Confirm the Memory Forest access' })))
     await waitFor(() => expect(grant).toHaveBeenCalledTimes(1))
     expect(grant).toHaveBeenCalledWith('muse', { scope: { kind: 'all' }, mode: 'read-only', agentName: 'Muse' })
-    expect((await screen.findByRole('alert')).textContent).toBe('The result could not be confirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')
+    expect((await screen.findByRole('alert')).textContent).toBe('The outcome is unconfirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')
     expect(screen.queryByText('Access saved. The agent can read the chosen scope from its next request.')).toBeNull()
     expect(load).toHaveBeenCalledTimes(2)
     // The mismatched answer was not applied; the re-read list is shown instead.
@@ -902,7 +902,7 @@ describe('ForestGrantsCard — review fixes: exact confirmation, verified outcom
     fireEvent.click(button('Review access…'))
     fireEvent.click(button('Allow access', screen.getByRole('group', { name: 'Confirm the Memory Forest access' })))
     await waitFor(() => expect(grant).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText('The result could not be confirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')).toBeTruthy()
+    expect(await screen.findByText('The outcome is unconfirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')).toBeTruthy()
     expect(screen.queryByText('Access saved. The agent can read the chosen scope from its next request.')).toBeNull()
 
     // Second try: the status carries the new grant but also an invalid row, so it is not a verified outcome.
@@ -914,7 +914,7 @@ describe('ForestGrantsCard — review fixes: exact confirmation, verified outcom
     fireEvent.click(button('Allow access', screen.getByRole('group', { name: 'Confirm the Memory Forest access' })))
     await waitFor(() => expect(grant).toHaveBeenCalledTimes(2))
     expect(screen.queryByText('Access saved. The agent can read the chosen scope from its next request.')).toBeNull()
-    expect((await screen.findByRole('alert')).textContent).toBe('The result could not be confirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')
+    expect((await screen.findByRole('alert')).textContent).toBe('The outcome is unconfirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')
     // The incomplete (unverified) answer was not applied; the re-read empty list is shown and the form stays open.
     expect(view.container.querySelector('li[data-grant-agent="muse"]')).toBeNull()
     await flush()
@@ -932,7 +932,7 @@ describe('ForestGrantsCard — review fixes: exact confirmation, verified outcom
     fireEvent.click(button('Revoke access…', row(view.container, 'pickle')))
     fireEvent.click(button('Revoke access', row(view.container, 'pickle')))
     await waitFor(() => expect(revoke).toHaveBeenCalledTimes(1))
-    expect(await screen.findByText('The result could not be confirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')).toBeTruthy()
+    expect(await screen.findByText('The outcome is unconfirmed: the answer did not show the change that was confirmed. The list was read again to show its current state.')).toBeTruthy()
     expect(screen.queryByText('Access revoked. The next read from this agent is refused.')).toBeNull()
     expect(load).toHaveBeenCalledTimes(2)
     expect(row(view.container, 'pickle').getAttribute('data-grant-state')).toBe('active')
