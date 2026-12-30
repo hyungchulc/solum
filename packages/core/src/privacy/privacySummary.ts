@@ -211,6 +211,11 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "음성 입력: 소리를 Apple이나 Google 같은 제조사에 보낼 수 있는 음성 인식도 쓰도록 허용했습니다. Solum은 그 소리를 저장하지 않습니다.",
     ja: "音声入力: 音声をAppleやGoogleなどの提供元に送ることがある音声認識の使用を許可しています。Solum はその音声を保存しません。",
   },
+  "leaves.quick-write": {
+    en: "Quick write is on. When you ask it for a text, the model that you use gets your request and what is selected, and with “Use the open window and my memory” also those. Dictation alone goes to no model.",
+    ko: "빠른 작성이 켜져 있습니다. 글을 부탁하면 사용하는 모델이 부탁한 말과 선택한 글을 받고, “열린 창과 내 메모리 쓰기”를 켜 두면 그것도 받습니다. 받아쓰기만 할 때는 어떤 모델에도 보내지 않습니다.",
+    ja: "クイック作成がオンです。文章を頼むと、使用中のモデルに頼んだ内容と選択したテキストが渡り、「開いているウインドウとメモリを使う」がオンならそれも渡ります。音声入力だけならどのモデルにも送りません。",
+  },
   "leaves.web-search": {
     en: "A web search leaves this computer. Solum searches the web only when you ask for it in a chat with Claude or Codex.",
     ko: "웹 검색은 이 컴퓨터를 나갑니다. Solum은 Claude 또는 Codex와의 채팅에서 요청할 때만 웹을 검색합니다.",
@@ -493,6 +498,7 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   }
   // Only while it is allowed. Whether the recognition here needs it is known in the app and not in solumd.
   if (settings.general.voiceElsewhere === true) add({ id: "can-leave.voice", group: "can-leave", tag: "leaves", key: "leaves.voice", setting: "general.voiceElsewhere" });
+  if (settings.general.quickWrite === true) add({ id: "can-leave.quick-write", group: "can-leave", tag: "optional", key: "leaves.quick-write", setting: "general.quickWrite" });
   add({ id: "can-leave.web-search", group: "can-leave", tag: "optional", key: "leaves.web-search", screen: "models" });
   const strict = settings.privacy.gateStrictness === "strict";
   add({ id: "can-leave.gate", group: "can-leave", tag: "local", key: strict ? "leaves.gate.strict" : "leaves.gate.standard", setting: "privacy.gateStrictness", screen: "privacy" });
