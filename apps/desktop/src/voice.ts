@@ -44,6 +44,21 @@ const ELSEWHERE: readonly (Problem | undefined)[] = ['Another workspace was open
 const OFF: VoiceState = { step: 'off', onMac: undefined, settled: '', text: '', note: undefined, why: undefined, asks: false }
 
 /**
+ * Who hears the next message, or why nobody may. Asked before every one, also of a conversation, because whether the sound stays here can
+ * be something else by now.
+ */
+export async function whoHears(language: string, elsewhere: () => Elsewhere, mac: Mac | undefined, web: Parameters<typeof whereNow>[2]): Promise<{ by: 'mac' | 'here' | 'away'; why?: MacProblem } | { by?: undefined; note: VoiceNote; asks?: boolean; why?: MacProblem }> {
+  const { by, why } = await whereNow(language, mac, web), said = why && WHY_NOT[why]
+  if (by === 'none') return { note: said ?? 'This app cannot recognize speech here.' }
+  if (by !== 'away') return { by }
+  const allowed = elsewhere()
+  // `why` also when it was allowed: never without a word.
+  if (allowed === 'allowed') return { by, why: said }
+  return allowed === 'ask' ? { note: 'Solum did not listen. The speech recognition of this app may send the sound to its maker, such as Apple or Google, and you have not allowed that for voice input.', asks: true, why: said }
+    : { note: 'Solum did not listen. This chat stays on this computer or private mode is on, and the speech recognition of this app may send the sound to its maker, such as Apple or Google.', why: said }
+}
+
+/**
  * Speaking into a message, from a press until it is let go of. It hears with `macSpeech` where the Mac app can, else with
  * `voiceSpeech`, and gives what it heard to `write`: a text and nothing else, so nothing that was said is ever a yes or an order.
  * `released` is only true when the user ended it.
@@ -85,19 +100,12 @@ export function createVoice(web = voiceSpeech, captions = speech, onMac = macSpe
       if (captions.get().step !== 'off') { refuse('The captions listen now. Stop them first, and then speak the message.'); return }
       const mine: Run = run = { hears: web, write, quiet: () => {}, released: false, heard: false }
       set({ ...OFF, step: 'starting' })
-      const { by, why } = await whereNow(language, mac, web), said = why && WHY_NOT[why]
+      const who = await whoHears(language, () => elsewhere, mac, web), { by, why } = who
       if (run !== mine) return
-      if (by === 'none') { run = undefined; refuse(said ?? 'This app cannot recognize speech here.'); return }
-      if (by === 'away' && elsewhere !== 'allowed') {
-        run = undefined
-        if (elsewhere === 'ask') refuse('Solum did not listen. The speech recognition of this app may send the sound to its maker, such as Apple or Google, and you have not allowed that for voice input.', true, said)
-        else refuse('Solum did not listen. This chat stays on this computer or private mode is on, and the speech recognition of this app may send the sound to its maker, such as Apple or Google.', false, said)
-        return
-      }
+      if (!by) { run = undefined; refuse(who.note, who.asks, why); return }
       const hears = by === 'mac' ? onMac : web
       mine.hears = hears
-      // Never without a word, also when it was allowed.
-      set({ onMac: by === 'mac', why: by === 'away' ? said : undefined })
+      set({ onMac: by === 'mac', why })
       const unwatch = hears.watch(() => {
         if (run !== mine) return
         const { step, lines, interim, problem } = hears.get()
