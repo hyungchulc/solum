@@ -9,6 +9,7 @@ import { decodeBundleBase64 } from "./base64.js";
 import { fieldsOf, TYPES, withoutNotionId } from "./fields.js";
 import { finder, leadsOut } from "./names.js";
 import { readNotionPage, type Cell, type NotionTable } from "./notionHtml.js";
+import type { NotionCopy } from "./notionApi.js";
 import { arrange, draftOfPage, linkRelations, readTable } from "./notionTables.js";
 import { splitFront, type Front } from "./yaml.js";
 import { leadsAway, readZip, safeRelativePath, tooMuch, TRANSFER_LIMITS, TransferError, UnsafePathError, type BundleFile } from "./zip.js";
@@ -22,6 +23,8 @@ export interface ImportSource {
   path?: string;
   /** Files chosen in the app, such as a folder or a .zip. */
   files?: { path: string; contentBase64: string }[];
+  /** What was read from Notion itself. Only solumd can give it. */
+  notion?: NotionCopy;
 }
 
 export interface LeftOutFile {
@@ -31,7 +34,7 @@ export interface LeftOutFile {
 
 /** Something that is not in Solum as it was in Notion, with the texts or columns that it is about. */
 export interface Difference {
-  what: "status" | "relation" | "link" | "people" | "computed" | "guessed" | "view" | "place" | "columns" | "toggle" | "callout" | "color" | "bookmark" | "equation";
+  what: "status" | "relation" | "link" | "people" | "computed" | "guessed" | "view" | "place" | "columns" | "toggle" | "callout" | "color" | "bookmark" | "equation" | "unsupported";
   names: string[];
 }
 
@@ -82,6 +85,8 @@ export interface ReadNote {
   /** The identity that it had as a row without a page. */
   formerly?: string;
   differences: Difference[];
+  /** The source did not give all of it, so nothing is made or changed by it. */
+  unread?: true;
   /** Over all of it, with the contents of its files. */
   hash: string;
 }
@@ -163,6 +168,7 @@ function withoutTop(files: BundleFile[]): { files: BundleFile[]; top?: string } 
 /** `origin` is the same for the same folder or zip at the next import. */
 async function filesOf(source: ImportSource): Promise<{ files: FoundFile[]; leftOut: LeftOutFile[]; origin: string }> {
   const leftOut: LeftOutFile[] = [];
+  if (source.notion) return { files: [...source.notion.pages, ...source.notion.attached].map(inMemory), leftOut, origin: "notion" };
   const unzipped = (zip: Uint8Array) => {
     const odd: string[] = [], files = readZip(zip, odd);
     leftOut.push(...odd.filter(isOurs).map((path): LeftOutFile => ({ path, reason: "name" })));
@@ -288,14 +294,16 @@ const isNotionAddress = (target: string) => /^https:\/\/(?:[\w-]+\.)*notion\.(?:
 /** Reads all notes with the files they link to. Nothing is written. */
 export async function readNotes(source: ImportSource): Promise<Bundle> {
   const { files: all, leftOut, origin } = await filesOf(source), room = counter();
-  const files = all.filter(({ path }) => isOurs(path)).sort((a, b) => (a.path < b.path ? -1 : 1));
+  const files = all.filter(({ path }) => source.notion || isOurs(path)).sort((a, b) => (a.path < b.path ? -1 : 1));
   const isExport = files.some(({ path }) => path === EXPORT_MARK);
   const isNotion = !isExport && files.some(({ path }) => (isMarkdown(path) || isCsv(path) || isHtml(path)) && nameOf(path.replace(/_all(?=\.csv$)/i, "")).id);
   const htmlPages = new Set<string>();
+  /** From Notion itself it is known what is only a file of a page, whatever it is called. */
+  const onlyFiles = new Set(source.notion?.attached.map(({ path }) => path)), gone = new Set(source.notion?.missing);
   // What a record had attached is only that, also when it is a note or a table itself.
-  const isNote = (path: string) => (isMarkdown(path) && !(isExport && path.startsWith("attachments/"))) || htmlPages.has(path);
+  const isNote = (path: string) => (isMarkdown(path) && !(isExport && path.startsWith("attachments/")) && !onlyFiles.has(path)) || htmlPages.has(path);
   const contents = new Map<string, string>();
-  for (const file of files.filter(({ path }) => isNote(path) || (isCsv(path) && !isExport) || (isHtml(path) && isNotion))) {
+  for (const file of files.filter(({ path }) => !onlyFiles.has(path) && (isNote(path) || (isCsv(path) && !isExport) || (isHtml(path) && isNotion)))) {
     room(file.size);
     try {
       contents.set(file.path, new TextDecoder("utf-8", { fatal: true }).decode(await file.read()));
@@ -411,7 +419,10 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
     for (const path of draft.attached) look(decoded(path), false);
     if (draft.kind !== "row" && draft.recordId === undefined) mapLinks(draft.body, (link) => {
       const target = link.kind === "wiki" ? linkOf(link) : decoded(linkOf(link));
-      if (isNotion && link.kind === "markdown" && !link.embed && notionIdIn(target)) {
+      const place = source.notion && !leadsOut(target) ? posix.join(posix.dirname(draft.base), target) : "";
+      if (gone.has(place)) missing.add(target);
+      else if (onlyFiles.has(place)) wanted.add(place);
+      else if (isNotion && link.kind === "markdown" && !link.embed && notionIdIn(target)) {
         // To a page or a database that is not here.
         if (!draftAt(draft.base, linkOf(link)) && (isNotionAddress(target) || !leadsOut(target))) elsewhere.add(link.text || target);
       }
@@ -437,7 +448,7 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
     const title = lower(note.title.normalize("NFC"));
     byTitle.set(title, byTitle.has(title) ? null : note);
   }
-  if (isNotion) for (const { path } of files) {
+  if (isNotion && !source.notion) for (const { path } of files) {
     // The page over all of an export, which only links to the others, and tables that are there twice.
     if (!isNote(path) && !isCsv(path) && !used.has(path) && !/^(?:.*\/)?index\.html$/i.test(path) && !leftOut.some((file) => file.path === path)) leftOut.push({ path, reason: "unused" });
   }

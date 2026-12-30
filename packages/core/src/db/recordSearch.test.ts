@@ -81,6 +81,18 @@ describe("RecordSearch", () => {
     expect(await ids("heron", { limit: 1 })).toHaveLength(1);
   });
 
+  it("finds with every limit the start of the same order, also when many records score the same", async () => {
+    for (let i = 0; i < 60; i++) {
+      add(`r${i}`, i % 5 ? "Heron at the lake" : "Heron heron", { type: i % 2 ? "note" : "capture", startAt: `2027-01-${String(10 + i % 7)}T09:00:00Z` });
+    }
+    for (const filters of [{}, { type: "note" }, { since: "2027-01-12" }] as const) {
+      const all = await search.search("heron lake", { ...filters, limit: 100 });
+      expect(new Set(all.map(({ score }) => score)).size).toBe(2);
+      expect(all).toEqual([...all].sort((a, b) => b.score - a.score || b.at.localeCompare(a.at) || (a.recordId < b.recordId ? -1 : 1)));
+      for (const limit of [0, 1, 7, all.length - 1, all.length]) expect(await search.search("heron lake", { ...filters, limit })).toEqual(all.slice(0, limit));
+    }
+  });
+
   it("takes a time without a zone as local, like everything else in the app", async () => {
     vi.stubEnv("TZ", "Asia/Seoul");
     try {

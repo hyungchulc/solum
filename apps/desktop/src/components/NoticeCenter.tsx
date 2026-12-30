@@ -6,6 +6,7 @@ import { useApi } from '../workspace'
 import { formatCurrency, formatMoment, formatNumber, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { errorMessage, memoryNames, shortDate, stamp } from './ui'
 import { nativeNotices } from '../nativeNotices'
+import { openedModels } from '../openedModels'
 import { jobName } from '../i18n/jobLabels'
 import { windowName } from '../limits'
 import { cliNames } from './DoctorPanel'
@@ -15,9 +16,9 @@ import { openedAsk } from '../openedAsk'
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
-export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'
-const pages = {due:'One DB',task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
-const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security'} as const satisfies Record<NoticePage,MessageKey>
+export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'
+const pages = {due:'One DB',task_ended:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',budget:'Usage',limit:'Usage',new_models:'Models'} as const satisfies Record<Notice['kind'],NoticePage>
+const actions = {'One DB':'Open the record',Meetings:'Open Meetings',Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security',Models:'Look at them'} as const satisfies Record<NoticePage,MessageKey>
 
 type Due = Extract<Notice,{kind:'due'}>
 /** What is due is told as it comes, and not when a window opens long after: then it is only behind the bell. */
@@ -57,6 +58,7 @@ function useWords(memory:MemorySystemKind) {
       case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
         detail:notice.title+(notice.outcome==='unclear'?' · '+t('Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
       case 'job_failed': return {title:t('{job} failed',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)}),detail:notice.summary}
+      case 'job_done': return {title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
       case 'eval_low': return {title:t('{job} scored {score}%',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t),score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
       case 'case_failed': return {title:t('Saved cases that failed: {failed} of {count}',{failed:formatNumber(locale,notice.failed),count:formatNumber(locale,notice.cases)}),detail:t('{job} has asked the questions again that you saved from rated answers.',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)})}
       case 'memory_list': return {title:t('Solum began a new list of proposals for {memory}',{memory:memoryNames[notice.system]}),detail:t('The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}',{file:notice.file})}
@@ -73,6 +75,8 @@ function useWords(memory:MemorySystemKind) {
         return {title:t(notice.reached?'{model}: {limit} reached':'{model}: {limit} almost used up',{model:cliNames[notice.model]??notice.model,limit}),
           detail:[notice.usedPct===undefined?'':t('{percent}% used',{percent:formatNumber(locale,notice.usedPct)}),notice.resetsAt?t('resets {time}',{time:formatMoment(locale,notice.resetsAt)}):''].filter(Boolean).join(' · ')}
       }
+      case 'new_models': return {title:notice.models.length===1?t('A new model is there: {model}',{model:notice.models[0]!.name}):t('New models are there: {count}',{count:formatNumber(locale,notice.models.length)}),
+        detail:(notice.models.length===1?'':notice.models.map(({name})=>name).join(', ')+'. ')+t('Solum has changed nothing. You decide whether one is used.')}
     }
   }
 }
@@ -217,6 +221,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     setOpen(false); setPopup([]); if(recordId)go(pages[notice.kind],recordId);else if(notice.kind==='meeting_summary'||notice.kind==='task_ended')go(pages[notice.kind],notice.recordId);else go(pages[notice.kind])
     // The Memory view does not show a page of another memory, so the user has not seen it by going there.
     if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])
+    // Before the settings are drawn, which look for it then.
+    if (notice.kind==='new_models') openedModels.set()
   }
 
   const unseen = notices.filter(notice=>!notice.seen)

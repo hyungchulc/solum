@@ -17,6 +17,8 @@ pub struct NativeShortcuts {
     quick: Binding,
     timeline: Binding,
     quick_ask: Binding,
+    captions: Binding,
+    answer: Binding,
 }
 
 #[derive(Default)]
@@ -147,13 +149,15 @@ pub fn timeline_registered(app: &tauri::AppHandle) -> bool {
 
 pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
-    // The global-hotkey callback is process-wide. Both actions share this single owner.
+    // The global-hotkey callback is process-wide. All actions share this single owner.
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         let state = handle.state::<NativeShortcuts>();
         for (binding, action) in [
             (&state.quick, Action::Quick),
             (&state.timeline, Action::Timeline),
             (&state.quick_ask, Action::QuickAsk),
+            (&state.captions, Action::Captions),
+            (&state.answer, Action::Answer),
         ] {
             let Some(generation) = binding.event(event) else {
                 continue;
@@ -185,6 +189,17 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                             eprintln!("Quick Ask unavailable");
                         }
                     }
+                    // Main has the captions and stays where it is. A fixed event only: what was said, and whether
+                    // anything listens, is the business of that page.
+                    Action::Captions | Action::Answer => {
+                        if let Some(main) = opener.get_webview_window("main") {
+                            let _ = main.eval(if action == Action::Captions {
+                                "window.dispatchEvent(new Event('solum:native-captions'))"
+                            } else {
+                                "window.dispatchEvent(new Event('solum:native-answer'))"
+                            });
+                        }
+                    }
                     Action::Timeline => {
                         #[cfg(target_os = "macos")]
                         if !tauri::is_dev() {
@@ -210,12 +225,21 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Action {
     Quick,
     Timeline,
     QuickAsk,
+    Captions,
+    Answer,
 }
+const ACTIONS: [Action; 5] = [
+    Action::Quick,
+    Action::Timeline,
+    Action::QuickAsk,
+    Action::Captions,
+    Action::Answer,
+];
 
 impl NativeShortcuts {
     fn binding(&self, action: Action) -> &Binding {
@@ -223,14 +247,15 @@ impl NativeShortcuts {
             Action::Quick => &self.quick,
             Action::Timeline => &self.timeline,
             Action::QuickAsk => &self.quick_ask,
+            Action::Captions => &self.captions,
+            Action::Answer => &self.answer,
         }
     }
-    fn others(&self, action: Action) -> [&Binding; 2] {
-        match action {
-            Action::Quick => [&self.timeline, &self.quick_ask],
-            Action::Timeline => [&self.quick, &self.quick_ask],
-            Action::QuickAsk => [&self.quick, &self.timeline],
-        }
+    fn others(&self, action: Action) -> impl Iterator<Item = &Binding> {
+        ACTIONS
+            .into_iter()
+            .filter(move |other| *other != action)
+            .map(|other| self.binding(other))
     }
 }
 
@@ -264,15 +289,17 @@ async fn set_shortcut(
         let result = (|| {
             let mut current = state.key.lock().map_err(|_| "unavailable")?;
             let (mut next, mut invalid) = requested_shortcut(shortcut);
-            if matches!(action, Action::QuickAsk) && next.is_some_and(system_reserved) {
+            if matches!(action, Action::QuickAsk | Action::Captions | Action::Answer)
+                && next.is_some_and(system_reserved)
+            {
                 next = None;
                 invalid = true;
             }
-            let [one, two] = owner.others(action);
-            let other = *one.key.lock().map_err(|_| "unavailable")?;
-            let another = *two.key.lock().map_err(|_| "unavailable")?;
             // Even an inactive retained reservation belongs to its original action.
-            let conflict = conflicts(next, other) || conflicts(next, another);
+            let mut conflict = false;
+            for other in owner.others(action) {
+                conflict |= conflicts(next, *other.key.lock().map_err(|_| "unavailable")?);
+            }
             let next = if conflict { None } else { next };
             {
                 // Do not hold this lock while calling the OS: callbacks may arrive then.
@@ -354,6 +381,30 @@ pub async fn set_timeline_shortcut(
     set_shortcut(app, shortcut, Action::Timeline).await
 }
 
+#[tauri::command]
+pub async fn set_captions_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    shortcut: Option<String>,
+) -> Result<Registration, String> {
+    if window.label() != "main" {
+        return Err("Registration unavailable".into());
+    }
+    set_shortcut(app, shortcut, Action::Captions).await
+}
+
+#[tauri::command]
+pub async fn set_answer_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    shortcut: Option<String>,
+) -> Result<Registration, String> {
+    if window.label() != "main" {
+        return Err("Registration unavailable".into());
+    }
+    set_shortcut(app, shortcut, Action::Answer).await
+}
+
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn set_quick_ask_shortcut(
@@ -404,6 +455,7 @@ pub async fn hide_quick_capture(
 pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     #[cfg(target_os = "macos")]
     crate::native_timeline::on_event(window, event);
+    crate::native_captions::on_event(window, event);
     if window.label() == WINDOW {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
@@ -460,12 +512,37 @@ mod tests {
         *ask.key.lock().unwrap() = Some(key);
         assert!(owner
             .others(Action::Timeline)
-            .into_iter()
             .any(|binding| conflicts(Some(key), *binding.key.lock().unwrap())));
         assert!(owner
             .others(Action::Quick)
-            .into_iter()
             .any(|binding| conflicts(Some(key), *binding.key.lock().unwrap())));
+    }
+    #[test]
+    fn captions_and_answer_have_their_own_keys_and_every_action_sees_them() {
+        let owner = NativeShortcuts::default();
+        let key: HotKey = "CommandOrControl+Shift+L".parse().unwrap();
+        *owner.binding(Action::Captions).key.lock().unwrap() = Some(key);
+        for action in ACTIONS {
+            let taken = owner
+                .others(action)
+                .any(|binding| conflicts(Some(key), *binding.key.lock().unwrap()));
+            assert_eq!(taken, action != Action::Captions);
+            assert_eq!(owner.others(action).count(), ACTIONS.len() - 1);
+        }
+        let answer = owner.binding(Action::Answer);
+        {
+            let mut state = answer.dispatch.lock().unwrap();
+            state.id = 30;
+            state.active = true;
+        }
+        let press = GlobalHotKeyEvent {
+            id: 30,
+            state: HotKeyState::Pressed,
+        };
+        assert_eq!(owner.binding(Action::Captions).event(press), None);
+        assert_eq!(answer.event(press), Some(0));
+        // A key that is held down asks once.
+        assert_eq!(answer.event(press), None);
     }
     #[test]
     fn conflicting_key_is_not_owned_twice() {
