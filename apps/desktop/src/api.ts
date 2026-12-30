@@ -22,6 +22,8 @@ import type {
   Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
+import type { RecordTaskRoutingDecision } from '../../../packages/core/src/db/taskRoutingStore'
+import type { TaskExecutionTargetSpec } from '../../../packages/core/src/db/taskRouting'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { UntouchedRecord as SavedNoteState, PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
@@ -94,6 +96,20 @@ export type StoredPlaces = PlaceList & {mcp:string; added:AddedList}
 export type { AddedEntry, TakenEntry }
 export type { ElsewhereMemory, ExportPlan, ExportState, LeftOut }
 export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
+import type { GoogleStatusView } from './components/GoogleStatusCard'
+import type { GoogleSignIn } from '../../../packages/core/src/connectors/google'
+export interface GoogleSetupService { serviceId:string; name:string; state:string; available:string[]; enabledRead:boolean; readScopes:string[] }
+export interface GoogleSetup { configured:boolean; hasClientSecret:boolean; services:GoogleSetupService[]; accountState?:string }
+type GoogleConnectorResponse={connectors?:{id:string;client?:{configured:boolean;hasClientSecret:boolean};services?:{serviceId:string;name:string;state:string;available:string[];enabled?:{read:boolean};capabilityScopes?:{read?:{scope:string}[]}}[];account?:{state?:string}}[]}
+export function googleSetupOf(response:GoogleConnectorResponse):GoogleSetup {
+  const item=response.connectors?.find(each=>each.id==='google')
+  if(!item||typeof item.client?.configured!=='boolean'||typeof item.client.hasClientSecret!=='boolean'||!Array.isArray(item.services))throw new Error('Google Workspace connection setup is unavailable.')
+  return {configured:item.client.configured,hasClientSecret:item.client.hasClientSecret,services:item.services.filter(service=>service&&typeof service.serviceId==='string'&&typeof service.name==='string'&&typeof service.state==='string'&&Array.isArray(service.available)&&typeof service.enabled?.read==='boolean').map(service=>({serviceId:service.serviceId,name:service.name,state:service.state,available:service.available,enabledRead:service.enabled!.read,readScopes:Array.isArray(service.capabilityScopes?.read)?service.capabilityScopes.read.map(scope=>scope.scope).filter(scope=>typeof scope==='string'):[]})),...(typeof item.account?.state==='string'&&{accountState:item.account.state})}
+}
+import type { CliPermissionCli, CliPermissionPreset } from '../../../packages/core/src/models/cliPermissions'
+import type { CliProbeStatus } from '../../../packages/core/src/models/cliPermissionProbe'
+import type { CliProbeHistoryEntry } from '../../../packages/core/src/models/cliPermissionStore'
+export interface CliCapabilityResult { agentId:CliPermissionCli; status:CliProbeStatus; version:string|null; capabilities:{flags:string[];accepts:string[]}; invalidated:boolean; previousMode:CliPermissionPreset; currentMode:CliPermissionPreset; reason?:string }
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
@@ -527,6 +543,14 @@ export const api = {
   sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
   exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
   deleteSent: () => request<{removed:number}>('sent','DELETE'),
+  googleStatus: (signal?:AbortSignal)=>request<GoogleStatusView>('connectors/google/status','GET',undefined,signal),
+  googleSetup: async (signal?:AbortSignal)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors','GET',undefined,signal)),
+  saveInitialGoogleClient: async (clientId:string,clientSecret?:string)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors/google/client','PUT',{clientId,...(clientSecret&&{clientSecret}),initialOnly:true},undefined,ASKED)),
+  connectGoogleRead: async (serviceId:string)=> (await request<{signIn:GoogleSignIn}>('connectors/google/connect','POST',{serviceId,capabilities:['read']},undefined,ASKED)).signIn,
+  disableGoogleRead: async (serviceId:string)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors/google/services/'+id(serviceId)+'/capabilities','POST',{capability:'read',enabled:false},undefined,ASKED)),
+  disconnectGoogle: ()=>request<{revoked:boolean}>('connectors/google/disconnect','POST',{},undefined,ASKED),
+  cliProbeHistory: (signal?:AbortSignal) => request<{entries:CliProbeHistoryEntry[];limit:number}>('cli-permissions/probes','GET',undefined,signal),
+  probeCliCapability: (agentId:CliPermissionCli,signal?:AbortSignal) => request<{results:CliCapabilityResult[]}>('cli-permissions/probe','POST',{agentId},signal,ASKED),
   localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
   localModelReferences: async (model: string) => (await request<{ references: ModelReferenceSummary }>('models/local/'+id(model)+'/references')).references,
   modelDownloads: async() => (await request<{downloads:ModelDownload[]}>('local-models/downloads')).downloads,
@@ -731,6 +755,8 @@ export const api = {
   /** With `seen`, what the changed fields were for the user. solumd saves nothing (409) when one is something else by now. */
   update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen})}),
   /** `part` is or is no longer part of `whole`. */
+  taskRouting: async (key:string, signal?:AbortSignal) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing','GET',undefined,signal)).routing,
+  saveTaskRouting: async (key:string, target:TaskExecutionTargetSpec|null, expectedRouting:TaskExecutionTargetSpec|null) => (await request<{routing:RecordTaskRoutingDecision}>('tasks/'+id(key)+'/routing',target?'PUT':'DELETE',{...target,expectedRouting},undefined,ASKED)).routing,
   linkRecord: (part:string,whole:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(part)+'/part-of/'+id(whole),on?'PUT':'DELETE'),
   /** A part of what was captured: around a moment, next to a frame that is known, or the newest. */
   timeline: (place:{around?:number;before?:{at:number;id:string};after?:{at:number;id:string}}) => {

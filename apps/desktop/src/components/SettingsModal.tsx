@@ -24,6 +24,7 @@ import { AssistantIdentitySettings } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
 import { LocalModels } from './LocalModels'
+import { ModelSuggestions } from './ModelSuggestions'
 import { StoragePanel } from './StoragePanel'
 import { MemoryManagement } from './MemoryManagement'
 import { DoctorPanel } from './DoctorPanel'
@@ -362,6 +363,10 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
           {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
+        <Group title={t('Model discovery')}>
+          {field('models','newModelNotices','Tell me about new models')}
+        </Group>
+        {settings.models.newModelNotices !== false && <ModelSuggestions key={JSON.stringify([data.workspaceKey, settings.privacy.homeLocalOnly, settings.privacy.privateMode, settings.privacy.privateLocalOnly, settings.models.routingMode, settings.models.defaultProvider])} pollMs={0}/>}
         <LocalModels settings={settings} nameOf={id => data.models.find(model => model.id === id)?.name ?? id} save={save} changed={onData}/>
         {!!consented.length && <Group title={t('Models you let learn from what you send')} hint={t('These models may use what is sent to them to improve themselves, and you have agreed to that for the terms as they are now. Take a yes back to be asked again the next time you pick that model.')}>
           {consented.map(id => <Row key={id} id={`learn-consent-${id}`} label={data.models.find(model => model.id === id)?.name ?? id}>

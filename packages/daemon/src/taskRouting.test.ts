@@ -5,6 +5,7 @@ import path from "node:path";
 import { LimitLog, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { setTaskRouting } from "./taskRouting.js";
 
 const SECRET_TITLE = "Wire the Stripe key sk_live_TITLE_SECRET";
 const SECRET_BODY = "token=ghp_BODY_SECRET and private notes";
@@ -212,6 +213,35 @@ describe("One DB task routing API", () => {
     const autoRoom = await ok("PUT", "/api/tasks/t1/routing", { target: "auto", assignee: "Mina" });
     expect(autoRoom.routing).toMatchObject({ spec: { target: "auto", assignee: "Mina" }, resolution: { target: "delegate", reason: "assignee_selected", assignee: "Mina" } });
     expect(autoRoom.routing.inputs).toMatchObject({ cloudAvailable: true, quotaHeadroom: "confirmed" });
+  });
+
+  it("changes the selector only when it still matches the one the desktop reviewed", async () => {
+    addTask("t1");
+    const stale = await call("PUT", "/api/tasks/t1/routing", { target: "local", expectedRouting: { target: "auto" } });
+    expect(stale.status).toBe(409);
+    expect(ctx.db.getRecord("t1")!.properties).not.toHaveProperty("taskExecutionTarget");
+    const saved = await ok("PUT", "/api/tasks/t1/routing", { target: "delegate", assignee: "Mina", expectedRouting: null });
+    expect(saved.routing.spec).toEqual({target:"delegate",assignee:"Mina"});
+    expect((await call("DELETE", "/api/tasks/t1/routing", {expectedRouting:null})).status).toBe(409);
+    expect((await ok("GET", "/api/tasks/routing/audit")).entries).toHaveLength(1);
+    const clear = await ok("DELETE", "/api/tasks/t1/routing", {expectedRouting:{target:"delegate",assignee:"Mina"}});
+    expect(clear.routing.defaulted).toBe(true);
+    expect(ctx.db.getRecord("t1")!.properties).not.toHaveProperty("taskExecutionTarget");
+    expect((await ok("GET", "/api/tasks/routing/audit")).entries).toHaveLength(2);
+  });
+
+  it("rejects a concurrent stale choice and a workspace change during asynchronous detection", async () => {
+    addTask("t1");
+    const results = await Promise.all([call("PUT", "/api/tasks/t1/routing", {target:"local",expectedRouting:null}),call("PUT", "/api/tasks/t1/routing", {target:"cloud",expectedRouting:null})]);
+    expect(results.map(result=>result.status).sort()).toEqual([200,409]);
+    expect((await ok("GET", "/api/tasks/routing/audit")).entries).toHaveLength(1);
+    addTask("t2");
+    const other = {...ctx};
+    const pending = setTaskRouting({ctx:other,params:["t2"],query:{},body:{target:"local",expectedRouting:null},workspaceSeen:ctx.workspaceKey});
+    other.workspaceKey = "replaced-workspace";
+    await expect(pending).rejects.toMatchObject({status:409});
+    expect(ctx.db.getRecord("t2")!.properties).not.toHaveProperty("taskExecutionTarget");
+    expect((await ok("GET", "/api/tasks/routing/audit")).entries).toHaveLength(1);
   });
 
   it("clears the selector back to Auto and keeps that decision too", async () => {

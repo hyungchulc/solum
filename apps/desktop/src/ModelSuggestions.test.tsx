@@ -344,38 +344,20 @@ describe('new model suggestions (#527 desktop UI)', () => {
     expect(listMock).toHaveBeenCalledTimes(2)
   })
 
-  it('keeps undecided cards when the consuming check returns nothing again, and adds newly announced models', async () => {
-    // The real daemon records an announced version once: a second GET returns no suggestions for it.
+  it('uses the authoritative pending list, hiding unavailable models and restoring them when eligible', async () => {
     summary = summaryOf(1)
-    listMock
-      .mockImplementationOnce(async () => answerOf([makeSuggestion('ollama/qwen4:72b')]))
-      .mockImplementationOnce(async () => answerOf([]))
-      .mockImplementationOnce(async () => answerOf([makeSuggestion('ollama/qwen5:32b')]))
+    const one = makeSuggestion('ollama/qwen4:72b'), two = makeSuggestion('ollama/qwen5:32b')
+    listMock.mockResolvedValueOnce(answerOf([one])).mockResolvedValueOnce(answerOf([])).mockResolvedValueOnce(answerOf([one, two]))
     await show()
-    await waitFor(() => expect(screen.getByText('1 new')).toBeTruthy())
     await openList('Review new models (1)')
     expect(screen.getByText('ollama/qwen4:72b')).toBeTruthy()
-
-    // "Check again" gets the empty answer of the consuming endpoint, yet the undecided card stays actionable.
     await press('Check again')
-    await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2))
-    await act(async () => { await Promise.resolve() })
-    expect(screen.getByText('ollama/qwen4:72b')).toBeTruthy()
-    expect(screen.getByLabelText('New model suggestions: 1')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Ignore ollama/qwen4:72b' })).toBeTruthy()
-    expect(screen.queryByText('No new models right now.')).toBeNull()
-
-    // A model announced by the next check is added beside the card that is still undecided.
+    await waitFor(() => expect(screen.queryByText('ollama/qwen4:72b')).toBeNull())
+    expect(screen.getByText('No new models right now.')).toBeTruthy()
     await press('Check again')
     await waitFor(() => expect(screen.getByText('ollama/qwen5:32b')).toBeTruthy())
     expect(screen.getByText('ollama/qwen4:72b')).toBeTruthy()
     expect(screen.getByLabelText('New model suggestions: 2')).toBeTruthy()
-
-    // Deciding the first card leaves the newly announced one in place.
-    await press('Ignore ollama/qwen4:72b')
-    await waitFor(() => expect(screen.queryByText('ollama/qwen4:72b')).toBeNull())
-    expect(screen.getByText('ollama/qwen5:32b')).toBeTruthy()
-    expect(screen.getByLabelText('New model suggestions: 1')).toBeTruthy()
   })
 
   it('replaces an undecided card with the newer version of the same model instead of stacking fingerprints', async () => {
@@ -433,6 +415,27 @@ describe('new model suggestions (#527 desktop UI)', () => {
     expect(screen.queryByText('ollama/qwen4:72b')).toBeNull()
     expect(otherList).toHaveBeenCalledTimes(1)
     expect(screen.getByLabelText('New model suggestions: 1')).toBeTruthy()
+  })
+
+  it('does not apply a late action completion or failure to a different workspace', async () => {
+    summary = summaryOf(1)
+    const item = makeSuggestion('ollama/qwen4:72b')
+    listAnswer = answerOf([item])
+    let failOld!: (error: Error) => void
+    vi.mocked(api.ignoreModelSuggestion).mockImplementationOnce(() => new Promise((_, reject) => { failOld = reject }))
+    const otherApi: Api = { ...api, modelSuggestionsSummary: vi.fn(async () => summaryOf(1)),
+      modelSuggestions: vi.fn(async () => answerOf([item])), modelSuggestionState: vi.fn(async () => stateOf()) }
+    const changed = vi.fn()
+    const view = render(<WorkspaceApi value={api}><ModelSuggestions pollMs={0} defaultOpen onChanged={changed}/></WorkspaceApi>)
+    await screen.findByText('ollama/qwen4:72b')
+    await press('Ignore ollama/qwen4:72b')
+    view.rerender(<WorkspaceApi value={otherApi}><ModelSuggestions pollMs={0} defaultOpen onChanged={changed}/></WorkspaceApi>)
+    await waitFor(() => expect(otherApi.modelSuggestions).toHaveBeenCalledTimes(1))
+    await act(async()=>{failOld(new Error('old workspace failure'))})
+    expect(screen.queryByText(/old workspace failure/)).toBeNull()
+    expect(screen.getByText('ollama/qwen4:72b')).toBeTruthy()
+    expect(button('Ignore ollama/qwen4:72b').disabled).toBe(false)
+    expect(changed).not.toHaveBeenCalled()
   })
 
   it('lets a caller supply translated labels without editing the component', async () => {
