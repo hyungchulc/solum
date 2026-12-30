@@ -52,13 +52,13 @@ commercial license.
    - reverse engineer, decompile, or disassemble any Official Build, except to
      the extent applicable law prohibits this restriction.
 
-5. GitHub Terms of Service. If and when the Source is made publicly viewable
-   on GitHub by the copyright holder, making it public grants other GitHub
-   users only the platform rights required by the GitHub Terms of Service (such
-   as viewing and forking the repository through GitHub's built-in
-   functionality and submitting pull requests). Those platform rights do not
-   grant any license to use Solum commercially, distribute or repackage Source
-   or Builds, or resell Solum outside this license.
+5. GitHub Terms of Service. The Source is publicly viewable on GitHub; making
+   it public grants other GitHub users only the platform rights required by
+   the GitHub Terms of Service (such as viewing and forking the repository
+   through GitHub's built-in functionality and submitting pull requests).
+   Those platform rights do not grant any license to use Solum commercially,
+   distribute or repackage Source or Builds, or resell Solum outside this
+   license.
 
 6. Ownership. The copyright holder retains all right, title, and interest in
    Solum that this license does not expressly grant. No rights are granted by

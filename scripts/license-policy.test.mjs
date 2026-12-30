@@ -28,7 +28,8 @@ test("root LICENSE and website public/license.txt match and state the tightened 
   assert.match(license, /hyungchulc@gmail\.com/);
   assert.match(license, /sell, resell, monetize/i);
   assert.match(license, /unchanged copies, rebranded copies, repackaged\s+installers or archives, modified copies or builds, or paid or free\s+bundles/is);
-  assert.match(license, /If and when the Source is made publicly viewable\s+on GitHub/is);
+  assert.match(license, /The Source is publicly viewable on GitHub; making\s+it public grants other GitHub users only the platform rights/is);
+  assert.doesNotMatch(license, /If and when the Source is made publicly viewable/i);
   assert.match(license, /GitHub Terms of Service/i);
   assert.match(license, /Third-party components/i);
   assert.doesNotMatch(license, /\$\d/);
