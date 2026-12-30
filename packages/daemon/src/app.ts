@@ -18,10 +18,10 @@ import {
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
-  resolveModels, SavedViews,
+  ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
+  measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
-  AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, PLUGIN_PERMISSIONS, StaleAppPluginError,
+  AppPluginError, AppPlugins, endLeftPlugins, isSafeMode, noteImport, noteStop, PLUGIN_PERMISSIONS, StaleAppPluginError,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf,
@@ -30,6 +30,7 @@ import {
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools } from "./homeReadTools.js";
+import { makeChange, type HomeChange } from "./homeChanges.js";
 import { sourceRules } from "./homeSources.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { homeJobOffer } from "./homeJobPlanner.js";
@@ -88,7 +89,8 @@ import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
-import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
+import { changeSafeMode, clearRecoveryLog, noteAppError, readRecovery, seeStop } from "./recoveryRoutes.js";
+import { VERSION } from "./version.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { keepFilesTidy } from "./tidyFiles.js";
 import { finishedActivity, liveActivity } from "./activity.js";
@@ -204,7 +206,6 @@ export interface SolumContext {
   activateStartupForest?(): Promise<void>;
 }
 
-const VERSION = "0.1.0";
 const DEFAULT_PORT = 47821;
 const MAX_BODY_BYTES = 100 * 1024 * 1024;
 const ATTACHMENT_EXCERPT_BYTES = 2000;
@@ -369,6 +370,9 @@ export async function createSolumContext(
       // On a slow or missing disk this can take long, and nothing waits for it.
       void removeCutOff(db);
     }
+    // Before anything of the last run is settled. What a restore has brought was cut off by nothing here.
+    // Only the words about it are lost when that fails.
+    if (options.finishRestore) try { noteStop(db, restoredAtStartup); } catch (error) { console.error(error); }
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
@@ -413,7 +417,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -613,7 +617,8 @@ async function followPlugins(db: OneDb, hub: MemoryHub, failedAt: Map<MemorySyst
     } catch (error) {
       failedAt.set(kind, Date.now());
       if (away === dir) continue;
-      console.error(`The memory plugin in ${dir} cannot be used: ${(error as Error).message}`);
+      // In safe mode it is left out on purpose, which is no error.
+      if (!isSafeMode(db.workspaceDir)) console.error(`The memory plugin in ${dir} cannot be used: ${(error as Error).message}`);
       await hub.markUnavailable(kind, dir);
     }
   }
@@ -1124,6 +1129,21 @@ const undoSavedNote: Handler = ({ ctx, params,body,workspaceSeen }) => {
   return now;
 };
 
+const sameWorkspace = ({ ctx, workspaceSeen }: RouteCall) => {
+  if (workspaceSeen !== ctx.workspaceKey) throw new HttpError(409, "The shared conversation is for another workspace. Refresh it.");
+};
+/** What has become of a change by the assistant or an agent. */
+const recordChange: Handler = (call) => { sameWorkspace(call); return new ChangeReceipts(call.ctx.db).look(call.params[0]!, call.params[1]!); };
+/** Takes exactly that change back, and only while the record is as the change left it. What it says then is the state after that. */
+const undoRecordChange: Handler = (call) => {
+  sameWorkspace(call);
+  const { ctx, params: [id, receipt] } = call, receipts = new ChangeReceipts(ctx.db);
+  if (receipts.look(id!, receipt!).made === "create") authorizeUserAction(ctx, "delete_record", id!);
+  const now = receipts.undo(id!, receipt!, UI_ACTOR);
+  if (now.state === "changed" || now.state === "unverified") throw refuse(409, "This was changed after that, so it was not undone. Look at what differs.");
+  return now;
+};
+
 const linkRecords = (on: boolean): Handler => ({ ctx, params }) =>
   ({ record: found(setPartOf(ctx.db, params[0]!, params[1]!, on), "Record") });
 
@@ -1261,8 +1281,8 @@ function emptyTrash({ ctx, query }: RouteCall) {
 }
 
 function recordHistory({ ctx, params }: RouteCall) {
-  const { createdAt, provenance } = found(ctx.db.getRecord(params[0]!), "Record");
-  return { changes: new RecordTrash(ctx.db).history(params[0]!), createdAt, provenance };
+  const id = params[0]!, { createdAt, provenance } = found(ctx.db.getRecord(id), "Record"), receipts = new ChangeReceipts(ctx.db);
+  return { changes: new RecordTrash(ctx.db).history(id).map((change) => ({ ...change, ...(change.receipt && { receipt: { ...change.receipt, state: receipts.look(id, change.receipt.id).state } }) })), createdAt, provenance };
 }
 
 function revertRecord({ ctx, params, body }: RouteCall) {
@@ -1408,7 +1428,7 @@ async function noAiReason(ctx:SolumContext,chosen:string):Promise<keyof typeof N
 
 type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   contextSnippets:string[]; recordStats:ChatRequest["recordStats"];
-  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string; project?:ProjectDecision;
+  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string; change?:HomeChange; project?:ProjectDecision;
 };
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
 async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, incognito, reads = true, asked, direct, standsIn }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
@@ -1464,6 +1484,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   if(run?.taskProposal)return {reply:"",modelUsed:run.modelId,routing:run.routing,contextSnippets:[],recordStats,taskProposal:run.taskProposal,...(run.project&&{project:run.project})};
   // Not saved yet either.
   if(run?.note!==undefined)return {reply:"Saved as a note.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,note:run.note};
+  if(run?.change)return {reply:HOME_CHANGE_TEXTS[run.change.made==="create"?"created":"edited"],modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,change:run.change};
   if(run?.jobProposal)return {reply:"This is the job as Solum would save it. Nothing is saved before your yes.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:[...run.steps,{server:"Solum",tool:"plan_job",input:{title:run.jobProposal.name},outcome:"answered",text:"",jobProposal:{id:crypto.randomUUID(),job:run.jobProposal}}]};
   if(run?.dashboard)return {reply:`Created “${run.dashboard.title}” with live One DB queries.`, modelUsed:run.modelId,generatedDashboard:run.dashboard,contextSnippets:[],recordStats,readSteps:run.steps};
   const actualModel=run?.modelId??chosen;
@@ -1901,6 +1922,14 @@ function dropCall({ ctx, params }: RouteCall) {
   return { dropped: !!chat };
 }
 
+/** The caller holds the transaction. */
+function noteStep(ctx: SolumContext, text: string): ToolStep {
+  const draft = buildQuickCaptureRecord({ text, type: "note" });
+  if (!draft) throw new HttpError(400, "There is no text to save as a note.");
+  const { id: recordId, title } = ctx.db.createRecord(draft);
+  return { server: "Solum", tool: "save_note", input: { title }, outcome: "answered", text: "", savedNote: { recordId, title, receiptId: crypto.randomUUID() } };
+}
+const changeStep = (change: NonNullable<ToolStep["change"]>): ToolStep => ({ server: "Solum", tool: "change_record", input: { title: change.title }, outcome: "answered", text: "", change });
 const TASK_PROPOSED: Record<Language, string> = {
   en: "Created a Task proposal. No workers have started. Review and approve the exact worker payloads and recipients before running it.",
   ko: "작업 제안을 Tasks에 만들었어. 아직 어떤 작업자도 시작하지 않았어. 실행하려면 정확한 작업 내용과 수신 대상을 검토하고 승인해야 해.",
@@ -1938,25 +1967,22 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
     return result;
   }
   const { reply, modelUsed, usage, usageId, pages, routing, rules, web, generatedDashboard, contextSnippets, memoryContext, recordContext, readSteps } = answer, allSteps=[...steps,...(readSteps??[])];
-  if (answer.note !== undefined) {
-    if (!canonicalToken || !conversationId || take || onDevice || steps.length || files.length || ctx.recoveryOnly || !homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message))
-      throw new HttpError(409, "The note is no longer part of a direct current turn. Nothing was saved.");
-    if(getSettings(ctx.db).privacy.homeLocalOnly)throw new HttpError(409,"The note is no longer part of a direct current turn. Nothing was saved.");
-    // The note and the turn that shows it are saved together or not at all, so a message that is sent once makes one note.
+  if (answer.note !== undefined || answer.change) {
+    const over = () => new HttpError(409, answer.change ? "The change is no longer part of a direct current turn. Nothing was changed." : "The note is no longer part of a direct current turn. Nothing was saved.");
+    if (!canonicalToken || !conversationId || take || onDevice || steps.length || files.length || ctx.recoveryOnly || !homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)) throw over();
+    if(getSettings(ctx.db).privacy.homeLocalOnly)throw over();
+    // What is saved or changed and the turn that shows it are stored together or not at all, so a message that is sent once does it once.
     const saved = ctx.db.transaction(() => {
-      if(!home||home.localOnly||getSettings(ctx.db).privacy.homeLocalOnly||!homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message))throw new HttpError(409,"The note is no longer part of a direct current turn. Nothing was saved.");
+      if(!home||home.localOnly||getSettings(ctx.db).privacy.homeLocalOnly||!homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message))throw over();
       requireHomePolicy(ctx.db,home);
-      const draft = buildQuickCaptureRecord({ text: answer.note!, type: "note" });
-      if (!draft) throw new HttpError(400, "There is no text to save as a note.");
-      const { id: recordId, title } = ctx.db.createRecord(draft);
-      const receiptId=crypto.randomUUID();
-      const withNote: ToolStep[] = [...allSteps, { server: "Solum", tool: "save_note", input: { title }, outcome: "answered", text: "", savedNote: { recordId, title, receiptId } }];
-      const conversation = new Conversations(ctx.db).addInTransaction(conversationId, { message, reply, modelId, modelUsed, routing, tools: withNote, onDevice, context: [], files: [] }, undefined,
+      const step = answer.change ? changeStep(makeChange(ctx.db, answer.change)) : noteStep(ctx, answer.note!), withReceipt: ToolStep[] = [...allSteps, step];
+      const chats = new Conversations(ctx.db), conversation = chats.addInTransaction(conversationId, { message, reply, modelId, modelUsed, routing, tools: withReceipt, onDevice, context: [], files: [] }, undefined,
         () => homeConversation(ctx).store.canPlan(canonicalToken, conversationId,message));
-      // Thrown and not returned, so that the note goes too.
+      // Thrown and not returned, so that the note or the change goes too.
       if (!conversation) throw new HttpError(409, "The shared turn was cancelled. No answer was stored.");
-      new RecordTrash(ctx.db).registerSavedNote(recordId,receiptId,conversationId);
-      return { conversation, tools: withNote };
+      if (step.savedNote) new RecordTrash(ctx.db).registerSavedNote(step.savedNote.recordId,step.savedNote.receiptId,conversationId);
+      if (step.change) new ChangeReceipts(ctx.db).bindTurn(step.change.recordId, step.change.receiptId, chats.lastTurn(conversationId)!);
+      return { conversation, tools: withReceipt };
     });
     bringToForest(ctx);
     return { reply, modelUsed, routing, contextSnippets, ...saved };
@@ -2469,11 +2495,15 @@ function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
 
 }
 
-function startRepriseImport({ ctx, body }: RouteCall) {
-  assertNotIncognito(ctx.db);
+function repriseSource(body: Input): string {
   const sourcePath = reqString(body, "sourcePath");
   if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
-  const request = { sourcePath, recoveryKey: optString(body, "recoveryKey"), withFiles: optBoolean(body, "withFiles") ?? false };
+  return sourcePath;
+}
+
+function startRepriseImport({ ctx, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
+  const request = { sourcePath: repriseSource(body), recoveryKey: optString(body, "recoveryKey"), withFiles: optBoolean(body, "withFiles") ?? false };
   return { import: ctx.repriseImport.start(request, repriseMigration(ctx, optEnum(body, "language", LANGUAGES))) };
 }
 
@@ -3115,6 +3145,8 @@ const ROUTES: Route[] = [
   route("PUT", "/api/project-receipts/:id", placeInProject),
   route("GET", "/api/records/:id/saved-note", savedNote),
   route("POST", "/api/records/:id/saved-note/undo", undoSavedNote),
+  route("GET", "/api/records/:id/changes/:receipt", recordChange),
+  route("POST", "/api/records/:id/changes/:receipt/undo", undoRecordChange),
   route("GET", "/api/records/:id/history", recordHistory),
   route("POST", "/api/records/:id/revert", revertRecord),
   // One DB task execution target routing (#517): the selector on a task, its decision, a plan for waiting tasks and the audit log.
@@ -3467,6 +3499,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/reprise/migrate", migrateSample),
   route("GET", "/api/reprise/import", ({ ctx }) => ({ import: ctx.repriseImport.current() })),
   route("POST", "/api/reprise/import", startRepriseImport),
+  // It only looks: nothing is stored, and no key goes along.
+  route("POST", "/api/reprise/size", async ({ ctx, body, signal }) => ({ size: await measureRepriseLibrary({ source: repriseSource(body), db: ctx.db, signal }) })),
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
   route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
   route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
@@ -3484,7 +3518,9 @@ const ROUTES: Route[] = [
   })),
   route("GET", "/api/recovery", readRecovery),
   route("PUT", "/api/recovery/safe-mode", changeSafeMode),
+  route("PUT", "/api/recovery/stop", seeStop),
   route("DELETE", "/api/recovery/crashes", clearRecoveryLog),
+  route("POST", "/api/recovery/errors", noteAppError),
   // Per-agent Memory Forest read permission (#524): the user's yes, switch, revoke and the answer to a request.
   route("GET", "/api/forest-grants", ({ ctx }) => forestGrantStatus(ctx)),
   route("PUT", "/api/forest-grants/:agentId", grantForestRead),
