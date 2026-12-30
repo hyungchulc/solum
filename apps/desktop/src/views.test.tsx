@@ -306,6 +306,16 @@ it('makes small copies by both sides without making any larger, and says so when
   } finally {vi.unstubAllGlobals()}
 })
 
+it('shows only what a calendar or a plugin has made, with its name, and has no column for it otherwise',()=>{
+  data={...data,records:[record('a'),record('e',{type:'event',provenance:'web',properties:{calendar:'Work',calendarEvent:'x'}}),record('w',{provenance:'tool_output',properties:{plugin:'weather'}})]}
+  show(); expect(screen.queryByRole('columnheader',{name:'Made by'})).toBeNull()
+  fireEvent.click(button('Filters')); pick('Made by','calendar')
+  expect(titles()).toEqual(['Title e']); expect(screen.getByRole('cell',{name:'Calendar · Work'})).toBeTruthy(); expect(button('Filters: 1')).toBeTruthy()
+  fireEvent.click(button('Clear all filters')); expect(screen.queryByRole('columnheader',{name:'Made by'})).toBeNull()
+  pick('Sort by','source'); expect(titles()).toEqual(['Title a','Title e','Title w'])
+  expect(screen.getAllByRole('row').slice(1).map(row=>row.lastElementChild!.textContent)).toEqual(['You','Calendar · Work','App plugin · weather'])
+})
+
 it('draws a part of a large One DB at a time, and more with a press',()=>{
   data.records=Array.from({length:250},(_,i)=>record('n'+i,i===249?{status:'done'}:{}))
   // Counted without the roles, which take seconds for so many.
