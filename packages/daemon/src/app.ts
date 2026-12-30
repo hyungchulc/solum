@@ -9,6 +9,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
+  AnswerEvalCases, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, Devices, calendarHost, Calendars, endOpenAsks,
@@ -1257,6 +1258,8 @@ export interface Question {
   canonicalToken?:string;
   /** Only the authenticated managed canonical direct user turn may offer inert Task creation. */
   taskAuthorized?:boolean;
+  /** The request came from the app (X-Solum-Request), not an outside caller. */
+  asked?:boolean;
   /** Stable app conversation ID, independent of selected provider. */
   conversationId?:string;
 }
@@ -1279,7 +1282,7 @@ type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string;
 };
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized, asked }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {
   if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
@@ -1309,7 +1312,10 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,directReply,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
-  const hits=home?[]:await ctx.memoryHub.search(message,{limit:5});
+  // The canonical Home admits every read itself (its own reads carry their citations), so it never runs this
+  // implicit one. A channel message reaches a model outside the app and reads the memory as always. A caller
+  // of the legacy /api/chat without the app's own header has no admission, so it reads nothing.
+  const hits=canonicalHome||home&&!canonicalToken&&!asked&&usedFor!=="channel"?[]:await ctx.memoryHub.search(message,{limit:5});
   const contextSnippets=[...attached,...(run?.snippets??hits.map(hit=>hit.excerpt).filter(Boolean))];
   const recordStats={
     total:ctx.db.countRecords(),tasks:ctx.db.countRecords({type:"task"}),projects:ctx.db.countRecords({type:"project"}),events:ctx.db.countRecords({type:"event"}),
@@ -1348,6 +1354,8 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     answer.routing={...run.routing,why:[...run.routing.why??[],...thinking],reason:[run.routing.reason,...thinking.map(inEnglish)].join(" ")};
   }
   const recordSources=run?.records.map(r=>({...r.source}))??[],memorySources=run?.memories.flatMap(x=>x.citations)??[];
+  // The memory pages that went along, by path, for a rating of this answer. The canonical Home reads carry their own.
+  const pages=(run?.memories.flatMap(x=>x.citations.map(c=>c.path))??hits.filter(({excerpt})=>excerpt).map((hit)=>hit.path)).filter((value,index,list)=>list.indexOf(value)===index);
   if(run&&!answer.generatedDashboard){
     answer.reply=answer.reply.replace(/\[([RM])(\d+)\]/g,(label,kind:string,n:string)=>{
       const index=Number(n)-1,sources=kind==="R"?recordSources:memorySources;
@@ -1358,7 +1366,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   }
   const memoryContext=memorySources.length&&!answer.generatedDashboard?checkedChatMemoryContext({revision:run!.memories[0]!.revision,sources:memorySources}):undefined;
   const recordContext=recordSources.length&&!answer.generatedDashboard?checkedChatRecordContext({sources:recordSources}):undefined;
-  return {...answer,contextSnippets,recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext})};
+  return {...answer,contextSnippets,recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages})};
 }
 
 export interface ChatQuestion extends Question {
@@ -1425,7 +1433,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   if(sessionId!==undefined&&!asked)throw new HttpError(403,"A local lookup attached to a chat requires an explicit app request.");
   const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
   const question: ChatQuestion = {
-    message, localSearchSession, canonicalToken,taskAuthorized, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
+    message, localSearchSession, canonicalToken,taskAuthorized, asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };
@@ -1680,7 +1688,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
     bringToForest(ctx);
     return result;
   }
-  const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets, memoryContext, recordContext, readSteps } = answer, allSteps=[...steps,...(readSteps??[])], tools = allSteps.length ? allSteps : undefined;
+  const { reply, modelUsed, usage, usageId, pages, routing, rules, web, generatedDashboard, contextSnippets, memoryContext, recordContext, readSteps } = answer, allSteps=[...steps,...(readSteps??[])], tools = allSteps.length ? allSteps : undefined;
   if (answer.note !== undefined) {
     if (!canonicalToken || !conversationId || take || onDevice || steps.length || files.length || ctx.recoveryOnly || !homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message))
       throw new HttpError(409, "The note is no longer part of a direct current turn. Nothing was saved.");
@@ -1704,21 +1712,53 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
     bringToForest(ctx);
     return { reply, modelUsed, routing, contextSnippets, ...saved };
   }
-  const conversation = new Conversations(ctx.db).add(conversationId, {
-    message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), files: files.map(({ id, name }) => ({ id, name })),
+  const conversations = new Conversations(ctx.db), conversation = conversations.add(conversationId, {
+    message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), ...(usageId&&{usageId}), ...(pages?.length&&{pages}), files: files.map(({ id, name }) => ({ id, name })),
   }, take, canonicalToken?()=>homeConversation(ctx).store.canCommit(canonicalToken,conversationId):take?undefined:()=>{refuseLegacyHome(ctx,conversationId);return true;});
   if (conversation && !take && !canonicalToken) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
   // An answer from a service is the best sign of a connection.
   if (!canonicalToken && !onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
   bringToForest(ctx);
-  if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, web, tools, contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), conversation };
+  // The number of the answer just written, for a rating of it. Nothing else can have come into the chat in between.
+  const turnId = conversations.lastTurn(conversation.id);
+  if (!generatedDashboard) return { turnId, ...(pages?.length&&{pages}), reply, modelUsed, usage, routing, rules, web, tools, contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), conversation };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
-    reply, modelUsed, contextSnippets, conversation, tools,
+    turnId, reply, modelUsed, contextSnippets, conversation, tools,
     generatedDashboard: saved,
     evaluatedDashboard: ctx.db.evaluateDashboard(saved.id),
   };
+}
+
+/** Each answer with what the user said about it. */
+function withRatings({ db }: SolumContext, conversationId: string, turns: ConversationTurn[]) {
+  const ratings = new Map(new AnswerFeedbackStore(db).list({ conversationId }).map(({ turnId, id, rating, reason }) => [turnId, { id, rating, ...(reason && { reason }) }]));
+  return turns.map((turn) => ({ ...turn, ...(ratings.has(turn.id!) && { rated: ratings.get(turn.id!)! }) }));
+}
+
+/** Nobody but the user rates an answer. It stays in One DB, and no model gets to know of it. */
+function rateAnswer({ ctx, params, body }: RouteCall) {
+  const { id, rating, reason } = new AnswerFeedbackStore(ctx.db).rate({
+    conversationId: params[0]!, turnId: Number(params[1]), rating: reqEnum(body, "rating", FEEDBACK_RATINGS), reason: optEnum(body, "reason", FEEDBACK_REASONS),
+  });
+  return { rated: { id, rating, ...(reason && { reason }) } };
+}
+
+function ratedAnswers({ ctx, query }: RouteCall) {
+  return { answers: new AnswerFeedbackStore(ctx.db).review({ rating: optEnum(query, "rating", FEEDBACK_RATINGS) }) };
+}
+
+const expectationOf = (body: Input) => asObject(body.expectation, "expectation") as unknown as AnswerEvalExpectation;
+
+function saveEvalCase({ ctx, body }: RouteCall) {
+  return { case: new AnswerEvalCases(ctx.db).add(reqString(body, "ratingId"), { question: optString(body, "question"), expectation: expectationOf(body), runWith: optString(body, "runWith") }) };
+}
+
+function changeEvalCase({ ctx, params, body }: RouteCall) {
+  return { case: found(new AnswerEvalCases(ctx.db).update(params[0]!, {
+    question: optString(body, "question"), runWith: optString(body, "runWith"), ...(body.expectation !== undefined && { expectation: expectationOf(body) }),
+  }), "Case") };
 }
 
 type Counts = ChatRequest["recordStats"];
@@ -2716,8 +2756,17 @@ const ROUTES: Route[] = [
   route("GET", "/api/conversations", ({ ctx, query }) => ({ conversations: new Conversations(ctx.db).list(optString(query, "q")) })),
   route("GET", "/api/conversations/:id", ({ ctx, params }) => {
     const conversations = new Conversations(ctx.db);
-    return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!), queue: ctx.chatQueue.of(params[0]!) };
+    return { conversation: found(conversations.get(params[0]!), "Chat"), turns: withRatings(ctx, params[0]!, conversations.turns(params[0]!)), queue: ctx.chatQueue.of(params[0]!) };
   }),
+  route("PUT", "/api/conversations/:id/answers/:turn/rating", rateAnswer),
+  route("DELETE", "/api/conversations/:id/answers/:turn/rating", ({ ctx, params }) => ({ removed: new AnswerFeedbackStore(ctx.db).remove(params[0]!, Number(params[1])) })),
+  route("GET", "/api/rated-answers", ratedAnswers),
+  // A file for the user to save. Solum sends it nowhere.
+  route("POST", "/api/rated-answers/export", ({ ctx, body }) => ({ jsonl: new AnswerFeedbackStore(ctx.db).exportJsonl(optStrings(body, "ids") ?? []) })),
+  route("GET", "/api/eval-cases", ({ ctx }) => ({ cases: new AnswerEvalCases(ctx.db).list() })),
+  route("POST", "/api/eval-cases", saveEvalCase),
+  route("PATCH", "/api/eval-cases/:id", changeEvalCase),
+  route("DELETE", "/api/eval-cases/:id", ({ ctx, params }) => ({ deleted: found(new AnswerEvalCases(ctx.db).remove(params[0]!) || null, "Case") })),
   route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => {
     const forest = optBoolean(body, "forest");
     if (forest && ctx.forest.info()?.conversations !== "asked") throw refuse(409, "No forest takes chats that you mark.");
