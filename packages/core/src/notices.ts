@@ -13,7 +13,7 @@ import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
 import { modelUpdatePolicy } from "./models/modelUpdateCatalog.js";
 import { foundModels, MODEL_UPDATES_FILE, readModelUpdatesFile, type FoundModels } from "./models/modelUpdates.js";
-import { isOnce } from "./scheduler/cron.js";
+import { dayIn, isOnce } from "./scheduler/cron.js";
 import { OwnJobs } from "./scheduler/ownJobs.js";
 import { AgentAsks } from "./security/agentAsks.js";
 import { outages, type JobState, type Outage as JobOutage } from "./scheduler/outages.js";
@@ -35,6 +35,8 @@ export type Notice = {
   at: string;
   seen: boolean;
 } & (
+  /** The brief of today is there, with so many things in it. One for each day, and none when it has nothing to say. */
+  | { kind: "brief"; day: string; count: number }
   | {kind:"meeting_summary"; recordId:string; title:string}
   /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
   | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear"; /** Solum stopped while it ran. */ cutOff?: true }
@@ -90,8 +92,9 @@ const SCORES: Partial<Record<SchedulerJob["type"], string>> = { retrieval_eval: 
 export class Notices {
   constructor(private readonly db: OneDb, private readonly hub: MemoryHub) {
     db.sqlite.exec(SCHEMA);
-    // The scheduler adds it as well, and may not have been here yet.
+    // The scheduler adds them as well, and may not have been here yet.
     addColumn(db, "scheduler_runs", "late", "TEXT");
+    addColumn(db, "scheduler_jobs", "time_zone", "TEXT NOT NULL DEFAULT ''");
   }
 
   async list(now = new Date()): Promise<NoticeList> {
@@ -102,7 +105,7 @@ export class Notices {
     const { notices: jobs, held } = this.jobs(now, told);
     const all: Fresh[] = [...stop, ...[...jobs, ...this.tasks(now)].filter(({ id }) => !told.includes(id.slice(id.indexOf(":") + 1))), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.passwords(now), ...this.outages(now), ...this.pausedChats(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
-    all.push(...this.newModels(now));
+    all.push(...this.newModels(now), ...this.brief(now));
     const due = new DueReminders(this.db).look(now);
     all.push(...due.notices.map((notice): Fresh => ({ ...notice, kind: "due" })));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
@@ -203,6 +206,14 @@ export class Notices {
       });
     }
     return { notices: [...notices, ...lates.values()], held };
+  }
+
+  /** That of today alone. By its first run, so a second one on the same day is no news. */
+  private brief(now: Date): Fresh[] {
+    const row = this.db.sqlite.prepare("SELECT r.finished_at, r.metrics, j.time_zone FROM scheduler_runs r JOIN scheduler_jobs j ON j.id = r.job_id WHERE r.job_type = 'brief' AND r.status = 'ok' AND json_extract(r.metrics, '$.told') > 0 ORDER BY r.rowid DESC LIMIT 1").get();
+    if (!row) return [];
+    const { day, told } = JSON.parse(row.metrics as string) as { day: string; told: number };
+    return day === dayIn((row.time_zone as string) || getSettings(this.db).scheduler.timeZone, now) ? [{ id: `brief:${day}`, kind: "brief", at: row.finished_at as string, day, count: told }] : [];
   }
 
   /** Tasks that Solum ran in the background. One that the user has cancelled, or whose unclear end they have looked at, is no news, and neither is one that is in the trash. */

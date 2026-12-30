@@ -110,7 +110,7 @@ const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_KEYS = ["advanced.backup
 const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
   ["connections.mcpServerEnabled", false], ["connections.mcpHttpEnabled", false], ["connections.repriseCaptureEnabled", false], ["privacy.gateStrictness", "strict"],
   ["privacy.privateMode", true], ["privacy.privateLocalOnly", true], ["models.routingMode", "manual"], ["models.defaultProvider", "solum-local"],
-  ["connections.tailscaleBridgeEnabled", false], ["scheduler.enabled", false], ["memory.autoIndexCaptures", false],
+  ["connections.tailscaleBridgeEnabled", false], ["scheduler.enabled", false], ["scheduler.briefModel", ""], ["memory.autoIndexCaptures", false],
   ["privacy.homeLocalOnly", true], ["privacy.homeWebSearch", false], ["models.autoTaskProposals", false],
   ["models.autoFallbackOnRateLimit", false], ["models.whenOffline", "tell"],
   ["privacy.skipSecureFields", true], ["privacy.scrubCaptures", true], ["privacy.flagSuspiciousDirectives", true],
@@ -631,6 +631,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       "UPDATE home_conversation SET draft_model = NULL, draft_effort = NULL, active_id = NULL, active_message = NULL, active_private = NULL, active_files = NULL,"
       + " active_model = NULL, active_effort = NULL, active_phase = NULL, active_started = NULL, active_call = NULL, active_owner = NULL, active_workspace = NULL,"
       + " active_clear_revision = NULL, active_turn_count = NULL");
+    // A backup from before Solum kept a partial answer has none of these.
+    for (const column of ["active_partial", "active_end", "active_restored"]) if (sqlite.prepare("SELECT 1 FROM pragma_table_info('home_conversation') WHERE name = ?").get(column)) sqlite.exec(`UPDATE home_conversation SET ${column} = NULL`);
     // What a meeting's completion has done comes back. A claim of the backup is over, and its lane counts from a new generation.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'meeting_completion'").get()) sqlite.exec("UPDATE meeting_completion SET claim = NULL, claim_at = NULL, claim_expires_at = NULL WHERE claim IS NOT NULL");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'meeting_completion_policy'").get()) sqlite.exec("UPDATE meeting_completion_policy SET generation = generation + 1 WHERE lane = 1");
