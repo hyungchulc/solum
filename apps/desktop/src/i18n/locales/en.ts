@@ -4802,5 +4802,7 @@ export const en = {
   "The help of the installed version does not list what this needs: {names}": "The help of the installed version does not list what this needs: {names}",
   "Only the Solum app itself can allow this. Nothing was changed.": "Only the Solum app itself can allow this. Nothing was changed.",
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.",
+  "Copies of meeting sound": "Copies of meeting sound",
+  "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.",
 } as const
 export type MessageKey = keyof typeof en

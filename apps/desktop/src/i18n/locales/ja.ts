@@ -4804,4 +4804,6 @@ export const ja = {
   "The help of the installed version does not list what this needs: {names}": "インストールされているバージョンのヘルプに、これに必要な項目がありません: {names}",
   "Only the Solum app itself can allow this. Nothing was changed.": "これを許可できるのは Solum アプリだけです。何も変更されていません。",
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "表示後にこの選択かインストールされているプログラムが変わったため、何も変更しませんでした。プログラムをもう一度確認してください。",
+  "Copies of meeting sound": "会議の音声のコピー",
+  "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "中断された文字起こしが、録音のコピーをワークスペースに残しています。Solum は削除できなかったか、自分が作ったものだと確認できませんでした。名前は「Solum の削除の準備」に表示されます。自分で削除する場合は、先に Solum を終了してください。元の録音には影響しません。",
 } satisfies Record<MessageKey, string>
