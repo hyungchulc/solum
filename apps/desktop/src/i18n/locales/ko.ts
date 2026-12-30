@@ -2294,7 +2294,6 @@ export const ko = {
   "It is with the runs of the job, in the Scheduler.": "스케줄러에 있는 작업의 실행 기록에 있습니다.",
   "Once, on {date}": "{date}에 한 번",
   "Monday to Friday at {time}": "월요일부터 금요일까지 {time}",
-  "It ran later than planned, because Solum was not running or had other work at that time.": "그 시각에 Solum이 꺼져 있었거나 다른 일을 하고 있어서 예정보다 늦게 실행했습니다.",
   "The answer is a new note in One DB.": "답은 One DB의 새 메모에 있습니다.",
   "The memory could not be read, so the answer is without it.": "메모리를 읽지 못해서 메모리 없이 답했습니다.",
   "Kept back because of words that you exclude, or because it looks like a secret: {count}.": "제외한 단어가 있거나 비밀 정보처럼 보여서 보내지 않은 것: {count}개.",

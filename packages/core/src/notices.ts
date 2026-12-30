@@ -32,7 +32,7 @@ export type Notice = {
   | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear" }
   | { kind: "job_failed"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
   /** A job of the user has an answer, and they wanted to hear of it. */
-  | { kind: "job_done"; job: Pick<SchedulerJob, "id" | "type" | "name">; noteId?: string }
+  | { kind: "job_done"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; noteId?: string }
   /** Runs by the schedule that came late, or that stand for earlier times without a run. One notice for all that were held up by the same thing. */
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
   | { kind: "eval_low"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
@@ -125,25 +125,27 @@ export class Notices {
        JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)`,
     ).all();
     const held = new Set<string>(), wanted = new OwnJobs(this.db).withNotice();
-    const since = new Date(now.getTime() - TELL_FOR_MS).toISOString(), lateSince = new Date(now.getTime() - TASK_FOR_MS).toISOString();
+    const before = (ms: number) => new Date(now.getTime() - ms).toISOString(), told = before(TELL_FOR_MS), since = before(TASK_FOR_MS);
     const lates = new Map<string, Extract<Fresh, { kind: "jobs_late" }>>();
     const notices = rows.flatMap((row): Fresh[] => {
-      const late = typeof row.late === "string" ? JSON.parse(row.late) as RunLate : undefined;
-      const lateId = late?.until ? `late:${late.why}:${late.until}` : `late:${row.run}`;
       const job = { id: row.id as string, name: row.name as string, type: row.type as SchedulerJob["type"] };
       const at = row.finished_at as string, run = row.run as string, metrics = JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"];
-      if (wanted.has(job.id) && row.status === "ok") return at < since ? [] : [{ id: `run:${row.run}`, kind: "job_done", at, job, ...(metrics.noteId && { noteId: metrics.noteId as string }) }];
-      if (!scheduler.enabled || row.enabled !== 1 && !isOnce(row.schedule as string) || row.owner === "disabled") {
-        held.add(`run:${row.run}`).add(`cases:${row.run}`).add(lateId);
-        return [];
-      }
+      const off = !scheduler.enabled || row.enabled !== 1 && !isOnce(row.schedule as string) || row.owner === "disabled";
+      const late = typeof row.late === "string" ? JSON.parse(row.late) as RunLate : undefined;
+      const lateId = late?.until ? `late:${late.why}:${late.until}` : `late:${run}`;
+      if (off) held.add(lateId);
       // While another job ran, Solum was at work all the time. The history of the run says that, and it is no news.
-      if (late && late.why !== "busy" && at >= lateSince) {
+      else if (late && late.why !== "busy" && at >= since) {
         const { due, missed, ...reason } = late, group = lates.get(lateId) ?? { id: lateId, kind: "jobs_late" as const, at, jobs: [], ...reason };
         group.jobs.push({ ...job, run, due, ...(missed && { missed }) });
         lates.set(lateId, { ...group, at: at > group.at ? at : group.at });
       }
-      if (row.status === "error") return [{ id: `run:${row.run}`, kind: "job_failed", at, run, job, summary: row.summary as string }];
+      if (wanted.has(job.id) && row.status === "ok") return at < told ? [] : [{ id: `run:${run}`, kind: "job_done", at, run, job, ...(metrics.noteId && { noteId: metrics.noteId as string }) }];
+      if (off) {
+        held.add(`run:${run}`).add(`cases:${run}`);
+        return [];
+      }
+      if (row.status === "error") return [{ id: `run:${run}`, kind: "job_failed", at, run, job, summary: row.summary as string }];
       const score = metrics[SCORES[job.type] ?? ""];
       const found: Fresh[] = [];
       // Without a page to test, the score is 0 and says nothing.

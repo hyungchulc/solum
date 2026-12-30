@@ -39,12 +39,12 @@ function useWords(memory:MemorySystemKind) {
       case 'task_ended': return {title:t(notice.outcome==='done'?'A task is finished':notice.outcome==='failed'?'A task did not succeed':'A task was cut off'),
         detail:notice.title+(notice.outcome==='unclear'?' · '+t('Nobody knows whether it was done. Solum does not start it again by itself.'):'')}
       case 'job_failed': return {title:t('{job} failed',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)}),detail:notice.summary}
+      case 'job_done': return {title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
       case 'jobs_late': {
         const name=(job:typeof notice.jobs[number])=>jobName(job.id,job.type,job.name,t),[first,...others]=notice.jobs
         return others.length?{title:t('{count} jobs did not run on time',{count:formatNumber(locale,notice.jobs.length)}),detail:lateReason(notice,t,locale)+' '+notice.jobs.map(name).join(', ')}
           :{title:t('{job} did not run on time',{job:name(first)}),detail:lateText({...notice,...first},t,locale)}
       }
-      case 'job_done': return {title:t('{job} has an answer',{job:notice.job.name}),detail:t(notice.noteId?'It is a new note in One DB, and with the runs of the job.':'It is with the runs of the job, in the Scheduler.')}
       case 'eval_low': return {title:t('{job} scored {score}%',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t),score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
       case 'case_failed': return {title:t('Saved cases that failed: {failed} of {count}',{failed:formatNumber(locale,notice.failed),count:formatNumber(locale,notice.cases)}),detail:t('{job} has asked the questions again that you saved from rated answers.',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)})}
       case 'memory_list': return {title:t('Solum began a new list of proposals for {memory}',{memory:memoryNames[notice.system]}),detail:t('The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}',{file:notice.file})}

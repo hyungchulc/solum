@@ -51,8 +51,8 @@ function write(code: string, jobs: object[] = [{ id: "tick", title: "Tick", ever
 }
 const yes = async () => plugins.add(await plugins.preview(dir));
 const NOTE = "await solum.records.create({ type: 'note', title: 'Ticked' }); return { message: 'One note' }";
-/** So many hours from now. */
-const due = (hours: number) => engine.runDue(hub, new Date(Date.now() + hours * HOUR));
+/** So many hours from now, at the full hour, so that an hourly job is in time whenever this test runs. */
+const due = (hours: number) => engine.runDue(hub, new Date(new Date(Date.now() + hours * HOUR).setMinutes(0, 0, 0)));
 const problem = (promise: Promise<unknown>) => promise.then(() => { throw new Error("It worked."); }, (error: Error) => error.message);
 const limit = (change: Partial<Record<keyof typeof PLUGIN_LIMITS, number>>) => {
   const before = { ...PLUGIN_LIMITS };
