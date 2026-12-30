@@ -49,7 +49,7 @@ const press = async (name: string) => { await act(async () => { fireEvent.click(
 const idle = () => waitFor(() => expect(screen.getByRole<HTMLFieldSetElement>('group', { name: 'Arrange the sidebar' }).disabled).toBe(false))
 async function open() {
   render(<App/>); await screen.findByRole('heading', { name: 'Home' })
-  fireEvent.keyDown(window, { key: ',', code: 'Comma', metaKey: true })
+  fireEvent.keyDown(window, { key: ',', code: 'Comma', ctrlKey: true })
   fireEvent.click(within(screen.getByRole('dialog', { name: 'Settings' })).getByRole('tab', { name: 'Appearance' }))
   await screen.findByRole('list', { name: 'Arrange the sidebar' }); await idle()
 }
