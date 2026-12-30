@@ -22,6 +22,8 @@ import { SchedulerView } from './components/SchedulerView'
 import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { NoticeCenter } from './components/NoticeCenter'
+import { AfterStop } from './components/AfterStop'
+import { recoveryPlace } from './components/RecoveryPanel'
 import { OnboardingModal } from './components/OnboardingModal'
 import { nativeSetupAvailable,setNativeSetupWindow } from './setupWindow'
 import { AssistantAvatar } from './components/AssistantIdentity'
@@ -82,6 +84,9 @@ export default function App() {
   const {t,locale} = useI18n()
   const [usageTab,setUsageTab] = useState<'usage'|'sent'>('usage')
   const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
+  /** Settings were opened for the models of Ollama. */
+  const [settingsPlace,setSettingsPlace] = useState<string>()
+  useEffect(()=>{if(!settingsTab)setSettingsPlace(undefined)},[settingsTab])
   const loaded = useRef(false)
   const [page,setPage] = useState<Page>('Home')
   /** The chat of Home beside the first screen. It is the same one, only in another place. */
@@ -185,6 +190,8 @@ export default function App() {
   const nativeCaptions=useDeviceShortcut(captionsDevice,data?.settings.general.captionsShortcut,overApps)
   const nativeAnswer=useDeviceShortcut(answerDevice,data?.settings.general.answerShortcut,overApps&&nativeCaptions.enabled)
   const [meeting,setMeeting] = useState<string>()
+  /** How often the user wanted to see again what the last crash has cut off. */
+  const [stopAsked,setStopAsked] = useState(0)
   /** The run that a notice has led to. */
   const [shownRun,setShownRun] = useState<{jobId:string;runId:string}>()
   /** The name of the meeting that was just recorded. It is only offered, because the user may be writing something by now. */
@@ -599,6 +606,7 @@ export default function App() {
   const modelId = picked || defaultModel
   const View = page==='Dashboard' || page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
+  const openLog = () => { recoveryPlace.wanted = true;setSettingsTab('advanced') }
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
   const recordMeeting = (name = '') => {
     // Before the microphone is asked for. solumd refuses it all the same.
@@ -753,6 +761,8 @@ export default function App() {
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
           <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId,jobId)=>{
+            if(next==='Stop'){setStopAsked(count=>count+1);return}
+            if(next==='Log'){openLog();return}
             if(next==='Models'){setSettingsTab('models');return}
             if(next==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
             if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true)
@@ -768,6 +778,10 @@ export default function App() {
         <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={displayPage}>
           <OfflineNotice/>
           <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>
+          <AfterStop key={data.workspaceKey} asked={stopAsked} fresh={data} openLog={openLog} changed={refresh} go={(to,recordId)=>{
+            if(to==='Import'){setSettingsTab('advanced');return}
+            if(to==='One DB'&&recordId){setCommandError('');void paletteActions.openRecord(recordId).catch(failure=>setCommandError(errorMessage(failure)));return}
+            if(to==='Meetings'&&recordId)setMeeting(recordId);showView(to,true)}}/>
           {timelineDraftNotice&&<div className="refresh-notice" role="alert"><span>{t(timelineDraftNotice==='unsynced'?'Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.':'Timeline draft could not be synced before the window expired. Check the shared draft.')}</span>{timelineDraftNotice==='unsynced'&&<button className="btn" onClick={()=>showTimeline(true)}>{t('Reopen Timeline')}</button>}<button className="btn" onClick={()=>setTimelineDraftNotice(undefined)}>{t('Close')}</button></div>}
           {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{data.workspaceFilesystem.warning}</span></div>}
           <RecordingProblem/>
@@ -791,10 +805,10 @@ export default function App() {
           {beside&&<header className="chat-beside-heading"><AssistantAvatar icon={identity.assistantIcon} size={18}/><strong className="truncate" dir="auto">{homeName}</strong>
             <button type="button" className="icon" aria-label={t('Open the whole chat')} title={t('Open the whole chat')} onClick={()=>{setChatBeside(false);showView('Home',true)}}><Maximize2/></button>
             <button type="button" className="icon" aria-label={t('Close the chat')} title={t('Close the chat')} onClick={closeBeside}><X/></button></header>}
-          <HomeView {...props} onSend={()=>{if(beside){setChatBeside(false);showView('Home');toComposer()}}} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openSetup={()=>setSetup('connect')}/>
+          <HomeView {...props} onSend={()=>{if(beside){setChatBeside(false);showView('Home');toComposer()}}} inspectorOpen={inspectorOpen||beside} visible={page==='Home'||beside} picked={picked} defaultModel={defaultModel} selectModel={setPicked} activity={activity} openTaskRecord={paletteActions.openRecord} openSource={{open:openSource}} openModelSettings={()=>setSettingsTab('models')} openLocalModels={()=>{setSettingsPlace('local-models');setSettingsTab('models')}} openSetup={()=>setSetup('connect')}/>
           </div>
           {page==='Dashboard' && <FirstScreen data={data} activity={activity} quotas={quotaStatus.results} refresh={refresh} open={id=>void paletteActions.openRecord(id)} openModelSettings={()=>setSettingsTab('models')}
-            go={(next,recordId)=>{if(next==='Models'){setSettingsTab('models');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
+            go={(next,recordId)=>{if(next==='Stop'){setStopAsked(count=>count+1);return}if(next==='Log'){openLog();return}if(next==='Models'){setSettingsTab('models');return}if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}
             chat={!beside&&<button ref={chatButton} type="button" className="btn chat-launcher" aria-expanded={false} aria-controls="chat-beside" onClick={()=>{setChatBeside(true);toComposer()}}><AssistantAvatar icon={identity.assistantIcon} size={22}/><span dir="auto">{identity.assistantName?t('Ask {assistant}',{assistant:identity.assistantName}):t('Ask Solum')}</span></button>}/>}
           </div>
           <RulesView {...props} visible={page==='Rules'}/>
@@ -824,7 +838,7 @@ export default function App() {
       </div>
     </div>
 
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} overApps={{captions:nativeCaptions,answer:nativeAnswer}} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} initialPlace={settingsPlace} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
 
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp}/>}

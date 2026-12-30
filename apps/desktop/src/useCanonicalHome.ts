@@ -69,6 +69,8 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
     const promise=run();readInFlight.current=promise
     try{return await promise}finally{if(readInFlight.current===promise)readInFlight.current=undefined}
   },[api,enabled,workspaceKey,publish,markConflict,consumeLegacy])
+  /** What stands there after something was done. A read that was on its way before that does not know of it. */
+  const look=useCallback(async()=>{await readInFlight.current;return refresh()},[refresh])
 
   const flush=useCallback(async():Promise<SharedHomeDraft|undefined>=>{
     if(!alive.current||!remote.current||clash.current)return
@@ -124,5 +126,5 @@ export function useCanonicalHome(workspaceKey:string,enabled=true,legacy?:Legacy
 
   const retryLocal=async()=>{const current=await refresh();if(!current||!remote.current||!alive.current)return;base.current=remote.current.revision;dirty.current=true;markConflict(false);await flush()}
   const useRemote=async()=>{const current=await refresh();if(!current||!remote.current||!alive.current)return;base.current=remote.current.revision;dirty.current=false;edited.current++;markConflict(false);publish(remote.current);consumeLegacy();setError('')}
-  return {snapshot,draft,ready,saving,conflict,error:error||readError,editDraft,flush,refresh,retryLocal,useRemote}
+  return {snapshot,draft,ready,saving,conflict,error:error||readError,editDraft,flush,refresh,look,retryLocal,useRemote}
 }

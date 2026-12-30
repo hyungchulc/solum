@@ -31,7 +31,7 @@ describe("the daemon's ownership of a workspace", () => {
     const release = await acquireDaemonWorkspace(ws);
     const status = recoveryStatus(ws, {});
     expect(status).toMatchObject({ running: true, uncleanShutdown: true, safeMode: { on: true, source: "file", requestedAt: "2026-01-02T00:00:00.000Z" } });
-    expect(status.crashes).toEqual([{ at: expect.any(String), kind: "unclean_stop", pid: 4242, startedAt: "2026-01-01T00:00:00.000Z", safeMode: false }]);
+    expect(status.crashes).toEqual([{ at: expect.any(String), kind: "unclean_stop", pid: 4242, startedAt: "2026-01-01T00:00:00.000Z", stoppedAt: expect.any(String), safeMode: false }]);
     expect(JSON.parse(readFileSync(runPath(ws), "utf8"))).toMatchObject({ pid: process.pid, safeMode: true, uncleanShutdown: true });
     release();
     // Leaving safe mode is separate from a clean stop: the file stays until the user takes it away.

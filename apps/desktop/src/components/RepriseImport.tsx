@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ArrowUpFromLine, Monitor } from 'lucide-react'
+import { ArrowUpFromLine, Monitor, Search } from 'lucide-react'
 import type { RepriseCaptureStatus } from '../../../../packages/core/src/reprise/repriseCapture'
-import type { RepriseImportState, RepriseMigrationReport } from '../../../../packages/core/src/types'
+import type { RepriseImportState, RepriseMigrationReport, RepriseSize } from '../../../../packages/core/src/types'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
@@ -30,6 +30,28 @@ function Counts({ report, problems }: { report: RepriseMigrationReport; problems
   </>
 }
 
+/** What an import would bring and whether it fits, for both choices, so that nothing has to be looked at again. */
+function Size({ size, withFiles }: { size: RepriseSize; withFiles: boolean }) {
+  const { t, locale } = useI18n()
+  const number = new Intl.NumberFormat(locale), bytes = (value: number) => formatBytes(locale, value)
+  const { screens, transcripts, pictures, recordings, movies, freeBytes: free } = size
+  const needs = withFiles ? size.needs.files : size.needs.text
+  const of = (what: RepriseSize['pictures']) => ({ count: number.format(what.count), size: bytes(what.bytes) })
+  return <div className="rounded-lg p-3 bg-canvas space-y-2" role="group" aria-label={t('What an import would bring')}>
+    <p>{t('The library with all its texts: {size}.', { size: bytes(size.libraryBytes) })} {screens !== undefined && transcripts !== undefined
+      ? t('Screens: {screens}. Transcripts: {transcripts}.', { screens: number.format(screens), transcripts: number.format(transcripts) })
+      : t('How many screens and transcripts are in it is known only once the import opens it.')}</p>
+    <p>{t('Pictures of the screen: {count}, {size}.', of(pictures))} {t('Recordings: {count}, {size}.', of(recordings))}{size.encrypted && ' ' + t('They are counted by their names, and none was opened.')}</p>
+    {!!size.here && <p>{t('Not counted are {count} files that an earlier import has brought.', { count: number.format(size.here) })}</p>}
+    {!!movies.count && <p>{t('Movies of old screens: {count}, {size}. They stay with Reprise. Only the small pictures of these screens come.', of(movies))}</p>}
+    {size.unread && <p role="alert">{t('A folder could not be looked at, so it can be more.')}</p>}
+    <p className="muted">{t('What you exclude or no longer keep is left out, so it can be less.')}</p>
+    {free === null ? <p>{t('It needs up to {size}. How much is free on the drive of your workspace is not known.', { size: bytes(needs) })}</p>
+      : needs > free ? <p role="alert">{t('It does not fit: it needs up to {size}, and only {free} are free on the drive of your workspace. Make room first.', { size: bytes(needs), free: bytes(free) })}</p>
+        : <p>{t('It needs up to {size}, and {free} are free on the drive of your workspace.', { size: bytes(needs), free: bytes(free) })}</p>}
+  </div>
+}
+
 /** solumd does the work, so it goes on when this is closed, and is here again when it is opened. */
 export function RepriseImport({ status, refresh }: { status: RepriseCaptureStatus; refresh: ViewProps['refresh'] }) {
   const api = useApi()
@@ -37,6 +59,7 @@ export function RepriseImport({ status, refresh }: { status: RepriseCaptureStatu
   const [path, setPath] = useState(''), [recoveryKey, setRecoveryKey] = useState(''), [withFiles, setWithFiles] = useState(false)
   const [sample, setSample] = useState<RepriseMigrationReport>()
   const [work, setWork] = useState<RepriseImportState | null>(null)
+  const [size, setSize] = useState<RepriseSize>()
   const [lost, setLost] = useState('')
   const { busy, error, run } = useAction(refresh)
   const running = !!work?.running
@@ -62,8 +85,11 @@ export function RepriseImport({ status, refresh }: { status: RepriseCaptureStatu
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, running])
 
+  const measure = () => void run('size', async () => { setSize(undefined); setSize(await api.repriseSize(path.trim())) })
   const start = () => void run('import', async () => {
     setSample(undefined)
+    // The next one is looked at anew, as this one changes what is left and what is free.
+    setSize(undefined)
     // It is not kept any longer than the request, also when that fails.
     const key = recoveryKey.trim()
     setRecoveryKey('')
@@ -84,16 +110,19 @@ export function RepriseImport({ status, refresh }: { status: RepriseCaptureStatu
       <Toggle checked={status.enabled} label={t('Reprise capture')} disabled={!!busy} onChange={enabled => run('capture', () => api.capture(enabled))}/></>}
     </div>
     {capture && <p className="muted">{said(status.note, NOTE_TEXTS, locale)}</p>}
-    <form className="space-y-2" onSubmit={event => { event.preventDefault(); start() }}>
-      <div className="flex gap-2"><input className="field" required aria-label={t('Reprise export path')} value={path} disabled={running} onChange={event => setPath(event.target.value)}
+    <form className="space-y-2" onSubmit={event => { event.preventDefault(); measure() }}>
+      <div className="flex gap-2"><input className="field" required aria-label={t('Reprise export path')} value={path} disabled={!!busy || running} onChange={event => { setPath(event.target.value); setSize(undefined) }}
         placeholder={t('Path of the Reprise folder, a SQLite database or a JSONL export')}/>
-      <button className="btn primary" disabled={!!busy || running || !path.trim()}><ArrowUpFromLine/>{t(running || busy === 'import' ? 'Importing…' : 'Import')}</button></div>
+      <button className="btn" disabled={!!busy || running || !path.trim()}><Search/>{t(busy === 'size' ? 'Looking…' : 'See how much it is')}</button></div>
       <label className="block space-y-1"><span>{t('Recovery key, if the library is encrypted')}</span>
         <input className="field" type="password" autoComplete="off" spellCheck={false} value={recoveryKey} disabled={!!busy || running} onChange={event => setRecoveryKey(event.target.value)} placeholder="R1-…"/></label>
       <p className="muted">{t('Reprise 0.6 and later encrypt the library. Its recovery key is in the settings of Reprise, under Privacy. Quit Reprise first. Solum uses the key for this import only and does not store it. While it reads, a copy without encryption lies in your workspace, which only your account can open. It is removed afterwards.')}</p>
       <label className="flex gap-2 items-center"><input type="checkbox" checked={withFiles} disabled={!!busy || running} onChange={event => setWithFiles(event.target.checked)}/>
         <span>{t('Bring the pictures of the screen and the recordings of meetings too')}</span></label>
       <p className="muted">{t('They can take many gigabytes. Solum keeps its own copies in your workspace without encryption, as it does with everything else there, and leaves those of Reprise as they are. Your backups of the workspace hold them too, also after you delete them here. You can stop at any time and go on later with another import.')}</p>
+      <div aria-live="polite">{size && <Size size={size} withFiles={withFiles}/>}</div>
+      <div className="flex gap-3 items-center flex-wrap"><button type="button" className="btn primary" disabled={!!busy || running || !size} onClick={start}><ArrowUpFromLine/>{t(running || busy === 'import' ? 'Importing…' : 'Import')}</button>
+        {!size && !running && <span className="muted">{t('See how much it is first.')}</span>}</div>
     </form>
     {work && <div className="rounded-lg p-3 bg-canvas space-y-2">
       {running && <div className="flex gap-3 items-center">

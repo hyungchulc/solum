@@ -2,7 +2,7 @@ import { createDecipheriv, createHash, createHmac, hkdfSync, pbkdf2Sync, timingS
 import { open, stat, statfs } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
-import type { RepriseFiles } from "./repriseFiles.js";
+import { COPY_ROOM, type RepriseFiles } from "./repriseFiles.js";
 import { openStaging } from "./staging.js";
 import { told } from "../texts.js";
 
@@ -70,7 +70,7 @@ async function decrypt(source: string, target: string, key: Buffer, signal?: Abo
   const damaged = () => told(TypeError, "This library of Reprise is damaged, or it is not one.");
   if (!before.size || before.size % PAGE) throw damaged();
   const { bavail, bsize } = await statfs(join(target, ".."));
-  if (bavail * bsize < before.size * 1.1) throw told(TypeError, "There is not enough free space to read this library.");
+  if (bavail * bsize < before.size * COPY_ROOM) throw told(TypeError, "There is not enough free space to read this library.");
   const input = await open(source, "r");
   const output = await open(target, "wx", 0o600).catch(async (error: unknown) => { await input.close(); throw error; });
   try {
