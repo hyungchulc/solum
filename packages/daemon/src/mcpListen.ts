@@ -287,7 +287,8 @@ export function httpOut(res: http.ServerResponse): McpOut & { finish(answer: unk
       if (!res.headersSent) {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Accel-Buffering": "no", Connection: "close" });
         beat = setInterval(() => {
-          stuck = res.writableNeedDrain ? stuck + 1 : 0;
+          // Whatever is left since the beat before. Windows takes a message of any length at once, and only the beats after it wait.
+          stuck = res.writableLength ? stuck + 1 : 0;
           // Nobody reads any more, so it would keep the place of another one.
           if (stuck >= LISTEN_LIMITS.stuckBeats) res.destroy();
           else if (!stuck) res.write(":\n\n");

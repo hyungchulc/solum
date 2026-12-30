@@ -186,7 +186,7 @@ describe("a public address with Tailscale Funnel", () => {
     for (const other of [entry(443, "http://127.0.0.1:3000"), entry(443, inbox, { funnel: false }), entry(443, inbox, { more: { "/files": { Path: "/tmp" } } }), entry(443, `${inbox}/x`), entry(443, `http://192.168.0.2:${port}`), { TCP: { 443: { TCPForward: "127.0.0.1:22" } } }, { Foreground: { a: entry(443, "http://127.0.0.1:3000") } }]) {
       set({ config: other });
       expect((await ok("GET", "/funnel")).tailscale, JSON.stringify(other)).toMatchObject({ state: "ready", address: `${FIRST}:8443` });
-      expect((await publish(`${FIRST}:8443`)).door).toMatchObject({ url: `${FIRST}:8443`, funnel: { address: `${FIRST}:8443` } });
+      const made = await publish(`${FIRST}:8443`); expect(made.door, JSON.stringify(made)).toMatchObject({ url: `${FIRST}:8443`, funnel: { address: `${FIRST}:8443` } });
       expect(config()).toMatchObject(other);
       await ok("DELETE", "/funnel");
       expect(config()).toEqual(other);

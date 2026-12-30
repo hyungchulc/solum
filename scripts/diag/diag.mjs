@@ -12,14 +12,17 @@ const show = (r) => console.log(JSON.stringify({ status: r.status, signal: r.sig
 let args;
 credentialManagerAvailable(process.env, (a) => { args = a; return { status: 1, stdout: "", stderr: "" }; });
 console.log("length of the command line", args.join(" ").length);
-for (const [name, env] of [["full", process.env], ["small", small], ["small+", { ...small, APPDATA: root, LOCALAPPDATA: root, PATHEXT: process.env.PATHEXT, ComSpec: process.env.ComSpec }]]) {
-  show(time(`ping, ${name}`, () => spawnSync(ps, args, { env, encoding: "utf8", input: '{"op":"ping"}', timeout: 30000, windowsHide: true })));
-  show(time(`drive, ${name}`, () => spawnSync(ps, ["-NoProfile", "-NonInteractive", "-Command", "[int](New-Object IO.DriveInfo 'D').DriveType"], { env, encoding: "utf8", timeout: 30000, windowsHide: true })));
-  show(time(`cim, ${name}`, () => spawnSync(ps, ["-NoProfile", "-NonInteractive", "-Command", `(Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='D:'").DriveType`], { env, encoding: "utf8", timeout: 30000, windowsHide: true })));
-}
-// A script file instead of the command line, to see whether that is it.
-const script = Buffer.from(args.at(-1), "base64").toString("utf16le"); writeFileSync(join(root, "a.ps1"), script);
-show(time("ping from a file", () => spawnSync(ps, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(root, "a.ps1")], { encoding: "utf8", input: '{"op":"ping"}', timeout: 30000, windowsHide: true })));
+show(time("ping", () => spawnSync(ps, args, { encoding: "utf8", input: '{"op":"ping"}', timeout: 30000, windowsHide: true })));
+show(time("ping again", () => spawnSync(ps, args, { encoding: "utf8", input: '{"op":"ping"}', timeout: 30000, windowsHide: true })));
+const pick = (...names) => Object.fromEntries(Object.entries(process.env).filter(([name]) => names.some((one) => one.toLowerCase() === name.toLowerCase())));
+const every = Object.keys(process.env); console.log(every.join(" "));
+const more = { nothing: {}, ProgramData: pick("ProgramData", "ALLUSERSPROFILE"), SystemDrive: pick("SystemDrive"), windir: pick("windir"), PSModulePath: pick("PSModulePath"), ProgramFiles: pick("ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432"),
+  path: pick("PATH"), user: pick("USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USERNAME", "USERDOMAIN", "APPDATA", "LOCALAPPDATA"), PUBLIC: pick("PUBLIC"), machine: pick("OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "COMPUTERNAME", "PATHEXT", "ComSpec"), all: process.env };
+await Promise.all(Object.entries(more).map(([name, add]) => new Promise((resolve) => {
+  const t = performance.now(), env = { ...small }; for (const [k, v] of Object.entries(add)) { for (const old of Object.keys(env)) if (old.toLowerCase() === k.toLowerCase()) delete env[old]; env[k] = v; }
+  const child = spawn(ps, ["-NoProfile", "-NonInteractive", "-Command", "[int](New-Object IO.DriveInfo 'D').DriveType"], { env, stdio: ["ignore", "ignore", "ignore"], windowsHide: true });
+  child.on("close", () => { console.log(`small with ${name}: ${Math.round(performance.now() - t)} ms`); resolve(); });
+})));
 
 writeFileSync(join(root, "watch.mjs"), `
 import cp from "node:child_process"; import { syncBuiltinESMExports } from "node:module"; import { Worker } from "node:worker_threads";
@@ -44,7 +47,6 @@ async function solumd(name, env) {
   });
 }
 await solumd("full", process.env);
-await solumd("small", small);
 
 console.log("\n==== who holds the output");
 const { runnable } = await import("../testing/stand-in.mjs");

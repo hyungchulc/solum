@@ -1,6 +1,8 @@
 // For tests on Windows. See stand-in.mjs. Written for the compiler that is a part of Windows, which knows C# up to version 5.
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -32,9 +34,14 @@ static class StandIn
         public UIntPtr processMemory, jobMemory, peakProcessMemory, peakJobMemory;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct StartupInfoEx { public StartupInfo info; public IntPtr attributes; }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern void GetStartupInfoW(out StartupInfo info);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    static extern bool CreateProcessW(string program, StringBuilder line, IntPtr processSecurity, IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string folder, ref StartupInfo startup, out ProcessInformation started);
+    static extern bool CreateProcessW(string program, StringBuilder line, IntPtr processSecurity, IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string folder, ref StartupInfoEx startup, out ProcessInformation started);
+    [DllImport("kernel32.dll")] static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
+    [DllImport("kernel32.dll")] static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr[] value, IntPtr size, IntPtr previous, IntPtr returned);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetCommandLineW();
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObjectW(IntPtr security, string name);
     [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int kind, ref JobLimits limits, int size);
@@ -43,7 +50,17 @@ static class StandIn
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr process, out uint code);
 
-    const uint Suspended = 0x4, NoWindow = 0x08000000, KillOnClose = 0x2000, SilentBreakaway = 0x1000;
+    const uint Suspended = 0x4, NoWindow = 0x08000000, Extended = 0x00080000, KillOnClose = 0x2000, SilentBreakaway = 0x1000;
+
+    /// What this program was given itself, and nothing that it has opened: a program that the script leaves behind would keep that too.
+    static IntPtr[] Open(StartupInfo info)
+    {
+        List<IntPtr> all = new List<IntPtr> { info.stdInput, info.stdOutput, info.stdError };
+        // How the C library, and Node, hand on what is open: a number, a letter for each, and each.
+        int count = info.reserved2 == IntPtr.Zero || info.cbReserved2 < 4 ? 0 : Marshal.ReadInt32(info.reserved2);
+        for (int i = 0; i < count; i++) all.Add(Marshal.ReadIntPtr(info.reserved2, 4 + count + i * IntPtr.Size));
+        return all.Where(handle => (long)handle != 0 && (long)handle != -1 && (long)handle != -2).Distinct().ToArray();
+    }
 
     static int Main()
     {
@@ -59,9 +76,16 @@ static class StandIn
         string rest = end <= 0 || end >= line.Length ? "" : line.Substring(end);
 
         // Also the input, the output and what else is open, and the environment and the folder.
-        StartupInfo startup; ProcessInformation started;
-        GetStartupInfoW(out startup);
-        if (!CreateProcessW(program, new StringBuilder("\"" + program + "\" \"" + script + "\"" + rest), IntPtr.Zero, IntPtr.Zero, true, Suspended | NoWindow, IntPtr.Zero, null, ref startup, out started))
+        StartupInfoEx startup = new StartupInfoEx(); ProcessInformation started;
+        GetStartupInfoW(out startup.info);
+        startup.info.cb = Marshal.SizeOf(typeof(StartupInfoEx));
+        IntPtr[] open = Open(startup.info);
+        IntPtr size = IntPtr.Zero;
+        InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
+        startup.attributes = Marshal.AllocHGlobal(size);
+        InitializeProcThreadAttributeList(startup.attributes, 1, 0, ref size);
+        UpdateProcThreadAttribute(startup.attributes, 0, (IntPtr)0x20002, open, (IntPtr)(open.Length * IntPtr.Size), IntPtr.Zero, IntPtr.Zero);
+        if (!CreateProcessW(program, new StringBuilder("\"" + program + "\" \"" + script + "\"" + rest), IntPtr.Zero, IntPtr.Zero, true, Suspended | NoWindow | Extended, IntPtr.Zero, null, ref startup, out started))
         {
             Console.Error.WriteLine("Windows does not start " + program + " (" + Marshal.GetLastWin32Error() + ")");
             return 127;

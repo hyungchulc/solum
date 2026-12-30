@@ -22,7 +22,8 @@ afterEach(async () => {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
-  await rm(dir, { recursive: true, force: true });
+  // A plugin has no way to close what it keeps open, and Windows removes no such file.
+  await rm(dir, { recursive: true, force: true }).catch((error) => { if (process.platform !== "win32" || error.code !== "EBUSY") throw error; });
 });
 
 async function call(method: string, what = "", body?: object, headers = {}) {

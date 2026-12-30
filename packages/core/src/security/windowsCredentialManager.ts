@@ -46,7 +46,6 @@ const SCRIPT = [
   "  $source = @'",
   "using System;",
   "using System.Runtime.InteropServices;",
-  "using System.Runtime.InteropServices.ComTypes;",
   "public static class SolumCred {",
   "  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]",
   "  public struct CREDENTIAL {",
@@ -54,7 +53,7 @@ const SCRIPT = [
   "    public uint Type;",
   "    public string TargetName;",
   "    public string Comment;",
-  "    public FILETIME LastWritten;",
+  "    public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;",
   "    public uint CredentialBlobSize;",
   "    public IntPtr CredentialBlob;",
   "    public uint Persist;",
@@ -200,6 +199,8 @@ function parseAnswer(stdout: string): CredentialAnswer {
   return answer as CredentialAnswer;
 }
 
+/** Once it has answered it is there. Each look compiles the helper anew, and every kind of password looks for itself. */
+let reached = false;
 /**
  * Whether this Windows computer can reach the Credential Manager through Windows PowerShell: `SystemRoot` holds
  * Windows PowerShell 5.1 and a `ping` request through it compiles the P/Invoke helper and returns its answer. The
@@ -208,11 +209,14 @@ function parseAnswer(stdout: string): CredentialAnswer {
  */
 export function credentialManagerAvailable(env: NodeJS.ProcessEnv = process.env, run?: PowerShellRun): boolean {
   if (!findPowerShell(env)) return false;
+  if (reached && !run) return true;
   try {
     const result = run ? run(PS_ARGS, JSON.stringify({ op: "ping" })) : runPowerShell(findPowerShell(env)!, PS_ARGS, JSON.stringify({ op: "ping" }));
     if (result.status !== 0 || result.stderr.trim() !== "") return false;
     const answer = parseAnswer(result.stdout);
-    return answer.ok === true && answer.op === "ping";
+    const there = answer.ok === true && answer.op === "ping";
+    if (there && !run) reached = true;
+    return there;
   } catch {
     return false;
   }

@@ -48,7 +48,7 @@ function launcher() {
   if (!compiler) throw new Error("The tests need the C# compiler of the .NET Framework 4, which is a part of Windows.");
   // Test files run side by side, and the first one that is done wins.
   const own = `${file}.${process.pid}.exe`;
-  execFileSync(compiler, ["/nologo", "/target:exe", `/out:${own}`, source], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  execFileSync(compiler, ["/nologo", "/target:exe", "/reference:System.Core.dll", `/out:${own}`, source], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   try { renameSync(own, file); } catch (error) { if (!existsSync(file)) throw error; rmSync(own, { force: true, maxRetries: 10 }); }
   return file;
 }

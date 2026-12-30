@@ -65,6 +65,7 @@ type Offset = (time: number) => number;
 /**
  * Node looks up the zone of this computer once and keeps it, also when the computer has travelled or was set to another one since.
  * Taking the variable away, even one that is not there, makes it look again. One that is set stays, because it is a choice.
+ * Not on Windows, where Node has no way to look again.
  */
 export function followTimeZone(): void {
   if (process.env.TZ === undefined) delete process.env.TZ;

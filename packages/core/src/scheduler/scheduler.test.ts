@@ -932,7 +932,8 @@ describe("startScheduler", () => {
     await stopping;
   });
 
-  it("follows this computer into another time zone without a restart", async () => {
+  // On Windows Node looks up the zone only once, and nothing makes it look again.
+  it.skipIf(process.platform === "win32")("follows this computer into another time zone without a restart", async () => {
     const zone = process.env.TZ, brief = async () => (await engine.nextRuns()).brief;
     const { TZ: _, ...env } = process.env;
     const here = execFileSync(process.execPath, ["-p", "Intl.DateTimeFormat().resolvedOptions().timeZone"], { env, encoding: "utf8" }).trim();

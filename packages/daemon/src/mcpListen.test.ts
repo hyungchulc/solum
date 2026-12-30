@@ -46,7 +46,11 @@ const file = (page: string) => path.join(workspaceDir, "memory-forest", page);
 /** The way another program changes a page. */
 async function put(page: string, text: string) {
   await writeFile(file(page) + ".new", text);
-  await rename(file(page) + ".new", file(page));
+  // Windows refuses it while solumd reads the page, and other programs try again too.
+  for (let left = 50; ; left--) try { return await rename(file(page) + ".new", file(page)); } catch (error) {
+    if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM" || !left) throw error;
+    await later(10);
+  }
 }
 const uri = (page = PAGE) => `solum://memory/${ctx.memoryHub.instance()}/${page}`;
 const later = (ms = 300) => new Promise((resolve) => setTimeout(resolve, ms));
