@@ -1,22 +1,32 @@
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { RETRIEVAL_RBAC_REASONS, Team, type Access, type RetrievalAccessPolicy, type RetrievalPrincipal, type StoredRetrievalPolicy } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
 import type { TeamRbacEvaluation, TeamRbacStatus, TeamSearchResult } from "./teamRbacRoutes.js";
 
 let workspaceDir: string;
 let ctx: SolumContext;
 let server: http.Server;
+let port: number;
+/** The synthetic managed-verifier fixture: the production verifier driven with a fixed test challenge; no production bypass. */
+let challenge: string;
+let token: string;
 let team: Team;
 
 beforeEach(async () => {
   workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-team-rbac-api-"));
   ctx = await createSolumContext({ workspaceDir, port: 0, seedDemo: false });
-  server = createSolumServer(ctx);
+  challenge = randomBytes(32).toString("hex");
+  token = createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
+  server = createSolumServer(ctx, http.createServer(), managedHttpVerifier(Buffer.from(challenge)));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  port = (server.address() as AddressInfo).port;
 });
 
 afterEach(async () => {
@@ -26,17 +36,40 @@ afterEach(async () => {
   await rm(workspaceDir, { recursive: true, force: true });
 });
 
-async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
-  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
-    method,
-    headers: { "Content-Type": "application/json", ...headers },
-    body: body === undefined ? undefined : JSON.stringify(body),
+/** One raw HTTP request on a given port and agent; the caller controls every header, including the managed proof. */
+async function send(port: number, method: string, route: string, body?: unknown, headers: Record<string, string | undefined> = {}, agent?: http.Agent) {
+  const text = body === undefined ? undefined : JSON.stringify(body);
+  const fields = Object.fromEntries(Object.entries(headers).filter(([, value]) => value !== undefined)) as Record<string, string>;
+  return new Promise<{ status: number; data: any }>((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, method, path: route, agent, headers: {
+      ...(body !== undefined && { "Content-Type": "application/json" }), ...fields,
+      ...(text !== undefined && { "Content-Length": String(Buffer.byteLength(text)) }),
+    } }, (res) => {
+      let raw = ""; res.on("data", (chunk) => raw += chunk);
+      res.on("end", () => resolve({ status: res.statusCode!, data: raw ? JSON.parse(raw) : undefined }));
+    });
+    req.on("error", reject); req.end(text);
   });
-  const text = await response.text();
-  return { status: response.status, data: text ? JSON.parse(text) : undefined };
 }
 
-async function ok(method: string, route: string, body?: unknown, headers: Record<string, string> = {}): Promise<TeamRbacStatus> {
+/** An owner-managed request: the one-shot proof on the socket, then the call with the managed capability and exact workspace headers. */
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string | undefined> = {}) {
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  try {
+    const proof = await send(port, "GET", "/api/managed-proof", undefined, { [MANAGED_NONCE_HEADER]: randomBytes(32).toString("hex") }, agent);
+    expect(proof.status).toBe(204);
+    const merged = { "X-Solum-Workspace": ctx.workspaceKey, ...headers, [MANAGED_HTTP_HEADER]: token };
+    return await send(port, method, route, body, merged, agent);
+  } finally { agent.destroy(); }
+}
+
+/** A call on the managed server without its proof or capability header: the gate refuses it with 401 before dispatch. */
+async function unprovenCall(method: string, route: string, body?: unknown, headers: Record<string, string | undefined> = {}) {
+  const agent = new http.Agent({ keepAlive: false });
+  try { return await send(port, method, route, body, headers, agent); } finally { agent.destroy(); }
+}
+
+async function ok(method: string, route: string, body?: unknown, headers: Record<string, string | undefined> = ASKED): Promise<TeamRbacStatus> {
   const { status, data } = await call(method, route, body, headers);
   expect(status, JSON.stringify(data)).toBe(200);
   return data as TeamRbacStatus;
@@ -422,7 +455,7 @@ describe("team RBAC API on a team workspace", () => {
 
     // This app's own origin with this workspace: the read and a write go through.
     const own = { Origin: "tauri://localhost", "X-Solum-Workspace": ctx.workspaceKey };
-    expect((await call("GET", "/api/team/rbac", undefined, own)).status).toBe(200);
+    expect((await call("GET", "/api/team/rbac", undefined, { ...ASKED, ...own })).status).toBe(200);
     const saved = await call("PUT", "/api/team/rbac/policy", { id: "own-origin", policy: ceoOnly }, { ...ASKED, ...own });
     expect(saved.status, JSON.stringify(saved.data)).toBe(200);
     expect(saved.data.policy).toMatchObject({ id: "own-origin", revision: 1, active: true });
@@ -527,6 +560,27 @@ describe("team RBAC reads on a legacy team workspace (#159 Slice 9)", () => {
     const saved = await ok("PUT", "/api/team/rbac/policy", { id: "company-2026", policy: ceoOnly }, ASKED);
     expect(saved.policy).toMatchObject({ id: "company-2026", revision: 1, active: true, policy: ceoOnly });
     expect(teamTables()).toContain("team_rbac_policies");
+  });
+
+  it("refuses an unproven search-as preview on a legacy team without opening a question or installing any #159 schema", async () => {
+    setUpLegacyTeam();
+    const before = snapshot();
+    const plain = createSolumServer(ctx);
+    await new Promise<void>((resolve) => plain.listen(0, "127.0.0.1", resolve));
+    const plainPort = (plain.address() as AddressInfo).port;
+    try {
+      const attempt = await send(plainPort, "POST", "/api/team/search", { personId: "p-legacy", query: "plan" }, { ...ASKED, "X-Solum-Workspace": ctx.workspaceKey });
+      expect(attempt.status).toBe(403);
+    } finally {
+      plain.closeAllConnections();
+      await new Promise<void>((resolve) => plain.close(() => resolve()));
+      ctx.port = port;
+    }
+    // No log row, no audit entry, no policy column and no RBAC table: the refusal happened before Team.of or any read.
+    expect(snapshot()).toEqual(before);
+    expect(snapshot().logColumns).not.toContain("policy_id");
+    expect(snapshot().logColumns).not.toContain("policy_revision");
+    expect(teamTables().some((name) => name.startsWith("team_rbac"))).toBe(false);
   });
 });
 
@@ -863,11 +917,17 @@ describe("team RBAC dry-run evaluation (POST /api/team/rbac/evaluate)", () => {
     expect(snapshot()).toEqual(before);
 
     // In a personal workspace (no team at all) a provided policy and principal still evaluates and creates no team table.
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    ctx.db.close();
     await rm(workspaceDir, { recursive: true, force: true });
     workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-team-rbac-eval-personal-"));
     ctx = await createSolumContext({ workspaceDir, port: 0, seedDemo: false });
-    server = createSolumServer(ctx);
+    challenge = randomBytes(32).toString("hex");
+    token = createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
+    server = createSolumServer(ctx, http.createServer(), managedHttpVerifier(Buffer.from(challenge)));
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    port = (server.address() as AddressInfo).port;
     const personal = await evaluateOk({ policy: folderPolicy, principal: intern, items: pages });
     expect(personal.policySource).toBe("provided");
     expect(personal.allowedCount).toBe(2);
@@ -1030,7 +1090,6 @@ describe("team search API (POST /api/team/search)", () => {
     team.saveRetrievalPolicy("company-tags", tagPolicy);
     team.setMemberships(ceo, { roles: ["ceo"], groups: ["executive"] });
     team.setMemberships(intern, { roles: ["marketing_intern"], groups: ["marketing"] });
-    const audits = allAudit().length;
 
     // The same question straight through team.ask: the route answers with exactly those hits.
     const direct = await (await team.ask({ channel: "slack", id: "intern" })).search("plan", { limit: 10 });
@@ -1065,9 +1124,22 @@ describe("team search API (POST /api/team/search)", () => {
     expect([...row!.given].sort()).toEqual(ids(internRun.hits));
     const logged = JSON.stringify(row);
     for (const word of SECRET_WORDS) expect(logged).not.toContain(word);
-    // One question per search (the direct question, the CEO's and the intern's) and no audit entry: team.ask's row is the record.
+    // One question per search (the direct question, the CEO's and the intern's). Each authenticated owner preview also
+    // leaves one audit entry whose actor is the owner, never the simulated person; the direct team.ask leaves none.
     expect(team.log({ limit: 100 })).toHaveLength(3);
-    expect(allAudit()).toHaveLength(audits);
+    const audits = allAudit();
+    expect(audits).toHaveLength(2);
+    expect(audits[0]).toMatchObject({ allowed: true, provenance: "user_direct", action: "team_search_preview", actor: "workspace_owner" });
+    expect(audits[0]!.target).toBe(`team search-as preview as person ${intern} (policy company-tags revision 1)`);
+    expect(audits[0]!.summary).toBe(`Simulated person ${intern}; policy company-tags revision 1; returned 4 entries: ${ids(internRun.hits).join(", ")}`);
+    expect(audits[1]!.target).toBe(`team search-as preview as person ${ceo} (policy company-tags revision 1)`);
+    expect(audits[1]!.summary).toBe(`Simulated person ${ceo}; policy company-tags revision 1; returned 8 entries: ${ids(ceoRun.hits).join(", ")}`);
+    // The intern's audit entry names only what was returned, never anything the policy kept back.
+    const internAudit = JSON.stringify(audits[0]);
+    for (const word of SECRET_WORDS) expect(internAudit).not.toContain(word);
+    expect(internAudit).toContain("record:campaign");
+    for (const id of ids(internRun.hits)) expect(audits[0]!.summary).toContain(id);
+    expect(internAudit).not.toContain("record:payroll");
   });
 
   it("with the stored folder policy the intern's hits leave out the payroll and HR pages while the CEO's include them, with exact held count and policy id/revision", async () => {
@@ -1230,5 +1302,56 @@ describe("team search API (POST /api/team/search)", () => {
       ctx.recoveryOnly = false;
     }
     expect(ctx.db.sqlite.prepare("SELECT COUNT(*) AS n FROM team_log").get()).toEqual(questions);
+  });
+
+  it("requires the managed, exact-workspace owner proof before any team lookup, retrieval, log or audit entry", async () => {
+    const { ceo, intern } = teamWithPeople();
+    await seedDocuments();
+    team.saveRetrievalPolicy("company-tags", tagPolicy);
+    team.setMemberships(ceo, { roles: ["ceo"], groups: ["executive"] });
+    team.setMemberships(intern, { roles: ["marketing_intern"], groups: ["marketing"] });
+    const body = { personId: intern, query: "plan" };
+    const logs = () => ctx.db.sqlite.prepare("SELECT COUNT(*) AS n FROM team_log").get();
+    const logsBefore = logs(), auditsBefore = allAudit().length, policiesBefore = policyRows(), membershipsBefore = membershipRows();
+
+    // The managed gate refuses a request without its one-shot proof before any route runs.
+    const noProof = await unprovenCall("POST", SEARCH, body, { ...ASKED, "X-Solum-Workspace": ctx.workspaceKey });
+    expect(noProof.status).toBe(401);
+
+    // A verified managed transport still needs the app header and the exact current workspace header (taskAuthorized).
+    expect((await call("POST", SEARCH, body)).status).toBe(403);
+    expect((await call("POST", SEARCH, body, { ...ASKED, "X-Solum-Workspace": undefined })).status).toBe(403);
+    expect((await call("POST", SEARCH, body, { ...ASKED, "X-Solum-Workspace": "another-workspace" })).status).toBe(409);
+    expect((await call("POST", SEARCH, body, { ...ASKED, Origin: "https://evil.example" })).status).toBe(403);
+    // The refusal comes before parsing: even a malformed body of an unproven caller is 403, not 400.
+    expect((await call("POST", SEARCH, { personId: intern, query: "plan", extra: true })).status).toBe(403);
+
+    // An unmanaged daemon server (no managed verifier) is refused even with a forged local marker and exact workspace.
+    const plain = createSolumServer(ctx);
+    await new Promise<void>((resolve) => plain.listen(0, "127.0.0.1", resolve));
+    const plainPort = (plain.address() as AddressInfo).port;
+    try {
+      const forged = { ...ASKED, "X-Solum-Workspace": ctx.workspaceKey };
+      expect((await send(plainPort, "POST", SEARCH, body, forged)).status).toBe(403);
+      expect((await send(plainPort, "GET", "/api/team/rbac", undefined, forged)).status).toBe(403);
+      expect((await send(plainPort, "POST", "/api/team/rbac/evaluate", { policy: ceoOnly, principal: { id: "u", roles: ["ceo"], groups: [] }, items: [] }, forged)).status).toBe(403);
+      expect((await send(plainPort, "PUT", "/api/team/rbac/policy", { id: "forged", policy: ceoOnly }, forged)).status).toBe(403);
+      expect((await send(plainPort, "PUT", `/api/team/rbac/memberships/${intern}`, { roles: ["ceo"], groups: [] }, forged)).status).toBe(403);
+      // A body-only personId naming the CEO is not authentication: refused, with no content and no question.
+      const ceoAttempt = await send(plainPort, "POST", SEARCH, { personId: ceo, query: "plan" }, forged);
+      expect(ceoAttempt.status).toBe(403);
+      const refusal = JSON.stringify(ceoAttempt.data);
+      for (const word of [...SECRET_WORDS, "CAMPAIGN", "PUBLIC", "record:campaign"]) expect(refusal).not.toContain(word);
+    } finally {
+      plain.closeAllConnections();
+      await new Promise<void>((resolve) => plain.close(() => resolve()));
+      ctx.port = port;
+    }
+
+    // Nothing was looked up, retrieved, logged, audited or changed by any refused attempt.
+    expect(logs()).toEqual(logsBefore);
+    expect(allAudit()).toHaveLength(auditsBefore);
+    expect(policyRows()).toEqual(policiesBefore);
+    expect(membershipRows()).toEqual(membershipsBefore);
   });
 });

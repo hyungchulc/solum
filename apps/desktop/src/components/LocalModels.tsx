@@ -175,26 +175,31 @@ export function LocalModels({ settings, nameOf, save, changed }: {
   const { t, size } = useText()
   const [local, setLocal] = useState<Inventory>()
   const [downloads, setDownloads] = useState<ModelDownload[]>([])
-  const [lost, setLost] = useState(''), [removed, setRemoved] = useState('')
+  const [lost, setLost] = useState(''), [said, setSaid] = useState('')
   const [text, setText] = useState(''), [allowed, setAllowed] = useState(''),[initialPull,setInitialPull]=useState(false)
   const { busy, error, run } = useAction()
   const heading = useRef<HTMLHeadingElement>(null)
   const running = downloads.some(({ state }) => state === 'running')
   const done = downloads.filter(({ state }) => state === 'done').map(({ id }) => id).join(' ')
   const live = useRef(true), asked = useRef(0)
+  /** Counts up with each change of what is wanted, so that nothing begins that was wanted before. */
+  const wanted = useRef(0)
+  const allowPull = (yes: boolean) => { wanted.current++; setInitialPull(yes) }
+  const allowHost = (host: string) => { wanted.current++; setAllowed(host) }
+  const want = (model: string) => { wanted.current++; setText(model); setAllowed(''); setInitialPull(false); setSaid('') }
 
   // What was asked for last counts, not what comes last.
   const load = async () => {
     const round = ++asked.current
     try {
       const next = await api.localModels()
-      if (live.current && round === asked.current) { setLost(''); setLocal(next.local); setDownloads(next.downloads);setInitialPull(false);setAllowed('') }
+      if (live.current && round === asked.current) { setLost(''); setLocal(next.local); setDownloads(next.downloads); allowPull(false); allowHost('') }
     } catch (failure) {
-      if (live.current && round === asked.current) {setLost(errorMessage(failure));setLocal(previous=>previous?{...previous,generation:undefined,deletionAvailable:false}:previous);setInitialPull(false);setAllowed('')}
+      if (live.current && round === asked.current) {setLost(errorMessage(failure));setLocal(previous=>previous?{...previous,generation:undefined,deletionAvailable:false}:previous); allowPull(false); allowHost('')}
     }
   }
   const first = useRef(true)
-  useEffect(() => { live.current = true; return () => { live.current = false } }, [])
+  useEffect(() => { live.current = true; return () => { live.current = false; wanted.current++ } }, [])
   useEffect(() => {
     void load()
     // One has ended since this was opened. What was there before is known everywhere.
@@ -218,12 +223,16 @@ export function LocalModels({ settings, nameOf, save, changed }: {
     const endpoint = local?.endpoint
     if (!endpoint || !local?.generation || !initialPull || lost || busy) return
     void run('get', async () => {
+      setSaid('')
+      const mine = ++wanted.current, round = ++asked.current
       const now = (await api.localModels()).local
-      ++asked.current
-      setLocal(now)
-      if (now.endpoint !== endpoint || !now.generation) { setInitialPull(false); return }
+      // Another name, a yes taken back or a closed panel ends it here. What was typed meanwhile stays.
+      if (!live.current) return
+      if (round === asked.current) setLocal(now)
+      if (mine !== wanted.current) return
+      if (now.endpoint !== endpoint || !now.generation) { allowPull(false); allowHost(''); setSaid(t('Ollama has changed meanwhile, so nothing was started. Allow it again if you still want it.')); return }
       put(await api.getModel(model, host, { endpoint, generation: now.generation, allowInitialPull: true }))
-      setText(''); setAllowed(''); setInitialPull(false)
+      if (mine === wanted.current) want('')
     })
   }
   const act = (what: 'go' | 'stop' | 'forget', job: ModelDownload) => void run(what, async () => {
@@ -233,12 +242,12 @@ export function LocalModels({ settings, nameOf, save, changed }: {
     else { setDownloads(await api.forgetModel(job.id,job.revision)); heading.current?.focus() }
   })
   const remove = (model: LocalModel) => run('remove', async () => {
-    setRemoved('')
+    setSaid('')
     if(!local?.endpoint||!local.generation||!local.deletionAvailable||!local.loadedKnown||lost||model.loaded)return;
     const next = await api.removeModel(model,{endpoint:local.endpoint,generation:local.generation})
     ++asked.current
     setLocal(next)
-    setRemoved(t('“{model}” was deleted.', { model: model.name }))
+    setSaid(t('“{model}” was deleted.', { model: model.name }))
     heading.current?.focus()
     void changed()
   })
@@ -282,7 +291,7 @@ export function LocalModels({ settings, nameOf, save, changed }: {
     {!!downloads.length && <ul className="local-models" aria-label={t('Downloads of models')}>{downloads.map(job => <Download key={job.id} job={job} busy={!!busy} act={act}/>)}</ul>}
     {ready && <form className="settings-list" onSubmit={event => { event.preventDefault(); if (available&&initialPull&&parsed && (!parsed.otherHost || allowed === parsed.host)) begin(parsed.name, parsed.otherHost ? allowed : undefined) }}>
       <h4><label htmlFor="local-model-name">{t('Get a model')}</label></h4>
-      <div className="settings-list-add"><input id="local-model-name" className="field" value={text} maxLength={400} spellCheck={false} autoCapitalize="off" autoComplete="off" placeholder={EXAMPLE} aria-describedby="local-model-about" onChange={event => { setText(event.target.value); setAllowed('');setInitialPull(false); setRemoved('') }}/>
+      <div className="settings-list-add"><input id="local-model-name" className="field" value={text} maxLength={400} spellCheck={false} autoCapitalize="off" autoComplete="off" placeholder={EXAMPLE} aria-describedby="local-model-about" onChange={event => want(event.target.value)}/>
         <button className="btn" disabled={!!busy || !available||!initialPull||!parsed || (parsed.otherHost && allowed !== parsed.host)}>{t('Look for it')}</button></div>
       <div id="local-model-about">
         {text.trim() && !parsed ? <p>{t(name === 'address' ? 'Give only the name of the model, such as gemma3:4b, and no web address.' : name === 'host' ? 'The first part of this name would be another server, and it is not the public name of one. Solum gets nothing from there.' : 'This is not a name that Ollama knows, such as gemma3:4b.')}</p>
@@ -290,17 +299,17 @@ export function LocalModels({ settings, nameOf, save, changed }: {
         {known && <p className="muted">{t('“{model}” is here already. Ollama looks for a newer version of it.', { model: known.name })}</p>}
         {parsed?.cloud && <p>{t('By its name, this model runs on Ollama’s servers. What you ask it would leave this computer.')}</p>}
       </div>
-      {parsed&&<label className="flex gap-2 items-center"><input type="checkbox" checked={initialPull} onChange={event=>setInitialPull(event.target.checked)}/><span>{t('A size check can start downloading before Ollama reports the size. Allow this initial pull first.')}</span></label>}
+      {parsed&&<label className="flex gap-2 items-center"><input type="checkbox" checked={initialPull} onChange={event=>allowPull(event.target.checked)}/><span>{t('A size check can start downloading before Ollama reports the size. Allow this initial pull first.')}</span></label>}
       {parsed&&<p className="muted">{t('The reported download size may grow. Solum cannot enforce a hard byte cap before Ollama reports each layer.')}</p>}
       {parsed?.otherHost && <div className="settings-confirm"><p>{t('This name leads to another server: {host}. It is not Ollama’s own library, and Ollama does not check what is there. Use it only when you know who runs it.', { host: parsed.host })}</p>
-        <label className="flex gap-2 items-center"><input type="checkbox" checked={allowed === parsed.host} onChange={event => setAllowed(event.target.checked ? parsed.host : '')}/><span>{t('Allow {host} for this model', { host: parsed.host })}</span></label></div>}
+        <label className="flex gap-2 items-center"><input type="checkbox" checked={allowed === parsed.host} onChange={event => allowHost(event.target.checked ? parsed.host : '')}/><span>{t('Allow {host} for this model', { host: parsed.host })}</span></label></div>}
       {!text && (missing || !embeddings.length) && (() => {
-        const wanted = parseModelName(missing ? embeddingModel : SUGGESTED_EMBEDDING)
-        if (typeof wanted === 'string' || downloads.some(job => sameModel(job.model, wanted.name))) return null
-        return <p className="local-model-head"><span className="muted">{t('For the search by meaning:')}</span><button type="button" className="btn" disabled={!!busy} onClick={() => {setText(wanted.name);setInitialPull(false);setAllowed('')}}>{t('Look for {model}', { model: missing ? embeddingModel : SUGGESTED_EMBEDDING })}</button></p>
+        const other = parseModelName(missing ? embeddingModel : SUGGESTED_EMBEDDING)
+        if (typeof other === 'string' || downloads.some(job => sameModel(job.model, other.name))) return null
+        return <p className="local-model-head"><span className="muted">{t('For the search by meaning:')}</span><button type="button" className="btn" disabled={!!busy} onClick={() => want(other.name)}>{t('Look for {model}', { model: missing ? embeddingModel : SUGGESTED_EMBEDDING })}</button></p>
       })()}
     </form>}
-    <p role="status" className={removed ? 'settings-list' : undefined}>{removed}</p>
+    <p role="status" className={said ? 'settings-list' : undefined}>{said}</p>
   </div>
     {ready && <p className="settings-hint">{[
       local.listedBytes === null ? t('The size of all models together is not known.') : t('The models on this computer have {size} together, as Ollama lists them. Models can share files, so the disk may hold less.', { size: size(local.listedBytes) }),
