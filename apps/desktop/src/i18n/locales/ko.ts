@@ -997,6 +997,8 @@ export const ko = {
   "Rename": "이름 바꾸기",
   "Rename {item}": "{item} 이름 바꾸기",
   "Copy answer": "답변 복사",
+  "Ask again": "다시 묻기",
+  "Put this question back into the box. Nothing is sent before you send it.": "이 질문을 입력창에 다시 넣습니다. 직접 보내기 전에는 아무것도 보내지 않습니다.",
   "Nothing was saved. A note needs an explicit direct request with the exact words to keep.": "저장하지 않았어요. 메모에 남길 정확한 내용을 직접 요청해 주세요.",
   "Nothing was saved. This turn cannot create an ordinary searchable note.": "저장하지 않았어요. 이 대화에서는 일반 검색 메모를 만들 수 없어요.",
   "Saved as a note.": "메모로 저장했어요.",
