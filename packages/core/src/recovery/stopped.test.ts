@@ -145,6 +145,11 @@ it("is one entry behind the bell, and a job that it names is no second one", asy
   await new SchedulerEngine(db).init();
   expect(await engine.listRuns(1, "brief")).toMatchObject([{ id: "r1", status: "error" }]);
   expect((await notices.list(at(4))).notices).toMatchObject([{ kind: "stopped", at: at(2).toISOString(), work: [{ kind: "job", job: { id: "brief", type: "brief" } }] }]);
+  // What fails after that is news of its own, and what stood before it stays.
+  const failed = (id: string, when: Date) => db.sqlite.prepare("INSERT INTO scheduler_runs (id, job_id, job_type, job_name, owner, started_at, finished_at, status, summary, metrics) VALUES (?, 'brief', 'brief', 'Brief', 'solum', ?, ?, 'error', 'Disk full', '{}')").run(id, when.toISOString(), when.toISOString());
+  failed("r2", at(3, 30));
+  expect((await notices.list(at(4))).notices).toMatchObject([{ id: "run:r2", kind: "job_failed", runs: 1 }, { kind: "stopped" }]);
+  db.sqlite.exec("DELETE FROM scheduler_runs WHERE id = 'r2'");
   // It is over at some time, whether anybody has seen it or not.
   expect(await kinds(new Date(at(3).getTime() + 31 * 86_400_000))).toEqual(["job_failed"]);
 });
