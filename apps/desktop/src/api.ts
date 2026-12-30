@@ -38,6 +38,7 @@ import type { RecordingState } from '../../../packages/core/src/meetings/recordi
 import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
+import type { ProgramView } from '../../../packages/core/src/models/programs'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
 import type { PrivacySummary } from '../../../packages/core/src/privacy/privacySummary'
 import type { ReportPart } from '../../../packages/core/src/problemReport'
@@ -647,6 +648,10 @@ export const api = {
   /** With what the user has seen of it, so that nothing else is removed. */
   removeModel: async({name,digest,sizeBytes}:LocalModel,preview:{endpoint:string;generation:string}) => (await request<{local:LocalModels}>('local-models/remove','POST',{model:name,digest,sizeBytes,...preview},undefined,ASKED)).local,
   /** The user's own keys for the APIs of model companies. A key goes out once with `saveModelKey`, and no answer ever has one. */
+  /** It starts each AI program on this computer for its version. */
+  programs: async(signal?:AbortSignal) => (await request<{programs:ProgramView[]}>('programs','GET',undefined,signal,ASKED)).programs,
+  /** One of the found paths, or null for the first one that is found. */
+  chooseProgram: async(command:string,path:string|null) => (await request<{programs:ProgramView[]}>('programs/'+id(command),'PUT',{path},undefined,ASKED)).programs,
   modelKeys: async() => (await request<{keys:ApiKeyInfo[]}>('model-keys')).keys,
   saveModelKey: async(vendor:ApiVendorId,key:string,agreed:string) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor),'PUT',{key,agreed},undefined,ASKED)).keys,
   removeModelKey: async(vendor:ApiVendorId) => (await request<{keys:ApiKeyInfo[]}>('model-keys/'+id(vendor),'DELETE',undefined,undefined,ASKED)).keys,

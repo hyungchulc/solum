@@ -3,14 +3,10 @@ import { isAbsolute, join, relative } from "node:path";
 import type { SolumText } from "../texts.js";
 import { catalogIdentity, findExecutable, findExecutables, metadataCommand } from "./catalogProcess.js";
 import { cleanProbeText } from "./cliCapabilityProbe.js";
-export { findExecutables };
 import { chosenProgram, isProgramCommand, PROGRAM_COMMANDS, type ProgramCommand } from "./programChoice.js";
+import { PROGRAM_NAMES, type ProgramKind } from "./programNames.js";
+export { findExecutables };
 
-/** Whose program something is. The name of its file does not say it: a `cursor-agent` can be Grok Build. */
-export const PROGRAM_NAMES = {
-  claude: "Claude Code", codex: "Codex", grok: "Grok Build", agy: "Antigravity CLI", cursor: "Cursor CLI", opencode: "OpenCode",
-} as const;
-export type ProgramKind = keyof typeof PROGRAM_NAMES;
 /** The one that Solum means by a command. */
 export const programOf = (command: ProgramCommand): ProgramKind => command === "cursor-agent" ? "cursor" : command;
 

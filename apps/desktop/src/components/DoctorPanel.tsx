@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { type DoctorReport } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
+import { ProgramPlaces, programLabel } from './ModelPrograms'
 import { StatusPill } from './ui'
 
 const labels:Record<string,MessageKey>={node:'Node.js',workspace:'Workspace','workspace.permissions':'Workspace permissions',database:'Database','database.permissions':'Database permissions','database.integrity':'Database integrity',port:'Daemon port',memory:'Memory','memory.runtime':'Memory adapter','memory.active':'Memory adapter',scheduler:'Scheduler',embedding:'Embedding model',config:'Stored settings','speech.copies':'Copies of meeting sound'}
-export const cliNames:Record<string,string>={codex:'Codex',claude:'Claude',grok:'Grok',agy:'Gemini','cursor-agent':'Cursor',opencode:'OpenCode'}
+export const cliNames:Record<string,string>={codex:'Codex',claude:'Claude',grok:'Grok',agy:'Gemini',opencode:'OpenCode'}
 export function DoctorPanel() {
   const api=useApi()
   const {t}=useI18n()
@@ -27,7 +28,8 @@ export function DoctorPanel() {
     } catch {if(!controller.signal.aborted)setError(true)}
     finally {if(pending.current===controller){pending.current=undefined;setBusy(false)}}
   }
-  const label=(id:string)=>id.startsWith('cli.')?`CLI: ${cliNames[id.slice(4)]??id.slice(4)}`:id.startsWith('memory.plugin.')?t('Plugin {count}',{count:id.slice(14)}):id.startsWith('config.')?`${t('Stored settings')}: ${id.slice(7)}`:id==='memory.memory-forest'?'Memory Forest':id==='memory.llm-wiki'?'LLM Wiki':t(labels[id]??'Diagnostic check')
+  const program=(id:string)=>id.startsWith('cli.')?report?.programs?.find(one=>one.command===id.slice(4)):undefined
+  const label=(id:string)=>id==='cli.cursor-agent'&&program(id)?`CLI: ${programLabel(program(id)!)}`:id.startsWith('cli.')?`CLI: ${cliNames[id.slice(4)]??id.slice(4)}`:id.startsWith('memory.plugin.')?t('Plugin {count}',{count:id.slice(14)}):id.startsWith('config.')?`${t('Stored settings')}: ${id.slice(7)}`:id==='memory.memory-forest'?'Memory Forest':id==='memory.llm-wiki'?'LLM Wiki':t(labels[id]??'Diagnostic check')
   const count=(status:'pass'|'warn'|'fail')=>report?.checks.filter(check=>check.status===status).length??0
   return <section className="space-y-3" aria-label={t('Setup health')}>
     <p className="muted">{t('Run a local diagnostic without changing settings or calling a model. CLI sign-in status may take a few seconds.')}</p>
@@ -39,6 +41,7 @@ export function DoctorPanel() {
         {report.checks.map(check=><li key={check.id} className="py-2 space-y-1">
           <div className="flex gap-2 items-center flex-wrap"><span className="font-medium me-auto">{label(check.id)}</span><StatusPill tone={check.status==='pass'?'success':check.status==='warn'?'warning':'destructive'}>{t(check.status==='pass'?'Passed':check.status==='warn'?'Warning':'Failed')}</StatusPill></div>
           <p className="muted break-words">{t(check.message)}</p>
+          {program(check.id)&&<ProgramPlaces program={program(check.id)!}/>}
         </li>)}
       </ul>
     </>}

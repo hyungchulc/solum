@@ -44,6 +44,8 @@ beforeEach(() => {
   vi.spyOn(api,'localModels').mockResolvedValue({local:{state:'missing',address:'127.0.0.1:11434',elsewhere:false,commandFound:false,version:null,models:[],loadedKnown:false,listedBytes:null,freeBytes:null},downloads:[]})
   vi.spyOn(api,'modelDownloads').mockResolvedValue([])
   vi.spyOn(api,'modelKeys').mockResolvedValue([])
+  // It asks each program of this computer for its version when the page of models is open.
+  vi.spyOn(api,'programs').mockResolvedValue([])
   // Settings → Models also reads the non-consuming metadata summary; keep this isolated fixture network-free.
   vi.spyOn(api,'modelSuggestionsSummary').mockResolvedValue({count:0,byProvider:{},requiresConsent:0,baseline:false,checkedAt:'2026-12-30T03:00:00Z',enabled:true,mutedProviders:[]})
 })
