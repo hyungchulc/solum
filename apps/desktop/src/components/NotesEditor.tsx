@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { Code, Heading1, Heading2, Heading3, Link2, List, ListChecks, ListOrdered, Minus, Quote, Table2, type LucideIcon } from 'lucide-react'
 import type { OneDbRecord } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
+import { isImeEvent } from '../commandPalette'
 import { pressed } from '../shortcuts'
 import { blockKinds, continueLine, insertBlock, insertRecordLink, slashAt, toggleLink, toggleMark, type BlockKind, type Edit } from '../markdown/editing'
 
@@ -89,7 +90,7 @@ export function NotesEditor({value:given,change,records,own}:{value:string;chang
   }
   function onKeyDown(event:KeyboardEvent<HTMLTextAreaElement>) {
     // While a syllable is made, Enter and the arrows belong to the input method. Safari says so only with the code.
-    if(composing.current||event.nativeEvent.isComposing||event.keyCode===229) return
+    if(composing.current||isImeEvent(event)) return
     const {selectionStart:from,selectionEnd:to}=event.currentTarget
     if(open) {
       if(event.key==='ArrowDown'||event.key==='ArrowUp') {event.preventDefault();if(items.length) setActive((active+(event.key==='ArrowDown'?1:items.length-1))%items.length);return}
@@ -106,14 +107,14 @@ export function NotesEditor({value:given,change,records,own}:{value:string;chang
   }
   return <div className="relative">
     <textarea ref={field} className="field !leading-6 resize-none overflow-hidden" rows={4} aria-label={t('Notes')} aria-describedby="notes-hint" value={value}
-      aria-autocomplete="list" aria-expanded={open} aria-controls={open?'notes-menu':undefined} aria-activedescendant={open&&items.length?'notes-menu-'+Math.min(active,items.length-1):undefined}
+      aria-autocomplete="list" aria-controls={open?'notes-menu':undefined} aria-activedescendant={open&&items.length?'notes-menu-'+Math.min(active,items.length-1):undefined}
       onChange={e=>change(e.target.value)} onSelect={follow} onKeyDown={onKeyDown} onInput={follow}
       onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false;follow()}} onBlur={()=>setMenu(undefined)}/>
     <p id="notes-hint" className="muted mt-1">{t('Type / at the start of a line for headings, lists, tables and links to records.')}</p>
-    {open&&<ul ref={list} id="notes-menu" role="listbox" aria-label={t(menu!.linking?'Records':'Blocks')} className="absolute z-10 left-2 w-64 max-h-56 overflow-y-auto card !p-1 shadow-lg" style={{top:menu!.top+4}}>
+    {open&&<ul ref={list} id="notes-menu" role={items.length?'listbox':'status'} aria-label={items.length?t(menu!.linking?'Records':'Blocks'):undefined} className="absolute z-10 left-2 w-64 max-h-56 overflow-y-auto card !p-1 shadow-lg" style={{top:menu!.top+4}}>
       {items.map(({key,label,icon:Icon,pick},i)=><li key={key} id={'notes-menu-'+i} role="option" aria-selected={i===active} className="flex items-center gap-2 rounded-md px-2 py-1.5 cursor-pointer break-words"
         onMouseMove={()=>setActive(i)} onMouseDown={e=>e.preventDefault()} onClick={pick}><Icon size={16} className="shrink-0"/>{label}</li>)}
-      {!items.length&&<li className="muted p-2">{t('No matching records')}</li>}
+      {!items.length&&<li role="none" className="muted p-2">{t('No matching records')}</li>}
     </ul>}
   </div>
 }

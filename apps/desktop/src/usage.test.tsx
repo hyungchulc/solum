@@ -165,6 +165,7 @@ describe('Usage dashboard',()=>{
     expect(rows(daily).slice(0,1)).toEqual([['Date','Tokens']])
     expect(rows(daily).slice(1)).toEqual([[expect.stringContaining('2026'),'1,200'],[expect.stringContaining('2026'),'0']])
     const byModel=summaries[1]!.closest('details')!.querySelector('table')!
+    expect(screen.getAllByRole('region',{hidden:true}).map(region=>region.getAttribute('aria-label'))).toEqual(['Daily usage over time: View as table','Usage by model: View as table'])
     expect(rows(byModel)).toEqual([['Model','Input tokens','Output tokens'],['Claude','1,000','500']])
     // The chart drawing is decorative once read out; the text alternative and summary carry it to assistive tech.
     for(const summary of summaries){

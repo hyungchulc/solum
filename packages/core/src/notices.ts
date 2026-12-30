@@ -2,9 +2,12 @@ import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion } from "./meetings/meetingCompletion.js";
 import type { OneDb } from "./db/oneDb.js";
+import { ForestReadGrants } from "./memory/forestGrants.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
+import { isOnce } from "./scheduler/cron.js";
+import { OwnJobs } from "./scheduler/ownJobs.js";
 import { AgentAsks } from "./security/agentAsks.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, SchedulerJob, SchedulerRunRecord } from "./types.js";
@@ -27,9 +30,12 @@ export type Notice = {
   /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
   | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear" }
   | { kind: "job_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
+  /** A job of the user has an answer, and they wanted to hear of it. */
+  | { kind: "job_done"; job: Pick<SchedulerJob, "id" | "type" | "name">; noteId?: string }
   | { kind: "eval_low"; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
   | { kind: "case_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; failed: number; cases: number }
   | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
+  | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
@@ -57,9 +63,9 @@ export class Notices {
 
   async list(now = new Date()): Promise<NoticeList> {
     const { found, unchecked } = await this.proposals();
-    const { notices: jobs, held } = this.jobs();
+    const { notices: jobs, held } = this.jobs(now);
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
-    const all: Fresh[] = [...jobs, ...this.tasks(now), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...jobs, ...this.tasks(now), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.forestAsks(), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
     return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
@@ -101,23 +107,25 @@ export class Notices {
   /**
    * By the last run of each job that is on. While the scheduler is paused, only the user starts jobs, and sees how they end.
    * `held` are the last runs of jobs that are off or paused. They are no notice now, and not over either.
+   * An answer that the user wanted to hear of is there whatever has become of the job since. So is a single run that failed: it is off by then.
    */
-  private jobs(): { notices: Fresh[]; held: Set<string> } {
+  private jobs(now: Date): { notices: Fresh[]; held: Set<string> } {
     const { scheduler } = getSettings(this.db);
     const rows = this.db.sqlite.prepare(
-      `SELECT j.id, j.name, j.type, j.enabled, r.id AS run, r.finished_at, r.status, r.summary, r.metrics FROM scheduler_jobs j
+      `SELECT j.id, j.name, j.type, j.enabled, j.owner, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics FROM scheduler_jobs j
        JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)`,
     ).all();
-    const held = new Set<string>();
+    const held = new Set<string>(), wanted = new OwnJobs(this.db).withNotice();
+    const since = new Date(now.getTime() - TELL_FOR_MS).toISOString();
     const notices = rows.flatMap((row): Fresh[] => {
-      if (!scheduler.enabled || row.enabled !== 1) {
+      const job = { id: row.id as string, name: row.name as string, type: row.type as SchedulerJob["type"] };
+      const at = row.finished_at as string, metrics = JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"];
+      if (wanted.has(job.id) && row.status === "ok") return at < since ? [] : [{ id: `run:${row.run}`, kind: "job_done", at, job, ...(metrics.noteId && { noteId: metrics.noteId as string }) }];
+      if (!scheduler.enabled || row.enabled !== 1 && !isOnce(row.schedule as string) || row.owner === "disabled") {
         held.add(`run:${row.run}`).add(`cases:${row.run}`);
         return [];
       }
-      const job = { id: row.id as string, name: row.name as string, type: row.type as SchedulerJob["type"] };
-      const at = row.finished_at as string;
       if (row.status === "error") return [{ id: `run:${row.run}`, kind: "job_failed", at, job, summary: row.summary as string }];
-      const metrics = JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"];
       const score = metrics[SCORES[job.type] ?? ""];
       const found: Fresh[] = [];
       // Without a page to test, the score is 0 and says nothing.
@@ -151,6 +159,19 @@ export class Notices {
     const asks = new AgentAsks(this.db, () => now.getTime());
     return [...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, tool, state }) =>
       ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), tool, ...(state === "unclear" && { unclear: true }) }));
+  }
+
+  /**
+   * Agents that may not read the memory and have asked for it, once for each. A yes, a no or a restore ends it. The name
+   * proves nothing, unless the agent came in with a token of the inbox.
+   */
+  private forestAsks(): Fresh[] {
+    const asks = new ForestReadGrants(this.db).listPrompts().filter(({ state }) => state === "asked");
+    if (!asks.length) return [];
+    const { sqlite } = this.db;
+    const inbox = new Set(sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'inbox_agents'").get() ? sqlite.prepare("SELECT id FROM inbox_agents").all().map(({ id }) => id as string) : []);
+    // With the time, because one that asks again after its permission has expired is news again.
+    return asks.map(({ agentId, agentName, askedAt }) => ({ id: `forest-ask:${agentId}:${askedAt}`, kind: "forest_ask", at: askedAt, agentId, agent: agentName ?? agentId, ...(inbox.has(agentId) && { viaInbox: true }) }));
   }
 
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */

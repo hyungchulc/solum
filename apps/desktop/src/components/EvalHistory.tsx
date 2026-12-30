@@ -60,7 +60,7 @@ export function EvalHistory({jobs,models=[],latest}:{jobs:SchedulerJob[];models?
           <thead><tr><th>{t('Finished')}</th><th>{t('Status')}</th>{metrics.map(([name,text])=><th key={name}>{t(text)}</th>)}<th>{t('Summary')}</th></tr></thead>
           <tbody>{runs.map(run=><tr key={run.id}><td className="whitespace-nowrap">{stamp(run.finishedAt,locale)}</td><td>{t(outcome(run,key))}</td>
             {metrics.map(([name])=><td key={name} className="tabular-nums">{!name.endsWith('Pct')||scored(run,name)?number(run.metrics[name],name):'—'}</td>)}
-            <td className="whitespace-pre-line">{run.status==='ok'?saidLines(run.summary,RUN_TEXTS,locale):run.summary}</td></tr>)}</tbody>
+            <td className="whitespace-pre-line wrap-anywhere min-w-48">{run.status==='ok'?saidLines(run.summary,RUN_TEXTS,locale):run.summary}</td></tr>)}</tbody>
         </table></div>
       </Disclosure>
     </>}

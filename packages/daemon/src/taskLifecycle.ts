@@ -60,6 +60,13 @@ function grants(plan:TaskPlan):TaskRecipientGrant[] {
   return [...recipients.values()];
 }
 
+export interface ProjectTaskRun {
+  runId:string; recordId:string; workers:number;
+  /** `uncertain` also stands for a run that nobody drives any more, so nothing is shown as running that is not. */
+  state:"waiting"|"held"|"running"|"finished"|"uncertain"|"cancelled";
+  at:string;
+}
+
 /** Managed, direct desktop requests only. An admitted plan is inert. The separately confirmed exact worker payload
  * digest set can start it once, with no fallback, resume, background scan or automatic execution. */
 export class TaskLifecycle {
@@ -411,6 +418,17 @@ export class TaskLifecycle {
       else if(!owned&&!workers.length&&recentAt(finished))recent.push(summary(run.state==="cancelled"?"cancelled":"held",run.state==="cancelled"?"cancelled":"held",finished));
     }
     return {live,recent:recent.sort((a,b)=>(b.finishedAt??"").localeCompare(a.finishedAt??"")).slice(0,12)};
+  }
+  /** What has become of the Task of a record, for the project that it is part of. Read only, and nothing of its payloads or results. */
+  stateOf(recordId:string):ProjectTaskRun|undefined {
+    const policy=this.policy(),row=this.db.sqlite.prepare(`SELECT a.id,a.state,a.policy_revision,a.updated_at,s.state AS start_state,s.started_at,s.finished_at,
+      coalesce(json_array_length(a.plan,'$.workers'),(SELECT count(*) FROM task_dispatch_workers w WHERE w.run_id=a.id)) AS workers
+      FROM task_admissions a LEFT JOIN task_api_starts s ON s.run_id=a.id WHERE a.record_id=? AND a.workspace_key=?`).get(recordId,policy.workspace);
+    if(!row)return;
+    const runId=String(row.id),start=row.start_state as string|null;
+    const state:ProjectTaskRun["state"]=start==="uncertain"||start==="running"&&!this.active.has(runId)?"uncertain":start==="running"?"running":start==="finished"?"finished":row.state==="cancelled"?"cancelled":
+      row.state==="admitted"&&row.policy_revision===policy.policyRevision&&!policy.localOnly?"waiting":"held";
+    return {runId,recordId,workers:Number(row.workers),state,at:String(row.finished_at??row.started_at??row.updated_at)};
   }
   cancel(runId:string) {
     this.requireOpen();

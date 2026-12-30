@@ -41,10 +41,16 @@ Settings > Privacy & Security > Meeting automation offers **On** (default for a 
   overhead of #301's maximum 120-second request. The exact claim is renewable between pieces. A restarted/interrupted host
   cannot silently replay an old claim; an expired one fails closed and the user can
   proceed manually. No unattended retry is implied.
+- The working copy of the sound is in a private folder `.solum-speech-XXXXXX` of the workspace. Before it is made, a note in
+  `locks` beside the database names it, and then the folder, each file and the running helper, each before there is sound in
+  it or the helper is told where it is. The note is locked while solumd works with the copy. The end and Stop remove both. After a
+  crash, the next start of solumd removes a copy whose note is free, whose helper has ended, and whose folder and files are
+  exactly the noted ones. If the helper still runs, solumd looks again after a bit more than two minutes. Everything else
+  stays, and "Check setup" says so without a name or path. The recording is never touched.
 - Status/cancel endpoints expose no claim, digest or source path. They do not
   publish transcripts. The Meetings screen shows how far the transcription is,
   with **Stop**, and for each reason of a failure one sentence and what helps:
-  **Allow speech recognition** (the only place that asks macOS, after a press),
+  **Allow speech recognition** (asks macOS, after a press; the microphone button of Home has the only other one, for a [spoken message](meeting-automation.md#speaking-a-message-184)),
   **Try again**, or another spoken language. Every start is of this one recording
   and only while the status says `canAsk`. A record without a completion row,
   such as an old one, gets no such offer. The window sends the language that is

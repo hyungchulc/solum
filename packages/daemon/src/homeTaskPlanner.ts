@@ -2,6 +2,7 @@ import {
   accountIn,accountPlace,atAccount,detectAvailableModels,namedModelRows,withoutAccount,providerOfChoice,taskWorkerProvider,getSettings,isIncognito,isSafeMode,taskPlannerOffer,taskPlannerProposal,workspaceKey,
   type OneDb,type Destination,type TaskPlannerScope,type CurrentPlannerScope,
 } from "@solum/core";
+import { projectChoices } from "./homeProjects.js";
 
 /** The local proposal limit is intentionally small and does not grant any provider spend.
  * A separate exact review/start must pass the configured real monthly/token reservation gate. */
@@ -17,9 +18,12 @@ export interface HomeTaskProposal {
 }
 export interface HomeTaskOffer {
   offer: ReturnType<typeof taskPlannerOffer>;
+  /** Names and goals of the user's projects. They go to nobody but the model of this very turn. */
+  projects: ReturnType<typeof projectChoices>;
   decision(raw:unknown,actual:Destination):HomeTaskProposal|undefined;
 }
-/** No model receives credentials, live records, attachment contents or any historical data from this boundary.
+/** No model receives credentials, attachment contents or any historical data from this boundary, and of the records only
+ * the names and goals of projects that are going on.
  * The caller is an authenticated current direct canonical turn, not a model/MCP/remote request. */
 export async function homeTaskOffer(db:OneDb,identity:{workspace:string;conversationId:string;turnId:string;message:string;localOnly:boolean},
   currentTurn:()=>boolean,signal:AbortSignal):Promise<HomeTaskOffer|undefined> {
@@ -58,7 +62,7 @@ export async function homeTaskOffer(db:OneDb,identity:{workspace:string;conversa
     revision()===initialRevision&&JSON.stringify(before)===JSON.stringify(getSettings(db).models);
   // The offer omits the main destination. The preview's placeholder is never admitted; actual main comes from final send check.
   const offer=taskPlannerOffer(scopeFor(recipients[0]!.destination),current);
-  return {offer,decision:(raw,actual)=>{
+  return {offer,projects:projectChoices(db,identity.message),decision:(raw,actual)=>{
     if(actual.place.at!=="provider"||!permitted())return;
     const scope=scopeFor(actual);
     // The same pure parser rejects model-supplied authority, raw source data, unapproved recipient or oversized budget.
