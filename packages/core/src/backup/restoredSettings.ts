@@ -254,7 +254,7 @@ export const RESTORED: {
     // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, is set to Solum Local, which sends nothing and answers nothing.
     answer_eval_cases: "narrower",
     brief_items: "back",
-    channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
+    channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", disk_space: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
     sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back", highlight_lines: "back",
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",

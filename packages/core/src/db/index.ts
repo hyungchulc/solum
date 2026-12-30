@@ -5,6 +5,7 @@ export * from "./recordSearch.js";
 export * from "./recordTrash.js";
 export { repeatFor, skipRepeat } from "./repeats.js";
 export { ChangeReceipts, type ChangeSource, type ChangeState } from "./changeReceipts.js";
+export * from "./diskSpace.js";
 export * from "./storage.js";
 export * from "./integrity.js";
 export * from "./recovery.js";
