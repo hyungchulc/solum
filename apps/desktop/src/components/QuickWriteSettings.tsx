@@ -27,7 +27,7 @@ interface Props {
   openApps: () => void
 }
 
-/** The part of Settings for Quick write (#185). Everywhere but in the Mac app it only says that it is not there. */
+/** The part of Settings for Quick write. Everywhere but in the Mac app it only says that it is not there. */
 export function QuickWriteSettings(props: Props) {
   const { t } = useI18n()
   if (!isNativeQuickWrite()) return <Group title={t('Quick write')}><p className="px-4 py-3 muted">{t('Quick write puts what you say, or what a model writes for you, at the cursor of any app. It works in the Mac app for now.')}</p></Group>

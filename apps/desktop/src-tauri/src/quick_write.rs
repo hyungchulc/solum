@@ -373,6 +373,9 @@ mod mac {
         }
         answer.ok()
     }
+    fn own_pid() -> i32 {
+        std::process::id() as i32
+    }
     fn front_now() -> Option<Front> {
         let (mut bundle, mut name) = (std::ptr::null_mut(), std::ptr::null_mut());
         let pid = unsafe { solum_qw_front(&mut bundle, &mut name) };
@@ -390,7 +393,7 @@ mod mac {
     struct Mac(AppHandle);
     impl Desk for Mac {
         fn own(&self) -> i32 {
-            std::process::id() as i32
+            own_pid()
         }
         fn front(&self) -> Option<Front> {
             on_main(&self.0, front_now).flatten()
@@ -556,7 +559,7 @@ mod mac {
     struct AtPress;
     impl Desk for AtPress {
         fn own(&self) -> i32 {
-            std::process::id() as i32
+            own_pid()
         }
         fn front(&self) -> Option<Front> {
             front_now()
