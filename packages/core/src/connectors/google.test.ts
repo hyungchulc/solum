@@ -502,3 +502,26 @@ it("removes an optional advanced scope from every stored service when the provid
   expect(google.store.service("google","drive")?.scopes).toEqual([driveFile]);
   expect(google.store.service("google","drive")?.enabled.read).toBe(true);
 });
+
+it("an unverified incremental consent does not revoke the existing shared Google grant",async()=>{
+  await google.saveClient(client);await signIn();
+  const before=tokensOf()!;fake.revokeSharedGrant=true;fake.userinfoStatus=401;
+  const revocations=vi.spyOn(google as unknown as {revokeRemote:(...args:unknown[])=>Promise<boolean>},"revokeRemote");
+  const next=await google.beginSignIn({serviceId:"calendar"});const {redirect,state,code}=await browserSignIn(next);
+  expect((await visitCallback(redirect,{state,code})).text).toContain("did not work");await google.settled();
+  await Promise.allSettled(revocations.mock.results.map(result=>result.value));
+  expect(tokensOf()).toEqual(before);expect(fake.revoked).toEqual([]);expect(fake.accessTokens.has(before.access)).toBe(true);expect(fake.refreshTokens.has(before.refresh!)).toBe(true);
+  fake.userinfoStatus=200;expect(await google.accessToken()).toBe(before.access);
+});
+
+it("cancelling consent after exchange discards it locally without revoking a previously bound grant",async()=>{
+  await google.saveClient(client);await signIn();
+  const before=tokensOf()!;fake.revokeSharedGrant=true;
+  const revocations=vi.spyOn(google as unknown as {revokeRemote:(...args:unknown[])=>Promise<boolean>},"revokeRemote");
+  let entered!:()=>void,release!:()=>void;const started=new Promise<void>(resolve=>{entered=resolve}),resume=new Promise<void>(resolve=>{release=resolve});
+  fake.beforeUserinfo=async()=>{entered();await resume;};
+  const next=await google.beginSignIn({serviceId:"calendar"});const {redirect,state,code}=await browserSignIn(next);
+  const callback=visitCallback(redirect,{state,code}).catch(()=>undefined);await started;google.cancel();release();await callback;await google.settled();
+  await Promise.allSettled(revocations.mock.results.map(result=>result.value));
+  expect(tokensOf()).toEqual(before);expect(fake.revoked).toEqual([]);expect(fake.accessTokens.has(before.access)).toBe(true);expect(fake.refreshTokens.has(before.refresh!)).toBe(true);
+});

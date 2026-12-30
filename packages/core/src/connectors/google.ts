@@ -538,22 +538,16 @@ export class GoogleConnection {
       const code = codeFrom(answer.back);
       const grant = await this.exchange({ grant_type: "authorization_code", code, redirect_uri: attempt.redirect, code_verifier: attempt.verifier }, client, "the sign-in");
       const ended = () => signal.aborted || this.attempt !== attempt;
-      const endNow = (): Error => {
-        void this.revokeRemote(client, { access: grant.access, ...(grant.refresh && { refresh: grant.refresh }) });
-        return signal.aborted && signal.reason instanceof Error ? signal.reason : new GoogleError("This sign-in was ended.");
-      };
+      // An abandoned grant was never installed locally. Google revocation can invalidate the associated user's
+      // whole project grant, including credentials already in use. Cancellation, an unverifiable subject, or
+      // rejected replacement is not an explicit disconnect. Drop these uncommitted credentials without revoking.
+      const endNow = (): Error => signal.aborted && signal.reason instanceof Error ? signal.reason : new GoogleError("This sign-in was ended.");
       if (ended()) throw endNow();
-      let identity: { subject: string; email?: string };
-      try { identity = await this.identityOf(grant.access, signal); }
-      catch (error) { void this.revokeRemote(client, { access: grant.access, ...(grant.refresh && { refresh: grant.refresh }) }); throw error; }
+      const identity = await this.identityOf(grant.access, signal);
       if (ended()) throw endNow();
       const now = this.now(), previous = this.kept(), subject = this.boundSubject();
-      try { this.requireBoundOrFresh(previous); } catch (error) {
-        void this.revokeRemote(client, { access: grant.access, ...(grant.refresh && { refresh: grant.refresh }) });
-        throw error;
-      }
+      this.requireBoundOrFresh(previous);
       if (subject && subject !== identity.subject) {
-        void this.revokeRemote(client, { access: grant.access, ...(grant.refresh && { refresh: grant.refresh }) });
         throw new GoogleError("This Google connection belongs to another account. Connect the same account, or disconnect it first.");
       }
       const scopes = [...new Set(grant.scopes ?? attempt.scopes)];
@@ -628,8 +622,8 @@ export class GoogleConnection {
       throw error;
     }
     if (epoch !== this.epoch || !this.credentials.get(TOKEN_FILE)) {
-      // The user disconnected while the new tokens were on their way.
-      if (!this.credentials.get(TOKEN_FILE)) void this.revokeRemote(client, { access: grant.access, ...(grant.refresh && { refresh: grant.refresh }) });
+      // A late refresh belongs to an ended local connection. Explicit disconnect already handles the saved grant;
+      // do not revoke uncommitted late material, which could end a new grant for the same project and user.
       throw new GoogleSignInNeeded("The Google connection changed. Try again.");
     }
     const identity = await this.identityOf(grant.access);
