@@ -34,6 +34,17 @@ it('sends the workspace of the caller with every request, and only asks which on
   expect([late.status, now.status, headers()]).toEqual(['rejected', 'fulfilled', { 'X-Solum-Workspace': 'two' }])
 })
 
+it('sends task routing only for the caller workspace and with the reviewed selector',async()=>{
+  const send=sends(()=>new Response('{"routing":{}}'));showWorkspace('one');const one=apiOf('one')
+  await one.taskRouting('task/one');await one.saveTaskRouting('task/one',{target:'local'},null);await one.saveTaskRouting('task/one',null,{target:'local'})
+  expect(send.mock.calls).toEqual([
+    ['/api/tasks/task%2Fone/routing',expect.objectContaining({method:'GET',headers:{'X-Solum-Workspace':'one'}})],
+    ['/api/tasks/task%2Fone/routing',expect.objectContaining({method:'PUT',headers:{'X-Solum-Workspace':'one','X-Solum-Request':'1','Content-Type':'application/json'},body:JSON.stringify({target:'local',expectedRouting:null})})],
+    ['/api/tasks/task%2Fone/routing',expect.objectContaining({method:'DELETE',headers:{'X-Solum-Workspace':'one','X-Solum-Request':'1','Content-Type':'application/json'},body:JSON.stringify({expectedRouting:{target:'local'}})})],
+  ])
+  showWorkspace('two');await expect(one.saveTaskRouting('task/one',{target:'cloud'},null)).rejects.toBeInstanceOf(WorkspaceGone);expect(send).toHaveBeenCalledTimes(3)
+})
+
 it('sends the request guard when adding or reloading a memory plugin', async () => {
   const send = sends()
   showWorkspace('one')
