@@ -601,6 +601,9 @@ describe("what this list goes by", () => {
     const selfPid = /\bstd::process::id\(\)/g;
     const timeline = native.find((path) => basename(path) === "native_timeline.rs")!;
     expect([...readFileSync(timeline, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()", "std::process::id()"]);
+    // Quick write tells Solum's own windows from the app in front by the same read-only number, and starts nothing.
+    const writes = native.find((path) => basename(path) === "quick_write.rs")!;
+    expect([...readFileSync(writes, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()"]);
     const writerFixture = native.find((path) => basename(path) === "native_capture_writer_bridge.rs")!;
     const writerSource=readFileSync(writerFixture,"utf8");
     const [writerProduction,writerTests]=writerSource.split("#[cfg(test)]");
@@ -614,7 +617,7 @@ describe("what this list goes by", () => {
     expect(native.filter((path) => {
       if(path===quick)return false;
       const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
-      return /\bprocess::|Command::new/.test(path === timeline ? source.replace(selfPid, "") : source);
+      return /\bprocess::|Command::new/.test(path === timeline || path === writes ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
   });
 });

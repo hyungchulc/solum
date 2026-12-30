@@ -14,7 +14,7 @@ const places = Object.keys(shortcutPlaces) as (keyof typeof shortcutPlaces)[]
 function ShortcutList({ general }: { general: SolumSettings['general'] }) {
   const { t } = useI18n()
   return <>
-    <p className="muted mb-4">{t('These are the keys of now. All of them work while Solum is in front. Tab, Space, Enter and the arrow keys work in buttons, menus and lists as everywhere else.')}</p>
+    <p className="muted mb-4">{t('These are the keys of now. They work while Solum is in front, and those of Quick write in any app. Tab, Space, Enter and the arrow keys work in buttons, menus and lists as everywhere else.')}</p>
     {places.map(place => <table key={place} className="help-keys"><caption>{t(shortcutPlaces[place])}</caption><tbody>
       {ids.filter(id => shortcuts[id].place === place).map(id => <tr key={id}><th scope="row">{t(shortcuts[id].does)}
         {'setting' in shortcuts[id] && <span className="muted"> · {t('Can be changed in Settings')}</span>}</th>
