@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSafeMode } from "../recovery/recovery.js";
-import { MemoryHub } from "./memoryHub.js";
-import { checkStore, openStore, readManifest, type MemoryStore } from "./plugin.js";
+import { lookAtMemoryFolder, MemoryHub } from "./memoryHub.js";
+import { checkStore, lookAtPlugin, openStore, readManifest, type MemoryStore } from "./plugin.js";
 
 const example = resolve(import.meta.dirname, "../../../../examples/memory-plugin");
 let dir: string;
@@ -324,6 +324,66 @@ describe("memory plugins", () => {
     ] as const) await expect(readManifest(await plugin("", manifest)), reason).rejects.toThrow(reason);
     const { mainPath } = await readManifest(await plugin("export default () => ({ list() {} })"));
     await expect(openStore(mainPath, dir)).rejects.toThrow("no read()");
+  });
+});
+
+describe("what a memory says before it is chosen", () => {
+  let hub: MemoryHub;
+  beforeEach(async () => { hub = new MemoryHub(join(dir, "ws")); await hub.init(); });
+
+  it("comes from the description of a plugin, before any of its code runs, and names what is not known", async () => {
+    const main = `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(join(dir, "ran"))}, ""); export default () => ({ list: async () => [], read: async () => null, write: async () => {}, remove: async () => {}, search: async () => [] });`;
+    const silent = await plugin(main), look = await lookAtPlugin(silent);
+    expect(look).toMatchObject({ id: "mine", name: "Mine", about: { search: "unknown", keeps: "unknown", outside: "unknown" } });
+    const said = await lookAtPlugin(await plugin(main, { id: "mine", name: "Mine", main: "index.mjs", keeps: " 30 days ", outside: "To example.com" }));
+    expect(said.about).toMatchObject({ keeps: { says: "30 days" }, outside: { says: "To example.com" } });
+    expect((await lookAtPlugin(await plugin(main, { id: "mine", name: "Mine", main: "index.mjs", outside: false }))).about.outside).toEqual({ says: false });
+    expect(said.digest).not.toBe(look.digest);
+    expect((await lookAtPlugin(await plugin(main + "// other", { id: "mine", name: "Mine", main: "index.mjs", keeps: " 30 days ", outside: "To example.com" }))).digest).not.toBe(said.digest);
+    await expect(access(join(dir, "ran"))).rejects.toThrow();
+    for (const claims of [{ keeps: 3 }, { keeps: "" }, { keeps: "x".repeat(301) }, { outside: true }, { outside: null }]) await expect(readManifest(await plugin(main, { id: "mine", name: "Mine", main: "index.mjs", ...claims })), JSON.stringify(claims)).rejects.toThrow(/must be/);
+    // Once it runs, Solum knows whether it has a search of its own.
+    const kind = await hub.usePlugin(await plugin(main));
+    expect((await hub.getAdapter(kind).status()).about).toMatchObject({ search: "own", keeps: "unknown" });
+    await hub.markUnavailable("custom:away", "/away");
+    expect((await hub.getAdapter("custom:away").status()).about).toBeUndefined();
+  });
+
+  it("tells what a folder is and what connecting it would add, and changes nothing there", async () => {
+    const folder = join(dir, "somewhere"), files = () => readdir(folder, { recursive: true });
+    await mkdir(folder);
+    expect(await lookAtMemoryFolder(folder)).toMatchObject({ is: "empty", kind: "memory-forest", pages: 0 });
+    await mkdir(join(folder, "02-ltm")); await writeFile(join(folder, "02-ltm", "a.md"), "A");
+    const before = await files(), forest = await lookAtMemoryFolder(folder);
+    expect(forest).toMatchObject({ is: "memory-forest", kind: "memory-forest", pages: 1, more: false, adds: ["01-xltm", "03-mtm", "04-stm", "05-daily", ".solum-meta"], about: { pages: "edit" } });
+    expect(await files()).toEqual(before);
+    await rm(folder, { recursive: true }); await mkdir(join(folder, "topics"), { recursive: true });
+    expect(await lookAtMemoryFolder(folder)).toMatchObject({ is: "llm-wiki", kind: "llm-wiki", adds: ["index.md", "entities", "log.md", ".solum-meta"] });
+    await rm(folder, { recursive: true }); await mkdir(join(folder, ".forest"), { recursive: true });
+    expect(await lookAtMemoryFolder(folder)).toMatchObject({ is: "agent-forest", kind: "memory-forest", adds: [], about: { pages: "read", copy: false, outside: "unknown" } });
+    await rm(folder, { recursive: true }); await mkdir(join(folder, ".obsidian"), { recursive: true }); await writeFile(join(folder, "Note.md"), "N");
+    const other = await lookAtMemoryFolder(folder);
+    expect(other).toEqual({ is: "other", pages: 1, more: false, adds: [] });
+    await expect(hub.connectExisting("memory-forest", folder)).rejects.toThrow("holds other files");
+  });
+
+  it("shows a copy before it is made, and copies exactly that or nothing", async () => {
+    const entry = (path: string, content: string) => ({ path, content, title: path, layer: "mtm" as const, updatedAt: "2026-01-01T00:00:00.000Z" });
+    await hub.importEntries([entry("03-mtm/a.md", "A"), entry("03-mtm/b.md", "B")], "test");
+    await hub.getAdapter("llm-wiki").importEntries([entry("03-mtm/a.md", "A"), entry("03-mtm/b.md", "Another")], "test");
+    const there = await hub.getAdapter("llm-wiki").exportEntries(), { digest, ...counts } = await hub.previewMigration("memory-forest", "llm-wiki");
+    expect(counts).toEqual({ pages: 4, same: 1, renamed: 1 });
+    expect(await hub.getAdapter("llm-wiki").exportEntries()).toEqual(there);
+    await hub.importEntries([entry("03-mtm/c.md", "C")], "test");
+    await expect(hub.migrate("memory-forest", "llm-wiki", "user", digest)).rejects.toThrow("Stale preview");
+    expect(await hub.getAdapter("llm-wiki").exportEntries()).toEqual(there);
+    const now = await hub.previewMigration("memory-forest", "llm-wiki");
+    expect(await hub.migrate("memory-forest", "llm-wiki", "user", now.digest)).toMatchObject({ migrated: now.pages - now.same });
+    // A folder that is out of reach has another one in its place meanwhile, and that says nothing of it.
+    await hub.markUnavailable("llm-wiki", "/away");
+    await expect(hub.previewMigration("memory-forest", "llm-wiki")).rejects.toThrow("cannot be reached");
+    // The memory that it came from is as it was, and still in use.
+    expect([hub.activeKind, (await hub.read("03-mtm/b.md")).content]).toEqual(["memory-forest", "B"]);
   });
 });
 
