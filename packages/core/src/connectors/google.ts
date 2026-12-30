@@ -1,10 +1,11 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { waitForCallback, type Callback } from "../adapters/mcpCallback.js";
 import { isHere, reach, type Reached } from "../adapters/mcpReach.js";
 import type { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
 import { getSettings } from "../settings/settings.js";
-import { ConnectorStore, type ConnectorAccount, type ConnectorServiceState } from "./connectorStore.js";
+import { ConnectorStore, connectorCredentialName, LEGACY_CONNECTOR_ACCOUNT_ID, assertConnectorAccountId, type ConnectorAccount, type ConnectorServiceState } from "./connectorStore.js";
 import { ConnectionAudit } from "./brokerAudit.js";
 import { ConnectionGrants } from "./connectionGrants.js";
 import { PickedDriveFiles } from "./pickedDriveFiles.js";
@@ -105,6 +106,8 @@ export interface GoogleSignIn {
 export interface GoogleOptions {
   endpoints?: Partial<GoogleEndpoints>;
   store?: ConnectorStore;
+  /** Host-selected opaque local account instance; the legacy account is the default only for old callers. */
+  accountId?: string;
   now?: () => number;
   signInMs?: number;
 }
@@ -124,6 +127,8 @@ interface Attempt {
   verifier: string;
   redirect: string;
   callback: Callback;
+  /** Host-owned current workspace/privacy authority, never copied from OAuth or agent input. */
+  current?: () => boolean;
 }
 
 const CLIENT_FILE = "google-client";
@@ -213,6 +218,10 @@ function timed(grant: Grant, scopes: string[], now: number, subject: string): St
 
 export class GoogleConnection {
   readonly store: ConnectorStore;
+  /** Opaque in-process binding, never serialized or derived from provider identity. */
+  readonly accountBinding = Symbol("google-connection");
+  private generation = new AbortController();
+  private readonly operation = new AsyncLocalStorage<{signal:AbortSignal;check:()=>void}>();
   /** Where Google is. Only a test has another place. */
   readonly endpoints: GoogleEndpoints;
   private readonly now: () => number;
@@ -226,20 +235,73 @@ export class GoogleConnection {
   private readonly work = new Set<Promise<unknown>>();
   private readonly revoking = new Set<Promise<unknown>>();
   private closing = false;
+  private workspaceLease?:()=>()=>boolean;
+  private disconnecting?: Promise<{ revoked: boolean }>;
+  get accountId(): string { return this.store.accountId; }
 
   constructor(private readonly db: OneDb, private readonly credentials: Credentials, options: GoogleOptions = {}) {
+    if (!credentials.belongsTo(db.workspaceDir, CONNECTOR_CREDENTIALS_FOLDER)) throw new GoogleError("Google credentials belong to another workspace or folder.");
     this.endpoints = { ...GOOGLE_ENDPOINTS, ...options.endpoints };
     this.now = options.now ?? Date.now;
     this.signInMs = options.signInMs ?? SIGN_IN_MS;
-    this.store = options.store ?? new ConnectorStore(db, this.now);
+    const accountId = options.accountId ?? LEGACY_CONNECTOR_ACCOUNT_ID;
+    assertConnectorAccountId(accountId);
+    this.store = options.store ?? new ConnectorStore(db, this.now, accountId);
+    if (this.store.accountId !== accountId || !this.store.belongsTo(db)) throw new GoogleError("Google connection store does not belong to this account or workspace.");
+  }
+
+  /** Installed by the workspace owner, not by a provider or agent. Refresh is single-flight per account, so
+   * its durable identity/credential update must depend on the workspace lifetime, not one caller's grant. */
+  bindWorkspaceLifetime(lease:()=>()=>boolean):void { this.workspaceLease=lease; }
+  private workspaceCheck():()=>void {
+    const current=this.workspaceLease?.();
+    return ()=>{if(this.closing||current?.()===false)throw new GoogleSignInNeeded("The Google workspace is not available. Try again after leaving private mode.");};
+  }
+
+  /** A host lease ties every subrequest of one broker operation to the same account generation. */
+  lease(): { signal: AbortSignal } { return {signal:this.generation.signal}; }
+  /** Host-owned per-operation authorization; every Google API request rechecks it, including nested reader calls. */
+  withLease<T>(signal:AbortSignal, check:()=>void, use:()=>Promise<T>):Promise<T> {
+    signal.throwIfAborted();check();
+    return this.operation.run({signal,check},use);
+  }
+  ownsSelections(store:PickedDriveFiles):boolean {return store.accountId===this.accountId&&store.belongsTo(this.db);}
+  private advance(): void {
+    this.epoch++;
+    this.generation.abort(new GoogleSignInNeeded("The Google connection changed. Try again."));
+    this.generation = new AbortController();
+  }
+
+  private key(name: string): string { return connectorCredentialName(this.accountId, name); }
+
+  /** No account may attach to the same verified subject as a separately retained connection. Unknown prior
+   * identity evidence must be reviewed, not treated as a different account. Called inside the database write lock. */
+  private requireDistinctIdentity(subject: string): void {
+    const accounts = this.store.accounts("google");
+    const otherIds = new Set([LEGACY_CONNECTOR_ACCOUNT_ID, ...accounts.map(account => account.accountId)]);
+    otherIds.delete(this.accountId);
+    for (const id of otherIds) {
+      const bound = this.credentials.get(connectorCredentialName(id, SUBJECT_FILE));
+      if (validSubject(bound)) {
+        if (bound === subject) throw new GoogleError("This Google account is already connected. Reconnect the existing account instead.");
+        continue;
+      }
+      const account = accounts.find(candidate => candidate.accountId === id);
+      const hasOldEvidence = bound !== undefined || this.credentials.get(connectorCredentialName(id, TOKEN_FILE)) !== undefined
+        || this.credentials.get(connectorCredentialName(id, DISCONNECT_PENDING_FILE)) !== undefined
+        || !!account?.authenticatedAt || new ConnectorStore(this.db, this.now, id).services("google").some(service => service.enabled.read || service.enabled.write || service.enabled.send)
+        || new PickedDriveFiles(this.db, this.now, id).count() > 0
+        || new ConnectionGrants(this.db, () => new Date(this.now()), undefined, id).list().some(grant => grant.connectorId === "google" && !grant.revokedAt);
+      if (hasOldEvidence) throw new GoogleSignInNeeded("Review or disconnect the existing unverified Google connection before connecting another account.");
+    }
   }
 
   /** Device-local evidence only: never return the subject, token or credential path to a view. */
   accountEvidence(): { bound: boolean; scopes: readonly string[]; needsReview: boolean } {
     try {
       const kept = this.kept(), subject = this.boundSubject();
-      if (this.credentials.get(DISCONNECT_PENDING_FILE) !== undefined || !subject || !kept || kept.subject !== subject
-        || (!kept.refresh && kept.expiresAt !== undefined && kept.expiresAt <= this.now())) return { bound: false, scopes: [], needsReview: this.credentials.get(DISCONNECT_PENDING_FILE) !== undefined || !!kept || !!subject || this.credentials.get(TOKEN_FILE) !== undefined };
+      if (this.credentials.get(this.key(DISCONNECT_PENDING_FILE)) !== undefined || !subject || !kept || kept.subject !== subject
+        || (!kept.refresh && kept.expiresAt !== undefined && kept.expiresAt <= this.now())) return { bound: false, scopes: [], needsReview: this.credentials.get(this.key(DISCONNECT_PENDING_FILE)) !== undefined || !!kept || !!subject || this.credentials.get(this.key(TOKEN_FILE)) !== undefined };
       return { bound: true, scopes: kept.scopes, needsReview: false };
     } catch { return { bound: false, scopes: [], needsReview: true }; }
   }
@@ -269,7 +331,7 @@ export class GoogleConnection {
 
   /** The OAuth client that the user saved, when there is one. */
   client(): GoogleClient | undefined {
-    const text = this.credentials.get(CLIENT_FILE);
+    const text = this.credentials.get(this.key(CLIENT_FILE));
     if (!text) return undefined;
     try {
       const parsed = JSON.parse(text) as Partial<GoogleClient>;
@@ -282,7 +344,8 @@ export class GoogleConnection {
    * Saves the user's own Google OAuth client. A different client ends the connection that was made with the old one:
    * its tokens are revoked and deleted before the new client is kept.
    */
-  async saveClient(given: { clientId: string; clientSecret?: string }): Promise<GoogleClient> {
+  async saveClient(given: { clientId: string; clientSecret?: string }, current: () => boolean = () => true): Promise<GoogleClient> {
+    if (!current()) throw new GoogleError("The Google account operation is no longer current.");
     const clientId = typeof given?.clientId === "string" ? given.clientId.trim() : "";
     const clientSecret = typeof given?.clientSecret === "string" ? given.clientSecret.trim() || undefined : undefined;
     if (!CLIENT_ID.test(clientId)) throw new TypeError("Write the client ID as Google gave it to you.");
@@ -295,9 +358,10 @@ export class GoogleConnection {
       if (!state || state === "revoked" || state === "error" || state === "needs_reauth") this.store.markConfigured("google");
       return client;
     }
-    if (before || this.credentials.get(TOKEN_FILE) || this.credentials.get(SUBJECT_FILE) || this.credentials.get(DISCONNECT_PENDING_FILE)) await this.disconnect();
-    this.epoch++;
-    this.credentials.add(CLIENT_FILE, JSON.stringify(client));
+    if (before || this.credentials.get(this.key(TOKEN_FILE)) || this.credentials.get(this.key(SUBJECT_FILE)) || this.credentials.get(this.key(DISCONNECT_PENDING_FILE))) await this.disconnect();
+    if (!current()) throw new GoogleError("The Google account operation is no longer current.");
+    this.advance();
+    this.credentials.add(this.key(CLIENT_FILE), JSON.stringify(client));
     this.store.markConfigured("google");
     return client;
   }
@@ -307,7 +371,9 @@ export class GoogleConnection {
    * Google comes back to the loopback address on this computer, and the exchange finishes by itself. When the scopes
    * are already granted nothing is asked again.
    */
-  async beginSignIn({ serviceId, capabilities = ["read"], signal }: { serviceId: string; capabilities?: readonly ConnectorCapability[]; signal?: AbortSignal }): Promise<GoogleSignIn> {
+  async beginSignIn({ serviceId, capabilities = ["read"], signal, current }: { serviceId: string; capabilities?: readonly ConnectorCapability[]; signal?: AbortSignal; current?: () => boolean }): Promise<GoogleSignIn> {
+    signal?.throwIfAborted();
+    if (current?.() === false) throw new GoogleError("This sign-in was ended.");
     const service = connectorService("google", serviceId);
     if (!service) throw new GoogleError(`Google has no service called ${serviceId}.`);
     const wanted = [...new Set(capabilities)];
@@ -342,10 +408,10 @@ export class GoogleConnection {
     const state = newSecret(), verifier = newSecret();
     const callback = await waitForCallback(state, getSettings(this.db).general.language);
     try {
-      if (sequence !== this.sequence) throw new GoogleError("This sign-in was ended.");
+      if (sequence !== this.sequence || current?.() === false) throw new GoogleError("This sign-in was ended.");
       signal?.throwIfAborted();
       const address = googleAuthorizeAddress(this.endpoints, client, callback.redirect, ask, state, verifier);
-      const attempt: Attempt = { ended: new AbortController(), until: nowIso(this.now() + this.signInMs), serviceId, capabilities: wanted, scopes: ask, state, verifier, redirect: callback.redirect, callback };
+      const attempt: Attempt = { ended: new AbortController(), until: nowIso(this.now() + this.signInMs), serviceId, capabilities: wanted, scopes: ask, state, verifier, redirect: callback.redirect, callback, ...(current && { current }) };
       this.store.markServiceRequested("google", serviceId);
       this.attempt = attempt;
       const timer = setTimeout(() => attempt.ended.abort(new GoogleError("Nobody came back from the sign-in in time.")), this.signInMs);
@@ -375,11 +441,14 @@ export class GoogleConnection {
    * was in use moves to `needs_reauth`.
    */
   async accessToken(signal?: AbortSignal, options: { fresh?: boolean } = {}): Promise<string> {
+    signal?.throwIfAborted();
+    if (this.closing) throw new GoogleSignInNeeded("The Google connection is closing.");
     const kept = this.kept();
     if (!kept) throw new GoogleSignInNeeded("Google is not connected. Connect it under Connections.");
     this.requireBoundOrFresh(kept);
     const due = kept.renewAt !== undefined && kept.expiresAt !== undefined ? kept.renewAt <= this.now() : kept.expiresAt === undefined || kept.expiresAt <= this.now();
     if (options.fresh || due) await this.refresh(kept, signal);
+    signal?.throwIfAborted();
     const current = this.kept();
     if (!current || current.subject !== kept.subject || this.boundSubject() !== kept.subject) throw new GoogleSignInNeeded("Google is not connected to the requested account. Connect it under Connections.");
     return current.access;
@@ -391,22 +460,32 @@ export class GoogleConnection {
    * `drive.file` grant then anyway, so their ids mean nothing here afterwards.
    */
   async disconnect(): Promise<{ revoked: boolean }> {
+    if (this.disconnecting) return this.disconnecting;
+    const work = this.disconnectNow();
+    this.disconnecting = work;
+    try { return await work; } finally { if (this.disconnecting === work) this.disconnecting = undefined; }
+  }
+
+  private async disconnectNow(): Promise<{ revoked: boolean }> {
     this.cancel();
-    this.epoch++;
+    this.advance();
     const kept = this.kept(), client = this.client();
     // Durable first, so a failed or interrupted cleanup cannot turn old local access back on.
-    this.credentials.add(DISCONNECT_PENDING_FILE, "1");
-    this.credentials.delete(TOKEN_FILE);
+    this.credentials.add(this.key(DISCONNECT_PENDING_FILE), "1");
+    this.credentials.delete(this.key(TOKEN_FILE));
     this.store.markRevoked("google");
     // Do not release the account boundary until local account-specific access and selections are cleared.
     let cleanupFailed = false;
     try {
-      new PickedDriveFiles(this.db).clear();
-      new ConnectionGrants(this.db, () => new Date(this.now()), new ConnectionAudit(this.db)).revokeConnector("google");
-      this.credentials.delete(SUBJECT_FILE);
-      this.credentials.delete(DISCONNECT_PENDING_FILE);
+      new PickedDriveFiles(this.db, this.now, this.accountId).clear();
+      new ConnectionGrants(this.db, () => new Date(this.now()), new ConnectionAudit(this.db), this.accountId).revokeConnector("google");
     } catch { cleanupFailed = true; }
     const revoked = kept && client ? await this.follow(this.revokeRemote(client, kept), this.revoking) : false;
+    // Do not allow the same identity to be attached elsewhere while revocation is still underway.
+    if (!cleanupFailed) try {
+      this.credentials.delete(this.key(SUBJECT_FILE));
+      this.credentials.delete(this.key(DISCONNECT_PENDING_FILE));
+    } catch { cleanupFailed = true; }
     if (cleanupFailed) throw new GoogleError("The local Google connection was ended, but its selections or permissions could not be cleared. Disconnect again before connecting another account.");
     return { revoked };
   }
@@ -418,17 +497,21 @@ export class GoogleConnection {
   async apiGet(address: string, options: { signal?: AbortSignal; most?: number; within?: number } = {}): Promise<Reached> {
     const target = new URL(address), local = isHere(target);
     const epoch = this.epoch;
-    const current = () => { if (epoch !== this.epoch) throw new GoogleSignInNeeded("The Google connection changed. Try again."); };
+    const operation=this.operation.getStore(), workspaceCheck=this.workspaceCheck();
+    const signal = AbortSignal.any([this.generation.signal,...(options.signal?[options.signal]:[]),...(operation?[operation.signal]:[])]);
+    const current = () => { workspaceCheck(); signal.throwIfAborted(); if (epoch !== this.epoch) throw new GoogleSignInNeeded("The Google connection changed. Try again."); operation?.check(); };
+    current();
     const send = (token: string) => { current(); return reach(target, {
-      local, ...(options.signal && { signal: options.signal }), ...(options.most !== undefined && { most: options.most }), ...(options.within !== undefined && { within: options.within }),
+      local, signal, ...(options.most !== undefined && { most: options.most }), ...(options.within !== undefined && { within: options.within }),
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
     }); };
-    let answer = await send(await this.accessToken(options.signal));
+    let answer:Reached;
+    try { answer=await send(await this.accessToken(signal)); } catch(error) { current(); throw error; }
     current();
     if (answer.status !== 401) return answer;
     // The access token may have been ended early. One new one, and one more try.
-    const fresh = await this.accessToken(options.signal, { fresh: true });
-    answer = await send(fresh);
+    const fresh = await this.accessToken(signal, { fresh: true });
+    try { answer=await send(fresh); } catch(error) { current(); throw error; }
     current();
     if (answer.status !== 401) return answer;
     this.signInLost("Google did not accept the sign-in.");
@@ -436,8 +519,8 @@ export class GoogleConnection {
 
   /** Google ended the sign-in of the account: the tokens go, every service that was in use needs the user again. */
   signInLost(reason: string): never {
-    this.epoch++;
-    this.credentials.delete(TOKEN_FILE);
+    this.advance();
+    this.credentials.delete(this.key(TOKEN_FILE));
     try { this.store.markNeedsReauth("google", reason); } catch { /* Nothing was set up in the store. */ }
     throw new GoogleSignInNeeded("Google no longer accepts the sign-in. Connect it again under Connections.");
   }
@@ -450,6 +533,7 @@ export class GoogleConnection {
   /** Lets nobody sign in any more, and waits for what cannot be done twice. */
   async close(): Promise<void> {
     this.closing = true;
+    this.advance();
     this.cancel();
     await this.settled();
     await Promise.race([Promise.allSettled([...this.revoking]), new Promise((resolve) => setTimeout(resolve, 1000).unref())]);
@@ -463,7 +547,7 @@ export class GoogleConnection {
 
   /** The tokens, when they are there and whole. */
   private kept(): StoredTokens | undefined {
-    const text = this.credentials.get(TOKEN_FILE);
+    const text = this.credentials.get(this.key(TOKEN_FILE));
     if (!text) return undefined;
     try {
       const parsed = JSON.parse(text) as Partial<StoredTokens>;
@@ -480,22 +564,22 @@ export class GoogleConnection {
   }
 
   private boundSubject(): string | undefined {
-    const subject = this.credentials.get(SUBJECT_FILE);
+    const subject = this.credentials.get(this.key(SUBJECT_FILE));
     return validSubject(subject) ? subject : undefined;
   }
 
   /** Older stored credentials lack evidence of a common account. Keep them for deliberate disconnect, never use them. */
   private requireBoundOrFresh(kept: StoredTokens | undefined): void {
-    if (this.credentials.get(DISCONNECT_PENDING_FILE) !== undefined) {
+    if (this.credentials.get(this.key(DISCONNECT_PENDING_FILE)) !== undefined) {
       throw new GoogleSignInNeeded("Finish disconnecting Google before connecting an account again.");
     }
     const subject = this.boundSubject();
     if ((kept && subject && kept.subject === subject) || (!kept && subject)) return;
     const account = this.store.account("google");
-    const existing = !!this.credentials.get(TOKEN_FILE) || !!this.credentials.get(SUBJECT_FILE)
+    const existing = !!this.credentials.get(this.key(TOKEN_FILE)) || !!this.credentials.get(this.key(SUBJECT_FILE))
       || !!account?.authenticatedAt || this.store.services("google").some(service => service.enabled.read || service.enabled.write || service.enabled.send)
-      || new PickedDriveFiles(this.db).count() > 0
-      || new ConnectionGrants(this.db).list().some(grant => grant.connectorId === "google" && !grant.revokedAt);
+      || new PickedDriveFiles(this.db, this.now, this.accountId).count() > 0
+      || new ConnectionGrants(this.db, () => new Date(this.now()), undefined, this.accountId).list().some(grant => grant.connectorId === "google" && !grant.revokedAt);
     if (!existing && !subject) return;
     const reason = "Google account identity needs confirmation. Disconnect the old connection, then connect it again.";
     try { this.store.markNeedsReauth("google", reason); } catch { /* No compatible saved state. */ }
@@ -532,47 +616,55 @@ export class GoogleConnection {
     signal.addEventListener("abort", stop, { once: true });
     if (signal.aborted) stop();
     let show: ((worked: boolean) => void) | undefined;
+    const hostCurrent = () => { try { return attempt.current?.() !== false; } catch { return false; } };
+    const ended = () => signal.aborted || this.attempt !== attempt || !hostCurrent();
+    const endNow = (): Error => signal.aborted && signal.reason instanceof Error ? signal.reason : new GoogleError("This sign-in was ended.");
     try {
       const answer = await attempt.callback.answer;
       show = answer.show;
+      if (ended()) throw endNow();
       const code = codeFrom(answer.back);
-      const grant = await this.exchange({ grant_type: "authorization_code", code, redirect_uri: attempt.redirect, code_verifier: attempt.verifier }, client, "the sign-in");
-      const ended = () => signal.aborted || this.attempt !== attempt;
+      const grant = await this.exchange({ grant_type: "authorization_code", code, redirect_uri: attempt.redirect, code_verifier: attempt.verifier }, client, "the sign-in", signal);
       // An abandoned grant was never installed locally. Google revocation can invalidate the associated user's
       // whole project grant, including credentials already in use. Cancellation, an unverifiable subject, or
       // rejected replacement is not an explicit disconnect. Drop these uncommitted credentials without revoking.
-      const endNow = (): Error => signal.aborted && signal.reason instanceof Error ? signal.reason : new GoogleError("This sign-in was ended.");
       if (ended()) throw endNow();
       const identity = await this.identityOf(grant.access, signal);
       if (ended()) throw endNow();
-      const now = this.now(), previous = this.kept(), subject = this.boundSubject();
-      this.requireBoundOrFresh(previous);
-      if (subject && subject !== identity.subject) {
-        throw new GoogleError("This Google connection belongs to another account. Connect the same account, or disconnect it first.");
-      }
-      const scopes = [...new Set(grant.scopes ?? attempt.scopes)];
-      const required = union(...attempt.capabilities.map(capability => scopeStringsFor("google", attempt.serviceId, capability)));
-      // A narrower provider response cannot be expanded by saved local scope metadata.
-      const stored = timed({ ...grant, refresh: grant.refresh ?? previous?.refresh }, scopes, now, identity.subject);
-      // Store identity first: an interrupted save cannot leave a token usable without its account binding.
-      this.credentials.add(SUBJECT_FILE, identity.subject);
-      this.epoch++;
-      // Narrow old scope evidence before placing the new token. Interrupted writes cannot preserve broader local access.
-      this.store.retainGrantedScopes("google", scopes);
-      this.credentials.add(TOKEN_FILE, JSON.stringify(stored));
-      const ownScopes = serviceScopeStrings("google", attempt.serviceId);
-      const grantedCapabilities = attempt.capabilities.filter(capability => scopeStringsFor("google", attempt.serviceId, capability).every(scope => scopes.includes(scope)));
-      this.store.markAuthenticated("google", {
-        serviceId: attempt.serviceId, scopes: scopes.filter((scope) => ownScopes.includes(scope)), capabilities: grantedCapabilities, ...(identity.email !== undefined ? { account: identity.email } : !subject ? { account: "" } : {}),
+      const accepted = this.db.transaction(() => {
+        if (ended()) throw endNow();
+        const now = this.now(), previous = this.kept(), subject = this.boundSubject();
+        this.requireBoundOrFresh(previous);
+        this.requireDistinctIdentity(identity.subject);
+        if (subject && subject !== identity.subject) {
+          throw new GoogleError("This Google connection belongs to another account. Connect the same account, or disconnect it first.");
+        }
+        const scopes = [...new Set(grant.scopes ?? attempt.scopes)];
+        const required = union(...attempt.capabilities.map(capability => scopeStringsFor("google", attempt.serviceId, capability)));
+        // A narrower provider response cannot be expanded by saved local scope metadata.
+        const stored = timed({ ...grant, refresh: grant.refresh ?? previous?.refresh }, scopes, now, identity.subject);
+        // Store identity first: an interrupted save cannot leave a token usable without its account binding.
+        this.credentials.add(this.key(SUBJECT_FILE), identity.subject);
+        this.advance();
+        // Narrow old scope evidence before placing the new token. Interrupted writes cannot preserve broader local access.
+        this.store.retainGrantedScopes("google", scopes);
+        this.credentials.add(this.key(TOKEN_FILE), JSON.stringify(stored));
+        const ownScopes = serviceScopeStrings("google", attempt.serviceId);
+        const grantedCapabilities = attempt.capabilities.filter(capability => scopeStringsFor("google", attempt.serviceId, capability).every(scope => scopes.includes(scope)));
+        this.store.markAuthenticated("google", {
+          serviceId: attempt.serviceId, scopes: scopes.filter((scope) => ownScopes.includes(scope)), capabilities: grantedCapabilities, ...(identity.email !== undefined ? { account: identity.email } : !subject ? { account: "" } : {}),
+        });
+        this.reconcileScopes(scopes);
+        if (!required.every(scope => scopes.includes(scope))) {
+          this.store.markNeedsReauth("google", "Google did not grant all the requested access.", attempt.serviceId);
+          return false;
+        }
+        return true;
       });
-      this.reconcileScopes(scopes);
-      if (!required.every(scope => scopes.includes(scope))) {
-        this.store.markNeedsReauth("google", "Google did not grant all the requested access.", attempt.serviceId);
-        show(false);
-      } else show(true);
+      show(accepted);
     } catch (error) {
       show?.(false);
-      if (this.attempt === attempt) {
+      if (this.attempt === attempt && hostCurrent()) {
         const reason = error instanceof Error ? error.message : "The sign-in did not finish.";
         try { this.store.markError("google", reason, attempt.serviceId); } catch { /* The state it is in already says so. */ }
       }
@@ -610,6 +702,7 @@ export class GoogleConnection {
   }
 
   private async renew(kept: StoredTokens): Promise<void> {
+    const workspaceCheck=this.workspaceCheck();workspaceCheck();
     if (!kept.refresh) this.signInLost("Google did not give a refresh token, so the sign-in cannot be renewed.");
     const client = this.client();
     if (!client) this.signInLost("The Google OAuth client was removed.");
@@ -618,23 +711,27 @@ export class GoogleConnection {
     try {
       grant = await this.exchange({ grant_type: "refresh_token", refresh_token: kept.refresh! }, client, "the token renewal");
     } catch (error) {
+      workspaceCheck();
       if (epoch === this.epoch && error instanceof GoogleRefusal && error.final) this.signInLost(error.message);
       throw error;
     }
-    if (epoch !== this.epoch || !this.credentials.get(TOKEN_FILE)) {
+    workspaceCheck();
+    if (epoch !== this.epoch || !this.credentials.get(this.key(TOKEN_FILE))) {
       // A late refresh belongs to an ended local connection. Explicit disconnect already handles the saved grant;
       // do not revoke uncommitted late material, which could end a new grant for the same project and user.
       throw new GoogleSignInNeeded("The Google connection changed. Try again.");
     }
     const identity = await this.identityOf(grant.access);
+    // Discard late provider material without revoking the unrelated grant or pretending that a rotated old token still works.
+    workspaceCheck();
     if (epoch !== this.epoch || this.boundSubject() !== kept.subject) throw new GoogleSignInNeeded("The Google connection changed. Try again.");
     if (identity.subject !== kept.subject) this.signInLost("Google account identity changed during renewal.");
     const scopes = grant.scopes ?? kept.scopes;
     this.store.retainGrantedScopes("google", scopes);
-    this.credentials.add(TOKEN_FILE, JSON.stringify(timed({ ...grant, refresh: grant.refresh ?? kept.refresh }, scopes, this.now(), kept.subject)));
+    this.credentials.add(this.key(TOKEN_FILE), JSON.stringify(timed({ ...grant, refresh: grant.refresh ?? kept.refresh }, scopes, this.now(), kept.subject)));
     this.reconcileScopes(scopes);
     if (kept.scopes.some(scope => !scopes.includes(scope))) {
-      this.epoch++;
+      this.advance();
       // The read that prompted this renewal was admitted using the earlier permission snapshot.
       throw new GoogleSignInNeeded("Google access changed. Review the connection and try again.");
     }

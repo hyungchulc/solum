@@ -1,6 +1,7 @@
 import type { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
 import { CONNECTOR_CREDENTIALS_FOLDER } from "./google.js";
+import { assertConnectorAccountId, connectorCredentialName, LEGACY_CONNECTOR_ACCOUNT_ID } from "./connectorStore.js";
 
 /**
  * The Google Drive Picker's configuration (#521, slice 4a of docs/research/connector-catalog.md).
@@ -103,39 +104,43 @@ export function pickerConfigInputOf(input: unknown): DrivePickerConfigInput {
 export class DrivePickerConfigStore {
   private readonly credentials: Credentials;
 
-  constructor(db: OneDb, credentials: Credentials = new Credentials(db.workspaceDir, CONNECTOR_CREDENTIALS_FOLDER)) {
+  constructor(db: OneDb, credentials: Credentials = new Credentials(db.workspaceDir, CONNECTOR_CREDENTIALS_FOLDER), readonly accountId: string = LEGACY_CONNECTOR_ACCOUNT_ID) {
+    assertConnectorAccountId(accountId);
+    if (!credentials.belongsTo(db.workspaceDir, CONNECTOR_CREDENTIALS_FOLDER)) throw new TypeError("Picker credentials belong to another workspace or folder.");
     this.credentials = credentials;
   }
+
+  private key(name:string):string { return connectorCredentialName(this.accountId,name); }
 
   /** Whether the app ID and the API key are both stored; the view carries the app ID only, never the key. */
   view(): DrivePickerConfigView {
     const appId = this.storedAppId();
-    const apiKey = this.credentials.get(DRIVE_PICKER_CONFIG.apiKeyName);
+    const apiKey = this.credentials.get(this.key(DRIVE_PICKER_CONFIG.apiKeyName));
     const key = typeof apiKey === "string" ? apiKey.trim() : "";
     return { configured: appId !== null && API_KEY.test(key), appId };
   }
 
   /** Saves the app ID, the API key or both. A value left out keeps what is already stored. */
   save(input: DrivePickerConfigInput): DrivePickerConfigView {
-    if (input.appId !== undefined) this.credentials.add(DRIVE_PICKER_CONFIG.appIdName, input.appId);
-    if (input.apiKey !== undefined) this.credentials.add(DRIVE_PICKER_CONFIG.apiKeyName, input.apiKey);
+    if (input.appId !== undefined) this.credentials.add(this.key(DRIVE_PICKER_CONFIG.appIdName), input.appId);
+    if (input.apiKey !== undefined) this.credentials.add(this.key(DRIVE_PICKER_CONFIG.apiKeyName), input.apiKey);
     return this.view();
   }
 
   /** True when an app ID or an API key is stored, even an incomplete pair. */
   hasStored(): boolean {
-    return this.credentials.get(DRIVE_PICKER_CONFIG.appIdName) !== undefined || this.credentials.get(DRIVE_PICKER_CONFIG.apiKeyName) !== undefined;
+    return this.credentials.get(this.key(DRIVE_PICKER_CONFIG.appIdName)) !== undefined || this.credentials.get(this.key(DRIVE_PICKER_CONFIG.apiKeyName)) !== undefined;
   }
 
   /** Removes the stored app ID and API key. Calling it with nothing stored changes nothing. */
   clear(): void {
-    this.credentials.delete(DRIVE_PICKER_CONFIG.appIdName);
-    this.credentials.delete(DRIVE_PICKER_CONFIG.apiKeyName);
+    this.credentials.delete(this.key(DRIVE_PICKER_CONFIG.appIdName));
+    this.credentials.delete(this.key(DRIVE_PICKER_CONFIG.apiKeyName));
   }
 
   /** A stored app ID that is still a valid project number; anything else is treated as not stored. */
   private storedAppId(): string | null {
-    const text = this.credentials.get(DRIVE_PICKER_CONFIG.appIdName);
+    const text = this.credentials.get(this.key(DRIVE_PICKER_CONFIG.appIdName));
     if (typeof text !== "string") return null;
     const appId = text.trim();
     return APP_ID.test(appId) ? appId : null;

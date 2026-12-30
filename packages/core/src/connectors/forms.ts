@@ -308,6 +308,8 @@ export interface ListResponsesOptions {
 
 export class FormsReader {
   private readonly now: () => number;
+  get accountId(): string { return this.connection.accountId; }
+  get accountBinding(): symbol { return this.connection.accountBinding; }
 
   constructor(private readonly connection: GoogleConnection, private readonly options: FormsOptions = {}) {
     this.now = options.now ?? Date.now;

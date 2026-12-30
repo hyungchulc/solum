@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, workspaceKey, CONNECTOR_CAPABILITIES, CONNECTOR_CATALOG, connectorService, isCapabilityAvailable, openGoogleConnection,
+  assertExecutionAllowed, CONNECTOR_CAPABILITIES, CONNECTOR_CATALOG, connectorService, isCapabilityAvailable, scopeStringsFor, openGoogleConnection, ConnectorStore, LEGACY_CONNECTOR_ACCOUNT_ID, newConnectorAccountId, assertConnectorAccountId, workspaceKey, isIncognito,
   type ConnectorAccount, type ConnectorCapability, type ConnectorDefinition, type ConnectorOs, type ConnectorScope, type ConnectorService,
   type ConnectorServiceState, type ConnectorShare, type ConnectorState, type ConnectorStatus, type GoogleConnection, type OneDb,
 } from "@solum/core";
@@ -36,22 +36,35 @@ interface ConnectorCall {
   workspaceSeen?: string;
 }
 
-/** One Google connection per workspace database: the OAuth client, the sign-in under way and the tokens. */
-const googles = new WeakMap<OneDb, GoogleConnection>();
-
-/** The Google connection of one workspace database, built on first use and kept for the life of that database. */
-export function googleConnectionOf(db: OneDb): GoogleConnection {
-  let google = googles.get(db);
-  if (!google) {
-    google = openGoogleConnection(db);
-    googles.set(db, google);
-  }
+/** One canonical Google connection per workspace AND host-selected account. No arbitrary path creates an instance. */
+const googles = new WeakMap<OneDb, Map<string,GoogleConnection>>();
+const closedGoogleWorkspaces=new WeakSet<OneDb>();
+const googleDrains=new WeakMap<OneDb,Promise<void>>();
+const googleLifetimes=new WeakMap<OneDb,()=>()=>boolean>();
+const googleMap=(db:OneDb)=>{let map=googles.get(db);if(!map)googles.set(db,map=new Map());return map;};
+function buildGoogleConnection(db:OneDb,accountId:string):GoogleConnection {
+  if(closedGoogleWorkspaces.has(db))throw new HttpError(409,"Google workspace is closing.");
+  const map=googleMap(db);let google=map.get(accountId);
+  if(!google){google=openGoogleConnection(db,{accountId});const lease=googleLifetimes.get(db);if(lease)google.bindWorkspaceLifetime(lease);map.set(accountId,google);}
   return google;
 }
-
-/** Uses this Google connection for the workspace instead of the one built here: a test points it at a fake server. */
+export function googleConnectionOf(db: OneDb, accountId = LEGACY_CONNECTOR_ACCOUNT_ID): GoogleConnection {
+  try{assertConnectorAccountId(accountId);}catch{throw new HttpError(404,"Google account connection not found.");}
+  if(accountId!==LEGACY_CONNECTOR_ACCOUNT_ID&&!new ConnectorStore(db).accounts("google").some(row=>row.accountId===accountId))throw new HttpError(404,"Google account connection not found.");
+  return buildGoogleConnection(db,accountId);
+}
+/** Synthetic tests can inject an appropriately bound instance; a different workspace is rejected. */
 export function useGoogleConnection(db: OneDb, google: GoogleConnection): void {
-  googles.set(db, google);
+  if(closedGoogleWorkspaces.has(db)||!google.store.belongsTo(db))throw new TypeError("Google connection belongs to another workspace.");
+  const lease=googleLifetimes.get(db);if(lease)google.bindWorkspaceLifetime(lease);
+  googleMap(db).set(google.accountId,google);
+}
+/** Called by the workspace owner lifecycle on close/restore before disposing of the database. */
+export function closeGoogleConnections(db:OneDb):Promise<void>{
+  const existing=googleDrains.get(db);if(existing)return existing;
+  closedGoogleWorkspaces.add(db);const map=googles.get(db);googles.delete(db);
+  const drain=Promise.allSettled([...(map?.values()??[])].map(connection=>Promise.resolve().then(()=>connection.close()))).then(()=>undefined);
+  googleDrains.set(db,drain);return drain;
 }
 
 /** The user's Google OAuth client as the screen may see it: never the secret, only whether one is kept. */
@@ -243,4 +256,97 @@ export function setGoogleServiceCapability({ ctx, params, body }: ConnectorCall)
   authorize(ctx, `turn ${enabled ? "on" : "off"} the ${service.name} ${capability} capability of Google Workspace`);
   const changed = google.store.setEnabled("google", serviceId, capability, enabled);
   return { service: serviceView(service, changed), ...connectorsStatus({ ctx }) };
+}
+
+/** Explicit managed-owner-only account routes. */
+export interface GoogleAccountCall extends ConnectorCall { taskAuthorized?:boolean;workspaceSeen?:string;asked?:boolean;signal?:AbortSignal }
+export function requireAccountOwner(call:GoogleAccountCall):void {
+  if(call.ctx.recoveryOnly||call.taskAuthorized!==true||call.workspaceSeen!==call.ctx.workspaceKey||call.workspaceSeen!==workspaceKey(call.ctx.db)||call.asked!==true)
+    throw new HttpError(403,"Authenticated current workspace account request required.");
+  call.signal?.throwIfAborted();call.ctx.closing?.signal.throwIfAborted();
+  // The user can reconnect after a session, but a pending consent must not persist across it.
+  if(isIncognito(call.ctx.db))throw new HttpError(409,"Leave incognito before managing connected accounts.");
+}
+/** Host-owned long-lived scope. An OAuth callback may arrive after the HTTP response ends, so the request's
+ * abort signal is checked at admission/return, not used as the callback lifetime. The owned workspace/session is. */
+function googleWorkspaceCurrent(ctx:SolumContext):()=>boolean {
+  const db=ctx.db, key=ctx.workspaceKey, dir=ctx.workspaceDir, version=ctx.incognito.version;
+  return ()=>{
+    try { return ctx.db===db&&ctx.workspaceKey===key&&ctx.workspaceDir===dir&&!ctx.recoveryOnly&&!ctx.closing?.signal.aborted&&ctx.incognito.version===version&&workspaceKey(db)===key&&!isIncognito(db)&&!closedGoogleWorkspaces.has(db); }
+    catch {return false;}
+  };
+}
+function ownerAccountCurrent(call: GoogleAccountCall): () => boolean {
+  requireAccountOwner(call);return googleWorkspaceCurrent(call.ctx);
+}
+/** Bind before any actual connector use, including a renewal shared by several authorized agents. */
+export function bindGoogleWorkspaceLifetime(ctx:SolumContext):void {
+  if(ctx.recoveryOnly)return;
+  const db=ctx.db, lease=()=>googleWorkspaceCurrent(ctx);googleLifetimes.set(db,lease);
+  for(const google of googles.get(db)?.values()??[])google.bindWorkspaceLifetime(lease);
+}
+function assertOwnerAccountCurrent(call: GoogleAccountCall,current:()=>boolean) {
+  call.signal?.throwIfAborted();
+  if(!current())throw new HttpError(409,"The account operation's workspace or privacy state changed. Refresh to see current status.");
+}
+function accountBody(body:Input,allowed:readonly string[]):void {
+  if(Object.keys(body).some(key=>!allowed.includes(key)))throw new InputError("Unexpected account connection field.");
+}
+function accountClientInput(body:Input){
+  accountBody(body,["clientId","clientSecret"]);
+  const clientId=reqString(body,"clientId").trim(),clientSecret=optString(body,"clientSecret")?.trim()||undefined;
+  if(!CLIENT_FIELD.test(clientId)||clientSecret!==undefined&&!CLIENT_FIELD.test(clientSecret))throw new InputError("Use the Google OAuth desktop client ID and secret as supplied by Google.");
+  return {clientId,...(clientSecret&&{clientSecret})};
+}
+export interface GoogleAccountView {accountId:string; identityVerified:boolean; account?:ConnectorAccount;client:GoogleClientView;services:ConnectorServiceView[]}
+function accountView(google:GoogleConnection):GoogleAccountView {
+  const definition=CONNECTOR_CATALOG.find(item=>item.id==="google")!,evidence=google.accountEvidence(),account=google.currentAccount(evidence);
+  return {accountId:google.accountId,identityVerified:evidence.bound,...(account&&{account}),client:googleClientView(google),services:definition.services.map(service=>serviceView(service,google.currentService(service.id,evidence)!))};
+}
+function viewsOf(db:OneDb):GoogleAccountView[] {
+  const legacy=googleConnectionOf(db),ids=new Set(legacy.store.accounts("google").map(row=>row.accountId));
+  if(legacy.client()||legacy.accountEvidence().needsReview)ids.add(LEGACY_CONNECTOR_ACCOUNT_ID);
+  return [...ids].map(id=>accountView(googleConnectionOf(db,id)));
+}
+export function listGoogleAccounts(call:GoogleAccountCall){requireAccountOwner(call);return {accounts:viewsOf(call.ctx.db)};}
+export async function createGoogleAccount(call:GoogleAccountCall){
+  const current=ownerAccountCurrent(call),client=accountClientInput(call.body),db=call.ctx.db;
+  const existing=new ConnectorStore(db).accounts("google");
+  if(existing.length>=32)throw new HttpError(409,"Reconnect an existing account before adding more Google account connections.");
+  const id=newConnectorAccountId();authorize(call.ctx,`configure a new Google Workspace account ${id}`);
+  const google=buildGoogleConnection(db,id);await google.saveClient(client,current);assertOwnerAccountCurrent(call,current);return {account:accountView(google)};
+}
+function chosenAccount(call:GoogleAccountCall):GoogleConnection{
+  requireAccountOwner(call);const id=call.params[0];if(!id)throw new InputError("Choose a Google account connection.");return googleConnectionOf(call.ctx.db,id);
+}
+export async function saveGoogleAccountClient(call:GoogleAccountCall){
+  const google=chosenAccount(call),current=ownerAccountCurrent(call),client=accountClientInput(call.body);
+  authorize(call.ctx,`save the Google OAuth client for account ${google.accountId}`);await google.saveClient(client,current);assertOwnerAccountCurrent(call,current);return {account:accountView(google)};
+}
+export async function connectGoogleAccountService(call:GoogleAccountCall){
+  const google=chosenAccount(call),current=ownerAccountCurrent(call);accountBody(call.body,["serviceId","capabilities"]);
+  const serviceId=reqString(call.body,"serviceId").trim(),service=connectorService("google",serviceId);
+  if(!service)throw new InputError("Google Workspace has no such service.");
+  const raw=optStrings(call.body,"capabilities")??["read"];
+  if(!raw.length||raw.some(capability=>!(CONNECTOR_CAPABILITIES as readonly string[]).includes(capability)||!isCapabilityAvailable("google",serviceId,capability as ConnectorCapability)))throw new InputError("Choose supported capabilities for this Google service.");
+  const capabilities=CONNECTOR_CAPABILITIES.filter(capability=>raw.includes(capability));
+  if(!google.client())throw new HttpError(409,"Save this account's Google OAuth client ID first.");
+  authorize(call.ctx,`connect ${service.name} for Google account ${google.accountId}`);
+  const signIn=await google.beginSignIn({serviceId,capabilities,signal:call.signal,current});assertOwnerAccountCurrent(call,current);return {account:accountView(google),signIn};
+}
+export async function disconnectGoogleAccount(call:GoogleAccountCall){
+  const google=chosenAccount(call),current=ownerAccountCurrent(call);accountBody(call.body,[]);authorize(call.ctx,`disconnect Google account ${google.accountId}`);
+  const {revoked}=await google.disconnect();assertOwnerAccountCurrent(call,current);return {account:accountView(google),revoked};
+}
+export function setGoogleAccountCapability(call:GoogleAccountCall){
+  const google=chosenAccount(call);accountBody(call.body,["capability","enabled"]);
+  const serviceId=call.params[1]??"",service=connectorService("google",serviceId);
+  if(!service)throw new HttpError(404,"Google Workspace has no such service.");
+  const capability=reqEnum(call.body,"capability",CONNECTOR_CAPABILITIES),enabled=optBoolean(call.body,"enabled");
+  if(enabled===undefined)throw new InputError("enabled must be true or false.");
+  if(enabled){if(!isCapabilityAvailable("google",serviceId,capability))throw new InputError("This service capability is not available.");
+    const state=google.currentService(serviceId)!;
+    if(!ACTIVE_STATES.includes(state.state)||!scopeStringsFor("google",serviceId,capability).every(scope=>state.scopes.includes(scope)))throw new HttpError(409,"Connect this capability first.");}
+  authorize(call.ctx,`turn ${enabled?"on":"off"} ${service.name} ${capability} for Google account ${google.accountId}`);
+  google.store.setEnabled("google",serviceId,capability,enabled);return {account:accountView(google)};
 }

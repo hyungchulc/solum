@@ -479,6 +479,34 @@ export interface MemoryPage {
 
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
+/** Owner-only multi-account connection response. Account selection is always an explicit opaque local ID. */
+export interface GoogleAccountServiceDto {
+  serviceId:string; name:string; state:string; available:string[]; scopes:string[];
+  enabled:{read:boolean;write:boolean;send:boolean}; capabilityScopes:{read?:Array<{scope:string;advanced?:boolean}>};
+}
+export interface GoogleAccountDto {
+  accountId:string; identityVerified:boolean; account?:{account?:string;state:string};
+  client:{configured:boolean;hasClientSecret:boolean}; services:GoogleAccountServiceDto[];
+}
+export interface GoogleAccountSignInDto {address?:string;scopes:string[];until?:string;}
+export interface GoogleAccountGrantDto {
+  id:string;accountId:string;agentId:string;agentName?:string;connectorId:string;connectorName:string;serviceId:string;serviceName:string;
+  account?:string;capabilities:string[];scopes:string[];scopesInWords:string[];enabled:boolean;revoked:boolean;expired:boolean;active:boolean;
+  status:string;createdAt:string;updatedAt:string;expiresAt?:string;revokedAt?:string;
+}
+export interface GoogleAccountGrantInput {agentId:string;serviceId:string;scopes:string[];ttlMs:number}
+
+const googleAccountsPath='connectors/google/accounts'
+const googleAccountPath=(accountId:string)=>{
+  if(accountId!=='legacy'&&!/^acct_[a-f0-9]{32}$/.test(accountId))throw new Error('Invalid Google account selection.')
+  return googleAccountsPath+'/'+id(accountId)
+}
+/** No browser fallback for account data or a consent-changing request. The bound managed transport supplies the current workspace. */
+function googleAccountRequest<T>(path:string,method:ManagedMethod='GET',body?:unknown,signal?:AbortSignal):Promise<T>{
+  if(!usesManagedDaemon())return Promise.reject(new Error('Packaged workspace connection unavailable'))
+  return request<T>(path,method,body,signal,ASKED)
+}
+
 export const api = {
   sidebarLayout: (signal?:AbortSignal) => request<unknown>('layouts/sidebar','GET',undefined,signal),
   resetSidebarPreset: (presetId:import('../../../packages/core/src/settings/layoutPresets').LayoutPresetId,signal?:AbortSignal) => request<unknown>('layouts/sidebar/reset','POST',{presetId},signal,ASKED),
@@ -539,6 +567,16 @@ export const api = {
   privacyOverview: (signal?:AbortSignal) => request<{summary:PrivacySummary}>('privacy-overview','GET',undefined,signal,ASKED),
   /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
   problemReport: (description:string,parts:readonly ReportPart[],signal?:AbortSignal) => request<{report:string}>('problem-report','POST',{description,parts},signal,ASKED),
+  googleAccounts:(signal?:AbortSignal)=>googleAccountRequest<{accounts:GoogleAccountDto[]}>(googleAccountsPath,'GET',undefined,signal),
+  createGoogleAccount:(clientId:string,clientSecret?:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountsPath,'POST',{clientId,...(clientSecret&&{clientSecret})},signal),
+  saveGoogleAccountClient:(accountId:string,clientId:string,clientSecret?:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/client','PUT',{clientId,...(clientSecret&&{clientSecret})},signal),
+  connectGoogleAccountRead:(accountId:string,serviceId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto;signIn:GoogleAccountSignInDto}>(googleAccountPath(accountId)+'/connect','POST',{serviceId,capabilities:['read']},signal),
+  disableGoogleAccountRead:(accountId:string,serviceId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/services/'+id(serviceId)+'/capabilities','POST',{capability:'read',enabled:false},signal),
+  disconnectGoogleAccount:(accountId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto;revoked:boolean}>(googleAccountPath(accountId)+'/disconnect','POST',{},signal),
+  googleAccountGrants:(accountId:string,signal?:AbortSignal)=>googleAccountRequest<{grants:GoogleAccountGrantDto[]}>(googleAccountPath(accountId)+'/grants','GET',undefined,signal),
+  grantGoogleAccountRead:(accountId:string,input:GoogleAccountGrantInput,signal?:AbortSignal)=>googleAccountRequest<{grant:GoogleAccountGrantDto;grants:GoogleAccountGrantDto[]}>(googleAccountPath(accountId)+'/grants','POST',{connectorId:'google',capabilities:['read'],agentId:input.agentId,serviceId:input.serviceId,scopes:input.scopes,ttlMs:input.ttlMs},signal),
+  changeGoogleAccountGrant:(accountId:string,grantId:string,action:'enable'|'disable'|'revoke',signal?:AbortSignal)=>googleAccountRequest<{changed:boolean;grants:GoogleAccountGrantDto[]}>(googleAccountPath(accountId)+'/grants/'+id(grantId),'POST',{action},signal),
+
   openDesktopLink:(address:string,language:string)=>desktopAction<boolean>('desktop_open_link',{address,language}),
   saveDesktopFile:(name:string,contentBase64:()=>Promise<string>,language:string)=>desktopAction<string|null>('desktop_save_file',async()=>({name,contentBase64:await contentBase64(),language})),
   notices: () => request<NoticeList>('notices'),
