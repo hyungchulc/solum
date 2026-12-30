@@ -141,5 +141,6 @@ it('says so when a chat was deleted in another window', async () => {
   await solumd('conversations/' + id, 'DELETE')
   await press(/^Gone soon/); expect((await screen.findByRole('alert')).textContent).toContain('Chat'); await press('Back')
   await press('Rename Gone soon'); await press('Save')
-  await waitFor(() => expect(names()).toEqual(['Stays'])); expect((await list()).querySelector('[role="alert"]')).toBeTruthy()
+  // While a name is being typed the chat is not in the list, so its absence alone says nothing.
+  await within(await list()).findByRole('alert'); await waitFor(() => expect(names()).toEqual(['Stays']))
 })
