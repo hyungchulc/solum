@@ -261,18 +261,22 @@ export default function App() {
       const timeout = setTimeout(() => controller.abort(), 5000)
       try {
         const next = await here.activity(controller.signal)
-        if (live && mine === seq) setActivity(next)
+        // Every view is drawn again with a new one, so what is the same as before stays the same object.
+        if (live && mine === seq) setActivity(before => JSON.stringify(before)===JSON.stringify(next) ? before : next)
       } catch {
         // With no answer nothing is known to be running, so counts from before do not stay up.
-        if (live && mine === seq) setActivity(emptyLiveActivity())
+        if (live && mine === seq) setActivity(before => JSON.stringify(before)===JSON.stringify(emptyLiveActivity()) ? before : emptyLiveActivity())
       } finally {
         clearTimeout(timeout)
         if (current === controller) current = undefined
       }
     }
     void look()
-    const timer = setInterval(() => { void look() }, 1500)
-    return () => { live = false; current?.abort(); clearInterval(timer) }
+    // Nobody sees it while the window is hidden. It is looked up again at once when the window is back.
+    const again = () => { if (document.visibilityState !== 'hidden') void look() }
+    const timer = setInterval(again, 1500)
+    document.addEventListener('visibilitychange', again)
+    return () => { live = false; current?.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', again) }
   },[data?.workspaceKey])
   useEffect(()=>{
     // A window that gets narrow would otherwise hide its content behind panels that were beside it.
@@ -756,7 +760,7 @@ export default function App() {
       </div>
     </div>
 
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openConnections={()=>{ setSettingsTab(undefined);showView('Connections') }} openSetup={()=>{ setSettingsTab(undefined); setSetup('again') }} openConnect={()=>{ setSettingsTab(undefined); setSetup('connect') }} help={openHelp}/>}
 
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp}/>}

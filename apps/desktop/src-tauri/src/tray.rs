@@ -37,6 +37,7 @@ pub struct TrayLabels {
     pub status_recording: String,
     pub status_agents: String,
     pub status_paused: String,
+    pub status_offline: String,
     pub open: String,
     pub timeline: String,
     pub pause: String,
@@ -102,6 +103,7 @@ pub struct TrayLabelInput {
     status_recording: String,
     status_agents: String,
     status_paused: String,
+    status_offline: String,
     open: String,
     timeline: String,
     pause: String,
@@ -135,6 +137,7 @@ impl TrayLabels {
             status_agents: text("Running agents", "에이전트 실행 중", "エージェント実行中").into(),
             status_paused: text("Capture paused", "캡처 일시 정지됨", "キャプチャ一時停止中")
                 .into(),
+            status_offline: text("Not connected", "연결되지 않음", "未接続").into(),
             open: text("Open Solum", "Solum 열기", "Solum を開く").into(),
             timeline: text("Open Timeline", "타임라인 열기", "タイムラインを開く").into(),
             pause: text("Pause capture", "캡처 일시 정지", "キャプチャを一時停止").into(),
@@ -149,6 +152,7 @@ impl TrayLabels {
             status_recording: input.status_recording,
             status_agents: input.status_agents,
             status_paused: input.status_paused,
+            status_offline: input.status_offline,
             open: input.open,
             timeline: input.timeline,
             pause: input.pause,
@@ -160,6 +164,7 @@ impl TrayLabels {
             &labels.status_recording,
             &labels.status_agents,
             &labels.status_paused,
+            &labels.status_offline,
             &labels.open,
             &labels.timeline,
             &labels.pause,
@@ -176,9 +181,9 @@ impl TrayLabels {
         match snapshot.live {
             LiveState::Recording => self.status_recording.clone(),
             LiveState::Agents => self.status_agents.clone(),
-            LiveState::Idle if snapshot.reachable && !snapshot.capture_enabled => {
-                self.status_paused.clone()
-            }
+            // The service did not answer, so nobody can say that it only has nothing to do.
+            LiveState::Idle if !snapshot.reachable => self.status_offline.clone(),
+            LiveState::Idle if !snapshot.capture_enabled => self.status_paused.clone(),
             LiveState::Idle => self.status_idle.clone(),
         }
     }
@@ -757,6 +762,8 @@ mod tests {
         };
         assert_eq!(labels.status_text(&paused), "Capture paused");
         assert_eq!(labels.capture_text(&paused), "Resume capture");
+        assert_eq!(labels.status_text(&Snapshot::unknown()), "Not connected");
+        assert_eq!(labels.status_text(&Snapshot { capture_enabled: true, ..paused.clone() }), "Idle");
         let recording = Snapshot {
             live: LiveState::Recording,
             capture_enabled: true,
@@ -789,6 +796,7 @@ mod tests {
             status_recording: "Recording".into(),
             status_agents: "Running agents".into(),
             status_paused: " ".into(),
+            status_offline: "Not connected".into(),
             open: "Open Solum".into(),
             timeline: "Open Timeline".into(),
             pause: "Pause capture".into(),

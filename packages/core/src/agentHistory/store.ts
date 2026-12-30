@@ -1,0 +1,148 @@
+import type { OneDb } from "../db/oneDb.js";
+import type { AgentHistoryProvider } from "./sources.js";
+
+/**
+ * Where a first-run bootstrap keeps what it froze and how far it got. Raw records stay here, apart from the derived
+ * memory and from conversations: they are evidence that the Memory Forest may file, never turns of Main.
+ *
+ * These tables are this computer's work (like an import in progress): a backup does not carry them, sync never sends
+ * them, and a restore leaves them as they are here.
+ */
+export const AGENT_HISTORY_SCHEMA = `
+CREATE TABLE IF NOT EXISTS agent_history_imports (
+  receipt TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  forest TEXT NOT NULL,
+  state TEXT NOT NULL,
+  total INTEGER NOT NULL,
+  handed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS agent_history_records (
+  receipt TEXT NOT NULL REFERENCES agent_history_imports(receipt) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  record_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  role TEXT NOT NULL,
+  text TEXT NOT NULL,
+  locator TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  redactions INTEGER NOT NULL DEFAULT 0,
+  handed_at TEXT,
+  PRIMARY KEY (receipt, record_id)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_history_records_order ON agent_history_records(receipt, position);
+CREATE INDEX IF NOT EXISTS idx_agent_history_records_pending ON agent_history_records(receipt, handed_at, position);
+CREATE TABLE IF NOT EXISTS agent_history_imported (
+  record_id TEXT PRIMARY KEY,
+  digest TEXT NOT NULL,
+  receipt TEXT NOT NULL,
+  imported_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_history_imported_digest ON agent_history_imported(digest);
+`;
+
+export type AgentHistoryImportState = "open" | "done";
+
+export interface AgentHistoryImportRow {
+  receipt: string;
+  createdAt: string;
+  updatedAt: string;
+  /** The normalized scope, as JSON. */
+  scope: string;
+  /** The destination Memory Forest identity, as JSON. */
+  forest: string;
+  state: AgentHistoryImportState;
+  total: number;
+  handed: number;
+}
+
+/** A record of the frozen batch, as it is staged. `text` is redacted and is never executed. */
+export interface StagedAgentRecord {
+  recordId: string;
+  provider: AgentHistoryProvider;
+  sessionId: string;
+  at: string;
+  role: "owner" | "agent" | "tool";
+  text: string;
+  locator: string;
+  digest: string;
+  redactions: number;
+}
+
+export interface StoredAgentRecord extends StagedAgentRecord {
+  position: number;
+  handedAt: string | null;
+}
+
+export class AgentHistoryStore {
+  constructor(private readonly db: OneDb) {}
+
+  get sqlite() {
+    return this.db.sqlite;
+  }
+
+  get(receipt: string): AgentHistoryImportRow | undefined {
+    const row = this.sqlite.prepare("SELECT * FROM agent_history_imports WHERE receipt = ?").get(receipt) as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    return {
+      receipt: row.receipt as string, createdAt: row.created_at as string, updatedAt: row.updated_at as string,
+      scope: row.scope as string, forest: row.forest as string, state: row.state as AgentHistoryImportState,
+      total: row.total as number, handed: row.handed as number,
+    };
+  }
+
+  create(receipt: string, scope: string, forest: string, total: number, at: string): void {
+    this.sqlite.prepare("INSERT INTO agent_history_imports (receipt, created_at, updated_at, scope, forest, state, total, handed) VALUES (?, ?, ?, ?, ?, 'open', ?, 0)")
+      .run(receipt, at, at, scope, forest, total);
+  }
+
+  addRecord(receipt: string, position: number, record: StagedAgentRecord): void {
+    this.sqlite.prepare(`INSERT INTO agent_history_records (receipt, position, record_id, provider, session_id, at, role, text, locator, digest, redactions, handed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`)
+      .run(receipt, position, record.recordId, record.provider, record.sessionId, record.at, record.role, record.text, record.locator, record.digest, record.redactions);
+  }
+
+  /** The next records of the frozen batch that were not handed over yet, in their fixed order. */
+  pending(receipt: string, limit: number): StoredAgentRecord[] {
+    const rows = this.sqlite.prepare(`SELECT position, record_id, provider, session_id, at, role, text, locator, digest, redactions, handed_at
+      FROM agent_history_records WHERE receipt = ? AND handed_at IS NULL ORDER BY position LIMIT ?`).all(receipt, limit) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      position: row.position as number, recordId: row.record_id as string, provider: row.provider as AgentHistoryProvider, sessionId: row.session_id as string,
+      at: row.at as string, role: row.role as StagedAgentRecord["role"], text: row.text as string, locator: row.locator as string,
+      digest: row.digest as string, redactions: row.redactions as number, handedAt: (row.handed_at as string | null) ?? null,
+    }));
+  }
+
+  /** Marks a handed-over batch and keeps its records in the ledger, so that a later preview knows what is in the Forest already. */
+  markHanded(receipt: string, records: StoredAgentRecord[], at: string): void {
+    const mark = this.sqlite.prepare("UPDATE agent_history_records SET handed_at = ? WHERE receipt = ? AND record_id = ? AND handed_at IS NULL");
+    const remember = this.sqlite.prepare("INSERT OR IGNORE INTO agent_history_imported (record_id, digest, receipt, imported_at) VALUES (?, ?, ?, ?)");
+    for (const record of records) {
+      if (mark.run(at, receipt, record.recordId).changes) remember.run(record.recordId, record.digest, receipt, at);
+    }
+    const handed = (this.sqlite.prepare("SELECT count(*) AS count FROM agent_history_records WHERE receipt = ? AND handed_at IS NOT NULL").get(receipt) as { count: number }).count;
+    const total = (this.sqlite.prepare("SELECT total FROM agent_history_imports WHERE receipt = ?").get(receipt) as { total: number }).total;
+    this.sqlite.prepare("UPDATE agent_history_imports SET handed = ?, state = ?, updated_at = ? WHERE receipt = ?")
+      .run(handed, handed >= total ? "done" : "open", at, receipt);
+  }
+
+  finish(receipt: string, at: string): void {
+    const total = (this.sqlite.prepare("SELECT total FROM agent_history_imports WHERE receipt = ?").get(receipt) as { total: number }).total;
+    this.sqlite.prepare("UPDATE agent_history_imports SET state = 'done', handed = ?, updated_at = ? WHERE receipt = ?").run(total, at, receipt);
+  }
+
+  /** Whether a record with this stable ID or this scoped content digest was handed over before, in this workspace. */
+  imported(recordId: string, digest: string): boolean {
+    return !!this.sqlite.prepare("SELECT 1 FROM agent_history_imported WHERE record_id = ? OR digest = ? LIMIT 1").get(recordId, digest);
+  }
+
+  counts(receipt: string): { total: number; handed: number; remaining: number } {
+    const row = this.sqlite.prepare("SELECT total, handed FROM agent_history_imports WHERE receipt = ?").get(receipt) as { total: number; handed: number } | undefined;
+    if (!row) return { total: 0, handed: 0, remaining: 0 };
+    return { total: row.total, handed: row.handed, remaining: Math.max(0, row.total - row.handed) };
+  }
+}
