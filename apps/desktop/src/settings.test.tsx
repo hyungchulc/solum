@@ -220,6 +220,19 @@ describe('Settings window integration',()=>{
     await waitFor(()=>expect((away as HTMLButtonElement).closest('fieldset')?.disabled??false).toBe(false))
     fireEvent.click(away);await waitFor(()=>expect(stored.general.voiceElsewhere).toBe(true))
   })
+  it('reads no answer aloud until that is switched on, and offers only the voices of this computer',async()=>{
+    const synth=Object.assign(new EventTarget(),{getVoices:()=>[{voiceURI:'far',name:'Far',lang:'en-US',localService:false},{voiceURI:'near',name:'Near',lang:'en_US',localService:true},{voiceURI:'odd',name:'Odd',lang:'not a language',localService:true}],cancel(){},speak(){}})
+    vi.stubGlobal('speechSynthesis',synth)
+    try{
+      modal()
+      const read=screen.getByRole('switch',{name:'Read answers to spoken messages aloud'});expect(read.getAttribute('aria-checked')).toBe('false')
+      const voice=screen.getByRole<HTMLSelectElement>('combobox',{name:'Voice'});expect([...voice.options].map(option=>option.text)).toEqual(['By the language of the answer','Near · American English','Odd · not a language'])
+      select('Voice','near');await waitFor(()=>expect(stored.general.voiceAnswerVoice).toBe('near'))
+      select('Speed of the voice','fast');await waitFor(()=>expect(stored.general.voiceAnswerSpeed).toBe('fast'))
+      expect(stored.general.voiceAnswers).toBe(false);fireEvent.click(read);await waitFor(()=>expect(stored.general.voiceAnswers).toBe(true))
+      screen.getByRole('button',{name:'Test the microphone'})
+    }finally{vi.unstubAllGlobals()}
+  })
   it('keeps the panels off the content of a narrow window, until they are asked for',async()=>{
     const queries=new Map<string,EventTarget & {matches:boolean}>()
     const set=(width:number)=>act(()=>{for(const [query,list] of queries){const matches=width<=Number(/max-width: (\d+)px/.exec(query)?.[1]??-1);if(matches!==list.matches){list.matches=matches;list.dispatchEvent(new Event('change'))}}})
@@ -251,6 +264,14 @@ describe('Settings window integration',()=>{
     modal();const field=screen.getByRole('combobox',{name:'First view of One DB'}) as HTMLSelectElement
     expect([field.value,...[...field.options].map(({text})=>text)]).toEqual(['Table','Table','Board','Gallery','Calendar','The view used last'])
     select('First view of One DB','Board');await saved();expect(stored.general.defaultRecordView).toBe('Board')
+  })
+  it('sets when Solum tells what is due, and hides the times while it does not',async()=>{
+    modal()
+    const names=['Hour for a whole day','Minutes before a task is due','Minutes before an event begins'], values=()=>names.map(name=>(screen.queryByLabelText(name) as HTMLInputElement|null)?.value)
+    expect(values()).toEqual(['9','0','10'])
+    const hour=screen.getByLabelText('Hour for a whole day');fireEvent.change(hour,{target:{value:'7'}});fireEvent.blur(hour);await saved();expect(stored.general.dueDayHour).toBe(7)
+    fireEvent.click(screen.getByRole('switch',{name:'Tell me when something is due'}));await saved();expect(stored.general.dueReminders).toBe(false)
+    expect(values()).toEqual([undefined,undefined,undefined])
   })
   it('applies theme, accent, density and reduced motion immediately and persists each',async()=>{
     modal('appearance')
@@ -594,7 +615,7 @@ describe('Settings window integration',()=>{
   it('shows waiting for a connection only to those who had chosen it, because no chat waits any more',async()=>{
     stored.models.whenOffline='wait';modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
     expect([choice.value,[...choice.options].map(option=>option.value)]).toEqual(['wait',['local','wait','tell']])
-    expect(screen.getByText(/^This choice counts only in incognito/)).toBeTruthy()
+    expect(screen.getByText(/Home does not wait for a connection: nothing is sent later by itself\.$/)).toBeTruthy()
     fireEvent.change(choice,{target:{value:'tell'}});await saved();expect([...choice.options].map(option=>option.value)).toEqual(['local','tell'])
   })
   it('confirms section and full resets, and cancels without mutating settings',async()=>{

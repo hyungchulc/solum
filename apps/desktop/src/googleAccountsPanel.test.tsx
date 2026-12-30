@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import {act,cleanup,fireEvent,render,screen} from '@testing-library/react'
+import {act,cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {api,apiOf,showWorkspace,type GoogleAccountDto,type GoogleAccountGrantDto,type InboxState} from './api'
 import {GoogleAccountsPanel,googleAccountRows} from './components/GoogleAccountsPanel'
 import {initializeI18n} from './i18n'
+import {openedConnection} from './openedConnection'
 const a='acct_11111111111111111111111111111111',b='acct_22222222222222222222222222222222',c='acct_33333333333333333333333333333333'
 const scope='https://www.googleapis.com/auth/gmail.readonly'
 const account=(id:string,address:string,verified=true):GoogleAccountDto=>({accountId:id,identityVerified:verified,account:{account:address,state:verified?'connected':'configured'},client:{configured:true,hasClientSecret:false},services:[{serviceId:'gmail',name:'Gmail',state:verified?'connected':'configured',available:['read'],scopes:verified?[scope]:[],enabled:{read:verified,write:false,send:false},capabilityScopes:{read:[{scope}]}}]})
@@ -108,4 +109,11 @@ it('does not display or mutate a grant from a different account',async()=>{
   expect(screen.getByText('Agent permissions could not be loaded.')).toBeTruthy();expect(screen.queryByRole('button',{name:'Revoke'})).toBeNull()
   expect(api.inbox).not.toHaveBeenCalled();expect(screen.getByLabelText('Agent')).toHaveProperty('disabled',true);expect(screen.getByRole('button',{name:'Grant read access'})).toHaveProperty('disabled',true)
   expect(grant).not.toHaveBeenCalled();expect(update).not.toHaveBeenCalled()
+})
+
+it('opens with the account that a notice is about',async()=>{
+  openedConnection.set({source:'google',account:b})
+  render(<GoogleAccountsPanel workspaceKey="fixture" managed/>)
+  await waitFor(()=>expect(screen.getByLabelText('Google account')).toHaveProperty('value',b))
+  expect(openedConnection.get()).toBeUndefined()
 })

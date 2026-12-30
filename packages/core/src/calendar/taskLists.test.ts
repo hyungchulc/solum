@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { Devices } from "../adapters/devices.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { beginIncognito, endIncognito } from "../incognito/session.js";
@@ -118,6 +119,19 @@ it("offers the task lists of an account, reads none before one is chosen, and wr
   expect(fake.asked).toEqual(["PROPFIND /c/todo/"]);
   await expect(calendars.changeTasks(account, list("Shared").id, WRITE)).rejects.toThrow("cannot write to this list");
   await expect(calendars.changeTasks(account, list().id, NEW)).rejects.toThrow("cannot write to this list");
+});
+
+it("does a task there too when a paired device checks it off, and opens it again", async () => {
+  fake.put("a", todo("a", "Milk", "DUE;VALUE=DATE:20200110"));
+  await connect(READ, WRITE);
+  const devices = new Devices(db), phone = { id: "d1", name: "Phone" };
+  db.sqlite.prepare("INSERT INTO devices (id, name, token_hash, may, paired_at) VALUES ('d1', 'Phone', '', '[\"done\"]', 0)").run();
+  expect(devices.checkOff(phone, { id: named("Milk").id, done: true, key: "k1" }).state).toBe("done");
+  await sync();
+  expect(lines("a")).toContain("STATUS:COMPLETED");
+  devices.checkOff(phone, { id: named("Milk").id, done: false, key: "k2" });
+  await sync();
+  expect(lines("a")).toContain("STATUS:NEEDS-ACTION");
 });
 
 it("takes each field there and back, and leaves everything else in the file as it was", async () => {
@@ -391,4 +405,51 @@ it("reads the tasks of a calendar that has events too, and of a server that has 
   change("Among events", { status: "done" });
   await sync(); await sync();
   expect([titles(), fake.files.get("/c/both/a.ics")?.text.includes("STATUS:COMPLETED"), fake.writes.length]).toEqual([["Among events"], true, 1]);
+});
+
+it("shows how the list repeats a task and leaves that to the list, and sends a task that Solum repeats one at a time", async () => {
+  fake.put("r", todo("r", "Water plants", "RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20310101T000000Z", "DUE;VALUE=DATE:20300101"));
+  await connect(READ, WRITE, NEW);
+  expect(named("Water plants").repeat).toEqual({ rule: "FREQ=WEEKLY;BYDAY=TU;UNTIL=20310101T000000Z", at: "2030-01-01", series: "r", elsewhere: true });
+  expect(() => change("Water plants", { repeat: { rule: "FREQ=DAILY" } })).toThrow("The list that this task came from repeats it");
+  // Done here makes no second one beside the one of the list, and when the list goes on, it is open again with the next date.
+  change("Water plants", { status: "done" });
+  await sync();
+  expect([titles(), fake.writes]).toEqual([["Water plants"], []]);
+  fake.put("r", todo("r", "Water plants", "RRULE:FREQ=WEEKLY;BYDAY=TU", "DUE;VALUE=DATE:20300108"));
+  await sync();
+  expect(named("Water plants")).toMatchObject({ status: "todo", dueAt: "2030-01-08", repeat: { rule: "FREQ=WEEKLY;BYDAY=TU", at: "2030-01-08", elsewhere: true } });
+  // Nothing is different the next time.
+  const { updatedAt } = named("Water plants");
+  fake.put("x", todo("x", "Another"));
+  await sync();
+  expect(named("Water plants").updatedAt).toBe(updatedAt);
+  fake.put("r", todo("r", "Water plants", "DUE;VALUE=DATE:20300108"));
+  await sync();
+  expect(named("Water plants").repeat).toBeUndefined();
+
+  // One of Solum: the list gets the open one, without a rule, so that nobody makes the next one twice.
+  const bins = db.createRecord({ type: "task", title: "Bins", provenance: "user_direct", dueAt: "2030-01-04", repeat: { rule: "FREQ=WEEKLY;INTERVAL=2" } });
+  await sync();
+  expect(lines(bins.id)).toEqual(expect.arrayContaining(["SUMMARY:Bins", "DUE;VALUE=DATE:20300104"]));
+  expect(fake.text(bins.id)).not.toContain("RRULE");
+  // Ticked off on the phone.
+  fake.put(bins.id, fake.text(bins.id)!.replace("STATUS:NEEDS-ACTION", "STATUS:COMPLETED").replace("SUMMARY:Bins", "SUMMARY:Bins out"));
+  await sync();
+  await sync();
+  // Its words are from there now, and the series still goes on in that list.
+  const [first, second] = db.listRecords({ type: "task", search: "Bins out" }).sort((a, b) => a.dueAt!.localeCompare(b.dueAt!));
+  expect([first, second]).toMatchObject([{ status: "done", dueAt: "2030-01-04" }, { status: "todo", dueAt: "2030-01-18" }]);
+  expect(lines(second!.id)).toContain("DUE;VALUE=DATE:20300118");
+});
+
+it("repeats a task itself once the list is not read any more", async () => {
+  fake.put("r", todo("r", "Rent", "RRULE:FREQ=MONTHLY", "DUE;VALUE=DATE:20300131"));
+  fake.put("s", todo("s", "Odd", "RRULE:FREQ=DAILY;BYHOUR=9", "DUE;VALUE=DATE:20300131"));
+  await connect(READ);
+  await calendars.remove(account, true);
+  expect([named("Rent").repeat, named("Odd").repeat]).toEqual([{ rule: "FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1", at: "2030-01-31", series: "r" }, { rule: "FREQ=DAILY;BYHOUR=9", at: "2030-01-31", series: "s" }]);
+  change("Rent", { status: "done" });
+  change("Odd", { status: "done" });
+  expect(tasks().map(({ title, status, dueAt }) => [title, status, dueAt]).sort()).toEqual([["Odd", "done", "2030-01-31"], ["Rent", "done", "2030-01-31"], ["Rent", "todo", "2030-02-28"]]);
 });

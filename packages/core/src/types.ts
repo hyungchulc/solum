@@ -1,3 +1,4 @@
+import type { TaskRepeat } from "./calendar/repeat.js";
 import type { CaptionLanguage } from "./captions/captions.js";
 import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
@@ -116,6 +117,8 @@ export interface OneDbRecord {
   dueAt?: string;
   startAt?: string;
   endAt?: string;
+  /** Of a task that repeats: how, and which one of the series this is. */
+  repeat?: TaskRepeat;
   /** Set while the record is bookmarked. */
   bookmarkedAt?: string;
   /** Ids of the records it is part of, such as the project of a task. Left out when there are none. */
@@ -163,6 +166,11 @@ export interface MemorySearchHit {
   layer: MemoryLayer;
   line: number;
   excerpt: string;
+  /** From when the line is: the day or month in it or in a heading above, else the day on which the page was changed last. Missing where the memory cannot tell. */
+  date?: string;
+  dateOf?: "line" | "page";
+  /** Two more lines of the page at most, where they match about as well. */
+  also?: { line: number; excerpt: string; date?: string }[];
   score: number;
   /** What each part of the search says, from 0 to 1. Only parts that were used are here. */
   scores?: MemoryHitScores;
@@ -304,6 +312,8 @@ export interface MemoryAdapter {
    * An adapter with a search of its own may ignore `retrieval`, but never `only`: a page that it turns down is not read and changes
    * nothing about the others. One that cannot do that finds nothing then.
    */
+  /** False for one that cannot search within some of its pages only. Its answer to `only` is then always empty, which does not mean that nothing is there. */
+  readonly searchesPart?: false;
   search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions; only?: (path: string) => boolean }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
@@ -328,6 +338,8 @@ export interface MemoryAdapter {
      * may have changed since, but this one may not, whoever changed it. Otherwise it rejects with a StalePageError.
      */
     seen?: string;
+    /** Ids of proposals by the same author that still wait. This one has what they said and takes their place. It rejects when one of them was decided meanwhile. */
+    replaces?: string[];
   }): Promise<MemoryProposal>;
   /**
    * Stands for the text of a page now, or null without the page. With the one from `before`, a page that is the same is not read again.
@@ -457,7 +469,11 @@ export interface ChannelAdapterInfo {
   configured: boolean;
   enabled: boolean;
   /** The one chat that Solum answers in. */
-  chat?: { name: string; people: string[]; names: string[] };
+  chat?: {
+    name: string; people: string[]; names: string[];
+    /** Whether answers there may come from tasks, events and notes, and not only from the memory. */
+    records: boolean;
+  };
   /** Why the last check or answer failed. */
   problem?: string;
   /** For the app, to show the problem in its language. */
@@ -596,12 +612,24 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
+    /** Tell when a task is due and before an event begins. */
+    dueReminders: boolean;
+    /** The hour at which a task or an event of a whole day is told. */
+    dueDayHour: number;
+    /** So many minutes before its time. 0 is at its time. */
+    dueTaskLeadMin: number;
+    dueEventLeadMin: number;
     /** What is spoken into the message field of a chat. Empty is the language of the captions, and without one that of the app. */
     voiceLanguage: "" | CaptionLanguage;
     /** Letting go of the microphone button of a chat also sends the message. */
     voiceSendOnRelease: boolean;
     /** Voice input may use a speech recognition that cannot promise to keep the sound on this computer. */
     voiceElsewhere: boolean;
+    /** Answers to spoken messages are read aloud. */
+    voiceAnswers: boolean;
+    /** The voice of this computer for that, by its address there. Empty, or one that is not here, leaves it to the language of the answer. */
+    voiceAnswerVoice: string;
+    voiceAnswerSpeed: "slow" | "normal" | "fast" | "faster";
     /** Quick write (#185): three shortcuts of the Mac app that put words at the cursor of another app. Off until the user turns it on. */
     quickWrite: boolean;
     quickWriteDictateShortcut: string;
@@ -678,6 +706,8 @@ export interface SolumSettings {
     keywordWeight: number; vectorWeight: number; hierarchyWeight: number; rerank: boolean;
     /** An embedding model in Ollama on this computer. Empty means that pages are not compared by meaning. */
     embeddingModel: string;
+    /** The memory plugin that Home may search, or empty. It gets words of the question, and can be a program that sends them on, so a yes counts for this one alone. */
+    homePlugin: string;
   };
   connections: {
     mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;
@@ -692,6 +722,8 @@ export interface SolumSettings {
     timeZone: string;
     /** A memory eval with a lower score than this is a notice. 0 means none is. */
     evalAlertPct: number;
+    /** Writes the first lines of the morning brief. Empty means that no model does, and nothing of it is sent. */
+    briefModel: string;
   };
   privacy: {
     /** Restricts Home chat only, including queued chat. */

@@ -16,7 +16,7 @@ import { PLUGIN_LIMITS } from "./sdk.js";
 // Each run starts a program, and a busy computer takes its time for that.
 vi.setConfig({ testTimeout: 40_000 });
 const JOB = "app-plugin:test:tick", HOUR = 3_600_000;
-let root: string, dir: string, db: OneDb, hub: MemoryHub, engine: SchedulerEngine, plugins: AppPlugins;
+let root: string, dir: string, db: OneDb, hub: MemoryHub, engine: SchedulerEngine, plugins: AppPlugins, began = 0;
 beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "solum-plugin-jobs-")));
   dir = join(root, "plugin");
@@ -31,6 +31,7 @@ beforeEach(async () => {
   // Only the jobs of the plugin are of interest here.
   db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 0");
   plugins = new AppPlugins(db, engine);
+  began = Date.now();
 });
 afterEach(async () => {
   plugins.close();
@@ -49,10 +50,10 @@ function write(code: string, jobs: object[] = [{ id: "tick", title: "Tick", ever
   }));
   writeFileSync(join(dir, "index.mjs"), `const job = async (solum) => { ${code} }; export default { commands: { go: () => ({ message: "Hi" }) }, jobs: { tick: job, other: job } };`);
 }
-const yes = async () => plugins.add(await plugins.preview(dir));
+const yes = async () => { const added = await plugins.add(await plugins.preview(dir)); began = Date.now(); return added; };
 const NOTE = "await solum.records.create({ type: 'note', title: 'Ticked' }); return { message: 'One note' }";
-/** So many hours from now, at the full hour, so that an hourly job is in time whenever this test runs. */
-const due = (hours: number) => engine.runDue(hub, new Date(new Date(Date.now() + hours * HOUR).setMinutes(0, 0, 0)));
+/** So many hours after the plugin was added, at the full hour, so that an hourly job is in time whenever this test runs, also when an hour ends in the middle of it. */
+const due = (hours: number) => engine.runDue(hub, new Date(new Date(began + hours * HOUR).setMinutes(0, 0, 0)));
 const problem = (promise: Promise<unknown>) => promise.then(() => { throw new Error("It worked."); }, (error: Error) => error.message);
 const limit = (change: Partial<Record<keyof typeof PLUGIN_LIMITS, number>>) => {
   const before = { ...PLUGIN_LIMITS };

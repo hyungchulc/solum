@@ -38,7 +38,7 @@ describe('a field that only Solum writes', () => {
       expect(said(text, list, 'en')).toBe(text)
     }
     expect(said('First available in your list for quick lookup.', PICK_TEXTS, 'ko')).toBe('목록에서 빠른 검색에 쓸 수 있는 첫 모델입니다.')
-    expect(saidLines('The highlights are up to date.\nRemoved 3 records from the trash.', RUN_TEXTS, 'ja')).toBe('ハイライトは最新です。\nゴミ箱からレコードを 3 件削除しました。')
+    expect(saidLines('Nothing new to keep.\nRemoved 3 records from the trash.', RUN_TEXTS, 'ja')).toBe('新しく残す内容はありません。\nゴミ箱からレコードを 3 件削除しました。')
   })
   it('stays as it is otherwise', () => {
     for (const text of ['', 'constructor', 'Chosen by you. Really.', 'Requested directly by the user.', 'Your choice for '.repeat(100_000)]) expect(said(text, PICK_TEXTS, 'ko')).toBe(text)

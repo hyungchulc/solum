@@ -14,16 +14,16 @@ const JOB = 'backup'
 
 /** Where a setting is that allows less than in the restored backup, in the words that are there. A test holds it against the ones of the core. */
 export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:MessageKey]> = {
-  'general.voiceSendOnRelease':['General','Send as soon as I let go'], 'general.voiceElsewhere':['General','Allow speech recognition that may send the sound away'],
+  'general.voiceSendOnRelease':['General','Send as soon as I let go'], 'general.voiceElsewhere':['General','Allow speech recognition that may send the sound away'], 'general.voiceAnswers':['General','Read answers to spoken messages aloud'],
   'general.quickWrite':['General','Quick write'], 'general.quickWriteCleanUp':['General','Clean up dictation'], 'general.quickWriteContext':['General','Use the open window and my memory'], 'general.quickWritePreview':['General','Look at the text first'], 'general.quickWriteHistory':['General','Keep the last 50 texts'],
   'models.routingMode':['Models','Routing mode'], 'models.defaultProvider':['Models','Default provider'], 'models.providerPriority':['Models','Provider priority'],
   'models.taskOverrides':['Models','Per-task overrides'], 'models.monthlyBudgetUsd':['Models','Monthly budget (USD)'], 'models.autoFallbackOnRateLimit':['Models','Auto-fallback on rate limit'], 'models.tokenLimits':['Models','Soft limits for Auto'], 'models.whenOffline':['Models','When there is no connection'],
   'models.dailyTokenLimits':['Models','Soft limits for a day'], 'models.tokenCapDay':['Models','All models together, in tokens a day'], 'models.tokenCapMonth':['Models','All models together, in tokens a month'],
   'models.roles':['Models','Roles'], 'models.autoDifficulty':['Models','Go by how hard a message is'], 'models.tierModels':['Models','Names of the models of a program'], 'models.reserves':['Models','Reserves for Quota'], 'models.autoTaskProposals':['Models','Automatically propose Tasks'],
-  'memory.autoIndexCaptures':['Memory','Auto-index captures'], 'memory.activeSystem':['Memory','Active memory'],
+  'memory.autoIndexCaptures':['Memory','Auto-index captures'], 'memory.homePlugin':['Memory','Let Home search this memory'], 'memory.activeSystem':['Memory','Active memory'],
   'connections.mcpServerEnabled':['Connections','MCP server enabled'], 'connections.mcpHttpEnabled':['Connections','HTTP MCP transport enabled'], 'connections.repriseCaptureEnabled':['Advanced','Reprise capture enabled'],
   'connections.captureIntervalSec':['Advanced','Capture interval (sec)'], 'connections.tailscaleBridgeEnabled':['Connections','Tailscale SSH VM Bridge'],
-  'scheduler.enabled':['Scheduler','Unified scheduler enabled'],
+  'scheduler.enabled':['Scheduler','Unified scheduler enabled'],'scheduler.briefModel':['Scheduler','Model for the morning brief'],
   'privacy.gateStrictness':['Privacy & Security','Execution Gate strictness'], 'privacy.flagSuspiciousDirectives':['Privacy & Security','Flag suspicious directives'],
   'privacy.excludeApps':['Privacy & Security','Excluded Apps'], 'privacy.excludeNotificationApps':['Privacy & Security','Excluded Notification Apps'], 'privacy.excludeNotificationKeywords':['Privacy & Security','Excluded Notification Keywords'],
   'privacy.skipSecureFields':['Privacy & Security','Skip capture while a password field is active'], 'privacy.scrubCaptures':['Privacy & Security','Remove keys and passwords from captured text'],

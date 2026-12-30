@@ -3,6 +3,7 @@ import { access, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { MemoryAbout, MemoryAdapter, MemoryAdapterStatus, MemoryExportEntry, MemoryLayer, MemorySearchHit, MemorySystemKind } from "../types.js";
+import { datesOf } from "./lineDates.js";
 import { folders, MarkdownAdapter, meta, titleOf, validatePath, type MemoryAudit } from "./memoryForest.js";
 import { told } from "../texts.js";
 
@@ -211,6 +212,8 @@ export class PluginAdapter extends MarkdownAdapter {
     return Number.isNaN(date.getTime()) ? new Date() : date;
   }
 
+  protected override async changedOn(path: string) { return this.store.updatedAt && super.changedOn(path); }
+
   protected override async setChangedAt() {}
 
   /** `updatedAt` of a plugin can be as coarse as a day. */
@@ -242,9 +245,10 @@ export class PluginAdapter extends MarkdownAdapter {
       if (!layer || (options.layer && layer !== options.layer)) continue;
       const content = await this.load(path);
       if (content === null) continue;
+      const said = datesOf(content.split(/\r?\n/), path)[line - 1], date = said ?? await this.changedOn(path);
       hits.push({
         path, title: titleOf(path, content), layer, line, score, system: this.kind,
-        excerpt: (excerpt ?? content.split(/\r?\n/)[line - 1] ?? "").trim().slice(0, 280),
+        excerpt: (excerpt ?? content.split(/\r?\n/)[line - 1] ?? "").trim().slice(0, 280), ...(date && { date, dateOf: said ? "line" as const : "page" as const }),
       });
       if (hits.length === limit) break;
     }

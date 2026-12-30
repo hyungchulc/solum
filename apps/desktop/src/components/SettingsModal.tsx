@@ -1,4 +1,4 @@
-import { useEffect,useLayoutEffect,useRef,useState } from 'react'
+import { useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore } from 'react'
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
@@ -26,7 +26,10 @@ import { OPENCODE_TERMS_VERSION } from '../../../../packages/core/src/models/ope
 import type { DeviceShortcut } from '../captionsOverlay'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
-import { spokenLanguage, WhereVoiceRuns } from './VoiceInput'
+import { WhereVoiceRuns } from './VoiceInput'
+import { spokenLanguage } from './voiceParts'
+import { MicrophoneTest, SpokenAnswerVoice } from './VoiceSettings'
+import { speaker } from '../speaker'
 import { QuickWriteSettings } from './QuickWriteSettings'
 import type { QuickWriteStatus } from '../nativeQuickWrite'
 import { SidebarPresetSettings } from './SidebarPresetSettings'
@@ -315,6 +318,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     navigate(()=>{if (to === tab) find()?.focus();else { focusOn(find); setTab(to); setReset(undefined) }})
   }
   const languageNames = new Intl.DisplayNames([locale], { type: 'language' })
+  const { voices } = useSyncExternalStore(speaker.watch, speaker.get), voiceNow = settings.general.voiceAnswerVoice
+  // Only those that send no text away. One that was chosen on another computer stays chosen, and the language decides here.
+  const localVoices = voices.filter(voice => voice.localService === true)
+  /** An engine can call its languages what it likes. */
+  const nameOfLanguage = (tag: string) => { try { return languageNames.of(tag.replace('_', '-')) ?? tag } catch { return tag } }
+  const voiceOptions: Option[] = [{ value: '', label: t('By the language of the answer') }, ...localVoices.map(voice => ({ value: voice.voiceURI, label: `${voice.name} · ${nameOfLanguage(voice.lang)}` })).sort((a, b) => a.label.localeCompare(b.label, locale)),
+    ...(voiceNow && !localVoices.some(voice => voice.voiceURI === voiceNow) ? [{ value: voiceNow, label: t('A voice that is not on this computer') }] : [])]
   const options = (values: readonly [string, MessageKey][]): Option[] => values.map(([value, label]) => ({ value, label: t(label) }))
   function field<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, label: MessageKey, choices?: Option[], hint?: MessageKey) {
     const value = settings[section][key], id = `settings-${section}-${String(key)}`
@@ -342,6 +352,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   const consented = Object.entries(settings.models.learnsConsent).filter(([, version]) => version === OPENCODE_TERMS_VERSION).map(([id]) => id)
   const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy, pick: pickModel }
   const levels: Option[] = [{ value: 'auto', label: t('Automatic') }, ...effortsToSet(data.models, '', settings.models.reasoningEffort).map(level => ({ value: level, label: t(EFFORT_NAMES[level]) }))]
+  const plugin = settings.memory.activeSystem.startsWith('custom:') ? settings.memory.activeSystem : undefined
   const pane = () => {
     switch (tab) {
       case 'general': return <>
@@ -355,11 +366,24 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
         </Group>
-        <Group title={t('Voice input')} hint={hears ? t('This is for the microphone button below the message in Home. What you say becomes text there. Solum keeps no sound of it.') : undefined}>
+        <Group title={t('Tasks and events that are due')}>
+          {field('general', 'dueReminders', 'Tell me when something is due', undefined, 'Your own tasks and events. For a connected calendar or list you choose this under Connections.')}
+          {settings.general.dueReminders&&<>
+            {field('general', 'dueDayHour', 'Hour for a whole day', undefined, 'A task or event without a time is told at this hour of its day, from 0 to 23.')}
+            {field('general', 'dueTaskLeadMin', 'Minutes before a task is due', undefined, '0 tells it at its time.')}
+            {field('general', 'dueEventLeadMin', 'Minutes before an event begins', undefined, '0 tells it at its time.')}
+          </>}
+        </Group>
+        <Group title={t('Voice input')} hint={hears ? t('This is for the microphone button and the voice conversation below the message in Home. What you say becomes text there. Solum keeps no sound of it.') : undefined}>
           {hears && field('general', 'voiceLanguage', 'Spoken language', [{ value: '', label: t('Same as the captions') }, ...CAPTION_LANGUAGES.map(code => ({ value: code, label: languageNames.of(code) ?? code }))])}
           {hears && field('general', 'voiceSendOnRelease', 'Send as soon as I let go', undefined, 'The whole message is sent, with what was written before. Off, it waits for you to read it.')}
           {hears && field('general', 'voiceElsewhere', 'Allow speech recognition that may send the sound away', undefined, 'Only used where the speech cannot be recognized on this computer, and never in private mode or for a chat that stays here.')}
           <div className="px-4 pb-3"><WhereVoiceRuns data={data} language={spokenLanguage(settings, locale)}/></div>
+          <MicrophoneTest/>
+          {field('general', 'voiceAnswers', 'Read answers to spoken messages aloud', undefined, 'In a voice conversation, and after a message that you spoke. Everybody near this computer can hear it.')}
+          {field('general', 'voiceAnswerVoice', 'Voice', voiceOptions, 'A voice only reads its own language. Answers in another one get a voice for that.')}
+          {field('general', 'voiceAnswerSpeed', 'Speed of the voice', options([['slow', 'Slow'], ['normal', 'Normal speed'], ['fast', 'A little faster'], ['faster', 'Much faster']]))}
+          <SpokenAnswerVoice language={spokenLanguage(settings, locale)} voice={settings.general.voiceAnswerVoice} speed={settings.general.voiceAnswerSpeed}/>
         </Group>
         <LoginItemSetting/>
         <Group title={t('Shortcuts')}>
@@ -472,7 +496,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task, and a project when the work will last; workers never start without separate exact approval. For something at a set time, it shows a scheduled job, which is saved only after your yes.')}
-          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],...(settings.models.whenOffline==='wait'?[['wait','Wait until there is a connection'] as [string,MessageKey]]:[]),['tell','Only tell me']]),'This choice counts only in incognito. The chat on Home says when a model cannot be reached and keeps your words in the field, so that you can send them again. Nothing is sent later by itself.')}
+          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],...(settings.models.whenOffline==='wait'?[['wait','Wait until there is a connection'] as [string,MessageKey]]:[]),['tell','Only tell me']]),'With a model on this computer, one in Ollama answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. Otherwise Solum tells you, and on Home your words stay in the field, so that you can send them again. Home does not wait for a connection: nothing is sent later by itself.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
             <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>
         </Group>
@@ -496,6 +520,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       case 'memory': return <>
         <Group title={t('Memory')}>
           <ActiveMemoryChoice value={settings.memory.activeSystem} statuses={data.memoryStatuses} disabled={busy} save={kind=>change('memory','activeSystem',kind)}/>
+          {plugin&&<Row label={t('Let Home search this memory')} id="settings-memory-homePlugin" hint={t('{name} is a plugin. Its program gets words of your questions and could send them on. Your yes is for this plugin alone, and never for a question that stays on this computer.',{name:data.memoryStatuses.find(({kind})=>kind===plugin)?.name??plugin})}>
+            <button id="settings-memory-homePlugin" type="button" role="switch" className="mac-switch" aria-label={t('Let Home search this memory')} aria-checked={settings.memory.homePlugin===plugin} disabled={busy} onClick={()=>void change('memory','homePlugin',settings.memory.homePlugin===plugin?'':plugin)}><span/></button>
+          </Row>}
           {field('memory','autoIndexCaptures','Auto-index captures',undefined,'Off keeps imported captures as records only.')}
           {field('memory','timelineWindowDays','Timeline window (days)',undefined,'How far the timeline in Memory goes back.')}
         </Group>
@@ -519,6 +546,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}
         {field('scheduler','timeZone','Time zone',undefined,'Such as Asia/Seoul. Empty uses the zone of this computer.')}
         {field('scheduler','evalAlertPct','Tell me when an evaluation scores below (%)',undefined,'By top 1 for retrieval and grounded answers for answers. 0 turns it off.')}
+        {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t('Auto')},...providerOptions.filter(({value})=>value!=='solum-local'),...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
       </Group>
       case 'privacy': return <>
         {incognito && <IncognitoSettings state={data.incognito} {...incognito}/>}

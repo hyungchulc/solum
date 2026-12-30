@@ -79,7 +79,9 @@ export const RESTORED: {
     general: {
       defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
       answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
-      voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins,
+      // When Solum tells of a task or an event. It is a notice on this computer.
+      dueReminders: "back", dueDayHour: "back", dueTaskLeadMin: "back", dueEventLeadMin: "back",
+      voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins, voiceAnswers: offWins, voiceAnswerVoice: "back", voiceAnswerSpeed: "back",
       quickWrite: offAgain, quickWriteDictateShortcut: "back", quickWriteAskShortcut: "back", quickWriteTypeShortcut: "back", quickWriteCleanUp: offWins, quickWriteContext: offWins,
       quickWritePreview: { pick: (now, backup) => now === "always" ? now : backup, narrowest: "always" },
       // Nothing is added to the list while Quick write is off.
@@ -142,13 +144,19 @@ export const RESTORED: {
       activeSystem: { pick: (now, backup) => backup.startsWith("custom:") && backup !== now ? now : backup, narrowest: "memory-forest" }, autoIndexCaptures: offWins, defaultSearchLimit: "back", timelineWindowDays: "back",
       // Solum embeds only with a model on this computer, whatever is written here.
       retrievalMode: "back", keywordWeight: "back", vectorWeight: "back", hierarchyWeight: "back", rerank: "back", embeddingModel: "back",
+      // A yes in a backup is none here, and the plugin of that name can be another one by now.
+      homePlugin: { pick: (now, backup) => now === backup ? now : "", narrowest: "" },
     },
     connections: {
       mcpServerEnabled: offWins, mcpHttpEnabled: offWins, repriseCaptureEnabled: offWins,
       captureIntervalSec: { pick: (now, backup) => Math.max(now, backup), narrowest: 86_400 },
       tailscaleBridgeEnabled: offWins,
     },
-    scheduler: { enabled: offWins, timeZone: "back", evalAlertPct: "back" },
+    scheduler: {
+      enabled: offWins, timeZone: "back", evalAlertPct: "back",
+      // Each morning it gets what the day has, so only one that both name goes on.
+      briefModel: { pick: (now, backup) => (now === backup ? now : ""), narrowest: "" },
+    },
     privacy: {
       // What leaves this computer for Home, and how much of it. More local, and less web, is less.
       homeLocalOnly: onWins, homeWebSearch: offWins,
@@ -243,12 +251,13 @@ export const RESTORED: {
     // A saved case is asked again by itself on every run of Answer Eval, with the model that it names. Only this workspace's own choice for
     // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, runs on Solum Local.
     answer_eval_cases: "narrower",
+    brief_items: "back",
     channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
-    sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back",
+    sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back", highlight_lines: "back",
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",
     // A phone or another device is let in again by hand, see `endRestoredDevices`.
-    devices: "narrower",
+    devices: "narrower", device_requests: "narrower",
     // App plugins are all off until the user has looked at each of them again. What they have stored comes back.
     app_plugins: "narrower", app_plugin_storage: "back",
     // A note beside the workspace about a backup that was cut off. It is about this very disk.
@@ -259,8 +268,12 @@ export const RESTORED: {
     calendar_accounts: "narrower", calendars: "narrower", calendar_files: "back", calendar_events: "back",
     // A list of tasks and a calendar come back as ones that are only read, and a yes to delete something there is over.
     calendar_task_lists: "narrower", calendar_tasks: "narrower", calendar_writes: "narrower", calendar_event_writes: "narrower",
+    // What was told comes back. Solum begins to tell anew at the restore, so that nothing from before it is told once more.
+    due_told: "back", due_sources: "narrower",
     // A grant of a connector, an account of one, or the files that were picked for it are yeses of this device: none comes back.
     connection_grants: "narrower", connector_accounts: "narrower", connector_services: "narrower", drive_picked_files: "narrower",
+    // No connection is on again by itself, so none has stopped.
+    connection_outages: "narrower",
     // The Home thread comes back with what the user wrote, without the model of its draft and without the turn that was running.
     home_conversation: "narrower", home_conversation_summaries: "narrower",
     // The receipt of a note that was saved from a chat. It holds no text of its own.

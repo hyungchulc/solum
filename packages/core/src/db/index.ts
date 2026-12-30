@@ -3,6 +3,7 @@ export * from "./oneDb.js";
 export { SCRUB_WAITS } from "./scrub.js";
 export * from "./recordSearch.js";
 export * from "./recordTrash.js";
+export { repeatFor, skipRepeat } from "./repeats.js";
 export { ChangeReceipts, type ChangeSource, type ChangeState } from "./changeReceipts.js";
 export * from "./storage.js";
 export * from "./integrity.js";
@@ -22,5 +23,5 @@ export * from "./taskRouting.js";
 export * from "./taskRoutingEnvironment.js";
 
 export * from "./homeConversationSchema.js";
-export type { HomeConversationState,HomeDraft,HomeActive } from "./homeConversationState.js";
+export type { HomeConversationState,HomeDraft,HomeActive,HomeDoing,HomeLive,HomeNext } from "./homeConversationState.js";
 export type { LocalSearchSnapshot } from "./localSearchSnapshot.js";

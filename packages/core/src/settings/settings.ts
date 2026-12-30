@@ -34,8 +34,11 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     defaultLandingView: "Dashboard", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
+    dueReminders: true, dueDayHour: 9, dueTaskLeadMin: 0, dueEventLeadMin: 10,
     // The sound leaves this computer, and a message goes without being read first, only once the user says so.
     voiceLanguage: "", voiceSendOnRelease: false, voiceElsewhere: false,
+    // An answer is private until the user wants everybody in the room to hear it.
+    voiceAnswers: false, voiceAnswerVoice: "", voiceAnswerSpeed: "normal",
     // Nothing is heard, read or inserted in another app before the user turns it on, and no text of a model lands there unseen.
     quickWrite: false, quickWriteDictateShortcut: "Control+Shift+D", quickWriteAskShortcut: "Control+Shift+W", quickWriteTypeShortcut: "Control+Shift+T",
     quickWriteCleanUp: false, quickWriteContext: true, quickWritePreview: "always", quickWriteHistory: true,
@@ -64,13 +67,13 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   memory: {
     activeSystem: "memory-forest", autoIndexCaptures: true, defaultSearchLimit: 20, timelineWindowDays: 30,
-    retrievalMode: "hybrid", keywordWeight: 60, vectorWeight: 40, hierarchyWeight: 20, rerank: true, embeddingModel: "",
+    retrievalMode: "hybrid", keywordWeight: 60, vectorWeight: 40, hierarchyWeight: 20, rerank: true, embeddingModel: "", homePlugin: "",
   },
   connections: {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
     tailscaleBridgeEnabled: false,
   },
-  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
+  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0, briefModel: "" },
   privacy: {
     homeLocalOnly: false, homeWebSearch: true,
     meetingAutoSummary: "solum-local",
@@ -112,6 +115,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "general.defaultRecordView": [...VIEW_MODES, "last"],
   "general.language": ["system", ...LANGUAGES],
   "general.voiceLanguage": ["", ...CAPTION_LANGUAGES],
+  "general.voiceAnswerSpeed": ["slow", "normal", "fast", "faster"],
   "general.quickWritePreview": ["always", "long"],
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
@@ -152,6 +156,9 @@ const SHORTCUTS = {
 export const SETTING_RANGES: Record<string, readonly [min: number, max: number]> = {
   "models.monthlyBudgetUsd": [0, 1_000_000],
   "general.answerPauseMs": [500, 15_000],
+  "general.dueDayHour": [0, 23],
+  "general.dueTaskLeadMin": [0, 1440],
+  "general.dueEventLeadMin": [0, 1440],
   "appearance.captionSize": [12, 96],
   "appearance.captionBackdrop": [0, 100],
   "appearance.captionLines": [1, 6],
@@ -253,6 +260,7 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     if (path === "memory.activeSystem" && !/^(memory-forest|llm-wiki|custom:[a-z0-9-]+)$/.test(value)) {
       throw new TypeError(`${path} must be memory-forest, llm-wiki or custom: and the id of a memory plugin.`);
     }
+    if (path === "memory.homePlugin" && value && !/^custom:[a-z0-9-]+$/.test(value)) throw new TypeError(`${path} must be custom: and the id of a memory plugin, or empty.`);
     if (path === "scheduler.timeZone" && value.trim()) {
       try {
         zoneOffset(value.trim());
@@ -260,6 +268,12 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
         throw told(TypeError, "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.", { setting: path });
       }
     }
+    // Solum Local writes no sentences, and one that nobody can run would fail each morning.
+    if (path === "scheduler.briefModel" && value.trim() && !isChoosing(value.trim()) && (value.trim() === "solum-local" || !/^[\w.:/-]{1,200}$/.test(value.trim()))) {
+      throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: value.trim().slice(0, 100) });
+    }
+    // Only this window knows which voices there are.
+    if (path === "general.voiceAnswerVoice" && (value.length > 300 || /\p{Cc}/u.test(value))) throw new TypeError(`${path} must be the address of a voice.`);
     // An empty text is only an answer where the default is empty too.
     if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
     if (Object.hasOwn(SHORTCUTS, path)) {

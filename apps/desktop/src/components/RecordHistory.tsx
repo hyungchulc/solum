@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
-import { type OneDbRecord, type RecordChange, type RecordField, type RecordStatus, type RecordType } from '../api'
+import { type OneDbRecord, type RecordChange, type RecordField, type RecordStatus, type RecordType, type TaskRepeat } from '../api'
 import { Undo2 } from 'lucide-react'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { AGENT_WAYS } from './AgentAsks'
+import { repeatText } from './Repeats'
 import { errorMessage, longDate, priorities, recordTypes, shortDate, stamp, statuses } from './ui'
 
-export const fields={title:'Title',body:'Notes',type:'Type',status:'Status',priority:'Priority',dueAt:'Due date',startAt:'Event date',endAt:'Event end',tags:'Tags',properties:'Other details'} satisfies Record<RecordField,MessageKey>
+export const fields={title:'Title',body:'Notes',type:'Type',status:'Status',priority:'Priority',dueAt:'Due date',startAt:'Event date',endAt:'Event end',repeat:'Repeats',tags:'Tags',properties:'Other details'} satisfies Record<RecordField,MessageKey>
 const actions={create:'Created',edit:'Changed',revert:'Went back to an earlier version',bookmark:'Bookmarked',unbookmark:'Bookmark removed',trash:'Deleted',restore:'Restored from the trash'} satisfies Record<RecordChange['action'],MessageKey>
 const SHOWN=240
 
@@ -18,6 +19,7 @@ export function useFieldText(whole=false) {
     if(field==='status') return t(statuses[value as RecordStatus])
     if(field==='type') return t(recordTypes[value as RecordType])
     if(field==='priority') return t(priorities[value as OneDbRecord['priority']])
+    if(field==='repeat') return repeatText(value as TaskRepeat,t,locale)
     if(field==='dueAt'||field==='startAt'||field==='endAt') return whole?longDate(value as string,locale):shortDate(value as string,locale)
     const text=Array.isArray(value)?value.join(', '):typeof value==='string'?value:JSON.stringify(value,null,whole?2:undefined)
     return !whole&&text.length>SHOWN?text.slice(0,SHOWN)+'…':text
@@ -37,7 +39,7 @@ export function RecordHistory({recordId,busy,revert,undo}:{recordId:string;busy:
     return ()=>{ current=false }
   },[recordId])
   const who=({actor,receipt}:RecordChange)=>receipt?.from.by==='agent'?t(AGENT_WAYS[receipt.from.way as keyof typeof AGENT_WAYS]??'An agent at the MCP address')+(receipt.from.name?` (“${receipt.from.name}”)`:'')
-    :receipt?t('Your assistant, as you asked in the chat'):actor==='desktop_ui'?t('You'):actor==='sync'?t('Another device'):actor
+    :receipt?.from.by==='device'?`${t('A paired device')} (“${receipt.from.name}”)`:receipt?t('Your assistant, as you asked in the chat'):actor==='desktop_ui'?t('You'):actor==='sync'?t('Another device'):actor
   if(failure) return <p role="alert">{failure}</p>
   if(!history) return <p role="status">{t('Loading…')}</p>
   return <><p className="muted mb-3">{t('Earlier versions keep the old text, also after you change it. They go when the record is deleted for good.')}</p><ol className="space-y-3 max-h-72 overflow-y-auto" aria-label={t('History')}>

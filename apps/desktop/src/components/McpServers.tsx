@@ -3,6 +3,7 @@ import { Wrench } from 'lucide-react'
 import { type McpServerInfo, type McpSignIn, type NewMcpServer } from '../api'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
+import { useLedHere } from '../openedConnection'
 import { useI18n } from '../i18n'
 import { CopyText, Disclosure, StatusPill, Toggle, errorMessage, stamp, useAction } from './ui'
 
@@ -139,7 +140,8 @@ function ServerCard({server,changed,removed}:{server:McpServerInfo; changed:(ser
   const {check} = server, signInFirst = !check.ok && !!server.account && server.account.state!=='in'
   const {busy,error,run} = useAction()
   const allow = (tool:Tool,mode:Tool['mode']) => run('tool',async()=>changed((await api.allowMcpTool(server.id,tool,mode)).server))
-  return <article className="card space-y-3" aria-label={server.name}>
+  const led = useLedHere('mcp',server.id)
+  return <article className="card space-y-3" aria-label={server.name} ref={led} tabIndex={-1}>
     <div className="flex items-center gap-2 flex-wrap"><Wrench className="text-accent"/><h3>{server.name}</h3>
       <StatusPill tone={signInFirst?'warning':check.ok?'success':'destructive'}>{t(signInFirst?'Sign-in needed':check.ok?'Answered':'Did not answer')}</StatusPill>
       <span className="ml-auto"><Toggle label={t('Use {name} in the chat',{name:server.name})} checked={server.enabled} disabled={!!busy} onChange={on=>void run('switch',async()=>changed((await api.switchMcpServer(server.id,on)).server))}/></span></div>

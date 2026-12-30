@@ -9,6 +9,7 @@ import { ModelError } from "../models/providers.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
 import type { RunLate, SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
 import { followTimeZone, isOnce, MOST_MISSED, nextSlot, parseCron, previousSlot, zoneOffset } from "./cron.js";
+import { BRIEF_SCHEMA, runBrief } from "./brief.js";
 import { lockJob } from "./jobLock.js";
 import { hasSteps, isDone, Pipelines, runMetrics, type PipelineView, type RunDetail, type StepEnd } from "./pipeline.js";
 import { MAX_OWN_JOBS, newOwnId, nextTimes, OwnJobs, readOwnJob, stepOf, yesTo, type OwnJob, type OwnJobPreview } from "./ownJobs.js";
@@ -148,7 +149,7 @@ const GAP_MS = 2 * 60_000;
 interface Hold { from: number; to: number; why: "asleep" | "busy" | "safe_mode" | "incognito" }
 const HOLDS_KEPT = 50;
 /** What a run by the schedule was claimed for: its time, unless it waited for a change, and what there is to say when it begins too late. */
-interface Due { slot?: Date; late?: RunLate }
+interface Due { slot?: Date; late?: RunLate; /** When it begins, by the clock that the caller goes by. */ begins?: Date }
 
 /** Throws for a schedule that is neither. */
 function checkSchedule(schedule: string) {
@@ -248,7 +249,7 @@ export class SchedulerEngine {
     addColumn(db, "scheduler_jobs", "time_zone", "TEXT NOT NULL DEFAULT ''");
     // Runs from before that have none, also those that were late.
     addColumn(db, "scheduler_runs", "late", "TEXT");
-    db.sqlite.exec(SCHEMA);
+    db.sqlite.exec(SCHEMA + BRIEF_SCHEMA);
     refreshTimeZoneTriggers(db);
     this.pipelines = new Pipelines(db);
     this.own = new OwnJobs(db);
@@ -712,7 +713,7 @@ export class SchedulerEngine {
           due = revision !== null && this.claimChange(job.id, revision, now) ? {} : undefined;
           // The jobs before it in this pass can have taken long.
         } else due = this.claim(job, now, now.getTime() + performance.now() - looked);
-        if (due) runs.push(await this.run(job.id, hub, undefined, due));
+        if (due) runs.push(await this.run(job.id, hub, undefined, { ...due, begins: new Date(now.getTime() + performance.now() - looked) }));
       } finally {
         unlock();
       }
@@ -733,7 +734,7 @@ export class SchedulerEngine {
   }
 
   /** The caller holds the job's lock. */
-  private async run(jobId: string, hub: MemoryHub, check?: () => void, /** Not for one that the user has started. */ { slot, late }: Due = {}): Promise<SchedulerRunRecord> {
+  private async run(jobId: string, hub: MemoryHub, check?: () => void, /** Not for one that the user has started. */ { slot, late, begins }: Due = {}): Promise<SchedulerRunRecord> {
     this.settleHeld(jobId);
     const startedAt = new Date().toISOString(), stop = new AbortController();
     // The steps can change without the lock, also by another program. So they are read together with the job.
@@ -758,16 +759,16 @@ export class SchedulerEngine {
       return this.runSteps(job, hub, startedAt, begun, late, (call) => runOwnJob(call, own, when));
     }
     if (begun) return this.runSteps(job, hub, startedAt, begun, late);
-    // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, and a plugin can hang, so they are in it.
+    // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, a brief can ask a model, and a plugin can hang, so they are in it.
     const plugin = isOfPlugin(job);
-    if (job.type === "backup" || plugin) this.running.set(job.id, stop);
+    if (job.type === "backup" || job.type === "brief" && getSettings(this.db).scheduler.briefModel || plugin) this.running.set(job.id, stop);
     this.simpleRunIds.set(job.id, runId);
     this.startedAt.set(job.id, startedAt);
     if (this.halted) stop.abort("halt");
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
     try {
-      const { state, summary = "", metrics = {} }: StepEnd = plugin ? await this.runPlugin(job, stop.signal) : job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, signal: stop.signal });
+      const { state, summary = "", metrics = {} }: StepEnd = plugin ? await this.runPlugin(job, stop.signal) : job.type === "brief" ? { state: "ok", ...await runBrief(this.db, hub, { now: begins ?? new Date(startedAt), timeZone: this.zoneOf(job).timeZone }, slot, stop.signal) } : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled, signal: stop.signal });
       result = { summary, metrics };
       if (state === "error") status = "error";
     } catch (error) {
@@ -879,7 +880,7 @@ export class SchedulerEngine {
         else if (stop.signal.aborted) end = { state: "not_run", summary: "Not run, because the run ended before that." satisfies RunText };
         else {
           this.pipelines.start(runId, position);
-          const done: StepCall["done"] = ({ problem: _, ...result }) => this.pipelines.end(runId, position, { ...result, state: "ok" });
+          const done: StepCall["done"] = ({ problem: _, ...result }, goesOn) => this.pipelines.end(runId, position, { ...result, state: goesOn ? "running" : "ok" });
           const isOn = () => this.pipelines.read(job.id).steps.some(({ id, enabled }) => id === step.id && enabled);
           end = await this.runStep(step, { ...call, run: { runId, position }, done, isOn }, stop.signal);
           failed = end.state === "error" && step.onFailure === "stop";
@@ -1006,15 +1007,4 @@ async function memoryRevision(hub: MemoryHub): Promise<string | null> {
   if (hub.unavailableDir()) return null;
   const status = await hub.status().catch(() => null);
   return status && !status.problem ? JSON.stringify([status.kind, status.rootDir, status.currentRevision]) : null;
-}
-
-async function brief(hub: MemoryHub): Promise<StepEnd> {
-  hub.requireReachable();
-  const { fileCount, pendingProposals } = await hub.status();
-  const latest = (await hub.timeline()).slice(-3).map(entry => entry.title);
-  return {
-    state: "ok",
-    summary: [`${fileCount} memory pages and ${pendingProposals} pending proposals.`, ...latest].join("\n"),
-    metrics: { fileCount, pendingProposals },
-  };
 }

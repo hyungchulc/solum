@@ -86,6 +86,7 @@ export function CaptionsOverlay() {
         {listen === 'here' ? <span className="muted">{t('The speech is recognized on this computer.')}</span>
           : <label className="flex items-start gap-2"><input type="checkbox" checked={away} onChange={event => setAway(event.target.checked)}/>
             {t('Send the sound away for this. The speech recognition of this app may send it to its maker, such as Apple or Google.')}</label>}
+        {view.beside && <span className="muted">{t('A meeting is being recorded. The speech recognition of this computer opens the microphone once more beside that. When the recording then says that it hears nothing, stop listening.')}</span>}
         <button className="btn primary" disabled={listen === 'away' && !away} onClick={() => { setAway(false); press({ kind: 'listen', away: listen === 'away' })() }}><Mic/>{t('Listen')}</button>
       </div>}
     </section>
