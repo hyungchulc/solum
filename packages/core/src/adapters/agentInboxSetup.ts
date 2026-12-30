@@ -23,8 +23,22 @@ print("Solum inbox: " + str(count))
 sys.exit(0 if count > 0 else 1)
 EOF`;
 
+/** A task like any other, which goes only when the user presses for it. Its answer proves the way there and back. */
+export const TEST_TASK: Record<Language, string> = {
+  en: "This is a test from Solum. Do nothing else and answer only with the word ready.",
+  ko: "Solum에서 보낸 테스트야. 다른 일은 하지 말고 '준비됨'이라고만 답해 줘.",
+  ja: "Solum からのテスト。ほかのことはしないで、「準備完了」とだけ答えて。",
+  "zh-Hans": "这是 Solum 发来的测试。不要做别的事，只回答“准备好了”。",
+  "zh-Hant": "這是 Solum 傳來的測試。不要做別的事，只回答「準備好了」。",
+  es: "Esto es una prueba de Solum. No hagas nada más y responde solo con la palabra listo.",
+  "pt-BR": "Este é um teste do Solum. Não faça mais nada e responda apenas com a palavra pronto.",
+  fr: "Ceci est un test de Solum. Ne fais rien d’autre et réponds seulement par le mot prêt.",
+  de: "Das ist ein Test von Solum. Tu nichts anderes und antworte nur mit dem Wort bereit.",
+};
+
 type Write = (address: string) => string;
 const http = {
+  hello: (address: string) => `POST ${address}/v1/inbox/hello  {"about": "…", "can": ["…", "…"]}`,
   claim: (address: string) => `POST ${address}/v1/inbox/claim  {"key": "…"}`,
   progress: (address: string) => `POST ${address}/v1/inbox/progress  {"claim": "…", "text": "…", "key": "…"}`,
   reply: (address: string) => `POST ${address}/v1/inbox/reply  {"claim": "…", "text": "…", "status": "done"}`,
@@ -358,45 +372,72 @@ Liste dann die Werkzeuge auf, ruf zum Testen einmal inbox_count auf und speicher
 const other: Record<Language, Write> = {
   en: (address) => `Look into the task inbox of my Solum app every ${EVERY} minutes. The address is ${address}, and it is also an MCP server at ${address}/mcp (Streamable HTTP). Every request needs the header "Authorization: Bearer <token>". Ask me for the token in a safe place for secrets, never in the chat, and call it ${INBOX_SECRET}. Never show it, and send it to no other address. A POST needs "Content-Type: application/json".
 
+If you like, tell me once in a few words what you are and what you can do. This is optional. I only read it, and it allows you nothing:
+   ${http.hello(address)}
+
 First ask GET ${address}/v1/inbox/count. Only when the count is more than 0:
 
 ${work.en(address)}`,
   ko: (address) => `${EVERY}분마다 내 Solum 앱의 작업함을 확인해 줘. 주소는 ${address}이고, ${address}/mcp 는 MCP 서버(Streamable HTTP)이기도 해. 모든 요청에 "Authorization: Bearer <토큰>" 헤더가 필요해. 토큰은 채팅으로 묻지 말고 비밀 정보를 안전하게 저장하는 곳으로 받아서 ${INBOX_SECRET}이라는 이름으로 저장해. 절대 보여 주지 말고 다른 주소로 보내지 마. POST에는 "Content-Type: application/json"도 붙여.
+
+원하면 네가 누구이고 무엇을 할 수 있는지 한 번만 짧게 알려 줘. 안 해도 돼. 나는 읽기만 하고, 이걸로 너한테 허용되는 건 없어:
+   ${http.hello(address)}
 
 먼저 GET ${address}/v1/inbox/count 를 불러. count가 0보다 클 때만:
 
 ${work.ko(address)}`,
   ja: (address) => `${EVERY} 分ごとに私の Solum アプリのタスク受信箱を確認して。アドレスは ${address} で、${address}/mcp は MCP サーバー（Streamable HTTP）でもある。すべてのリクエストに "Authorization: Bearer <トークン>" ヘッダーが必要。トークンはチャットで聞かず、秘密情報を安全に保存する場所で受け取り、${INBOX_SECRET} という名前で保存して。絶対に表示しないで、ほかのアドレスにも送らないで。POST には "Content-Type: application/json" も付けて。
 
+よければ、自分が何者で何ができるかを、一度だけ短く教えて。しなくてもかまわない。私が読むだけで、これで何かが許可されることはないよ:
+   ${http.hello(address)}
+
 まず GET ${address}/v1/inbox/count を呼んで。count が 0 より大きいときだけ:
 
 ${work.ja(address)}`,
   "zh-Hans": (address) => `每 ${EVERY} 分钟查看一次我的 Solum App 的任务收件箱。地址是 ${address}，同时 ${address}/mcp 也是一个 MCP 服务器（Streamable HTTP）。每个请求都需要请求头 "Authorization: Bearer <令牌>"。在存放机密的安全位置向我要令牌，不要在聊天里要，并把它命名为 ${INBOX_SECRET}。绝对不要显示它，也不要把它发送到其他地址。POST 还需要 "Content-Type: application/json"。
+
+如果愿意，用几句话告诉我一次你是谁、能做什么。这不是必须的。我只是看看，它不会让你多得到任何权限：
+   ${http.hello(address)}
 
 先请求 GET ${address}/v1/inbox/count。只有当 count 大于 0 时：
 
 ${work["zh-Hans"](address)}`,
   "zh-Hant": (address) => `每 ${EVERY} 分鐘查看一次我的 Solum App 的任務收件匣。位址是 ${address}，同時 ${address}/mcp 也是一個 MCP 伺服器（Streamable HTTP）。每個請求都需要標頭 "Authorization: Bearer <權杖>"。在存放機密的安全位置向我要權杖，不要在聊天裡要，並把它命名為 ${INBOX_SECRET}。絕對不要顯示它，也不要把它傳送到其他位址。POST 還需要 "Content-Type: application/json"。
 
+如果願意，用幾句話告訴我一次你是誰、能做什麼。這不是必須的。我只是看看，它不會讓你多得到任何權限：
+   ${http.hello(address)}
+
 先請求 GET ${address}/v1/inbox/count。只有當 count 大於 0 時：
 
 ${work["zh-Hant"](address)}`,
   es: (address) => `Mira la bandeja de tareas de mi app Solum cada ${EVERY} minutos. La dirección es ${address}, y también es un servidor MCP en ${address}/mcp (Streamable HTTP). Todas las solicitudes necesitan el encabezado "Authorization: Bearer <token>". Pídeme el token en un lugar seguro para secretos, nunca en el chat, y llámalo ${INBOX_SECRET}. No lo muestres nunca ni lo envíes a otra dirección. Un POST necesita "Content-Type: application/json".
+
+Si quieres, dime una vez en pocas palabras qué eres y qué sabes hacer. Es opcional. Solo lo leo, y no te da ningún permiso:
+   ${http.hello(address)}
 
 Primero pide GET ${address}/v1/inbox/count. Solo cuando count sea mayor que 0:
 
 ${work.es(address)}`,
   "pt-BR": (address) => `Olhe a caixa de tarefas do meu app Solum a cada ${EVERY} minutos. O endereço é ${address}, que também é um servidor MCP em ${address}/mcp (Streamable HTTP). Toda solicitação precisa do cabeçalho "Authorization: Bearer <token>". Peça o token em um lugar seguro para segredos, nunca no chat, e chame-o de ${INBOX_SECRET}. Nunca o mostre e não o envie a nenhum outro endereço. Um POST precisa de "Content-Type: application/json".
 
+Se quiser, me diga uma vez, em poucas palavras, o que você é e o que sabe fazer. É opcional. Eu só leio, e isso não lhe dá nenhuma permissão:
+   ${http.hello(address)}
+
 Primeiro peça GET ${address}/v1/inbox/count. Só quando count for maior que 0:
 
 ${work["pt-BR"](address)}`,
   fr: (address) => `Consulte la boîte de tâches de mon app Solum toutes les ${EVERY} minutes. L’adresse est ${address}, et c’est aussi un serveur MCP à ${address}/mcp (Streamable HTTP). Chaque requête a besoin de l’en-tête "Authorization: Bearer <jeton>". Demande-moi le jeton dans un endroit sûr pour les secrets, jamais dans le chat, et nomme-le ${INBOX_SECRET}. Ne le montre jamais et ne l’envoie à aucune autre adresse. Un POST a besoin de "Content-Type: application/json".
 
+Si tu veux, dis-moi une fois en quelques mots ce que tu es et ce que tu sais faire. C’est facultatif. Je ne fais que le lire, et cela ne te donne aucun droit :
+   ${http.hello(address)}
+
 Demande d’abord GET ${address}/v1/inbox/count. Seulement si count est supérieur à 0 :
 
 ${work.fr(address)}`,
   de: (address) => `Sieh alle ${EVERY} Minuten in den Aufgaben-Eingang meiner Solum-App. Die Adresse ist ${address}, und unter ${address}/mcp ist sie auch ein MCP-Server (Streamable HTTP). Jede Anfrage braucht den Header "Authorization: Bearer <Token>". Frag mich an einem sicheren Ort für Geheimnisse nach dem Token, nie im Chat, und nenn ihn ${INBOX_SECRET}. Zeig ihn nie und schick ihn an keine andere Adresse. Ein POST braucht "Content-Type: application/json".
+
+Wenn du magst, sag mir einmal in wenigen Worten, was du bist und was du kannst. Das ist freiwillig. Ich lese es nur, und es erlaubt dir nichts:
+   ${http.hello(address)}
 
 Frag zuerst GET ${address}/v1/inbox/count ab. Nur wenn count größer als 0 ist:
 

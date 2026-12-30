@@ -8,6 +8,7 @@ import {pressed,timelineHomeKeys} from '../shortcuts'
 import {isImeEvent} from '../commandPalette'
 import {useCanonicalHome} from '../useCanonicalHome'
 import {useOverlayExchange} from '../useOverlayExchange'
+import {noteOverlayAsk} from '../overlayPlace'
 import {useI18n} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
 import {AllowCall,alwaysOf,ToolsUsed,type Decision} from './ChatTools'
@@ -113,6 +114,9 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       // in flight. Never submit a model/message/files different from the click.
       if(accepted.value.trim()!==clicked.value||accepted.modelId!==clicked.modelId||accepted.effort!==clicked.effort||JSON.stringify(accepted.attachmentIds)!==JSON.stringify(clicked.attachmentIds)){setFailure(t('The shared draft changed. Review it before sending.'));return}
       if(accepted.onDevice!==clicked.onDevice){setFailure(t('Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.'));return}
+      // Before the request, because the window can be gone when it is answered.
+      const now=latest.current.snapshot
+      noteOverlayAsk(workspaceKey,now?.conversation?.id??null,now?.turns.length??0)
       await api.askHome({message:accepted.value,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision})
     }catch(problem){if(alive.current)setFailure(errorMessage(problem))}
     finally{if(alive.current){await refresh();if(alive.current)setSending(false)}submitting.current=false}
@@ -126,7 +130,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {!ready&&<p role="status">{t('Loading…')}</p>}
       {!snapshot?.active&&currentExchange&&<div key={currentExchange.createdAt+':'+snapshot?.turns.length} className="timeline-conversation-turn">
         <div className="message-user whitespace-pre-wrap">{currentExchange.message}{currentExchange.files.map((file,index)=><div key={index} className="muted mt-1">{file.name}</div>)}</div>
-        <ChatAnswer answer={currentExchange} modelName={friendly} models={models} onReviewHome={expand}/>
+        <ChatAnswer answer={currentExchange} identity={identity} modelName={friendly} models={models} onReviewHome={expand}/>
       </div>}
       {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
       {snapshot?.active&&<div><p className="message-user whitespace-pre-wrap">{snapshot.active.message}</p><p role="status">{t(snapshot.active.phase==='waiting'?'Waiting for your approval':snapshot.active.phase==='interrupted'?'Interrupted':snapshot.active.phase==='cancelling'?'Stopping…':'Running…')}</p>

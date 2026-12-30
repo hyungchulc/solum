@@ -12,7 +12,7 @@ import { ForestReadGrants } from "../memory/forestGrants.js";
 import { SentLog } from "../models/sentLog.js";
 import { updateSettings } from "../settings/settings.js";
 import { AgentInbox, INBOX_KINDS, INBOX_LIMITS, InboxRefusal, publicAddress } from "./agentInbox.js";
-import { checkScript, INBOX_SECRET, setupText, tunnelCommands } from "./agentInboxSetup.js";
+import { checkScript, INBOX_SECRET, setupText, TEST_TASK, tunnelCommands } from "./agentInboxSetup.js";
 import { checkTunnels, TAILSCALE_APP } from "./tunnels.js";
 
 let dir: string, db: OneDb, inbox: AgentInbox, clock: number;
@@ -253,7 +253,7 @@ describe("a token", () => {
 
   it("is good no more after a restore, which also closes the inbox and takes back the open tasks", async () => {
     const { id, token } = add(), done = post(id, "Done"), claim = inbox.claim(id)!.claim;
-    inbox.reply(id, { claim, text: "Yes", status: "done" });
+    inbox.reply(id, { claim, text: "Yes", status: "done" }); inbox.hello(id, { about: "From before" }); inbox.setNote(id, "My note");
     const open = post(id, "Pay the rent");
     // The yes to a public address is none any more either.
     inbox.setDoor({ enabled: true, port: 40_000, url: "https://a.ts.net", funnel: { address: "https://a.ts.net" } });
@@ -264,7 +264,8 @@ describe("a token", () => {
     db = new OneDb({ workspaceDir: join(dir, "workspace") }); inbox = new AgentInbox(db, () => clock);
     expect(inbox.whose(token)).toBeNull();
     expect(inbox.door()).toEqual({ enabled: false, port: 47823, url: "" });
-    expect(inbox.agents()).toMatchObject([{ id, token: "restored", waiting: 0 }]);
+    expect(inbox.agents()).toMatchObject([{ id, token: "restored", waiting: 0, note: "My note" }]);
+    expect(inbox.agent(id)).not.toHaveProperty("hello");
     expect(inbox.task(open.id)).toMatchObject({ state: "cancelled", reason: "restored" });
     expect(inbox.task(done.id)).toMatchObject({ state: "done", answer: { text: "Yes" } });
   });
@@ -292,7 +293,65 @@ it("writes down each time that a task leaves, before it does, and that it arrive
   expect(inbox.task(task.id)!.state).toBe("done");
 });
 
+describe("what is known of an agent (#487)", () => {
+  const seen = (id: string) => { const { lastClaimAt, lastDoneAt } = inbox.agent(id)!; return [lastClaimAt, lastDoneAt]; };
+  const at = () => new Date(clock).toISOString();
+  const work = (id: string, status: "done" | "failed") => { const task = post(id), { claim } = inbox.claim(id)!; clock += 1_000; inbox.reply(id, { claim, text: "x", status }); return task.id; };
+
+  it("is what it has done with the token of now, also when the task is deleted, and nothing with a new token", () => {
+    const { id } = add(); expect(seen(id)).toEqual([undefined, undefined]);
+    // A question that finds nothing is no task, and a failure is no success.
+    inbox.claim(id); expect(seen(id)).toEqual([undefined, undefined]);
+    const from = at(); work(id, "failed"); expect(seen(id)).toEqual([from, undefined]);
+    const again = at(), done = work(id, "done"); expect(seen(id)).toEqual([again, at()]);
+    const success = at(); expect(inbox.forget(done)).toBe(true); expect(seen(id)).toEqual([again, success]);
+    // An answer that does not count proves nothing.
+    clock += 1_000; const late = post(id), { claim } = inbox.claim(id)!; inbox.cancel(late.id);
+    expect(code(() => inbox.reply(id, { claim, text: "x", status: "done" }))).toBe("claim_over"); expect(seen(id)[1]).toBe(success);
+    clock += 1_000; expect(inbox.renew(id)!.agent).not.toHaveProperty("lastDoneAt"); expect(seen(id)).toEqual([undefined, undefined]);
+    // Nor does it come back at the next start.
+    inbox = new AgentInbox(db, () => clock); expect(seen(id)).toEqual([undefined, undefined]);
+  });
+
+  it("is read from the tasks for an agent from before this was written down", () => {
+    const { id } = add(), other = add("Other"), from = at(); work(id, "done"); const success = at();
+    for (const column of ["last_claim_at", "last_done_at", "hello", "hello_at", "note"]) db.sqlite.exec(`ALTER TABLE inbox_agents DROP COLUMN ${column}`);
+    inbox = new AgentInbox(db, () => clock);
+    expect([seen(id), seen(other.id)]).toEqual([[from, success], [undefined, undefined]]);
+    expect(inbox.agent(id)).not.toHaveProperty("note"); inbox.hello(id, { about: "New" }); expect(inbox.agent(id)!.hello!.about).toBe("New");
+  });
+
+  it("keeps what an agent says about itself apart, short and only with its token, and allows it nothing for that", () => {
+    const { id, token } = add();
+    inbox.hello(id, { about: " A helper \0", can: ["search the web", "two\nlines"] });
+    expect(inbox.agent(id)!.hello).toEqual({ at: at(), about: "A helper", can: ["search the web", "two lines"] });
+    inbox.hello(id, { about: "Another" }); expect(inbox.agent(id)!.hello).toMatchObject({ about: "Another", can: [] });
+    const { about, can, canEach } = INBOX_LIMITS;
+    expect([{ about: " " }, { about: "x".repeat(about + 1) }, { about: "x", can: Array(can + 1).fill("y") }, { about: "x", can: ["y".repeat(canEach + 1)] }, { about: "x", can: [""] }].map((hello) => code(() => inbox.hello(id, hello)))).toEqual(["invalid", "too_long", "too_long", "too_long", "invalid"]);
+    expect(inbox.agent(id)!.hello!.about).toBe("Another");
+    expect([new ForestReadGrants(db).accessState(id).active, inbox.agent(id)!.name, inbox.count(id), inbox.whose(token)]).toEqual([false, "Pickle", 0, id]);
+    expect(inbox.renew(id)!.agent).not.toHaveProperty("hello");
+    inbox.hello(id, { about: "Again" }); expect(inbox.revoke(id)).not.toHaveProperty("hello"); expect(inbox.renew(id)!.agent).not.toHaveProperty("hello");
+  });
+
+  it("keeps the user's own note through a new token and gives it to no agent", () => {
+    const { id } = add(); expect(inbox.setNote(id, " Only public things ")!.note).toBe("Only public things");
+    post(id); const given = inbox.claim(id)!; expect(JSON.stringify([given, inbox.result(id, given.id)])).not.toContain("public things");
+    inbox.revoke(id); expect(inbox.renew(id)!.agent.note).toBe("Only public things");
+    expect(() => inbox.setNote(id, "x".repeat(INBOX_LIMITS.ownNote + 1))).toThrow(/at most 500/); expect(inbox.setNote(id, " ")).not.toHaveProperty("note"); expect(inbox.setNote("none", "x")).toBeNull();
+  });
+});
+
 describe("the text for the agent", () => {
+  it("tells only an agent of the user's own about hello, as something it can leave out, and has a test task for every language", () => {
+    for (const language of LANGUAGES) {
+      expect(setupText("other", language, "https://a.ts.net")).toContain("POST https://a.ts.net/v1/inbox/hello");
+      for (const kind of ["pickle", "muse"] as const) expect(setupText(kind, language, "https://a.ts.net")).not.toContain("hello");
+      expect(TEST_TASK[language].length).toBeGreaterThan(20);
+    }
+    expect(setupText("other", "en", "https://a.ts.net")).toContain("This is optional");
+  });
+
   const address = "https://my-mac.tail1234.ts.net";
   it("has the address and the name of the secret in every language, and asks for a yes before anything counts", () => {
     for (const kind of INBOX_KINDS) for (const language of LANGUAGES) {

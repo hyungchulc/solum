@@ -1,10 +1,11 @@
 import {spawn,type ChildProcessByStdio} from "node:child_process";
 import {createHash} from "node:crypto";
 import {constants,lstatSync,realpathSync,openSync,readSync,closeSync,fstatSync,type BigIntStats} from "node:fs";
-import {open,mkdtemp,chmod,unlink,rmdir,type FileHandle} from "node:fs/promises";
+import {open,chmod,unlink,rmdir,type FileHandle} from "node:fs/promises";
 import {dirname,join,resolve,sep,isAbsolute} from "node:path";
 import type {Readable,Writable} from "node:stream";
 import {AUDIO,RECORDING_LIMITS,wavHeader,TRANSCRIPT_LIMITS,getSettings,MeetingCompletion,NativeSpeechCompletion,SPEECH_FAILURES,SPOKEN,workspaceKey,type OneDb,type NativeSpeechOwner,type OwnedSpeechInput,type MeetingTranscriptSource,type MeetingTranscriptClaim,type MeetingCompletionStatus} from "@solum/core";
+import {makeSpeechCopy} from "./speechCopies.js";
 
 const HEADER=44,MAX_AUDIO=HEADER+RECORDING_LIMITS.seconds*AUDIO.bytesPerSecond,MAX_REPLY=2*1024*1024,MAX_REQUEST=8*1024;
 const FRAME=AUDIO.bytesPerSecond/10,LEAST=200,MOST=600,PAUSE=5;
@@ -130,11 +131,10 @@ export class DaemonSpeechOwner implements NativeSpeechOwner{
     if(!original.startsWith(root+sep))throw Error("Speech source unavailable.");
     const originalId=identity(regular(original,source.sizeBytes));
     // The default copy stays in this canonical workspace (not in uploads,
-    // backups or a shared system temp root). An interrupted run may leave
-    // plaintext; removal inventory lists the directory as uncertain, never
-    // authorizes deleting another run from its name alone.
+    // backups or a shared system temp root). A run that is cut off leaves it,
+    // and the next start removes exactly what its note proves: speechCopies.ts.
     const copyRoot=this.tempRoot===undefined?root:realpathSync(this.tempRoot);
-    const dir=await mkdtemp(join(copyRoot,".solum-speech-"));
+    const noted=await makeSpeechCopy(this.db,copyRoot),dir=noted.dir;
     const dirId=objectIdentity(lstatSync(dir,{bigint:true})),copy=join(dir,"recording.wav");
     let fileId:string|undefined;
     try{
@@ -145,7 +145,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner{
         if(identity(await originalFile.stat({bigint:true}))!==originalId)throw Error("Speech source changed.");
         const target=await open(copy,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
         try{
-          fileId=objectIdentity(await target.stat({bigint:true}));
+          fileId=objectIdentity(await target.stat({bigint:true}));await noted.made("recording.wav",target);
           const hash=createHash("sha256"),buffer=Buffer.alloc(256*1024);
           for(let pos=0;pos<source.sizeBytes;){
             signal.throwIfAborted();
@@ -206,7 +206,9 @@ export class DaemonSpeechOwner implements NativeSpeechOwner{
             child=undefined;
             resolve(abort.aborted?{version:1,status:"cancelled"}:timedOut?{version:1,status:"timedOut"}:invalid||code!==0||childSignal?failed():speechTerminal(Buffer.concat(output,bytes)));
           });
-          if(!ready())refuse();else owned.stdin.end(input);
+          // It is told where the sound is only when the note says who reads it. Without that, a start after a crash could not know.
+          try{if(owned.pid!==undefined&&ready())noted.helper(owned.pid);}catch{refuse();}
+          if(invalid||!ready())refuse();else owned.stdin.end(input);
         });
         return settled;
       };
@@ -232,7 +234,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner{
                 path=join(dir,"piece.wav");
                 const payload=Buffer.concat([wavHeader(length),sound.subarray(0,length)]),expected=createHash("sha256").update(payload).digest("hex");
                 const target=await open(path,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
-                try{pieceOwned={path,id:objectIdentity(await target.stat({bigint:true}))};await target.writeFile(payload);await target.sync();await target.chmod(0o400);}finally{await target.close();}
+                try{pieceOwned={path,id:objectIdentity(await target.stat({bigint:true}))};await noted.made("piece.wav",target);await target.writeFile(payload);await target.sync();await target.chmod(0o400);}finally{await target.close();}
                 const pieceId=identity(regular(path,payload.length));
                 const verified=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
                 try{
@@ -273,9 +275,11 @@ export class DaemonSpeechOwner implements NativeSpeechOwner{
             return {version:1,status:"transcribedPieces",lines,missing};
           }finally{await owned.close();}
         },
-        release:async()=>{released=true;stop();await settled;this.liveProgress=undefined;await removePiece();await removeOwned(dir,dirId,copy,fileId);}
+        release:async()=>{released=true;stop();await settled;this.liveProgress=undefined;
+          // What does not go now stays noted, so the next start looks at it again.
+          try{await removePiece();await removeOwned(dir,dirId,copy,fileId);noted.end(true);}catch(error){noted.end(false);throw error;}}
       };
-    }catch(error){await removeOwned(dir,dirId,copy,fileId).catch(()=>{});throw error;}
+    }catch(error){await removeOwned(dir,dirId,copy,fileId).then(()=>noted.end(true),()=>noted.end(false));throw error;}
   }
 }
 
