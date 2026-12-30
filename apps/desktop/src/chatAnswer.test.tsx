@@ -51,3 +51,16 @@ it('shows who answers with the chosen name and icon, and the model beside it',()
   expect(container.querySelector('.chat-answer-header')?.textContent).toBe('Claude')
   expect(screen.queryByRole('button',{name:'Ask again'})).toBeNull()
 })
+
+it('shows by the receipts of Solum who gave which part of a Task, who put it together, and the way to the record',()=>{
+  const open=vi.fn(),workers=[{role:'Prices',model:'claude/sonnet',place:'Claude',state:'done'},{role:'Reviews',model:'codex',place:'Codex',state:'unclear'}] as const
+  const step=(told:object)=>[{server:'Solum',tool:'task_results',input:{},outcome:'answered' as const,text:'',taskAnswer:{runId:'run',recordId:'task',title:'Compare hotels',workers:[...workers],...told}}]
+  const view=(told:object)=><ChatAnswer answer={homeTurnFixture('',{reply:'One answer',tools:step(told)})} modelName={name} onOpenRecord={open}/>
+  const {rerender,container}=render(view({model:'claude'})),receipt=screen.getByRole('region',{name:'Results of the Task'})
+  expect(within(receipt).getAllByRole('listitem').map(row=>row.textContent)).toEqual(['1. Prices Claude (claude/sonnet) · Done','2. Reviews Codex (codex) · Outcome uncertain'])
+  expect(receipt.textContent).toContain('Put together from the results of the workers by claude. It has not checked them.')
+  fireEvent.click(within(receipt).getByRole('button',{name:'Open task in One DB'}));expect(open).toHaveBeenCalledExactlyOnceWith('task')
+  expect(container.querySelector('.chat-answer-details')).toBeNull()
+  rerender(view({why:'no_answer'}))
+  expect(receipt.textContent).toContain('It is not asked again.');expect(receipt.textContent).not.toContain('Put together')
+})
