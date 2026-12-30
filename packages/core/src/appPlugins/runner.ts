@@ -35,6 +35,7 @@ const plugin = (await import(entry)).default;
 const work = {
   "command.run": ({ id }) => [own(plugin?.commands, id), (run) => run(solum)],
   "panel.open": ({ id }) => [own(plugin?.panels, id)?.open, (open) => open.call(own(plugin.panels, id), solum)],
+  "job.run": ({ id }) => [own(plugin?.jobs, id), (run) => run(solum)],
   "panel.action": ({ id, action }) => [own(plugin?.panels, id)?.action, (act) => act.call(own(plugin.panels, id), solum, action)],
 };
 const lines = createInterface({ input: process.stdin });

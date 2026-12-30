@@ -12,6 +12,7 @@ import { clearRestoredConnectors } from "../connectors/connectorStore.js";
 import { clearRestoredPickedDriveFiles } from "../connectors/pickedDriveFiles.js";
 import { clearRestoredConnectionGrants } from "../connectors/connectionGrants.js";
 import { clearRestoredCliPermissions } from "../models/cliPermissionStore.js";
+import { clearRestoredApiKeys } from "../models/apiKeys.js";
 import { refusalsIn, restorePermissions, type PermissionGrant } from "../security/permissions.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { McpToolChoice } from "../adapters/mcpServers.js";
@@ -31,6 +32,8 @@ import { INCOGNITO_KEY } from "../incognito/session.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { endRestoredDevices } from "../adapters/devices.js";
 import { restoreRights, rightsIn } from "../team/restore.js";
+import { APPLE_CONTACTS_KEY } from "../connectors/appleContacts.js";
+import { APPLE_NOTES_KEY } from "../connectors/appleNotes.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 import { DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, settingsIn } from "../settings/settings.js";
@@ -415,7 +418,8 @@ const textIn = (sqlite: DatabaseSync, key: string) => sqlite.prepare("SELECT val
 /** Nothing for one that cannot be read. */
 const setting = (sqlite: DatabaseSync, key: string): unknown => { try { return JSON.parse(textIn(sqlite, key) ?? "null"); } catch { return null; } };
 const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
-const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
+/** Without those of app plugins, which are gone after a restore until the user has looked at the plugin again. */
+const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1 AND type <> 'app_plugin'").all().map((row) => row.id as string);
 
 /**
  * What reaches beyond a workspace, decides about its backups, was refused in it, or lets somebody else in. A value that cannot be read
@@ -543,11 +547,14 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     clearRestoredPickedDriveFiles(sqlite);
     clearRestoredConnectionGrants(sqlite);
     clearRestoredCliPermissions(sqlite);
+    clearRestoredApiKeys(sqlite);
     endRestoredDevices(sqlite);
     switchOffRestoredPlugins(sqlite);
     restoreRights(sqlite, now.rights);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
+    // Nothing of Apple Notes is read again before the user has connected it and chosen folders, and nobody is looked up in Apple Contacts.
+    for (const key of [APPLE_NOTES_KEY, APPLE_CONTACTS_KEY]) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
     // Automatic meeting completion needs a fresh local opt-in after every restore.
     // Explicit Off is essential now that a new workspace defaults to local completion.
     sqlite.prepare("INSERT INTO settings (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")

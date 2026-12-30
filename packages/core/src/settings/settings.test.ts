@@ -118,6 +118,13 @@ describe("settings", () => {
     expect(storedKeys()).toEqual([]);
   });
 
+  it("keeps how One DB opens, as a table until the user says otherwise, and takes no view that is not there", () => {
+    expect(defaults.general.defaultRecordView).toBe("Table");
+    for (const defaultRecordView of ["Board", "last"] as const) expect(updateSettings(db, { general: { defaultRecordView } }).general.defaultRecordView).toBe(defaultRecordView);
+    expect(() => updateSettings(db, { general: { defaultRecordView: "Dashboard" as never } })).toThrow("general.defaultRecordView");
+    expect(getSettings(db).general.defaultRecordView).toBe("last");
+  });
+
   it("refuses the whole change when nothing obeys one of the settings yet", () => {
     expect(() => updateSettings(db, { appearance: { theme: "dark" }, models: { openaiAuthMode: "chatgpt-oauth" } })).toThrow("models.openaiAuthMode cannot be changed yet");
     expect(getSettings(db)).toEqual(defaults);

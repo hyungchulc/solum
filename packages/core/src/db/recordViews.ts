@@ -8,7 +8,10 @@ export const VIEW_GROUPS = ["status", "priority", "type"] as const;
 const TYPES: readonly RecordType[] = ["task", "event", "note", "project", "artifact", "capture", "dashboard"];
 const STATUSES: readonly RecordStatus[] = ["inbox", "todo", "in_progress", "done", "archived"];
 const PRIORITIES = ["low", "medium", "high"] as const;
-const FIELDS = ["title", "type", "status", "priority", "dueAt", "tags", "attachments"] as const;
+const FIELDS = ["title", "type", "status", "priority", "dueAt", "tags", "attachments", "source"] as const;
+/** Who or what has made a record. See `madeBy`. */
+export const RECORD_SOURCES = ["you", "chat", "device", "calendar", "agent", "plugin", "screen", "import", "example", "other"] as const;
+export type RecordMaker = (typeof RECORD_SOURCES)[number];
 export type SortField = (typeof FIELDS)[number] | `property:${string}`;
 
 /** Everything about how One DB shows records. An empty text stands for no filter. */
@@ -18,6 +21,8 @@ export interface RecordViewSpec {
   type: RecordType | "";
   status: RecordStatus | "";
   priority: OneDbRecord["priority"] | "";
+  /** Who or what has made it. */
+  source: RecordMaker | "";
   /** A record must have all of them. */
   tags: string[];
   bookmarked: boolean;
@@ -32,7 +37,7 @@ export interface RecordViewSpec {
 }
 
 export const DEFAULT_VIEW: Readonly<RecordViewSpec> = Object.freeze({
-  mode: "Table", text: "", type: "", status: "", priority: "", tags: [], bookmarked: false, due: "any", properties: [], sort: null, group: "status",
+  mode: "Table", text: "", type: "", status: "", priority: "", source: "", tags: [], bookmarked: false, due: "any", properties: [], sort: null, group: "status",
 });
 
 const oneOf = <T extends string>(all: readonly T[]) => (value: unknown): value is T => all.includes(value as T);
@@ -44,6 +49,7 @@ const checks: { [K in keyof RecordViewSpec]: (value: unknown) => boolean } = {
   type: oneOf(["", ...TYPES]),
   status: oneOf(["", ...STATUSES]),
   priority: oneOf(["", ...PRIORITIES]),
+  source: oneOf(["", ...RECORD_SOURCES]),
   tags: (value) => Array.isArray(value) && value.length <= 20 && value.every((tag) => isText(tag) && tag.trim() !== ""),
   bookmarked: (value) => typeof value === "boolean",
   due: oneOf(VIEW_DUE),
@@ -102,6 +108,26 @@ export function propertyText(value: unknown): string {
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
+/**
+ * Who or what has made a record, from what each of them writes into it. The provenance comes first, because no change of a record can
+ * move that, and the user can give a record of their own a property of any name. Nothing is stored for this.
+ */
+export function madeBy({ id, provenance, properties }: Pick<OneDbRecord, "id" | "provenance" | "properties">): { source: RecordMaker; name?: string } {
+  const from = (source: RecordMaker, name?: unknown) => ({ source, ...(typeof name === "string" && name.trim() && { name: name.trim() }) });
+  switch (provenance) {
+    // A phone sends what the user has written there, and the id says that it came from there.
+    case "user_direct": return id.startsWith("device-") && properties.device ? from("device", properties.device) : properties.taskAdmissionId ? from("chat") : from("you");
+    case "agent_service": return from("agent", properties.agent);
+    case "web": return properties.calendarEvent || properties.calendarTask ? from("calendar", properties.calendar) : from("other");
+    case "tool_output": return properties.plugin ? from("plugin", properties.plugin) : from(properties.demo ? "example" : "other");
+    case "ocr": return properties.source === "solum-native-screen" ? from("screen", properties.appName) : from("import", properties.source === "reprise" ? "Reprise" : undefined);
+    case "file": return from("import");
+    // The user has ticked it in the summary of a meeting. Only its words are of others.
+    case "meet": return from(properties.meetingTodo ? "you" : "other");
+    default: return from("other");
+  }
+}
+
 const RANKS: Partial<Record<SortField, readonly string[]>> = { priority: PRIORITIES, status: STATUSES };
 
 function sortText(record: OneDbRecord, field: SortField): string {
@@ -111,6 +137,10 @@ function sortText(record: OneDbRecord, field: SortField): string {
   if (field === "dueAt") {
     const date = record.dueAt ?? record.startAt;
     return date ? String(moment(date).at) : "";
+  }
+  if (field === "source") {
+    const { source, name = "" } = madeBy(record);
+    return `${RECORD_SOURCES.indexOf(source)} ${name}`;
   }
   const value = record[field as "title" | "type" | "status" | "priority"];
   return RANKS[field] ? String(RANKS[field].indexOf(value)) : value;
@@ -134,6 +164,7 @@ export function applyView(records: readonly OneDbRecord[], view: RecordViewSpec,
   const same = (a: string, b: string) => plain(a.trim()) === plain(b.trim());
   const shown = records.filter((record) =>
     (!view.type || record.type === view.type) && (!view.status || record.status === view.status) && (!view.priority || record.priority === view.priority)
+    && (!view.source || madeBy(record).source === view.source)
     && (!view.bookmarked || !!record.bookmarkedAt)
     && view.tags.every((tag) => record.tags.some((own) => same(own, tag)))
     && view.properties.every(({ name, value }) => {

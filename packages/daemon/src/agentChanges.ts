@@ -29,7 +29,7 @@ interface Change {
   /** With what it is about as that is now. Nothing when it is so already. Throws when it cannot be done at all. It waits for nothing, so that it can be read in the transaction that makes the change. */
   shown(ctx: SolumContext, input: never): AgentChange | undefined;
   /** In the transaction of the yes. */
-  make?(ctx: SolumContext, input: never): object;
+  make?(ctx: SolumContext, input: never, agent?: string): object;
   /** What takes longer than a transaction can. It has to call `take` in the one in which it begins. */
   start?(ctx: SolumContext, input: never, take: () => void): Promise<object>;
   /** How long the same call hears that it is done, and does nothing again. */
@@ -44,7 +44,8 @@ const CHANGES: Record<string, Change> = {
   db_create_record: {
     action: "create_record", keepMs: DAY, target: () => "create_record",
     shown: (_ctx, record: Omit<CreateRecordInput, "provenance">) => ({ kind: "record", record }),
-    make: ({ db }, record: Omit<CreateRecordInput, "provenance">) => ({ record: db.createRecord({ ...record, provenance: "agent_service" }) }),
+    // With the name that the agent gave itself, as the user has seen it in the question. What it asks for can hold no properties of its own.
+    make: ({ db }, record: Omit<CreateRecordInput, "provenance">, agent) => ({ record: db.createRecord({ ...record, provenance: "agent_service", ...(agent && { properties: { agent } }) }) }),
     idOf: ({ record }: { record: OneDbRecord }) => record.id,
     again: ({ db }, id) => ({ record: db.getRecord(id!) }),
   },
@@ -52,7 +53,7 @@ const CHANGES: Record<string, Change> = {
     action: "run_job", keepMs: HOUR, target: ({ jobId }: { jobId: string }) => `run_job:${jobId}`,
     shown: ({ scheduler }, { jobId }: { jobId: string }) => {
       const now = scheduler.jobNow(jobId);
-      if (!now) throw new Error("Unknown scheduler job: " + jobId);
+      if (!now || now.job.type === "app_plugin") throw new Error("Unknown scheduler job: " + jobId);
       const { job: { id, type, name, description, enabled, owner }, version } = now;
       if (!enabled || owner !== "solum_daemon") throw told(Error, "Job is disabled or has an external owner");
       return { kind: "job", job: { id, type, name, description }, ...(version !== undefined && { version }) };
@@ -157,7 +158,7 @@ export async function answerAsk(ctx: SolumContext, id: string, body: Input): Pro
   };
   const done = (output: object) => asks.end(id, "done", change.keepMs, change.idOf?.(output as never));
   if (answer === "refuse") db.transaction(() => { take(); asks.end(id, "refused", DAY); });
-  else if (change.make) db.transaction(() => { take(); done(change.make!(ctx, input)); });
+  else if (change.make) db.transaction(() => { take(); done(change.make!(ctx, input, row.agent)); });
   else try {
     done(await change.start!(ctx, input, take));
   } catch (error) {
