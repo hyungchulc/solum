@@ -29,7 +29,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, sessio
   const setByItself = (on: boolean) => setAllowed(on ? terms : undefined)
   // The same for what the model may get besides, or do. Another model or another session begins without it, and so does coming back.
   const [recordsFor, setRecordsFor] = useState<string>(), [webFor, setWebFor] = useState<string>(), [toolsFor, setToolsFor] = useState<string>()
-  const canSearch = !onDevice && WEB_MODELS.includes(modelId)
+  const canSearch = !onDevice && WEB_MODELS.includes(modelId.split('/')[0]!)
   const canRead = session?.reads !== false, records = heard.step !== 'off' && canRead && recordsFor === terms, web = heard.step !== 'off' && canSearch && webFor === terms
   const offered = useMyTools('meeting', looking), toolTerms = JSON.stringify([terms, offered.grant]), canUseTools = !session && !onDevice && !!offered.names.length && modelId !== 'solum-local', tools = heard.step !== 'off' && canUseTools && toolsFor === toolTerms
   /** The call that waits for the user, and what ends the waiting. */

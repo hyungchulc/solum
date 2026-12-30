@@ -1,7 +1,8 @@
 import { BookOpen, Plug, Trees } from 'lucide-react'
 import type { Bootstrap } from '../api'
 import { useI18n } from '../i18n'
-import { StatusPill, memoryNames } from './ui'
+import { MemoryAbout } from './MemoryAbout'
+import { Disclosure, StatusPill, memoryNames } from './ui'
 
 type CatalogProps = Pick<Bootstrap,'memoryStatuses'|'activeMemorySystem'>
 
@@ -29,6 +30,7 @@ export function RegisteredMemoryCatalog({memoryStatuses,activeMemorySystem}:Cata
           {kind===activeMemorySystem && <span className="chip">{t('Active memory')}</span>}
           {readOnly && <span className="chip">{t('Read only')}</span>}
           <StatusPill tone={unavailable?'warning':'neutral'}>{t(unavailable?'Unavailable':'Available')}</StatusPill>
+          <div className="basis-full"><Disclosure title={t('What {name} can do',{name:label})}><MemoryAbout about={status.about} label={t('What {name} can do',{name:label})}/></Disclosure></div>
         </article>
       })}
       {!memoryStatuses.length && <p className="muted">{t('No registered memory systems were reported.')}</p>}

@@ -3,6 +3,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Folder, Link2, Pencil, Plus } 
 import { type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
+import { isImeEvent } from '../commandPalette'
 import { pressed } from '../shortcuts'
 import { CopyButton, Markdown } from './Markdown'
 import { layers } from './memoryLayers'
@@ -43,7 +44,6 @@ const draftOf = (workspace:string,instance:string,{path,content,seen}:Pick<Memor
   const text = content.replace(/\r\n/g,'\n')
   return {workspace,instance,path,text,base:text,seen,crlf:text!==content&&!/(^|[^\r])\n/.test(content)}
 }
-const composes = (event:KeyboardEvent) => event.nativeEvent.isComposing||event.keyCode===229
 const nameOf = (path:string) => path.split('/').pop()!.replace(/\.md$/,'')
 const shifted = (day:string,days:number) => { const date = new Date(day+'T00:00:00Z'); date.setUTCDate(date.getUTCDate()+days); return date.toISOString().slice(0,10) }
 
@@ -266,7 +266,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
           {draft ? preview ? <article><Markdown text={draft.text} pages={{links:page?.links??[]}}/></article>
             : <textarea className="field memory-editor" autoFocus spellCheck={false} readOnly={saving} aria-label={t('Markdown source of {path}',{path:draft.path})} value={draft.text}
                 onChange={event=>setDraft({...draft,text:event.target.value})} onKeyDown={event=>{
-                  if (composes(event)) return
+                  if (isImeEvent(event)) return
                   if (pressed(event,'savePage')) {event.preventDefault();saveDraft()}
                   if (pressed(event,'stopEditing')) {event.preventDefault();stop()}
                 }}/>

@@ -133,6 +133,18 @@ fn generation(window: &WebviewWindow) -> Option<u64> {
 pub fn owns(window: &WebviewWindow) -> bool {
     window.label() == LABEL && generation(window).is_some_and(|g| PRESENTATION.owns(g))
 }
+/// On the screen for the person now, and not opening or closing.
+pub fn presented(window: &WebviewWindow) -> bool {
+    owns(window) && !preparing(window) && !closing(window) && window.is_visible().unwrap_or(false)
+}
+/// Main thread, right before a native question about something in this window.
+/// The question takes the focus, and losing it would close the window behind
+/// it. Whatever takes the focus after the question closes it as usual.
+pub fn keep_open_for_review(window: &WebviewWindow) {
+    if window.label() == LABEL {
+        FOCUSED.with(|v| v.set(false));
+    }
+}
 pub fn quick_ask_generation(window: &WebviewWindow) -> Option<u64> {
     let g = generation(window)?;
     (owns(window)
@@ -234,7 +246,7 @@ fn forget_previous(restore: bool) {
     });
 }
 
-fn overlay_spaces(window: &WebviewWindow) -> Result<(), String> {
+pub(crate) fn overlay_spaces(window: &WebviewWindow) -> Result<(), String> {
     let ns = window.ns_window().map_err(|_| "Timeline unavailable")?;
     if ns.is_null() {
         return Err("Timeline unavailable".into());
@@ -248,6 +260,23 @@ fn overlay_spaces(window: &WebviewWindow) -> Result<(), String> {
             ns,
             sel_registerName(b"setCollectionBehavior:\0".as_ptr().cast()),
             1 | (1 << 6) | (1 << 8),
+        );
+    }
+    Ok(())
+}
+/// Shows a window above the others and leaves the keys with the application that has them. Tauri's `show` is
+/// makeKeyAndOrderFront, which would give this window the keys the next time Solum comes forward.
+pub(crate) fn front_without_focus(window: &WebviewWindow) -> Result<(), String> {
+    let ns = window.ns_window().map_err(|_| "Window unavailable")?;
+    if ns.is_null() {
+        return Err("Window unavailable".into());
+    }
+    // On the main thread, like every caller of overlay_spaces.
+    unsafe {
+        let call: unsafe extern "C" fn(Obj, Obj) = std::mem::transmute(objc_msgSend as *const ());
+        call(
+            ns,
+            sel_registerName(b"orderFrontRegardless\0".as_ptr().cast()),
         );
     }
     Ok(())

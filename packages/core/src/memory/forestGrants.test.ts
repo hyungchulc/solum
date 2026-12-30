@@ -470,7 +470,40 @@ describe("restore, export and sync", () => {
       expect(Object.hasOwn(EXPORTED, table), table).toBe(false);
     }
     // The same check sync/contents.test.ts and transfer/exportAll.test.ts make over every table of the database.
-    const tables = db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'forest_read_%'").all().map(({ name }) => name as string);
-    expect(tables).toEqual(["forest_read_grants", "forest_read_prompts"]);
+    const tables = () => db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'forest_read_%'").all().map(({ name }) => name as string);
+    // A look makes no table, and everything is closed without one. The first ask makes both.
+    expect([store.list(), store.listPrompts(), store.get("pickle"), store.promptOf("pickle"), store.promptStatus("pickle"), store.accessState("pickle"), store.canRead("pickle", page("02-ltm/a.md"))])
+      .toEqual([[], [], undefined, undefined, { show: true }, { active: false, state: "missing" }, false]);
+    expect([store.enable("pickle"), store.disable("pickle"), store.revoke("pickle"), store.revokeAll(), store.reopenPrompt("pickle")]).toEqual([false, false, false, 0, false]);
+    expect(tables()).toEqual([]);
+    store.requestPrompt("pickle");
+    expect(tables()).toEqual(["forest_read_grants", "forest_read_prompts"]);
+  });
+});
+
+describe("what is asked about", () => {
+  it("is no name that looks like a key or a folder of the user, because the app does not show one", () => {
+    for (const name of ["sk-abcdefgh1234", "/Users/somebody/agent", "/home/somebody", "ghp_abcdefgh1234", "x".repeat(121)]) {
+      expect(store.requestPrompt(name), name).toEqual({ show: false, blockedBy: "name" });
+    }
+    expect(store.listPrompts()).toEqual([]);
+    // A word that only ends like the start of a key is one of these names.
+    expect(["task-scheduler", "desk-assistant", "피클"].map((name) => store.requestPrompt(name).show)).toEqual([true, true, true]);
+  });
+
+  it("is no more than twenty agents at once, and goes on when one is answered", () => {
+    for (let i = 0; i < 20; i++) expect(store.requestPrompt(`agent ${i}`).show).toBe(true);
+    expect(store.requestPrompt("one more")).toEqual({ show: false, blockedBy: "full" });
+    expect(store.requestPrompt("agent 3")).toMatchObject({ show: false, blockedBy: "asked" });
+    store.declinePrompt("agent 3");
+    expect(store.requestPrompt("one more").show).toBe(true);
+  });
+
+  it("ends with a revoke, also of an agent that never had a permission, and a no stays", () => {
+    store.requestPrompt("removed");
+    expect(store.revoke("removed")).toBe(false);
+    expect(store.listPrompts()).toEqual([]);
+    store.declinePrompt("refused"); store.revoke("refused");
+    expect(store.promptOf("refused")?.state).toBe("declined");
   });
 });
