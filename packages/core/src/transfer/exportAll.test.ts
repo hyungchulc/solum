@@ -32,6 +32,7 @@ import { Harness } from "../models/harness.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
 import { PermissionStore } from "../security/permissions.js";
 import { SentLog } from "../models/sentLog.js";
+import { QuickWriteHistory } from "../capture/quickWriteModel.js";
 import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
 import { NativeCaptureWriter } from "../reprise/nativeCaptureWriter.js";
@@ -92,6 +93,8 @@ async function everything() {
   void new CliPermissionStore(db);
   void new TaskRoutingStore(db);
   void new WorkspaceLayoutStore(db);
+  // Its table comes with the first entry.
+  const written = new QuickWriteHistory(db); written.add({ kind: "write", app: "Invented", request: "", result: "invented" }); written.clear();
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
   new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new AnswerEvalCases(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);

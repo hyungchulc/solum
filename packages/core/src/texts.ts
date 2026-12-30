@@ -465,6 +465,13 @@ export const ERROR_TEXTS = [
   "Solum Local cannot translate. Choose another model.",
   "Solum Local cannot answer this. Choose another model.",
   "What was said has words that you have excluded, so nothing was sent.",
+  // Quick write. See capture/quickWriteModel.ts.
+  "Quick write is off. Turn it on in Settings, under General.",
+  "Quick write leaves this app alone, because it is on your list of apps that Solum stays out of.",
+  "What you have said, typed or selected has words that you exclude, so nothing was sent.",
+  "What you selected is too long for Quick write. Select at most {count} characters.",
+  "There is nothing to write about. Say or type what you want, or select some text first.",
+  "This is a shortcut of Quick write. Choose another one.",
   "This is the shortcut of the answers in a meeting. Choose another one.",
   // capture
   "The due date must be a day, such as 2026-12-31.",

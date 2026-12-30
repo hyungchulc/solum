@@ -138,6 +138,15 @@ describe("settings", () => {
     expect(["general.voiceLanguage", "general.voiceSendOnRelease", "general.voiceElsewhere"].filter(isAgentWritable)).toEqual([]);
   });
 
+  it("keeps Quick write off and every text of a model in sight until the user says otherwise, with keys of its own", () => {
+    expect(defaults.general).toMatchObject({ quickWrite: false, quickWriteCleanUp: false, quickWritePreview: "always" });
+    expect(settingPaths(defaults).filter((path) => path.startsWith("general.quickWrite")).filter(isAgentWritable)).toEqual([]);
+    expect(() => updateSettings(db, { general: { quickWritePreview: "never" } })).toThrow("must be one of");
+    expect(() => updateSettings(db, { general: { quickWriteAskShortcut: defaults.general.quickCaptureShortcut } })).toThrow("shortcut of quick capture");
+    expect(() => updateSettings(db, { general: { quickWriteAskShortcut: defaults.general.quickWriteTypeShortcut } })).toThrow("shortcut of Quick write");
+    expect(() => updateSettings(db, { general: { globalShortcut: defaults.general.quickWriteDictateShortcut } })).toThrow("shortcut of Quick write");
+  });
+
   it("merges per-task choices and replaces lists", () => {
     const next = mergeSettings(defaults, { models: { taskOverrides: { coding: "claude" }, providerPriority: ["claude"], monthlyBudgetUsd: 12.5 } });
     expect(next.models).toMatchObject({ taskOverrides: { chat: "", coding: "claude" }, providerPriority: ["claude"], monthlyBudgetUsd: 12.5 });

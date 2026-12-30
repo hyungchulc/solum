@@ -92,6 +92,13 @@ describe("privacy at a glance", () => {
     expect(privacySummaryLine(on, "en")).toContain("such as Apple or Google");
   });
 
+  it("says what a model gets from Quick write, only while that is on", () => {
+    expect(keyed(buildPrivacySummary(input()))["can-leave.quick-write"]).toBeUndefined();
+    const on = keyed(buildPrivacySummary(input({ settings: withSettings((s) => { s.general.quickWrite = true; }) })))["can-leave.quick-write"]!;
+    expect(on).toMatchObject({ group: "can-leave", tag: "optional", setting: "general.quickWrite" });
+    expect(privacySummaryLine(on, "en")).toContain("Dictation alone goes to no model");
+  });
+
   it("shows a changed setting without a restart", () => {
     const settings = withSettings((s) => {
       s.advanced.dataRetentionDays = 14;

@@ -118,6 +118,10 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ...["privacy.homeLocalOnly", "privacy.privateMode", "privacy.privateLocalOnly"].flatMap((path) => [[path, true, false, true], [path, false, true, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
   // The sound of voice input goes away, and what was said goes out unread, only where the user has it so now.
   ...["privacy.homeWebSearch", "models.autoTaskProposals", "general.voiceElsewhere", "general.voiceSendOnRelease"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
+  // Quick write hears, reads and writes in other apps, so no restore switches it on, also where it is on now.
+  ...[[true, true], [true, false], [false, true]].map(([backup, now]) => ["general.quickWrite", backup, now, false] as [string, unknown, unknown, unknown]),
+  ...["general.quickWriteCleanUp", "general.quickWriteContext", "general.quickWriteHistory"].flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
+  ["general.quickWritePreview", "long", "always", "always"], ["general.quickWritePreview", "always", "long", "always"], ["general.quickWritePreview", "long", "long", "long"], ["general.quickWriteAskShortcut", "Control+Alt+J", "Control+Alt+K", "Control+Alt+J"],
   ["privacy.privateNames", ["Old", "Both"], ["Both", "New"], ["Both", "New", "Old"]], ["privacy.privateNames", [], ["New"], ["New"]],
 ];
 
