@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { McpServers } from "../adapters/mcpServers.js";
@@ -18,6 +18,7 @@ import { RecordSearch } from "../db/recordSearch.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
+import { DueReminders } from "../reminders/due.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
 import { CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, removeOldBackups, verifyBackup, type BackupManifest, type BackupSummary } from "./backup.js";
 import { encryptBackups } from "./encryption.js";
@@ -475,6 +476,20 @@ describe("a restore", () => {
     await cancelRestore(workspace);
     expect(restoreStatus(workspace)).toBeNull();
     expect(db.getRecord("then")).not.toBeNull();
+  });
+
+  it("tells nothing of what came due since the backup, and what is ahead", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-02T10:00:00Z") });
+    try {
+      const task = (title: string, dueAt: string) => db.createRecord({ type: "task", title, dueAt, provenance: "user_direct" });
+      task("Told then", "2030-01-02T12:00:00.000Z"); task("Ahead", "2030-01-05T12:00:00.000Z");
+      new DueReminders(db).look();
+      const { name } = await createBackup(db, folder);
+      vi.setSystemTime(new Date("2030-01-04T10:00:00Z"));
+      await prepareRestore(db, folder, name);
+      expect(await restart()).toMatchObject({ done: true });
+      expect(new DueReminders(db).look()).toEqual({ notices: [], nextAt: "2030-01-05T12:00:00.000Z" });
+    } finally { vi.useRealTimers(); }
   });
 
   it("can be taken back before the start", async () => {
