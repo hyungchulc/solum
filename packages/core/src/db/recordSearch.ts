@@ -55,6 +55,8 @@ export interface RecordSearchHit {
   /** When it happened: the start, else the due date, else when it was saved. */
   at: string;
   app?: string;
+  /** Of a task that repeats. */
+  repeats?: true;
   /** The part of the text that says most about the query, or its start when `inText` is false. */
   excerpt: string;
   /** False when the words are only in the title, the app or a tag. */
@@ -236,7 +238,7 @@ export class RecordSearch {
 
   private describe(query: string, found: readonly (readonly [string, number])[]): RecordSearchHit[] {
     const select = this.db.sqlite.prepare(
-      `SELECT r.id, r.type, r.title, r.body, ${HAPPENED} AS at, json_extract(r.properties, '$.appName') AS app FROM records r WHERE r.id = ?`,
+      `SELECT r.id, r.type, r.title, r.body, ${HAPPENED} AS at, json_extract(r.properties, '$.appName') AS app, r.repeats FROM records r WHERE r.id = ?`,
     );
     return found.flatMap(([id, score]) => {
       const row = select.get(id);
@@ -249,6 +251,7 @@ export class RecordSearch {
         title: row.title as string,
         at: row.at as string,
         ...(row.app !== null && { app: String(row.app) }),
+        ...(row.repeats !== null && { repeats: true as const }),
         excerpt: excerptAround(text, best?.at ?? 0),
         inText: best !== undefined,
         ...(best && { line: best.line + 1 }),
