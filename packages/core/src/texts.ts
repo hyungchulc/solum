@@ -754,6 +754,7 @@ export const ERROR_TEXTS = [
   "It is still allowed, or was allowed again at the same moment. Look at it again.",
   "It has changed since you saw it, so it was not taken back. Look at it again.",
   "This does not wait any more, so nothing was done.",
+  "This was not answered in time, so nothing was done. It is under “Not answered in time”, where you can let the agent ask again.",
   "It has changed since you saw it, so nothing was done. Look at it again.",
   "Job is not started any more, because Solum is closing.",
   "Only for the exact call that was shown can a tool that acts be allowed without a question.",

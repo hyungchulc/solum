@@ -12,7 +12,7 @@ import { modelUpdatePolicy } from "./models/modelUpdateCatalog.js";
 import { foundModels, MODEL_UPDATES_FILE, readModelUpdatesFile, type FoundModels } from "./models/modelUpdates.js";
 import { isOnce } from "./scheduler/cron.js";
 import { OwnJobs } from "./scheduler/ownJobs.js";
-import { AgentAsks } from "./security/agentAsks.js";
+import { AGENT_ASK_LIMITS, AgentAsks } from "./security/agentAsks.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, RunLate, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
@@ -42,7 +42,7 @@ export type Notice = {
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
   | { kind: "eval_low"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
   | { kind: "case_failed"; run: string; job: Pick<SchedulerJob, "id" | "type" | "name">; failed: number; cases: number }
-  | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
+  | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true; /** So many got no answer in time. `agent` and `tool` are those of the last one, `agent` only when all are by the same. */ expired?: number }
   | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
@@ -188,11 +188,18 @@ export class Notices {
     return [{ id: `stop:${stop.id}`, kind: "stopped", at: stop.at, work: stop.work, ...(stop.reason && { reason: stop.reason }) }];
   }
 
-  /** What an agent over MCP wants to change, which ends by itself after an hour, and what a stop has left unclear. That is news also to who has seen the question. */
+  /**
+   * What an agent over MCP wants to change, which ends by itself after a time, and what a stop has left unclear. That is news also to who
+   * has seen the question. So is that nobody answered in time, but in one notice for all, because an agent can ask all night. It is new
+   * again only when another one has ended.
+   */
   private agentChanges(now: Date): Fresh[] {
     const asks = new AgentAsks(this.db, () => now.getTime());
-    return [...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, tool, state }) =>
-      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), tool, ...(state === "unclear" && { unclear: true }) }));
+    asks.settle();
+    const [last, ...more] = asks.expired(), same = last?.agent && more.every(({ agent }) => agent === last.agent);
+    const expired: Fresh[] = last ? [{ id: `agent-ask:${asks.lastExpired()}:expired`, kind: "agent_change", at: new Date(last.until - AGENT_ASK_LIMITS.expiredMs).toISOString(), ...(same && { agent: last.agent }), tool: last.tool, expired: 1 + more.length }] : [];
+    return [...expired, ...[...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, tool, state }) =>
+      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), tool, ...(state === "unclear" && { unclear: true as const }) }) satisfies Fresh)];
   }
 
   /**

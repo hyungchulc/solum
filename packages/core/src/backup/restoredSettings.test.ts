@@ -92,6 +92,7 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
     .flatMap((path) => [[path, true, false, false], [path, false, true, false], [path, true, true, true]] as [string, unknown, unknown, unknown][]),
   ...["privacy.flagSuspiciousDirectives", "privacy.skipSecureFields", "privacy.scrubCaptures"].flatMap((path) => [[path, false, true, true], [path, true, false, true], [path, false, false, false]] as [string, unknown, unknown, unknown][]),
   ["privacy.gateStrictness", "standard", "strict", "strict"], ["privacy.gateStrictness", "strict", "standard", "strict"],
+  ["privacy.agentAskWait", "day", "hour", "hour"], ["privacy.agentAskWait", "hour", "evening", "hour"], ["privacy.agentAskWait", "day", "evening", "evening"], ["privacy.agentAskWait", "day", "day", "day"],
   ...["excludeApps", "excludeNotificationApps", "excludeNotificationKeywords"].map((field) => [`privacy.${field}`, ["Old", "Both"], ["Both", "New"], ["Old", "Both", "New"]] as [string, unknown, unknown, unknown]),
   ["privacy.excludeApps", ["B", "A"], ["A", "B"], ["B", "A"]], ["privacy.excludeApps", [], ["New"], ["New"]], ["privacy.excludeApps", ["Old"], [], ["Old"]],
   ["models.routingMode", "auto", "manual", "manual"], ["models.routingMode", "manual", "auto", "manual"], ["models.routingMode", "auto", "auto", "auto"], ["models.routingMode", "auto_quota", "quota", "quota"], ["models.routingMode", "quota", "manual", "manual"],

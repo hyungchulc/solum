@@ -114,7 +114,7 @@ Some things are changed on purpose:
 - **Settings** never allow more than they did here, see [below](#settings-after-a-restore).
 - **Chats** that are in both keep the model that they have now, or Solum on this computer if the backup had that. One that stays on this computer now goes on doing so.
 - **Saved cases of Answer Eval** keep the model that you picked only when this workspace has the same case: the same question, the same right answer and the same model. One that was edited, set to another model or deleted since the backup, and every case when the earlier database cannot be read, is answered by Solum on this computer until you pick a model for it again. Their results come back as they were.
-- **Rules about what may be done** that allow something are gone, and Solum asks again. Refusals stay, those of the backup and those of now. What an agent over MCP wanted to change then is gone. See [permissions](permissions.md).
+- **Rules about what may be done** that allow something are gone, and Solum asks again. Refusals stay, those of the backup and those of now. What an agent over MCP wanted to change then is gone, and so is the list of what was not answered in time. See [permissions](permissions.md).
 - **Project profiles** that this workspace has, and the folders that they are for, stay as they are now. One that only the backup has comes back for no folder. The default profile is the one of now. No screen shows them yet.
 - **What models have cost** since the backup still counts for your budget and limits. What their programs have last reported about the limits of your accounts stays as it is known here.
 - **The folder for backups** and how many stay in it are the ones that are set now. So is their [encryption](#encrypted-backups).

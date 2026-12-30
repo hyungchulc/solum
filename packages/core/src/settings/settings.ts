@@ -71,7 +71,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   privacy: {
     homeLocalOnly: false, homeWebSearch: true,
     meetingAutoSummary: "solum-local",
-    gateStrictness: "standard", flagSuspiciousDirectives: true,
+    gateStrictness: "standard", agentAskWait: "hour", flagSuspiciousDirectives: true,
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
@@ -92,6 +92,9 @@ export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "models.openaiAuthMode",
   "privacy.telemetryCollectionAuthorized",
 ]);
+
+/** How long a question of an agent can wait, from the shortest on. */
+export const AGENT_ASK_WAITS = ["hour", "evening", "day"] as const satisfies readonly SolumSettings["privacy"]["agentAskWait"][];
 
 /** What lets agents in, and lets them ask for changes. */
 const AGENT_SWITCHES: ReadonlySet<string> = new Set(["connections.mcpServerEnabled", "connections.mcpHttpEnabled", "privacy.gateStrictness"]);
@@ -127,6 +130,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "models.whenOffline": ["tell", "wait", "local"],
   "privacy.meetingAutoSummary": ["off","solum-local"],
   "privacy.gateStrictness": ["strict", "standard"],
+  "privacy.agentAskWait": AGENT_ASK_WAITS,
 };
 
 /** Whether the value is one from a fixed list, so that it says nothing but which one the user picked. */
