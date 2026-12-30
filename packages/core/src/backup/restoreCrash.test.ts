@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { Recordings } from "../meetings/recordings.js";
+import { PermissionStore } from "../security/permissions.js";
+import { getSettings, updateSettings } from "../settings/settings.js";
 import { createBackup, PLUGIN_DIRS_KEY } from "./backup.js";
 import { applyRestore, assertNoExchange, prepareRestore, restoreStatus } from "./restore.js";
 
@@ -35,9 +37,14 @@ it("gets to the same end from a stop before any change on the disk, with the old
       db.setSetting(PLUGIN_DIRS_KEY, { theirs: "/plugins/theirs" });
       const recordings = new Recordings(db), { lease } = recordings.start("then");
       recordings.add(lease, 0, new Uint8Array(32_000).fill(1));
+      const permissions = new PermissionStore(db), file = (target: string) => ({ subject: { kind: "agent", id: "a" }, capability: "read_files", target }) as const;
+      const { id: yes } = permissions.decide(file("/yes"), "always_allow");
       const { name } = await createBackup(db, folder);
+      permissions.revoke(yes);
+      permissions.decide(file("/no"), "deny");
       recordings.add(lease, 32_000, new Uint8Array(32_000).fill(2));
       db.setSetting(PLUGIN_DIRS_KEY, {});
+      updateSettings(db, { connections: { mcpServerEnabled: false } });
       const since = add("since");
       page("memory-forest/a.md", "new");
       page("llm-wiki/w.md", "new");
@@ -56,10 +63,12 @@ it("gets to the same end from a stop before any change on the disk, with the old
       } else expect(first).toMatchObject({ done: true });
 
       // What the user has to be told is not lost with the program that found it.
-      expect(restoreStatus(workspace), `stop ${last}`).toMatchObject({ done: true, pluginsLeftOut: ["theirs"] });
+      expect(restoreStatus(workspace), `stop ${last}`).toMatchObject({ done: true, pluginsLeftOut: ["theirs"], settingsKept: ["connections.mcpServerEnabled"] });
       const read = (dir: string, path: string) => (existsSync(join(dir, path)) ? readFileSync(join(dir, path), "utf8") : null);
       const ids = (dir: string) => {
         const opened = new OneDb({ workspaceDir: dir });
+        expect(getSettings(opened).connections.mcpServerEnabled, dir).toBe(false);
+        expect(new PermissionStore(opened).list().map(({ scope, mode }) => [scope, mode]), dir).toEqual([["/no", "deny"]]);
         try { return opened.listRecords({ type: "note" }).map(({ id }) => id).sort(); } finally { opened.close(); }
       };
       const asides = readdirSync(workspace).filter((entry) => entry.startsWith("before-restore-"));

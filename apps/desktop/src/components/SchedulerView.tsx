@@ -66,7 +66,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
         <MetricWidget label={t('Recent runs')} value={runs.length} hint={t('The latest runs, up to 50')}/>
       </div>
       {jobs.filter(job=>job.type==='nightly_maintenance').map(job=><PipelineEditor key={job.id} job={job} jobs={jobs} models={data.models} latest={runs.find(item=>item.jobId===job.id)?.id} starting={busy==='run/'+job.id} actions={runButton(job)}/>)}
-      <EvalHistory jobs={jobs} latest={latestEval?.id}/>
+      <EvalHistory jobs={jobs} models={data.models} latest={latestEval?.id}/>
       <BenchmarkHistory runs={runs}/>
       <Disclosure title={t('Evaluation & maintenance details')}>
       <div className="grid gap-4 lg:grid-cols-3">

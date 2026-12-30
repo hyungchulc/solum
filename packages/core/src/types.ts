@@ -221,6 +221,17 @@ export interface MemoryProposal {
 /** Required with approved_plan. Bound to `memory_commit_upper` and the proposal id. */
 export type MemoryApproval = Pick<ExecutionGateRequest, "approvalId" | "approvedAction" | "approvedTarget">;
 
+/**
+ * The exact change the owner reviewed (#524): the SHA-256 hex digest of the pending proposal's reviewed fields —
+ * id, path, layer, mode, base revision and text (`forestProposalReviewDigest`). An adapter given a review must check
+ * the digest against the pending proposal it is about to commit inside its own commit lock, before any gate, audit or
+ * page write, and refuse when it differs; an adapter that cannot check a review must refuse a commit that carries
+ * one rather than ignore it.
+ */
+export interface ReviewedChange {
+  digest: string;
+}
+
 export interface MemoryExportEntry {
   path: string;
   title: string;
@@ -301,6 +312,8 @@ export interface MemoryAdapter {
     actor: string,
     provenance: ProvenanceTag,
     approval?: MemoryApproval,
+    /** When given, the commit is bound to the exact change the owner reviewed: verified inside the commit lock; a mismatch is refused before any gate or write. */
+    review?: ReviewedChange,
   ): Promise<{ revisionId: string; path: string }>;
   rejectWrite(proposalId: string, provenance: ProvenanceTag): Promise<MemoryProposal>;
   rollback(revisionId: string, actor: string, provenance: ProvenanceTag): Promise<{ restoredRevision: string }>;

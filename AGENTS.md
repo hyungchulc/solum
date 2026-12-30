@@ -24,13 +24,17 @@ file and that list disagree, or when a listed file or guard test no longer exist
 
 | Group | Hot files | Who edits it now | Guard test |
 | --- | --- | --- | --- |
-| `db-schema` | `packages/core/src/db/oneDb.ts` | one owner per milestone named on the issue — #385's lane while #385 is open | `packages/core/src/db/oneDb.test.ts` |
-| `decision-tables` | `packages/core/src/transfer/exportTables.ts`, `packages/core/src/sync/contents.ts`, `packages/core/src/removal/places.ts` | one owner per milestone named on the issue — #385's lane while #385 is open | `packages/core/src/sync/contents.test.ts`, `packages/core/src/transfer/exportAll.test.ts`, `packages/core/src/removal/places.test.ts` |
+| `db-schema` | `packages/core/src/db/oneDb.ts` | one owner per milestone named on the issue — no owner named since #385 merged (8a4efe1b); check node scripts/hot-files.mjs --open | `packages/core/src/db/oneDb.test.ts` |
+| `decision-tables` | `packages/core/src/transfer/exportTables.ts`, `packages/core/src/sync/contents.ts`, `packages/core/src/removal/places.ts` | one owner per milestone named on the issue — no owner named since #385 merged (8a4efe1b); check node scripts/hot-files.mjs --open | `packages/core/src/sync/contents.test.ts`, `packages/core/src/transfer/exportAll.test.ts`, `packages/core/src/removal/places.test.ts` |
 | `core-exports` | `packages/core/src/index.ts` | one owner per milestone named on the issue (a domain barrel is its domain lane's own) | `packages/core/src/exports.test.ts` |
-| `locale-catalogs` | `apps/desktop/src/i18n/locales/en.ts`, `apps/desktop/src/i18n/locales/ko.ts`, `apps/desktop/src/i18n/locales/ja.ts` | one owner per milestone named on the issue — #385's lane while #385 is open | `apps/desktop/src/i18n/i18n.test.ts`, `apps/desktop/src/i18n/terminology.test.ts` |
-| `daemon-app` | `packages/daemon/src/app.ts` | one owner per milestone named on the issue — #385's lane while #385 is open | `packages/daemon/src/server.test.ts` |
-| `model-providers` | `packages/core/src/models/providers.ts` | one owner per milestone named on the issue — #385's lane while #385 is open | `packages/core/src/models/providers.test.ts` |
-| `desktop-shell` | `apps/desktop/src/App.tsx`, `apps/desktop/src/components/HomeView.tsx` | one owner per milestone named on the issue — #385's lane while #385 is open | `apps/desktop/src/app.test.ts` |
+| `locale-catalogs` | `apps/desktop/src/i18n/locales/en.ts`, `apps/desktop/src/i18n/locales/ko.ts`, `apps/desktop/src/i18n/locales/ja.ts` | one owner per milestone named on the issue — no owner named since #385 merged (8a4efe1b); check node scripts/hot-files.mjs --open | `apps/desktop/src/i18n/i18n.test.ts`, `apps/desktop/src/i18n/terminology.test.ts` |
+| `daemon-app` | `packages/daemon/src/app.ts` | one owner per milestone named on the issue — no owner named since #385 merged (8a4efe1b); check node scripts/hot-files.mjs --open | `packages/daemon/src/server.test.ts` |
+| `model-providers` | `packages/core/src/models/providers.ts` | one owner per milestone named on the issue — no owner named since #385 merged (8a4efe1b); check node scripts/hot-files.mjs --open | `packages/core/src/models/providers.test.ts` |
+| `desktop-shell` | `apps/desktop/src/App.tsx`, `apps/desktop/src/components/HomeView.tsx` | one owner per milestone named on the issue — no owner named since #385 merged (8a4efe1b); check node scripts/hot-files.mjs --open | `apps/desktop/src/app.test.ts` |
+
+`#385` merged on 12-30 (`8a4efe1b`), so the six groups that named its lane name no owner now. An owner is whoever
+the issue names for the current milestone (a `claim:` comment, section 2, or an owner comment as above);
+`node scripts/hot-files.mjs --open` shows the open PRs that already touch a group and flags a group two of them touch.
 
 A domain's own barrel `packages/core/src/<domain>/index.ts` belongs to that domain's lane (its own export lines
 only). The root `packages/core/src/index.ts` keeps one line per domain since #523, so it changes only when a domain
@@ -76,7 +80,14 @@ node scripts/hot-files.mjs --base main           # compare with another ref
 node scripts/hot-files.mjs --files a.ts,b.ts     # check paths you name
 node scripts/hot-files.mjs --template            # the lines to paste under "## Hot files"
 node scripts/hot-files.mjs --body pr-body.md     # check the PR body you wrote
+node scripts/hot-files.mjs --pr 583              # a PR's hot groups and body check (repeatable, comma-separated)
+node scripts/hot-files.mjs --open                # every open PR, grouped by hot group, overlaps flagged
 ```
+
+`--pr <number>` and `--open` read pull requests with your own `gh` login (read-only: `gh pr view` / `gh pr list`).
+Use them before you start a branch: `--open` shows which open pull requests already touch the group you are about
+to edit, and a group two of them touch is flagged `OVERLAP` — only its owner edits it, so coordinate before both
+are merged (section 1).
 
 The PR body carries one line per touched group under `## Hot files`:
 

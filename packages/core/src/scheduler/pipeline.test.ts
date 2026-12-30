@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBackup } from "../backup/backup.js";
 import { applyRestore, prepareRestore } from "../backup/restore.js";
@@ -10,13 +11,14 @@ import { OneDb } from "../db/oneDb.js";
 import { FOREST_AGENT_KEY, ForestAgent } from "../memory/forestAgent.js";
 import { ForestPasses, yesTo } from "../memory/forestPasses.js";
 import { MemoryHub } from "../memory/memoryHub.js";
+import { AnswerEvalCases } from "../models/answerEvalCases.js";
 import { EVERY_MODEL, Harness } from "../models/harness.js";
 import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
 import { lockJob } from "./jobLock.js";
-import { hasSteps, Pipelines, type PipelineView } from "./pipeline.js";
+import { hasSteps, Pipelines, pipelinesIn, restoredPipelines, type PipelineView } from "./pipeline.js";
 import { SchedulerEngine } from "./scheduler.js";
 import { defaultSteps, stepCatalog, STEPS, type PipelineStep, type PromptSettings, type StepKind } from "./steps.js";
 
@@ -512,50 +514,52 @@ describe("a restore", () => {
     expect(readdirSync(folder)).toHaveLength(1);
   });
 
-  /** Backs up, changes the workspace, restores, and says which steps are off by that. */
-  async function restoreAfter(change: () => void): Promise<string[]> {
+  /** Backs up, changes the workspace, restores, and says which steps are off by that. `wide`: if the settings of the backup came back as they were. */
+  async function restoreAfter(change: () => void): Promise<{ off: string[]; wide: string[] }> {
     const folder = join(dir, "backups");
     mkdirSync(folder, { recursive: true });
     const { name } = await createBackup(db, folder);
     change();
+    const copy = new DatabaseSync(join(folder, name, "solum.db"), { readOnly: true }), wide = restoredPipelines(copy, pipelinesIn(db.sqlite)).off;
+    copy.close();
     await prepareRestore(db, folder, name);
     db.close();
     const done = await applyRestore(workspace);
     await open();
     expect(done).toMatchObject({ done: true });
-    return done!.stepsOff ?? [];
+    return { off: done!.stepsOff ?? [], wide };
   }
   const models = (patch: object) => { updateSettings(db, { models: patch }); };
   const raw = (key: string, value: string) => db.sqlite.prepare("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, '')").run(key, value);
   const auto = () => mine({ modelId: "auto" });
   const allows = { providerPriority: ["claude", "solum-local"], taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" } };
 
-  it.each<[string, { then?: object; steps?: () => unknown[]; change?: () => void; stays: boolean }]>([
+  it.each<[string, { then?: object; steps?: () => unknown[]; change?: () => void; stays: boolean; /** The settings of now stay too, so the step can stay on. It asks Claude as often as it would have here. */ asks?: number }]>([
     ["nothing changed", { stays: true }],
     ["the list only has another order now", { then: { providerPriority: ["claude", "grok"] }, change: () => models({ providerPriority: ["grok", "claude"] }), stays: true }],
     ["the list has more now", { change: () => models({ providerPriority: ["claude", "codex"] }), stays: true }],
-    ["Claude was taken off the list", { change: () => models({ providerPriority: ["solum-local"] }), stays: false }],
-    ["Claude was the choice for short questions", { then: { providerPriority: ["solum-local"], taskOverrides: { quick_lookup: "claude" } }, change: () => models({ taskOverrides: { quick_lookup: "" } }), stays: false }],
+    ["Claude was taken off the list", { change: () => models({ providerPriority: ["solum-local"] }), stays: false, asks: 0 }],
+    ["Claude was the choice for short questions", { then: { providerPriority: ["solum-local"], taskOverrides: { quick_lookup: "claude" } }, change: () => models({ taskOverrides: { quick_lookup: "" } }), stays: false, asks: 0 }],
     ["Claude was the choice for another kind of message", { then: { taskOverrides: { coding: "claude" } }, change: () => models({ taskOverrides: { coding: "" } }), stays: true }],
     ["the prompt was to stay on this computer since", { change: () => save(view().steps.map((item) => ({ ...item, prompt: { ...item.prompt!, onDevice: true } }))), stays: false }],
     ["the step was switched off since", { change: () => save(view().steps.map((item) => ({ ...item, enabled: false }))), stays: false }],
-    ["the budget was made smaller", { then: { monthlyBudgetUsd: 20 }, change: () => models({ monthlyBudgetUsd: 5 }), stays: false }],
-    ["a budget was set", { change: () => models({ monthlyBudgetUsd: 5 }), stays: false }],
+    ["the budget was made smaller", { then: { monthlyBudgetUsd: 20 }, change: () => models({ monthlyBudgetUsd: 5 }), stays: false, asks: 1 }],
+    ["a budget was set", { change: () => models({ monthlyBudgetUsd: 5 }), stays: false, asks: 1 }],
     ["the budget was made bigger", { then: { monthlyBudgetUsd: 5 }, change: () => models({ monthlyBudgetUsd: 20 }), stays: true }],
-    ["Claude got a limit", { change: () => models({ tokenLimits: { claude: 1 } }), stays: false }],
-    ["the choice of a role is another one", { then: { roles: { summary: { order: ["codex"] }, quick_lookup: { order: [] } } }, change: () => models({ roles: { quick_lookup: { order: ["codex"] } } }), stays: false }],
-    ["Claude got a limit for a day", { change: () => models({ dailyTokenLimits: { claude: 1 } }), stays: false }],
-    ["all of them got a limit for a day", { change: () => models({ tokenCapDay: 1 }), stays: false }], ["all of them got a limit for a month", { change: () => models({ tokenCapMonth: 1 }), stays: false }],
+    ["Claude got a limit", { change: () => models({ tokenLimits: { claude: 1 } }), stays: false, asks: 1 }],
+    ["the choice of a role is another one", { then: { roles: { summary: { order: ["codex"] }, quick_lookup: { order: [] } } }, change: () => models({ roles: { quick_lookup: { order: ["codex"] } } }), stays: false, asks: 0 }],
+    ["Claude got a limit for a day", { change: () => models({ dailyTokenLimits: { claude: 1 } }), stays: false, asks: 1 }],
+    ["all of them got a limit for a day", { change: () => models({ tokenCapDay: 1 }), stays: false, asks: 1 }], ["all of them got a limit for a month", { change: () => models({ tokenCapMonth: 1 }), stays: false, asks: 1 }],
     ["the limit of all of them is only there in the backup", { then: { tokenCapDay: 1000 }, change: () => models({ tokenCapDay: 0 }), stays: true }],
-    ["more of Claude is kept", { change: () => models({ reserves: { claude: 50 } }), stays: false }], ["less of Claude is kept", { change: () => models({ reserves: { claude: 0 } }), stays: true }],
-    ["a stronger model has no name any more", { then: { tierModels: { claude: { top: "opus" } } }, change: () => models({ tierModels: { claude: { top: "" } } }), stays: false }],
-    ["nothing strong is allowed any more", { change: () => models({ roles: { writing: { max: "standard" } } }), stays: false }],
-    ["Auto goes by how hard a message is now", { change: () => models({ autoDifficulty: true }), stays: false }],
+    ["more of Claude is kept", { change: () => models({ reserves: { claude: 50 } }), stays: false, asks: 1 }], ["less of Claude is kept", { change: () => models({ reserves: { claude: 0 } }), stays: true }],
+    ["a stronger model has no name any more", { then: { tierModels: { claude: { top: "opus" } } }, change: () => models({ tierModels: { claude: { top: "" } } }), stays: false, asks: 1 }],
+    ["nothing strong is allowed any more", { change: () => models({ roles: { writing: { max: "standard" } } }), stays: false, asks: 1 }],
+    ["Auto goes by how hard a message is now", { change: () => models({ autoDifficulty: true }), stays: false, asks: 1 }],
     ["Quota takes turns now", { steps: () => [mine({ modelId: "quota" })], change: () => models({ quotaTurns: true }), stays: true }],
-    ["Quota lost Claude", { steps: () => [mine({ modelId: "quota" })], change: () => models({ providerPriority: ["solum-local"] }), stays: false }],
+    ["Quota lost Claude", { steps: () => [mine({ modelId: "quota" })], change: () => models({ providerPriority: ["solum-local"] }), stays: false, asks: 0 }],
     ["the roles of now cannot be read", { change: () => raw("models.roles", "7"), stays: false }], ["the reserves of now cannot be read", { change: () => raw("models.reserves", "7"), stays: false }],
     ["another model got a limit", { change: () => models({ tokenLimits: { codex: 1 } }), stays: true }],
-    ["going on after a limit was switched off", { change: () => models({ autoFallbackOnRateLimit: false }), stays: false }],
+    ["going on after a limit was switched off", { change: () => models({ autoFallbackOnRateLimit: false }), stays: false, asks: 1 }],
     ["going on after a limit is only on now", { then: { autoFallbackOnRateLimit: false }, change: () => models({ autoFallbackOnRateLimit: true }), stays: true }],
     ["whether to go on after a limit cannot be read", { change: () => raw("models.autoFallbackOnRateLimit", "1"), stays: false }],
     ["the list of now cannot be read", { change: () => raw("models.providerPriority", '"claude"'), stays: false }],
@@ -564,19 +568,22 @@ describe("a restore", () => {
     ["the steps of now cannot be read", { change: () => db.sqlite.exec("UPDATE scheduler_pipelines SET steps = '{'"), stays: false }],
     ["a model picked by name is not in the list any more", { steps: () => [mine()], change: () => models({ providerPriority: ["solum-local"] }), stays: true }],
     ["another model was picked by name since", { steps: () => [mine()], change: () => save(view().steps.map((item) => ({ ...item, prompt: { ...item.prompt!, modelId: "codex" } }))), stays: false }],
-    ["a budget was set for a model picked by name", { steps: () => [mine()], change: () => models({ monthlyBudgetUsd: 5 }), stays: false }],
-  ])("asks Claude only as far as this workspace allowed just before: %s", async (_, { then, steps = () => [auto()], change = () => {}, stays }) => {
+    ["a budget was set for a model picked by name", { steps: () => [mine()], change: () => models({ monthlyBudgetUsd: 5 }), stays: false, asks: 1 }],
+  ])("asks Claude only as far as this workspace allowed just before: %s", async (_, { then, steps = () => [auto()], change = () => {}, stays, asks }) => {
     installClaude();
     models({ ...allows, ...then });
     save(steps());
-    expect(await restoreAfter(change)).toEqual(stays ? [] : ["Morning words"]);
-    expect(view().steps).toMatchObject([{ enabled: stays, prompt: { prompt: "Write me one kind sentence." } }]);
+    const on = stays || asks !== undefined, off = (is: boolean) => is ? [] : ["Morning words"];
+    expect(await restoreAfter(change)).toEqual({ wide: off(stays), off: off(on) });
+    expect(view().steps).toMatchObject([{ enabled: on, prompt: { prompt: "Write me one kind sentence." } }]);
     const ran = await run();
-    expect(asked()).toHaveLength(stays ? 1 : 0);
-    expect(states(ran.id)).toEqual([["prompt", stays ? "ok" : "off"]]);
+    expect(asked()).toHaveLength(asks ?? Number(stays));
+    expect(states(ran.id)).toEqual([["prompt", asks === 0 ? "error" : on ? "ok" : "off"]]);
+    // As it was here before the restore, too.
+    if (asks === 0) expect(ran.summary).toContain("Auto");
     // A new yes is all that it needs.
-    if (stays) return;
-    models({ monthlyBudgetUsd: 0, tokenLimits: { claude: 0 }, dailyTokenLimits: { claude: 0 }, tokenCapDay: 0, tokenCapMonth: 0, roles: { quick_lookup: { order: [] } }, providerPriority: ["claude"] });
+    if (on) return;
+    models({ monthlyBudgetUsd: 0, tokenLimits: { claude: 0 }, dailyTokenLimits: { claude: 0 }, tokenCapDay: 0, tokenCapMonth: 0, roles: { quick_lookup: { order: [] }, writing: { order: [] } }, providerPriority: ["claude"] });
     save(view().steps.map((item) => ({ ...item, enabled: true })));
     await run();
     expect(asked()).toHaveLength(1);
@@ -585,28 +592,30 @@ describe("a restore", () => {
   it("counts a setting of the backup that cannot be read as more, because its default names every model", async () => {
     installClaude(); models(allows); save([auto()]);
     raw("models.providerPriority", "[1]");
-    expect(await restoreAfter(() => models({ providerPriority: ["claude", "codex", "grok", "agy", "cursor-agent", "ollama"] }))).toEqual(["Morning words"]);
+    expect(await restoreAfter(() => models({ providerPriority: ["claude", "codex", "grok", "agy", "cursor-agent", "ollama"] }))).toEqual({ wide: ["Morning words"], off: [] });
+    expect(getSettings(db).models.providerPriority).toEqual([]);
     await run();
     expect(asked()).toEqual([]);
   });
 
   it("keeps a prompt for this computer on when only models elsewhere came back", async () => {
     models({ providerPriority: ["claude", "ollama/small"] }); save([mine({ modelId: "auto", onDevice: true }), mine({ name: "Anywhere", modelId: "auto" })]);
-    expect(await restoreAfter(() => models({ providerPriority: ["ollama"] }))).toEqual(["Anywhere"]);
-    expect(await restoreAfter(() => models({ providerPriority: ["claude"] }))).toEqual(["Morning words"]);
+    expect(await restoreAfter(() => models({ providerPriority: ["ollama"] }))).toEqual({ wide: ["Anywhere"], off: [] });
+    models({ providerPriority: ["claude", "ollama/small"] });
+    expect(await restoreAfter(() => models({ providerPriority: ["claude"] }))).toEqual({ wide: ["Morning words", "Anywhere"], off: [] });
   });
 
-  it("leaves a step off that would remove what this workspace keeps, and keeps as many backups as now", async () => {
+  it("removes nothing that this workspace keeps, and keeps as many backups as now", async () => {
     const old = () => db.createRecord({ id: "old", type: "capture", title: "old", provenance: "ocr", startAt: "2001-01-01T00:00:00Z" });
     const days = (dataRetentionDays: number, soundRetentionDays: number, trashRetentionDays: number, backupsKept = 7) => updateSettings(db, { advanced: { dataRetentionDays, soundRetentionDays, trashRetentionDays, backupsKept } });
     old(); days(30, 30, 30, 1);
-    expect(await restoreAfter(() => days(0, 30, 90, 50))).toEqual(["Remove old captures", "Empty the old trash"]);
-    expect(getSettings(db).advanced).toMatchObject({ dataRetentionDays: 30, backupsKept: 50 });
+    expect(await restoreAfter(() => days(0, 30, 90, 50))).toEqual({ wide: ["Remove old captures", "Empty the old trash"], off: [] });
+    expect(getSettings(db).advanced).toMatchObject({ dataRetentionDays: 0, trashRetentionDays: 90, backupsKept: 50 });
     await run();
     expect(db.getRecord("old")).not.toBeNull();
     // A shorter time of now is no reason.
     engine.resetPipeline(NIGHTLY, view().version);
-    expect(await restoreAfter(() => days(10, 10, 10))).toEqual([]);
+    expect(await restoreAfter(() => days(10, 10, 10))).toEqual({ wide: [], off: [] });
     expect(view().isDefault).toBe(true);
   });
 
@@ -617,7 +626,7 @@ describe("a restore", () => {
     const odd = [kept, kept, { ...kept!, id: "old_trash", kind: "backup", prompt: undefined }, { id: "toString", kind: "toString", enabled: true, onFailure: "stop" }];
     db.sqlite.prepare("UPDATE scheduler_pipelines SET steps = ?").run(JSON.stringify(odd));
     let seen = 0;
-    const off = await restoreAfter(() => {
+    const { off } = await restoreAfter(() => {
       db.sqlite.prepare("UPDATE scheduler_pipelines SET steps = ?").run(JSON.stringify([kept, step("old_trash", { id: "old_trash" })]));
       while (view().version < 9) save(view().steps);
       seen = view().version;
@@ -641,8 +650,81 @@ describe("a restore", () => {
     rmSync(join(bin, "hold"));
     expect((await running).status).toBe("ok");
     db.sqlite.exec("UPDATE scheduler_pipelines SET steps = '[null]'");
-    expect(await restoreAfter(() => {})).toEqual([]);
+    expect(await restoreAfter(() => {})).toEqual({ wide: [], off: [] });
     await expect(run()).rejects.toThrow();
     expect(asked()).toHaveLength(1);
+  });
+
+  // A saved answer eval case is asked again by itself on each Answer Eval, with the model that it stores. A choice in a backup is no new yes to send it.
+  const insertCase = (id: string, runWith = "claude") => db.sqlite.prepare(
+    "INSERT INTO answer_eval_cases (id, created_at, updated_at, question, cited, model, task, rules, expectation, source, run_with, on_device) VALUES (?, '2030-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z', 'When does the heron fly?', ?, 'claude', NULL, NULL, ?, ?, ?, 0)")
+    .run(id, JSON.stringify({ recordIds: [], pageIds: [] }), JSON.stringify({ kind: "says-it-does-not-know" }), JSON.stringify({ feedbackId: "f", conversationId: "c", turnId: "t", rating: "down" }), runWith);
+  const runnerOfCase = (id: string) => (db.sqlite.prepare("SELECT run_with FROM answer_eval_cases WHERE id = ?").get(id) as { run_with: string } | undefined)?.run_with;
+
+  it("asks no model elsewhere for a saved case that this workspace deleted or set back to Solum Local, though Answer Eval stayed on", async () => {
+    const folder = join(dir, "backups");
+    mkdirSync(folder, { recursive: true });
+    installClaude("The heron flies on Friday.");
+    new AnswerEvalCases(db);
+    save([step("answer_eval")]);
+    insertCase("deleted"); insertCase("set-back");
+    db.sqlite.prepare("INSERT INTO answer_eval_results (case_id, at, outcome, model, answer) VALUES ('set-back', '2030-01-01T00:00:00.000Z', 'pass', 'claude', 'It does not know.')").run();
+    const { name } = await createBackup(db, folder);
+    // Since the backup the owner deleted one case and set the other back to Solum Local, and left Answer Eval on.
+    db.sqlite.prepare("DELETE FROM answer_eval_cases WHERE id = 'deleted'").run();
+    db.sqlite.prepare("UPDATE answer_eval_cases SET run_with = 'solum-local' WHERE id = 'set-back'").run();
+    await prepareRestore(db, folder, name);
+    db.close();
+    expect(await applyRestore(workspace)).toMatchObject({ done: true });
+    await open();
+    expect([runnerOfCase("deleted"), runnerOfCase("set-back"), view().steps.map(({ kind, enabled }) => [kind, enabled])])
+      .toEqual(["solum-local", "solum-local", [["answer_eval", true]]]);
+    // A result is only a record, and comes back as it was.
+    expect(db.sqlite.prepare("SELECT case_id, outcome, model FROM answer_eval_results").all()).toEqual([{ case_id: "set-back", outcome: "pass", model: "claude" }]);
+    const ran = await run();
+    expect(ran).toMatchObject({ status: "ok", metrics: { savedCases: 2 } });
+    expect(asked()).toEqual([]);
+  });
+
+  it("keeps the model of a saved case that this workspace had chosen the same way, and asks it", async () => {
+    const folder = join(dir, "backups");
+    mkdirSync(folder, { recursive: true });
+    installClaude("The heron flies on Friday.");
+    new AnswerEvalCases(db);
+    save([step("answer_eval")]);
+    insertCase("kept");
+    const { name } = await createBackup(db, folder);
+    await prepareRestore(db, folder, name);
+    db.close();
+    expect(await applyRestore(workspace)).toMatchObject({ done: true });
+    await open();
+    expect(runnerOfCase("kept")).toBe("claude");
+    const ran = await run();
+    expect(ran).toMatchObject({ status: "ok", metrics: { savedCases: 1 } });
+    expect(asked()).toHaveLength(1);
+  });
+
+  it("runs a restored case on Solum Local when no state of before says what this workspace allows, also once Answer Eval is on again", async () => {
+    const folder = join(dir, "backups");
+    mkdirSync(folder, { recursive: true });
+    installClaude("The heron flies on Friday.");
+    new AnswerEvalCases(db);
+    save([step("answer_eval")]);
+    insertCase("from-backup");
+    const { name } = await createBackup(db, folder);
+    await prepareRestore(db, folder, name);
+    db.close();
+    // The database of before cannot say what it allowed.
+    writeFileSync(join(workspace, "solum.db"), Buffer.alloc(8192, 7));
+    expect(await applyRestore(workspace)).toMatchObject({ done: true });
+    await open();
+    expect(runnerOfCase("from-backup")).toBe("solum-local");
+    // The job and its step came back off with no state of before; turned on again they still send nothing elsewhere.
+    expect(view().steps).toMatchObject([{ kind: "answer_eval", enabled: false }]);
+    db.sqlite.prepare("UPDATE scheduler_jobs SET enabled = 1 WHERE type = 'nightly_maintenance'").run();
+    save(view().steps.map((item) => ({ ...item, enabled: true })));
+    const ran = await run();
+    expect(ran).toMatchObject({ status: "ok", metrics: { savedCases: 1 } });
+    expect(asked()).toEqual([]);
   });
 });

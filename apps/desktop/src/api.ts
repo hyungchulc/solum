@@ -64,6 +64,8 @@ import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview, KeeperPreview } from '../../../packages/core/src/memory/forestAgent'
 import type { PageChange, PassOffer, PassSettings } from '../../../packages/core/src/memory/forestPasses'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
+import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
+import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
@@ -94,12 +96,16 @@ import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
 import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
+import type { ModelDefaultComparison, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
 import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
+/** What the user said about an answer. `id` is of the rating. */
+export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
+export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
 export type HiddenKind = OutboundKind
 export type { CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
@@ -139,6 +145,31 @@ export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVers
 export type { AgentAsk, BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
 export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+export type { ModelChangedField, ModelDefaultComparison, ModelFacts, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
+
+/** A new-model suggestion with its verified comparison against the current default model (#527, Slice 4). */
+export interface ModelSuggestion extends ModelUpdateSuggestion { comparison: ModelDefaultComparison }
+/** `GET /api/models/suggestions`: what the check announced and whether this call recorded the snapshot. Nothing is switched. */
+export interface ModelSuggestionsAnswer {
+  suggestions: ModelSuggestion[]
+  /** True when this check only recorded the models that are already there. */
+  baseline: boolean
+  checkedAt: string
+  /** False when Settings → Models ("Tell me about new models") switched detection off. */
+  enabled: boolean
+  /** True when this call recorded the snapshot, so the same models are not announced again. */
+  stored: boolean
+  mutedProviders: string[]
+}
+/** `GET /api/models/suggestions/summary`: a non-consuming count for a badge. */
+export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
+  baseline: boolean
+  checkedAt: string
+  enabled: boolean
+  mutedProviders: string[]
+}
+/** The three fields every decision route needs, exactly as the suggestion carried them. */
+export type ModelSuggestionDecision = Pick<ModelUpdateSuggestion, 'provider' | 'modelId' | 'fingerprint'>
 
 export interface Backups {
   workspace: string
@@ -263,6 +294,9 @@ interface Reply {
   memoryContext?:ConversationTurn['memoryContext']
   rules?:number[]
   web?:ConversationTurn['web']
+  /** The number of the answer in its chat, and the memory pages that it had. */
+  turnId?:number
+  pages?:string[]
   tools?:ToolStep[]
   taskProposal?:ToolStep["taskProposal"]
   waiting?:undefined
@@ -396,6 +430,8 @@ async function fileAddress(attachment:string, signal?:AbortSignal):Promise<strin
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
 const id = encodeURIComponent
+/** The body that every suggestion decision route reads: the provider, the model id and the fingerprint the suggestion carried. */
+const modelDecision = ({provider,modelId,fingerprint}:ModelSuggestionDecision) => ({provider,modelId,fingerprint})
 
 export interface MemoryPageList {
   instance:string; readOnly:boolean
@@ -496,6 +532,22 @@ export const api = {
   /** With what the user has seen of it, so that nothing else is removed. */
   removeModel: async({name,digest,sizeBytes}:LocalModel,preview:{endpoint:string;generation:string}) => (await request<{local:LocalModels}>('local-models/remove','POST',{model:name,digest,sizeBytes,...preview},undefined,ASKED)).local,
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
+  /** New-model suggestions (#527). The summary is a non-consuming count for a badge: a poll never swallows a notice. */
+  modelSuggestionsSummary: (signal?:AbortSignal) => request<ModelSuggestionSummaryAnswer>('models/suggestions/summary','GET',undefined,signal),
+  /** Runs a check and records the snapshot of this workspace, so what it announces is not announced again. Nothing is switched. */
+  modelSuggestions: (signal?:AbortSignal) => request<ModelSuggestionsAnswer>('models/suggestions','GET',undefined,signal),
+  /** What the user ignored, dismissed or snoozed. A plain store read: no provider is checked and nothing is written. */
+  modelSuggestionState: (signal?:AbortSignal) => request<ModelSuggestionStateView>('models/suggestions/state','GET',undefined,signal),
+  /** Ignore this model: never ask about the same provider, model and version/capability again. */
+  ignoreModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/ignore','POST',modelDecision(suggestion),undefined,ASKED),
+  /** Dismiss this notice; the same version/capability stays quiet. */
+  dismissModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/dismiss','POST',modelDecision(suggestion),undefined,ASKED),
+  /** Dismiss exactly the suggestions listed (at most 200), in one atomic write. */
+  dismissAllModelSuggestions: (suggestions: readonly ModelSuggestionDecision[]) => request<{dismissed:number;state:ModelUpdateState}>('models/suggestions/dismiss-all','POST',{suggestions:suggestions.map(modelDecision)},undefined,ASKED),
+  /** Ask again after `until` (ISO time); without it solumd snoozes for 7 days. */
+  snoozeModelSuggestion: (suggestion: ModelSuggestionDecision, until?:string) => request<{state:ModelUpdateState}>('models/suggestions/snooze','POST',{...modelDecision(suggestion),...(until!==undefined&&{until})},undefined,ASKED),
+  /** Show again: clears the ignore, dismiss or snooze decision for this provider and model. */
+  unignoreModelSuggestion: (model: {provider:string;modelId:string}) => request<{reopened:boolean;state:ModelUpdateState}>('models/suggestions/unignore','POST',{provider:model.provider,modelId:model.modelId},undefined,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
   onboardingSignIn: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding/sign-in','GET',undefined,signal,ASKED),
@@ -616,7 +668,16 @@ export const api = {
   cancelInboxTask: (task:string) => post<InboxState&{cancelled:boolean}>('inbox/tasks/'+id(task)+'/cancel'),
   deleteInboxTask: (task:string) => request<InboxState>('inbox/tasks/'+id(task),'DELETE'),
   conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
-  conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]; /** What was not sent yet. */ queue?:QueuedMessage[]}>('conversations/'+id(key)),
+  rateAnswer: (chat:string,turn:number,rating:FeedbackRating,reason?:FeedbackReason) => request<{rated:Rated}>(`conversations/${id(chat)}/answers/${turn}/rating`,'PUT',{rating,reason}),
+  unrateAnswer: (chat:string,turn:number) => request<{removed:boolean}>(`conversations/${id(chat)}/answers/${turn}/rating`,'DELETE'),
+  ratedAnswers: (rating:FeedbackRating) => request<{answers:RatedAnswer[]}>('rated-answers?rating='+rating),
+  /** The text of a file. The exact words are in it only while the user has them kept. */
+  exportRated: (ids:string[]) => post<{jsonl:string}>('rated-answers/export',{ids}),
+  evalCases: () => request<{cases:SavedEvalCase[]}>('eval-cases'),
+  addEvalCase: (ratingId:string,made:NewEvalCase) => post<{case:SavedEvalCase}>('eval-cases',{ratingId,...made}),
+  changeEvalCase: (key:string,change:Partial<NewEvalCase>) => request<{case:SavedEvalCase}>('eval-cases/'+id(key),'PATCH',change),
+  deleteEvalCase: (key:string) => request<{deleted:boolean}>('eval-cases/'+id(key),'DELETE'),
+  conversation: (key:string) => request<{conversation:Conversation; turns:(ConversationTurn & {rated?:Rated})[]; /** What was not sent yet. */ queue?:QueuedMessage[]}>('conversations/'+id(key)),
   /** Takes back a message that waits. `late` means that it may have arrived already. The chat is gone when it was all of it. */
   takeBack: (queued:number) => request<{message:string; files:AttachmentMeta[]; late:boolean; conversation:Conversation|null}>('chat/queue/'+queued,'DELETE'),
   /** Nothing of the chat that waits leaves this computer any more. */

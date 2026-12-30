@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { McpServerInfo, NewMcpServer } from "../adapters/mcpServers.js";
+import { createBackup } from "../backup/backup.js";
+import { applyRestore, prepareRestore } from "../backup/restore.js";
 import { OneDb } from "../db/oneDb.js";
 import type { CliId } from "./clis.js";
 import { Extensions, type ExtensionRequest, type ExtensionTarget, type NewExtension } from "./extensions.js";
@@ -564,4 +566,73 @@ it("writes nothing out of a list that a backup has brought and that it would not
   }
   // It can still go.
   expect((await carry({ action: "remove", id })).results).toMatchObject([{ target: "codex", ok: true }]);
+});
+
+/** Makes a backup, goes on with `since`, and restores in `workspace`. No file of a CLI is a part of that. */
+async function restored(since: () => Promise<unknown>, workspace = db.workspaceDir) {
+  const { name } = await createBackup(db, join(root, "backups")), then = structuredClone(chat);
+  await since();
+  if (workspace !== db.workspaceDir) { db.close(); db = new OneDb({ workspaceDir: workspace }); }
+  await prepareRestore(db, join(root, "backups"), name);
+  db.close();
+  expect(await applyRestore(workspace)).toMatchObject({ done: true });
+  db = new OneDb({ workspaceDir: workspace });
+  // The servers of the chat are those of the backup.
+  chat = then;
+  extensions = make();
+}
+const everything = async () => (await extensions.state()).items.map(({ name, places }) => [name, ...places.filter(({ state }) => state !== "absent").map(({ target, state }) => `${target} ${state}`)]);
+const plain = (name: string): NewExtension => ({ name, url: `https://${name}.example/mcp`, settings: {}, secrets: [] });
+
+it("knows after a restore what it has written into the CLIs, whenever that was", async () => {
+  installAll();
+  const targets: ExtensionTarget[] = ["codex", "cursor"], ids: Record<string, string> = {};
+  for (const name of ["changed", "gone", "again"]) ids[name] = (await carry(install(plain(name), ["solum", ...targets]))).id;
+  await restored(async () => {
+    // Taken out of one CLI, given up in another, and put into a third.
+    await carry({ action: "remove", id: ids.changed!, targets: ["codex"] });
+    await extensions.release(ids.changed!, "cursor");
+    await carry({ action: "write", id: ids.changed!, targets: ["grok"] });
+    for (const name of ["gone", "again"]) await carry({ action: "remove", id: ids[name]! });
+    for (const name of ["again", "new"]) await carry(install(plain(name), ["solum", "codex"]));
+  });
+  const files = targets.map((target) => read(target as CliId));
+  expect(await everything()).toEqual([
+    // The one of now. Its server in the chat went with the restore.
+    ["again", "solum theirs", "codex ok"],
+    ["changed", "solum ok", "cursor theirs", "grok ok"],
+    ["gone", "solum ok", "codex gone", "cursor gone"],
+    ["new", "codex ok"],
+  ]);
+  expect(targets.map((target) => read(target as CliId))).toEqual(files);
+  // What is Solum's can go, and what the user has made their own stays.
+  await carry({ action: "remove", id: ids.changed! });
+  expect([read("grok"), json("cursor").mcpServers]).toEqual(["", { changed: { url: "https://changed.example/mcp" } }]);
+  // The same once more changes nothing.
+  const before = await everything();
+  await restored(async () => {});
+  expect(await everything()).toEqual(before);
+});
+
+it("goes on taking out after a restore what the user was taking out", async () => {
+  installAll();
+  const { id } = await carry(install(plain("x"), ["codex", "cursor"]));
+  await restored(async () => {
+    put(path("codex"), "not = [toml");
+    await carry({ action: "remove", id });
+  });
+  expect((await extensions.state()).items).toMatchObject([{ name: "x", leaving: true }]);
+});
+
+it("brings the list to another workspace, also from before there was one, and finds there what Solum has written", async () => {
+  installAll();
+  await carry(install(plain("x"), ["codex", "cursor"]));
+  await restored(async () => put(path("cursor"), '{ "mcpServers": {} }'), join(root, "new computer"));
+  expect(await everything()).toEqual([["x", "codex ok", "cursor gone"]]);
+  // A workspace of an older version, and then a backup of one.
+  await restored(async () => db.sqlite.exec("DROP TABLE extension_places; DROP TABLE extensions"));
+  expect(await everything()).toEqual([["x", "codex ok", "cursor gone"]]);
+  db.sqlite.exec("DROP TABLE extension_places; DROP TABLE extensions");
+  await restored(async () => { extensions = make(); await carry(install(plain("y"), ["grok"])); });
+  expect(await everything()).toEqual([["y", "grok ok"]]);
 });

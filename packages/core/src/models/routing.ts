@@ -13,12 +13,13 @@ import { budgetStatus, countsForCap, UsageLog, type ModelCall } from "./usage.js
 import { inEnglish, reasonOf, told, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
 import { hasLearnConsent } from "./openCodeTerms.js";
 import { hasLearnOnce, takeLearnOnce } from "./learnOnce.js";
+import { withModelUse } from "./modelDeletionGuard.js";
 
 export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   /** Ask only models that run on this computer. */
   onDevice?: boolean;
   /** For the log of what was sent. A message from a connected chat is one of a channel. */
-  usedFor?: "chat" | "channel";
+  usedFor?: "chat" | "channel" | "answer_eval";
   /** See RoutedCall. */
   because?: string;
   /** Trusted intra-turn provider-model selection; null explicitly pins the provider default. Never a raw UI field. */
@@ -351,7 +352,7 @@ export async function runRouted(
       // Only a place that askModel proves to be this computer gets the words as they are.
       const secret = privateMode(db), cover = secret.on && !localOnly ? secret.cover() : undefined;
       const { system, prompt } = cover ? cover.hideRequest(request.system, request.prompt, !!request.tools) : request;
-      const answer = await askModel(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
+      const answer = await withModelUse(db, modelId, () => askModel(modelId, { ...request, system, prompt, ...(namedChoice(modelId)&&{effort}), ...(name && { model: name }) }, { ...options, once, localOnly, check: () => {
         captureRoute?.({name:name??null,effort});
         options.check?.({ model: modelId, place });
         const refused = refusedNow?.();
@@ -361,7 +362,7 @@ export async function runRouted(
         entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: [...about, ...(cover ? [hiddenPart(cover)] : [])], web: request.web, text: { system, prompt } });
         sent.set(entry, undefined);
         options.began?.(entry, cover);
-      } }).catch((error: unknown) => {
+      } })).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         if (error instanceof ModelError && error.limits) limits.save(accountingId, error.limits, { answered: false, now: now() });
         throw error;
@@ -376,19 +377,18 @@ export async function runRouted(
         durationMs: Math.round(performance.now() - started), ...call,
       });
       for (const [entry, searched] of sent) log.end(entry, unsent.has(entry) ? "unsent" : call.status, { usageId, searched });
+      return usageId;
     };
     const standing = canAsk(modelId) && !bare ? harness.compose(modelId, { task, onDevice }) : undefined;
     const rules = standing && { rules: standing.versions };
     busy.set(modelId, (busy.get(modelId) ?? 0) + 1);
     try {
       const reply = await run(modelId, standing ? { system: standing.prompt, ...(effort && { effort }) } : {}, send);
-      if (reply.modelUsed !== LOCAL_MODEL) {
-        record({ status: "ok", ...rules, ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
+      const usageId = reply.modelUsed === LOCAL_MODEL ? undefined : record({ status: "ok", ...rules, ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
           inputTokens: Math.ceil(textLength / 4), outputTokens: Math.ceil(reply.reply.length / 4), usageSource: "estimated",
         }) });
-      }
       // Solum answers some messages itself, such as one that asks for a dashboard. The model got nothing then, so it had no rules either.
-      return { ...reply, ...(reply.modelUsed !== LOCAL_MODEL && rules), routing: { task, mode, reason, why, skipped } };
+      return { ...reply, ...(reply.modelUsed !== LOCAL_MODEL && rules), ...(usageId && { usageId }), routing: { task, mode, reason, why, skipped } };
     } catch (error) {
       if (certifiedUnsentOnly && error instanceof PassedOver && [...sent.keys()].some(entry => !unsent.has(entry)))
         error = told(ModelError, "Another model would receive the message. Nothing more was sent.", undefined, "stopped");

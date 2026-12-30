@@ -435,3 +435,188 @@ describe("CLI permission audit pagination, prune and local boundary (#525, Slice
     expect(await ok("POST", "/api/cli-permissions/audit/prune", { olderThanDays: 1, maxRows: 100 }, ASKED)).toEqual({ deleted: 0 });
   });
 });
+
+describe("CLI permission probe history API (#525, Slice 7)", () => {
+  const probeAt = (cli: CliPermissionCli, version: string, at: Date) => store().applyProbe({
+    cli, status: "ok",
+    capabilities: cli === "claude" ? opusCaps(version) : cli === "codex" ? gptCaps(version) : { version, flags: ["--sandbox"], accepts: [] },
+  }, at);
+  const probeRows = () => ctx.db.sqlite.prepare("SELECT * FROM cli_permission_probes ORDER BY id").all() as Record<string, unknown>[];
+
+  it("lists the probe history newest first, clamps the limit, filters by CLI, stays read-only and never exposes raw output", async () => {
+    expect(await ok("GET", "/api/cli-permissions/probes")).toEqual({ entries: [], limit: 50 });
+    const base = Date.now();
+    const auditBefore = ctx.db.listAudit({ limit: 500 }).length;
+    for (let index = 0; index < 6; index++) {
+      const cli: CliPermissionCli = index % 2 === 0 ? "claude" : "grok";
+      probeAt(cli, cli === "claude" ? `2.1.19${index}` : `1.0.11${index}`, new Date(base + index * 1000));
+    }
+    // A probe answer carrying raw stdout/stderr/environment beside its capabilities leaves none of it in history.
+    store().applyProbe({
+      cli: "claude", status: "ok",
+      capabilities: { version: "2.1.999", flags: [], accepts: [], stdout: "RAW-STDOUT-SECRET", stderr: "RAW-STDERR-SECRET", env: { API_TOKEN: "ENV-TOKEN-SECRET" } },
+    } as never, new Date(base + 60_000));
+
+    const all = await ok("GET", "/api/cli-permissions/probes");
+    expect(all.limit).toBe(50);
+    expect(all.entries.map(({ id }: { id: number }) => id)).toEqual([7, 6, 5, 4, 3, 2, 1]);
+    expect(all.entries[0]).toMatchObject({ id: 7, cli: "claude", cliVersion: "2.1.999" });
+    expect(Object.keys(all.entries[0]).sort()).toEqual(["capabilityFingerprint", "cli", "cliVersion", "id", "probedAt"]);
+    const text = JSON.stringify(all);
+    expect(text).not.toContain("RAW-STDOUT-SECRET");
+    expect(text).not.toContain("RAW-STDERR-SECRET");
+    expect(text).not.toContain("ENV-TOKEN-SECRET");
+    expect(text).not.toContain("stdout");
+    expect(text).not.toContain("stderr");
+
+    const two = await ok("GET", "/api/cli-permissions/probes?limit=2");
+    expect(two.limit).toBe(2);
+    expect(two.entries.map(({ id }: { id: number }) => id)).toEqual([7, 6]);
+    expect((await ok("GET", "/api/cli-permissions/probes?limit=999999")).limit).toBe(500);
+    expect((await ok("GET", "/api/cli-permissions/probes?limit=0")).entries.map(({ id }: { id: number }) => id)).toEqual([7]);
+
+    const grok = await ok("GET", "/api/cli-permissions/probes?cli=grok&limit=10");
+    expect(grok.entries).toHaveLength(3);
+    expect(grok.entries.every(({ cli }: { cli: string }) => cli === "grok")).toBe(true);
+    expect(await ok("GET", "/api/cli-permissions/probes?cli=agy")).toEqual({ entries: [], limit: 50 });
+
+    for (const query of ["limit=-1", "limit=abc", "limit=1.5", "cli=nope", "cli=%20"]) {
+      expect((await call("GET", `/api/cli-permissions/probes?${query}`)).status, query).toBe(400);
+    }
+
+    // The probe history sits behind the daemon's local boundary: another website or another workspace is refused.
+    expect((await call("GET", "/api/cli-permissions/probes", undefined, { Origin: "https://untrusted.example" })).status).toBe(403);
+    expect((await call("GET", "/api/cli-permissions/probes", undefined, { "X-Solum-Workspace": "another-workspace" })).status).toBe(409);
+
+    // Reading is read-only: no audit row was written, no probe recorded and no preset or consent changed.
+    expect(ctx.db.listAudit({ limit: 500 }).length).toBe(auditBefore);
+    expect(probeRows()).toHaveLength(7);
+    expect(store().getPreset("claude")).toBe("manual");
+    expect(store().listPresets().every(({ preset }) => preset === "manual")).toBe(true);
+  });
+
+  it("prunes old probe history only behind X-Solum-Request and the delete_record gate, keeping each CLI's latest row", async () => {
+    const nowMs = Date.now(), DAY_MS = 86_400_000;
+    const at = (daysAgo: number) => new Date(nowMs - daysAgo * DAY_MS);
+    probeAt("claude", "2.1.190", at(200));
+    probeAt("claude", "2.1.192", at(100));
+    probeAt("claude", "2.1.197", at(10));
+    probeAt("codex", "0.163.0", at(300)); // only row: newest for codex, so kept even though 300 days old
+    probeAt("grok", "1.0.116", new Date(nowMs - 7_200_000));
+    probeAt("claude", "2.1.198", new Date(nowMs - 3_600_000));
+    await ok("POST", "/api/cli-permissions/claude/accept-bypass", acceptBody("claude", "2.1.198"));
+
+    // Without the header of the user's app nothing is removed.
+    const refused = await call("POST", "/api/cli-permissions/probes/prune", {});
+    expect(refused.status).toBe(403);
+    expect(refused.data.error).toContain("X-Solum-Request: 1");
+    expect(probeRows()).toHaveLength(6);
+
+    // Bad bounds are refused with 400 and nothing is removed.
+    for (const bad of [{ olderThanDays: "abc" }, { olderThanDays: -1 }, { olderThanDays: 1.5 }, { maxRows: true }, { maxRows: 2.5 }]) {
+      expect((await call("POST", "/api/cli-permissions/probes/prune", bad, ASKED)).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect(probeRows()).toHaveLength(6);
+
+    // Another website and another workspace are refused even with the header.
+    expect((await call("POST", "/api/cli-permissions/probes/prune", {}, { ...ASKED, Origin: "https://untrusted.example" })).status).toBe(403);
+    expect((await call("POST", "/api/cli-permissions/probes/prune", {}, { ...ASKED, "X-Solum-Workspace": "another-workspace" })).status).toBe(409);
+    expect(probeRows()).toHaveLength(6);
+
+    // Defaults (90 days, 10,000 rows kept) remove only the two claude rows older than 90 days; only the count comes back.
+    const pruned = await ok("POST", "/api/cli-permissions/probes/prune", undefined, ASKED);
+    expect(pruned).toEqual({ deleted: 2 });
+    expect(Object.keys(pruned)).toEqual(["deleted"]);
+    expect(probeRows()).toHaveLength(4);
+    expect((await ok("GET", "/api/cli-permissions/probes")).entries.map(({ cli, cliVersion }: { cli: string; cliVersion: string }) => `${cli}@${cliVersion}`))
+      .toEqual(["claude@2.1.198", "grok@1.0.116", "codex@0.163.0", "claude@2.1.197"]);
+
+    // The removal went through the user's own delete_record gate, with the bounds only — no version or row data.
+    const gate = ctx.db.listAudit({ limit: 200 }).filter(({ action, provenance }) => action === "delete_record" && provenance === "user_direct");
+    expect(gate).toHaveLength(1);
+    expect(gate[0]).toMatchObject({ allowed: true, actor: "desktop_ui" });
+    expect(gate[0]!.target).toContain("90 days");
+    expect(gate[0]!.target).toContain("10000");
+    const gateText = JSON.stringify(gate);
+    expect(gateText).not.toContain("2.1.198");
+    expect(gateText).not.toContain("0.163.0");
+
+    // Pruning touches only the probe history: preset, Bypass consent, snapshot and the audit log stay.
+    expect(store().getPreset("claude")).toBe("bypass");
+    expect(store().getConsent("claude")).toMatchObject({ cliVersion: "2.1.198" });
+    expect(store().getConsent("claude")).not.toHaveProperty("invalidatedAt");
+    expect(store().getProbeSnapshot("claude")).toMatchObject({ cliVersion: "2.1.198" });
+    expect(store().getProbeSnapshot("codex")).toMatchObject({ cliVersion: "0.163.0" });
+    expect(auditRows()).toEqual([]);
+
+    // olderThanDays 0 clamps up to 1 day: the two-hour-old grok row and each CLI's latest stay, the 10-day-old claude row goes.
+    expect(await ok("POST", "/api/cli-permissions/probes/prune", { olderThanDays: 0, maxRows: 100 }, ASKED)).toEqual({ deleted: 1 });
+    expect(probeRows()).toHaveLength(3);
+    expect(await ok("POST", "/api/cli-permissions/probes/prune", { olderThanDays: 1, maxRows: 100 }, ASKED)).toEqual({ deleted: 0 });
+  });
+
+  it("serves the first GET on a legacy workspace without creating or migrating any schema", async () => {
+    // No store has been constructed yet in this workspace: the table is still the pre-Slice-7 one-row-per-CLI shape.
+    ctx.db.sqlite.exec("DROP TABLE IF EXISTS cli_permission_probes");
+    ctx.db.sqlite.exec("CREATE TABLE cli_permission_probes (cli TEXT PRIMARY KEY, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    ctx.db.sqlite.prepare("INSERT INTO cli_permission_probes VALUES (?, ?, ?, ?)")
+      .run("codex", "0.163.0", "legacy-fp", "2026-12-29T00:00:00.000Z");
+    const columns = () => (ctx.db.sqlite.prepare("PRAGMA table_info(cli_permission_probes)").all() as { name: string }[]).map(({ name }) => name);
+    const tables = () => (ctx.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'cli_permission_probes%' ORDER BY name").all() as { name: string }[]).map(({ name }) => name);
+    const count = () => Number((ctx.db.sqlite.prepare("SELECT COUNT(*) AS count FROM cli_permission_probes").get() as { count: number }).count);
+
+    expect(columns()).toEqual(["cli", "cli_version", "capability_fingerprint", "probed_at"]);
+    const listed = await ok("GET", "/api/cli-permissions/probes");
+    expect(listed).toEqual({ entries: [{
+      id: 1, cli: "codex", cliVersion: "0.163.0", capabilityFingerprint: "legacy-fp", probedAt: "2026-12-29T00:00:00.000Z",
+    }], limit: 50 });
+
+    // The read-only GET wrote nothing: the legacy table and its columns are untouched and no orphan was made.
+    expect(columns()).toEqual(["cli", "cli_version", "capability_fingerprint", "probed_at"]);
+    expect(tables()).toEqual(["cli_permission_probes"]);
+    expect(count()).toBe(1);
+
+    // The first write opens the store, which migrates the legacy snapshot atomically in place; the re-probe guard holds.
+    const migrated = store();
+    expect(columns()).toEqual(["id", "cli", "cli_version", "capability_fingerprint", "probed_at"]);
+    expect(tables()).toEqual(["cli_permission_probes"]);
+    expect(migrated.getProbeSnapshot("codex")).toMatchObject({ cliVersion: "0.163.0", capabilityFingerprint: "legacy-fp" });
+    migrated.setPreset("codex", "auto");
+    expect(migrated.applyProbe({ cli: "codex", status: "ok", capabilities: gptCaps("0.164.0") }))
+      .toMatchObject({ invalidated: true, previousMode: "auto", currentMode: "manual", reason: "version_changed" });
+  });
+
+  it("lists a recoverable orphan probe snapshot read-only before any store open, without writing or dropping it", async () => {
+    ctx.db.sqlite.exec("DROP TABLE IF EXISTS cli_permission_probes; DROP TABLE IF EXISTS cli_permission_probes_snapshot");
+    ctx.db.sqlite.exec("CREATE TABLE cli_permission_probes (id INTEGER PRIMARY KEY, cli TEXT NOT NULL, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    ctx.db.sqlite.exec("CREATE TABLE cli_permission_probes_snapshot (cli TEXT PRIMARY KEY, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    ctx.db.sqlite.prepare("INSERT INTO cli_permission_probes_snapshot VALUES (?, ?, ?, ?)")
+      .run("codex", "0.163.0", "legacy-fp", "2026-12-29T00:00:00.000Z");
+    ctx.db.sqlite.prepare("INSERT INTO cli_permission_probes_snapshot VALUES (?, ?, ?, ?)")
+      .run("claude", "2.1.197", "claude-fp", "2026-12-29T01:00:00.000Z");
+    const tables = () => (ctx.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'cli_permission_probes%' ORDER BY name").all() as { name: string }[]).map(({ name }) => name);
+    const count = (table: string) => Number((ctx.db.sqlite.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count);
+
+    const listed = await ok("GET", "/api/cli-permissions/probes");
+    expect(listed).toEqual({ entries: [
+      { id: 2, cli: "claude", cliVersion: "2.1.197", capabilityFingerprint: "claude-fp", probedAt: "2026-12-29T01:00:00.000Z" },
+      { id: 1, cli: "codex", cliVersion: "0.163.0", capabilityFingerprint: "legacy-fp", probedAt: "2026-12-29T00:00:00.000Z" },
+    ], limit: 50 });
+    expect(await ok("GET", "/api/cli-permissions/probes?cli=codex&limit=5")).toEqual({ entries: [
+      { id: 1, cli: "codex", cliVersion: "0.163.0", capabilityFingerprint: "legacy-fp", probedAt: "2026-12-29T00:00:00.000Z" },
+    ], limit: 5 });
+
+    // The read wrote nothing: the orphan is still there, the main table still empty, the schema untouched.
+    expect(tables()).toEqual(["cli_permission_probes", "cli_permission_probes_snapshot"]);
+    expect(count("cli_permission_probes")).toBe(0);
+    expect(count("cli_permission_probes_snapshot")).toBe(2);
+
+    // The first store open recovers the orphan in the same order and the re-probe guard holds.
+    const recovered = store();
+    expect(tables()).toEqual(["cli_permission_probes"]);
+    expect(recovered.getProbeSnapshot("claude")).toMatchObject({ cliVersion: "2.1.197", capabilityFingerprint: "claude-fp" });
+    recovered.setPreset("claude", "auto");
+    expect(recovered.applyProbe({ cli: "claude", status: "ok", capabilities: { version: "2.1.198", flags: [], accepts: [] } }))
+      .toMatchObject({ invalidated: true, previousMode: "auto", currentMode: "manual", reason: "version_changed" });
+  });
+});

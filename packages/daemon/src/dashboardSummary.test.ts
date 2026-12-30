@@ -4,9 +4,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  bypassCapabilityFingerprint, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_MAP, ConnectorStore,
-  createDefaultDashboardLayout, createDefaultSidebarLayout, ForestProposals, MODEL_UPDATES_FILE,
-  type CliPresetMapping, type ModelUpdateSuggestion,
+  bypassCapabilityFingerprint, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_MAP, CliPermissionStore, ConnectorStore,
+  createDefaultDashboardLayout, createDefaultSidebarLayout, ForestProposals, MODEL_UPDATES_FILE, Team,
+  type CliPresetMapping, type ModelUpdateSuggestion, type RetrievalAccessPolicy,
 } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
@@ -25,6 +25,21 @@ const TASK_BODY_SECRET = "token=ghp_BODY_SECRET_91 and private notes";
 const ACCOUNT_SECRET = "owner-secret-7731@example.com";
 const AGENT_NAME_SECRET = "Pickle Secret Agent 5512";
 const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+const DOCS_READ_SCOPE = "https://www.googleapis.com/auth/documents.readonly";
+const SHEETS_READ_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
+const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const PICKER_APP_ID = "123456789012";
+const PICKER_API_KEY = "AIzaSyFake-Picker-Key_1234567890-abcde";
+const PICKED_FILE_SECRET_ID = "file-SECRET-id-519";
+const PICKED_FILE_SECRET_NAME = "Salary-2026-secret.pdf";
+const TEAM_PERSON_A = "Jinwoo Secret Person 7712";
+const TEAM_PERSON_B = "Minji Secret Person 7713";
+const TEAM_POLICY_ID_A = "policy-secret-id-9911";
+const TEAM_POLICY_ID_B = "policy-secret-id-9912";
+const TEAM_ROLE_SECRET = "ceo_secret_role_77";
+const TEAM_GROUP_SECRET = "board_secret_group_88";
+const TEAM_FOLDER_SECRET = "02-ltm/secret-board-folder-9913";
+const TEAM_TAG_SECRET = "secret-tag-9914";
 const DAY_MS = 86_400_000;
 
 interface Tag { name: string; digest: string; context: number }
@@ -109,6 +124,7 @@ async function ok(method: string, route: string, body?: unknown, headers: Record
 }
 
 const workspace = () => ({ "X-Solum-Workspace": ctx.workspaceKey });
+const asked = () => ({ ...workspace(), "X-Solum-Request": "1" });
 const storeFile = () => path.join(workspaceDir, MODEL_UPDATES_FILE);
 const summary = async (): Promise<DashboardSummary> => await ok("GET", "/api/dashboard/summary");
 
@@ -148,10 +164,54 @@ function seedConnections() {
   });
 }
 
+/**
+ * Google in mixed states: Gmail connected, Drive signed in and Sheets errored (all read-granted), Docs needs reauth,
+ * Calendar signed in without its second read scope. The account address seeded on Gmail must never reach the answer.
+ */
+function seedGoogleMixedStates() {
+  const store = new ConnectorStore(ctx.db);
+  store.markConfigured("google");
+  store.markServiceRequested("google", "gmail");
+  store.markAuthenticated("google", { serviceId: "gmail", scopes: [GMAIL_READ_SCOPE], capabilities: ["read"], account: ACCOUNT_SECRET });
+  store.markConnected("google", "gmail");
+  store.markServiceRequested("google", "drive");
+  store.markAuthenticated("google", { serviceId: "drive", scopes: [DRIVE_FILE_SCOPE], capabilities: ["read"] });
+  store.markServiceRequested("google", "docs");
+  store.markAuthenticated("google", { serviceId: "docs", scopes: [DOCS_READ_SCOPE], capabilities: ["read"] });
+  store.markNeedsReauth("google", "Docs reading was revoked at Google.", "docs");
+  store.markServiceRequested("google", "sheets");
+  store.markAuthenticated("google", { serviceId: "sheets", scopes: [SHEETS_READ_SCOPE], capabilities: ["read"] });
+  store.markError("google", "Google did not answer for Sheets.", "sheets");
+  store.markServiceRequested("google", "calendar");
+  store.markAuthenticated("google", { serviceId: "calendar", scopes: ["https://www.googleapis.com/auth/calendar.events.readonly"], capabilities: ["read"] });
+}
+
 function bypassArgsOf(cli: "claude" | "codex"): readonly string[] {
   const mapping = CLI_PERMISSION_MAP[cli].bypass;
   if (!mapping.supported) throw new Error(`${cli} has no Bypass mapping`);
   return (mapping as Extract<CliPresetMapping, { supported: true }>).args;
+}
+
+/** A company retrieval policy whose roles, groups, folders and tags are all secrets the answer must never carry. */
+const teamPolicy: RetrievalAccessPolicy = {
+  roleHierarchy: ["guest", "member", TEAM_ROLE_SECRET],
+  allow: [
+    { allowedRoles: [TEAM_ROLE_SECRET] },
+    { allowedGroups: [TEAM_GROUP_SECRET], folders: [TEAM_FOLDER_SECRET], tags: [TEAM_TAG_SECRET] },
+  ],
+};
+
+/** The team tables of this workspace (none in a personal workspace). */
+function teamTables(): string[] {
+  return (ctx.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'team_%' ORDER BY name").all() as { name: string }[]).map((row) => row.name);
+}
+
+/** The team schema as it stands: every team table's SQL and the `team_log` columns. */
+function teamSchema(): unknown {
+  return {
+    tables: ctx.db.sqlite.prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name LIKE 'team_%' ORDER BY name").all(),
+    logColumns: ctx.db.sqlite.prepare("SELECT name FROM pragma_table_info('team_log') ORDER BY cid").all(),
+  };
 }
 
 /** A task whose title and body are secrets, and one routing decision of it kept in the audit log. */
@@ -164,7 +224,7 @@ async function seedTaskRouting() {
 /** The keys each section may carry, and no other: nothing beyond counts, booleans, provider ids and times. */
 function expectOnlyKnownKeys(value: DashboardSummary) {
   expect(Object.keys(value).sort()).toEqual([
-    "cliPermissions", "connections", "forestProposals", "generatedAt", "layouts", "modelSuggestions", "taskRouting",
+    "cliPermissions", "connections", "forestProposals", "generatedAt", "layouts", "modelSuggestions", "taskRouting", "teamRbac",
   ]);
   expect(Object.keys(value.forestProposals).sort()).toEqual(
     ["approved", "available", "lastDecidedAt", "pending", "rejected", "stale"].filter((key) => key in value.forestProposals).sort(),
@@ -172,10 +232,16 @@ function expectOnlyKnownKeys(value: DashboardSummary) {
   expect(Object.keys(value.modelSuggestions).sort()).toEqual([
     "available", "baseline", "byProvider", "checkedAt", "enabled", "mutedProviders", "pending", "requiresConsent",
   ]);
-  expect(Object.keys(value.connections).sort()).toEqual(["activeGrants", "available", "connectedServices"]);
-  expect(Object.keys(value.cliPermissions).sort()).toEqual(["auto", "available", "bypass", "manual"]);
+  expect(Object.keys(value.connections).sort()).toEqual(["activeGrants", "available", "connectedServices", "google"]);
+  expect(Object.keys((value.connections as { google: object }).google).sort()).toEqual([
+    "attentionCount", "available", "connected", "pickedCount", "pickerConfigured", "readGrantedCount", "totalBuiltServices",
+  ]);
+  expect(Object.keys(value.cliPermissions).sort()).toEqual(["auto", "available", "bypass", "lastProbedAt", "manual", "probesCount"]);
   expect(Object.keys(value.layouts).sort()).toEqual(["available", "dashboard", "sidebar"]);
   expect(Object.keys(value.taskRouting).sort()).toEqual(["audit", "available"]);
+  expect(Object.keys(value.teamRbac).sort()).toEqual(
+    ["available", "hasActivePolicy", "membershipCount", "policyCount", "teamEnabled"].filter((key) => key in value.teamRbac).sort(),
+  );
 }
 
 describe("the landing dashboard summary (#519 Slice 2)", () => {
@@ -192,14 +258,20 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect(Number.isNaN(Date.parse((answer.modelSuggestions as { checkedAt: string }).checkedAt))).toBe(false);
     // The dashboard's check records nothing: the model store is not even created by it.
     expect(existsSync(storeFile())).toBe(false);
-    expect(answer.connections).toEqual({ available: true, connectedServices: 0, activeGrants: 0 });
-    expect(answer.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0 });
+    expect(answer.connections).toEqual({
+      available: true, connectedServices: 0, activeGrants: 0,
+      google: { available: true, connected: false, readGrantedCount: 0, totalBuiltServices: 10, attentionCount: 0, pickerConfigured: false, pickedCount: 0 },
+    });
+    expect(answer.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0, probesCount: 0, lastProbedAt: null });
     expect(answer.layouts).toEqual({
       available: true,
       sidebar: { usedDefault: true, updatedAt: null },
       dashboard: { usedDefault: true, updatedAt: null },
     });
     expect(answer.taskRouting).toEqual({ available: true, audit: { total: 0, last24h: 0, last7d: 0, lastDecidedAt: null } });
+    // No team in a personal workspace: every team RBAC count is zero and the read created no team table.
+    expect(answer.teamRbac).toEqual({ available: true, teamEnabled: false, hasActivePolicy: false, policyCount: 0, membershipCount: 0 });
+    expect(teamTables()).toEqual([]);
     expectOnlyKnownKeys(answer);
   });
 
@@ -241,8 +313,11 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect(answer.modelSuggestions).toMatchObject({
       available: true, enabled: true, pending: 2, byProvider: { ollama: 2 }, requiresConsent: 0, baseline: false, mutedProviders: 1,
     });
-    expect(answer.connections).toEqual({ available: true, connectedServices: 2, activeGrants: 1 });
-    expect(answer.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length - 2, auto: 1, bypass: 1 });
+    expect(answer.connections).toEqual({
+      available: true, connectedServices: 2, activeGrants: 1,
+      google: { available: true, connected: true, readGrantedCount: 2, totalBuiltServices: 10, attentionCount: 0, pickerConfigured: false, pickedCount: 0 },
+    });
+    expect(answer.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length - 2, auto: 1, bypass: 1, probesCount: 0, lastProbedAt: null });
     expect(answer.layouts).toEqual({
       available: true,
       sidebar: { usedDefault: false, updatedAt: sidebar.updatedAt },
@@ -255,8 +330,10 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect(await readFile(storeFile(), "utf8")).toBe(modelStoreBefore);
     const list = await ok("GET", "/api/models/suggestions", undefined, workspace()) as { suggestions: ModelUpdateSuggestion[] };
     expect(list.suggestions.map((suggestion) => suggestion.modelId).sort()).toEqual(["ollama/qwen4:72b", "ollama/qwen5:7b"]);
-    // Once that check recorded them they are no longer new: the summary follows the store.
-    expect((await summary()).modelSuggestions).toMatchObject({ pending: 0, byProvider: {}, baseline: false });
+    // Once that check recorded them they stay pending until a decision: the summary follows the store without consuming.
+    const pendingStore = await readFile(storeFile(), "utf8");
+    expect((await summary()).modelSuggestions).toMatchObject({ pending: 2, byProvider: { ollama: 2 }, baseline: false });
+    expect(await readFile(storeFile(), "utf8")).toBe(pendingStore);
 
     // Not a path, page text, proposal text, task title or body, account address or agent name anywhere in the answer.
     const text = JSON.stringify(answer) + JSON.stringify(await summary());
@@ -296,6 +373,94 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     });
   });
 
+  it("counts the team RBAC store when a team exists — counts and booleans only, with no policy rule, person or key", async () => {
+    const team = Team.setUp(ctx.db, ctx.memoryHub);
+    const ceo = team.addPerson(TEAM_PERSON_A), member = team.addPerson(TEAM_PERSON_B);
+    // Two stored policies; saving the second switches the first off, so one is active.
+    team.saveRetrievalPolicy(TEAM_POLICY_ID_A, teamPolicy);
+    team.saveRetrievalPolicy(TEAM_POLICY_ID_B, teamPolicy);
+    team.setMemberships(ceo, { roles: [TEAM_ROLE_SECRET], groups: [TEAM_GROUP_SECRET] });
+    team.setMemberships(member, { roles: ["member"], groups: [] });
+    const schemaBefore = teamSchema();
+
+    const answer = await summary();
+    expect(answer.teamRbac).toEqual({ available: true, teamEnabled: true, hasActivePolicy: true, policyCount: 2, membershipCount: 2 });
+    expectOnlyKnownKeys(answer);
+    // No policy rule (folder, tag, role or group), policy id, person name or id, or role/group key in the whole answer.
+    const text = JSON.stringify(answer);
+    for (const secret of [
+      TEAM_PERSON_A, TEAM_PERSON_B, ceo, member, TEAM_POLICY_ID_A, TEAM_POLICY_ID_B, TEAM_ROLE_SECRET, TEAM_GROUP_SECRET,
+      TEAM_FOLDER_SECRET, "secret-board-folder", "/02-ltm", TEAM_TAG_SECRET, "roleHierarchy", "allowedGroups", "explicitDeny",
+    ]) {
+      expect(text, secret).not.toContain(secret);
+    }
+    // The summary changes nothing: the team schema is left as it was and no audit entry was written for it.
+    expect(teamSchema()).toEqual(schemaBefore);
+    const auditBefore = ctx.db.listAudit({ limit: 1000 }).length;
+    await summary();
+    expect(ctx.db.listAudit({ limit: 1000 })).toHaveLength(auditBefore);
+
+    // Switch both stored policies off: none active now, both still stored. Removing one person's keys drops the count.
+    team.setRetrievalPolicyActive(TEAM_POLICY_ID_B, false);
+    team.clearMemberships(member);
+    expect((await summary()).teamRbac).toEqual({ available: true, teamEnabled: true, hasActivePolicy: false, policyCount: 2, membershipCount: 1 });
+  });
+
+  it("reads a legacy team workspace without installing the #159 tables or touching its schema", async () => {
+    // A team made before #159: team_people and the older team_log (no policy columns), no RBAC tables at all.
+    ctx.db.sqlite.exec(`
+      CREATE TABLE team_people (id TEXT PRIMARY KEY, name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
+      CREATE TABLE team_log (id TEXT PRIMARY KEY, at TEXT NOT NULL, person_id TEXT, channel TEXT NOT NULL, agent TEXT, held INTEGER NOT NULL DEFAULT 0, model TEXT, tools TEXT NOT NULL DEFAULT '[]');
+    `);
+    ctx.db.sqlite.prepare("INSERT INTO team_people VALUES (?, ?, 1, ?)").run("p-legacy", TEAM_PERSON_A, new Date().toISOString());
+    // One read first, so the other sections' own lazy tables are already made before the schema is compared.
+    await summary();
+    const schemaBefore = teamSchema();
+    const allSchemaBefore = ctx.db.sqlite.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all();
+    const auditBefore = ctx.db.listAudit({ limit: 1000 }).length;
+
+    const answer = await summary();
+    expect(answer.teamRbac).toEqual({ available: true, teamEnabled: true, hasActivePolicy: false, policyCount: 0, membershipCount: 0 });
+    expectOnlyKnownKeys(answer);
+    expect(JSON.stringify(answer)).not.toContain(TEAM_PERSON_A);
+
+    // The read installed nothing: no team_rbac_* table, no team_log policy column, the very same schema, no audit row.
+    expect(teamSchema()).toEqual(schemaBefore);
+    expect(ctx.db.sqlite.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all()).toEqual(allSchemaBefore);
+    expect(teamTables().some((name) => name.startsWith("team_rbac"))).toBe(false);
+    const logColumns = (ctx.db.sqlite.prepare("SELECT name FROM pragma_table_info('team_log')").all() as { name: string }[]).map((column) => column.name);
+    expect(logColumns).not.toContain("policy_id");
+    expect(logColumns).not.toContain("policy_revision");
+    expect(ctx.db.listAudit({ limit: 1000 })).toHaveLength(auditBefore);
+  });
+
+  it("keeps a team RBAC store that cannot be read now to { available: false }, and the other sections still answer", async () => {
+    const team = Team.setUp(ctx.db, ctx.memoryHub);
+    const ceo = team.addPerson(TEAM_PERSON_A);
+    team.saveRetrievalPolicy(TEAM_POLICY_ID_A, teamPolicy);
+    team.setMemberships(ceo, { roles: [TEAM_ROLE_SECRET], groups: [] });
+    expect((await summary()).teamRbac).toEqual({ available: true, teamEnabled: true, hasActivePolicy: true, policyCount: 1, membershipCount: 1 });
+
+    // The policy table is replaced by one whose columns the read cannot query: only the team section falls.
+    ctx.db.sqlite.exec("DROP TABLE team_rbac_policies");
+    ctx.db.sqlite.exec("CREATE TABLE team_rbac_policies (id TEXT PRIMARY KEY)");
+    const { status, data } = await call("GET", "/api/dashboard/summary");
+    expect(status).toBe(200);
+    expect(data.teamRbac).toEqual({ available: false });
+    // The sections that do not depend on that store still answer.
+    expect(data.forestProposals).toMatchObject({ available: true, pending: 0 });
+    expect(data.modelSuggestions).toMatchObject({ available: true, pending: 0 });
+    expect(data.connections).toMatchObject({ available: true });
+    expect(data.cliPermissions).toMatchObject({ available: true });
+    expect(data.layouts).toMatchObject({ available: true });
+    expect(data.taskRouting).toMatchObject({ available: true });
+    // Nothing of the failure (its message, SQL or a person) is in the answer.
+    const text = JSON.stringify(data);
+    expect(text).not.toMatch(/no such column|no such table|sqlite|SELECT|DROP/i);
+    expect(text).not.toContain(TEAM_PERSON_A);
+    expect(text).not.toContain(TEAM_ROLE_SECRET);
+  });
+
   it("keeps a section whose store cannot be read now to { available: false }, and the others still answer", async () => {
     seedForestProposals();
     seedConnections();
@@ -316,8 +481,11 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect(data.layouts).toEqual({ available: false });
     // The sections that do not depend on those stores are untouched.
     expect(data.modelSuggestions).toMatchObject({ available: true, enabled: true, pending: 0, baseline: true });
-    expect(data.connections).toEqual({ available: true, connectedServices: 2, activeGrants: 1 });
-    expect(data.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0 });
+    expect(data.connections).toEqual({
+      available: true, connectedServices: 2, activeGrants: 1,
+      google: { available: true, connected: true, readGrantedCount: 2, totalBuiltServices: 10, attentionCount: 0, pickerConfigured: false, pickedCount: 0 },
+    });
+    expect(data.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0, probesCount: 0, lastProbedAt: null });
     expect(data.taskRouting).toMatchObject({ available: true, audit: { total: 1, last24h: 1 } });
     // Nothing of the failure (its message, the SQL or a path) is in the answer.
     expect(JSON.stringify(data)).not.toMatch(/no such table|sqlite|SELECT|DROP/i);
@@ -331,7 +499,9 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect((await summary()).connections).toMatchObject({ available: true, activeGrants: 1 });
 
     ctx.db.sqlite.exec("DROP TABLE connection_grants");
-    ctx.db.sqlite.exec("DROP TABLE cli_bypass_audit");
+    // The CLI preset table is replaced by one whose columns the read cannot query: only the cliPermissions section falls.
+    ctx.db.sqlite.exec("DROP TABLE cli_permission_presets");
+    ctx.db.sqlite.exec("CREATE TABLE cli_permission_presets (id TEXT PRIMARY KEY)");
     ctx.db.sqlite.exec("DROP TABLE task_routing_audit");
     const { status, data } = await call("GET", "/api/dashboard/summary");
     expect(status).toBe(200);
@@ -341,6 +511,134 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect(data.forestProposals).toMatchObject({ available: true, pending: 0 });
     expect(data.modelSuggestions).toMatchObject({ available: true, enabled: true, pending: 0 });
     expect(data.layouts).toEqual({ available: true, sidebar: { usedDefault: true, updatedAt: null }, dashboard: { usedDefault: true, updatedAt: null } });
+  });
+
+  it("summarizes Google connections as counts only — mixed service states, Picker setup and picked count — and keeps a Google status failure inside connections.google", async () => {
+    seedGoogleMixedStates();
+    // Picker configured with the Cloud project number and API key; the answer never carries the key.
+    expect(await ok("PUT", "/api/connectors/google/drive/picker-config", { appId: PICKER_APP_ID, apiKey: PICKER_API_KEY }, asked()))
+      .toEqual({ configured: true, appId: PICKER_APP_ID });
+    // Two files picked: only their count goes out — never an id, a name or a MIME type.
+    await ok("POST", "/api/connectors/google/drive/picked", { fileId: PICKED_FILE_SECRET_ID, name: PICKED_FILE_SECRET_NAME, mimeType: "application/pdf" }, asked());
+    await ok("POST", "/api/connectors/google/drive/picked", { fileId: "file-SECRET-id-519b", name: "Medical-Records.txt", mimeType: "text/plain" }, asked());
+
+    const answer = await summary();
+    expect(answer.connections).toEqual({
+      available: true,
+      // Gmail (connected), Drive and Calendar (authenticated).
+      connectedServices: 3,
+      activeGrants: 0,
+      google: {
+        available: true,
+        connected: true,
+        // Gmail, Drive and Sheets (an error keeps the grant and the read usable); Calendar misses one read scope, Docs needs reauth.
+        readGrantedCount: 3,
+        totalBuiltServices: 10,
+        // Docs (needs_reauth) and Sheets (error).
+        attentionCount: 2,
+        pickerConfigured: true,
+        pickedCount: 2,
+      },
+    });
+    expectOnlyKnownKeys(answer);
+
+    // No account address (or masked label), token, API key or picked file id/name/MIME anywhere in the answer.
+    const text = JSON.stringify(answer);
+    for (const secret of [ACCOUNT_SECRET, "owner-secret", "o***@example.com", PICKER_APP_ID, PICKER_API_KEY, PICKED_FILE_SECRET_ID, PICKED_FILE_SECRET_NAME, "Medical-Records.txt", "application/pdf"]) {
+      expect(text, secret).not.toContain(secret);
+    }
+
+    // The picked-file store disappears after the first read (its lazy table is dropped while the store is kept):
+    // only the Google counts fall to { available: false }; the connection counts and the other sections still answer.
+    ctx.db.sqlite.exec("DROP TABLE drive_picked_files");
+    const { status, data } = await call("GET", "/api/dashboard/summary");
+    expect(status).toBe(200);
+    expect(data.connections).toEqual({ available: true, connectedServices: 3, activeGrants: 0, google: { available: false } });
+    expect(data.forestProposals).toMatchObject({ available: true, pending: 0 });
+    expect(data.layouts).toMatchObject({ available: true });
+    expect(JSON.stringify(data)).not.toMatch(/no such table|sqlite|SELECT|DROP/i);
+    expect(JSON.stringify(data)).not.toContain(PICKER_API_KEY);
+  });
+
+  it("summarizes the CLI probe history as 0 / null without creating or changing any CLI permission schema (#519, #525)", async () => {
+    // The first read lets the other sections' own lazy tables settle; after that the summary changes no schema.
+    const first = await summary();
+    expect(first.cliPermissions).toEqual({
+      available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0, probesCount: 0, lastProbedAt: null,
+    });
+    // No CLI permission table (not even cli_permission_probes) is installed by the dashboard read.
+    const cliTables = () => (ctx.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'cli_%' ORDER BY name").all() as { name: string }[]).map((row) => row.name);
+    expect(cliTables()).toEqual([]);
+    const schemaBefore = ctx.db.sqlite.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all();
+    const auditBefore = ctx.db.listAudit({ limit: 1000 }).length;
+    expect((await summary()).cliPermissions).toEqual({
+      available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0, probesCount: 0, lastProbedAt: null,
+    });
+    expect(ctx.db.sqlite.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all()).toEqual(schemaBefore);
+    expect(cliTables()).toEqual([]);
+    expect(ctx.db.listAudit({ limit: 1000 })).toHaveLength(auditBefore);
+  });
+
+  it("counts the probe history rows and reports the newest probe time only — never a CLI version, fingerprint or output", async () => {
+    const store = new CliPermissionStore(ctx.db);
+    // Three readable probes: claude twice (two versions) and codex once. A missing CLI is not a probe row.
+    store.applyProbe({ cli: "claude", status: "ok", capabilities: { version: "2.1.190", flags: ["--permission-mode"], accepts: ["auto"] } }, new Date("2026-12-30T01:00:00.000Z"));
+    store.applyProbe({ cli: "codex", status: "ok", capabilities: { version: "0.163.0", flags: ["--approve-for-me"], accepts: ["auto"] } }, new Date("2026-12-30T02:00:00.000Z"));
+    store.applyProbe({ cli: "claude", status: "ok", capabilities: { version: "2.1.197", flags: ["--permission-mode"], accepts: ["auto"] } }, new Date("2026-12-30T03:00:00.000Z"));
+    store.applyProbe({ cli: "codex", status: "missing" }, new Date("2026-12-30T04:00:00.000Z"));
+    store.setPreset("claude", "auto");
+
+    const answer = await summary();
+    expect(answer.cliPermissions).toEqual({
+      available: true, manual: CLI_PERMISSION_CLIS.length - 1, auto: 1, bypass: 0, probesCount: 3, lastProbedAt: "2026-12-30T03:00:00.000Z",
+    });
+    expectOnlyKnownKeys(answer);
+    // No CLI version, flag, command, capability fingerprint or raw probe output anywhere in the answer.
+    const fingerprints = (ctx.db.sqlite.prepare("SELECT DISTINCT capability_fingerprint AS value FROM cli_permission_probes").all() as { value: string }[]).map((row) => row.value);
+    expect(fingerprints.length).toBeGreaterThan(0);
+    const text = JSON.stringify(answer);
+    for (const secret of ["2.1.190", "2.1.197", "0.163.0", "--permission-mode", "--approve-for-me", ...fingerprints]) {
+      expect(text, secret).not.toContain(secret);
+    }
+    // The read changed nothing: the same three rows and no audit entry.
+    expect((ctx.db.sqlite.prepare("SELECT COUNT(*) AS count FROM cli_permission_probes").get() as { count: number }).count).toBe(3);
+    const auditBefore = ctx.db.listAudit({ limit: 1000 }).length;
+    await summary();
+    expect(ctx.db.listAudit({ limit: 1000 })).toHaveLength(auditBefore);
+  });
+
+  it("reads a legacy pre-Slice-7 probe table and a damaged one fail-soft without migrating or changing the schema (#519, #525)", async () => {
+    // Warm-up read so the other sections' own lazy tables exist before the schema is compared.
+    await summary();
+    // The pre-Slice-7 cli_permission_probes: one row per CLI keyed by cli, no id column and no index.
+    ctx.db.sqlite.exec("CREATE TABLE cli_permission_probes (cli TEXT PRIMARY KEY, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    const insert = ctx.db.sqlite.prepare("INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at) VALUES (?, ?, ?, ?)");
+    insert.run("claude", "2.1.190", "legacy-fingerprint-claude-9911", "2026-12-29T10:00:00.000Z");
+    insert.run("codex", "0.160.0", "legacy-fingerprint-codex-9912", "2026-12-29T11:30:00.000Z");
+    const schema = () => ctx.db.sqlite.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all();
+    const schemaBefore = schema();
+
+    const answer = await summary();
+    expect(answer.cliPermissions).toEqual({
+      available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0, probesCount: 2, lastProbedAt: "2026-12-29T11:30:00.000Z",
+    });
+    // Read in place: the legacy table is still the legacy shape (no id column), no index or preset table was added.
+    expect(schema()).toEqual(schemaBefore);
+    const columns = (ctx.db.sqlite.prepare("SELECT name FROM pragma_table_info('cli_permission_probes') ORDER BY cid").all() as { name: string }[]).map((column) => column.name);
+    expect(columns).toEqual(["cli", "cli_version", "capability_fingerprint", "probed_at"]);
+    const text = JSON.stringify(answer);
+    for (const secret of ["2.1.190", "0.160.0", "legacy-fingerprint-claude-9911", "legacy-fingerprint-codex-9912"]) expect(text, secret).not.toContain(secret);
+
+    // A damaged probe table (the columns the read needs are missing): only the cliPermissions section falls.
+    ctx.db.sqlite.exec("DROP TABLE cli_permission_probes; CREATE TABLE cli_permission_probes (id INTEGER PRIMARY KEY)");
+    const { status, data } = await call("GET", "/api/dashboard/summary");
+    expect(status).toBe(200);
+    expect(data.cliPermissions).toEqual({ available: false });
+    expect(data.forestProposals).toMatchObject({ available: true, pending: 0 });
+    expect(data.connections).toMatchObject({ available: true });
+    expect(data.layouts).toMatchObject({ available: true });
+    expect(data.taskRouting).toMatchObject({ available: true });
+    expect(JSON.stringify(data)).not.toMatch(/no such column|no such table|sqlite|SELECT|DROP/i);
   });
 
   it("sits behind the same GET boundary as every other read route: own origin, this workspace, not while recovering, GET only", async () => {

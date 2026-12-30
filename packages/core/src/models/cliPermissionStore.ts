@@ -27,9 +27,13 @@ import {
  *   message, note or token is ever kept, and anything that looks like a key in `cwd` or an argument is masked.
  *   `listAudit` pages it by the stable row id (newest first, optional CLI filter) and `pruneAudit` drops old rows
  *   within safe clamps (90 days and 10,000 rows by default) without touching presets, consents or probe snapshots.
- * - `cli_permission_probes` holds the last verified capability probe of one CLI: its version and the fingerprint of
- *   its flags and accepted values. Re-probing compares against this row: a changed version or capability set
- *   invalidates a stored Auto preset or Bypass consent and lowers that CLI to Manual (Slice 5).
+ * - `cli_permission_probes` is the append-only history of verified capability probes: one row per readable probe
+ *   with its CLI, version, capability fingerprint and time (never raw output, stderr or environment). The newest
+ *   row of each CLI is the last snapshot: re-probing compares against it (a changed version or capability set
+ *   invalidates a stored Auto preset or Bypass consent and lowers that CLI to Manual, Slice 5). `listProbes` reads
+ *   the history newest first and `pruneProbes` drops old rows within safe clamps (90 days and 10,000 rows by
+ *   default) while always keeping the newest row of each CLI, so the next re-probe still compares against it
+ *   (Slice 7).
  *
  * Nothing here starts a CLI, changes `providers.ts`, the Settings UI or any text. A yes, a preset and the log belong
  * to this device: the three tables are never synced and stay out of an export, and a restore drops every consent and
@@ -39,6 +43,14 @@ import {
 const PRESET_SQL = CLI_PERMISSION_PRESETS.map((preset) => `'${preset}'`).join(", ");
 const OUTCOME_SQL = CLI_BYPASS_AUDIT_OUTCOMES.map((outcome) => `'${outcome}'`).join(", ");
 const INVALIDATION_SQL = "'version_changed', 'capability_changed', 'terms_changed'";
+
+const PROBE_HISTORY_COLUMNS = `(
+  id INTEGER PRIMARY KEY,
+  cli TEXT NOT NULL,
+  cli_version TEXT NOT NULL,
+  capability_fingerprint TEXT NOT NULL,
+  probed_at TEXT NOT NULL
+)`;
 
 const TABLE = `
 CREATE TABLE IF NOT EXISTS cli_permission_presets (
@@ -72,12 +84,7 @@ CREATE TABLE IF NOT EXISTS cli_bypass_audit (
   exit_code INTEGER,
   recorded_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS cli_permission_probes (
-  cli TEXT PRIMARY KEY,
-  cli_version TEXT NOT NULL,
-  capability_fingerprint TEXT NOT NULL,
-  probed_at TEXT NOT NULL
-);`;
+CREATE TABLE IF NOT EXISTS cli_permission_probes ${PROBE_HISTORY_COLUMNS};`;
 
 /** Why the store expired a stored consent by itself. Never chosen by the user: the user revokes. */
 export type BypassInvalidationReason = Extract<BypassConsentStatus, "version_changed" | "capability_changed" | "terms_changed">;
@@ -171,6 +178,17 @@ export const CLI_BYPASS_AUDIT_PRUNE_LIMITS = {
   maxRows: { default: 10_000, min: 100, max: 1_000_000 },
 } as const;
 
+export const CLI_PERMISSION_PROBES_LIMITS = { default: 50, max: 500 } as const;
+
+/**
+ * Safe bounds for pruning the probe history. Each bound is clamped into its range, and the newest row of each CLI is
+ * never deleted even when that bound would match it, so the last snapshot the next re-probe compares against stays.
+ */
+export const CLI_PERMISSION_PROBES_PRUNE_LIMITS = {
+  maxAgeDays: { default: 90, min: 1, max: 36_500 },
+  maxRows: { default: 10_000, min: 100, max: 1_000_000 },
+} as const;
+
 const DAY_MS = 86_400_000;
 
 export interface CliBypassAuditListOptions {
@@ -203,6 +221,32 @@ export interface CliBypassAuditPruneOptions {
 
 export interface CliBypassAuditPruneResult {
   /** How many audit rows were deleted. */
+  deleted: number;
+}
+
+/** One row of the probe history: the last verified probe fields plus its row number. Never raw output or environment. */
+export interface CliProbeHistoryEntry extends CliProbeSnapshot {
+  id: number;
+}
+
+export interface CliProbeListOptions {
+  /** Newest first. Defaults to 50 and is bounded to 1..500. */
+  limit?: number;
+  /** Only the probe rows of this CLI. */
+  cli?: string;
+}
+
+export interface CliProbePruneOptions {
+  /** Delete probe rows recorded more than this many days before `now`. Defaults to 90; clamped to 1..36,500. */
+  maxAgeDays?: number;
+  /** Keep at most the newest this many rows and delete the rest. Defaults to 10,000; clamped to 100..1,000,000. */
+  maxRows?: number;
+  /** Defaults to the store's clock. */
+  now?: Date | string;
+}
+
+export interface CliProbePruneResult {
+  /** How many probe history rows were deleted. Always leaves each CLI's newest row. */
   deleted: number;
 }
 
@@ -253,6 +297,16 @@ function consentFromRow(row: Row): BypassConsentRecord {
   };
 }
 
+function probeFromRow(row: Row): CliProbeHistoryEntry {
+  return {
+    id: Number(row.id),
+    cli: row.cli as CliPermissionCli,
+    cliVersion: row.cli_version as string,
+    capabilityFingerprint: row.capability_fingerprint as string,
+    probedAt: row.probed_at as string,
+  };
+}
+
 function auditFromRow(row: Row): CliBypassAuditEntry {
   let args: string[] = [];
   try {
@@ -286,7 +340,11 @@ function auditFromRow(row: Row): CliBypassAuditEntry {
  */
 export class CliPermissionStore {
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
-    db.sqlite.exec(TABLE);
+    // The schema decision and the probe-history migration are one atomic step (BEGIN IMMEDIATE).
+    db.transaction(() => {
+      db.sqlite.exec(TABLE);
+      migrateProbeHistoryTable(db.sqlite);
+    });
   }
 
   /** The preset stored for one CLI. Manual when nothing was stored or the stored value is not a preset. */
@@ -504,6 +562,42 @@ export class CliPermissionStore {
   }
 
   /**
+   * The probe history, newest first: one whitelisted row per readable probe (CLI, version, capability fingerprint,
+   * time). `limit` defaults to 50 and is bounded to 1..500; `cli` narrows the list to one CLI and an unknown one is
+   * refused. No raw stdout/stderr, environment or token is stored, so none can be returned.
+   */
+  listProbes(options: CliProbeListOptions = {}): CliProbeHistoryEntry[] {
+    return listProbeHistory(this.db, options);
+  }
+
+  /**
+   * Deletes probe history rows recorded older than `maxAgeDays` and any beyond the newest `maxRows`, while always
+   * keeping the newest row of each CLI: that row is the snapshot the next re-probe compares against, so pruning
+   * never breaks the version/capability recheck. An omitted bound uses its default (90 days, 10,000 rows) and both
+   * are clamped to `CLI_PERMISSION_PROBES_PRUNE_LIMITS`. Only `cli_permission_probes` rows are deleted — presets,
+   * Bypass consents and the Bypass audit log are never read or touched. Returns how many rows were deleted.
+   */
+  pruneProbes(options: CliProbePruneOptions = {}): CliProbePruneResult {
+    const given = options.now === undefined ? this.now() : options.now;
+    const at = given instanceof Date ? given.getTime() : typeof given === "string" ? Date.parse(given) : NaN;
+    if (!Number.isFinite(at)) throw new RangeError("now must be a valid time.");
+    const ageDays = clampedPruneValue(options.maxAgeDays, CLI_PERMISSION_PROBES_PRUNE_LIMITS.maxAgeDays);
+    const maxRows = clampedPruneValue(options.maxRows, CLI_PERMISSION_PROBES_PRUNE_LIMITS.maxRows);
+    const cutoff = new Date(at - ageDays * DAY_MS).toISOString();
+    // The newest row of each CLI is the snapshot the next re-probe compares against: never prune it.
+    const keepLatest = "id NOT IN (SELECT MAX(id) FROM cli_permission_probes GROUP BY cli)";
+    const deleted = this.db.transaction(() => {
+      const byAge = Number(this.db.sqlite.prepare(`DELETE FROM cli_permission_probes WHERE probed_at < ? AND ${keepLatest}`).run(cutoff).changes);
+      // The oldest row among the newest maxRows; NULL when there are fewer rows, so nothing is deleted then.
+      const byRows = Number(this.db.sqlite.prepare(
+        `DELETE FROM cli_permission_probes WHERE id < (SELECT id FROM cli_permission_probes ORDER BY id DESC LIMIT 1 OFFSET ?) AND ${keepLatest}`,
+      ).run(maxRows - 1).changes);
+      return byAge + byRows;
+    });
+    return { deleted };
+  }
+
+  /**
    * Applies one fresh capability probe of a CLI and compares it with what the store last saw.
    *
    * - A probe the store cannot read — the CLI is `missing`, the probe failed, or no version was parsed — verifies
@@ -578,9 +672,9 @@ export class CliPermissionStore {
           this.db.sqlite.prepare("UPDATE cli_bypass_consents SET revoked_at = ? WHERE cli = ? AND revoked_at IS NULL").run(at, cli);
         }
       }
-      this.db.sqlite.prepare(`INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at) VALUES (?, ?, ?, ?)
-        ON CONFLICT(cli) DO UPDATE SET cli_version = excluded.cli_version, capability_fingerprint = excluded.capability_fingerprint,
-          probed_at = excluded.probed_at`).run(cli, version, fingerprint, at);
+      // Every readable probe appends a history row; the newest row of the CLI is the snapshot the next probe compares.
+      this.db.sqlite.prepare("INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at) VALUES (?, ?, ?, ?)")
+        .run(cli, version, fingerprint, at);
     });
     return {
       cli, status: "ok", version, capabilities: { flags: capabilities.flags, accepts: capabilities.accepts },
@@ -588,10 +682,10 @@ export class CliPermissionStore {
     };
   }
 
-  /** The last probe snapshot of one CLI, or undefined when it was never probed. */
+  /** The last probe snapshot of one CLI (the newest history row), or undefined when it was never probed. */
   getProbeSnapshot(cli: string): CliProbeSnapshot | undefined {
     const id = cleanCli(cli);
-    const row = this.db.sqlite.prepare("SELECT * FROM cli_permission_probes WHERE cli = ?").get(id) as Row | undefined;
+    const row = this.db.sqlite.prepare("SELECT * FROM cli_permission_probes WHERE cli = ? ORDER BY id DESC LIMIT 1").get(id) as Row | undefined;
     return row ? {
       cli: row.cli as CliPermissionCli, cliVersion: row.cli_version as string,
       capabilityFingerprint: row.capability_fingerprint as string, probedAt: row.probed_at as string,
@@ -605,6 +699,95 @@ export class CliPermissionStore {
 }
 
 const hasTable = (sqlite: DatabaseSync, name: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name);
+
+/**
+ * Every probe row in insertion order, without writing: an orphan snapshot's rows that are not already present in the
+ * main table first (orphan rowid order — they predate the main table), then every main table row in its own id order
+ * (rowid for a legacy table), repeats included. An orphan row equal to a main row is dropped as the duplicate copy it
+ * is; a main history that legitimately repeats a tuple (A → B → A) keeps all its rows. This is the exact order the
+ * migration inserts, so the main history's own insertion order decides which row is latest even when the wall clock
+ * moved backwards between the orphan and the main table.
+ */
+function probeHistoryRows(sqlite: DatabaseSync): Row[] {
+  const mainColumns = hasTable(sqlite, "cli_permission_probes")
+    ? sqlite.prepare("PRAGMA table_info(cli_permission_probes)").all() as Row[] : [];
+  const orphan = hasTable(sqlite, "cli_permission_probes_snapshot");
+  const keyOf = (row: Row) => JSON.stringify([row.cli, row.cli_version, row.capability_fingerprint, row.probed_at]);
+  const mainRows: Row[] = [];
+  if (mainColumns.length > 0) {
+    const order = mainColumns.some((column) => column.name === "id") ? "id" : "rowid";
+    mainRows.push(...sqlite.prepare(`SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes ORDER BY ${order}`).all() as Row[]);
+  }
+  const mainKeys = new Set(mainRows.map(keyOf));
+  const out: Row[] = [];
+  if (orphan) {
+    const seenOrphan = new Set<string>();
+    for (const row of sqlite.prepare("SELECT cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes_snapshot ORDER BY rowid").all() as Row[]) {
+      const key = keyOf(row);
+      if (mainKeys.has(key) || seenOrphan.has(key)) continue;
+      seenOrphan.add(key); out.push(row);
+    }
+  }
+  out.push(...mainRows);
+  return out;
+}
+
+/**
+ * Reads the probe history without creating, migrating or writing anything: safe for the first read of a workspace
+ * whose `cli_permission_probes` is still the pre-Slice-7 one-row-per-CLI table (its implicit rowid is the id). No
+ * table returns no rows. When an interrupted migration left a `cli_permission_probes_snapshot` orphan, the read shows
+ * the merged order the next store open would recover (orphan rows first, then the main table's rows, deduplicated,
+ * dense ids) even if the main table is empty — still without writing. The caller clamps `limit` to
+ * `CLI_PERMISSION_PROBES_LIMITS` and an unknown `cli` throws.
+ */
+export function listProbeHistory(db: OneDb, options: CliProbeListOptions = {}): CliProbeHistoryEntry[] {
+  const raw = options.limit;
+  const limit = typeof raw === "number" && Number.isFinite(raw)
+    ? Math.min(CLI_PERMISSION_PROBES_LIMITS.max, Math.max(1, Math.floor(raw))) : CLI_PERMISSION_PROBES_LIMITS.default;
+  const cli = options.cli === undefined ? undefined : cleanCli(options.cli);
+  const main = hasTable(db.sqlite, "cli_permission_probes");
+  const orphan = hasTable(db.sqlite, "cli_permission_probes_snapshot");
+  if (!main && !orphan) return [];
+  if (!orphan) {
+    const rows = (cli === undefined
+      ? db.sqlite.prepare("SELECT rowid AS id, cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes ORDER BY rowid DESC LIMIT ?").all(limit)
+      : db.sqlite.prepare("SELECT rowid AS id, cli, cli_version, capability_fingerprint, probed_at FROM cli_permission_probes WHERE cli = ? ORDER BY rowid DESC LIMIT ?").all(cli, limit)) as Row[];
+    return rows.map(probeFromRow);
+  }
+  const rows = probeHistoryRows(db.sqlite).map((row, index): CliProbeHistoryEntry => probeFromRow({ ...row, id: index + 1 }));
+  const matching = cli === undefined ? rows : rows.filter((row) => row.cli === cli);
+  return matching.slice().reverse().slice(0, limit);
+}
+
+/**
+ * Brings `cli_permission_probes` to the Slice 7 append-only history in one transaction (the caller holds it):
+ *
+ * - A legacy pre-Slice 7 table (one row per CLI, `cli` as its key) is rebuilt as the history, its rows kept in
+ *   insertion (rowid) order.
+ * - An orphan `cli_permission_probes_snapshot` from an interrupted earlier migration is never ignored: its rows are
+ *   merged with what the main table holds — orphan rows first, then the main table's rows in their id order,
+ *   deduplicated — so the latest snapshot stays for the recheck even when the main table looks empty, and the main
+ *   history's insertion order (not the wall clock) decides the latest row.
+ * - All DDL and copies run under the caller's BEGIN IMMEDIATE, so a stop at any point rolls back to the legacy table
+ *   (or the orphan) instead of leaving a half-migrated one.
+ */
+function migrateProbeHistoryTable(sqlite: DatabaseSync): void {
+  const columns = sqlite.prepare("PRAGMA table_info(cli_permission_probes)").all() as Row[];
+  const isHistory = columns.some((column) => column.name === "id");
+  const orphan = hasTable(sqlite, "cli_permission_probes_snapshot");
+  if (isHistory && !orphan) {
+    sqlite.exec("CREATE INDEX IF NOT EXISTS cli_permission_probes_cli_id ON cli_permission_probes (cli, id)");
+    return;
+  }
+  const rows = probeHistoryRows(sqlite);
+  sqlite.exec("DROP TABLE IF EXISTS cli_permission_probes; DROP TABLE IF EXISTS cli_permission_probes_snapshot;");
+  sqlite.exec(`CREATE TABLE cli_permission_probes ${PROBE_HISTORY_COLUMNS}`);
+  const insert = sqlite.prepare("INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at) VALUES (?, ?, ?, ?)");
+  for (const row of rows) {
+    insert.run(row.cli as string, row.cli_version as string, row.capability_fingerprint as string, row.probed_at as string);
+  }
+  sqlite.exec("CREATE INDEX IF NOT EXISTS cli_permission_probes_cli_id ON cli_permission_probes (cli, id)");
+}
 
 /**
  * In a database that a restore has put in place: a Bypass consent counts only where it was given, and the warning

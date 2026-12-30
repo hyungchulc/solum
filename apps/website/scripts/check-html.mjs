@@ -29,13 +29,12 @@ const NOT_YET = ["aggregateRating", "review", "softwareVersion", "downloadUrl", 
 const SHOWN = ["description", "creativeWorkStatus", "text"];
 const REQUIRED = {
   Organization: ["name", "url"],
-  SoftwareApplication: ["name", "description", "operatingSystem", "offers"],
+  SoftwareApplication: ["name", "description", "operatingSystem", "license"],
   FAQPage: ["mainEntity"],
   Question: ["name", "acceptedAnswer"],
   Answer: ["text"],
   BreadcrumbList: ["itemListElement"],
   ListItem: ["position", "name", "item"],
-  Offer: ["price", "priceCurrency"],
 };
 
 /** Problems of a page's schema.org data. `exists` says whether an address is a page of the site. */

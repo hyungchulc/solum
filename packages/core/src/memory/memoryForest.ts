@@ -8,9 +8,10 @@ import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
-  MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, PageMark, ProvenanceTag,
+  MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, PageMark, ProvenanceTag, ReviewedChange,
 } from "../types.js";
 import { outlinedLinks, withoutCode, type MemoryPageOutline } from "./links.js";
+import { forestProposalReviewDigest } from "./forestReview.js";
 import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
 import { lockJob } from "../scheduler/jobLock.js";
@@ -471,10 +472,18 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return proposal;
   }
 
-  async commitWrite(proposalId: string, actor: string, provenance: ProvenanceTag, approval: MemoryApproval = {}) {
+  async commitWrite(proposalId: string, actor: string, provenance: ProvenanceTag, approval: MemoryApproval = {}, review?: ReviewedChange) {
     return this.changing(async () => {
       const state = await this.state();
       const proposal = this.pending(state, proposalId);
+      // The owner's yes is bound to the exact reviewed change (#524): checked against the in-lock proposal snapshot,
+      // before the gate, the audit and the page write, so a same-id change after an earlier read cannot commit.
+      if (review !== undefined) {
+        const actual = forestProposalReviewDigest({
+          id: proposal.id, path: proposal.path, layer: proposal.layer, mode: proposal.mode, baseRevision: proposal.baseRevision, content: proposal.content,
+        });
+        if (actual !== review.digest) throw new Error("The pending proposal does not match the reviewed change");
+      }
       const summary = `Commit ${proposal.path} (${proposal.layer})`;
       // The target is the proposal, not its path, so an approval covers only the content that was reviewed.
       assertExecutionAllowed(

@@ -1,6 +1,7 @@
 import {randomUUID} from "node:crypto";
-import { assertExecutionAllowed, getSettings, ollamaHere, parseModelName, readLocalModels, removeOllamaModel, told, usesOfModel, type OllamaModelName, type ProtectedActionType, type LocalModels, workspaceKey } from "@solum/core";
+import { assertExecutionAllowed, ollamaHere, parseModelName, readLocalModels, removeOllamaModel, told, type OllamaModelName, type ProtectedActionType, type LocalModels, workspaceKey } from "@solum/core";
 import type { SolumContext } from "./app.js";
+import { assertNoModelReferences, referencesForDeletion } from "./modelDeletionGuard.js";
 import { refuse } from "./refuse.js";
 import { InputError, optCount, optString, reqString, type Input } from "./validate.js";
 
@@ -82,6 +83,16 @@ export function forgetDownload(call:ModelCall) {
   return { downloads: ctx.modelDownloads.list() };
 }
 
+/** Safe reference labels and counts for one local model, without chat or Task text. */
+export function localModelReferences(call: ModelCall) {
+  if (call.ctx.recoveryOnly || workspaceKey(call.ctx.db) !== call.ctx.workspaceKey) {
+    throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
+  }
+  call.signal.throwIfAborted();
+  const model = nameOf(call.params[0] ?? "");
+  return { references: referencesForDeletion(call.ctx, model.name) };
+}
+
 /** With the digest and the size that the user has seen, so that the yes is for this very model. */
 export async function removeModel(call:ModelCall) {
   const {ctx,body}=call,preview=previewOf(call);
@@ -93,8 +104,8 @@ export async function removeModel(call:ModelCall) {
   if(previewOf(call)!==preview)throw refuse(409,"Stale request: this download has changed meanwhile. Look at it again.");
   const check = () => {
     requireScope(call);ollamaHere(preview.local.endpoint);verify();
-    // Read again here, because the settings or a download can be newer than the question.
-    if (usesOfModel(getSettings(ctx.db), model).length) throw refuse(409, "The settings of this workspace use this model. Choose another one there first, then delete it.");
+    // Read again here, because settings, saved chats, Tasks or a download can be newer than the question.
+    assertNoModelReferences(referencesForDeletion(ctx, model));
     if (ctx.modelDownloads.isGetting(model)) throw refuse(409, "This model is being downloaded. Stop that first.");
   };
   check();

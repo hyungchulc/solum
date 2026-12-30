@@ -3,7 +3,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { updateSettings, type ModelDownload } from "@solum/core";
+import { installHomeConversationSchema, updateSettings, withModelUse, type ModelDownload } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { ModelDownloads } from "./modelDownloads.js";
@@ -313,7 +313,10 @@ describe("removing a model", () => {
 
   it("removes it after the yes, and writes that down", async () => {
     models = [chat];
-    expect((await remove()).status).toBe(409);expect(deletes).toEqual([]);
+    expect((await call("GET", "")).data.local.deletionAvailable).toBe(true);
+    const first = await remove();
+    expect([first.status, first.data.local.models, deletes]).toEqual([200, [], ["chat:latest"]]);
+    models = [chat]; deletes.length = 0;
     ctx.modelDeletionGuard={withExclusiveDelete:async()=>{throw Error("active canonical fixture")}};
     expect((await remove()).status).not.toBe(200);expect(deletes).toEqual([]);
     allowSyntheticGuard();
@@ -332,7 +335,10 @@ describe("removing a model", () => {
     expect((await remove({},offered)).data.error).toContain("is loaded now");
     loaded = [];
     updateSettings(ctx.db, { memory: { embeddingModel: "chat" } });
-    expect((await remove()).data.error).toContain("use this model");
+    const embeddingBlocked = await remove();
+    expect(embeddingBlocked.data.error).toContain("use this model");
+    expect(embeddingBlocked.data.references).toMatchObject({ total: 1, complete: true, counts: { settings: 1 } });
+    expect(embeddingBlocked.data.references.locations).toEqual([{ kind: "settings", location: "memory.embeddingModel", count: 1 }]);
     updateSettings(ctx.db, { memory: { embeddingModel: "" }, models: { defaultProvider: "ollama/chat:latest" } });
     expect((await remove()).status).toBe(409);
     updateSettings(ctx.db, { models: { defaultProvider: "solum-local" } });
@@ -346,5 +352,87 @@ describe("removing a model", () => {
   it("shows what is there", async () => {
     models = [chat];
     expect((await call("GET", "", undefined, {})).data).toMatchObject({ local: { state: "ready", models: [{ name: "chat:latest" }], freeBytes: expect.any(Number) }, downloads: [] });
+  });
+});
+
+describe("model deletion references", () => {
+  const chat = { name: "chat:latest", size: 4 * GB, digest: "d" };
+  const yes = { model: "chat:latest", sizeBytes: 4 * GB, digest: "d" };
+  const remove = async (more: Record<string, unknown> = {}) => call("POST", "/remove", { ...yes, ...(await preview()), ...more });
+  const referencesFor = async (id: string) => {
+    const response = await fetch(`http://127.0.0.1:${ctx.port}/api/models/local/${encodeURIComponent(id)}/references`, {
+      headers: { "X-Solum-Workspace": ctx.workspaceKey },
+    });
+    return { status: response.status, data: await response.json() as any };
+  };
+
+  it("answers safe counts for a model nothing uses, and refuses an invalid name", async () => {
+    models = [chat];
+    const refs = await referencesFor("chat:latest");
+    expect([refs.status, refs.data.references]).toEqual([200, {
+      model: "chat:latest", total: 0, complete: true, unread: [], locations: [],
+      counts: { settings: 0, home_conversation: 0, conversations: 0, waiting_messages: 0, scheduled_jobs: 0, tasks: 0 },
+    }]);
+    expect((await referencesFor("https://ollama.com/library/chat")).status).toBe(400);
+  });
+
+  it("refuses a model selected in the shared Home draft or active turn, without returning its text", async () => {
+    models = [chat];
+    installHomeConversationSchema(ctx.db);
+    ctx.db.sqlite.prepare("UPDATE home_conversation SET draft='PRIVATE DRAFT TEXT', draft_model=?, active_id='turn-1', active_phase='waiting', active_message='PRIVATE ACTIVE TEXT', active_model=? WHERE singleton=1")
+      .run("ollama/chat:latest", "ollama/chat:latest");
+    const refs = await referencesFor("chat:latest");
+    expect(refs.data.references).toMatchObject({ total: 2, complete: true, counts: { home_conversation: 2 } });
+    const blocked = await remove();
+    expect(blocked.status).toBe(409);
+    expect(blocked.data.error).toContain("use this model");
+    expect(blocked.data.references.locations).toEqual([
+      { kind: "home_conversation", location: "active_turn", count: 1 },
+      { kind: "home_conversation", location: "draft", count: 1 },
+    ]);
+    expect(JSON.stringify(blocked.data)).not.toMatch(/PRIVATE (DRAFT|ACTIVE)/);
+    expect(deletes).toEqual([]);
+  });
+
+  it("serializes a delete against model sends in the running daemon", async () => {
+    const gate = ctx.modelDeletionGuard!;
+    let release!: () => void;
+    const deleting = gate.withExclusiveDelete("chat:latest", () => new Promise<void>((resolve) => { release = resolve; }));
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    await expect(withModelUse(ctx.db, "ollama/chat:latest", async () => "sent")).rejects.toThrow("deleting this model");
+    release();
+    await deleting;
+
+    let finish!: () => void;
+    const inFlight = withModelUse(ctx.db, "ollama/chat:latest", () => new Promise<string>((resolve) => { finish = () => resolve("done"); }));
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    await expect(gate.withExclusiveDelete("chat:latest", async () => {})).rejects.toMatchObject({
+      status: 409, references: { total: 1, complete: true, counts: { conversations: 1 } },
+    });
+    finish();
+    expect(await inFlight).toBe("done");
+  });
+
+  it("refuses a model named in an admitted Task plan and keeps its request text out of the answer", async () => {
+    models = [chat];
+    ctx.db.sqlite.exec("CREATE TABLE task_admissions(id TEXT PRIMARY KEY, state TEXT NOT NULL, plan TEXT NOT NULL)");
+    ctx.db.sqlite.prepare("INSERT INTO task_admissions VALUES(?,?,?)").run("t1", "admitted", JSON.stringify({
+      main: {
+        destination: { model: "ollama/chat:latest", place: { at: "here" } }, fallback: [],
+        inputs: [{ kind: "direct_request", id: "private-input", digest: "a".repeat(64) }], budget: { maxTokens: 1, maxCostMicros: 1 },
+      },
+      workers: [{
+        id: "w1", role: "PRIVATE ROLE", instruction: "PRIVATE INSTRUCTION", dependsOn: [], deadlineMs: 1000,
+        destination: { model: "claude", place: { at: "provider", name: "Claude" } }, fallback: [],
+        inputs: [], budget: { maxTokens: 1, maxCostMicros: 1 },
+      }],
+      maxConcurrent: 1, budget: { maxTokens: 2, maxCostMicros: 2 }, localOnly: false,
+    }));
+    const blocked = await remove();
+    expect(blocked.status).toBe(409);
+    expect(blocked.data.references).toMatchObject({ total: 1, complete: true, counts: { tasks: 1 } });
+    expect(blocked.data.references.locations).toEqual([{ kind: "tasks", location: "main", count: 1 }]);
+    expect(JSON.stringify(blocked.data)).not.toMatch(/PRIVATE (ROLE|INSTRUCTION|input)/);
+    expect(deletes).toEqual([]);
   });
 });
