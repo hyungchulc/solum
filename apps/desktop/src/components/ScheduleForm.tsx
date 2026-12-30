@@ -3,9 +3,10 @@ import type { SchedulerJob } from '../api'
 import { useI18n } from '../i18n'
 import { jobName } from '../i18n/jobLabels'
 import { readSchedule, weekdayName, writeSchedule, type Every } from '../schedule'
+import { dialogPart } from './Part'
 import { Modal } from './ui'
 
-export function ScheduleForm({job,timeZone,busy,error,save,close}:{
+export const ScheduleForm = dialogPart(function ScheduleForm({job,timeZone,busy,error,save,close}:{
   job:SchedulerJob; timeZone:string; busy:boolean; error:string; save:(schedule:string)=>void; close:()=>void
 }) {
   const {t,locale} = useI18n()
@@ -35,4 +36,4 @@ export function ScheduleForm({job,timeZone,busy,error,save,close}:{
         <button className="btn primary" disabled={busy}>{t('Save schedule')}</button></div>
     </form>
   </Modal>
-}
+})

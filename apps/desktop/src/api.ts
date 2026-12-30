@@ -395,8 +395,8 @@ export class WorkspaceGone extends Error {
 
 async function request<T>(path:string, method:ManagedMethod='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
   requireDaemonConnection()
-  // Before anything is waited for, because the next call may be for another one. Only this one asks which workspace is open.
-  const context = path === 'bootstrap' || path.startsWith('bootstrap?') || path === 'timeline/context'
+  // Before anything is waited for, because the next call may be for another one. These ask which workspace is open, or are about none.
+  const context = path === 'bootstrap' || path.startsWith('bootstrap?') || path === 'timeline/context' || path === 'recovery/errors'
   const workspace = context ? undefined : acting
   if (!context) {
     if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
@@ -576,6 +576,8 @@ export const api = {
   /** What is on this computer and what can leave it, in counts and switches. It looks for the commands of models. */
   privacyOverview: (signal?:AbortSignal) => request<{summary:PrivacySummary}>('privacy-overview','GET',undefined,signal,ASKED),
   /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
+  /** That something in the window failed: the class of the error and its place in the code. Never the message, and of no workspace. */
+  noteFault: (kind:string,place:string) => request<unknown>('recovery/errors','POST',{kind,place},undefined,ASKED),
   problemReport: (description:string,parts:readonly ReportPart[],signal?:AbortSignal) => request<{report:string}>('problem-report','POST',{description,parts},signal,ASKED),
   googleAccounts:(signal?:AbortSignal)=>googleAccountRequest<{accounts:GoogleAccountDto[]}>(googleAccountsPath,'GET',undefined,signal),
   createGoogleAccount:(clientId:string,clientSecret?:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountsPath,'POST',{clientId,...(clientSecret&&{clientSecret})},signal),

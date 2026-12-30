@@ -7,6 +7,7 @@ import { emptyLiveActivity, type LiveActivity as LiveActivityData, type LiveStat
 import { formatMoment, useI18n, type MessageKey } from '../i18n'
 import {LiveActivityDetail} from './LiveActivityDetail'
 import {EarlierActivity} from './EarlierActivity'
+import { Part } from './Part'
 import { EmptyState, StatusDot, type StatusTone } from './ui'
 
 export { emptyLiveActivity }
@@ -61,7 +62,7 @@ export function LiveActivity({activity,models,onOpenModelSettings,onOpenRecord}:
     <EarlierActivity modelName={modelName} pick={pick}/>
     {selection&&<dialog ref={dialog} className="activity-detail-dialog" aria-label={t('Activity details')} onCancel={event=>{event.preventDefault();close()}}>
       <header className="activity-detail-header"><h2 ref={dialogHeading} tabIndex={-1}>{selection.kind==='work'?selection.item.task:selection.choice.title}</h2><button type="button" className="icon" aria-label={t('Close')} onClick={close}><X/></button></header>
-      {selection.kind==='uncertain'?<TaskReconciliationDetail key={selection.choice.runId+':'+(selection.choice.recordId??'')} choice={selection.choice} close={close} onChanged={changed}/>:work&&<LiveActivityDetail key={work.id} item={work} modelName={modelName} onOpenModelSettings={onOpenModelSettings&&(()=>{close();onOpenModelSettings()})} onOpenRecord={onOpenRecord&&(id=>{close();return onOpenRecord(id)})}/>}
+      <Part key={selection.kind} kind="inspector">{selection.kind==='uncertain'?<TaskReconciliationDetail key={selection.choice.runId+':'+(selection.choice.recordId??'')} choice={selection.choice} close={close} onChanged={changed}/>:work&&<LiveActivityDetail key={work.id} item={work} modelName={modelName} onOpenModelSettings={onOpenModelSettings&&(()=>{close();onOpenModelSettings()})} onOpenRecord={onOpenRecord&&(id=>{close();return onOpenRecord(id)})}/>}</Part>
     </dialog>}
   </section>
 }

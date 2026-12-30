@@ -4,6 +4,7 @@ import type { ChatPreview, ChatsToImport, PlannedChat } from '../api'
 import { isImeEvent } from '../commandPalette'
 import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { useApi } from '../workspace'
+import { dialogPart } from './Part'
 import { errorMessage, Modal } from './ui'
 import { encode } from './uploads'
 
@@ -17,7 +18,7 @@ const MOST_BYTES = 70_000_000
 export const dayOf = (at: string, locale: SupportedLocale) => new Date(at).toLocaleDateString(intlLocale(locale), { dateStyle: 'medium' })
 
 /** Chats from the export of ChatGPT or Claude. The user sees first what would come in. */
-export function ChatImport({ workspace, done, close }: { workspace: string; done: () => void; close: () => void }) {
+export const ChatImport = dialogPart(function ChatImport({ workspace, done, close }: { workspace: string; done: () => void; close: () => void }) {
   const { t, locale } = useI18n(), api = useApi()
   const [path, setPath] = useState(''), [asked, setAsked] = useState<ChatsToImport & { name: string }>(), [preview, setPreview] = useState<ChatPreview>(), [result, setResult] = useState<{ created: number; grown: number }>()
   const [busy, setBusy] = useState<'preview' | 'import'>(), [error, setError] = useState('')
@@ -80,4 +81,4 @@ export function ChatImport({ workspace, done, close }: { workspace: string; done
     </section>}
     {result && <p role="status">{t('Imported. New chats: {created}. Chats with new messages: {grown}. You find them under Chats, by the date they had there.', { created: formatNumber(locale, result.created), grown: formatNumber(locale, result.grown) })}</p>}
   </div></Modal>
-}
+})
