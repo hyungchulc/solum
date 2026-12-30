@@ -41,7 +41,8 @@ GET  /v1/device  Authorization: Bearer <token>
               -> {"state": "allowed", "name": "My phone", "may": ["note", "today"]}
 POST /v1/note    {"text": "Buy milk #home", "key": "<one for each note>"}
               -> {"saved": "<id of the note>"}
-GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue"}], "more": false}
+GET  /v1/today -> {"day": "2030-01-02", "timeZone": "Europe/Stockholm", "items": [{"id", "type", "title", "dueAt", "startAt", "overdue", "lastRead"}], "more": false}
+               // "lastRead" is only there while its calendar or task list cannot be read: since then it can have changed there
 ```
 
 - `check` must be shown to the user. Keep the token where the system keeps passwords. It is given once.

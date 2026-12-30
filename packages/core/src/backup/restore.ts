@@ -9,6 +9,7 @@ import { clearRestoredAsks } from "../security/agentAsks.js";
 import { clearRestoredForestGrants } from "../memory/forestGrants.js";
 import { clearRestoredForestProposals } from "../memory/forestProposals.js";
 import { clearRestoredConnectors } from "../connectors/connectorStore.js";
+import { clearRestoredOutages } from "../connectors/outages.js";
 import { clearRestoredPickedDriveFiles } from "../connectors/pickedDriveFiles.js";
 import { clearRestoredConnectionGrants } from "../connectors/connectionGrants.js";
 import { clearRestoredCliPermissions } from "../models/cliPermissionStore.js";
@@ -579,6 +580,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     clearRestoredForestGrants(sqlite);
     clearRestoredForestProposals(sqlite);
     clearRestoredConnectors(sqlite);
+    clearRestoredOutages(sqlite);
     clearRestoredPickedDriveFiles(sqlite);
     clearRestoredConnectionGrants(sqlite);
     clearRestoredCliPermissions(sqlite);
