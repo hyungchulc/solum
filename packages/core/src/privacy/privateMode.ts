@@ -1,6 +1,6 @@
 import type { OneDb } from "../db/oneDb.js";
 import { getSettings } from "../settings/settings.js";
-import { placeholdersIn, redactOutbound, restoreOutbound, type OutboundKind, type OutboundReplacement } from "./outboundRedaction.js";
+import { placeholdersIn, readableName, redactOutbound, restoreOutbound, type OutboundKind, type OutboundReplacement } from "./outboundRedaction.js";
 
 /** How many different values of each kind were taken out. */
 export type HiddenCounts = Partial<Record<OutboundKind, number>>;
@@ -37,14 +37,19 @@ export class PrivateCover {
     return { system: this.known.length || more ? `${rules}${rules && "\n\n"}${ABOUT}` : rules, prompt: clean.slice(at + BETWEEN.length) };
   }
 
+  /** What a placeholder is in an answer. A name can have stood in the escapes of JSON, which nobody wants to read. */
+  private get values(): OutboundReplacement[] {
+    return this.known.map((one) => (one.kind === "person" ? { ...one, value: readableName(one.value) } : one));
+  }
+
   show(text: string): string {
     // A value with a quote or a line break would break an answer that a program reads.
-    return restoreOutbound(text, looksLikeJson(text) ? this.known.map((one) => ({ ...one, value: JSON.stringify(one.value).slice(1, -1) })) : this.known);
+    return restoreOutbound(text, looksLikeJson(text) ? this.values.map((one) => ({ ...one, value: JSON.stringify(one.value).slice(1, -1) })) : this.values);
   }
 
   /** The same in every text of what a model wants a tool to do. */
   showIn(value: unknown): unknown {
-    if (typeof value === "string") return restoreOutbound(value, this.known);
+    if (typeof value === "string") return restoreOutbound(value, this.values);
     if (Array.isArray(value)) return value.map((one) => this.showIn(one));
     if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, this.showIn(one)]));
     return value;
