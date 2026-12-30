@@ -14,6 +14,7 @@ import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSea
 export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
 import type { MeetingCompletionStatus } from "../../../packages/core/src/meetings/meetingCompletion"
 import { initializeI18n, translate } from './i18n'
+import type { Mark } from './timelineDraw'
 import { isNativeTimelineWindow } from './nativeTimelineWindow'
 import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMediaAddress, managedDaemonGeneration, requireManagedGeneration, type ManagedMethod } from './daemonConnection'
 import type {
@@ -690,8 +691,8 @@ export const api = {
   cancelTaskRun: (runId:string) => request<unknown>('task-runs/'+id(runId)+'/cancel','POST',{},undefined,ASKED),
   decideHomeCall: (call:string,approved:boolean,always?:{warned:boolean}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},undefined,ASKED),
   dropHomeCall: (call:string) => request<{dropped:boolean}>('home/calls/'+id(call),'DELETE',undefined,undefined,ASKED),
-  /** The text of a moment of the timeline as a file for the shared draft. */
-  homeMoment: (captureId:string) => request<{attachment:AttachmentMeta}>('home/moment','POST',{id:captureId},undefined,ASKED),
+  /** The text of a moment of the timeline as a file for the shared draft. With a mark, the text says where it is and the part of the picture comes too. */
+  homeMoment: (captureId:string,mark?:Mark) => request<{attachment:AttachmentMeta;picture?:AttachmentMeta}>('home/moment','POST',{id:captureId,...mark},undefined,ASKED),
   cancelHome: (activeId:string) => request<{active?:HomeActive}>('home/cancel','POST',{id:activeId},undefined,ASKED),
   previewHomeReset: () => request<{token:string;conversations:number;turns:number;queued:number}>('home/reset','POST',{},undefined,ASKED),
   confirmHomeReset: (confirmToken:string) => request<{cleared:boolean;state:HomeConversationState}>('home/reset','POST',{confirmToken},undefined,ASKED),

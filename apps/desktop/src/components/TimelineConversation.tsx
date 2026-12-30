@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState,type RefObject} from 'react'
-import {Paperclip,X} from 'lucide-react'
+import {Paperclip,Pencil,X} from 'lucide-react'
 import {useApi} from '../workspace'
 import type {AttachmentMeta,Bootstrap,Api} from '../api'
+import type {Mark} from '../timelineDraw'
 import {isChoosing} from '../../../../packages/core/src/settings/settings'
 import {MODE_NAMES} from '../modelChoice'
 import {HomeModelControls,availabilityOfChoice} from './HomeModelControls'
@@ -20,7 +21,7 @@ import {errorMessage} from './ui'
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
-export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,quickAsk=false,moment}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;quickAsk?:boolean;moment?:{id:string;name:string;text:boolean}}) {
+export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false,modelChoices,modelDefault,quickAsk=false,moment,drawing=false,onDraw,takeMark}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean;modelChoices?:Bootstrap["models"];modelDefault?:string;quickAsk?:boolean;moment?:{id:string;name:string;text:boolean;picture?:boolean};drawing?:boolean;onDraw?:(on:boolean)=>void;takeMark?:RefObject<((mark:Mark)=>Promise<boolean>)|undefined>}) {
   const api=useApi(),{t,locale}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,flush,refresh,retryLocal,useRemote}=canonical
   const currentExchange=useOverlayExchange(workspaceKey,snapshot)
@@ -95,10 +96,12 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     return()=>{live=false;dispose?.()}
   },[nativeOverlay])
   async function action(run:()=>Promise<unknown>){
-    if(operating.current)return
+    if(operating.current)return false
+    let done=false
     operating.current=true;setPending(true);setFailure('')
-    try{await run()}catch(problem){if(alive.current)setFailure(errorMessage(problem))}
+    try{await run();done=true}catch(problem){if(alive.current)setFailure(errorMessage(problem))}
     finally{if(alive.current){await refresh();setPending(false)}operating.current=false}
+    return done
   }
   const send=async()=>{
     if(submitting.current||!ready||!available||needsYes||conflict||(snapshot?.active&&snapshot.active.phase!=='interrupted')||snapshot?.queue.length||!draft.value.trim())return
@@ -119,18 +122,29 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     finally{if(alive.current){await refresh();if(alive.current)setSending(false)}submitting.current=false}
   }
   // Only a press takes a moment along, and only the one that is on the screen then. It is a file of the draft from there on.
-  const [taken,setTaken]=useState<Record<string,string>>({}),[added,setAdded]=useState<AttachmentMeta[]>([])
-  const has=!!moment&&draft.attachmentIds.includes(taken[moment.id]??'')
-  const take=()=>{
-    if(!moment||has)return
-    const {id}=moment
-    void action(async()=>{
-      const {attachment}=await api.homeMoment(id)
-      setTaken(all=>({...all,[id]:attachment.id}));setAdded(all=>[...all,attachment])
-      editDraft(now=>({attachmentIds:[...new Set([...now.attachmentIds,attachment.id])]}))
+  // With a part that was marked, it is two, and they take the place of what was taken of this moment before.
+  const [taken,setTaken]=useState<Record<string,string[]>>({}),[added,setAdded]=useState<AttachmentMeta[]>([])
+  const has=!!moment&&draft.attachmentIds.includes(taken[moment.id]?.[0]??'')
+  const field=useRef<HTMLTextAreaElement>(null),drawButton=useRef<HTMLButtonElement>(null),marked=useRef(false)
+  const take=async(mark?:Mark)=>{
+    if(!moment||has&&!mark||!ready||conflict||sending)return false
+    const {id}=moment,before=taken[id]??[]
+    return action(async()=>{
+      const {attachment,picture}=await api.homeMoment(id,...(mark?[mark]:[])),files=[attachment,...(picture?[picture]:[])],ids=files.map(file=>file.id)
+      setTaken(all=>({...all,[id]:ids}));setAdded(all=>[...all,...files])
+      editDraft(now=>({attachmentIds:[...new Set([...now.attachmentIds.filter(file=>!mark||!before.includes(file)),...ids])],
+        ...(mark&&!now.value.trim()&&{value:t('Explain the part that I marked.'),...(localOnly&&{onDevice:true})})}))
+      marked.current=!!mark
     })
   }
-  const fileNames=(id:string)=>[...draft.attachments,...added].find(item=>item.id===id)?.name??t('Attachment')
+  useEffect(()=>{if(takeMark)takeMark.current=take})
+  // On to the question, which cannot have the focus while the files are added.
+  useEffect(()=>{if(!pending&&marked.current){marked.current=false;field.current?.focus();field.current?.select()}},[pending])
+  const drew=useRef(false)
+  useEffect(()=>{if(drew.current&&!drawing&&document.activeElement===document.body)drawButton.current?.focus();drew.current=drawing},[drawing])
+  const fileOf=(id:string)=>[...draft.attachments,...added].find(item=>item.id===id),fileNames=(id:string)=>fileOf(id)?.name??t('Attachment')
+  // The two files of a mark have the same name but for the ending.
+  const names=new Set(draft.attachmentIds.map(id=>fileOf(id)?.name)),withPart=draft.attachmentIds.some(id=>{const file=fileOf(id);return file?.kind==='image'&&names.has(file.name.replace(/jpg$/,'txt'))})
   const waiting=snapshot?.active?.phase==='waiting'?snapshot.active.waiting:undefined
   const decide=(choice:Decision)=>{
     if(!waiting)return
@@ -153,8 +167,10 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {conflict&&<div role="alert"><p>{t('The draft changed in another window. Choose which version to keep.')}</p><button className="btn" type="button" disabled={saving} onClick={()=>void retryLocal()}>{t('Keep this draft')}</button><button className="btn" type="button" disabled={saving} onClick={()=>void useRemote()}>{t('Use shared draft')}</button></div>}
       {!!draft.attachmentIds.length&&<ul className="flex flex-wrap gap-1" aria-label={t('Files: {count}',{count:draft.attachmentIds.length})}>{draft.attachmentIds.map(id=><li key={id} className="chip"><span dir="auto">{fileNames(id)}</span>
         <button type="button" aria-label={t('Remove {name}',{name:fileNames(id)})} title={t('Remove {name}',{name:fileNames(id)})} onClick={()=>editDraft(now=>({attachmentIds:now.attachmentIds.filter(item=>item!==id)}))}><X/></button></li>)}</ul>}
-      {moment?.text&&!has&&<button type="button" className="btn justify-self-start" disabled={!ready||pending||conflict} title={t('Adds the text on this screen to your question. It is sent only when you ask.')} onClick={take}><Paperclip size={14} aria-hidden="true"/>{t('Ask about this moment: {moment}',{moment:moment.name})}</button>}
-      <textarea className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value,...(localOnly&&{onDevice:true})})} onKeyDown={quickAsk?event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!isImeEvent(event.nativeEvent)){event.preventDefault();if(!event.repeat&&!pending&&!sending)void send()}}:undefined}/>
+      {moment?.text&&!has&&<button type="button" className="btn justify-self-start" disabled={!ready||pending||conflict} title={t('Adds the text on this screen to your question. It is sent only when you ask.')} onClick={()=>void take()}><Paperclip size={14} aria-hidden="true"/>{t('Ask about this moment: {moment}',{moment:moment.name})}</button>}
+      {onDraw&&moment?.text&&moment.picture&&<button ref={drawButton} type="button" className="btn justify-self-start" aria-pressed={drawing} disabled={!ready||pending||conflict} title={t('Draw around a part of the picture to ask about it. It is sent only when you ask.')} onClick={()=>onDraw(!drawing)}><Pencil size={14} aria-hidden="true"/>{t('Draw to ask')}</button>}
+      {(drawing||withPart)&&<p className="muted">{t('The model gets the text of the whole screen and where the marked part is. It does not get the picture.')}</p>}
+      <textarea ref={field} className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value,...(localOnly&&{onDevice:true})})} onKeyDown={quickAsk?event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!isImeEvent(event.nativeEvent)){event.preventDefault();if(!event.repeat&&!pending&&!sending)void send()}}:undefined}/>
       <div className="actions">
         {models&&defaultModel&&model?<HomeModelControls models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
         {localOnly&&<span className="muted">{t('Only on this computer')}</span>}
