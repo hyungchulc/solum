@@ -3,6 +3,7 @@ import type { Conversation,ConversationTurn } from "./conversations.js";
 import type { AttachmentMeta, Effort } from "../types.js";
 import type { QueuedMessage } from "../models/chatQueue.js";
 import type { ToolCall,ToolStep } from "../models/chatTools.js";
+import type { SolumText } from "../texts.js";
 
 export interface HomeDraft {value:string;onDevice:boolean;attachmentIds:string[];attachments:AttachmentMeta[];revision:number;modelId?:string;effort?:Effort}
 export interface HomeActive {
@@ -10,7 +11,23 @@ export interface HomeActive {
  waiting?:ToolCall;
  /** Real completed/declined receipts already returned by the current tool run, never speculative. */
  tools?:ToolStep[];
+ /** What the person added to the running message, in their words and in their order. */
+ additions?:{id:string;message:string}[];
+ /** The text up to now, as it may be shown: private mode is resolved, and never half a placeholder. */
+ partial?:string;
+ doing?:HomeDoing;
 }
+/** What is going on before the next word, from a real event only. */
+export interface HomeDoing {kind:"web"|"tool"|"reading"|"thinking";name?:string;count?:number}
+/** A message that was sent while an answer was being made. `joining` goes into the running answer. `held` did not go out by itself, and waits for the person. */
+export interface HomeNext {
+ id:string;message:string;onDevice:boolean;modelId?:string;effort?:Effort;files:{id:string;name:string}[];createdAt:string;revision:number;
+ state:"waiting"|"joining"|"held";reason?:string|SolumText;
+}
+/** The answer of a turn while it is written, always whole. `at` grows with each change. */
+export interface HomeLive {turn:string;at:number;partial:string;doing?:HomeDoing;ended:boolean}
 export interface HomeConversationState {
- workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:ConversationTurn[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive
+ workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:ConversationTurn[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive;
+ /** Messages that were sent while an answer was being made, in their order. */
+ next?:HomeNext[]
 }

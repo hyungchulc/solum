@@ -1,4 +1,4 @@
-import {useRef} from 'react'
+import {useRef,type ReactNode} from 'react'
 import {ChevronRight,RotateCcw} from 'lucide-react'
 import type {Bootstrap,ConversationTurn} from '../api'
 import {useI18n} from '../i18n'
@@ -7,6 +7,7 @@ import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
 import {MODE_NAMES} from '../modelChoice'
 import {insteadText} from '../limits'
+import {closeMarkdown} from '../markdown/partial'
 import {CopyButton,Markdown} from './Markdown'
 import {RecordContextSources} from './RecordContextSources'
 import {AnswerSources} from './TurnHelp'
@@ -22,6 +23,18 @@ import {Disclosure,StatusPill} from './ui'
 const OLD_NO_AI='No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.'
 /** Whether this says that no AI has answered, and not something that Solum Local found. */
 export const isNoAi=({reply,modelUsed}:{reply:string;modelUsed?:string})=>modelUsed==='solum-local'&&(reply===OLD_NO_AI||(Object.values(NO_AI_TEXTS) as string[]).includes(reply))
+
+function AnswerHeader({identity,model,children}:{identity?:Identity;model?:string;children?:ReactNode}) {
+  return <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong>{model&&<span aria-hidden="true">·</span>}</>}{model&&<span dir="auto">{model}</span>}{children}</div>
+}
+
+/** What there is of an answer that is not complete. A screen reader gets the answer once, when it is there, and not each piece. */
+export function PartialAnswer({text,identity,model,writing}:{text:string;identity?:Identity;model?:string;writing:boolean}) {
+  return <article className="message-assistant chat-answer" aria-live="off" aria-busy={writing}>
+    <AnswerHeader identity={identity} model={model}/>
+    <Markdown text={closeMarkdown(text)}/>
+  </article>
+}
 
 type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'>
 export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],records,memoryStatuses,visible,onOpenRecord,onReviewHome,onOpenModelSettings,onConnect}:{answer:Answer;identity?:Identity;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];memoryStatuses?:Bootstrap['memoryStatuses'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void
@@ -48,7 +61,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
-    <div className="chat-answer-header"><AssistantAvatar icon={identity?.assistantIcon} size={12}/>{identity?.assistantName&&<><strong dir="auto">{identity.assistantName}</strong><span aria-hidden="true">·</span></>}<span dir="auto">{modelName(answer.modelUsed)}</span>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</div>
+    <AnswerHeader identity={identity} model={modelName(answer.modelUsed)}>{answer.routing?.why?.some(({key})=>key==='It could use its own tools without any question: Bypass permissions.')&&<StatusPill tone="warning">{t('Bypass permissions')}</StatusPill>}</AnswerHeader>
     <Markdown text={text} citations={citationActions}/>
     <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
