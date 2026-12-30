@@ -17,6 +17,11 @@ pub struct NativeShortcuts {
     quick: Binding,
     timeline: Binding,
     quick_ask: Binding,
+    // Quick write (#185). `cancel` is Escape, only while it hears or writes and its window has no focus.
+    dictate: Binding,
+    write: Binding,
+    type_instead: Binding,
+    cancel: Binding,
 }
 
 #[derive(Default)]
@@ -71,10 +76,11 @@ fn requested_shortcut(shortcut: Option<String>) -> (Option<HotKey>, bool) {
 }
 
 impl Dispatch {
-    fn press(&mut self, state: HotKeyState) -> bool {
+    /// Whether it went down or up, and nothing while it stays as it was.
+    fn change(&mut self, state: HotKeyState) -> Option<bool> {
         let now = state == HotKeyState::Pressed;
         let was = std::mem::replace(&mut self.pressed, now);
-        now && !was
+        (now != was).then_some(now)
     }
     fn deactivate(&mut self) {
         self.active = false;
@@ -86,13 +92,13 @@ impl Dispatch {
     }
 }
 impl Binding {
-    fn event(&self, event: GlobalHotKeyEvent) -> Option<u64> {
+    fn change(&self, event: GlobalHotKeyEvent) -> Option<(u64, bool)> {
         let mut state = self.dispatch.lock().ok()?;
-        if state.active && state.id == event.id && state.press(event.state) {
-            Some(state.generation)
-        } else {
-            None
+        if !state.active || state.id != event.id {
+            return None;
         }
+        let down = state.change(event.state)?;
+        Some((state.generation, down))
     }
     fn matches_event(&self, id: u32, generation: u64) -> bool {
         self.dispatch
@@ -150,14 +156,14 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // The global-hotkey callback is process-wide. Both actions share this single owner.
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         let state = handle.state::<NativeShortcuts>();
-        for (binding, action) in [
-            (&state.quick, Action::Quick),
-            (&state.timeline, Action::Timeline),
-            (&state.quick_ask, Action::QuickAsk),
-        ] {
-            let Some(generation) = binding.event(event) else {
+        for action in ACTIONS {
+            let Some((generation, down)) = state.binding(action).change(event) else {
                 continue;
             };
+            // Only what is held says anything when it is let go of.
+            if !down && !action.held() {
+                break;
+            }
             let opener = handle.clone();
             let _ = handle.run_on_main_thread(move || {
                 let state = opener.state::<NativeShortcuts>();
@@ -166,6 +172,12 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 }
                 match action {
+                    Action::Dictate | Action::Write | Action::Type | Action::Cancel => {
+                        #[cfg(target_os = "macos")]
+                        if !tauri::is_dev() {
+                            crate::quick_write::shortcut(&opener, action, down);
+                        }
+                    }
                     Action::Quick => {
                         if let Err(error) = show(&opener) {
                             eprintln!("Quick capture could not open: {error}");
@@ -210,11 +222,38 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum Action {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
     Quick,
     Timeline,
     QuickAsk,
+    Dictate,
+    Write,
+    Type,
+    Cancel,
+}
+const ACTIONS: [Action; 7] = [
+    Action::Quick,
+    Action::Timeline,
+    Action::QuickAsk,
+    Action::Dictate,
+    Action::Write,
+    Action::Type,
+    Action::Cancel,
+];
+impl Action {
+    fn held(self) -> bool {
+        matches!(self, Action::Dictate | Action::Write)
+    }
+    #[cfg(any(target_os = "macos", test))]
+    fn quick_write(name: &str) -> Option<Self> {
+        match name {
+            "dictate" => Some(Action::Dictate),
+            "write" => Some(Action::Write),
+            "type" => Some(Action::Type),
+            _ => None,
+        }
+    }
 }
 
 impl NativeShortcuts {
@@ -223,14 +262,17 @@ impl NativeShortcuts {
             Action::Quick => &self.quick,
             Action::Timeline => &self.timeline,
             Action::QuickAsk => &self.quick_ask,
+            Action::Dictate => &self.dictate,
+            Action::Write => &self.write,
+            Action::Type => &self.type_instead,
+            Action::Cancel => &self.cancel,
         }
     }
-    fn others(&self, action: Action) -> [&Binding; 2] {
-        match action {
-            Action::Quick => [&self.timeline, &self.quick_ask],
-            Action::Timeline => [&self.quick, &self.quick_ask],
-            Action::QuickAsk => [&self.quick, &self.timeline],
-        }
+    fn others(&self, action: Action) -> impl Iterator<Item = &Binding> {
+        ACTIONS
+            .into_iter()
+            .filter(move |other| *other != action)
+            .map(|other| self.binding(other))
     }
 }
 
@@ -251,6 +293,75 @@ fn system_reserved(key: HotKey) -> bool {
     .filter_map(|name| name.parse::<HotKey>().ok())
     .any(|other| other.id() == key.id())
 }
+/// Belongs on the main thread, where the one manager is.
+fn bind(owner: &NativeShortcuts, action: Action, shortcut: Option<String>) -> Registration {
+    let state = owner.binding(action);
+    let result = (|| {
+        let mut current = state.key.lock().map_err(|_| "unavailable")?;
+        let (mut next, mut invalid) = requested_shortcut(shortcut);
+        if !matches!(action, Action::Quick | Action::Timeline) && next.is_some_and(system_reserved)
+        {
+            next = None;
+            invalid = true;
+        }
+        // Even an inactive retained reservation belongs to its original action.
+        let mut conflict = false;
+        for other in owner.others(action) {
+            conflict |= conflicts(next, *other.key.lock().map_err(|_| "unavailable")?);
+        }
+        let next = if conflict { None } else { next };
+        {
+            // Do not hold this lock while calling the OS: callbacks may arrive then.
+            let mut dispatch = state.dispatch.lock().map_err(|_| "unavailable")?;
+            if next.is_some() && *current == next && dispatch.active {
+                return Ok(true);
+            }
+            dispatch.deactivate();
+        }
+        let outcome = || {
+            if invalid {
+                Err("invalid")
+            } else if conflict {
+                Err("register_failed")
+            } else {
+                Ok(next.is_some())
+            }
+        };
+        // A fresh install sends None, and must not even instantiate the OS manager.
+        if current.is_none() && next.is_none() {
+            return outcome();
+        }
+        MANAGER.with(|cell| {
+            let mut manager = cell.borrow_mut();
+            if manager.is_none() {
+                *manager = Some(GlobalHotKeyManager::new().map_err(|_| "unavailable")?);
+            }
+            let manager = manager.as_ref().unwrap();
+            replace(
+                &mut current,
+                next,
+                |key| manager.register(key).map_err(|_| ()),
+                |key| manager.unregister(key).map_err(|_| ()),
+            )?;
+            if let Some(key) = next {
+                let mut dispatch = state.dispatch.lock().map_err(|_| "unavailable")?;
+                dispatch.id = key.id();
+                dispatch.active = true;
+            }
+            outcome()
+        })
+    })();
+    match result {
+        Ok(active) => Registration {
+            active,
+            reason: if active { "active" } else { "disabled" },
+        },
+        Err(reason) => Registration {
+            active: false,
+            reason,
+        },
+    }
+}
 async fn set_shortcut(
     app: tauri::AppHandle,
     shortcut: Option<String>,
@@ -259,72 +370,7 @@ async fn set_shortcut(
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let owner = handle.state::<NativeShortcuts>();
-        let state = owner.binding(action);
-        let result = (|| {
-            let mut current = state.key.lock().map_err(|_| "unavailable")?;
-            let (mut next, mut invalid) = requested_shortcut(shortcut);
-            if matches!(action, Action::QuickAsk) && next.is_some_and(system_reserved) {
-                next = None;
-                invalid = true;
-            }
-            let [one, two] = owner.others(action);
-            let other = *one.key.lock().map_err(|_| "unavailable")?;
-            let another = *two.key.lock().map_err(|_| "unavailable")?;
-            // Even an inactive retained reservation belongs to its original action.
-            let conflict = conflicts(next, other) || conflicts(next, another);
-            let next = if conflict { None } else { next };
-            {
-                // Do not hold this lock while calling the OS: callbacks may arrive then.
-                let mut dispatch = state.dispatch.lock().map_err(|_| "unavailable")?;
-                if next.is_some() && *current == next && dispatch.active {
-                    return Ok(true);
-                }
-                dispatch.deactivate();
-            }
-            let outcome = || {
-                if invalid {
-                    Err("invalid")
-                } else if conflict {
-                    Err("register_failed")
-                } else {
-                    Ok(next.is_some())
-                }
-            };
-            // A fresh install sends None, and must not even instantiate the OS manager.
-            if current.is_none() && next.is_none() {
-                return outcome();
-            }
-            MANAGER.with(|cell| {
-                let mut manager = cell.borrow_mut();
-                if manager.is_none() {
-                    *manager = Some(GlobalHotKeyManager::new().map_err(|_| "unavailable")?);
-                }
-                let manager = manager.as_ref().unwrap();
-                replace(
-                    &mut current,
-                    next,
-                    |key| manager.register(key).map_err(|_| ()),
-                    |key| manager.unregister(key).map_err(|_| ()),
-                )?;
-                if let Some(key) = next {
-                    let mut dispatch = state.dispatch.lock().map_err(|_| "unavailable")?;
-                    dispatch.id = key.id();
-                    dispatch.active = true;
-                }
-                outcome()
-            })
-        })();
-        let _ = tx.send(match result {
-            Ok(active) => Registration {
-                active,
-                reason: if active { "active" } else { "disabled" },
-            },
-            Err(reason) => Registration {
-                active: false,
-                reason,
-            },
-        });
+        let _ = tx.send(bind(&handle.state::<NativeShortcuts>(), action, shortcut));
     })
     .map_err(|error| error.to_string())?;
     rx.recv().map_err(|error| error.to_string())
@@ -367,6 +413,37 @@ pub async fn set_quick_ask_shortcut(
     set_shortcut(app, shortcut, Action::QuickAsk).await
 }
 
+/// Escape for Quick write, for as long as it works beside another app. Belongs on the main thread.
+#[cfg(target_os = "macos")]
+pub fn take_escape(app: &tauri::AppHandle, on: bool) -> bool {
+    bind(
+        &app.state::<NativeShortcuts>(),
+        Action::Cancel,
+        on.then(|| "Escape".into()),
+    )
+    .active
+        == on
+}
+
+/// One of the three shortcuts of Quick write (#185).
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn set_quick_write_shortcut(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    action: String,
+    shortcut: Option<String>,
+) -> Result<Registration, String> {
+    if window.label() != "main" || !crate::managed_daemon::trusted_window(&window) {
+        return Err("Registration unavailable".into());
+    }
+    let action = Action::quick_write(&action).ok_or("Registration unavailable")?;
+    if shortcut.is_none() {
+        crate::quick_write::switched_off(&app);
+    }
+    set_shortcut(app, shortcut, action).await
+}
+
 #[tauri::command]
 pub async fn open_quick_capture(
     app: tauri::AppHandle,
@@ -403,7 +480,10 @@ pub async fn hide_quick_capture(
 
 pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     #[cfg(target_os = "macos")]
-    crate::native_timeline::on_event(window, event);
+    {
+        crate::native_timeline::on_event(window, event);
+        crate::quick_write::on_event(window, event);
+    }
     if window.label() == WINDOW {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
@@ -438,16 +518,28 @@ mod tests {
             state.active = true;
         }
         let event = |id, state| GlobalHotKeyEvent { id, state };
-        assert_eq!(quick.event(event(10, HotKeyState::Pressed)), Some(0));
-        assert_eq!(timeline.event(event(10, HotKeyState::Pressed)), None);
-        assert_eq!(timeline.event(event(20, HotKeyState::Pressed)), Some(0));
-        assert_eq!(quick.event(event(10, HotKeyState::Pressed)), None);
+        assert_eq!(
+            quick.change(event(10, HotKeyState::Pressed)),
+            Some((0, true))
+        );
+        assert_eq!(timeline.change(event(10, HotKeyState::Pressed)), None);
+        assert_eq!(
+            timeline.change(event(20, HotKeyState::Pressed)),
+            Some((0, true))
+        );
+        assert_eq!(quick.change(event(10, HotKeyState::Pressed)), None);
         timeline.dispatch.lock().unwrap().deactivate();
         assert!(!timeline.matches_event(20, 0));
         assert!(quick.matches_event(10, 0));
-        assert_eq!(timeline.event(event(20, HotKeyState::Released)), None);
-        assert_eq!(quick.event(event(10, HotKeyState::Released)), None);
-        assert_eq!(quick.event(event(10, HotKeyState::Pressed)), Some(0));
+        assert_eq!(timeline.change(event(20, HotKeyState::Released)), None);
+        assert_eq!(
+            quick.change(event(10, HotKeyState::Released)),
+            Some((0, false))
+        );
+        assert_eq!(
+            quick.change(event(10, HotKeyState::Pressed)),
+            Some((0, true))
+        );
     }
     #[test]
     fn quick_ask_is_separate_and_never_takes_spotlight() {
@@ -460,11 +552,9 @@ mod tests {
         *ask.key.lock().unwrap() = Some(key);
         assert!(owner
             .others(Action::Timeline)
-            .into_iter()
             .any(|binding| conflicts(Some(key), *binding.key.lock().unwrap())));
         assert!(owner
             .others(Action::Quick)
-            .into_iter()
             .any(|binding| conflicts(Some(key), *binding.key.lock().unwrap())));
     }
     #[test]
@@ -479,10 +569,32 @@ mod tests {
     #[test]
     fn presses_once_until_release() {
         let mut dispatch = Dispatch::default();
-        assert!(dispatch.press(HotKeyState::Pressed));
-        assert!(!dispatch.press(HotKeyState::Pressed));
-        assert!(!dispatch.press(HotKeyState::Released));
-        assert!(dispatch.press(HotKeyState::Pressed));
+        assert_eq!(dispatch.change(HotKeyState::Pressed), Some(true));
+        assert_eq!(dispatch.change(HotKeyState::Pressed), None);
+        assert_eq!(dispatch.change(HotKeyState::Released), Some(false));
+        assert_eq!(dispatch.change(HotKeyState::Released), None);
+        assert_eq!(dispatch.change(HotKeyState::Pressed), Some(true));
+    }
+    #[test]
+    fn quick_write_has_three_keys_of_its_own_and_only_two_that_are_held() {
+        let owner = NativeShortcuts::default();
+        let key: HotKey = "Control+Shift+D".parse().unwrap();
+        *owner.binding(Action::Dictate).key.lock().unwrap() = Some(key);
+        for action in ACTIONS {
+            let taken = owner
+                .others(action)
+                .any(|binding| conflicts(Some(key), *binding.key.lock().unwrap()));
+            assert_eq!(taken, action != Action::Dictate, "{action:?}");
+        }
+        assert_eq!(owner.others(Action::Dictate).count(), ACTIONS.len() - 1);
+        let named = ["dictate", "write", "type"].map(|name| Action::quick_write(name).unwrap());
+        assert_eq!(named, [Action::Dictate, Action::Write, Action::Type]);
+        assert_eq!(named.map(Action::held), [true, true, false]);
+        // Escape is taken by Quick write itself, and never by a name from the window.
+        for name in ["cancel", "quick", ""] {
+            assert_eq!(Action::quick_write(name), None);
+        }
+        assert!("Escape".parse::<HotKey>().is_ok());
     }
     #[test]
     fn opt_out_releases_old_binding_and_never_registers() {

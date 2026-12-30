@@ -24,6 +24,9 @@ mod native_timeline;
 mod onboarding_window;
 #[cfg(target_os = "macos")]
 mod quick_ask_apps;
+// Its decisions are tested on every system.
+#[cfg(any(target_os = "macos", test))]
+mod quick_write;
 #[cfg(desktop)]
 mod tray;
 use serde::Serialize;
@@ -189,6 +192,24 @@ pub fn run() {
             native_shortcuts::set_timeline_shortcut,
             #[cfg(target_os = "macos")]
             native_shortcuts::set_quick_ask_shortcut,
+            #[cfg(target_os = "macos")]
+            native_shortcuts::set_quick_write_shortcut,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_events,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_read,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_show,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_insert,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_copy,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_close,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_accessibility,
+            #[cfg(target_os = "macos")]
+            quick_write::quick_write_settings,
             #[cfg(desktop)]
             native_shortcuts::open_quick_capture,
             #[cfg(desktop)]

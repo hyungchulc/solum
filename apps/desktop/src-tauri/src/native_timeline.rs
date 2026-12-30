@@ -234,7 +234,7 @@ fn forget_previous(restore: bool) {
     });
 }
 
-fn overlay_spaces(window: &WebviewWindow) -> Result<(), String> {
+pub fn overlay_spaces(window: &WebviewWindow) -> Result<(), String> {
     let ns = window.ns_window().map_err(|_| "Timeline unavailable")?;
     if ns.is_null() {
         return Err("Timeline unavailable".into());
