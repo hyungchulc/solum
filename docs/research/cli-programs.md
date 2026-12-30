@@ -6,7 +6,7 @@ Read on 2026-12-29, and every quote was checked again on the same day. None of t
 
 | | OpenCode 2 (`opencode`) | Grok Build (`grok`) | Antigravity CLI (`agy`) | Cursor CLI (`cursor-agent`) |
 | --- | --- | --- | --- | --- |
-| **Offered** | **Yes, its free models** | Yes, since #338 | Yes, since #338 | No |
+| **Offered** | **Yes, its free models** | No. Found, and refused before anything is sent (#323, #349) | Yes, since #338 | No |
 | **One question without a terminal** | `opencode run --standalone --format json --model …` [1] | `grok -p` or `--prompt-file` [7] | `agy -p`, or `--input-format stream-json` [11] | `cursor-agent -p` [16] |
 | **The message goes in by** | stdin, read in full when there is no message argument [2] | A file. "Headless mode does not read piped stdin into the prompt" [7] | stdin with `stream-json` [11] | Not found in what could be read |
 | **Switching tools off** | A `permissions` rule that denies `*` for every action takes every tool out of the request [3]. `policies` deny it again and "hard-deny" servers, skills and plugins [4] | `--tools`, `--disallowed-tools` and `--deny` [7]. They do not cover files that a message names with `@` [8], and "MCP meta-tools remain available unless denied" [7] | No switch for all. Deny rules per action [12]. Leaving tools out of an agent did not remove them in 1.5.10 [13] | Deny rules for shell, writing and MCP. A headless mode with only file tools is "not available in the CLI today", in an answer in the forum [16] |
@@ -59,13 +59,37 @@ A model that **may learn** is never asked without a yes to the terms as they are
 
 ## What was read about the others
 
-**Grok.** It is asked through its command since #338, with `--prompt-file`, `--tools`, `--disallowed-tools`, `--sandbox read-only` and the rest of the switches in `providers.ts`. When #132 read it, the guide said to "use `@` in your prompt to attach files" [8]. In the public source, that is done with the text of every message of a user, also in headless mode, before any tool is looked at and whatever `--tools`, `--deny` or `--verbatim` say. A note with `@/home/me/.ssh/id_ed25519` in it would send that file to the provider. The sandbox could stop it, but a built-in profile "logs a warning and continues without enforcement" when it cannot be applied, and the `strict` one lets the program write only its sessions, so it probably could not renew its sign-in [9]. The public source is of 2026-09-29. The first 2.x in its changelog, 2.0.5, is of 2026-11-30, and neither the changelog up to 2.0.30 (2026-12-28) nor the reference names a switch for this [20]. #338 is the decision that asks it all the same; what was read here is kept as it was.
+**Grok.** Solum sends nothing to it. #338 added its command, with `--prompt-file`, `--tools`, `--disallowed-tools`, `--sandbox read-only` and the rest of the switches in `providers.ts`, but since #323 and #349 every request to it is refused before anything is sent, whatever its help says. That stays so until its safety controls are checked and it can run with a profile of its own. Elsewhere Solum only starts its `--help`, its `--version` and, when its help names it, its `whoami`. When #132 read it, the guide said to "use `@` in your prompt to attach files" [8]. In the public source, that is done with the text of every message of a user, also in headless mode, before any tool is looked at and whatever `--tools`, `--deny` or `--verbatim` say. A note with `@/home/me/.ssh/id_ed25519` in it would send that file to the provider. The sandbox could stop it, but a built-in profile "logs a warning and continues without enforcement" when it cannot be applied, and the `strict` one lets the program write only its sessions, so it probably could not renew its sign-in [9]. The public source is of 2026-09-29. The first 2.x in its changelog, 2.0.5, is of 2026-11-30, and neither the changelog up to 2.0.30 (2026-12-28) nor the reference names a switch for this [20]. What was read here is kept as it was.
 
 **Antigravity.** It is asked through `agy` since #338, as Gemini, with the `--settings` that denies every tool and the other switches in `providers.ts`. When #132 read it, its reference had no switch for all tools, no other folder for the settings, and none that leaves out rules, hooks and skills [14]. Deny rules exist for each action [12], and `--settings` could give them for one run without touching the user's file. But the rules and hooks of the user and their servers would still be loaded, nothing says that such rules cover every tool, and two reports without an answer say that an agent's list of forbidden tools is ignored and that hooks and rules have gaps [13]. The terms are a question of their own: they forbid use "as a raw model proxy", which is close to what Solum would do [15]. #338 is the decision that asks it all the same; what was read here is kept as it was.
 
-**Cursor.** Somebody asked in its forum for a locked-down headless mode. The answers of October 2026 say that there is none, and that no documented flag switches plugins, skills and hooks off for one run [16]. They read as if they came from its staff, but the page does not say so. The documentation of the program can no longer be read: its pages now lead to those of Grok Build, and the installer of Grok Build 2 can create a `cursor-agent` command of its own [20], so the name alone no longer says which program it is.
+**Cursor.** Somebody asked in its forum for a locked-down headless mode. The answers of October 2026 say that there is none, and that no documented flag switches plugins, skills and hooks off for one run [16]. They read as if they came from its staff, but the page does not say so. The documentation of the program can no longer be read: its pages now lead to those of Grok Build, and the installer of Grok Build 2 can create a `cursor-agent` command of its own [20], so the name alone no longer says which program it is. How Solum tells them apart is in the next section.
+
+## Which program it is
+
+The name of a command does not say whose program it is, and the same program can be there twice. So Solum asks each one that it finds for its `--version`, in a folder that is removed afterwards, for at most four seconds, and with the switches that Claude Code and Grok have against looking for an update. It does this when **Settings → Models** or **Setup health** is opened or checked, before a chosen program gets its first message, and for `cursor-agent` also in setup and in **Connections → Extensions**. It does not measure whether a program uses the network for that.
+
+One line that fits a form below says which program it is. Everything else is called unknown.
+
+| Program | What it says | Where that is from |
+| --- | --- | --- |
+| Claude Code | `2.1.197 (Claude Code)` | `cliCapabilityProbe.ts` (#525) |
+| Codex | `codex-cli 0.163.0` | The same |
+| OpenCode | `opencode v2.2.6`, and version 1 only a number | The same |
+| Antigravity | Only a number, such as `1.5.29`. So a bare number counts only where the command is `agy` or `opencode` | The same |
+| Grok Build | `grok 1.0.116 (…)`, and version 2 `grok 2.0.7 (11c359439e88, public 1.0.98) [unified]` | The first from #525, the second from an article by a user [21] |
+| Cursor | A day and a sign, such as `2026.10.21-…` | **Assumed.** Titles of reports by users speak of versions that are dates [23]; the whole line was not seen |
+| Grok Build as `cursor-agent` | The line of `grok` | **Assumed.** No output of it was seen. The title of one report has only a number, `2.0.13` [24]. If it says no more than that, Solum calls it unknown |
+
+- A `cursor-agent` can become Grok Build later too: its own update can move it there, by the notes that a user has collected [22]. The answer is kept only as long as the file is the same.
+- `cursor-agent` is never sent a message, whoever it is. For tool servers and skills, it counts as Cursor only when it says so. The folder `~/.cursor` counts as well, because Cursor itself uses it. When the command is Grok Build then, the preview says that the file is Cursor's and that nobody has checked whether Grok Build reads it.
+- A program that says it is another one than its command means gets nothing. An unknown one is treated as before, because it can be a script of the user. For one that nobody has chosen, only an answer that is known already counts, so that no message waits for it.
+- The first one on the `PATH` is used, or the one that the user has chosen in **Settings → Models**. The choice is kept in the workspace, for this computer only: neither an export nor a restore takes it along. When the chosen one is gone, Solum says so and takes no other one. It never changes or removes any of them.
 
 ## Not checked
+
+- What a `cursor-agent` really says to `--version`, neither that of Cursor nor that of Grok Build. See the table above.
+- Whether Grok Build reads `~/.cursor/mcp.json`.
 
 - Whether any of this is true of a program that is installed. Everything about how OpenCode behaves is read from its source, not seen.
 - Whether the terms of OpenCode allow this use. The free models "require OpenCode", and Solum runs the real program. But the terms also forbid what "automatically or programmatically extracts data or Output" [19], and nothing found says whether a program that asks OpenCode for its user is meant. That is a question for the owner, or for OpenCode.
@@ -97,3 +121,7 @@ All read on 2026-12-29. Pages marked with * were read through a tool that gives 
 18. Grok Build, [privacy and data governance](https://docs.grok.com/build/agents-window/enterprise/privacy-and-data-governance)*
 19. OpenCode, [terms of service](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/services/site/src/lib/legal/terms-of-service.ts), effective 2026-11-25
 20. Grok Build, [changelog](https://grok.com/product/build/changelog)* (2.0.5 of 2026-11-30, 2.0.9 of 2026-12-03, 2.0.30 of 2026-12-28) and [CLI reference](https://docs.grok.com/build/cli/reference)*
+21. [An article about the new command on Windows](https://dev.to/its-tahir/cursor-is-now-grok-build-i-tested-the-new-cli-on-windows-and-your-missing-chats-are-still-on-disk-5cl2)*, by a user, read on 2026-12-30
+22. [Notes about Grok Build 2.0](https://github.com/pugport/pugport/issues/136)*, in the project of a user, read on 2026-12-30
+23. [Issue 5693 of bb](https://github.com/get-bb/bb/issues/5693), by a user. Only its title was read, on 2026-12-30: "installed version shows unknown for date-style CLI version".
+24. [Issue 60242 of Orca](https://github.com/stablyai/orca/issues/60242), by a user. Only its title was read, on 2026-12-30: "Your Cursor CLI on this computer is 2.0.13. Chats need 2026.10.21 or newer."

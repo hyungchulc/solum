@@ -5,7 +5,7 @@ import { delimiter, join } from "node:path";
 import { askModel, OneDb, usePrograms, type ProgramView } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
-import { diagnose, formatDoctorReport } from "./doctor.js";
+import { diagnose, formatDoctorReport, sharedReport } from "./doctor.js";
 
 let root: string, ctx: SolumContext, server: http.Server;
 const folder = (name: string) => join(root, name), codex = (name: string) => join(root, name, "codex");
@@ -67,6 +67,8 @@ it("says that a chosen program is gone, also in the setup check and in a termina
   const own = await diagnose({ workspaceDir: folder("workspace"), port: 0 });
   expect(own.checks).toContainEqual(gone);
   expect(formatDoctorReport(own)).toContain("     cli.codex: the chosen program is gone from another folder\n     cli.codex: another one, Codex 0.150.0, in another folder");
+  expect(sharedReport(own).programs).toMatchObject([{ command: "codex", chosen: "another folder", gone: "another folder", found: [{ path: "another folder", shown: "another folder", version: "0.150.0" }] }]);
+  expect(JSON.stringify(sharedReport(own))).not.toContain(root);
   expect(formatDoctorReport({ ...own, workspace: "/w" })).toContain(JSON.stringify(codex("two")));
 });
 

@@ -249,6 +249,13 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
 export function doctorExitCode(report: DoctorReport): number { return report.checks.some(({ status }) => status === "fail") ? 1 : 0; }
 /** A number and a word such as beta. More of a version can be a word of whoever built it. */
 const versionWord = (version: string | null) => /^\d+(?:\.\d+){1,3}(?:-(?:alpha|beta|rc|nightly|canary|preview|dev)(?:\.\d+)?(?![0-9A-Za-z.-]))?/.exec(version ?? "")?.[0] ?? "";
+/** For everybody who may read it: no path that only this computer has, and no more of a version than its number. */
+export function sharedReport({ programs, ...report }: DoctorReport): DoctorReport {
+  const place = (path: string) => folderWord(path, homedir());
+  return { ...report, ...(programs && { programs: programs.map(({ chosen, gone, found, ...program }) => ({
+    ...program, found: found.map((one) => ({ ...one, path: place(one.path), shown: place(one.path), version: versionWord(one.version) || null })), ...(chosen !== undefined && { chosen: place(chosen) }), ...(gone && { gone: place(chosen!) }),
+  })) }) };
+}
 /** Where the programs are and which one is used. With `full`, their whole paths. */
 function programLines({ programs = [], workspace }: DoctorReport): string[] {
   const place = ({ path }: { path: string }) => workspace ? JSON.stringify(path) : folderWord(path, homedir());
