@@ -1,13 +1,14 @@
 import {
   assertExecutionAllowed, bypassCapabilityFingerprint, workspaceKey, cliPermissionMapping, CLI_BYPASS_AUDIT_LIMITS,
   CLI_BYPASS_AUDIT_PRUNE_LIMITS, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_PROBES_LIMITS,
-  CLI_PERMISSION_PROBES_PRUNE_LIMITS, CliPermissionStore, isCliPermissionCli, listProbeHistory, probeCliCapabilities,
+  CLI_PERMISSION_PROBES_PRUNE_LIMITS, CliPermissionStore, cliPresetOffers, isCliPermissionCli, listProbeHistory, probeCliCapabilities,
   type BypassConsentRecord, type BypassInvalidationReason, type CliBypassAuditEntry, type CliPermissionCli,
-  type CliPermissionPreset, type CliProbeHistoryEntry, type CliProbeOutcome, type CliProbeRunner, type CliProbeStatus,
+  type CliPermissionPreset, type CliProbeHistoryEntry, type CliProbeOutcome, type CliPresetOffer, type CliProbeRunner, type CliProbeStatus,
   type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { HttpError } from "./refuse.js";
+import { notePermissions } from "./permissions.js";
+import { HttpError, refuse } from "./refuse.js";
 import { InputError, optCount, optString, reqString, type Input } from "./validate.js";
 
 /**
@@ -16,8 +17,9 @@ import { InputError, optCount, optString, reqString, type Input } from "./valida
  * revokes Bypass, reads and prunes the audit log, and reads and prunes the probe history. The store and every rule are `CliPermissionStore` (Slice 3),
  * `resolveCliPermission` (Slice 1) and the capability probe (Slice 2); this module only reads and changes them for the user.
  *
- * Nothing here starts a CLI, changes `providers.ts`, the Settings UI or any EN/KO/JA text. Bypass is never chosen
- * through the preset route: it needs the exact CLI version and Bypass-plan fingerprint the warning dialog showed, the
+ * Nothing here sends a request to a CLI: `CliStart` of the core reads the choice at each start. Auto and Bypass are given only by
+ * the authenticated app of this workspace, and only after the installed CLI was measured again and lists what they need. Bypass is
+ * never chosen through the preset route: it needs the exact CLI version and Bypass-plan fingerprint the warning dialog showed, the
  * current terms version and the user's explicit affirmative. Every change is audited as a `user_direct` `settings_change`
  * with fixed words — no request body, prompt, token or secret is ever written to the audit log.
  */
@@ -39,6 +41,8 @@ interface CliCall {
   /** Aborts when the client goes away. */
   signal?: AbortSignal;
   workspaceSeen?: string;
+  /** The managed, exact-workspace owner proof that Tasks and recovery need. */
+  taskAuthorized?: boolean;
 }
 
 /** One store per workspace database. The store keeps no cache: every check reads the row as it is now. */
@@ -243,11 +247,28 @@ export function pruneCliPermissionProbes({ ctx, body, asked }: CliCall) {
 }
 
 /**
+ * Before a CLI may do more: only for the app itself, because a program that this lets run commands could otherwise give itself the
+ * rest. The CLI is measured again now, and what its help does not list is refused. When the choice has changed meanwhile, such as in
+ * another window, that stays.
+ */
+async function measureForMore(call: CliCall, cli: CliPermissionCli, preset: "auto" | "bypass"): Promise<CliPresetOffer & { version: string }> {
+  if (call.taskAuthorized !== true) throw refuse(403, "Only the Solum app itself can allow this. Nothing was changed.");
+  const store = cliPermissionsOf(call.ctx.db), stored = () => JSON.stringify([store.getPreset(cli), store.getConsent(cli) ?? null]), before = stored(), mode = store.getPreset(cli);
+  const [result] = (await probeCliPermissions({ ...call, body: { agentId: cli } })).results;
+  // The look itself ends a choice for an older version. That is no change by somebody else.
+  if (result!.invalidated ? result!.previousMode !== mode : stored() !== before) throw refuse(409, "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.");
+  const offer = result!.offers[preset], { problem } = offer;
+  if (!offer.can || result!.version === null) throw problem ? refuse(400, problem.key as Parameters<typeof refuse>[1], problem.params) : new InputError(`${cli} has no ${preset} permission mode.`);
+  return { ...offer, version: result!.version };
+}
+
+/**
  * Chooses Manual or Auto for one CLI. Bypass is refused here with 400: it is chosen only by `acceptCliBypass`
  * together with the warning dialog's explicit consent. Choosing another preset also revokes a stored consent, so
  * Bypass is asked about again the next time.
  */
-export function setCliPreset({ ctx, params, body }: CliCall) {
+export async function setCliPreset(call: CliCall) {
+  const { ctx, params, body } = call;
   const cli = cliOf(params[0] ?? "");
   const raw = body.preset;
   if (raw === "bypass") {
@@ -257,8 +278,10 @@ export function setCliPreset({ ctx, params, body }: CliCall) {
     throw new InputError("preset must be \"manual\" or \"auto\". Bypass permissions are chosen only with accept-bypass.");
   }
   if (!cliPermissionMapping(cli, raw)?.supported) throw new InputError(`${cli} has no ${raw} permission mode.`);
+  if (raw === "auto") await measureForMore(call, cli, raw);
   authorize(ctx, `set the CLI permission preset of ${cli} to ${raw}`);
   const preset = cliPermissionsOf(ctx.db).setPreset(cli, raw);
+  notePermissions(ctx, "user");
   return { preset, ...cliPermissionStatus(ctx) };
 }
 
@@ -268,7 +291,8 @@ export function setCliPreset({ ctx, params, body }: CliCall) {
  * is not the plan of the given CLI version, stale terms and anything but an explicit true are refused with 400 and
  * change nothing. On success Bypass is selected for that CLI in the same step.
  */
-export function acceptCliBypass({ ctx, params, body }: CliCall) {
+export async function acceptCliBypass(call: CliCall) {
+  const { ctx, params, body } = call;
   const cli = cliOf(params[0] ?? "");
   const mapping = cliPermissionMapping(cli, "bypass");
   if (!mapping?.supported) {
@@ -291,10 +315,15 @@ export function acceptCliBypass({ ctx, params, body }: CliCall) {
   if (capabilityFingerprint !== bypassCapabilityFingerprint(cli, cliVersion, mapping.args)) {
     throw new InputError(`The capability fingerprint is not the Bypass plan of ${cli} ${cliVersion}. Show the warning dialog for the installed CLI again.`);
   }
+  const now = await measureForMore(call, cli, "bypass");
+  if (now.version !== cliVersion || now.capabilityFingerprint !== capabilityFingerprint) {
+    throw refuse(409, "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.");
+  }
   authorize(ctx, `give ${cli} ${cliVersion} Bypass permissions`);
   const consent = cliPermissionsOf(ctx.db).acceptBypass({ cli, cliVersion, capabilityFingerprint, termsVersion, affirmative: true });
   // Every rule was checked above; the store checks them again and must agree.
   if (!consent) throw new HttpError(409, "The Bypass consent was not recorded. Show the warning dialog again.");
+  notePermissions(ctx, "user");
   return { consent, ...cliPermissionStatus(ctx) };
 }
 
@@ -305,7 +334,9 @@ export function revokeCliBypass({ ctx, params }: CliCall) {
   const consent = store.getConsent(cli), preset = store.getPreset(cli);
   if ((!consent || consent.revokedAt) && preset !== "bypass") return { revoked: false, ...cliPermissionStatus(ctx) };
   authorize(ctx, `revoke the Bypass permissions of ${cli}`);
-  return { revoked: store.revokeBypass(cli), ...cliPermissionStatus(ctx) };
+  const revoked = store.revokeBypass(cli);
+  notePermissions(ctx, "user");
+  return { revoked, ...cliPermissionStatus(ctx) };
 }
 
 /** One CLI's re-probe outcome as the API answers it. No stdout, stderr, environment or token is in it. */
@@ -318,6 +349,8 @@ export interface CliProbeAnswerEntry {
   previousMode: CliPermissionPreset;
   currentMode: CliPermissionPreset;
   reason?: string;
+  /** What can be chosen for this installed version, and why not. */
+  offers: Record<"auto" | "bypass", CliPresetOffer>;
 }
 
 export interface CliProbeAnswer {
@@ -366,7 +399,7 @@ export async function probeCliPermissions({ ctx, body, signal, workspaceSeen }: 
     return {
       agentId: applied.cli, status: applied.status, version: applied.version, capabilities: applied.capabilities,
       invalidated: applied.invalidated, previousMode: applied.previousMode, currentMode: applied.currentMode,
-      ...(applied.reason && { reason: applied.reason }),
+      ...(applied.reason && { reason: applied.reason }), offers: cliPresetOffers(cli, { version: applied.version, ...applied.capabilities }),
     };
   }));
   return { results };

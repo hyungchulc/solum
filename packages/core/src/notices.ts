@@ -12,6 +12,8 @@ const SCHEMA = "CREATE TABLE IF NOT EXISTS notices_seen (id TEXT PRIMARY KEY, se
 const FORGET_AFTER_MS = 90 * 86_400_000;
 /** For what is over at once, and that the user still has to hear of. */
 const TELL_FOR_MS = 30 * 86_400_000;
+/** A Task that has ended needs nothing more, so that is not listed for as long. */
+const TASK_FOR_MS = 7 * 86_400_000;
 
 export type Notice = {
   /** The same for as long as it is about the same run, proposal, budget or window of a limit. */
@@ -20,6 +22,8 @@ export type Notice = {
   seen: boolean;
 } & (
   | {kind:"meeting_summary"; recordId:string; title:string}
+  /** `unclear`: it was cut off, so nobody knows whether its models did something. It is never started again by itself. */
+  | { kind: "task_ended"; recordId: string; title: string; outcome: "done" | "failed" | "unclear" }
   | { kind: "job_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
   | { kind: "eval_low"; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
   | { kind: "case_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; failed: number; cases: number }
@@ -53,7 +57,7 @@ export class Notices {
     const { found, unchecked } = await this.proposals();
     const { notices: jobs, held } = this.jobs();
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
-    const all: Fresh[] = [...jobs, ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...jobs, ...this.tasks(now), ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
     return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
@@ -122,6 +126,22 @@ export class Notices {
       return found;
     });
     return { notices, held };
+  }
+
+  /** Tasks that Solum ran in the background. One that the user has cancelled, or whose unclear end they have looked at, is no news, and neither is one that is in the trash. */
+  private tasks(now: Date): Fresh[] {
+    const { sqlite } = this.db;
+    if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'task_api_starts'").get()) return [];
+    return sqlite.prepare(
+      `SELECT s.run_id, s.state, s.finished_at, r.id, r.title,
+         (SELECT COUNT(*) FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state IN ('failed', 'held')) AS failed,
+         (SELECT COUNT(*) FROM task_dispatch_workers w WHERE w.run_id = s.run_id AND w.state = 'cancelled') AS cancelled
+       FROM task_api_starts s JOIN task_admissions a ON a.id = s.run_id JOIN records r ON r.id = a.record_id AND r.type = 'task'
+       WHERE s.finished_at >= ? AND s.reconciled_at IS NULL AND s.state <> 'running'`,
+    ).all(new Date(now.getTime() - TASK_FOR_MS).toISOString()).flatMap((row): Fresh[] => {
+      const outcome = row.state === "uncertain" ? "unclear" : row.failed ? "failed" : row.cancelled ? undefined : "done";
+      return outcome ? [{ id: `task:${row.run_id}`, kind: "task_ended", at: row.finished_at as string, recordId: row.id as string, title: row.title as string, outcome }] : [];
+    });
   }
 
   /** What an agent over MCP wants to change, which ends by itself after an hour, and what a stop has left unclear. That is news also to who has seen the question. */
