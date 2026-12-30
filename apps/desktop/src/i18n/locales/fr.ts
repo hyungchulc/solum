@@ -4238,6 +4238,8 @@ export const fr: LoadedTexts = {
   "Pair a device": "Jumeler un appareil",
   "Code for pairing": "Code de jumelage",
   "Put this code into the device. It is good once, until {time}. Whoever has it can ask to be let in, and you still have to say yes here.": "Saisissez ce code sur l’appareil. Il est valable une fois, jusqu’à {time}. Toute personne qui l’a peut demander l’accès, et vous devez encore donner votre accord ici.",
+  "Scan the picture, or copy the text.": "Scannez l’image ou copiez le texte.",
+  "QR code for pairing": "Code QR de jumelage",
   "{name} wants to be let in": "{name} demande l’accès",
   "Does the device show this number? If not, or if you do not know the device, say no.": "L’appareil affiche-t-il ce nombre ? Si ce n’est pas le cas, ou si vous ne connaissez pas l’appareil, répondez non.",
   "It could then: {what}": "Il pourrait alors : {what}",

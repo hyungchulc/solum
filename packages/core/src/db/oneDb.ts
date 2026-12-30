@@ -14,7 +14,9 @@ import type {
   RecordType,
 } from "../types.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
+import type { RepeatInput, RepeatScope, TaskRepeat } from "../calendar/repeat.js";
 import { LINKS_SCHEMA } from "./recordLinks.js";
+import { followRepeat, repeatFor, repeatPatch } from "./repeats.js";
 import { MEETING_COMPLETION_SCHEMA } from "../meetings/meetingCompletion.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
@@ -62,6 +64,8 @@ export interface CreateRecordInput {
   dueAt?: string;
   startAt?: string;
   endAt?: string;
+  /** Of a task. It counts from the due date. */
+  repeat?: RepeatInput | TaskRepeat;
   tags?: string[];
   properties?: Record<string, unknown>;
 }
@@ -76,6 +80,7 @@ export interface UpdateRecordInput {
   dueAt?: string | null;
   startAt?: string | null;
   endAt?: string | null;
+  repeat?: RepeatInput | TaskRepeat | null;
   tags?: string[];
   properties?: Record<string, unknown>;
 }
@@ -178,6 +183,8 @@ CREATE TABLE IF NOT EXISTS records (
   due_at TEXT,
   start_at TEXT,
   end_at TEXT,
+  -- How a task repeats, as JSON: see calendar/repeat.ts.
+  repeats TEXT,
   tags TEXT NOT NULL,
   properties TEXT NOT NULL,
   provenance TEXT NOT NULL,
@@ -560,6 +567,7 @@ function columnsOf(patch: UpdateRecordInput): [string, SQLInputValue][] {
     ["due_at", patch.dueAt],
     ["start_at", patch.startAt],
     ["end_at", patch.endAt],
+    ["repeats", patch.repeat && JSON.stringify(patch.repeat)],
     ["tags", patch.tags && JSON.stringify(patch.tags)],
     ["properties", patch.properties && JSON.stringify(patch.properties)],
   ];
@@ -624,6 +632,8 @@ export function recordsOf(sqlite: DatabaseSync, rows: Row[]): OneDbRecord[] {
     ...(row.due_at !== null && { dueAt: row.due_at as string }),
     ...(row.start_at !== null && { startAt: row.start_at as string }),
     ...(row.end_at !== null && { endAt: row.end_at as string }),
+    // A backup or a snapshot of an earlier version has no such column.
+    ...(typeof row.repeats === "string" && { repeat: JSON.parse(row.repeats) as TaskRepeat }),
     ...(bookmarks.has(row.id as string) && { bookmarkedAt: bookmarks.get(row.id as string)! }),
     ...(partOf.has(row.id as string) && { partOf: partOf.get(row.id as string)! }),
     tags: JSON.parse(row.tags as string) as string[],
@@ -683,6 +693,7 @@ export class OneDb {
     addColumn(this, "imported_notes", "written", "TEXT");
     addColumn(this, "trash", "imported", "TEXT");
     addColumn(this, "record_changes", "receipt", "TEXT");
+    this.addRepeats();
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.
@@ -700,6 +711,14 @@ export class OneDb {
         if (typeof id === "string" && id) pinWorkspaceIdentity(this.workspaceDir, id);
       } catch { /* A damaged database cannot be read here; recovery reads the pin instead. */ }
     }
+  }
+
+  /** Tasks that a list outside repeats say so only once the list was read again, so its mark is forgotten when the column is new. */
+  private addRepeats(): void {
+    const has = (table: string, column: string) => this.sqlite.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
+    if (has("records", "repeats")) return;
+    addColumn(this, "records", "repeats", "TEXT");
+    if (has("calendar_task_lists", "mark")) this.sqlite.exec("UPDATE calendar_task_lists SET mark = NULL");
   }
 
   close(): void {
@@ -845,8 +864,8 @@ export class OneDb {
     this.sqlite
       .prepare(
         `INSERT INTO records (id, type, title, body, status, priority, due_at, start_at, end_at,
-           tags, properties, provenance, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           repeats, tags, properties, provenance, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -858,6 +877,7 @@ export class OneDb {
         input.dueAt ?? null,
         input.startAt ?? null,
         input.endAt ?? null,
+        input.repeat && input.type === "task" ? JSON.stringify(repeatFor(id, input.dueAt, input.repeat)) : null,
         JSON.stringify(input.tags ?? []),
         JSON.stringify(input.properties ?? {}),
         input.provenance,
@@ -911,37 +931,46 @@ export class OneDb {
    * `seen` has every field of the patch, and can have more. A field without it could be overwritten unseen, so that fails too.
    * For a form that was open while something else could change the record.
    */
-  updateRecordIf(id: string, seen: UpdateRecordInput, patch: UpdateRecordInput, actor: string): OneDbRecord | null {
+  updateRecordIf(id: string, seen: UpdateRecordInput, patch: UpdateRecordInput, actor: string, scope?: RepeatScope): OneDbRecord | null {
     return this.transaction(() => {
       const row = this.sqlite.prepare("SELECT * FROM records WHERE id = ?").get(id);
       if (!row) return null;
-      const set = columnsOf(patch), was = new Map(columnsOf(seen));
-      if (set.some(([name]) => !was.has(name))) throw new Error("seen must hold what each changed field was.");
+      const was = new Map(columnsOf(seen));
+      if (columnsOf(patch).some(([name]) => !was.has(name))) throw new Error("seen must hold what each changed field was.");
       if ([...was].some(([name, value]) => row[name] !== value)) throw new StaleRecordError(this.getRecord(id)!);
-      noteEdit(this.sqlite, id, actor, set);
-      this.write(id, set);
+      this.editRecord(id, patch, actor, scope);
       return this.getRecord(id);
     });
   }
 
-  private write(id: string, set: [string, SQLInputValue][]): void {
+  private write(id: string, set: [string, SQLInputValue][], actor: string): void {
     const all: [string, SQLInputValue][] = [...set, ["updated_at", new Date().toISOString()]];
-    this.sqlite.prepare(`UPDATE records SET ${all.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ?`).run(...all.map(([, value]) => value), id);
+    const run = () => {
+      const before = this.sqlite.prepare("SELECT status, repeats FROM records WHERE id = ?").get(id) as { status: string; repeats: string | null } | undefined;
+      this.sqlite.prepare(`UPDATE records SET ${all.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ?`).run(...all.map(([, value]) => value), id);
+      if (before && set.some(([name]) => name === "status")) followRepeat(this, id, before, actor);
+    };
+    if (this.inTransaction()) run(); else this.transaction(run);
+  }
+
+  /** What a patch says about the series of a task that repeats, and the columns with it. */
+  private setOf(id: string, patch: UpdateRecordInput, scope?: RepeatScope): [string, SQLInputValue][] {
+    const record = patch.repeat !== undefined || scope || patch.type !== undefined ? this.getRecord(id) : null;
+    return columnsOf(record ? repeatPatch(record, patch, scope) : patch);
   }
 
   /** With an `actor`, the history of the record keeps what it was like before. Solum's own upkeep, such as an import that goes on, names none. */
-  updateRecord(id: string, patch: UpdateRecordInput, actor?: string): OneDbRecord | null {
-    const set = columnsOf(patch);
-    if (actor === undefined) this.write(id, set);
-    else this.transaction(() => this.editRecord(id, patch, actor));
+  updateRecord(id: string, patch: UpdateRecordInput, actor?: string, scope?: RepeatScope): OneDbRecord | null {
+    if (actor === undefined) this.write(id, this.setOf(id, patch, scope), "solum");
+    else this.transaction(() => this.editRecord(id, patch, actor, scope));
     return this.getRecord(id);
   }
 
   /** The same for a caller that holds the transaction. */
-  editRecord(id: string, patch: UpdateRecordInput, actor: string): void {
-    const set = columnsOf(patch);
+  editRecord(id: string, patch: UpdateRecordInput, actor: string, scope?: RepeatScope): void {
+    const set = this.setOf(id, patch, scope);
     noteEdit(this.sqlite, id, actor, set);
-    this.write(id, set);
+    this.write(id, set, actor);
   }
 
   /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */

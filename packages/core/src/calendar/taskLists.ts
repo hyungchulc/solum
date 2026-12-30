@@ -8,7 +8,8 @@ import type { ExclusionRules, OneDbRecord } from "../types.js";
 import type { CalDav } from "./caldav.js";
 import { deadline, nextMoment, notTaken, pathFor, tooMany } from "./icsText.js";
 import { digest, type CalendarError, type FoundCalendar } from "./provider.js";
-import { CalDavTasks, cleanNotes, cleanTitle, type TaskFile } from "./tasks.js";
+import { atOfDue, ownRule, type TaskRepeat } from "./repeat.js";
+import { CalDavTasks, cleanNotes, cleanTitle, readTask, type TaskFile } from "./tasks.js";
 
 export const TASK_TABLES = `
 CREATE TABLE IF NOT EXISTS calendar_task_lists (
@@ -128,6 +129,16 @@ export class TaskLists {
     return (this.db.sqlite.prepare("SELECT DISTINCT r.id FROM calendar_tasks t JOIN calendar_task_lists l ON l.id = t.list_id JOIN records r ON r.id = t.record_id WHERE l.account_id = ? AND t.gone = 0 AND json_extract(r.properties, '$.calendarTask') IS NOT NULL").all(account) as Row[]).map(({ id }) => id as string);
   }
 
+  /** Solum does not read these any more, so nobody else makes the next one of a task that repeats. From now on Solum does. The caller holds the transaction. */
+  private release(where: string, id: string) {
+    for (const row of this.db.sqlite.prepare(`SELECT r.id, r.repeats FROM records r JOIN calendar_tasks t ON t.record_id = r.id JOIN calendar_task_lists l ON l.id = t.list_id WHERE ${where} AND json_extract(r.repeats, '$.elsewhere')`).all(id) as Row[]) {
+      const { elsewhere: _, ...repeat } = JSON.parse(row.repeats as string) as TaskRepeat;
+      this.db.sqlite.prepare("UPDATE records SET repeats = ? WHERE id = ?").run(JSON.stringify({ ...repeat, rule: ownRule(repeat.rule, repeat.at) ?? repeat.rule }), row.id!);
+    }
+  }
+  /** Before the account goes. */
+  releaseAccount(account: string): void { this.release("l.account_id = ?", account); }
+
   /** The caller holds the transaction. What is not chosen and not there any more goes. What was chosen stays, with what came from it. */
   keep(account: string, found: readonly FoundCalendar[]): void {
     const { sqlite } = this.db, lists = found.filter(({ tasks }) => tasks);
@@ -147,7 +158,11 @@ export class TaskLists {
       // A yes to delete something there ends with the yes to write there.
       if (("chosen" in change && !change.chosen) || ("writes" in change && !change.writes)) sqlite.prepare("UPDATE calendar_tasks SET wish = NULL WHERE list_id = ? AND wish = 'delete'").run(id);
       // Whoever does not read a list any more has not said that it may be written to when it is read again.
-      if ("chosen" in change) { if (change.chosen) set("chosen = 1"); else set("chosen = 0, writes = 0, new_since = NULL, missing = 0, missing_go = NULL"); return true; }
+      if ("chosen" in change) {
+        if (change.chosen) set("chosen = 1");
+        else { this.release("l.id = ?", id); set("chosen = 0, writes = 0, new_since = NULL, missing = 0, missing_go = NULL"); }
+        return true;
+      }
       if ("missing" in change) { if (Number(list.missing)) set("missing_go = ?", change.missing); return true; }
       if ("task" in change) {
         // Only for one that the list asks about now, so it is deleted here, and never for more than this one.
@@ -216,10 +231,10 @@ export class TaskLists {
       AND (t.wish = 'delete' OR (r.type = 'task' AND r.updated_at IS NOT t.record_at) OR (t.sent = 1 AND t.held = 0)) LIMIT 1`).get(list.id!) || this.fresh(list, 1).length > 0;
   }
 
-  /** Tasks that were made here after the user has said that new ones go to this list. Not what came from elsewhere, or is in a list. */
+  /** Tasks that were made here after the user has said that new ones go to this list. Not what came from elsewhere, or is in a list. The next one of a series that Solum put there goes there too, whoever wrote its words last. */
   private fresh(list: Row, most: number): string[] {
-    return list.new_since === null ? [] : (this.db.sqlite.prepare(`SELECT id FROM records WHERE type = 'task' AND status <> 'archived' AND provenance <> 'web' AND created_at >= ? AND json_extract(properties, '$.demo') IS NULL
-      AND id NOT IN (SELECT record_id FROM calendar_tasks) ORDER BY created_at, id LIMIT ?`).all(list.new_since!, most) as Row[]).map(({ id }) => id as string);
+    return list.new_since === null ? [] : (this.db.sqlite.prepare(`SELECT id FROM records WHERE type = 'task' AND status <> 'archived' AND (provenance <> 'web' OR json_extract(repeats, '$.series') IN (SELECT json_extract(r.repeats, '$.series') FROM calendar_tasks t JOIN records r ON r.id = t.record_id WHERE t.list_id = ? AND t.uid = r.id)) AND created_at >= ? AND json_extract(properties, '$.demo') IS NULL
+      AND id NOT IN (SELECT record_id FROM calendar_tasks) ORDER BY created_at, id LIMIT ?`).all(list.id!, list.new_since!, most) as Row[]).map(({ id }) => id as string);
   }
 
   private links(list: string) { return this.db.sqlite.prepare("SELECT * FROM calendar_tasks WHERE list_id = ?").all(list) as Row[]; }
@@ -312,7 +327,7 @@ export class TaskLists {
       if (action.kind === "import-local") { const { externalId: uid } = action; steps.push(() => { this.take(id, name, uid, remotes.get(uid)!); return undefined; }); continue; }
       if (action.kind === "delete-remote") { steps.push((may) => this.deleted(links.get(action.externalId)!, tasks.files.get(action.externalId)!, remotes.get(action.externalId)!.held, may)); continue; }
       const both = pairs.get(action.taskId!)!, uid = "externalId" in action ? action.externalId! : action.kind === "create-remote" ? action.clientToken : "";
-      if (action.kind === "noop" && both.link && !both.link.wish && !both.link.sent && both.link.etag === (both.file?.etag ?? null) && both.link.record_at === both.record.updatedAt && Number(both.link.held) === both.held) continue;
+      if (action.kind === "noop" && both.link && !both.link.wish && !both.link.sent && both.link.etag === (both.file?.etag ?? null) && both.link.record_at === both.record.updatedAt && Number(both.link.held) === both.held && this.repeatFrom(both.record, both.file) === undefined) continue;
       steps.push((may) => this.settle(id, uid, both, may));
     }
     return { steps };
@@ -333,10 +348,18 @@ export class TaskLists {
       .run(list, uid, one.href, one.etag ?? null, one.record, JSON.stringify(one.seen), one.at, Number(one.sent ?? false), one.held);
   }
 
+  /** How the list repeats a task, where the record does not say that already. Null for one that it does not repeat any more. Solum shows it and never writes it. */
+  private repeatFrom(record: Pick<OneDbRecord, "repeat">, file: TaskFile | undefined, fields?: ReminderFields): TaskRepeat | null | undefined {
+    const { repeat } = record, { uid, recurrence: rule, start } = file?.todo ?? {};
+    if (!rule) return file && repeat?.elsewhere ? null : undefined;
+    const due = (fields ?? readTask(file!, this.options.zone())?.fields)?.dueAt ?? start?.value.slice(0, 10) ?? this.options.now().toISOString().slice(0, 10), at = atOfDue(due, this.options.zone());
+    return repeat?.elsewhere && repeat.rule === rule && repeat.at === at ? undefined : { rule, at, series: uid!, elsewhere: true };
+  }
+
   private take(list: string, name: string, uid: string, { file, fields, held }: { file: TaskFile; fields: ReminderFields; held: number }) {
     const link = file.todo.url, url = link && /^https?:\/\//i.test(link) && URL.canParse(link) ? link : undefined;
-    const record = this.db.createRecord({
-      type: "task", provenance: "web", title: fields.title, body: fields.notes ?? "", status: statusOf(file), priority: fields.priority === "none" ? "medium" : fields.priority, ...(fields.dueAt && { dueAt: fields.dueAt }),
+    const repeat = this.repeatFrom({}, file, fields), record = this.db.createRecord({
+      ...(repeat && { repeat }), type: "task", provenance: "web", title: fields.title, body: fields.notes ?? "", status: statusOf(file), priority: fields.priority === "none" ? "medium" : fields.priority, ...(fields.dueAt && { dueAt: fields.dueAt }),
       properties: { calendar: name, calendarTask: uid, ...(url && { link: url }) },
     });
     this.note(list, uid, { href: file.href, etag: file.etag, record: record.id, seen: digests(fields), at: record.updatedAt, held });
@@ -358,7 +381,10 @@ export class TaskLists {
     if (!record || record.updatedAt !== planned.updatedAt) return undefined;
     if (!file || !remote) return writable ? { kind: "write", uid, record: record.id, at: record.updatedAt, next: local, lost: {} } : undefined;
     const mine = writable && !held, seen = link ? JSON.parse(link.seen as string) as Seen : {}, changedAt = file.changedAt ?? this.options.now().toISOString();
-    const { next, lost } = merge(local, remote, seen, mine && Date.parse(record.updatedAt) > Date.parse(changedAt)), changed = this.bring(record, local, next, file), open = differ(next, remote);
+    const { next, lost } = merge(local, remote, seen, mine && Date.parse(record.updatedAt) > Date.parse(changedAt)), repeat = this.repeatFrom(record, file, remote);
+    // Done here, and the list has gone on to the next date. So this is the next one, and not the one that was done.
+    if (file.todo.recurrence && !remote.completed && digests(remote).dueAt !== seen.dueAt) next.completed = false;
+    const brought = this.bring(record, local, next, file), changed = repeat === undefined ? brought : this.db.updateRecord(record.id, { repeat }, this.options.actor)!, open = differ(next, remote);
     // The server has refused exactly this already.
     const refused = mine && open.length > 0 && Number(link?.held) === 3 && link!.etag === file.etag && link!.record_at === record.updatedAt;
     this.note(list, uid, { href: file.href, etag: file.etag, record: record.id, seen: digests(remote), at: open.length && !refused ? null : changed.updatedAt, held: refused ? 3 : held });

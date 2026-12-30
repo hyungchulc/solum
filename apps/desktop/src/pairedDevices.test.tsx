@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Api, DevicesState } from './api'
 import { PairedDevices } from './components/PairedDevices'
 import { initializeI18n } from './i18n'
+import { readQrCode } from './qrReader'
 import { WorkspaceApi } from './workspace'
 
 const closed:DevicesState = {door:{enabled:false,open:false,port:47824,address:'',refused:0},waiting:[],devices:[]}
@@ -39,13 +40,39 @@ it('lets devices in only after saying what that opens, and makes a code only wit
 })
 
 it('shows the code only while it is good, and not when another window has made a newer one',async()=>{
-  vi.useFakeTimers({shouldAdvanceTime:true})
+  vi.useFakeTimers({shouldAdvanceTime:true,now:new Date('2026-12-01T00:00:00Z')})
   await show(open)
   api.newDeviceCode.mockResolvedValueOnce({...open,codeUntil:'2026-12-01T00:05:00Z',code:'solum://pair?made-up'})
   await click('Pair a device'); within(screen.getByRole('group',{name:'Code for pairing'})).getByText('solum://pair?made-up')
   api.devices.mockResolvedValue({...open,codeUntil:'2026-12-01T00:09:00Z'})
   await act(async()=>{ await vi.advanceTimersByTimeAsync(3_100) })
   expect(screen.queryByText('solum://pair?made-up')).toBeNull()
+})
+
+/** The squares of the picture, as a camera sees them: what is drawn, on white. */
+const squares = (picture:Element) => {
+  const [left,top,size] = picture.getAttribute('viewBox')!.split(' ').map(Number) as [number,number,number], [paper,ink] = [...picture.children]
+  expect([left,top,paper!.getAttribute('width'),paper!.getAttribute('fill'),ink!.getAttribute('fill')]).toEqual([-4,-4,String(size),'white','black'])
+  const rows = Array.from({length:size-8},()=>Array<boolean>(size-8).fill(false))
+  for (const [,x,y,run] of ink!.getAttribute('d')!.matchAll(/M(\d+) (\d+)h(\d+)v1h-\3z/g)) rows[Number(y)]!.fill(true,Number(x),Number(x)+Number(run))
+  return rows
+}
+it('shows the code as a picture for a camera too, which goes away with the text in time',async()=>{
+  vi.useFakeTimers({shouldAdvanceTime:true,now:new Date('2026-12-01T00:00:00Z')})
+  const text = 'solum://pair?v=1&address=https%3A%2F%2Fmac.tail1.ts.net%3A9443&secret=solum_pair_'+'x'.repeat(43), good = {...open,codeUntil:'2026-12-01T00:05:00Z'}
+  const view = await show(open), make = async() => { api.devices.mockResolvedValue(good);api.newDeviceCode.mockResolvedValueOnce({...good,code:text});await click('Pair a device') }
+  const passes = (ms:number) => act(async()=>{ await vi.advanceTimersByTimeAsync(ms) })
+  const gone = () => { expect(screen.queryByRole('img',{name:'QR code for pairing'})).toBeNull();expect(view.container.innerHTML).not.toContain('solum_pair_') }
+  await make()
+  const picture = within(screen.getByRole('group',{name:'Code for pairing'})).getByRole('img',{name:'QR code for pairing'})
+  expect(readQrCode(squares(picture)).text).toBe(text)
+  await passes(20_000); screen.getByRole('img',{name:'QR code for pairing'})
+  // Used.
+  api.devices.mockResolvedValue({...open,waiting:[waiting[0]!]}); await passes(5_000); gone()
+  // Over, while solumd cannot say so.
+  await make(); api.devices.mockRejectedValue(new Error('solumd is away'))
+  await passes(4*60_000); screen.getByRole('img',{name:'QR code for pairing'})
+  await passes(60_000); gone()
 })
 
 it('asks about exactly one device, with its number and what it wants, and says yes or no to that one',async()=>{

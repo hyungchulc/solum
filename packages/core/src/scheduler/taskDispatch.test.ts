@@ -74,12 +74,28 @@ describe("bounded heterogeneous dispatch with fake workers",()=>{
   late.resolve(result("late fixture"));await vi.waitFor(()=>expect(dispatch.snapshot(run.id).workers.slice(0,2).every(x=>x.late&&x.result==="late fixture"&&x.uncertain)).toBe(true));
   expect(started).toHaveLength(2);expect((await dispatch.drive(run.id,()=>approved,{run:async()=>{throw Error("must not run");}})).workers.every(x=>x.state==="cancelled")).toBe(true);
  });
- it("a hung adapter gets a bounded deadline and a later response cannot revive held state",async()=>{
+ it("stops a worker at its deadline and does not wait long for a hung one; a valid answer after that counts, because nobody else has the work",async()=>{
+  dispatch=new TaskDispatch(db,Date.now,{graceMs:200});
   const approved=approval(),spec=request([child("a",a)]);spec.plan.workers[0]!.deadlineMs=300;const run=admissions.admit(spec,approved),late=deferred<WorkerResult>();let sent=0,aborted=false;
   const final=await dispatch.drive(run.id,()=>approved,{run:async(worker,{check,signal})=>{check(worker.destination);sent++;signal.addEventListener("abort",()=>{aborted=true});return late.promise;}});
-  expect(sent).toBe(1);expect(aborted).toBe(true);expect(final.workers[0]).toMatchObject({state:"held",uncertain:true,destination:a,sentAt:expect.any(Number),finishedAt:expect.any(Number)});
-  const finishedAt=final.workers[0]!.finishedAt;late.resolve(result("late deadline"));await vi.waitFor(()=>expect(dispatch.snapshot(run.id).workers[0]).toMatchObject({state:"held",late:true,finishedAt,receiptAt:expect.any(Number),result:"late deadline"}));
+  expect(sent).toBe(1);expect(aborted).toBe(true);expect(final.workers[0]).toMatchObject({state:"held",reason:"lease_expired",uncertain:true,late:false,destination:a,sentAt:expect.any(Number),finishedAt:expect.any(Number)});
   expect(dispatch.claim(run.id,()=>approved)).toEqual([]);
+  late.resolve(result("late deadline"));await vi.waitFor(()=>expect(dispatch.snapshot(run.id).workers[0]).toMatchObject({state:"succeeded",uncertain:false,late:true,receiptAt:expect.any(Number),result:"late deadline"}));
+  expect(dispatch.snapshot(run.id).workers[0]!.reason).toBeUndefined();expect(dispatch.claim(run.id,()=>approved)).toEqual([]);expect(sent).toBe(1);
+ });
+ it("goes on with the worker that waits when the one before it answers right after its deadline",async()=>{
+  const approved=approval(),spec=request([child("a",a),child("b",b,["a"])]);spec.plan.workers[0]!.deadlineMs=200;const run=admissions.admit(spec,approved);const order:string[]=[];
+  const final=await dispatch.drive(run.id,()=>approved,{run:async(worker,{check,signal})=>{check(worker.destination);order.push(worker.id);
+    if(worker.id==="a")await new Promise<void>(resolve=>signal.addEventListener("abort",()=>setTimeout(resolve,300)));
+    return result(worker.id.toUpperCase());}});
+  expect(order).toEqual(["a","b"]);expect(final.workers).toMatchObject([{state:"succeeded",late:true,uncertain:false,result:"A"},{state:"succeeded",late:false,result:"B"}]);
+ });
+ it("keeps the state of a Task that was cancelled during that wait",async()=>{
+  const approved=approval(),spec=request([child("a",a)]);spec.plan.workers[0]!.deadlineMs=100;const run=admissions.admit(spec,approved),late=deferred<WorkerResult>();
+  const driving=dispatch.drive(run.id,()=>approved,{run:async(worker,{check})=>{check(worker.destination);return late.promise;}});
+  await vi.waitFor(()=>expect(dispatch.snapshot(run.id).workers[0]!.state).toBe("held"));const began=Date.now();dispatch.cancel(run.id);
+  expect((await driving).workers[0]).toMatchObject({state:"cancelled",uncertain:true});expect(Date.now()-began).toBeLessThan(2_000);
+  late.resolve(result("late"));await vi.waitFor(()=>expect(dispatch.snapshot(run.id).workers[0]).toMatchObject({state:"cancelled",uncertain:true,late:true,result:"late"}));
  });
  it("holds uncertain outcome after a checked call fails or an adapter bypasses check; never replays",async()=>{
   const approved=approval(),run=admissions.admit(request([child("a",a),child("b",b),child("c",c)]),approved);let calls=0;
@@ -104,5 +120,73 @@ describe("bounded heterogeneous dispatch with fake workers",()=>{
   expect(final.workers[0]?.result).toBe("fixture payload");const trash=new RecordTrash(db);trash.put(run.recordId,"user");
   expect(dispatch.snapshot(run.id).workers[0]).toMatchObject({state:"cancelled",reason:"record_removed"});expect(dispatch.snapshot(run.id).workers[0]?.result).toBeUndefined();
   trash.restore(trash.list().items[0]!.id,"user");expect(dispatch.claim(run.id,()=>approved)).toEqual([]);
+ });
+});
+
+describe("a computer that sleeps while a worker has its part",()=>{
+ const HOUR=3_600_000;let jump=0;
+ const now=()=>Date.now()+jump,times=(more={})=>({watch:()=>performance.now()+jump,restMs:0,...more});
+ beforeEach(()=>{jump=0;dispatch=new TaskDispatch(db,now,times());});
+ const one=(deadlineMs:number,workers=[child("a",a)])=>{const spec=request(workers);spec.plan.workers[0]!.deadlineMs=deadlineMs;return admissions.admit(spec,approval());};
+ it("goes on with the time that it had left, also when somebody looks right after the sleep, here or over another connection",async()=>{
+  const approved=approval(),run=one(3_000),entered=deferred<void>(),answer=deferred<WorkerResult>();let aborted=false;
+  const driving=dispatch.drive(run.id,()=>approved,{run:async(worker,{check,signal})=>{check(worker.destination);signal.addEventListener("abort",()=>{aborted=true;});entered.resolve();return answer.promise;}});
+  await entered.promise;const before=now();jump+=HOUR;
+  const another=new OneDb({workspaceDir:root});
+  try{const reader=new TaskDispatch(another,now,{driven:()=>true});
+    expect(states(run.id)).toEqual([["a","sending"]]);expect(reader.snapshot(run.id).workers[0]!.state).toBe("sending");
+    await vi.waitFor(()=>expect(reader.snapshot(run.id).workers[0]!.leaseUntil).toBeGreaterThan(before+HOUR),{timeout:2_500});
+  }finally{another.close();}
+  expect(aborted).toBe(false);answer.resolve(result("A"));
+  const worker=(await driving).workers[0]!;
+  expect(worker).toMatchObject({state:"succeeded",late:false,uncertain:false,result:"A"});expect(worker.asleep!.to-worker.asleep!.from).toBeGreaterThanOrEqual(HOUR);expect(worker.askedAgain).toBeUndefined();
+ });
+ it("still stops one that works for too long, before and after the sleep together",async()=>{
+  const approved=approval(),run=one(600),entered=deferred<void>();
+  const began=performance.now(),driving=dispatch.drive(run.id,()=>approved,{run:async(worker,{check,signal})=>{check(worker.destination);entered.resolve();return new Promise((_,no)=>signal.addEventListener("abort",()=>no(new Error("stopped"))));}});
+  await entered.promise;jump+=HOUR;
+  expect((await driving).workers[0]).toMatchObject({state:"held",reason:"lease_expired",uncertain:true,asleep:{from:expect.any(Number)}});
+  expect(performance.now()-began).toBeGreaterThan(550);
+ });
+ it("sends within the time that is left after a sleep, and not when it is over",async()=>{
+  const approved=approval(),run=one(1_000);let sent=0;
+  const final=await dispatch.drive(run.id,()=>approved,{run:async(worker,{check})=>{jump+=HOUR;check(worker.destination);sent++;return result("A");}});
+  expect(sent).toBe(1);expect(final.workers[0]!.state).toBe("succeeded");
+ });
+ it("asks once more when it is certain that nobody got the request, with the same reservation, and never a third time",async()=>{
+  const approved=approval(),run=one(5_000,[child("a",a),child("b",b,["a"])]);let calls=0;
+  const final=await dispatch.drive(run.id,()=>approved,{run:async(worker,{check})=>{check(worker.destination);if(worker.id==="b")return result("B");
+    if(++calls===1){jump+=HOUR;throw new TaskWorkerNotSent();}return result("A");}});
+  expect(calls).toBe(2);expect(final.workers).toMatchObject([{state:"succeeded",askedAgain:true,uncertain:false,asleep:{to:expect.any(Number)},reserved:{tokens:100,costMicros:1000}},{state:"succeeded"}]);
+  const spec=request([child("a",a)]);spec.submissionId="again";spec.plan.main.inputs=spec.plan.workers[0]!.inputs=[{...ref,id:"again"}];
+  const wide={...approved,recipients:approved.recipients.map(grant=>({...grant,inputs:[{...ref,id:"again"}]}))},next=admissions.admit(spec,wide);calls=0;
+  const lost=await dispatch.drive(next.id,()=>wide,{run:async(worker,{check})=>{check(worker.destination);calls++;jump+=HOUR;throw new TaskWorkerNotSent();}});
+  expect(calls).toBe(2);expect(lost.workers[0]).toMatchObject({state:"held",reason:"unsent",uncertain:false,askedAgain:true});
+ });
+ it("does not ask again when the request may have arrived, when there was no sleep, or when the Task was cancelled or changed meanwhile",async()=>{
+  for(const [name,fail,act,expected] of [
+    ["lost",()=>new Error("connection lost"),()=>{jump+=HOUR;},{state:"held",reason:"uncertain",uncertain:true}],
+    ["awake",()=>new TaskWorkerNotSent(),()=>{},{state:"held",reason:"unsent",uncertain:false}],
+    ["cancelled",()=>new TaskWorkerNotSent(),(id:string)=>{jump+=HOUR;dispatch.cancel(id);},{state:"cancelled",uncertain:false}],
+    ["edited",()=>new TaskWorkerNotSent(),(id:string)=>{jump+=HOUR;db.updateRecord(admissions.read(id)!.recordId,{body:"Another request"});},{state:"held",uncertain:false}],
+  ] as const){
+    const spec=request([child("a",a)]),input=[{...ref,id:name}];spec.submissionId=name;spec.plan.main.inputs=spec.plan.workers[0]!.inputs=input;
+    const approved={...approval(),recipients:approval().recipients.map(grant=>({...grant,inputs:input}))},run=admissions.admit(spec,approved);let calls=0;
+    const final=await dispatch.drive(run.id,()=>approved,{run:async(worker,{check})=>{check(worker.destination);calls++;act(run.id);throw fail();}});
+    expect(calls,name).toBe(1);expect(dispatch.snapshot(run.id).workers[0],name).toMatchObject(expected);expect(final.workers[0]!.askedAgain,name).toBeUndefined();
+  }
+ });
+ it("lets an owner that is gone keep its lease only until the clock on the wall has passed it",()=>{
+  const approved=approval(),run=one(5_000);dispatch.claim(run.id,()=>approved);
+  const next=new TaskDispatch(db,now);expect(next.snapshot(run.id).workers[0]!.state).toBe("claimed");
+  jump+=5_001;expect(next.snapshot(run.id).workers[0]).toMatchObject({state:"held",reason:"lease_expired",uncertain:true});
+ });
+ it("adds the new columns to a table from before",()=>{
+  const old=new OneDb({workspaceDir:join(root,"old")});
+  try{old.sqlite.exec(`CREATE TABLE task_dispatch_workers(run_id TEXT NOT NULL,worker_id TEXT NOT NULL,ordinal INTEGER NOT NULL,state TEXT NOT NULL,reason TEXT,claim_id TEXT UNIQUE,owner_id TEXT,lease_until INTEGER,sent_at INTEGER,finished_at INTEGER,receipt_at INTEGER,
+      reserved_tokens INTEGER NOT NULL DEFAULT 0,reserved_cost_micros INTEGER NOT NULL DEFAULT 0,usage_tokens INTEGER,usage_cost_micros INTEGER,over_budget INTEGER NOT NULL DEFAULT 0,uncertain INTEGER NOT NULL DEFAULT 0,result TEXT,late INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(run_id,worker_id));
+      INSERT INTO task_dispatch_workers(run_id,worker_id,ordinal,state,result) VALUES('r','w',0,'succeeded','kept')`);
+    const worker=new TaskDispatch(old).snapshot("r").workers[0]!;expect(worker).toMatchObject({result:"kept",late:false});expect(worker.asleep).toBeUndefined();expect(worker.askedAgain).toBeUndefined();
+  }finally{old.close();}
  });
 });
