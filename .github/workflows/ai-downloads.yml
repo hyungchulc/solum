@@ -18,19 +18,8 @@ jobs:
           cd "$(mktemp -d)"
           get() { curl -sSL --proto '=https' --proto-redir '=https' -w '\n[%{http_code} %{url_effective} %{size_download}]\n' "$@"; }
           sig() { echo "--- signature of $1"; file "$1" | cut -c1-200; codesign -dvvv "$1" 2>&1 | grep -E 'Identifier|Authority|TeamId|flags|Signature|not signed'; codesign --verify --strict "$1"; echo "verify $?"; spctl -a -vv -t install "$1" 2>&1; }
-          echo "=== AGY"; get https://antigravity.google/cli/install.sh
-          for p in darwin_arm64 darwin_amd64; do get "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/$p.json" | tee agy-$p.json
-            url=$(head -c 5000 agy-$p.json | grep -o 'https://storage[^"]*' | head -1); [ -n "$url" ] && { get "$url" -o agy-$p.tgz; shasum -a 512 agy-$p.tgz; tar -tvzf agy-$p.tgz | head; mkdir agy-$p; tar -xzf agy-$p.tgz -C agy-$p; for f in $(find agy-$p -type f | head -3); do sig "$f"; done; }; done
-          echo "=== GROK"; get https://x.ai/cli/install.sh
-          get https://x.ai/cli/stable -o grok-v; head -c 200 grok-v; v=$(head -1 grok-v | tr -d ' \r\n')
-          for a in aarch64 x86_64; do for s in .sha256 .sha256sum; do get "https://x.ai/cli/grok-$v-macos-$a$s" -o s; head -c 200 s; done
-            get "https://x.ai/cli/grok-$v-macos-$a.gz" -o grok-$a.gz && gunzip grok-$a.gz && sig grok-$a; done
-          get "https://registry.npmjs.org/@xai-official/grok/latest"
-          echo "=== OPENCODE"; get https://opencode.ai/install | head -c 15000
-          get https://opencode.ai/update/api/latest/cli/npm | tee oc; v=$(grep -o '"version":"[^"]*' oc | head -1 | cut -d'"' -f4)
-          for a in arm64 x64; do for n in @opencode/cli-darwin-$a @opencode-ai/cli-darwin-$a opencode-darwin-$a; do echo "# $n"; get "https://registry.npmjs.org/$n/latest" | tee oc-m | head -c 3000; t=$(grep -o '"tarball":"[^"]*' oc-m | head -1 | cut -d'"' -f4); [ -n "$t" ] && { d=oc-$RANDOM; mkdir $d; get "$t" -o $d.tgz; tar -tvzf $d.tgz | head; tar -xzf $d.tgz -C $d; for f in $(find $d -type f -size +1M | head -2); do sig "$f"; done; }; done; done
-          echo "=== OPENCODE GITHUB"; get https://api.github.com/repos/anomalyco/opencode/releases/latest | grep -E '"(tag_name|name|digest|browser_download_url)"' | head -90
-          echo "=== CURSOR"; get https://cursor.com/install | tee cursor.sh
-          base=$(grep -o 'https://downloads.cursor.com/lab/[^/"]*' cursor.sh | head -1)
-          for a in arm64 x64; do get "$base/darwin/$a/agent-cli-package.tar.gz.sha256"; get "$base/darwin/$a/agent-cli-package.tar.gz" -o c-$a.tgz; shasum -a 256 c-$a.tgz; tar -tvzf c-$a.tgz | head -60; mkdir c-$a; tar -xzf c-$a.tgz -C c-$a; for f in $(find c-$a -type f \( -perm +111 -o -name '*.node' \) | head -12); do sig "$f"; done; done
-          echo "=== OLLAMA"; get https://api.github.com/repos/ollama/ollama/releases/latest | grep -E '"(tag_name|name|digest)"' | head -60
+          mac() { echo "--- $1"; vtool -show-build "$1" 2>&1 | grep -iE 'platform|minos|sdk|version'; codesign -d -r- "$1" 2>&1 | tail -2; }
+          for p in darwin_arm64 darwin_amd64; do u=$(get "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/$p.json" | grep -o 'https://storage[^"]*' | head -1); get "$u" -o a.tgz; tar -xzf a.tgz; mac antigravity; done
+          v=$(curl -sS https://x.ai/cli/stable); for a in aarch64 x86_64; do get "https://x.ai/cli/grok-$v-macos-$a.gz" -o g-$a.gz; gunzip g-$a.gz; mac g-$a; done
+          for a in arm64 x64; do get "https://registry.npmjs.org/@opencode/cli-darwin-$a/latest" | tee m; echo; get "$(grep -o '"tarball":"[^"]*' m | head -1 | cut -d'"' -f4)" -o o.tgz; tar -tvzf o.tgz; rm -rf package; tar -xzf o.tgz; cat package/package.json; mac package/bin/opencode; gunzip -c o.tgz | head -c 512 | xxd | head -32; done
+          get https://cursor.com/install | grep -n 'chmod\|cursor-agent' | head -20
