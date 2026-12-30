@@ -31,7 +31,7 @@ const perRole = <T>(make: () => T) => Object.fromEntries(MODEL_ROLES.map((role) 
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     assistantName: "", assistantIcon: "solum",
-    launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
+    defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
     onboardingCompleted: false, defaultRecordView: "Table",
@@ -87,7 +87,6 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
  * The change that makes a setting work takes it off this list.
  */
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
-  "general.launchAtLogin",
   "models.openaiAuthMode",
   "privacy.telemetryCollectionAuthorized",
 ]);

@@ -16,7 +16,7 @@ export const allow = ({ db }: SolumContext, target: string) => assertExecutionAl
 const of = (ctx: SolumContext) => (ctx.appleNotes ??= new AppleNotes(ctx.db));
 /** It ends with the window that asked, and with solumd. */
 export const until = ({ ctx, signal }: Call) => (ctx.closing ? AbortSignal.any([signal, ctx.closing.signal]) : signal);
-const ids = (body: Input, field: string) => {
+export const ids = (body: Input, field: string) => {
   const list = optStrings(body, field);
   if (!list) throw new InputError(`${field} must be a list of ids.`);
   return list;
