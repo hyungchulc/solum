@@ -581,7 +581,7 @@ describe('desktop workflow preservation', () => {
     expect(document.activeElement).toBe(dialog().getByRole('heading',{name:'Local models in Ollama'}))
     fireEvent.keyDown(window,{key:'Escape'})
     await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull())
-    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    fireEvent.keyDown(window,{key:',',code:'Comma',ctrlKey:true})
     expect(document.activeElement).toBe(dialog().getByRole('tab',{name:'General'}))
     // Settings, Memory, leads there too, beside the name of the model for the search by meaning.
     fireEvent.click(dialog().getByRole('tab',{name:'Memory'}))
