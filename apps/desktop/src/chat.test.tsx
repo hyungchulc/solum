@@ -150,6 +150,37 @@ describe('Canonical Home conversation',()=>{
     expect(list).not.toHaveBeenCalled();expect(old).not.toHaveBeenCalled();expect(remove).not.toHaveBeenCalled()
   })
 
+  it('puts the last question back with its files and privacy, and sends it only when the user does',async()=>{
+    const file={id:'f',name:'a.txt',mimeType:'text/plain',sizeBytes:1,relativePath:'x',kind:'file' as const,uploadedAt:''}
+    const daemon=mockHome('key',{conversation:chat('a'),turns:[turn('First'),turn('Second',{onDevice:true,files:[{id:'f',name:'a.txt'}]})]})
+    daemon.attachments.set('f',file)
+    render(<HomeView {...props} selectModel={vi.fn()}/>);await ready()
+    const again=screen.getAllByRole('button',{name:'Ask again'})
+    expect(again).toHaveLength(1)
+    fireEvent.click(again[0]!)
+    await waitFor(()=>expect(daemon.read().draft).toMatchObject({value:'Second',attachmentIds:['f'],onDevice:true}))
+    expect(document.activeElement).toBe(box())
+    expect(daemon.ask).not.toHaveBeenCalled()
+    // Words that are being written are never replaced.
+    expect(screen.queryByRole('button',{name:'Ask again'})).toBeNull()
+  })
+  it('follows the end of the chat, but stays where the user reads until they ask something',async()=>{
+    const daemon=mockHome('key',{conversation:chat('a'),turns:[turn('First')]})
+    render(<HomeView {...props} selectModel={vi.fn()}/>);await ready()
+    const log=screen.getByRole('log')
+    let height=1000
+    Object.defineProperties(log,{scrollHeight:{get:()=>height},clientHeight:{get:()=>400}})
+    const come=async(at:string,extra:Partial<HomeSnapshot>={})=>{daemon.set({conversation:chat('a',{updatedAt:at}),turns:[...daemon.read().turns,turn('More '+at)],...extra});await screen.findByText('More '+at,{selector:'.message-user'},{timeout:3000})}
+    log.scrollTop=600;fireEvent.scroll(log)
+    height=1500;await come('2026-12-02')
+    expect(log.scrollTop).toBe(1500)
+    log.scrollTop=100;fireEvent.scroll(log)
+    height=2000;await come('2026-12-03')
+    expect(log.scrollTop).toBe(100)
+    daemon.set({active:{id:'mine',message:'Asked now',onDevice:false,phase:'running',startedAt:'2026-12-04'}})
+    await screen.findByText('Asked now',undefined,{timeout:3000})
+    expect(log.scrollTop).toBe(2000)
+  })
   it('automatically searches with supported models by default, disabled by settings or local-only',async()=>{
     const web={searched:['heron flight'],pages:[{number:1,cited:true,title:'Birds',url:'https://birds.example/heron'}]}
     const daemon=mockHome()

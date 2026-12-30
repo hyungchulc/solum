@@ -1,6 +1,7 @@
 import {useLayoutEffect,useRef,useState} from 'react'
 import type {ConversationTurn} from './api'
 import type {HomeSnapshot} from './useCanonicalHome'
+import {answersOverlayAsk} from './overlayPlace'
 
 type Observation={workspace:string;conversation:string|null;length:number;last?:ConversationTurn;show:boolean}
 const sameTurn=(a:ConversationTurn|undefined,b:ConversationTurn|undefined)=>a===b||!!a&&!!b&&a.createdAt===b.createdAt&&a.message===b.message&&a.reply===b.reply&&a.modelUsed===b.modelUsed
@@ -21,7 +22,9 @@ export function useOverlayExchange(workspaceKey:string,snapshot:HomeSnapshot|und
     const appended=!!(previous&&(sameConversation||firstCreation)&&length>previous.length&&
       (previous.length===0||sameTurn(previous.last,snapshot.turns[previous.length-1])))
     const retained=!!(previous?.show&&sameConversation&&length===previous.length&&sameTurn(previous.last,last))
-    const next={workspace:workspaceKey,conversation,length,last,show:appended||retained}
+    // The window was closed while its own question was answered, or right after. What it opens with is that answer.
+    const resumed=!sameScope&&answersOverlayAsk(workspaceKey,conversation,length,last?.createdAt)
+    const next={workspace:workspaceKey,conversation,length,last,show:appended||retained||resumed}
     observed.current=next;setShown(current=>next.show?(current?.workspace===next.workspace&&current.conversation===next.conversation&&current.length===next.length&&sameTurn(current.last,next.last)?current:next):undefined)
   },[workspaceKey,snapshot])
   if(!snapshot||snapshot.workspaceKey!==workspaceKey||shown?.workspace!==workspaceKey||shown.conversation!==(snapshot.conversation?.id??null)||
