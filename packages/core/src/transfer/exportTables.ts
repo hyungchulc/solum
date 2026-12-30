@@ -95,7 +95,7 @@ export const EXPORTED: Record<string, Kept> = {
   saved_search_hits: { file: "search-results", plain: "search_id position record_id score" },
   conversations: { file: "chats", plain: "id title model created_at updated_at imported_from imported_id", flags: "pinned on_device forest" },
   // `forest` only says which forest has a message already, by a number that means nothing outside.
-  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id", json: "routing context files rules web tools pages memory_context record_context", flags: "on_device imported", not: "forest" },
+  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id unfinished", json: "routing context files rules web tools pages memory_context record_context", flags: "on_device imported", not: "forest" },
   // Messages the user sent while the service of a model could not be reached, waiting or held. The consent and the claim stay.
   chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
   // The other columns are for the window that records, and one of them lets it go on.
@@ -228,8 +228,9 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
  * And what the user has allowed, with its log: a yes counts only here, and a command that was allowed can hold a key.
  */
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
+  "brief_items",
   "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen", "due_told",
-  "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
+  "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "highlight_lines", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
   // What agents have asked to change. It waits for an hour at most, and what the user allowed is where it was made.
   "agent_asks",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.

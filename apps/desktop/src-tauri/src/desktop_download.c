@@ -14,6 +14,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __linux__
+#include <sys/random.h>
+#endif
 
 #define MAX_BYTES (16u*1024u*1024u)
 #define NAME_LIMIT 200
@@ -90,7 +93,13 @@ int solum_write_download(const char *folder,const char *name,const unsigned char
     HOOK(1,dir,-1,stage);
     if(!bound(folder,&owner))goto done;
     for(unsigned attempt=0;attempt<8;attempt++){
-        uint8_t random[16];arc4random_buf(random,sizeof(random));
+        uint8_t random[16];
+#ifdef __linux__
+        /* arc4random_buf is there only since glibc 2.36. */
+        if(getrandom(random,sizeof(random),0)!=(ssize_t)sizeof(random)){stage[0]='\0';goto done;}
+#else
+        arc4random_buf(random,sizeof(random));
+#endif
         strcpy(stage,STAGE_PREFIX);
         size_t prefix=strlen(stage);
         for(size_t i=0;i<sizeof(random);i++)snprintf(stage+prefix+2*i,3,"%02x",random[i]);

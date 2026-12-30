@@ -29,12 +29,12 @@ afterEach(() => {
 });
 
 let runs = 0;
-function ran(job: string, status: "ok" | "error", metrics: SchedulerRunRecord["metrics"] = {}) {
+function ran(job: string, status: "ok" | "error" | "stopped", metrics: SchedulerRunRecord["metrics"] = {}, { at = "2030-01-01T00:00:00Z", summary = "Why" } = {}) {
   const id = `r${++runs}`;
   db.sqlite.prepare(
     `INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics)
-     VALUES (?, ?, ?, ?, 'solum_daemon', '2030-01-01', '2030-01-01T00:00:00Z', ?, 'Why', ?)`,
-  ).run(id, job, job, job, status, JSON.stringify(metrics));
+     VALUES (?, ?, ?, ?, 'solum_daemon', ?, ?, ?, ?, ?)`,
+  ).run(id, job, job, job, at, at, status, summary, JSON.stringify(metrics));
   return id;
 }
 const list = async (now?: Date) => (await notices.list(now)).notices;
@@ -86,16 +86,16 @@ describe("new models", () => {
 });
 
 describe("jobs", () => {
-  it("are a notice once for each failed run, until they work again", async () => {
+  it("are a notice while they fail, until they work again", async () => {
     expect(await list()).toEqual([]);
     const first = ran("nightly_maintenance", "error");
     expect(await list()).toMatchObject([{ kind: "job_failed", seen: false, job: { id: "nightly_maintenance", type: "nightly_maintenance" }, summary: "Why" }]);
     await notices.markSeen([`run:${first}`, "run:none"]);
     expect(await kinds()).toEqual([[`run:${first}`, true]]);
     expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM notices_seen").get()!.n).toBe(1);
-    // The next night fails too. The older failure is not listed twice.
-    const second = ran("nightly_maintenance", "error");
-    expect(await kinds()).toEqual([[`run:${second}`, false]]);
+    // The next night fails too, for the same reason. That is no news.
+    ran("nightly_maintenance", "error");
+    expect(await list()).toMatchObject([{ id: `run:${first}`, seen: true, runs: 2 }]);
     ran("nightly_maintenance", "ok");
     expect(await kinds()).toEqual([]);
   });
@@ -129,6 +129,120 @@ describe("jobs", () => {
     expect((await list()).map(({ kind }) => kind).sort()).toEqual(["case_failed", "eval_low"]);
     ran("answer_eval", "ok", { cases: 4, groundedPct: 90, savedCases: 3, savedPassed: 3, savedNotRun: 0 });
     expect(await kinds()).toEqual([]);
+  });
+});
+
+describe("an outage", () => {
+  const START = Date.parse("2030-01-01T09:00:00Z"), hour = (n: number) => new Date(START + n * 3_600_000).toISOString();
+  const signedOut = (n: number) => `Claude: Not logged in · Please run /login (request 7f3a9c2e-${1000 + n}, ${hour(n)})`;
+  const fails = (job: string, n: number, summary = signedOut(n)) => ran(job, "error", {}, { at: hour(n), summary });
+  const works = (job: string, n: number) => ran(job, "ok", {}, { at: hour(n) });
+  const failed = async () => (await list(new Date(hour(48)))).filter((notice) => notice.kind === "job_failed");
+  const own = (...names: string[]) => names.forEach((name) => db.sqlite.prepare("INSERT INTO scheduler_jobs (id, name, type, schedule, owner, enabled, description) VALUES (?, ?, 'own', '0 * * * *', 'solum_daemon', 1, '')").run(name, name));
+
+  it("is one notice with its start and its count, however often the job runs, and seen stays seen", async () => {
+    const first = fails("brief", 0), id = `run:${first}`;
+    await notices.markSeen([id]);
+    for (let n = 1; n < 10; n++) {
+      fails("brief", n);
+      expect(await failed()).toMatchObject([{ id, seen: true, since: hour(0), runs: n + 1, at: hour(n), job: { id: "brief" } }]);
+    }
+    // Also after a new start of solumd, which reads it all from the database.
+    db.close(); db = new OneDb({ workspaceDir: dir }); notices = new Notices(db, hub);
+    fails("brief", 10);
+    expect(await failed()).toMatchObject([{ id, seen: true, runs: 11 }]);
+    // A run that the user has stopped says nothing about it.
+    ran("brief", "stopped", {}, { at: hour(11) });
+    expect(await failed()).toMatchObject([{ id, seen: true, runs: 11 }]);
+    works("brief", 12);
+    expect(await failed()).toEqual([]);
+  });
+
+  it("is not over after one good run, and is another one after the job has worked for a while", async () => {
+    const id = `run:${fails("brief", 0)}`;
+    works("brief", 1); fails("brief", 2);
+    expect(await failed()).toMatchObject([{ id, since: hour(0), runs: 2 }]);
+    works("brief", 3); works("brief", 5); fails("brief", 6);
+    expect(await failed()).toMatchObject([{ id, runs: 3 }]);
+    works("brief", 7); works("brief", 10);
+    expect(await failed()).toMatchObject([]);
+    const later = fails("brief", 11);
+    expect(await failed()).toMatchObject([{ id: `run:${later}`, since: hour(11), runs: 1, seen: false }]);
+    // A job that runs once a day worked for one run in between.
+    const daily = fails("retrieval_eval", 0, "Out of reach"); works("retrieval_eval", 24); fails("retrieval_eval", 48, "Out of reach");
+    expect((await failed()).map(({ id }) => id)).toContain(`run:${daily}`);
+  });
+
+  it("is another one for another cause, which a time or a number is not", async () => {
+    const id = `run:${fails("brief", 0, "The folder of 2030-01-01T09:00:00Z is gone after 3 tries.")}`;
+    fails("brief", 1, "The folder of 2030-01-01T10:00:00Z is gone after 14 tries.");
+    expect(await failed()).toMatchObject([{ id, runs: 2 }]);
+    const other = `run:${fails("brief", 2)}`;
+    expect(await failed()).toMatchObject([{ id: other, runs: 1, since: hour(2) }]);
+    // The two take turns within hours. Both are known by now.
+    fails("brief", 3, "The folder of 2030-01-01T12:00:00Z is gone after 1 tries.");
+    expect(await failed()).toMatchObject([{ id, runs: 3 }]);
+    fails("brief", 4);
+    expect(await failed()).toMatchObject([{ id: other, runs: 2 }]);
+  });
+
+  it("is one for all jobs that fail because one program is signed out, by whichever way they ask it", async () => {
+    own("a", "b", "c");
+    // As a step that Auto ran for: once by what the program said, and then by what Solum knew before it asked.
+    const auto = (job: string, n: number, reason: unknown) => {
+      const run = fails(job, n, `No model in your Auto list could answer. Something ${n}`);
+      db.sqlite.prepare("INSERT INTO scheduler_run_steps (run_id, position, job_id, step_id, step, state, summary, problem) VALUES (?, 0, ?, 'prompt', ?, 'error', 'No model', ?)")
+        .run(run, job, JSON.stringify({ kind: "prompt", prompt: { name: job } }), JSON.stringify({ key: "No model in your Auto list could answer. {reasons}", params: { reasons: [{ key: "{name}: {reason}", params: { name: "claude", reason } }] } }));
+      return run;
+    };
+    const direct = (job: string, n: number) => {
+      const run = fails(job, n);
+      db.sqlite.prepare("INSERT INTO scheduler_run_steps (run_id, position, job_id, step_id, step, state, summary, problem) VALUES (?, 0, ?, 'prompt', '{}', 'error', ?, ?)")
+        .run(run, job, signedOut(n), JSON.stringify({ key: "{name}: {reason}", params: { name: "Claude", reason: `Not logged in · Please run /login ${n}` } }));
+      return run;
+    };
+    const id = `run:${direct("a", 0)}`;
+    auto("b", 1, { key: "{name}: {reason}", params: { name: "Claude", reason: "Invalid API key · Please run /login" } });
+    await notices.markSeen([id]);
+    auto("b", 2, { key: "It is not signed in." }); direct("c", 3);
+    expect(await failed()).toEqual([expect.objectContaining({ id, seen: true, since: hour(0), runs: 4, job: { id: "c", type: "own", name: "c" }, others: [{ id: "b", type: "own", name: "b" }, { id: "a", type: "own", name: "a" }], signIn: ["Claude"] })]);
+    // The one that failed first works again. It is still the same outage for the others.
+    works("a", 4);
+    expect(await failed()).toMatchObject([{ id, seen: true, since: hour(1), runs: 3, others: [{ id: "b" }] }]);
+    works("b", 5); works("c", 5);
+    expect(await failed()).toEqual([]);
+    works("c", 10);
+    // It worked for a while, so this is another one.
+    const later = direct("c", 30);
+    expect(await failed()).toMatchObject([{ id: `run:${later}`, seen: false }]);
+  });
+
+  it("is not hidden by a job that is off since then, and stays seen while that one is off", async () => {
+    own("a", "b");
+    const id = `run:${fails("a", 0)}`;
+    await notices.markSeen([id]);
+    db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 0 WHERE id = 'a'");
+    const now = new Date(hour(0)), later = new Date(now.getTime() + 200 * 86_400_000);
+    expect(await list(now)).toEqual([]);
+    expect(await list(later)).toEqual([]);
+    const other = `run:${fails("b", 40)}`;
+    expect(await failed()).toMatchObject([{ id: other, seen: false, job: { id: "b" } }]);
+    works("b", 41);
+    db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 1 WHERE id = 'a'");
+    expect(await list(later)).toMatchObject([{ id, seen: true }]);
+  });
+
+  it("is a score below the mark too, once", async () => {
+    updateSettings(db, { scheduler: { evalAlertPct: 60 } });
+    const scores = (n: number, top1Pct: number) => ran("retrieval_eval", "ok", { cases: 12, top1Pct }, { at: hour(n) });
+    const id = `run:${scores(0, 40)}`;
+    await notices.markSeen([id]);
+    scores(24, 45); scores(48, 41);
+    expect(await list()).toMatchObject([{ kind: "eval_low", id, seen: true, score: 41, mark: 60, at: hour(48) }]);
+    scores(72, 80); scores(96, 80);
+    expect(await list()).toEqual([]);
+    const again = scores(120, 30);
+    expect(await list()).toMatchObject([{ id: `run:${again}`, seen: false }]);
   });
 });
 
@@ -317,6 +431,10 @@ describe("Tasks", () => {
     expect(await list(now)).toContainEqual({ id: "task:run-good", kind: "task_ended", at: "2030-01-01T12:00:00.000Z", seen: false, recordId: good, title: "good", outcome: "done" });
     await notices.markSeen(["task:run-good"], now);
     expect((await list(now)).find(({ id }) => id === "task:run-good")!.seen).toBe(true);
+    // Why it is unclear is told when Solum itself has stopped in the middle, and only then.
+    expect((await list(now)).find(({ id }) => id === "task:run-cut")).not.toHaveProperty("cutOff");
+    db.sqlite.exec("UPDATE task_api_starts SET cut_off = 1 WHERE run_id IN ('run-cut', 'run-bad')");
+    expect((await list(now)).flatMap((notice) => "cutOff" in notice ? [notice.id] : [])).toEqual(["task:run-cut"]);
     // The user has looked at the unclear one and said so.
     db.sqlite.exec("UPDATE task_api_starts SET reconciled_at = '2030-01-01T13:00:00Z' WHERE run_id = 'run-cut'");
     db.deleteRecord(good);

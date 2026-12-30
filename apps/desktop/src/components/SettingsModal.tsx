@@ -352,6 +352,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   const consented = Object.entries(settings.models.learnsConsent).filter(([, version]) => version === OPENCODE_TERMS_VERSION).map(([id]) => id)
   const choice = { models: data.models, settings: settings.models, save: (patch: SettingsPatch['models']) => save({ models: patch }), busy, pick: pickModel }
   const levels: Option[] = [{ value: 'auto', label: t('Automatic') }, ...effortsToSet(data.models, '', settings.models.reasoningEffort).map(level => ({ value: level, label: t(EFFORT_NAMES[level]) }))]
+  const plugin = settings.memory.activeSystem.startsWith('custom:') ? settings.memory.activeSystem : undefined
   const pane = () => {
     switch (tab) {
       case 'general': return <>
@@ -519,6 +520,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       case 'memory': return <>
         <Group title={t('Memory')}>
           <ActiveMemoryChoice value={settings.memory.activeSystem} statuses={data.memoryStatuses} disabled={busy} save={kind=>change('memory','activeSystem',kind)}/>
+          {plugin&&<Row label={t('Let Home search this memory')} id="settings-memory-homePlugin" hint={t('{name} is a plugin. Its program gets words of your questions and could send them on. Your yes is for this plugin alone, and never for a question that stays on this computer.',{name:data.memoryStatuses.find(({kind})=>kind===plugin)?.name??plugin})}>
+            <button id="settings-memory-homePlugin" type="button" role="switch" className="mac-switch" aria-label={t('Let Home search this memory')} aria-checked={settings.memory.homePlugin===plugin} disabled={busy} onClick={()=>void change('memory','homePlugin',settings.memory.homePlugin===plugin?'':plugin)}><span/></button>
+          </Row>}
           {field('memory','autoIndexCaptures','Auto-index captures',undefined,'Off keeps imported captures as records only.')}
           {field('memory','timelineWindowDays','Timeline window (days)',undefined,'How far the timeline in Memory goes back.')}
         </Group>
@@ -542,6 +546,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}
         {field('scheduler','timeZone','Time zone',undefined,'Such as Asia/Seoul. Empty uses the zone of this computer.')}
         {field('scheduler','evalAlertPct','Tell me when an evaluation scores below (%)',undefined,'By top 1 for retrieval and grounded answers for answers. 0 turns it off.')}
+        {field('scheduler','briefModel','Model for the morning brief',[{value:'',label:t('No model')},{value:'auto',label:t('Auto')},...providerOptions.filter(({value})=>value!=='solum-local'),...(settings.scheduler.briefModel&&settings.scheduler.briefModel!=='auto'&&!providerOptions.some(({value})=>value===settings.scheduler.briefModel)?[{value:settings.scheduler.briefModel,label:modelLabel(settings.scheduler.briefModel,data.models,t)}]:[])],'It writes one to three sentences above the list. For that it gets the titles, times and places of what the list has, once a day, and no texts. “No model” sends nothing, and the list is the same.')}
       </Group>
       case 'privacy': return <>
         {incognito && <IncognitoSettings state={data.incognito} {...incognito}/>}

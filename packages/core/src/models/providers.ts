@@ -9,6 +9,7 @@ import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type Sol
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
+import { reporter, type AnswerLive, type Written } from "./liveAnswer.js";
 import { endTree, inGroup } from "../processTree.js";
 import { API_VENDORS, apiChoice } from "./apiVendors.js";
 import type { CliStart, CliTurn } from "./cliStart.js";
@@ -58,6 +59,8 @@ export interface ModelAnswer {
   searched?: string[];
   /** What the program said about its limits on the way. */
   limits?: LimitReading[];
+  /** How its program ended, when that was not in good order although this was complete. For the search of a cause. */
+  ended?: string;
 }
 
 /** A model that could not answer. The message is written for the user. */
@@ -162,8 +165,18 @@ interface CliProvider {
    * flags of the choice take their place. Whatever else is in `args` stays. Missing for a program that never gets more.
    */
   raise?: { out: readonly (readonly string[])[]; at?: number };
+  /**
+   * For an answer that is shown while it is written: `args` makes the program report its pieces, `extra` are the events that come only
+   * because of that, and `read` takes one event. None of it decides about the answer, which is what `parse` makes of the same output as
+   * always. Missing for a program that is only waited for.
+   */
+  live?: { args?: string[]; extra?(event: Json): boolean; read(event: Json, written: Written): void };
   /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
   parse(stdout: string): ModelAnswer | null;
+  /** Whether the output ends with a result that the program itself calls final and successful. Then its exit code says nothing about the answer. */
+  isFinal(events: Json[]): boolean;
+  /** What the output says that was used, also in one that failed or was cut off. */
+  usage(events: Json[]): ModelAnswer["usage"];
   /** What the output says about limits. A form that is not known gives nothing. `began` is when the command was started. */
   limits(events: Json[], began: Date, now: Date): LimitReading[];
 }
@@ -203,6 +216,9 @@ function without(args: readonly string[], groups: readonly (readonly string[])[]
 const setting = (name: string) => ["-c", name];
 
 const eventsOf = (stdout: string) => stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
+const isResult = ({ type }: Json) => type === "result";
+/** Of OpenCode. */
+const partsOf = (events: Json[], of: string) => events.flatMap(({ type, part }) => (type === of && part ? [part as Json] : []));
 
 /** Its tools as Claude names them. */
 const claudeNames = ({ name, names }: ToolServer) => names.map((tool) => `mcp__${name}__${tool}`);
@@ -284,21 +300,40 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       },
     },
     parse(stdout) {
-      const result = parseJson(stdout) ?? eventsOf(stdout).findLast(({ type }) => type === "result");
-      const raw = result?.usage;
-      const usage = raw && {
-        inputTokens: count(raw.input_tokens) + count(raw.cache_creation_input_tokens) + count(raw.cache_read_input_tokens),
-        cachedInputTokens: count(raw.cache_read_input_tokens),
-        outputTokens: count(raw.output_tokens),
-        ...(typeof result.total_cost_usd === "number" && { costUsd: result.total_cost_usd }),
-      };
+      const result = parseJson(stdout) ?? eventsOf(stdout).findLast(isResult), usage = this.usage(result ? [result] : []);
       // Failures such as a missing sign-in or a rate limit arrive as the result text, and one of its own limits as a kind alone.
       const failure = result?.subtype === "error_max_budget_usd" ? told(ModelError, "It stopped, because what is left of this month's budget is used up.")
         : result?.is_error ? Object.assign(new ModelError(String(result.result ?? result.subtype)), typeof result.api_error_status === "number" && { answered: true }) : undefined;
       if (failure) throw usage ? Object.assign(failure, { usage }) : failure;
       return typeof result?.result === "string" ? { text: result.result, ...(usage && { usage }) } : null;
     },
+    isFinal(events) {
+      const { subtype, is_error } = events.findLast(isResult) ?? {};
+      return subtype === "success" && is_error === false;
+    },
+    usage(events) {
+      const { usage: raw, total_cost_usd: costUsd } = events.findLast(({ usage }) => usage && typeof usage === "object") ?? {};
+      return raw && {
+        inputTokens: count(raw.input_tokens) + count(raw.cache_creation_input_tokens) + count(raw.cache_read_input_tokens),
+        cachedInputTokens: count(raw.cache_read_input_tokens),
+        outputTokens: count(raw.output_tokens),
+        ...(typeof costUsd === "number" && { costUsd }),
+      };
+    },
     limits: (events, _began, now) => claudeLimits(events, now),
+    live: {
+      args: ["--include-partial-messages"],
+      extra: ({ type }) => type === "stream_event",
+      read({ type, event }, written) {
+        if (type !== "stream_event") return;
+        const { content_block: block, delta } = (event ?? {}) as Json;
+        // Its answer is the last text that it writes, and not what it says between two tools.
+        if (event?.type === "message_start" || block?.type === "text") written.text = "";
+        if (/thinking/.test(block?.type)) written.doing = { kind: "thinking" };
+        else if (block?.type === "tool_use") written.doing = block.name === "WebSearch" ? { kind: "web" } : { kind: "tool", name: String(block.name) };
+        if (delta?.type === "text_delta" && typeof delta.text === "string") written.text += delta.text;
+      },
+    },
   },
   // It has no `once`: it always tries again by itself, begins its turn before it connects, and says the same of a connection that broke off.
   codex: {
@@ -343,23 +378,34 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       const done = events.findLast((event) => event.type === "turn.completed");
       const text = events.findLast((event) => event.type === "item.completed" && event.item?.type === "agent_message")?.item.text;
       if (done && typeof text === "string") {
-        return {
-          text,
-          ...(done.usage && {
-            usage: {
-              inputTokens: count(done.usage.input_tokens),
-              cachedInputTokens: count(done.usage.cached_input_tokens),
-              outputTokens: count(done.usage.output_tokens),
-            },
-          }),
-        };
+        const usage = this.usage(events);
+        return { text, ...(usage && { usage }) };
       }
       const failed = events.findLast((event) => event.type === "turn.failed")?.error?.message
         ?? events.findLast((event) => event.type === "error")?.message;
       if (failed) throw new ModelError(String(failed));
       return null;
     },
+    // An "error" is about the program and not about the turn, but for one that a limit was hit. The words of the answer have to be of this turn.
+    isFinal(events) {
+      const turn = events.slice(events.findLastIndex(({ type }) => type === "turn.started") + 1), end = turn.findIndex(({ type }) => type === "turn.completed" || type === "turn.failed");
+      return turn[end]?.type === "turn.completed" && turn.slice(0, end).some(({ type, item }) => type === "item.completed" && item?.type === "agent_message")
+        && !codexLimits(events, new Date(), new Date()).length;
+    },
+    usage(events) {
+      const { usage: raw } = events.findLast(({ type, usage }) => type === "turn.completed" && usage) ?? {};
+      return raw && { inputTokens: count(raw.input_tokens), cachedInputTokens: count(raw.cached_input_tokens), outputTokens: count(raw.output_tokens) };
+    },
     limits: codexLimits,
+    // It reports whole items, so its steps are shown as they come, and its text only when it is there.
+    live: {
+      read({ type, item }, written) {
+        if (item?.type === "agent_message") { if (type === "item.completed" && typeof item.text === "string") written.text = item.text; return; }
+        const step = item?.type === "web_search" ? { kind: "web" } as const : item?.type === "mcp_tool_call" ? { kind: "tool", name: String(item.tool) } as const
+          : ["command_execution", "file_change"].includes(item?.type) ? { kind: "tool" } as const : item?.type === "reasoning" ? { kind: "thinking" } as const : undefined;
+        if (step) written.doing = type === "item.completed" && step.kind !== "thinking" ? undefined : step;
+      },
+    },
   },
   grok: {
     name: "Grok",
@@ -388,17 +434,18 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       const result = parseJson(stdout.trim()) ?? eventsOf(stdout).findLast((event) => typeof event.text === "string" || event.type === "error");
       if (result?.type === "error" && typeof result.message === "string") throw new ModelError(result.message);
       if (typeof result?.text !== "string") return null;
-      const usage = result.usage;
-      return {
-        text: result.text,
-        ...(usage && {
-          usage: {
-            inputTokens: count(usage.input_tokens) + count(usage.cache_read_input_tokens) + count(usage.cache_creation_input_tokens),
-            cachedInputTokens: count(usage.cache_read_input_tokens),
-            outputTokens: count(usage.output_tokens),
-            ...(typeof result.total_cost_usd === "number" && { costUsd: result.total_cost_usd }),
-          },
-        }),
+      const usage = this.usage([result]);
+      return { text: result.text, ...(usage && { usage }) };
+    },
+    // Solum does not ask it now, and nothing that says so is known.
+    isFinal: () => false,
+    usage(events) {
+      const { usage: raw, total_cost_usd: costUsd } = events.findLast(({ usage }) => usage && typeof usage === "object") ?? {};
+      return raw && {
+        inputTokens: count(raw.input_tokens) + count(raw.cache_read_input_tokens) + count(raw.cache_creation_input_tokens),
+        cachedInputTokens: count(raw.cache_read_input_tokens),
+        outputTokens: count(raw.output_tokens),
+        ...(typeof costUsd === "number" && { costUsd }),
       };
     },
     limits: () => [],
@@ -421,20 +468,26 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       const result = events.findLast((event) => event.event === "result")?.result ?? parseJson(stdout.trim());
       if (result?.status && result.status !== "SUCCESS") throw new ModelError(String(result.error || result.status));
       if (typeof result?.response !== "string") return null;
-      const usage = result.usage;
-      return {
-        text: result.response,
-        ...(usage && {
-          usage: {
-            // Antigravity's total is input plus output. Cached and thinking tokens are already inside those two.
-            inputTokens: count(usage.input_tokens),
-            cachedInputTokens: count(usage.cache_read_tokens),
-            outputTokens: count(usage.output_tokens),
-          },
-        }),
-      };
+      const usage = this.usage([{ result }]);
+      return { text: result.response, ...(usage && { usage }) };
+    },
+    isFinal: (events) => events.findLast(({ event }) => event === "result")?.result?.status === "SUCCESS",
+    usage(events) {
+      const raw = events.findLast(({ result }) => result?.usage)?.result.usage;
+      // Antigravity's total is input plus output. Cached and thinking tokens are already inside those two.
+      return raw && { inputTokens: count(raw.input_tokens), cachedInputTokens: count(raw.cache_read_tokens), outputTokens: count(raw.output_tokens) };
     },
     limits: () => [],
+    live: {
+      read({ event, step_update: step }, written) {
+        if (event !== "step_update" || !step) return;
+        if (step.step_type === "tool") written.doing = step.state === "DONE" ? undefined : { kind: "tool", ...(typeof step.tool_name === "string" && { name: step.tool_name }) };
+        if (step.step_type !== "agent_response") return;
+        if (written.step !== step.step_index) { written.step = step.step_index; written.text = ""; }
+        // The last piece of a step is only the rest of it.
+        if (typeof step.text_delta === "string") written.text += step.text_delta;
+      },
+    },
   },
   // Version 2. Version 1 knows no --standalone and stops there, before it reads the message.
   opencode: {
@@ -447,7 +500,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
     sealed: { drop: /^(OPENCODE|OTEL)_/i, keep: SEALED_KEEP, env: openCodeEnv },
     parse(stdout) {
-      const events = eventsOf(stdout), parts = (type: string) => events.flatMap((event) => (event.type === type && event.part ? [event.part as Json] : []));
+      const events = eventsOf(stdout), parts = (type: string) => partsOf(events, type);
       if (parts("tool_use").length !== events.filter(({ type }) => type === "tool_use").length || !parts("tool_use").every(madeUp)) {
         throw told(ModelError, "It used a tool although it has none here, so its answer was thrown away.");
       }
@@ -461,24 +514,31 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       if (stdout.split("\n").some((line) => line.trim() && !OPENCODE_EVENTS.has(parseJson(line)?.type))) {
         throw told(ModelError, "It reported something that Solum does not know, so its answer was thrown away.");
       }
-      const steps = parts("step_finish").flatMap(({ tokens, cost }) => (tokens && typeof tokens === "object" ? [{ tokens: tokens as Json, cost }] : []));
+      const usage = this.usage(events);
+      // A later event of the same part holds only what the one before it did not.
+      return { text: parts("text").map(({ text }) => (typeof text === "string" ? text : "")).join(""), ...(usage && { usage }) };
+    },
+    // A step can also end to call a tool, or because it got too long.
+    isFinal: (events) => { const last = events.findLast(({ type }) => type !== "retry"); return last?.type === "step_finish" && last.part?.reason === "stop"; },
+    usage(events) {
+      const steps = partsOf(events, "step_finish").flatMap(({ tokens, cost }) => (tokens && typeof tokens === "object" ? [{ tokens: tokens as Json, cost }] : []));
       const sum = (of: (tokens: Json) => number) => steps.reduce((all, { tokens }) => all + of(tokens), 0);
       const cached = sum(({ cache }) => count(cache?.read));
-      return {
-        // A later event of the same part holds only what the one before it did not.
-        text: parts("text").map(({ text }) => (typeof text === "string" ? text : "")).join(""),
-        ...(steps.length && {
-          usage: {
-            inputTokens: sum(({ input, cache }) => count(input) + count(cache?.write)) + cached,
-            cachedInputTokens: cached,
-            outputTokens: sum(({ output, reasoning }) => count(output) + count(reasoning)),
-            ...(steps.every(({ cost }) => typeof cost === "number") && { costUsd: steps.reduce((all, { cost }) => all + count(cost), 0) }),
-          },
-        }),
-      };
+      return steps.length ? {
+        inputTokens: sum(({ input, cache }) => count(input) + count(cache?.write)) + cached,
+        cachedInputTokens: cached,
+        outputTokens: sum(({ output, reasoning }) => count(output) + count(reasoning)),
+        ...(steps.every(({ cost }) => typeof cost === "number") && { costUsd: steps.reduce((all, { cost }) => all + count(cost), 0) }),
+      } : undefined;
     },
     // It says that a limit was reached, and neither how much is used nor when it resets.
     limits: (events) => (events.some(({ type, error }) => (type === "error" || type === "retry") && OPENCODE_LIMITS.has(error?.type)) ? [{ reached: true }] : []),
+    live: {
+      read({ type, part }, written) {
+        if (type === "reasoning") written.doing = { kind: "thinking" };
+        if (type === "text" && typeof part?.text === "string") written.text += part.text;
+      },
+    },
   },
 };
 
@@ -528,6 +588,8 @@ export interface CallOptions {
   incognito?: boolean;
   /** The user has sent this in the chat just now, so what they let the program do counts. Everything else starts it locked down. */
   turn?: CliTurn;
+  /** Its text is shown while it is written. Only for the request whose text becomes the answer. */
+  live?: AnswerLive;
 }
 
 /** A model, and where a request to it goes. */
@@ -673,8 +735,8 @@ async function clearLeftovers(): Promise<void> {
 const LOOPBACK = "127.0.0.1";
 const direct = (env: NodeJS.ProcessEnv) => Object.fromEntries(["NO_PROXY", "no_proxy"].map((name) => [name, [env[name] ?? env.NO_PROXY ?? env.no_proxy, LOOPBACK].filter(Boolean).join(",")]));
 
-async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"], namedMetadataProvider?: "claude" | "agy", start?: CliStart, account?: AccountRun): Promise<ModelAnswer> {
-  const { tools } = request;
+async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"], namedMetadataProvider?: "claude" | "agy", start?: CliStart, account?: AccountRun, live?: AnswerLive): Promise<ModelAnswer> {
+  const { tools } = request, shown = live && provider.live;
   const wrong = await programProblem(command);
   if (wrong) throw Object.assign(withText(new ModelError(inEnglish(wrong)), wrong), { unsent: true as const });
   const path = await findExecutable(command);
@@ -721,18 +783,21 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
       request = { ...request, system: start.system(request.system) };
       if (provider.systemFile) writeFileSync(join(cwd, SYSTEM_FILE), request.system);
       start.start(cwd);
+      live?.acts();
     }
     began = new Date();
     // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
     const base = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web!.args(provider.args) : raised ? raisedArgs(provider, raised.args) : provider.args;
     const chosen = model ?? request.model;
-    const args = base.toSpliced(1, 0, ...account?.args ?? [], ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]));
+    const args = base.toSpliced(1, 0, ...account?.args ?? [], ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]), ...(shown?.args ?? []));
     const extra = tools ? { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token } : undefined;
     let seen = 0;
+    // What comes only because the pieces are shown is taken out again, so that the answer, its usage and its limits are read from the same output as without.
+    const pieces = shown && live && linesOf(shown, live);
     const { code, stderr } = await runProgram(executable, args, {
       cwd, env: raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra, account?.env), input: provider.input(request), signal,
       read: (chunk) => {
-        if ((stdout += chunk).length > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
+        if ((stdout += pieces ? pieces.read(chunk) : chunk).length + (pieces?.size() ?? 0) > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
         if (!tools) return;
         // A tool of its own ends the run at once, and nothing that came before it counts.
         const end = stdout.lastIndexOf("\n") + 1, stray = eventsOf(stdout.slice(seen, end)).map((event) => provider.tools!.stray(event, tools)).find(Boolean);
@@ -740,6 +805,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
         if (stray) throw told(ModelError, "It has another tool than those of Solum ({tool}), so it was stopped and nothing of its work was kept.", { tool: stray.slice(0, 80) });
       },
     });
+    if (pieces) stdout += pieces.rest();
     if (start) start.exitCode = code;
     const events = eventsOf(stdout);
     limits = provider.limits(events, began, new Date());
@@ -751,10 +817,10 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
       // What it reported about its limit counts, whatever its error says. Words that are about a limit too can say more, so they stay.
       if (!hit || LIMIT_REPORT.test((error as Error).message)) throw once?.refused(stdout) ? Object.assign(error as Error, { unsent: true }) : error;
     }
-    if (code === 0 && answer?.text.trim()) {
+    if ((code === 0 || provider.isFinal(events)) && answer?.text.trim()) {
       const lists = tools && provider.tools?.lists;
       if (lists && !events.some(lists)) throw told(ModelError, "It did not say which tools it has, so nothing of its work was kept. An older version may not be able to.");
-      const left = afterAnswer(limits, request.model), said = left.length ? { limits: left } : {};
+      const left = afterAnswer(limits, request.model), said: Partial<ModelAnswer> = { ...(left.length && { limits: left }), ...(code !== 0 && { ended: endOf(code, stderr) }) };
       if (!request.web) return { ...answer, ...said };
       const used = events.flatMap(provider.web!.words);
       if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
@@ -764,17 +830,46 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     if (stderr.trim()) throw new ModelError(stderr.trim());
     throw code === 0 ? told(ModelError, "It returned no answer.") : told(ModelError, "It stopped with exit code {code}.", { code: String(code) });
   } catch (error) {
-    // One that was stopped can have reported a limit before. That it was stopped stays the reason.
+    // One that was stopped can have reported a limit before, or what it has used. That it was stopped stays the reason.
     limits ??= provider.limits(eventsOf(stdout), began, new Date());
     // It can have been signed out elsewhere, so the next one asks again.
     if (account) forgetAccountCheck(account.id);
-    if (error instanceof Error && limits.length) (error as ModelError).limits = limits;
+    const usage = provider.usage(eventsOf(stdout));
+    if (error instanceof Error) Object.assign(error, limits.length && { limits }, usage && { usage });
     throw error;
   } finally {
     over?.();
     // Windows keeps files locked for a moment after a program has ended.
     await rm(cwd, { recursive: true, force: true, maxRetries: 5 });
   }
+}
+
+/** Reads the output of a program line by line while it comes, and gives back what it would have been without the pieces. */
+function linesOf({ extra, read }: NonNullable<CliProvider["live"]>, live: AnswerLive) {
+  const report = reporter(live), { written } = report;
+  let part = "";
+  return {
+    size: () => part.length + written.text.length,
+    rest: () => part,
+    read(chunk: string): string {
+      part += chunk;
+      let kept = "", at = 0;
+      for (let end = part.indexOf("\n"); end >= 0; end = part.indexOf("\n", at)) {
+        const line = part.slice(at, end + 1), event = parseJson(line);
+        at = end + 1;
+        if (!event || !extra?.(event)) kept += line;
+        if (event) { read(event, written); report.tell(); }
+      }
+      part = part.slice(at);
+      return kept;
+    },
+  };
+}
+
+/** The exit code, and the last line that the program wrote about it. */
+function endOf(code: number | null, stderr: string): string {
+  const [line] = stderr.trim().split("\n").slice(-1), ended = code === null ? "It had answered in full, and then something ended it." : `It had answered in full, and then it ended with exit code ${code}.`;
+  return line ? `${ended} ${line.slice(0, 300)}` : ended;
 }
 
 /** The one address of Ollama that Solum talks to. */
@@ -805,7 +900,32 @@ async function localTagAt(url: URL, model: string, signal: AbortSignal): Promise
   } catch { return false; }
 }
 
-async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void, localOnly: boolean): Promise<ModelAnswer> {
+/** The same as the whole answer of Ollama: its text in one, with what the last piece says. An error can also come in the middle. */
+async function piecesOf(response: Response, live: AnswerLive): Promise<Json | null> {
+  const report = reporter(live), { written } = report, decoder = new TextDecoder();
+  let rest = "", size = 0, last: Json | undefined;
+  const take = (line: string) => {
+    const piece = parseJson(line);
+    if (!piece || last) return;
+    const { content, thinking } = (piece.message ?? {}) as Json;
+    if (thinking) written.doing = { kind: "thinking" };
+    if (typeof content === "string") written.text += content;
+    // Every piece but the last one says that it is not the last.
+    if (piece.done !== false) last = piece;
+    report.tell();
+  };
+  for await (const chunk of (response.body ?? []) as unknown as AsyncIterable<Uint8Array>) {
+    if ((size += chunk.length) > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
+    const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+    rest = lines.pop()!;
+    lines.forEach(take);
+  }
+  take(rest);
+  if (!last) throw new TypeError("The answer has no end.");
+  return typeof last.error === "string" ? last : { ...last, message: { content: written.text } };
+}
+
+async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void, localOnly: boolean, live?: AnswerLive): Promise<ModelAnswer> {
   const configured = ollamaUrl("/api/chat"), destination = localOnly ? localOllamaUrl(configured) : configured;
   // Verify the selected tag at the exact origin about to receive the text. Unknown, changed, malformed and remote-only
   // tags are not proof of locality. No body is sent before this metadata-only probe and the caller's final check.
@@ -817,13 +937,13 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      model, stream: false, messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+      model, stream: !!live, messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
     }),
     signal,
     // Another address would get the text too, and its refusal would say nothing about the first one.
     redirect: "error",
   });
-  const body = parseJson(await response.text());
+  const body = live && response.ok ? await piecesOf(response, live) : parseJson(await response.text());
   const text = body?.message?.content;
   if (!response.ok || typeof text !== "string" || !text.trim()) {
     // One on this computer may only pass on that its cloud was not reached.
@@ -882,7 +1002,7 @@ export const canUseTools = (modelId: string) => CLI_PROVIDERS[providerOfChoice(m
 export async function askModel(
   modelId: string,
   request: ModelRequest,
-  { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false, start }: AskOptions = {},
+  { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false, start, live }: AskOptions = {},
 ): Promise<ModelAnswer> {
   // A plain name is the login of this computer here. Which account is chosen has been decided by `atAccount` before.
   const exact=namedChoice(modelId), account=accountRun(modelId), at=accountIn(modelId)?modelId:undefined;
@@ -919,15 +1039,20 @@ export async function askModel(
   };
   try {
     if (localOnly && runner) throw told(ModelError, "It does not run on this computer.");
-    return runner
-      ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined, start, account)
-      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly);
+    const answer = runner
+      ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined, start, account, live)
+      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly, live);
+    // Who has stopped it gets no answer any more, also not one that was complete by then.
+    if (signal?.aborted || start?.signal.aborted) throw Object.assign(new Error("It was stopped."), { usage: answer.usage, limits: answer.limits });
+    return answer;
   } catch (error) {
     // Not the fault of the model.
     if (refused) throw refused.error;
-    const failure = failed(error), { limits } = error as ModelError;
+    const failure = failed(error), { limits, usage } = error as ModelError;
     if (!out || wasUnsent(error)) failure.unsent = true;
     if (limits) failure.limits = limits;
+    // What it cost all the same, where the provider has said so.
+    if (usage) failure.usage = usage;
     throw failure;
   }
 
@@ -938,10 +1063,8 @@ export async function askModel(
     if (error instanceof ModelError) {
       const isLimit = error.kind === "limit" || LIMIT_REPORT.test(error.message), hit = isLimit ? hitLimit(error.limits) : undefined;
       // With a time that is known, in the words of Solum. Those of the program can hold offers to buy more.
-      const failure = !isLimit && !error.answered && saysNotReached(error.message) ? notReached(name, reasonOf(error))
+      return !isLimit && !error.answered && saysNotReached(error.message) ? notReached(name, reasonOf(error))
         : told(ModelError, "{name}: {reason}", { name, reason: hit?.resetsAt ? limitText(hit) : reasonOf(error) }, isLimit ? "limit" : "failed");
-      // What it cost all the same, where the provider has said so.
-      return error.usage ? Object.assign(failure, { usage: error.usage }) : failure;
     }
     const code = (error as { cause?: { code?: string } }).cause?.code ?? "";
     if (!cli && NO_CONNECTION.has(code) && ollamaElsewhere()) return notReached(name, `${ollamaUrl("/").hostname}: ${code}`);

@@ -546,6 +546,8 @@ describe("what this list goes by", () => {
       // The remaining crates buffer/parse messages, drive one direct HTTP/1 loopback stream, bound its lifetime, or parse a URL.
       // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
       "bytes", "base64", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
+      // On Linux the window's own toolkit draws the question before a link opens or a file is saved, and asks the desktop to open the link. It was already in the lock file through tauri, and is in-process UI only.
+      "gtk",
     ]);
     // Tray icon/image decoding are in-process UI only. The bundled icon bytes are compile-time assets,
     // not writable removal locations. Keep the exact added Tauri features visible in this audit.
@@ -559,7 +561,10 @@ describe("what this list goes by", () => {
     expect(native.flatMap((path) => {
       const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
       return references.length ? [[basename(path), references]] : [];
-    })).toEqual([["managed_daemon.rs", [
+    })).toEqual([["linux_instance.rs", [
+      // One Solum at a time on Linux: a lock and a socket it owns, in $XDG_RUNTIME_DIR or a folder of this user alone in the temp folder (0600, O_NOFOLLOW, checked by metadata). The rest are writes to test fixtures.
+      "fs::{self, DirBuilder, File, OpenOptions}", "fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}", "fs::remove_file", "fs::remove_file", "fs::symlink_metadata", "fs::remove_dir_all", "fs::symlink_metadata", "fs::set_permissions", "fs::Permissions", "fs::PermissionsExt",
+    ]], ["managed_daemon.rs", [
       "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata",
       // Fixed packaged speech binary metadata + no-follow bounded Mach-O header read.
       "fs::{MetadataExt, OpenOptionsExt}", "fs::OpenOptions", "fs::symlink_metadata", "fs::symlink_metadata",
@@ -605,6 +610,9 @@ describe("what this list goes by", () => {
     // Quick write tells Solum's own windows from the app in front by the same read-only number, and starts nothing.
     const writes = native.find((path) => basename(path) === "quick_write.rs")!;
     expect([...readFileSync(writes, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()"]);
+    // On Linux the lock and socket of one Solum at a time; the number is only in its test fixture.
+    const oneAtATime = native.find((path) => basename(path) === "linux_instance.rs")!;
+    expect([...readFileSync(oneAtATime, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()"]);
     const writerFixture = native.find((path) => basename(path) === "native_capture_writer_bridge.rs")!;
     const writerSource=readFileSync(writerFixture,"utf8");
     const [writerProduction,writerTests]=writerSource.split("#[cfg(test)]");
@@ -619,6 +627,9 @@ describe("what this list goes by", () => {
       if(path===quick)return false;
       const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
       return /\bprocess::|Command::new/.test(path === timeline || path === writes ? source.replace(selfPid, "") : source);
-    }).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
+    }).map((path) => basename(path))).toEqual([
+      // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program.
+      "linux_instance.rs", "linux_session.rs", "managed_daemon.rs",
+    ]);
   });
 });

@@ -7,6 +7,7 @@ What Solum keeps when it stops unexpectedly, how a crash is noticed at the next 
 - **Recordings** write their audio to a file from the first seconds, and the next start (or the next recording) finishes one that nobody is making any more; a record of a meeting that was recorded always stays.
 - **Restores** keep a small state file and go on from where they stopped at the next start (`docs/backups.md`).
 - **Chat drafts** are kept by the app on this computer, one for each workspace, until the message is sent.
+- **An answer that was being written** on Home is written down about every three seconds, a very long one less often, so a crash costs the last few seconds of it. After the start it stands below its message once, as not complete. Nothing is asked again by itself. The same message again takes its place, and anything else puts it into the conversation, marked as not complete (`conversation_turns.unfinished`). While Solum is incognito nothing of an answer is written down, see `docs/decisions.md`.
 - **Records, chats and settings** live in One DB (SQLite with WAL), so a crash keeps what was committed.
 
 ## What the app says after a crash
@@ -19,7 +20,7 @@ The start after a stop that was not a clean one looks at what the run before had
 
 | What was cut off | How it is known | The way on |
 | --- | --- | --- |
-| A question in Home | its turn had begun, and no answer is kept | Home. The question is back in the message field, unless something else was written there meanwhile |
+| A question in Home | its turn had begun, and no answer is kept | Home. The question is back in the message field, unless something else was written there meanwhile, and what there was of its answer stands below it |
 | A Task | its start is noted, and no end | its record, with what is known of each worker |
 | A recording | it was not ended | Meetings. What was recorded until then is kept |
 | An import (Reprise, chats, notes), or the reading of a Notion workspace for one | a file in `recovery/` that is there only while an import goes on | start it again. What is there already is not taken twice |
@@ -145,8 +146,6 @@ Everything is in `<workspace>/recovery/` (folder 700, files 600 where the drive 
 
 ## Still open
 
-- Keeping the part of an answer that had come when Solum stopped needs answers that are shown while they are written (#718).
-- A Task that was running when Solum stopped is named, and still keeps later Tasks from starting (#716).
 - A start that the app gives up because it went silent counts as an unclean stop here.
 - Sending a crash report is not built, and would be off until the user switches it on (#170).
 
