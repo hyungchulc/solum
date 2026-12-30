@@ -83,7 +83,8 @@ import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
-import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
+import { changeSafeMode, clearRecoveryLog, noteAppError, readRecovery } from "./recoveryRoutes.js";
+import { VERSION } from "./version.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { finishedActivity, liveActivity } from "./activity.js";
 import { attachHere, carryIncognito, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
@@ -195,7 +196,6 @@ export interface SolumContext {
   activateStartupForest?(): Promise<void>;
 }
 
-const VERSION = "0.1.0";
 const DEFAULT_PORT = 47821;
 const MAX_BODY_BYTES = 100 * 1024 * 1024;
 const ATTACHMENT_EXCERPT_BYTES = 2000;
@@ -3305,6 +3305,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/recovery", readRecovery),
   route("PUT", "/api/recovery/safe-mode", changeSafeMode),
   route("DELETE", "/api/recovery/crashes", clearRecoveryLog),
+  route("POST", "/api/recovery/errors", noteAppError),
   // Per-agent Memory Forest read permission (#524): the user's yes, switch, revoke and the answer to a request.
   route("GET", "/api/forest-grants", ({ ctx }) => forestGrantStatus(ctx)),
   route("PUT", "/api/forest-grants/:agentId", grantForestRead),

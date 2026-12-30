@@ -38,7 +38,7 @@ describe("crash recovery endpoints", () => {
   it("reports safe mode and the crash log, lets the user turn safe mode on and off, and leaves jobs alone while it is on", async () => {
     const initial = await call("GET", "/api/recovery");
     expect(initial.status).toBe(200);
-    expect(initial.data.recovery).toEqual({ safeMode: { on: false }, running: false, uncleanShutdown: false, crashes: [], restartRequired: false });
+    expect(initial.data.recovery).toEqual({ safeMode: { on: false }, running: false, uncleanShutdown: false, crashes: [], errors: [], restartRequired: false });
 
     const on = await call("PUT", "/api/recovery/safe-mode", { on: true });
     expect(on.status).toBe(200);
@@ -141,5 +141,27 @@ describe("crash recovery endpoints", () => {
     expect(ctx.memoryHub.kinds).not.toContain(kind);
     expect((await call("GET", "/api/recovery")).data.recovery.restartRequired).toBe(true);
     await call("PUT", "/api/recovery/safe-mode", { on: false });
+  });
+
+  it("takes the kind and the place of an error of the app's window, and nothing else", async () => {
+    for (const body of [{ kind: "TypeError", place: "HomeView" }, { kind: "TypeError", place: "HomeView" }, { kind: "RangeError", place: "index-Bx3_q.js:12:3456" }]) {
+      expect(await call("POST", "/api/recovery/errors", body)).toEqual({ status: 200, data: { noted: true } });
+    }
+    const entry = { at: expect.any(String), version: expect.stringMatching(/^\d+\.\d+\.\d+$/), from: "app" };
+    const { errors } = (await call("GET", "/api/recovery")).data.recovery;
+    expect(errors).toEqual([{ ...entry, kind: "TypeError", place: "HomeView", count: 2 }, { ...entry, kind: "RangeError", place: "index-Bx3_q.js:12:3456", count: 1 }]);
+
+    for (const body of [
+      {}, { kind: "TypeError" }, { place: "HomeView" }, { kind: "TypeError", place: "HomeView", message: "Ada Example" }, { kind: 1, place: "HomeView" },
+      { kind: "cannot read the note of Ada", place: "HomeView" }, { kind: "TypeError", place: "/Users/ada/notes.md:1:2" }, { kind: "TypeError", place: "Home View" },
+      { kind: "TypeError", place: "..:1:2" }, { kind: "TypeError", place: "tauri://localhost/a.js:1:2" }, { kind: "T".repeat(61), place: "HomeView" }, { kind: "TypeError", place: "a".repeat(81) },
+      { kind: "TypeError\nAda", place: "HomeView" }, { kind: "TypeError", place: "HomeView\n" },
+    ]) expect((await call("POST", "/api/recovery/errors", body)).status, JSON.stringify(body)).toBe(400);
+    expect((await call("GET", "/api/recovery")).data.recovery.errors).toEqual(errors);
+
+    // Incognito writes nothing, and the answer says so.
+    expect((await call("PUT", "/api/incognito", { on: true, reads: true })).status).toBe(200);
+    expect(await call("POST", "/api/recovery/errors", { kind: "TypeError", place: "Incognito" })).toEqual({ status: 200, data: { noted: false } });
+    expect((await call("DELETE", "/api/recovery/crashes")).data.recovery).toMatchObject({ crashes: [], errors: [] });
   });
 });
