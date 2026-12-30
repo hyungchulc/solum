@@ -171,6 +171,11 @@ export function homeConversation(ctx:SolumContext):HomeConversationController{
 }
 export function existingHomeConversation(ctx:SolumContext):HomeConversationController|undefined{return controllers.get(ctx);}
 
+/** The conversation that Home shows, so that the list of older chats can leave it out. Undefined before Home was opened. */
+export function sharedHomeId(db:OneDb):string|undefined {
+ if(!db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='home_conversation'").get())return undefined;
+ return (db.sqlite.prepare("SELECT conversation_id AS id FROM home_conversation WHERE singleton=1").get()?.id??undefined) as string|undefined;
+}
 /** Check the durable owner without initializing/adopting a conversation. Legacy callers may
  * still read old chats, but cannot create a second composer or delete the shared session. */
 export function sharedHomeOwns(db:OneDb,id:string|undefined,call=false):boolean {
