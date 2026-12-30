@@ -45,7 +45,8 @@ function packRecent(all:Row[]){
     const size=row.message.length+row.reply.length;
     if(size>remain&&count)break;
     const message=size<=remain?row.message:clipped(row.message,Math.floor(remain/2)),reply=size<=remain?row.reply:clipped(row.reply,remain-message.length);
-    recent.unshift({from:"user",text:message,...(row.imported?{imported:true}:{})},{from:"assistant",text:reply,...(row.imported?{imported:true}:{})});
+    // The results of a Task come without a message of the user.
+    recent.unshift(...(message||row.imported?[{from:"user" as const,text:message,...(row.imported?{imported:true as const}:{})}]:[]),{from:"assistant",text:reply,...(row.imported?{imported:true}:{})});
     remain-=message.length+reply.length;count++;
     if(remain<80)break;
   }
@@ -95,7 +96,8 @@ export function prepareHomeContinuity(db:OneDb,id:string,localOnly:boolean):Home
   const older=bottom?rows(db,id,localOnly,after,bottom,true):[],olderVersion=digest(older),source=packOlder(older),sourceIds=source.map(row=>row.id);
   const pending=count(after,bottom);
   const current=()=>!!db.sqlite.prepare("SELECT 1 FROM conversations WHERE id=?").get(id)&&
-    digest(rows(db,id,localOnly))===version&&digest(bottom?rows(db,id,localOnly,after,bottom,true):[])===olderVersion&&cachedRow()?.source_digest===expected;
+    // A Task that ends meanwhile adds its results behind these. That changes nothing of what went along.
+    digest(rows(db,id,localOnly,0,(all[0]?.id??0)+1))===version&&digest(bottom?rows(db,id,localOnly,after,bottom,true):[])===olderVersion&&cachedRow()?.source_digest===expected;
   const existing=cached?earlier(cached.summary,cached.covered_count,pending):undefined;
   return {recent,pending,...(existing?{summary:existing}:{}),...(source.length?{compact:{sourceIds,text:JSON.stringify({
     previous:cached?{summary:cached.summary,firstId:cached.first_id,throughId:cached.through_id,coveredCount:cached.covered_count}:undefined,

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import type { RecordSearchHit } from "../db/recordSearch.js";
+import { taskResultsText } from "../scheduler/taskResults.js";
 import type { RecordType } from "../types.js";
 import { passage } from "./recordAnswers.js";
 
@@ -31,8 +32,10 @@ export function recordReceipt(db:OneDb,hit:RecordSearchHit):ChatRecordReceipt|un
   if(!row||row.type!==hit.type||row.title!==hit.title||hit.inText&&hit.excerpt&&!row.body.normalize("NFC").includes(hit.excerpt))return;
   const source=checkedChatRecordContext({sources:[{recordId:row.id,type:row.type,title:row.title,at:hit.at,updatedAt:row.updatedAt,cited:false}]})?.sources[0];
   if(!source)return;
-  const hash=()=>{const record=db.getRecord(row.id);return record&&createHash("sha256").update(JSON.stringify(record)).digest("hex");};
-  const before=hash(), text=passage(db,hit);
+  // What the workers of a Task returned stays with its run, so the record alone would not say it.
+  const results=()=>row.type==="task"?taskResultsText(db,row.id):undefined;
+  const hash=()=>{const record=db.getRecord(row.id);return record&&createHash("sha256").update(JSON.stringify([record,results()])).digest("hex");};
+  const before=hash(), text=[passage(db,hit),results()].filter(Boolean).join("\n\n");
   if(!before||hash()!==before)return;
   return {source,text,current:()=>hash()===before};
 }
