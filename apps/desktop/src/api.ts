@@ -15,7 +15,7 @@ export interface TaskReconciliationBlockers {blockers:TaskReconciliationPreview[
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
 export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
-import type { MeetingCompletionStatus } from "../../../packages/core/src/meetings/meetingCompletion"
+import type { MeetingCompletionStatus, SpeechFailure } from "../../../packages/core/src/meetings/meetingCompletion"
 import { initializeI18n, translate } from './i18n'
 import { isNativeTimelineWindow } from './nativeTimelineWindow'
 import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMediaAddress, managedDaemonGeneration, requireManagedGeneration, type ManagedMethod } from './daemonConnection'
@@ -93,9 +93,17 @@ import type { OnboardingConnections } from '../../../packages/core/src/onboardin
 import type { AiInstallState } from '../../../packages/core/src/onboarding/install'
 /** What becomes of a recording by itself. `canAsk` is for one that Solum may still transcribe, while nothing else is transcribed. */
 export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; speech:{here:boolean;canAsk:boolean;progress?:{doneMs:number;totalMs:number}} }
+/** The words of each piece of what was said, and how many pieces are missing. Or why there are none. */
+export type SpokenWords = {lines:string[];gaps:number}|{reason:SpeechFailure|'cancelled'|'timedOut'}
 export type { OnboardingConnections }
+import type { MemoryFolderLook } from '../../../packages/core/src/memory/memoryHub'
+import type { PluginLook } from '../../../packages/core/src/memory/plugin'
+import type { MemoryCopyPreview } from '../../../packages/core/src/types'
+export type { MemoryCopyPreview, MemoryFolderLook }
+export type MemoryPluginLook = PluginLook & {/** The folder of the one with the same name that is there. */ replaces?:string}
 import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
 import type { ImportSource } from '../../../packages/core/src/transfer/notes'
+import type { NotionReadingState } from '../../../packages/core/src/transfer/notionApi'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
 import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
@@ -108,7 +116,7 @@ export type { Place, PlaceKind, RemovalStep }
 export type StoredPlaces = PlaceList & {mcp:string; added:AddedList}
 export type { AddedEntry, TakenEntry }
 export type { ElsewhereMemory, ExportPlan, ExportState, LeftOut }
-export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
+export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource, NotionReadingState }
 import type { GoogleStatusView } from './components/GoogleStatusCard'
 import type { GoogleSignIn } from '../../../packages/core/src/connectors/google'
 export interface GoogleSetupService { serviceId:string; name:string; state:string; available:string[]; enabledRead:boolean; readScopes:string[] }
@@ -319,6 +327,8 @@ export interface Bootstrap {
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
   incognito: IncognitoState
+  /** The helper of the Mac app can write down a spoken message. Missing from older daemons. */
+  speaksHere?: boolean
   /** Running chats, jobs and agent tasks. Missing from older daemons. */
   activity?: LiveActivity
   audit: SecurityAuditEntry[]
@@ -359,7 +369,8 @@ export interface RecentMemory {
 
 /** What is imported, exactly as the preview was made for it. */
 export interface ChatsToImport { workspace:string; source:ImportSource }
-export interface NotesToImport { workspace:string; source:ImportSource; options:ImportOptions }
+/** `notion` is what solumd has read from there, by its id. */
+export interface NotesToImport { workspace:string; source:Pick<ImportSource,'path'|'files'>&{notion?:string}; options:ImportOptions }
 
 const sentQuery = ({left,...filter}:SentFilter,more:Record<string,string>|false) => new URLSearchParams({...filter,...(left&&{left:'true'}),...more})
 
@@ -530,6 +541,11 @@ export const api = {
   importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
   /** Does what the preview with this receipt showed, or nothing. */
   importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
+  /** What solumd reads from Notion itself. The token goes along once, and no answer has it. */
+  notionReading: async() => (await request<{reading:NotionReadingState|null}>('notes/notion')).reading,
+  readNotion: async(workspace:string,token:string) => (await post<{reading:NotionReadingState}>('notes/notion',{workspace,token})).reading,
+  /** Stops it, or throws away what it has read. */
+  stopNotion: async(which:string) => (await request<{reading:NotionReadingState|null}>('notes/notion/'+id(which),'DELETE')).reading,
   /** Into a new folder on this computer, or as a zip. */
   exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>
     post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string}>('notes/export',{workspace,...what}),
@@ -891,6 +907,10 @@ export const api = {
   /** Of this one recording, after a press. */
   retryAutoSummary: (record:string,language:string)=>request<MeetingSpeechState>('records/'+id(record)+'/auto-summary/retry','POST',{language},undefined,ASKED),
   cancelAutoSummary: (record:string)=>post<MeetingSpeechState>('records/'+id(record)+'/auto-summary/cancel'),
+  /** Whether this Mac recognizes the language by itself, or why not. No sound is needed for that. */
+  checkSpoken: (language:string)=>request<{reason?:SpeechFailure}>('speech/language','POST',{language},undefined,ASKED),
+  /** What was said into a message, recognized on this Mac. solumd keeps nothing of the sound. */
+  recognizeSpoken: (language:string,wavBase64:string,signal:AbortSignal)=>request<SpokenWords>('speech','POST',{language,wavBase64},signal,ASKED),
   claimMeetingNotice: (record:string)=>post<{claimed:boolean}>('records/'+id(record)+'/auto-summary/notice'),
   makeMeetingTasks: (key:string,todos:string[]) => post<{made:{id:string;updatedAt:string}[];there:number}>('records/'+id(key)+'/todos',{todos}),
   undoMeetingTasks: (key:string,made:{id:string;updatedAt:string}[]) => post<{undone:number;kept:number}>('records/'+id(key)+'/todos/undo',{ids:made.map(task=>task.id),updatedAt:made.map(task=>task.updatedAt)}),
@@ -1011,10 +1031,14 @@ export const api = {
   declineForestAgent:(agentId:string) => request<unknown>('forest-grants/'+id(agentId)+'/decline','POST',{},undefined,ASKED),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
-  addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload},undefined,ASKED),
+  addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind,digest?:string) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload,digest},undefined,ASKED),
+  /** What it says of itself. None of its code runs. */
+  lookAtMemoryPlugin:async(dirPath:string) => (await request<{plugin:MemoryPluginLook}>('memory/plugins/look','POST',{dirPath},undefined,ASKED)).plugin,
+  lookAtMemoryFolder:async(dirPath:string) => (await request<{folder:MemoryFolderLook}>('memory/folder/look','POST',{dirPath},undefined,ASKED)).folder,
+  previewMigration:async(from:MemorySystemKind,to:MemorySystemKind) => (await request<{preview:MemoryCopyPreview}>('memory/migrate/preview','POST',{from,to},undefined,ASKED)).preview,
   removeMemoryPlugin:(kind:MemorySystemKind) => request<{removed:string}>('memory/plugins/'+id(kind.replace('custom:','')),'DELETE'),
-  migrate:(from:MemorySystemKind,to:MemorySystemKind) =>
-    post<{migrated:number;from:MemorySystemKind;to:MemorySystemKind}>('memory/migrate',{from,to}),
+  migrate:(from:MemorySystemKind,to:MemorySystemKind,digest?:string) =>
+    post<{migrated:number;from:MemorySystemKind;to:MemorySystemKind}>('memory/migrate',{from,to,digest}),
   commit:(proposalId:string) => post<{revisionId:string;path:string}>('memory/commit',{proposalId}),
   reject:(proposalId:string) => post<{proposal:MemoryProposal}>('memory/reject',{proposalId}),
   toggleJob:(key:string,enabled:boolean) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/toggle',{enabled}),
