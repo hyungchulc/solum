@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  bypassCapabilityFingerprint, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_MAP, ConnectorStore,
+  bypassCapabilityFingerprint, CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_MAP, CliPermissionStore, ConnectorStore,
   createDefaultDashboardLayout, createDefaultSidebarLayout, ForestProposals, MODEL_UPDATES_FILE, Team,
   type CliPresetMapping, type ModelUpdateSuggestion, type RetrievalAccessPolicy,
 } from "@solum/core";
@@ -236,7 +236,7 @@ function expectOnlyKnownKeys(value: DashboardSummary) {
   expect(Object.keys((value.connections as { google: object }).google).sort()).toEqual([
     "attentionCount", "available", "connected", "pickedCount", "pickerConfigured", "readGrantedCount", "totalBuiltServices",
   ]);
-  expect(Object.keys(value.cliPermissions).sort()).toEqual(["auto", "available", "bypass", "manual"]);
+  expect(Object.keys(value.cliPermissions).sort()).toEqual(["auto", "available", "bypass", "lastProbedAt", "manual", "probesCount"]);
   expect(Object.keys(value.layouts).sort()).toEqual(["available", "dashboard", "sidebar"]);
   expect(Object.keys(value.taskRouting).sort()).toEqual(["audit", "available"]);
   expect(Object.keys(value.teamRbac).sort()).toEqual(
@@ -262,7 +262,7 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
       available: true, connectedServices: 0, activeGrants: 0,
       google: { available: true, connected: false, readGrantedCount: 0, totalBuiltServices: 10, attentionCount: 0, pickerConfigured: false, pickedCount: 0 },
     });
-    expect(answer.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0 });
+    expect(answer.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0, probesCount: 0, lastProbedAt: null });
     expect(answer.layouts).toEqual({
       available: true,
       sidebar: { usedDefault: true, updatedAt: null },
@@ -317,7 +317,7 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
       available: true, connectedServices: 2, activeGrants: 1,
       google: { available: true, connected: true, readGrantedCount: 2, totalBuiltServices: 10, attentionCount: 0, pickerConfigured: false, pickedCount: 0 },
     });
-    expect(answer.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length - 2, auto: 1, bypass: 1 });
+    expect(answer.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length - 2, auto: 1, bypass: 1, probesCount: 0, lastProbedAt: null });
     expect(answer.layouts).toEqual({
       available: true,
       sidebar: { usedDefault: false, updatedAt: sidebar.updatedAt },
@@ -483,7 +483,7 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
       available: true, connectedServices: 2, activeGrants: 1,
       google: { available: true, connected: true, readGrantedCount: 2, totalBuiltServices: 10, attentionCount: 0, pickerConfigured: false, pickedCount: 0 },
     });
-    expect(data.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0 });
+    expect(data.cliPermissions).toEqual({ available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0, probesCount: 0, lastProbedAt: null });
     expect(data.taskRouting).toMatchObject({ available: true, audit: { total: 1, last24h: 1 } });
     // Nothing of the failure (its message, the SQL or a path) is in the answer.
     expect(JSON.stringify(data)).not.toMatch(/no such table|sqlite|SELECT|DROP/i);
@@ -497,7 +497,9 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect((await summary()).connections).toMatchObject({ available: true, activeGrants: 1 });
 
     ctx.db.sqlite.exec("DROP TABLE connection_grants");
-    ctx.db.sqlite.exec("DROP TABLE cli_bypass_audit");
+    // The CLI preset table is replaced by one whose columns the read cannot query: only the cliPermissions section falls.
+    ctx.db.sqlite.exec("DROP TABLE cli_permission_presets");
+    ctx.db.sqlite.exec("CREATE TABLE cli_permission_presets (id TEXT PRIMARY KEY)");
     ctx.db.sqlite.exec("DROP TABLE task_routing_audit");
     const { status, data } = await call("GET", "/api/dashboard/summary");
     expect(status).toBe(200);
@@ -554,6 +556,87 @@ describe("the landing dashboard summary (#519 Slice 2)", () => {
     expect(data.layouts).toMatchObject({ available: true });
     expect(JSON.stringify(data)).not.toMatch(/no such table|sqlite|SELECT|DROP/i);
     expect(JSON.stringify(data)).not.toContain(PICKER_API_KEY);
+  });
+
+  it("summarizes the CLI probe history as 0 / null without creating or changing any CLI permission schema (#519, #525)", async () => {
+    // The first read lets the other sections' own lazy tables settle; after that the summary changes no schema.
+    const first = await summary();
+    expect(first.cliPermissions).toEqual({
+      available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0, probesCount: 0, lastProbedAt: null,
+    });
+    // No CLI permission table (not even cli_permission_probes) is installed by the dashboard read.
+    const cliTables = () => (ctx.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'cli_%' ORDER BY name").all() as { name: string }[]).map((row) => row.name);
+    expect(cliTables()).toEqual([]);
+    const schemaBefore = ctx.db.sqlite.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all();
+    const auditBefore = ctx.db.listAudit({ limit: 1000 }).length;
+    expect((await summary()).cliPermissions).toEqual({
+      available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0, probesCount: 0, lastProbedAt: null,
+    });
+    expect(ctx.db.sqlite.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all()).toEqual(schemaBefore);
+    expect(cliTables()).toEqual([]);
+    expect(ctx.db.listAudit({ limit: 1000 })).toHaveLength(auditBefore);
+  });
+
+  it("counts the probe history rows and reports the newest probe time only — never a CLI version, fingerprint or output", async () => {
+    const store = new CliPermissionStore(ctx.db);
+    // Three readable probes: claude twice (two versions) and codex once. A missing CLI is not a probe row.
+    store.applyProbe({ cli: "claude", status: "ok", capabilities: { version: "2.1.190", flags: ["--permission-mode"], accepts: ["auto"] } }, new Date("2026-12-30T01:00:00.000Z"));
+    store.applyProbe({ cli: "codex", status: "ok", capabilities: { version: "0.163.0", flags: ["--approve-for-me"], accepts: ["auto"] } }, new Date("2026-12-30T02:00:00.000Z"));
+    store.applyProbe({ cli: "claude", status: "ok", capabilities: { version: "2.1.197", flags: ["--permission-mode"], accepts: ["auto"] } }, new Date("2026-12-30T03:00:00.000Z"));
+    store.applyProbe({ cli: "codex", status: "missing" }, new Date("2026-12-30T04:00:00.000Z"));
+    store.setPreset("claude", "auto");
+
+    const answer = await summary();
+    expect(answer.cliPermissions).toEqual({
+      available: true, manual: CLI_PERMISSION_CLIS.length - 1, auto: 1, bypass: 0, probesCount: 3, lastProbedAt: "2026-12-30T03:00:00.000Z",
+    });
+    expectOnlyKnownKeys(answer);
+    // No CLI version, flag, command, capability fingerprint or raw probe output anywhere in the answer.
+    const fingerprints = (ctx.db.sqlite.prepare("SELECT DISTINCT capability_fingerprint AS value FROM cli_permission_probes").all() as { value: string }[]).map((row) => row.value);
+    expect(fingerprints.length).toBeGreaterThan(0);
+    const text = JSON.stringify(answer);
+    for (const secret of ["2.1.190", "2.1.197", "0.163.0", "--permission-mode", "--approve-for-me", ...fingerprints]) {
+      expect(text, secret).not.toContain(secret);
+    }
+    // The read changed nothing: the same three rows and no audit entry.
+    expect((ctx.db.sqlite.prepare("SELECT COUNT(*) AS count FROM cli_permission_probes").get() as { count: number }).count).toBe(3);
+    const auditBefore = ctx.db.listAudit({ limit: 1000 }).length;
+    await summary();
+    expect(ctx.db.listAudit({ limit: 1000 })).toHaveLength(auditBefore);
+  });
+
+  it("reads a legacy pre-Slice-7 probe table and a damaged one fail-soft without migrating or changing the schema (#519, #525)", async () => {
+    // Warm-up read so the other sections' own lazy tables exist before the schema is compared.
+    await summary();
+    // The pre-Slice-7 cli_permission_probes: one row per CLI keyed by cli, no id column and no index.
+    ctx.db.sqlite.exec("CREATE TABLE cli_permission_probes (cli TEXT PRIMARY KEY, cli_version TEXT NOT NULL, capability_fingerprint TEXT NOT NULL, probed_at TEXT NOT NULL)");
+    const insert = ctx.db.sqlite.prepare("INSERT INTO cli_permission_probes (cli, cli_version, capability_fingerprint, probed_at) VALUES (?, ?, ?, ?)");
+    insert.run("claude", "2.1.190", "legacy-fingerprint-claude-9911", "2026-12-29T10:00:00.000Z");
+    insert.run("codex", "0.160.0", "legacy-fingerprint-codex-9912", "2026-12-29T11:30:00.000Z");
+    const schema = () => ctx.db.sqlite.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all();
+    const schemaBefore = schema();
+
+    const answer = await summary();
+    expect(answer.cliPermissions).toEqual({
+      available: true, manual: CLI_PERMISSION_CLIS.length, auto: 0, bypass: 0, probesCount: 2, lastProbedAt: "2026-12-29T11:30:00.000Z",
+    });
+    // Read in place: the legacy table is still the legacy shape (no id column), no index or preset table was added.
+    expect(schema()).toEqual(schemaBefore);
+    const columns = (ctx.db.sqlite.prepare("SELECT name FROM pragma_table_info('cli_permission_probes') ORDER BY cid").all() as { name: string }[]).map((column) => column.name);
+    expect(columns).toEqual(["cli", "cli_version", "capability_fingerprint", "probed_at"]);
+    const text = JSON.stringify(answer);
+    for (const secret of ["2.1.190", "0.160.0", "legacy-fingerprint-claude-9911", "legacy-fingerprint-codex-9912"]) expect(text, secret).not.toContain(secret);
+
+    // A damaged probe table (the columns the read needs are missing): only the cliPermissions section falls.
+    ctx.db.sqlite.exec("DROP TABLE cli_permission_probes; CREATE TABLE cli_permission_probes (id INTEGER PRIMARY KEY)");
+    const { status, data } = await call("GET", "/api/dashboard/summary");
+    expect(status).toBe(200);
+    expect(data.cliPermissions).toEqual({ available: false });
+    expect(data.forestProposals).toMatchObject({ available: true, pending: 0 });
+    expect(data.connections).toMatchObject({ available: true });
+    expect(data.layouts).toMatchObject({ available: true });
+    expect(data.taskRouting).toMatchObject({ available: true });
+    expect(JSON.stringify(data)).not.toMatch(/no such column|no such table|sqlite|SELECT|DROP/i);
   });
 
   it("sits behind the same GET boundary as every other read route: own origin, this workspace, not while recovering, GET only", async () => {

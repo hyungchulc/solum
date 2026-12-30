@@ -402,7 +402,10 @@ and records nothing, so a dashboard that keeps asking cannot swallow a notice); 
 `totalBuiltServices` built Google services), `attentionCount` (`needs_reauth` or `error`), `pickerConfigured` and
 `pickedCount`; never the account label or address, a token, the Picker API key or a picked file's name or id, and a
 failure of that read takes only `google` to `{ available: false }`); `cliPermissions` (`manual`, `auto`, `bypass`
-counts); `layouts` (`sidebar` and `dashboard`:
+preset counts, plus the capability probe history summary of #525 Slice 7: `probesCount` and `lastProbedAt` — read
+through the pure read-only `listProbeHistory` and direct preset rows without opening `CliPermissionStore`, so the
+summary installs or migrates no CLI permission table and counts a legacy one-row-per-CLI table in place; never a CLI
+command, CLI version, capability fingerprint, raw probe output or environment); `layouts` (`sidebar` and `dashboard`:
 `usedDefault`, `updatedAt`); and `taskRouting` (the routing audit log as `total`, `last24h`, `last7d` and
 `lastDecidedAt`). It never returns a page path, a page or proposal text, a task title or body, a record id, a token,
 a secret, an account address or an agent name. Each section is isolated: a store that cannot be read takes only its
