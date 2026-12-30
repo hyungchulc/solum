@@ -138,7 +138,8 @@ export class Notices {
         return [];
       }
       // While another job ran, Solum was at work all the time. The history of the run says that, and it is no news.
-      if (late && late.why !== "busy" && at >= lateSince) {
+      // A run cannot be late for a time that is still to come (a clock that was set back, or a caller that passed a later time).
+      if (late && late.why !== "busy" && at >= lateSince && at >= late.due) {
         const { due, missed, ...reason } = late, group = lates.get(lateId) ?? { id: lateId, kind: "jobs_late" as const, at, jobs: [], ...reason };
         group.jobs.push({ ...job, run, due, ...(missed && { missed }) });
         lates.set(lateId, { ...group, at: at > group.at ? at : group.at });
