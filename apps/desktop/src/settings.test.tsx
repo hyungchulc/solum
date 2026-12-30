@@ -183,6 +183,11 @@ describe('Settings window integration',()=>{
     fireEvent.keyDown(document.activeElement!,{key:'ArrowDown'})
     expect(screen.getByRole('tab',{name:'Appearance'}).getAttribute('aria-selected')).toBe('true')
   })
+  it('lets the user choose how One DB opens',async()=>{
+    modal();const field=screen.getByRole('combobox',{name:'First view of One DB'}) as HTMLSelectElement
+    expect([field.value,...[...field.options].map(({text})=>text)]).toEqual(['Table','Table','Board','Gallery','Calendar','The view used last'])
+    select('First view of One DB','Board');await saved();expect(stored.general.defaultRecordView).toBe('Board')
+  })
   it('applies theme, accent, density and reduced motion immediately and persists each',async()=>{
     modal('appearance')
     fireEvent.click(screen.getByRole('radio',{name:'Dark'}));expect(document.documentElement.dataset.theme).toBe('dark');await saved()
@@ -385,10 +390,10 @@ describe('Settings window integration',()=>{
       await open();stored.models.defaultProvider='codex'
       blocked()
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('Codex')
+      expect(shown()).toBe('Codex · Default')
       select('Chat model','ollama/small');stored.models.routingMode='auto'
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('Small');expect(await send()).toBe('ollama/small');select('Chat model','');expect(shown()).toBe('Auto');expect(await send()).toBeUndefined()
+      expect(shown()).toBe('Small');expect(await send()).toBe('ollama/small');select('Chat model','');expect(shown()).toBe('Auto · Default');expect(await send()).toBeUndefined()
     })
     it('never swaps a chosen model that is gone for another one',async()=>{
       await open();select('Chat model','ollama/small')
