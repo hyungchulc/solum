@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
-import { Conversations } from "../db/conversations.js";
+import { Conversations, titleOfChat } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { noteEdit, RecordTrash } from "../db/recordTrash.js";
 import { FOREST_AGENT_KEY, type ForestAgentInfo } from "../memory/forestAgent.js";
@@ -38,8 +38,9 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
   // The model and whether a forest gets it are a yes for this device, and so is `on_device`: see `writeChat`. `imported_id` is unique
   // here, and the same chat can have been imported on two devices.
   conversations: { sent: "id title pinned created_at updated_at imported_from", not: "model on_device forest imported_id" },
-  // Of `files` only the names. `rules` counts versions of the rules on this device.
-  conversation_turns: { sent: "message reply model_used on_device routing context files web tools imported created_at", not: "id conversation_id rules forest memory_context record_context usage_id pages" },
+  // Of `files` only the names. `rules` counts versions of the rules on this device. `on_device` is a private turn that stays on this
+  // computer: only turns with `on_device = 0` are sent, and the receipts of local tools stay here too (see `sharedTools`).
+  conversation_turns: { sent: "message reply model_used routing context files web tools imported created_at", not: "id conversation_id rules forest on_device memory_context record_context usage_id pages" },
 };
 
 /** Tables that stay on the device, whatever is in them. */
@@ -157,11 +158,18 @@ export class SyncContents {
     return kind === "chat" ? this.readChat(id) : this.readRecord(id);
   }
 
-  private readChat(id: string): SyncDoc | null {
+  private readChat(id: string): SyncDoc | null | undefined {
     const row = this.db.sqlite.prepare(`SELECT ${list(CHAT)} FROM conversations WHERE id = ?`).get(id) as Row | undefined;
     if (!row) return null;
-    const turns = this.db.sqlite.prepare(`SELECT ${list(TURN)} FROM conversation_turns WHERE conversation_id = ? ORDER BY id`).all(id) as Row[];
-    return { row, turns: turns.map((turn) => ({ ...turn, files: namesOf(turn.files as string) })) };
+    // Private turns stay on this computer, and so do the receipts of local tools. A chat with no shared turn stays here as well:
+    // its name comes from its first message, which is private then.
+    const turns = this.db.sqlite.prepare(`SELECT ${list(TURN)} FROM conversation_turns WHERE conversation_id = ? AND on_device = 0 ORDER BY id`).all(id) as Row[];
+    if (!turns.length) return undefined;
+    // A chat is named after its first message. When that one is private, its words do not go; the first shared message names the chat
+    // instead, until the user names it.
+    const first = this.db.sqlite.prepare("SELECT message, on_device FROM conversation_turns WHERE conversation_id = ? ORDER BY id LIMIT 1").get(id) as { message: string; on_device: number };
+    const title = first.on_device === 1 && row.title === titleOfChat(first.message) ? titleOfChat(turns[0]!.message as string) : row.title;
+    return { row: { ...row, title }, turns: turns.map((turn) => ({ ...turn, files: namesOf(turn.files as string), tools: sharedTools(turn.tools) })) };
   }
 
   private inTrash(id: string) {
@@ -251,23 +259,32 @@ export class SyncContents {
 
   private writeChat(id: string, doc: SyncDoc | null): void {
     const { sqlite } = this.db;
-    if (!doc) { this.chats.remove(id); return; }
-    const { row, turns = [] } = doc, before = sqlite.prepare(`SELECT id, ${list(TURN)} FROM conversation_turns WHERE conversation_id = ? ORDER BY id`).all(id) as Row[];
+    // What a sync may not take away from here: a private turn, and the turn that a saved-note receipt is bound to (its Undo).
+    const kept = new Set((sqlite.prepare(`SELECT turn.id FROM conversation_turns turn WHERE turn.conversation_id = ? AND (turn.on_device = 1
+      OR EXISTS (SELECT 1 FROM chat_note_origins origin WHERE origin.turn_id = turn.id))`).all(id) as { id: number }[]).map((turn) => turn.id));
+    if (!doc) {
+      // Deleted on another device: the shared turns go, and the chat goes when nothing that stays here is left in it.
+      if (!kept.size) { this.chats.remove(id); return; }
+      this.chats.removeTurns(id, (sqlite.prepare("SELECT id FROM conversation_turns WHERE conversation_id = ? AND on_device = 0").all(id) as { id: number }[])
+        .map((turn) => turn.id).filter((turn) => !kept.has(turn)));
+      return;
+    }
+    const { row, turns = [] } = doc, before = sqlite.prepare(`SELECT id, ${list(TURN)} FROM conversation_turns WHERE conversation_id = ? AND on_device = 0 ORDER BY id`).all(id) as Row[];
     if (!sqlite.prepare("UPDATE conversations SET title = ?, pinned = ?, updated_at = ? WHERE id = ?").run(row.title!, row.pinned!, row.updated_at!, id).changes) {
-      // Without a model it follows what the user has chosen on this device. One with a message that had to stay on its device stays on this one too.
-      sqlite.prepare("INSERT INTO conversations (id, title, pinned, on_device, created_at, updated_at, imported_from) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(id, row.title!, row.pinned!, Number(turns.some((turn) => turn.on_device === 1)), row.created_at!, row.updated_at!, row.imported_from ?? null);
+      // Without a model it follows what the user has chosen on this device. A chat that comes from another device has no private turn here.
+      sqlite.prepare("INSERT INTO conversations (id, title, pinned, on_device, created_at, updated_at, imported_from) VALUES (?, ?, ?, 0, ?, ?, ?)")
+        .run(id, row.title!, row.pinned!, row.created_at!, row.updated_at!, row.imported_from ?? null);
     }
     // Most often a chat has only grown. The messages from before keep their files and what the user thinks of them.
     let same = 0;
     while (same < before.length && same < turns.length && turnSays(before[same]!) === turnSays(turns[same]!)) same++;
-    this.chats.removeTurns(id, before.slice(same).map((turn) => turn.id as number));
+    this.chats.removeTurns(id, before.slice(same).map((turn) => turn.id as number).filter((turn) => !kept.has(turn)));
     // Nothing that comes in goes on to a forest: the device where it was said does that, if the user wants it.
     const forest = this.db.getSetting<ForestAgentInfo>(FOREST_AGENT_KEY)?.key ?? null;
-    const add = sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, forest, ${list(TURN)}) VALUES (?, ?, ${marks(TURN)})`);
+    const add = sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, on_device, forest, ${list(TURN)}) VALUES (?, 0, ?, ${marks(TURN)})`);
     for (const turn of turns.slice(same)) {
       const files = (JSON.parse(namesOf(turn.files as string)) as string[]).map((name) => ({ id: "", name }));
-      add.run(id, forest, ...TURN.map((name) => name === "files" ? JSON.stringify(files) : turn[name] ?? null));
+      add.run(id, forest, ...TURN.map((name) => name === "files" ? JSON.stringify(files) : name === "tools" ? sharedTools(turn.tools) : turn[name] ?? null));
     }
   }
 }
@@ -291,7 +308,25 @@ function pathUp(from: string, to: string, above: (id: string) => LinkRow[]): Lin
 
 /** From a list of files or of names already. The id is the one of an attachment on another device. */
 const namesOf = (files: string) => JSON.stringify((JSON.parse(files) as (string | { name: string })[]).map((file) => typeof file === "string" ? file : file.name));
-const turnSays = (turn: Row) => JSON.stringify(TURN.map((name) => name === "files" ? namesOf(turn.files as string) : turn[name] ?? null));
+
+/**
+ * The tool steps of a turn as they go to another device. A saved note and a Task plan carry receipts of this computer — the record id,
+ * the receipt id, the run id — that mean nothing anywhere else, and that no other device may act on. They stay here. What comes in
+ * goes through this as well, so a file from another device cannot put a receipt here either.
+ */
+function sharedTools(tools: SQLInputValue | undefined): string | null {
+  if (typeof tools !== "string" || !tools) return null;
+  const steps = JSON.parse(tools) as unknown;
+  if (!Array.isArray(steps)) return null;
+  return JSON.stringify(steps.map((step) => {
+    if (!step || typeof step !== "object") return step;
+    const { savedNote: _savedNote, taskProposal: _taskProposal, ...rest } = step as Record<string, unknown>;
+    return rest;
+  }));
+}
+
+/** What a turn says, as it goes to another device: the same cut on the sound of this computer and of another one. */
+const turnSays = (turn: Row) => JSON.stringify(TURN.map((name) => name === "files" ? namesOf(turn.files as string) : name === "tools" ? sharedTools(turn.tools) : turn[name] ?? null));
 
 /** Every new workspace makes the same ones. They come along once the user has changed them. */
 const isUntouchedSample = (row: Row) => row.created_at === row.updated_at && (JSON.parse(row.properties as string) as { demo?: unknown }).demo === true;
