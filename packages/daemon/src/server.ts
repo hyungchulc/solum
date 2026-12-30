@@ -7,6 +7,7 @@ import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type 
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
+import { TaskLifecycle } from "./taskLifecycle.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
 import { closeGoogleConnections } from "./connectors.js";
@@ -119,6 +120,8 @@ try {
       const owner=ctx;
       owner.nativeSpeech=new NativeSpeechService(owner.db,speechHelper?new DaemonSpeechOwner(owner.db,speechHelper,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)):undefined);
     }
+    // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.
+    if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db)).settleCutOff();
     createSolumServer(ctx, server, managed?.verifyHttpToken);
     // Private inherited control descriptor only; no renderer/HTTP route.
     // Setup/recovery never authorize writing. Production admission remains
