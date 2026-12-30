@@ -11,8 +11,10 @@ import type { MemoryFolderLook, OnboardingConnections } from '../api'
 import { ExclusionEditor } from './SecurityView'
 import { Disclosure, Mark, memoryNames, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
 import { ConnectAi } from './ConnectAi'
+import { providerOfChoice } from './HomeModelControls'
 import { MemoryAbout } from './MemoryAbout'
 import { AddPlugin } from './MemoryManagement'
+import { everyModel } from '../modelChoice'
 import { AssistantIdentityFields, AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity, normalizeAssistantName } from '../../../../packages/core/src/settings/assistantIdentity'
 import { LearnConsentDialog, needsLearnConsent, type LearnAnswer } from './LearnConsent'
@@ -216,12 +218,14 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       setAsking(undefined);setModel(picking.id)
     }catch(failure){setAskError(errorMessage(failure))}
   }
-  const tile=(card:ModelCard)=><label key={card.id} className="setup-provider" data-selected={model===card.id} data-disabled={!card.available}>
-    <input className="sr-only" type="radio" name="model" checked={model===card.id} disabled={!card.available} onClick={()=>{picked.current=true}} onChange={()=>pickModel(card.id)}/>
+  // The default can be an exact version. Its program is the one that is chosen then, and it stays that version.
+  const chosenCard=providerOfChoice(everyModel(data),model)
+  const tile=(card:ModelCard)=><label key={card.id} className="setup-provider" data-selected={chosenCard===card.id} data-disabled={!card.available}>
+    <input className="sr-only" type="radio" name="model" checked={chosenCard===card.id} disabled={!card.available} onClick={()=>{picked.current=true}} onChange={()=>pickModel(card.id)}/>
     <span className="setup-provider-mark" aria-hidden="true"><ProviderMark id={card.id}/></span>
     <span className="setup-provider-content"><strong>{card.name}</strong><StatusPill tone={card.tone}>{t(card.status)}</StatusPill>
       <span className="setup-provider-note muted" title={said(card.note,NOTE_TEXTS,locale)}>{said(card.note,NOTE_TEXTS,locale)}</span>{card.accountNote&&card.accountNote!==card.note&&<span className="setup-provider-note muted">{said(card.accountNote,NOTE_TEXTS,locale)}</span>}</span>
-    {model===card.id&&<Check className="setup-provider-check" aria-hidden="true"/>}
+    {chosenCard===card.id&&<Check className="setup-provider-check" aria-hidden="true"/>}
   </label>
   return <SetupFrame firstRun={firstRun} close={close} busy={!!busy}>
     {asking&&<LearnConsentDialog model={asking} error={askError||undefined} onChoose={how=>void answerModel(how)}/>}
