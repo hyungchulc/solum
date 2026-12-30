@@ -506,7 +506,6 @@ export interface SolumSettings {
     /** Local cosmetic identity only. An empty name uses the localized Home label. */
     assistantName: string;
     assistantIcon: AssistantIcon;
-    launchAtLogin: boolean;
     defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
     globalShortcut: string;
     quickCaptureShortcut: string;
