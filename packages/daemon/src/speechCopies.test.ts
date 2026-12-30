@@ -156,6 +156,7 @@ it("leaves the copy that is worked with now, also of another process, and one of
 const changes:Record<string,(copy:string,recording:string)=>void>={
   "another folder has its place":(copy)=>{renameSync(copy,`${copy}-away`);mkdirSync(copy,{mode:0o700});writeFileSync(join(copy,"recording.wav"),"of somebody else");},
   "a link has its place":(copy)=>{renameSync(copy,join(dir,"away"));symlinkSync(join(dir,"away"),copy);},
+  "it belongs to another account":()=>{const uid=process.getuid!();vi.spyOn(process as Required<typeof process>,"getuid").mockReturnValue(uid+1);},
   "other accounts can open it":(copy)=>chmodSync(copy,0o755),
   "there is a file of somebody else in it":(copy)=>writeFileSync(join(copy,"my letter.txt"),"mine"),
   "another file has the place of the copy":(copy)=>{renameSync(join(copy,"recording.wav"),join(dir,"moved.wav"));writeFileSync(join(copy,"recording.wav"),"of somebody else");},
