@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ToolCall, ToolStep } from '../api'
+import type { Api, ToolCall, ToolStep } from '../api'
 import { useI18n } from '../i18n'
 import { useApi } from '../workspace'
+import { AskPosition, type PositionDecision } from './AskPosition'
 import { Disclosure } from './ui'
 
 const shown = (input:Record<string,unknown>) => JSON.stringify(input,null,2)
@@ -25,14 +26,23 @@ export function useMyTools(use:'chat'|'meeting',shown:boolean,connectedOnly=fals
 }
 
 /** `always` also lets this tool go without a question from now on, as it is described here. */
-export type Decision = boolean|'always'
+export type Decision = boolean|'always'|PositionDecision
 /** What a server says are hints, so a tool acts unless its server says clearly that it only reads and stays inside. */
 export const toolActs = ({readOnly,outside}:Pick<ToolCall,'readOnly'|'outside'>) => !readOnly||!!outside
 /** For solumd. It takes such a tool only from a window that has shown the warning, as below. */
 export const alwaysOf = (call:ToolCall,decision:Decision) => decision==='always'?[{warned:toolActs(call)}] as const:[] as const
 
+/** The same for the chat in Home, where a model can also ask where the user is. */
+export const homeDecision = (call:ToolCall,decision:Decision):Parameters<Api['decideHomeCall']> => typeof decision==='object'
+  ?[call.id,'position' in decision,undefined,decision]:[call.id,decision!==false,...alwaysOf(call,decision)]
+
 /** The user decides about exactly what is here. */
-export function AllowCall({call,model,busy,decide}:{call:ToolCall; model:string; busy:boolean; decide:(decision:Decision)=>void}) {
+export function AllowCall(props:{call:ToolCall; model:string; busy:boolean; decide:(decision:Decision)=>void}) {
+  const {call} = props
+  return call.position?<AskPosition key={call.id} {...props} position={call.position}/>:<AllowTool {...props}/>
+}
+
+function AllowTool({call,model,busy,decide}:{call:ToolCall; model:string; busy:boolean; decide:(decision:Decision)=>void}) {
   const {t} = useI18n(), acts = toolActs(call), warning = useRef<HTMLHeadingElement>(null), first = useRef<HTMLButtonElement>(null)
   /** Of this call only. The next one can be of another tool. */
   const [thinking,setThinking] = useState<string>(), sure = thinking===call.id

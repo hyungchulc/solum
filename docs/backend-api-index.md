@@ -183,6 +183,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/records/:id/auto-summary/notice` | — | write | — | #385 | Claims the completion notice for a record |
 | GET | `/api/records/:id/saved-note` | — | read | — | #385 | Saved-note state of a chat-saved note (for Undo) |
 | POST | `/api/records/:id/saved-note/undo` | — | write | — | #385 | Undoes a chat-saved note |
+| GET | `/api/records/:id/changes/:receipt` | — | read | — | #502 | State of one change by the assistant or an agent: `current`, `changed` (with `differs`), `undone`, `trash`, `missing` or `unverified` |
+| POST | `/api/records/:id/changes/:receipt/undo` | — | write | — | #502 | Takes back exactly that change while the record is as it left it, 409 otherwise. Asked again, it answers `undone` or `trash` |
 | GET | `/api/records/:id/history` | — | read | — | — | A record's change history |
 | POST | `/api/records/:id/revert` | — | write | — | — | Reverts a record to an earlier change |
 | GET | `/api/trash` | — | read | — | — | Trash list (`q`, `before`, `limit`) |
@@ -369,7 +371,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 ¹ In the packaged app also the credential of the start and the exact `X-Solum-Workspace` (403 without them, 409 for another
 workspace), checked in `forestGrants.ts`. The notice of an ask and the card in Security use these routes.
 
-### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, MCP servers, extensions & skills (30, and 8 of #491, 5 of #490 and 8 of #489 that came after the count above)
+### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, Location, MCP servers, extensions & skills (30, and 8 of #491, 7 of #490 and 8 of #489 that came after the count above)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -400,6 +402,8 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | POST | `/api/apple-mail/open` | yes | starts | mail text | #489 | The text of one mail (`id`) that the last search has shown, and the names of its attachments. Stored and logged nowhere |
 | POST | `/api/apple-mail/draft` | yes | starts | addresses, text | #489 | Opens a draft in Mail with `to` (1–20, one address each), `subject` and `text`, and says whether Mail has exactly that. Sends nothing |
 | POST | `/api/apple-mail/stop` | yes | — | — | #489 | Ends what is being asked |
+| GET | `/api/apple-location` | — | read | — | #490 | Whether a model in Home may ask where this Mac is: `supported`, `on`, `exact`. Never a position, and never asks macOS |
+| PUT | `/api/apple-location` | yes | write | — | #490 | Switches that on or off (`on`, `exact`). Off, it also forgets `exact` |
 | GET | `/api/mcp/servers` | — | read | no secrets | — | Lists MCP servers (secrets as **names** only) and current grants |
 | POST | `/api/mcp/servers` | yes | write | — | — | Adds an MCP server (starts/asks it once) |
 | POST | `/api/mcp/servers/:id/refresh` | yes | write | — | — | Refreshes an MCP server's tools |
@@ -548,7 +552,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | GET | `/api/permissions` | — | read | — | — | Permission center: everything that is allowed |
 | GET | `/api/permissions/log` | — | read | — | — | Permission log page (`before`, `limit` ≤ 200) |
 | POST | `/api/permissions/revoke` | yes | write | — | — | Takes permissions back |
-| GET | `/api/agent-asks` | — | read | — | — | Pending agent change questions |
+| GET | `/api/agent-asks` | — | read | — | — | Pending agent change questions, and as `made` what agents have added in the last day, with their receipts |
 | POST | `/api/agent-asks/:id` | yes | write | — | — | Answers an agent's change question |
 | DELETE | `/api/agent-asks/:id` | — | write | — | — | Clears an agent ask |
 | GET | `/api/sent` | — | read | — | — | "What leaves your computer" log (`before`, `limit` ≤ 200) |
