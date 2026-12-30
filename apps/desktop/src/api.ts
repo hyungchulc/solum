@@ -1,3 +1,4 @@
+import type { DashboardSummary } from './components/DashboardSummaryCards'
 import type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
 export type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
 /** Managed Task reconciliation wire DTO. Uncertainty remains even after acknowledgement. */
@@ -64,6 +65,8 @@ import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview, KeeperPreview } from '../../../packages/core/src/memory/forestAgent'
 import type { PageChange, PassOffer, PassSettings } from '../../../packages/core/src/memory/forestPasses'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
+import type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, RatedAnswer } from '../../../packages/core/src/models/answerFeedback'
+import type { NewEvalCase, SavedEvalCase } from '../../../packages/core/src/models/answerEvalCases'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
@@ -93,6 +96,7 @@ export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPrev
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
+import type { ModelReferenceSummary } from '../../../packages/core/src/models/modelDeletionGuard'
 import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
 import type { ModelDefaultComparison, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
 import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
@@ -101,6 +105,9 @@ import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClie
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
+/** What the user said about an answer. `id` is of the rating. */
+export type Rated = {id:string; rating:FeedbackRating; reason?:FeedbackReason}
+export type { AnswerEvalExpectation, FeedbackRating, FeedbackReason, NewEvalCase, RatedAnswer, SavedEvalCase }
 export type HiddenKind = OutboundKind
 export type { CalendarAccountInfo, Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
@@ -253,6 +260,7 @@ export interface Bootstrap {
   homeModels?: ModelProviderInfo[]
   /** All but older captures. See `captures`, and `recordsOf` for one that is not here. */
   records: OneDbRecord[]
+  recordsRevision?:string
   captures: {total:number;listed:number}
   savedViews: SavedView[]
   dashboards: LiveDashboardSpec[]
@@ -289,6 +297,9 @@ interface Reply {
   memoryContext?:ConversationTurn['memoryContext']
   rules?:number[]
   web?:ConversationTurn['web']
+  /** The number of the answer in its chat, and the memory pages that it had. */
+  turnId?:number
+  pages?:string[]
   tools?:ToolStep[]
   taskProposal?:ToolStep["taskProposal"]
   waiting?:undefined
@@ -353,7 +364,7 @@ export class WorkspaceGone extends Error {
 async function request<T>(path:string, method:ManagedMethod='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
   requireDaemonConnection()
   // Before anything is waited for, because the next call may be for another one. Only this one asks which workspace is open.
-  const context = path === 'bootstrap' || path === 'timeline/context'
+  const context = path === 'bootstrap' || path.startsWith('bootstrap?') || path === 'timeline/context'
   const workspace = context ? undefined : acting
   if (!context) {
     if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
@@ -446,6 +457,7 @@ export interface MemoryPage {
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
+  dashboardSummary: (signal?:AbortSignal) => request<DashboardSummary>('dashboard/summary','GET',undefined,signal),
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
   previewChats: ({workspace,source}:ChatsToImport) => request<{preview:ChatPreview}>('chats/preview','POST',{workspace,...source}),
   importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
@@ -515,6 +527,7 @@ export const api = {
   exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
   deleteSent: () => request<{removed:number}>('sent','DELETE'),
   localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
+  localModelReferences: async (model: string) => (await request<{ references: ModelReferenceSummary }>('models/local/'+id(model)+'/references')).references,
   modelDownloads: async() => (await request<{downloads:ModelDownload[]}>('local-models/downloads')).downloads,
   /** `host` is the other server that the user has allowed for this name. */
   getModel: async(model:string,host:string|undefined,preview:{endpoint:string;generation:string;allowInitialPull:true}) => (await request<{download:ModelDownload}>('local-models/downloads','POST',{model,host,...preview},undefined,ASKED)).download,
@@ -546,10 +559,36 @@ export const api = {
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
-  bootstrap: async()=>{
-    const found=await request<Bootstrap|WaitingRecovery>('bootstrap','GET',undefined,AbortSignal.timeout(12000))
-    if(found&&'recoveryOnly' in found&&found.recoveryOnly===true)throw new RecoveryNeeded(waitingRecovery(found))
-    return found as Bootstrap
+  bootstrap: async(previous?:Pick<Bootstrap,'workspaceKey'|'records'|'captures'|'recordsRevision'>)=>{
+    type PartialRecords=Omit<Bootstrap,'records'|'captures'>&{recordsUnchanged:true}
+    const validSlice=(value:unknown):value is Pick<Bootstrap,'workspaceKey'|'records'|'captures'>=>{
+      if(!value||typeof value!=='object')return false
+      const {workspaceKey,records,captures}=value as Partial<Bootstrap>
+      return typeof workspaceKey==='string'&&workspaceKey.length>0&&Array.isArray(records)&&!!captures
+        &&Number.isSafeInteger(captures.total)&&Number.isSafeInteger(captures.listed)&&captures.total>=0&&captures.listed>=0&&captures.listed<=captures.total
+    }
+    const revision=previous?.recordsRevision
+    const offered=validSlice(previous)&&typeof revision==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(revision)?revision:undefined
+    const generation=usesManagedDaemon()?managedDaemonGeneration():undefined
+    const load=async(path:string)=>{
+      const found=await request<Bootstrap|WaitingRecovery|PartialRecords>(path,'GET',undefined,AbortSignal.timeout(12000))
+      if(found&&typeof found==='object'&&'recoveryOnly' in found&&found.recoveryOnly===true)throw new RecoveryNeeded(waitingRecovery(found))
+      if(!found||typeof found!=='object'||Array.isArray(found))throw new Error('Unexpected workspace response')
+      return found as Bootstrap|PartialRecords
+    }
+    let found=await load(offered?'bootstrap?'+new URLSearchParams({recordsRevision:offered}):'bootstrap')
+    if('recordsUnchanged' in found){
+      if(offered&&previous&&found.workspaceKey===previous.workspaceKey&&found.recordsRevision===offered&&found.recordsUnchanged===true&&!Object.hasOwn(found,'records')&&!Object.hasOwn(found,'captures')){
+        const {recordsUnchanged:_,...fresh}=found
+        return {...fresh,records:previous.records,captures:previous.captures}
+      }
+      // A missing/mismatched cache must never render an empty or foreign list.
+      if(generation!==undefined)requireManagedGeneration(generation)
+      found=await load('bootstrap')
+      if('recordsUnchanged' in found)throw new Error('Unexpected conditional workspace response')
+    }
+    if(!validSlice(found))throw new Error('Unexpected workspace record response')
+    return found
   },
   timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string}>('timeline/context','GET',undefined,signal),
   activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
@@ -660,7 +699,16 @@ export const api = {
   cancelInboxTask: (task:string) => post<InboxState&{cancelled:boolean}>('inbox/tasks/'+id(task)+'/cancel'),
   deleteInboxTask: (task:string) => request<InboxState>('inbox/tasks/'+id(task),'DELETE'),
   conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
-  conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]; /** What was not sent yet. */ queue?:QueuedMessage[]}>('conversations/'+id(key)),
+  rateAnswer: (chat:string,turn:number,rating:FeedbackRating,reason?:FeedbackReason) => request<{rated:Rated}>(`conversations/${id(chat)}/answers/${turn}/rating`,'PUT',{rating,reason}),
+  unrateAnswer: (chat:string,turn:number) => request<{removed:boolean}>(`conversations/${id(chat)}/answers/${turn}/rating`,'DELETE'),
+  ratedAnswers: (rating:FeedbackRating) => request<{answers:RatedAnswer[]}>('rated-answers?rating='+rating),
+  /** The text of a file. The exact words are in it only while the user has them kept. */
+  exportRated: (ids:string[]) => post<{jsonl:string}>('rated-answers/export',{ids}),
+  evalCases: () => request<{cases:SavedEvalCase[]}>('eval-cases'),
+  addEvalCase: (ratingId:string,made:NewEvalCase) => post<{case:SavedEvalCase}>('eval-cases',{ratingId,...made}),
+  changeEvalCase: (key:string,change:Partial<NewEvalCase>) => request<{case:SavedEvalCase}>('eval-cases/'+id(key),'PATCH',change),
+  deleteEvalCase: (key:string) => request<{deleted:boolean}>('eval-cases/'+id(key),'DELETE'),
+  conversation: (key:string) => request<{conversation:Conversation; turns:(ConversationTurn & {rated?:Rated})[]; /** What was not sent yet. */ queue?:QueuedMessage[]}>('conversations/'+id(key)),
   /** Takes back a message that waits. `late` means that it may have arrived already. The chat is gone when it was all of it. */
   takeBack: (queued:number) => request<{message:string; files:AttachmentMeta[]; late:boolean; conversation:Conversation|null}>('chat/queue/'+queued,'DELETE'),
   /** Nothing of the chat that waits leaves this computer any more. */

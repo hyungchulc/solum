@@ -53,6 +53,10 @@ export interface AssistantReply {
   usage?: ModelAnswer["usage"];
   /** The versions of the user's rules that the model got. Missing for a model that takes none. */
   rules?: number[];
+  /** The call in model_usage that wrote it. Missing when no model was asked. */
+  usageId?: string;
+  /** The memory pages that went along, by path. */
+  pages?: string[];
   generatedDashboard?: LiveDashboardSpec;
 }
 

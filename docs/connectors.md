@@ -88,23 +88,32 @@ The user brings their own Google OAuth client; Solum ships no client ID and no s
    successful read makes them `connected`.
 
 The sign-in uses an authorization code with PKCE (`S256`), a random `state` for one attempt, `access_type=offline`,
-`include_granted_scopes=true` and `prompt=consent` so that a refresh token is always issued. A callback with another
+`prompt=consent`; if Google returns a refresh token it is kept with the verified account. Desktop OAuth consent asks
+for the full necessary same-account scope set instead of relying on web-client incremental authorization. The callback
+checks the Google userinfo subject (the stable account identity, not a display email), and uses the actual granted scopes.
+A callback with another
 `state`, or a second one, is refused and changes nothing. A sign-in that waits can be cancelled, and a new one ends the
 old one. If the scopes asked for are already granted, nothing is opened at Google at all.
 
 ## Tokens and renewals
 
-- **Tokens stay in Solum.** The access token, refresh token, granted scopes and expiry times are one item in
+- **Tokens stay in Solum.** The access token, refresh token, granted scopes, verified account subject and expiry times are one item in
   `Credentials` (`credentials-connectors/google-tokens`): the OS keychain on macOS, Secret Service on Linux desktops,
   a file only this account can read elsewhere and in tests. They are never in the database, a backup, an export or a
-  log.
+  log. The local subject binding is retained when tokens expire, until explicit disconnect. Older credentials without
+  an established subject need user-controlled disconnect and reconnection; they are not used automatically. The current
+  connector supports one account per workspace; independent concurrent accounts are tracked in #629.
 - **Renewal** happens in `GoogleConnection.accessToken()`: a minute before the access token ends, or on demand after a
   401 (`fresh: true`). Only one renewal runs at a time. A renewal that Google refuses for good (`invalid_grant`,
   `invalid_client`, `unauthorized_client`) deletes the tokens and moves the account and every service that was in use
   to `needs_reauth`. A renewal that only failed for now (a 5xx, an unreachable host) keeps the tokens and the state.
-  A renewal that arrives after the user disconnected is thrown away and its new token revoked at Google.
+  Renewed credentials must match the verified subject. Scope removal narrows saved scope evidence, marks affected services
+  as needing reauthorization, and refuses the read admitted on the previous scope snapshot. A stale renewal or read from
+  a changed connection is discarded.
 - **Disconnect** (`disconnect`) deletes the tokens here first, moves the account and every service to `revoked`
-  (scopes and switches cleared), and asks Google to revoke the refresh and access tokens. `revoked` is false when
+  (scopes and switches cleared), clears the picked-file registry and revokes this connector’s local agent grants before
+  removing the subject binding, and asks Google to revoke the refresh and access tokens. A persistent local cleanup marker
+  refuses reconnection until interrupted cleanup has completed. `revoked` is false when
   Google did not confirm; the local tokens are gone either way. Turning a single capability off stops Solum from
   using the scope; Google has no per-scope revoke, so the grant itself ends with disconnect.
 - **After a restore** the connector starts over: `connector_accounts` and `connector_services` are in `LEFT_TABLES`
@@ -758,6 +767,8 @@ sign-in started through the routes is the connection `GmailReader` reads with. N
 
 ### Google Workspace status summary (slice 5a)
 
+The status and connector catalog project the evidence of a locally verified account and bound token. An unbound legacy credential or interrupted cleanup reports reauthorization needed rather than connected. Scope claims and advanced Drive access are limited to current bound-token evidence; the read does not contact Google or expose credentials.
+
 Slice 5a adds one read-only summary route the Connections screen can read in a single call
 (`packages/daemon/src/googleStatus.ts`; `app.ts` gains one import line and one route line):
 
@@ -785,7 +796,7 @@ Slice 5a adds one read-only summary route the Connections screen can read in a s
 
 `packages/core/src/connectors/` has a fake Google server (`google.testServer.ts`: OAuth token, revoke, userinfo,
 Gmail, People, Calendar, Drive, Docs, Sheets, Slides, Tasks, Forms and Meet endpoints on `127.0.0.1`) and tests for the catalog, the state machine, the store, the sign-in (PKCE, loopback
-redirect, state check, decline, incremental scopes, already-granted), renewal, disconnect, restore clearing, Gmail
+redirect, state check, decline, account identity, full granted scopes, already-granted), renewal, disconnect, restore clearing, Gmail
 search and thread reading, bounds and every error path. The broker slice adds `connectionGrants.test.ts` (7 tests:
 grant creation and least-privilege scopes, refusals for unbuilt capabilities and bad input, replacement and agent
 isolation, enable/disable/revoke/revoke-all, no stored token or body, restore clearing, sync/export classification)

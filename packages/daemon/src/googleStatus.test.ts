@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -346,7 +346,9 @@ describe("Google Workspace status summary API (#521, slice 5a)", () => {
     expect(text).not.toContain("application/pdf");
     expect(rowsOf(status).drive).toMatchObject({ scopesCount: 1, grantedRead: true, hasAdvancedDriveReadonly: false });
 
-    // Google grants the advanced whole-Drive scope as well: the flag follows the stored granted scopes, and the count grows.
+    // Google grants the advanced whole-Drive scope as well: both token and stored scope evidence agree.
+    const advancedToken=JSON.parse(readFileSync(tokensPath(),"utf8"));
+    writeFileSync(tokensPath(),JSON.stringify({...advancedToken,scopes:[...advancedToken.scopes,DRIVE_READONLY_SCOPE]}));
     google.store.markAuthenticated("google", { serviceId: "drive", scopes: [DRIVE_FILE_SCOPE, DRIVE_READONLY_SCOPE], capabilities: ["read"] });
     await ok("POST", "/api/connectors/google/drive/picked", { fileId: "file-SECRET-id-4", name: "One-More.csv", mimeType: "text/csv" }, { asked: true });
     const advanced = await ok("GET", ROUTE);
@@ -406,4 +408,24 @@ describe("Google Workspace status summary API (#521, slice 5a)", () => {
     // Refused reads change nothing either.
     expect(auditCount()).toBe(auditsBefore);
   });
+});
+
+it("shows legacy or missing account identity as reauthorization required without an outbound request", async () => {
+  await ok("PUT", "/api/connectors/google/client", { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });
+  await connectService("gmail");
+  expect((await ok("GET", ROUTE)).connected).toBe(true);
+  const token=JSON.parse(readFileSync(tokensPath(),"utf8"));
+  delete token.subject;
+  writeFileSync(tokensPath(),JSON.stringify(token));
+  unlinkSync(path.join(workspaceDir,"credentials-connectors","google-account-subject"));
+  const before=fake.requests.length, audits=auditCount();
+  const status=await ok("GET",ROUTE);
+  expect(status.connected).toBe(false);
+  expect(rowsOf(status).gmail).toMatchObject({state:"needs_reauth",scopesCount:0,grantedRead:false});
+  const catalog=await ok("GET","/api/connectors");
+  const googleView=catalog.connectors.find((c:{id:string})=>c.id==="google");
+  expect(googleView.account.state).toBe("needs_reauth");
+  expect(googleView.services.find((service:{serviceId:string})=>service.serviceId==="gmail")).toMatchObject({state:"needs_reauth",enabled:{read:false}});
+  expect(fake.requests.length).toBe(before);
+  expect(auditCount()).toBe(audits);
 });

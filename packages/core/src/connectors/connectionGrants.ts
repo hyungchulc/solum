@@ -314,6 +314,12 @@ export class ConnectionGrants {
     return this.revokeMany("WHERE agent_id = ? AND revoked_at IS NULL", [id]);
   }
 
+  /** Revokes every grant of a connector, without touching other connected services. */
+  revokeConnector(connectorId: string): number {
+    const id = cleanConnectorId(connectorId);
+    return this.revokeMany("WHERE connector_id = ? AND revoked_at IS NULL", [id]);
+  }
+
   /** Revokes every grant not revoked yet. Returns how many were still revocable. */
   revokeAll(): number {
     return this.revokeMany("WHERE revoked_at IS NULL", []);

@@ -73,13 +73,13 @@ export function Dashboard({board,records,onRecordSelect}:{board:EvaluatedDashboa
   </div>
 }
 
-export function DashboardPicker({boards,records,initialId,onRecordSelect}:{boards:EvaluatedDashboard[];records:OneDbRecord[];initialId?:string;onRecordSelect?:RecordSelection}) {
+export function DashboardPicker({boards,records,initialId,selectedId,onRecordSelect,onSelectedChange}:{boards:EvaluatedDashboard[];records:OneDbRecord[];initialId?:string;selectedId?:string;onRecordSelect?:RecordSelection;onSelectedChange?:(id:string)=>void}) {
   const {t,locale} = useI18n()
   const [selected,setSelected]=useState(initialId)
-  const current=boards.find(b=>b.dashboard.id===selected)??boards[0]
+  const current=boards.find(b=>b.dashboard.id===(onSelectedChange?selectedId:selected))??boards[0]
   if(!current) return <EmptyState icon={<LayoutDashboard/>} title={t('Your day, at a glance')} description={t('Ask Solum to build a dashboard. It will stay here as you work.')}/>
   return <>
-    <select className="field mb-4" aria-label={t('Live dashboard')} value={current.dashboard.id} onChange={e=>setSelected(e.target.value)}>
+    <select className="field mb-4" aria-label={t('Live dashboard')} value={current.dashboard.id} onChange={e=>{if(onSelectedChange)onSelectedChange(e.target.value);else setSelected(e.target.value)}}>
       {boards.map(b=><option key={b.dashboard.id} value={b.dashboard.id}>{titlesOf(b,locale)(b.dashboard.title)}</option>)}
     </select>
     <Dashboard board={current} records={records} onRecordSelect={onRecordSelect}/>

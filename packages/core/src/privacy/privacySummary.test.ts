@@ -369,7 +369,7 @@ describe("privacy at a glance", () => {
     // Record Q&A context and what tools answer are sent too.
     expect(en).toContain("record excerpts when you ask about your records");
     expect(en).toContain("the tools offered and what they answer when you let it use tools");
-    expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ko")).toContain("레코드에 대해 물을 때 그 레코드 발췌");
+    expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ko")).toContain("기록에 대해 물을 때 그 기록 발췌");
     expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ko")).toContain("도구 사용을 허용했을 때 제공한 도구와 도구의 응답");
     expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ja")).toContain("レコードについて尋ねるときはそのレコードの抜粋");
     expect(privacySummaryLine(byId["can-leave.provider.claude"]!, "ja")).toContain("ツールの使用を許したときは提示したツールとその回答");
@@ -439,7 +439,7 @@ describe("privacy at a glance", () => {
     // The Korean and Japanese files say the same thing in those languages.
     expect(privacySummaryMarkdown(summary, "ko")).toContain("# 한눈에 보는 프라이버시");
     expect(privacySummaryMarkdown(summary, "ja")).toContain("# プライバシー概要");
-    expect(privacySummaryMarkdown(summary, "ko")).toContain("One DB 레코드: 42개");
+    expect(privacySummaryMarkdown(summary, "ko")).toContain("One DB 기록: 42개");
     expect(privacySummaryMarkdown(summary, "ja")).toContain("One DB のレコード: 42 件");
   });
 
@@ -464,5 +464,13 @@ describe("privacy at a glance", () => {
     expect(md).toContain("No MCP tool server is added and switched on.");
     expect(md).toContain("Solum's own MCP server is off");
     expect(md).toContain("No messenger is connected.");
+  });
+
+  it("uses the Korean glossary words in every summary text", () => {
+    // Records are 기록 and notes are 메모 (docs/i18n.md); messenger 대화 and transcript 대화 content stay as they are.
+    const wrong = Object.entries(PRIVACY_SUMMARY_TEXTS)
+      .filter(([, text]) => /레코드|노트/.test(text.ko))
+      .map(([key]) => key);
+    expect(wrong).toEqual([]);
   });
 });
