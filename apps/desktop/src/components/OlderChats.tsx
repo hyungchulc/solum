@@ -38,7 +38,7 @@ function OlderChatsWindow({ data, incognito, close }: { data: Bootstrap; incogni
   return <Modal title={t('Older chats')} close={close}>
     {/* The list stays, with what was searched for. */}
     <div hidden={!!reading}><ConversationList workspace={data.workspaceDir} forest={data.forestTakes === 'asked'} incognito={incognito}
-      open={id => { from.current = document.activeElement as HTMLElement | null; setReading(id) }}/></div>
+      open={(id, button) => { from.current = button; setReading(id) }}/></div>
     {reading && <ReadChat key={reading} id={reading} data={data} back={() => setReading(undefined)}/>}
   </Modal>
 }

@@ -17,7 +17,8 @@ export function ConversationList({incognito=false,workspace,forest,open}:{
   workspace:string
   /** The user marks which chats go to the Memory Forest. */
   forest:boolean
-  open:(id:string)=>void
+  /** With the button that was pressed, to go back to. */
+  open:(id:string,from:HTMLElement)=>void
 }) {
   const api = useApi()
   const {t,locale} = useI18n()
@@ -84,7 +85,7 @@ export function ConversationList({incognito=false,workspace,forest,open}:{
         <div className="actions"><button className="btn" autoFocus disabled={locked} onClick={()=>setDeleting(undefined)}>{t('Cancel')}</button>
           <button className="btn danger" disabled={locked} onClick={()=>void act(chat.id,()=>api.deleteConversation(chat.id))}>{t('Delete')}</button></div>
       </div> : <>
-        <button className="chat-open" disabled={locked} onClick={()=>open(chat.id)}>
+        <button className="chat-open" disabled={locked} onClick={e=>open(chat.id,e.currentTarget)}>
           <span className="truncate">{chat.title}</span><small>{chat.importedFrom?`${chatOrigins[chat.importedFrom]} · ${dayOf(chat.updatedAt,locale)}`:stamp(chat.updatedAt,locale)}{chat.unsent&&<> · {t('Has a message that was not sent')}</>}</small></button>
         <span className="chat-tools">
           {mark(chat,chat.title)}

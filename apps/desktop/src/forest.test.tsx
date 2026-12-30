@@ -116,4 +116,9 @@ it('lets the user mark chats only for a forest that takes the marked ones, and n
   await click('Bring one into the forest'); expect(api.updateConversation).toHaveBeenLastCalledWith('one',{forest:true})
   await screen.findByRole('button',{name:'Bring no more of two into the forest'})
   await click('Bring no more of two into the forest'); expect(api.updateConversation).toHaveBeenLastCalledWith('two',{forest:false})
+  // The one on Home is no older chat, but this is where it is marked too.
+  cleanup(); api.conversations.mockResolvedValue({conversations:[chat('one'),chat('home')],shared:'home'})
+  render(list(true)); await screen.findByText('one')
+  expect(screen.queryByText('home')).toBeNull(); expect(screen.queryByRole('button',{name:'Delete home'})).toBeNull()
+  await click('Bring The chat on Home into the forest'); expect(api.updateConversation).toHaveBeenLastCalledWith('home',{forest:true})
 })

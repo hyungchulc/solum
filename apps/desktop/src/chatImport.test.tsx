@@ -58,7 +58,7 @@ it('searches, renames, pins and deletes an older chat only after a yes',async()=
   const remove=vi.spyOn(api,'deleteConversation').mockResolvedValue({deleted:true})
   const opened=vi.fn()
   render(<ConversationList workspace="/w" forest={false} open={opened}/>)
-  fireEvent.click(await screen.findByRole('button',{name:/^Archive A/}));expect(opened).toHaveBeenCalledWith('a')
+  fireEvent.click(await screen.findByRole('button',{name:/^Archive A/}));expect(opened).toHaveBeenCalledWith('a',expect.any(HTMLElement))
   await act(async()=>fireEvent.click(button('Pin Archive A')));expect(change).toHaveBeenLastCalledWith('a',{pinned:true})
   await act(async()=>fireEvent.click(await screen.findByRole('button',{name:'Unpin Archive B'})));expect(change).toHaveBeenLastCalledWith('b',{pinned:false})
   fireEvent.click(await screen.findByRole('button',{name:'Rename Archive A'}))
