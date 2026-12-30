@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "captions-overlay",
+  "description": "The captions above other apps hear what the main window sends them, and can do nothing else",
+  "windows": ["captions-overlay"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

@@ -15,6 +15,13 @@ export type PrivacyTag = "local" | "leaves" | "optional";
 /** The screen that shows the details and lets the user change the line. */
 export type PrivacyScreen = "privacy" | "models" | "connections" | "memory" | "storage" | "whatLeaves";
 
+/** The same sentence for each company whose official API is asked with a key of the user's own. */
+const withKey = (company: string, api = "") => ({
+  en: `Solum asks ${company}${api} directly with your own API key when you choose one of its models. The company then gets your message, earlier messages and answers of that chat, workspace notes (memory excerpts and attached file excerpts), record excerpts when you ask about your records, and your standing rules, and bills you for it. The key itself stays in the secure storage of this computer. Used {used} times in the last 30 days.`,
+  ko: `${company}${api} 모델을 고르면 Solum이 직접 입력하신 API 키로 바로 요청합니다. 메시지, 그 채팅의 이전 메시지와 답변, 작업 공간 메모(메모리 발췌와 첨부 파일 발췌), 기록에 대해 물을 때 그 기록 발췌, 사용자의 상시 지침이 그 회사로 가고 비용이 청구됩니다. 키 자체는 이 컴퓨터의 보안 저장소에 있습니다. 최근 30일 동안 {used}회 사용했습니다.`,
+  ja: `${company}${api} のモデルを選ぶと、Solum は入力された API キーで直接リクエストします。メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、常設の指示がその会社に送られ、料金が請求されます。キー自体はこのコンピューターの安全な保管場所にあります。過去 30 日間に {used} 回使いました。`,
+});
+
 /**
  * Fixed sentences of the summary, in every language of the app. Nothing from the user's workspace is ever put
  * into one: placeholders take whole numbers only (counts, sizes, days).
@@ -124,6 +131,10 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "Gemini는 이 컴퓨터에 로그인된 계정으로 agy 명령으로 실행됩니다. 고르면 메시지, 그 채팅의 이전 메시지와 답변, 작업 공간 메모(메모리 발췌와 첨부 파일 발췌), 기록에 대해 물을 때 그 기록 발췌, 도구 사용을 허용했을 때 제공한 도구와 도구의 응답, 사용자의 상시 지침이 제공사로 갑니다. 최근 30일 동안 {used}회 사용했습니다.",
     ja: "Gemini はこのコンピューターでログイン済みのアカウントの agy コマンドとして動きます。選ぶと、メッセージ、そのチャットの以前のメッセージと回答、ワークスペースのノート(メモリの抜粋と添付ファイルの抜粋)、レコードについて尋ねるときはそのレコードの抜粋、ツールの使用を許したときは提示したツールとその回答、ユーザーの常設の指示が提供元に送られます。過去 30 日間に {used} 回使いました。",
   },
+  "leaves.provider.openai-api": withKey("OpenAI"),
+  "leaves.provider.anthropic-api": withKey("Anthropic"),
+  "leaves.provider.xai-api": withKey("xAI"),
+  "leaves.provider.gemini-api": withKey("Google", " (Gemini)"),
   "leaves.ollama.local": {
     en: "Ollama runs models on this computer. Requests to them stay here.",
     ko: "Ollama는 이 컴퓨터에서 모델을 실행합니다. 그 모델로 보내는 요청은 이 컴퓨터에 머뭅니다.",
@@ -193,6 +204,11 @@ export const PRIVACY_SUMMARY_TEXTS = {
     en: "WhatsApp is connected. It reads the chat you chose and sends your answers there.",
     ko: "WhatsApp이 연결되어 있습니다. 고른 대화를 읽고 답변을 그곳으로 보냅니다.",
     ja: "WhatsApp が接続されています。選んだチャットを読み、回答をそこへ送ります。",
+  },
+  "leaves.voice": {
+    en: "Voice input: you have allowed it to use a speech recognition that may send the sound to its maker, such as Apple or Google. Solum itself keeps no sound of it.",
+    ko: "음성 입력: 소리를 Apple이나 Google 같은 제조사에 보낼 수 있는 음성 인식도 쓰도록 허용했습니다. Solum은 그 소리를 저장하지 않습니다.",
+    ja: "音声入力: 音声をAppleやGoogleなどの提供元に送ることがある音声認識の使用を許可しています。Solum はその音声を保存しません。",
   },
   "leaves.web-search": {
     en: "A web search leaves this computer. Solum searches the web only when you ask for it in a chat with Claude or Codex.",
@@ -355,7 +371,8 @@ export interface PrivacySummaryInput {
   messengers: readonly { id: string; enabled: boolean }[];
 }
 
-const PROVIDER_KEYS: Record<string, PrivacyTextKey> = { claude: "leaves.provider.claude", codex: "leaves.provider.codex", grok: "leaves.provider.grok", agy: "leaves.provider.agy" };
+const PROVIDER_KEYS: Record<string, PrivacyTextKey> = { claude: "leaves.provider.claude", codex: "leaves.provider.codex", grok: "leaves.provider.grok", agy: "leaves.provider.agy",
+  "openai-api": "leaves.provider.openai-api", "anthropic-api": "leaves.provider.anthropic-api", "xai-api": "leaves.provider.xai-api", "gemini-api": "leaves.provider.gemini-api" };
 const MESSENGER_KEYS: Record<string, PrivacyTextKey> = {
   imessage: "leaves.messenger.imessage", telegram: "leaves.messenger.telegram", slack: "leaves.messenger.slack", whatsapp: "leaves.messenger.whatsapp",
 };
@@ -459,6 +476,8 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   else for (const id of Object.keys(MESSENGER_KEYS)) {
     if (enabledMessengers.has(id)) add({ id: `can-leave.messenger.${id}`, group: "can-leave", tag: "leaves", key: MESSENGER_KEYS[id]!, screen: "connections" });
   }
+  // Only while it is allowed. Whether the recognition here needs it is known in the app and not in solumd.
+  if (settings.general.voiceElsewhere === true) add({ id: "can-leave.voice", group: "can-leave", tag: "leaves", key: "leaves.voice", setting: "general.voiceElsewhere" });
   add({ id: "can-leave.web-search", group: "can-leave", tag: "optional", key: "leaves.web-search", screen: "models" });
   const strict = settings.privacy.gateStrictness === "strict";
   add({ id: "can-leave.gate", group: "can-leave", tag: "local", key: strict ? "leaves.gate.strict" : "leaves.gate.standard", setting: "privacy.gateStrictness", screen: "privacy" });

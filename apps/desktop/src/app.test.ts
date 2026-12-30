@@ -324,9 +324,27 @@ describe('HIG design contracts', () => {
         if (key === 'separator' || key.startsWith('fill-')) continue
         expect(contrast(rgb(value, canvas), canvas), `${theme} high contrast ${key}`).toBeGreaterThanOrEqual(4.5)
       }
+      // Words in the colors of a state, on the page, on a card, and on the tint of their own that .warning and the like put behind them.
+      const over = (color: readonly number[], share: number, base: readonly number[]) => color.map((channel, index) => channel * share + base[index]! * (1 - share))
+      for (const [name, tint] of [['success-text', 'success'], ['warning-text', 'warning'], ['destructive', undefined]] as const) for (const base of [canvas, elevated]) {
+        const text = rgb(tokens[name], base)
+        expect(contrast(text, base), `${theme} ${name}`).toBeGreaterThanOrEqual(4.5)
+        if (tint) expect(contrast(text, over(rgb(tokens[tint], base), 0.11, base)), `${theme} ${name} on its tint`).toBeGreaterThanOrEqual(4.5)
+      }
+      // --accent-hover on --accent-soft: the records in the calendar.
+      for (const accent of accentColors) for (const base of [canvas, elevated]) {
+        const color = rgb(resolveTokens(theme, accent).accent, base), mix = theme === 'dark' ? [255, 255, 255] : [0, 0, 0]
+        expect(contrast(over(mix, 0.12, color), over(color, 0.12, base)), `${theme} ${accent} on its tint`).toBeGreaterThanOrEqual(4.5)
+      }
       expect(contrast(rgb(highContrastTokens[theme]['label-tertiary'], canvas), canvas)).toBeGreaterThan(contrast(rgb(tokens['label-tertiary'], canvas), canvas))
       expect(contrast(rgb(highContrastTokens[theme]['label-secondary'], canvas), canvas)).toBeGreaterThan(contrast(rgb(tokens['label-secondary'], canvas), canvas))
     }
+  })
+
+  it('writes words in the text variant of a state color, and never in the brighter one for dots and bars', () => {
+    expect(css).toContain('--color-success: var(--success-text); --color-warning: var(--warning-text);')
+    expect(css.match(/(?<![-\w])color: ?var\(--(?:status-)?(?:success|warning)\)/g)).toEqual(['color:var(--warning)']) // .recovery-status svg
+    expect(source('./components/OneDbView.tsx')).not.toMatch(/bg-accent-soft[^"]* text-accent"/)
   })
 
   it('clears the settings backdrop blur when transparency is reduced, after the default rule that sets it, with the prefixed declaration first', () => {
@@ -405,6 +423,22 @@ describe('HIG design contracts', () => {
     }
   })
 
+  it('keeps whole words in every table, names of views whole and choices readable (#326)', () => {
+    const rule = (selector: string) => css.split('\n').filter(line => line.trimStart().startsWith(selector + ' {')).join(' ')
+    // `anywhere` lets a column shrink to one letter, also when another column has all the room. `break-word` does not.
+    expect(rule('th, td')).toContain('overflow-wrap: break-word')
+    expect(css.match(/^[^\n{]*\b(?:td|th|table)\b(?! \.muted)[^\n{]*\{[^}]*anywhere/gm) ?? []).toEqual([])
+    // A wide table then scrolls in its wrapper and never widens the page.
+    expect(css).toMatch(/\.table-wrap \{ overflow-x: auto; \}/)
+    expect(css).toMatch(/\.markdown-table \{ overflow-x: auto; \}/)
+    for (const file of readdirSync(resolve(sourceDir, 'components')).filter(name => name.endsWith('.tsx'))) {
+      for (const [, before] of source('./components/' + file).matchAll(/([\s\S]{0,160})<table\b/g)) expect(before, file).toMatch(/table-wrap|markdown-table|places\.map/)
+    }
+    expect(rule('.toolbar-heading h1')).toContain('flex-shrink: 0')
+    expect(css).toMatch(/@supports \(field-sizing: content\) \{\s*:is\(\.composer,\.timeline-conversation-compose\) \.home-model-controls \.model-picker \{ field-sizing:content; max-inline-size:100%; \}/)
+    expect(css).toContain('[data-macos-overlay="true"] .timeline > .timeline-header { padding-left: 88px; }')
+  })
+
   it('integrates native traffic lights in the Tauri window', () => {
     const config = JSON.parse(source('../src-tauri/tauri.conf.json'))
     const capability = JSON.parse(source('../src-tauri/capabilities/default.json'))
@@ -418,8 +452,21 @@ describe('HIG design contracts', () => {
     expect(source('./App.tsx')).toContain('pt-9')
   })
 
+  it('lets the timeline window hear that it closes, and nothing more', () => {
+    const capability = JSON.parse(source('../src-tauri/capabilities/timeline.json'))
+    const native = source('../src-tauri/src/native_timeline.rs')
+    expect(native).toContain(`pub const LABEL: &str = "${capability.windows[0]}"`)
+    // The shell asks the hidden window to save its draft with this event, and waits only a short time for the answer.
+    expect(native).toContain('emit_to(LABEL, "solum:timeline-before-close"')
+    expect(source('./components/TimelineConversation.tsx')).toContain("listen<number>('solum:timeline-before-close'")
+    expect(capability.windows).toEqual(['native-timeline'])
+    expect(capability.permissions).toEqual(['core:event:allow-listen', 'core:event:allow-unlisten'])
+  })
+
   it('lets a clicked system notification bring the main window forward', () => {
     const capability = JSON.parse(source('../src-tauri/capabilities/default.json'))
+    // Without these two the plugin refuses the click listener, and nobody hears of a click (#503).
+    for (const permission of ['notification:allow-register-listener', 'notification:allow-remove-listener']) expect(capability.permissions).toContain(permission)
     // Clicking a notice in the OS brings Solum forward, even when closing the window hid it (#77).
     for (const permission of ['core:window:allow-show', 'core:window:allow-unminimize', 'core:window:allow-set-focus']) {
       expect(capability.permissions).toContain(permission)
@@ -465,6 +512,9 @@ beforeEach(() => {
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'calendars').mockResolvedValue({accounts:[]})
+  vi.spyOn(api, 'appleContacts').mockResolvedValue({status:{supported:false,state:'not-asked',on:false,running:false}})
+  vi.spyOn(api, 'appleMail').mockResolvedValue({status:{supported:false,state:'not-asked',on:false,chosen:[],running:false}})
+  vi.spyOn(api, 'appleNotes').mockResolvedValue({status:{supported:false,state:'not-asked',chosen:[],running:false}})
   vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: { clis: [], items: [], found: [], choices: { sync: true, out: [] } } })
@@ -924,7 +974,7 @@ describe('desktop workflow preservation', () => {
     const probe=vi.spyOn(api,'probeCliCapability').mockResolvedValue({results:[{agentId:'claude',status:'ok',version:'2.1.197',capabilities:{flags:['--permission-mode'],accepts:['auto']},invalidated:true,previousMode:'auto',currentMode:'manual'}]})
     render(h(SecurityView,{data:fixture(),refresh}))
     expect(probe).not.toHaveBeenCalled();expect(history).not.toHaveBeenCalled()
-    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'CLI capability checks'}))})
+    await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'What command-line programs may do'}))})
     expect(history).toHaveBeenCalledWith(expect.any(AbortSignal));expect(probe).not.toHaveBeenCalled()
     await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Check CLI capabilities'}))})
     expect(probe).toHaveBeenCalledExactlyOnceWith('claude',expect.any(AbortSignal))
@@ -1032,6 +1082,16 @@ describe('desktop workflow preservation', () => {
     next();done()
     await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
     expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true},models:{routingMode:'manual',defaultProvider:'claude'}})
+  })
+
+  it('keeps an exact version that is the default, and shows its program as the chosen one', async () => {
+    const data=unset('claude','codex')
+    data.homeModels=[...data.models,{...data.models[1],id:'claude/opus',name:'Claude Opus',provider:'claude',model:'opus'}]
+    const {settings,close}=first(data,[],{defaultModel:'claude/opus'})
+    expect(tile(/^Claude/).checked).toBe(true);expect(tile(/^Codex/).checked).toBe(false)
+    next();done()
+    await waitFor(()=>expect(close).toHaveBeenCalledOnce())
+    expect(settings.mock.calls[0][0]).not.toHaveProperty('models')
   })
 
   it('starts with Auto when more than one AI is signed in', async () => {
@@ -1310,6 +1370,8 @@ describe('redesign regression cases', () => {
     const add = vi.spyOn(api, 'addMemoryPlugin').mockResolvedValue({ kind: 'custom:mail', status: { ...data.memoryStatuses[2], kind: 'custom:mail', name: 'Mail' } })
     const remove = vi.spyOn(api, 'removeMemoryPlugin').mockResolvedValue({ removed: 'custom:notes' })
     const migrate = vi.spyOn(api, 'migrate').mockResolvedValue({ migrated: 3, from: 'memory-forest', to: 'custom:notes' })
+    const lookAt = vi.spyOn(api, 'lookAtMemoryPlugin').mockResolvedValue({ id: 'mail', name: 'Mail', digest: 'seen', about: { search: 'unknown', pages: 'edit', links: true, copy: true, keeps: 'unknown', outside: { says: 'Everything goes to mail.example.' } } })
+    const preview = vi.spyOn(api, 'previewMigration').mockResolvedValue({ pages: 5, same: 2, renamed: 1, digest: 'pages' })
     const { rerender } = render(h(MemoryManagement, { data, refresh }))
     openMemoryManagement()
     const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
@@ -1318,14 +1380,22 @@ describe('redesign regression cases', () => {
     expect(screen.queryByLabelText('Existing folder of My notes')).toBeNull()
     fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: ' /plugins/mail ' } }); await click('Add')
     expect(screen.getByText(/A plugin is a program/)).toBeTruthy()
+    // What it says of itself stands there before the yes, and what it does not say as well.
+    expect(within(screen.getByRole('list', { name: 'What Mail can do' })).getAllByRole('listitem').slice(4).map(item => item.textContent)).toEqual(['How long: not known.', 'What leaves this computer, in its own words: Everything goes to mail.example.'])
+    expect(lookAt).toHaveBeenCalledExactlyOnceWith('/plugins/mail')
     expect(add).not.toHaveBeenCalled()
     fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/plugins/other' } })
     expect(screen.queryByRole('button', { name: 'Run and add' })).toBeNull()
     fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/plugins/mail' } }); await click('Add'); await click('Run and add')
-    expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail', undefined)
+    expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail', undefined, 'seen')
     expect(screen.getByRole('status').textContent).toBe('Mail is ready. Switch to it when you want to use it.')
     fireEvent.change(screen.getByLabelText('Copy to'), { target: { value: 'custom:notes' } }); await click('Copy pages')
-    expect(migrate).toHaveBeenCalledWith('memory-forest', 'custom:notes')
+    expect(preview).toHaveBeenCalledExactlyOnceWith('memory-forest', 'custom:notes')
+    expect(screen.getByRole('group', { name: 'What copying would do' }).textContent).toContain('From Memory Forest to My notes. New pages: 3. There already with the same text: 2.')
+    await click('Cancel'); expect(screen.queryByRole('group', { name: 'What copying would do' })).toBeNull()
+    expect(migrate).not.toHaveBeenCalled()
+    await click('Copy pages'); await click('Copy now')
+    expect(migrate).toHaveBeenCalledExactlyOnceWith('memory-forest', 'custom:notes', 'pages')
     await click('Remove My notes'); expect(remove).not.toHaveBeenCalled(); await click('Remove')
     expect(remove).toHaveBeenCalledExactlyOnceWith('custom:notes')
     rerender(h(MemoryManagement, { data: { ...data, activeMemorySystem: 'custom:notes' }, refresh }))
@@ -1344,7 +1414,7 @@ describe('redesign regression cases', () => {
     expect(screen.getByText('/b')).toBeTruthy()
     refresh.mockClear()
     await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Load again' })[0]) })
-    expect(add).toHaveBeenCalledExactlyOnceWith('/moved/a', 'custom:a')
+    expect(add).toHaveBeenCalledExactlyOnceWith('/moved/a', 'custom:a', undefined)
     expect(screen.getByRole('alert').textContent).toBe('Nothing was run.')
     expect(refresh).toHaveBeenCalledOnce()
   })
@@ -1635,14 +1705,15 @@ describe('runtime localization', () => {
       render(h(MemoryManagement,{data,refresh}))
       openMemoryManagement()
       fireEvent.change(screen.getByLabelText('Plugin folder'),{target:{value:'/plugins/mail'}})
-      fireEvent.click(screen.getByRole('button',{name:'Add'}))
+      vi.spyOn(api,'lookAtMemoryPlugin').mockResolvedValue({id:'mail',name:'Mail',digest:'seen',about:{search:'unknown',pages:'edit',links:true,copy:true,keeps:'unknown',outside:'unknown'}})
+      await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Add'})))
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Run and add'})))
       expect(screen.getByRole('status').textContent).toBe('My English Notes is ready. Switch to it when you want to use it.')
       act(()=>initializeI18n().setPreference('ko'))
       expect(screen.getByRole('status').textContent).toBe('My English Notes을(를) 사용할 수 있습니다. 쓰려면 전환하세요.')
       act(()=>initializeI18n().setPreference('en'))
       expect(screen.getByRole('status').textContent).toBe('My English Notes is ready. Switch to it when you want to use it.')
-      expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail',undefined)
+      expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail',undefined,'seen')
     } finally { act(()=>initializeI18n().setPreference('en')) }
   })
 

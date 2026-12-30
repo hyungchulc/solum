@@ -10,7 +10,7 @@ A backup is a folder named `solum-backup-` and its date, in the folder that you 
 
 | In it | Not in it |
 | --- | --- |
-| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the items in the macOS keychain, Linux Secret Service keyring or Windows Credential Manager, with their `.solum-keychain` / `.solum-keyring` index and sealed files), secrets and sign-ins of MCP servers (`credentials-mcp/`), addresses and passwords of calendars (`credentials-calendar/`), the key of a [sync folder](sync.md) (`credentials-sync/`) |
+| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the items in the macOS keychain, Linux Secret Service keyring or Windows Credential Manager, with their `.solum-keychain` / `.solum-keyring` index and sealed files), secrets and sign-ins of MCP servers (`credentials-mcp/`), addresses and passwords of calendars (`credentials-calendar/`), your own [API keys](security.md#models) (`credentials-models/`), the key of a [sync folder](sync.md) (`credentials-sync/`) |
 | `uploads/`: the files that the database lists | Files in `uploads/` that nothing lists |
 | `memory-forest/`, `llm-wiki/`, `memory-plugins/`: memory in the workspace | Memory folders elsewhere and the code of plugins. `manifest.json` says where they are. Back them up on their own |
 | The list of extensions with the files of the skills, in `solum.db` | Copies of the settings files of CLIs (`config-copies/`) and of skills that others had made (`skill-copies/`) |
@@ -110,6 +110,7 @@ Some things are changed on purpose:
 - **MCP servers** are off. When you turn one on, its tools allow no more than they did in this workspace: a tool that was off here stays off, and every other one asks first, also one that you had allowed to go without a question. The tools of a server that this workspace did not have are all off. A sign-in stays as it is here: signed in, or signed out. For a server that only the backup has, sign in again.
 - **Settings** never allow more than they did here, see [below](#settings-after-a-restore).
 - **Chats** that are in both keep the model that they have now, or Solum on this computer if the backup had that. One that stays on this computer now goes on doing so.
+- **Saved cases of Answer Eval** keep the model that you picked only when this workspace has the same case: the same question, the same right answer and the same model. One that was edited, set to another model or deleted since the backup, and every case when the earlier database cannot be read, is answered by Solum on this computer until you pick a model for it again. Their results come back as they were.
 - **Rules about what may be done** that allow something are gone, and Solum asks again. Refusals stay, those of the backup and those of now. What an agent over MCP wanted to change then is gone. See [permissions](permissions.md).
 - **Project profiles** that this workspace has, and the folders that they are for, stay as they are now. One that only the backup has comes back for no folder. The default profile is the one of now. No screen shows them yet.
 - **What models have cost** since the backup still counts for your budget and limits. What their programs have last reported about the limits of your accounts stays as it is known here.
@@ -127,6 +128,7 @@ A restore is no new yes. What you have switched off or narrowed since the backup
 
 | Setting | After a restore |
 | --- | --- |
+| The user's own jobs in the Scheduler | They come back as they were in the backup, and all of them are off until you switch each one on |
 | Access for agents (MCP, also over HTTP), the bridge for Tailscale, capture, captures into memory, the exact words of what was sent, the scheduler, going on with the next model after a limit | On only if it is on in both |
 | Execution Gate, flags for suspicious directives, skipping password fields, removing keys and passwords from captures | Strict, or on, if it is in one of them |
 | Excluded apps, notification apps and keywords | Those of both |

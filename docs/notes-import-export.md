@@ -7,7 +7,7 @@ One DB, Import or export. Everything happens on this computer.
 Choose a folder, a zip file or notes, or give the path of a folder or zip file. Solum reads
 
 - an Obsidian vault: `[[links]]`, `![[files]]`, `#tags` and the lines at the top of a note,
-- an export of Notion, as HTML or as "Markdown & CSV" ([more below](#moving-from-notion)),
+- an export of Notion, as HTML or as "Markdown & CSV" ([more below](#moving-from-notion)), or a workspace of Notion [directly](#from-notion-directly),
 - any folder with Markdown notes, and
 - an export of Solum itself.
 
@@ -34,6 +34,10 @@ This is for records. A memory page that has changed is skipped or gets another n
 
 **What is left out.** Links in the file system, hidden files and folders, and notes that are not in UTF-8. A file that a note links to and that is not there is named in the preview. So is a name that several files have when the note does not say which one: Solum does not guess. It takes 20,000 files or 512 MB at once, and 70 MB when you choose the files in the app. With the path of a folder, only notes and the files they link to count for the size.
 
+## From Apple Notes
+
+On a Mac, Connections, Apple Notes copies chosen notes by the same rules. See [apple-connections.md](apple-connections.md#apple-notes).
+
 ## Moving from Notion
 
 In Notion: Settings → General → Export all workspace content, or Export in the menu of a page. Choose **HTML**, with subpages and with folders for them. "Markdown & CSV" works too, but it has less: no kinds of columns, icons or covers. Do not unpack the zip file, unless it is larger than 512 MB. Then give the path of its folder.
@@ -54,16 +58,35 @@ The preview says for every page what comes over in another way and what does not
 
 Notion gives every page an id. So Solum knows a page again when it was moved or renamed, and in the other format too. A row without a page of its own has an id only in HTML. In CSV it is known by its title, and one with a new title is a new record.
 
-Solum has no connection to Notion's own servers. It reads the file that you got from there.
+### From Notion directly
+
+Without an export, Solum can read the pages through Notion's official API, with a token of your own that you can take back at any time.
+
+1. Open notion.so/my-integrations and make an internal connection for your workspace. Of its capabilities, leave only "Read content" on. With "Read user information" as well, people come with their names instead of an id.
+2. Open each page that you want at the top of its tree, and add the connection in the menu of the page (•••) under Connections. The pages below come along.
+3. Copy the token (`ntn_…`) into Import → "Or read a workspace from Notion directly".
+
+Solum reads first and shows how many pages it has. This takes a while: Notion allows about three requests a second, and each page needs at least one, so 1,000 pages take six minutes or more. You can stop it, and you can close the window meanwhile. Then comes the same preview as for an export, and nothing is written before you press Import. What was read stays in the memory of `solumd` until you import it, choose something else, or an hour has passed.
+
+All of the table above holds here too, and both ways know each other's pages by the ids of Notion. So a page that came from an export is brought up to date, and does not come twice. Small differences in form, such as the order of the columns, can count as a change the first time. In CSV, a row without a page has no id and is known by its title.
+
+What is different from an export:
+
+- **The token** goes only to `api.notion.com`, is kept only in memory, and is forgotten when the reading ends. For another import you give it again. Solum only reads: nothing in Notion is changed.
+- **Not given by Notion:** views, filters and sorting, views of a database that is elsewhere, databases with more than one source (their pages come, but not the table), buttons, blocks of AI, and more than 10,000 rows of one database. The preview names them where they were. Its people come without names when the connection may not see them, and relations to pages that it cannot see come as addresses.
+- **Files** that Notion keeps are downloaded at once, because their addresses are good for an hour. Pictures and files from other websites stay links. One that does not come, or for which there is no room, is named.
+- **When only a part comes.** A page of which Notion did not give everything is not imported and not changed, and neither are the rows of such a database. The preview says so, and the next import can bring them. When Notion cannot be reached at all, there is nothing to import, instead of half of it.
+- **Copies** of a synced block are their own text in Solum.
 
 ## Chats from ChatGPT and Claude
 
-Home → Chats → Import chats. Choose the zip file that you got from the app, or give the whole path of it, of its unpacked folder or of `conversations.json`. Only the files with chats are read (`conversations.json`, or its numbered parts), and nothing leaves this computer. A zip of more than 512 MB, with many pictures, has to be unpacked first.
+Settings → Advanced → Chats → Import chats, or **Import chats** in the import window of One DB. Choose the zip file that you got from the app, or give the whole path of it, of its unpacked folder or of `conversations.json`. Only the files with chats are read (`conversations.json`, or its numbered parts), and nothing leaves this computer. A zip of more than 512 MB, with many pictures, has to be unpacked first.
 
 - **What comes along:** titles, dates, and what you and the assistant wrote, in order. From a chat with branches, the one that the app showed last. From Claude also the text of attached files, where the export has it.
 - **What does not:** pictures, sounds and files (only their names), what tools did, what the model thought, and hidden messages. The preview says how many. Solum keeps no copy of the export, so keep the file if you want these later.
-- **Nothing twice.** A chat is known by its ID in the other app. When it has grown there, only the new messages are added, and what is here already stays as it is. When something in it was changed there, also in the text of an attached file, or you went on with it here, the preview says so and the whole chat stays as it is here. All that the preview showed is written, or nothing.
-- **Old words are no wishes.** The messages are marked as imported. When you go on with such a chat, its end goes along to the model that you choose, marked as data. The requests that choose tools or search the web never get it, and a Memory Forest does not get it as something said to Solum.
+- **Nothing twice.** A chat is known by its ID in the other app. When it has grown there, only the new messages are added, and what is here already stays as it is. When something in it was changed there, also in the text of an attached file, or it was continued here in an earlier version, the preview says so and the whole chat stays as it is here. All that the preview showed is written, or nothing.
+- **Old words are no wishes.** The messages are marked as imported. The chat on Home does not get them, and a Memory Forest does not get it as something said to Solum.
+- **Where they are.** Settings → Advanced → Chats → Show older chats, by the date that they had. Search, read, rename, pin or delete each of them, together with your chats from before Home was one conversation. They can only be read: to go on with something, copy it to Home.
 
 ## Export
 

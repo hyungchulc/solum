@@ -1,10 +1,21 @@
 /**
  * Runs inside the process of a plugin, before and around its code. It turns the messages of solumd into calls of the plugin, and the
- * calls of the plugin into messages. It is a text for `node --eval`, so that the process needs to read no file of Solum. Nothing here
- * protects Solum: the plugin could change all of it, so solumd checks whatever comes out.
+ * calls of the plugin into messages. It is a text for `node --eval`, so that the process needs to read no file of Solum. The plugin could
+ * change what stands here, so solumd checks whatever comes out. Only the first lines protect Solum, and they count because they run
+ * before the plugin: the permission model has no rule for signals, so the functions that send them are taken away for good. Another
+ * way to them, `process.binding`, is one that the model refuses. `enforcement.ts` tries all of it before any plugin runs.
  */
 export const RUNNER = String.raw`
 import { createInterface } from "node:readline";
+import { syncBuiltinESMExports } from "node:module";
+import os from "node:os";
+import v8 from "node:v8";
+const refuse = () => { throw Object.assign(new Error("Solum does not let a plugin do this."), { code: "ERR_ACCESS_DENIED" }); };
+// Signals and priorities reach other programs of the user, and SIGUSR1 opens the inspector of solumd. The flags of V8 lift its own limits.
+for (const [owner, names] of [[process, ["kill", "_kill", "_debugProcess", "_debugEnd"]], [os, ["setPriority"]], [v8, ["setFlagsFromString"]]])
+  for (const name of names) if (name in owner) Object.defineProperty(owner, name, { value: refuse, enumerable: true, writable: false, configurable: false });
+// For those who import them by name.
+syncBuiltinESMExports();
 const [entry, dataDir, version] = process.argv.slice(-3);
 const write = process.stdout.write.bind(process.stdout);
 // What the plugin prints is for its author, and no message.
@@ -35,6 +46,7 @@ const plugin = (await import(entry)).default;
 const work = {
   "command.run": ({ id }) => [own(plugin?.commands, id), (run) => run(solum)],
   "panel.open": ({ id }) => [own(plugin?.panels, id)?.open, (open) => open.call(own(plugin.panels, id), solum)],
+  "job.run": ({ id }) => [own(plugin?.jobs, id), (run) => run(solum)],
   "panel.action": ({ id, action }) => [own(plugin?.panels, id)?.action, (act) => act.call(own(plugin.panels, id), solum, action)],
 };
 const lines = createInterface({ input: process.stdin });

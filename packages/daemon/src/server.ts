@@ -68,7 +68,7 @@ function shutdown() {
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
+  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
   // Only the port of a public address makes it wait for longer: the next program there would get what agents send.
   const late = () => { if (!ctx?.inboxServer.mustStay) exitDaemon(1); clearTimeout(deadline); deadline = setTimeout(late, 200); };
   let deadline = setTimeout(late, 3000);
@@ -147,9 +147,10 @@ try {
         stopCalendars=startCalendars(live.calendars);
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
         // Device sync remains disabled in the grouped product; no background timer is installed.
-        // Nothing of the inbox opens by itself: it waits for the user's press. The address of Tailscale Funnel is not opened again either.
+        // The inbox opens again only as the user has opened it by a press, and with it the address of Tailscale Funnel that they said yes to.
         // The door for devices comes second, so it cannot take a port that a public address of the inbox still leads to.
         const inboxStarted=live.inboxServer.start().catch((error:Error)=>console.error(error));
+        void inboxStarted.then(()=>live.inboxServer.status().open?live.funnel.resume():undefined).catch((error:Error)=>console.error(error));
         void inboxStarted.then(()=>live.deviceServer.start());
       };
       if(managed)stopSetupWatch=afterManagedSetup(()=>managedSetupReady(live.db),start);

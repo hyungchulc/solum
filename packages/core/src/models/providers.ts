@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,6 +9,8 @@ import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type Sol
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
+import { API_VENDORS, apiChoice } from "./apiVendors.js";
+import type { CliStart, CliTurn } from "./cliStart.js";
 import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } from "./namedChoices.js";
 import { parseOllamaTags } from "./ollamaInventory.js";
 import {findExecutable,catalogIdentity,type CatalogIdentity} from "./catalogProcess.js";
@@ -58,6 +61,8 @@ export class ModelError extends Error {
   unsent?: true;
   /** The service itself said this, so it was reached. */
   answered?: true;
+  /** It went out and may have been answered, and nobody can tell. So Solum neither repeats it nor gives it to another model by itself. */
+  uncertain?: true;
   /** What it cost all the same, where the provider has said so. */
   usage?: ModelAnswer["usage"];
   /** What the program said about its limits before it gave up. */
@@ -147,6 +152,11 @@ interface CliProvider {
    * names everything it has, for a program that has one. Without it, nothing counts either.
    */
   tools?: { args(args: string[], server: ToolServer): string[]; files?(server: ToolServer): Record<string, string>; env?: Record<string, string>; lists?(event: Json): boolean; stray(event: Json, server: ToolServer): string | undefined };
+  /**
+   * For a start that the user lets do more, see `CliStart`: which of `args` keep it locked down, each as it stands there, and where the
+   * flags of the choice take their place. Whatever else is in `args` stays. Missing for a program that never gets more.
+   */
+  raise?: { out: readonly (readonly string[])[]; at?: number };
   /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
   parse(stdout: string): ModelAnswer | null;
   /** What the output says about limits. A form that is not known gives nothing. `began` is when the command was started. */
@@ -174,6 +184,18 @@ function parseJson(text: string): Json | null {
     return null;
   }
 }
+
+/** One that is not there would leave two rules for one thing, so then nothing starts. */
+function without(args: readonly string[], groups: readonly (readonly string[])[]): string[] {
+  const left = [...args];
+  for (const group of groups) {
+    const at = left.findIndex((_, index) => group.every((arg, offset) => left[index + offset] === arg));
+    if (at < 0) throw new Error(`The arguments no longer have ${group[0]}.`);
+    left.splice(at, group.length);
+  }
+  return left;
+}
+const setting = (name: string) => ["-c", name];
 
 const eventsOf = (stdout: string) => stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
 
@@ -241,6 +263,8 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
         return used.map(String).find((name: string) => !isOurs(name));
       },
     },
+    // Without the user's own setup, servers and commands, as always.
+    raise: { out: [["--tools", ""], ["--permission-mode", "dontAsk"]] },
     // The default keeps retrying for minutes, also when the sign-in is wrong.
     env: { CLAUDE_CODE_MAX_RETRIES: "2" },
     // The documented switches for keeping no transcript, no history of prompts and no memory of its own.
@@ -307,6 +331,8 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
         return item?.type === "mcp_tool_call" && item.server === name ? undefined : [item?.type, item?.server, item?.tool].filter(Boolean).join(" ");
       },
     },
+    // Its shell and its files. The web, its apps, plugins, hooks and the rest stay off. The last argument stands for its input.
+    raise: { out: [["--sandbox", "read-only"], ...["shell_tool", "unified_exec", "view_image"].map((feature) => setting(`features.${feature}=false`))], at: -1 },
     parse(stdout) {
       const events = eventsOf(stdout);
       const done = events.findLast((event) => event.type === "turn.completed");
@@ -384,6 +410,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     signInStatus: ["login", "--status"],
     input: ({ system, prompt }) => `${JSON.stringify({ event: "user", message: { content: `${system}\n\n${prompt}` } })}\n`,
     web: { args: (args) => args, words: () => [] },
+    raise: { out: [["--sandbox"], ["--settings", AGY_NO_TOOLS]] },
     parse(stdout) {
       const events = eventsOf(stdout);
       const result = events.findLast((event) => event.event === "result")?.result ?? parseJson(stdout.trim());
@@ -484,6 +511,8 @@ export interface CallOptions {
   check?: (to: Destination) => void;
   /** It belongs to an incognito chat, so the logs get only their minimum. See `IncognitoChats`. A session asks for that by itself. */
   incognito?: boolean;
+  /** The user has sent this in the chat just now, so what they let the program do counts. Everything else starts it locked down. */
+  turn?: CliTurn;
 }
 
 /** A model, and where a request to it goes. */
@@ -493,8 +522,9 @@ export interface Destination {
 }
 
 /** Of one call. `once` is for a request that Solum may send again itself: the command must not, so that a failure can be proof. */
-export interface AskOptions extends Omit<CallOptions, "check"> {
+export interface AskOptions extends Omit<CallOptions, "check" | "turn"> {
   check?: () => void;
+  start?: CliStart;
   once?: boolean;
   /** The selected model must still be positively verified on this computer immediately before the call. */
   localOnly?: boolean;
@@ -515,6 +545,15 @@ function environment({ env, sealed, lockEnv }: CliProvider, cwd: string, onceEnv
     ...sealed.env(cwd),
   };
 }
+
+function raisedArgs({ args, raise }: CliProvider, more: readonly string[]): string[] {
+  if (!raise) throw new Error("This program never gets more than Manual.");
+  const left = without(args, raise.out);
+  return left.toSpliced(raise.at ?? left.length, 0, ...more);
+}
+
+/** A program that can run commands can read its environment. What is only for solumd is none of its business. */
+const withoutOurs = (env: NodeJS.ProcessEnv) => Object.fromEntries(Object.entries(env).filter(([name]) => !/^SOLUM_/i.test(name)));
 
 /** How long a stopped program has to end by itself. OpenCode gives its own server three seconds of them. */
 const STOP_MS = 5000;
@@ -619,7 +658,7 @@ async function clearLeftovers(): Promise<void> {
 const LOOPBACK = "127.0.0.1";
 const direct = (env: NodeJS.ProcessEnv) => Object.fromEntries(["NO_PROXY", "no_proxy"].map((name) => [name, [env[name] ?? env.NO_PROXY ?? env.no_proxy, LOOPBACK].filter(Boolean).join(",")]));
 
-async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"], namedMetadataProvider?: "claude" | "agy"): Promise<ModelAnswer> {
+async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"], namedMetadataProvider?: "claude" | "agy", start?: CliStart): Promise<ModelAnswer> {
   const { tools } = request;
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
@@ -632,6 +671,12 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     // A listed AGY slug already specifies any model-level effort; never
     // add an independent flag that could silently select another variant.
     if(command==="agy"&&request.effort)throw Object.assign(told(ModelError,"The selected Antigravity model already specifies its listed mode. No request was sent."),{unsent:true as const});
+  }
+  if (start && provider.raise && !tools && !request.web) {
+    const seen = await start.measure(path, signal);
+    // What was measured is what starts, and not whatever is found under that name by then.
+    if (seen && metadata && seen.key !== metadata.key) throw Object.assign(told(ModelError, "The model executable changed after catalog verification. No request was sent."), { unsent: true as const });
+    if (seen) ({ executable } = metadata = seen);
   }
   await clearLeftovers();
   const cwd = await mkdtemp(join(tmpdir(), `${RUN_FOLDER}${process.pid}-`));
@@ -647,17 +692,24 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     if(metadata&&(await catalogIdentity(path))?.key!==metadata.key)throw Object.assign(told(ModelError,"The model executable changed after catalog verification. No request was sent."),{unsent:true as const});
     // From here to the start nothing waits, so one that was stopped by now, or by the check itself, never starts.
     signal.throwIfAborted();
+    start?.decide();
     check();
     signal.throwIfAborted();
+    const raised = start?.raised;
+    if (raised) {
+      request = { ...request, system: start.system(request.system) };
+      if (provider.systemFile) writeFileSync(join(cwd, SYSTEM_FILE), request.system);
+      start.start(cwd);
+    }
     began = new Date();
     // After the first argument, because the last argument of Codex stands for its input. Each provider starts with one that takes no value.
-    const base = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web!.args(provider.args) : provider.args;
+    const base = tools ? provider.tools!.args(provider.args, tools) : request.web ? provider.web!.args(provider.args) : raised ? raisedArgs(provider, raised.args) : provider.args;
     const chosen = model ?? request.model;
     const args = base.toSpliced(1, 0, ...(request.effort ? provider.effort(request.effort) : []), ...(chosen && provider.model ? provider.model(chosen) : []), ...(request.serviceTier==="fast"?["-c",'service_tier="fast"']:[]));
     const extra = tools ? { ...provider.tools?.env, ...direct(process.env), [TOKEN]: tools.token } : undefined;
     let seen = 0;
     const { code, stderr } = await runProgram(executable, args, {
-      cwd, env: environment(provider, cwd, once?.env, extra), input: provider.input(request), signal,
+      cwd, env: raised ? withoutOurs(environment(provider, cwd, once?.env)) : environment(provider, cwd, once?.env, extra), input: provider.input(request), signal,
       read: (chunk) => {
         if ((stdout += chunk).length > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped.");
         if (!tools) return;
@@ -667,6 +719,7 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
         if (stray) throw told(ModelError, "It has another tool than those of Solum ({tool}), so it was stopped and nothing of its work was kept.", { tool: stray.slice(0, 80) });
       },
     });
+    if (start) start.exitCode = code;
     const events = eventsOf(stdout);
     limits = provider.limits(events, began, new Date());
     const hit = hitLimit(limits);
@@ -762,7 +815,7 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
 /** Codes of a connection that nobody has taken, so nothing went over it. */
 const NO_CONNECTION = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "EHOSTDOWN", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
 
-const wasUnsent = (error: unknown) => {
+export const wasUnsent = (error: unknown) => {
   const { unsent, cause: { code = "", syscall = "connect" } = {} } = error as { unsent?: true; cause?: { code?: string; syscall?: string } };
   // A connection that was there can lose its route too.
   return unsent === true || (NO_CONNECTION.has(code) && ["connect", "getaddrinfo"].includes(syscall));
@@ -776,10 +829,10 @@ export const OLLAMA_PREFIX = "ollama/";
 
 /** Whether askModel knows how to run this model. It may still not be installed. "ollama" and "opencode" stand for all of their models. */
 export const canAsk = (modelId: string) =>
-  runnerOf(modelId) !== undefined || Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
+  runnerOf(modelId) !== undefined || apiChoice(modelId) !== undefined || Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
 /** Whether an incognito chat may go to this model. Ollama has no history of its API, only a log. */
-export const forgets = (modelId: string) => !Object.hasOwn(CLI_PROVIDERS, modelId) || FORGETTING_CLIS.includes(modelId);
+export const forgets = (modelId: string) => !Object.hasOwn(CLI_PROVIDERS, providerOfChoice(modelId)) || FORGETTING_CLIS.includes(providerOfChoice(modelId));
 
 /** How long a model can be told to think. Empty for one that has no such choice. */
 export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]!.efforts ?? ["low", "medium", "high"] : [];
@@ -799,7 +852,7 @@ export const canUseTools = (modelId: string) => CLI_PROVIDERS[providerOfChoice(m
 export async function askModel(
   modelId: string,
   request: ModelRequest,
-  { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false }: AskOptions = {},
+  { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false, start }: AskOptions = {},
 ): Promise<ModelAnswer> {
   const exact=namedChoice(modelId);
   // Command help/metadata and ordinary account status are not isolation proof.
@@ -826,7 +879,7 @@ export async function askModel(
   if (request.tools && !cli?.tools) throw new TypeError("This model cannot use tools here.");
   const name = cli?.name ?? "Ollama";
   const timeout = AbortSignal.timeout(timeoutMs);
-  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const combined = AbortSignal.any([timeout, ...(signal ? [signal] : []), ...(start ? [start.signal] : [])]);
   let refused: { error: unknown } | undefined, out = false;
   const check = () => {
     try { mayGo?.(); } catch (error) { refused = { error }; throw error; }
@@ -835,7 +888,7 @@ export async function askModel(
   try {
     if (localOnly && runner) throw told(ModelError, "It does not run on this computer.");
     return runner
-      ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined)
+      ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"?exact.provider:undefined, start)
       : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly);
   } catch (error) {
     // Not the fault of the model.
@@ -849,6 +902,7 @@ export async function askModel(
   function failed(error: unknown): ModelError {
     if (timeout.aborted) return told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout");
     if (signal?.aborted) return told(ModelError, "{name} was stopped.", { name }, "stopped");
+    if (start?.signal.aborted) return told(ModelError, "{name} was stopped, because you took back what it may do. What it had done until then stays.", { name }, "stopped");
     if (error instanceof ModelError) {
       const isLimit = error.kind === "limit" || LIMIT_REPORT.test(error.message), hit = isLimit ? hitLimit(error.limits) : undefined;
       // With a time that is known, in the words of Solum. Those of the program can hold offers to buy more.
@@ -866,7 +920,8 @@ export async function askModel(
 /** Where a request to this model goes, as far as can be known from here. */
 export async function placeOf(modelId: string): Promise<SentPlace> {
   modelId=providerOfChoice(modelId);
-  const cli = runnerOf(modelId)?.cli;
+  const cli = runnerOf(modelId)?.cli, api = apiChoice(modelId);
+  if (api) return { at: "provider", name: API_VENDORS[api.vendor].name };
   if (cli) return { at: "provider", name: cli.name };
   if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
   try {

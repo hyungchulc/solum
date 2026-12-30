@@ -30,9 +30,9 @@ function ChartFrame({ label, table, children }: { label: string; table?: ReactNo
 }
 
 /** The same numbers the chart draws, as a real table for keyboard and screen-reader users. */
-function ChartTable({ columns, rows }: { columns: string[]; rows: (string | number)[][] }) {
+function ChartTable({ label, columns, rows }: { label: string; columns: string[]; rows: (string | number)[][] }) {
   const { locale, t } = useI18n()
-  return <div className="table-wrap" tabIndex={0} role="region" aria-label={t('View as table')}><table>
+  return <div className="table-wrap" tabIndex={0} role="region" aria-label={`${label}: ${t('View as table')}`}><table>
     <thead><tr>{columns.map(column => <th key={column}>{column}</th>)}</tr></thead>
     <tbody>{rows.map((row, index) => <tr key={index}>{row.map((cell, column) => <td key={column} className={typeof cell === 'number' ? 'tabular-nums' : undefined}>{typeof cell === 'number' ? formatNumber(locale, cell) : cell}</td>)}</tr>)}</tbody>
   </table></div>
@@ -48,7 +48,7 @@ export function UsageTrendAreaChart({ data, metric = 'tokens' }: { data: { date:
   const { t, locale } = useI18n()
   const scale = textScaleOf(useTheme().textSize)
   const label = t(metric === 'tokens' ? 'Tokens' : 'Requests')
-  const table = <ChartTable columns={[t('Date'), label]} rows={data.map(point => [formatDate(locale, point.date + 'T00:00:00'), point[metric]])}/>
+  const table = <ChartTable label={t('Daily usage over time')} columns={[t('Date'), label]} rows={data.map(point => [formatDate(locale, point.date + 'T00:00:00'), point[metric]])}/>
   return <ChartFrame label={t('Daily usage over time')} table={table}>{width => <AreaChart width={width} height={240} data={data} margin={{ top: 16, right: 12, bottom: 0, left: 0 }} accessibilityLayer={false}>
     <defs>
       <linearGradient id={`${id}-fade`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--accent)" stopOpacity={0.28}/><stop offset="100%" stopColor="var(--accent)" stopOpacity={0.02}/></linearGradient>
@@ -80,7 +80,7 @@ export function ModelBreakdownBarChart({ totals }: { totals: (ModelUsageTotal & 
   const id = useId().replace(/:/g, '')
   const { t } = useI18n()
   const scale = textScaleOf(useTheme().textSize)
-  const table = <ChartTable columns={[t('Model'), t('Input tokens'), t('Output tokens')]} rows={totals.map(total => [total.name, total.inputTokens, total.outputTokens])}/>
+  const table = <ChartTable label={t('Usage by model')} columns={[t('Model'), t('Input tokens'), t('Output tokens')]} rows={totals.map(total => [total.name, total.inputTokens, total.outputTokens])}/>
   return <ChartFrame label={t('Usage by model')} table={table}>{width => <BarChart width={width} height={248} data={totals} margin={{ top: 16, right: 12, bottom: 8, left: 0 }} accessibilityLayer={false}>
     <defs><linearGradient id={`${id}-duotone`} x1="0" y1="0" x2="1" y2="0"><stop offset="50%" stopColor="var(--accent)" stopOpacity={0.45}/><stop offset="50%" stopColor="var(--accent)"/></linearGradient></defs>
     <CartesianGrid vertical={false} stroke="var(--border-subtle)" strokeDasharray="3 5"/>
