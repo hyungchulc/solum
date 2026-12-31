@@ -533,6 +533,8 @@ describe("what this list goes by", () => {
       "packages/core/src/onboarding/windowsPath.ts",
       // Runs Windows' own taskkill with the number of a program that Solum has started (#760).
       "packages/core/src/processTree.ts",
+      // Runs macOS's caffeinate with fixed arguments while a Task works, tied to the number of solumd, and asks its pmset for the power. Neither writes a file (#748).
+      "packages/core/src/scheduler/keepAwake.ts",
       // For keychain.ts, secretService.ts and windowsCredentialManager.ts, which each name one fixed program of the system.
       "packages/core/src/security/passwordGate.ts", "packages/core/src/timeline/pictureStorage.ts",
       // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.

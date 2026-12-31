@@ -2,6 +2,7 @@ import {
   assembleLiveActivity, finishedWork, Recordings, type LiveActivity, type LiveProject, type LiveWork,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
+import { existingHomeConversation } from "./homeConversation.js";
 import { HttpError } from "./refuse.js";
 import { optString, type Input } from "./validate.js";
 
@@ -44,7 +45,9 @@ function queueWork(ctx: SolumContext): LiveWork[] {
   return ctx.chatQueue.open().filter((item) => item.state !== "held").map((item) => ({
     id: "queue-" + item.id, kind: "queue" as const, agent: modelName(item.modelId ?? item.chosen), model: item.modelId ?? item.chosen,
     task: item.message, status: item.state === "sending" ? "running" as const : "waiting" as const, startedAt: item.createdAt,
-  }));
+  })).concat((existingHomeConversation(ctx)?.store.next.offline() ?? []).map((item) => ({
+    id: "queue-" + item.id, kind: "queue" as const, agent: modelName(item.chosen), model: item.chosen, task: item.message, status: "waiting" as const, startedAt: item.createdAt,
+  })));
 }
 
 function jobWork(ctx: SolumContext): LiveWork[] {
@@ -77,7 +80,7 @@ export function liveActivity(ctx: SolumContext): LiveActivity {
     id:"job-"+run.id,kind:"job" as const,jobId:run.jobId,jobRunId:run.id,agent:"Solum",task:run.jobName,
     status:run.status==="ok"?"done" as const:run.status==="error"?"failed" as const:"cancelled" as const,startedAt:run.startedAt,finishedAt:run.finishedAt,
   }));
-  return assembleLiveActivity(live, [...jobs, ...inbox.recent,...tasks.recent], projects);
+  return { ...assembleLiveActivity(live, [...jobs, ...inbox.recent,...tasks.recent], projects), ...(ctx.keepAwake?.on && { awake: true as const }) };
 }
 
 /** What is over, also from before Solum was started. One page. */

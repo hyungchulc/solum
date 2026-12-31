@@ -104,7 +104,7 @@ describe("built-in layout presets (#518 sidebar, #519 dashboard)", () => {
 
   it("shows live activity, today's calendar and notes in the focus dashboard and hides the rest in place", () => {
     const focus = createDashboardPreset("focus");
-    expect(focus.cards.map((card) => card.kind)).toEqual([...DASHBOARD_CARD_KINDS]);
+    expect(focus.cards.map((card) => card.kind)).toEqual(DASHBOARD_CARD_KINDS.filter((kind) => kind !== "widget"));
     expect(focus.cards.filter((card) => card.hidden === true).map((card) => card.kind))
       .toEqual(["onedb-board", "notifications", "connections", "usage"]);
     expect(visibleDashboardCards(focus).map((card) => card.kind)).toEqual(["live-activity", "today-calendar", "notes"]);

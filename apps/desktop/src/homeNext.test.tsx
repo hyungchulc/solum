@@ -126,6 +126,17 @@ describe.each(places)('%s during an answer',place=>{
     fireEvent.click(item.getByRole('button',{name:'Send again'}))
     await waitFor(()=>expect(daemon.sendAgain).toHaveBeenCalledExactlyOnceWith('next-Held words'));expect(await item.findByText('Waiting · Codex',undefined,soon)).toBeTruthy()
   })
+  it('says that a message waits for a connection, tries it now with a press, and gives it back',async()=>{
+    const daemon=mockHomeNext({next:[nextFixture('No network',{state:'offline',modelId:'claude'}),nextFixture('Behind it',{state:'offline'})]});render(view(place))
+    const item=await screen.findByRole('group',{name:'No network'},soon)
+    expect(within(item).getByText('Waits for a connection · Claude')).toBeTruthy()
+    fireEvent.click(within(item).getByRole('button',{name:'Try now'}))
+    await waitFor(()=>expect(daemon.sendAgain).toHaveBeenCalledWith('next-No network'),soon)
+    await waitFor(()=>expect(within(screen.getByRole('group',{name:'Behind it'})).getByRole<HTMLButtonElement>('button',{name:'Take back'}).disabled).toBe(false),soon)
+    fireEvent.click(within(screen.getByRole('group',{name:'Behind it'})).getByRole('button',{name:'Take back'}))
+    await waitFor(()=>expect(field().value).toBe('Behind it'),soon)
+    expect(daemon.takeBack).toHaveBeenCalledWith('next-Behind it');expect(daemon.ask).not.toHaveBeenCalled()
+  })
   it('shows what goes into the running answer without a way to change it, and then under the message',async()=>{
     const daemon=mockHomeNext({active:activeFixture('List my tasks'),next:[nextFixture('Only this week',{state:'joining'})]});render(view(place))
     const item=within(await screen.findByRole('group',{name:'Only this week'},soon))
