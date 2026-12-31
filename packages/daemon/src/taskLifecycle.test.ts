@@ -481,4 +481,9 @@ it("puts down the Task of a job of the user, which waits for its exact approval,
   db.setSetting("privacy.homeLocalOnly",false);
   await engine.runJobNow(id,hub);
   expect(of()).toHaveLength(3);
+  // The notice of the job stands for the last one, which waits. Until the yes it has no second one, and after it the job has only told of it.
+  const last=api.inspect(of()[2]!).run,bell=async()=>(await new Notices(db,hub).list()).notices.flatMap((notice):unknown[]=>notice.kind==="job_done"?[[notice.taskId,notice.waits]]:notice.kind==="task_waiting"?[notice.recordId]:[]);
+  expect(await bell()).toEqual([[last.recordId,true]]);
+  await api.start(last.id,approve(api,last.id),signal());
+  expect(await bell()).toEqual([[last.recordId,undefined]]);
 });
