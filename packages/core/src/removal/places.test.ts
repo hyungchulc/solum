@@ -243,6 +243,23 @@ describe("the places of Solum", () => {
     ]);
   });
 
+  it("have what an update of the app has left beside it on a Mac, and the downloads in the workspace", async () => {
+    const apps = join(base, "Applications");
+    put(join(apps, ".Solum-before/Contents/Info.plist"));
+    put(join(workspace, "updates/state.json"), "{}");
+    computer = { ...computer, program: join(apps, "Solum.app/Contents/Resources/daemon/daemon/dist/server.js") };
+    expect(await of("app_before")).toMatchObject([{ path: join(apps, ".Solum-before"), owner: "solum", items: [{ path: join(apps, ".Solum-before"), folder: true }] }]);
+    expect((await of("workspace"))[0]!.parts!.find(({ kind }) => kind === "upkeep")!.names).toContain("updates");
+    // With the separators of Windows too, where these tests run as well.
+    computer = { ...computer, program: `${apps}\\Solum.app\\Contents\\Resources\\daemon\\daemon\\dist\\server.js` };
+    expect((await of("app_before")).map(({ path }) => path)).toEqual([join(apps, ".Solum-before")]);
+    // Neither beside a program that is in no app, nor on another system.
+    computer = { ...computer, program: join(apps, "solum/daemon/dist/server.js") };
+    expect(await of("app_before")).toEqual([]);
+    computer = { ...computer, platform: "linux", program: join(apps, "Solum.app/Contents/Resources/daemon/daemon/dist/server.js") };
+    expect(await of("app_before")).toEqual([]);
+  });
+
   it("leave everything that is the user's, and name what Solum has written there", async () => {
     const wiki = join(base, "wiki"), plugin = join(base, "plugin"), forest = join(base, "forest");
     put(join(wiki, "index.md"), "mine"); put(join(wiki, ".solum-meta/state.json"), "{}"); put(join(plugin, "main.js"));
@@ -507,6 +524,8 @@ describe("what this list goes by", () => {
       // Writes old capture pictures half the size inside the workspace uploads/ folder, with a private .shrink- temporary folder there (#135).
       "packages/core/src/timeline/pictureStorage.ts",
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
+      // The download of an update, in the folder `updates` of the workspace, and what is known of updates there (#134).
+      "packages/core/src/updates/updateFetch.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
       // Puts the model for speech into the folder speech-models of the workspace after a yes, and takes it away again (#828).
       "packages/daemon/src/localSpeech.ts",
@@ -520,6 +539,7 @@ describe("what this list goes by", () => {
       "packages/daemon/src/speechCopies.ts",
       // Only removes the copy that the program below has made, in the folder incoming of the workspace (#771).
       "packages/daemon/src/spokenNotes.ts",
+      "packages/daemon/src/updates.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
     expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([
@@ -536,7 +556,7 @@ describe("what this list goes by", () => {
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
     expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/agentHistory/sources.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/models/aiAccounts.ts", "packages/core/src/models/localModels.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/models/programs.ts", "packages/core/src/onboarding/install.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/localSpeech.ts", "packages/daemon/src/server.ts"]);
     // cliPermissionProbe.ts runs only each CLI's own --version / --help with fixed constant arguments (shell: false, 3 s timeout), reads what it prints and writes no file (#525).
-    expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
+    expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)) || /\b(?:startProgram|askInstalled)\(/.test(read(path)))).toEqual([
       // funnel.ts has Tailscale open a public address for the inbox after a yes, only for as long as solumd runs. Nothing of it stays.
       "packages/core/src/adapters/funnel.ts",
       "packages/core/src/adapters/mcpSession.ts", // portKeeper.ts holds the port of the inbox while an address of the user may lead there, also after solumd. docs/removing-solum.md says how it goes.
@@ -558,8 +578,12 @@ describe("what this list goes by", () => {
       "packages/core/src/scheduler/windowsZone.ts",
       // For keychain.ts, secretService.ts and windowsCredentialManager.ts, which each name one fixed program of the system.
       "packages/core/src/security/passwordGate.ts",
+      // Asks Windows' own PowerShell with a fixed script who may open a file, and changes nothing (#239).
+      "packages/core/src/security/windowsAcl.ts",
       // Asks Windows' own PowerShell with a fixed script who has signed a program, and writes nothing (#760).
-      "packages/core/src/security/windowsSignature.ts", "packages/core/src/timeline/pictureStorage.ts",
+      "packages/core/src/security/windowsSignature.ts",
+      // The one way to start what the user has installed. It only reads what a script of npm starts on Windows (#758).
+      "packages/core/src/startProgram.ts", "packages/core/src/timeline/pictureStorage.ts",
       // caffeinate of macOS, which writes nothing (#769).
       "packages/daemon/src/devicesAwake.ts",
       // netstat and arp of macOS, route and arp of Windows, to see which network this is. They write nothing (#774).
@@ -595,7 +619,7 @@ describe("what this list goes by", () => {
       // The remaining crates buffer/parse messages, drive one direct HTTP/1 loopback stream, bound its lifetime, or parse a URL.
       // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
       "bytes", "base64", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
-      // Not on Windows. libc reads the effective account name only (getpwuid_r/geteuid).
+      // Not on Windows. libc reads the effective account name (getpwuid_r/geteuid), and on a Mac which program has started this one (getppid/proc_pidpath).
       "libc",
       // On Linux the window's own toolkit draws the question before a link opens or a file is saved, and asks the desktop to open the link. It was already in the lock file through tauri, and is in-process UI only.
       "gtk",
@@ -614,7 +638,18 @@ describe("what this list goes by", () => {
     expect(native.flatMap((path) => {
       const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
       return references.length ? [[basename(path), references]] : [];
-    })).toEqual([["autostart.rs", [
+    })).toEqual([["app_update.rs", [
+      // An update of the app on a Mac: `.Solum-new` and `.Solum-before` beside the app, which findPlaces lists, and `updates/install.json` in the workspace. It reads the head of the database, and the list of the new app.
+      "fs,", "fs::{DirBuilderExt, OpenOptionsExt}", "fs::read_to_string", "fs::symlink_metadata", "fs::DirBuilder", "fs::read_dir", "fs::OpenOptions", "fs::symlink_metadata", "fs::remove_dir_all", "fs::remove_file", "fs::rename", "fs::OpenOptions", "fs::OpenOptions", "fs::rename", "fs::remove_file", "fs::File",
+      // Test fixtures, an app and a workspace of their own in the temporary folder.
+      "fs::remove_dir_all", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all", "fs::write", "fs::read_dir", "fs::write", "fs::create_dir_all", "fs::write", "fs::write", "fs::write", "fs::write", "fs::symlink", "fs::symlink", "fs::rename", "fs::remove_dir_all", "fs::create_dir_all",
+      // What another program could do to the new app while it waits.
+      "fs::read_to_string", "fs::write", "fs::write", "fs::rename", "fs::symlink", "fs::remove_dir_all", "fs::read",
+      "fs::write", "fs::remove_dir_all", "fs::write",
+    ]], ["apple_calendar.rs", [
+      // Only a test: a made-up bundle in the temp folder, for who gets an answer. Production resolves two paths and asks whether one is a file.
+      "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::remove_dir_all",
+    ]], ["autostart.rs", [
       // Launch at login on Linux: one file in the `autostart` folder of the user's settings, only while its switch is on, and gone with it. Test fixtures after that.
       "fs,", "fs::OpenOptionsExt", "fs::File", "fs::remove_file", "fs::create_dir_all", "fs::OpenOptions", "fs::rename", "fs::remove_file",
       "fs::remove_dir_all", "fs::remove_dir_all", "fs::create_dir", "fs::read_dir", "fs::read_to_string", "fs::read_to_string", "fs::write", "fs::write", "fs::write", "fs::write",
@@ -662,6 +697,10 @@ describe("what this list goes by", () => {
     const quickSource = readFileSync(quick,"utf8");
     expect([...quickSource.matchAll(/Command::new\("([^"]+)"\)/g)].map((match)=>match[1])).toEqual(["/usr/bin/plutil","/usr/bin/open"]);
     expect([...quickSource.matchAll(/\bprocess::\w+|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Stdio","process::Stdio","process::id"]);
+    // An update of the app takes the new one out of its archive with a tool of macOS, and opens the app again. Only a Mac has that part.
+    const update = readFileSync(native.find((path) => basename(path) === "app_update.rs")!, "utf8").split("#[cfg(test)]\nmod tests")[0]!;
+    expect([...update.matchAll(/Command::new\("([^"]+)"\)/g)].map((match) => match[1])).toEqual(["/usr/bin/ditto", "/usr/bin/open"]);
+    expect([...update.matchAll(/Command::new/g)]).toHaveLength(2);
     // The language of the Mac: one fixed program that only reads a setting.
     const language = native.find((path) => basename(path) === "mac_language.rs")!;
     const languageSource = readFileSync(language, "utf8");
@@ -673,7 +712,9 @@ describe("what this list goes by", () => {
       return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual([
       // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program. The same for Windows' session.
-      "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
+      "app_update.rs",
+      // For Calendar and Reminders of a Mac: solumd is told in its environment which program it can ask. A stand-in command in the test, and the number of the process in its folder.
+      "apple_calendar.rs", "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
     ]);
   });
 });

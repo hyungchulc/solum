@@ -62,7 +62,7 @@ afterEach(async () => {
   await new Promise<void>((resolve) => { server.close(() => resolve()); });
   ctx.db.close();
   vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const QUESTION = "When is the launch, and who said so?";

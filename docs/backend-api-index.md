@@ -623,7 +623,7 @@ expires (12 h default, 7 d max) and can be revoked. Resolution re-reads the work
 expires/revocation, a switched-off person, an unknown/duplicated/missing/re-linked identity, no team, or another
 workspace. `resolveVerifiedChannelPerson` is read-only with no DDL. Real SSO / a shared sign-in transport stays out of scope.
 
-### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal (66)
+### 3.16 Scheduler, permissions, sent log, import/export, backups, sync, harness, reprise, removal, updates of the app (78)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -669,6 +669,13 @@ workspace. `resolveVerifiedChannelPerson` is read-only with no DDL. Real SSO / a
 | GET | `/api/removal` | — | read | — | — | What Solum added to other programs (places), MCP URL, added entries — looks only |
 | POST | `/api/removal/added` | yes | write | — | — | Takes back what Solum added to other programs |
 | POST | `/api/removal/plan` | — | pure | — | — | Plans the removal steps for the chosen ids against the digest |
+| GET | `/api/updates` | — | pure | — | — | **#134** What solumd knows of newer versions of the app; asks nobody |
+| POST | `/api/updates/check` | — | write | — | — | Asks the one address of the build, needs `X-Solum-Request: 1`, as all of these but `waits` |
+| POST | `/api/updates/download` | — | write | — | — | Begins to get `{ version }` as it was shown; `DELETE` stops it and leaves nothing |
+| POST | `/api/updates/prepare` | — | write | — | — | Checks the archive again and makes a backup; answers `ready`, `waits` or `needsBackupFolder` |
+| POST | `/api/updates/go` | — | write | — | — | The last look at what is running, right before the app ends solumd |
+| POST | `/api/updates/waits` | — | pure | — | — | What is running now, for the way back to the version before |
+| POST | `/api/updates/seen` | — | write | — | — | What is new was read |
 | GET | `/api/backups` | — | read | — | — | Backup list, restore state, encryption state |
 | POST | `/api/backups` | — | write | — | — | Makes a backup now |
 | PUT | `/api/backups/encryption` | — | write | no secrets | — | Turns on backup encryption with `{ passphrase, seen }`; answers only `{ encryption: <id> }` (key material stays in memory/OS) |

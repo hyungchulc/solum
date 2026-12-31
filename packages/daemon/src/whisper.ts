@@ -1,10 +1,9 @@
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, lstatSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import { constants, setPriority, userInfo } from "node:os";
 import { posix, win32 } from "node:path";
-import { endTree, inGroup, openPlain, openPlainSync, READ_NOW } from "@solum/core";
+import { endTree, inGroup, openPlain, openPlainSync, READ_NOW, startProgram } from "@solum/core";
 
 /**
  * whisper.cpp, where the system has no speech recognition that Solum can use. Solum brings no copy of it: it looks for the program that
@@ -121,7 +120,7 @@ export function readsLikeWhisper(path: string): boolean {
 
 /** The only way in which it is started, also for its help. Whoever calls this has the user's yes to this very file. */
 const start = ({ path }: FoundWhisper, args: readonly string[], where: WhereWhisper, cwd: string, stdio: "ignore" | ["ignore", "pipe", "pipe"]) =>
-  spawn(path, args, { cwd, env: whisperEnvironment(where), stdio, windowsHide: true, detached: inGroup() });
+  startProgram(path, args, { cwd, env: whisperEnvironment(where), stdio, windowsHide: true, detached: inGroup() });
 
 const HELP_MS = 15_000, HELP_BYTES = 64 * 1024;
 /** What it says of itself with `-h`. It gets no file and no model. */

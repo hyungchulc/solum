@@ -1,13 +1,14 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { TextDecoder } from "node:util";
+import { LANGUAGES, type Language } from "../languages.js";
 
 // Check for updates — core rules (#134).
 //
 // An update feed is a small JSON file with two fields: `payload` (base64 of the release JSON) and `signature` (base64
 // Ed25519 signature over the payload bytes). The app holds the owner's Ed25519 public key; nothing is installed from
 // a feed, or a file, that this key did not sign. This file verifies the feed, picks the file for this platform and
-// says whether an install may run now. Fetching the feed, the built-in key, downloading and replacing the app (#20,
-// #127) are later work.
+// says whether an install may run now. `updateFetch.ts` gets the feed and the file, `packages/daemon/src/updates.ts` decides when,
+// and `app_update.rs` of the app puts the new one in place.
 
 export const UPDATE_FEED_FORMAT = "solum-update";
 // The two last ones have no builds yet. An app that does not know a name refuses the whole feed, so it has to know them before.
@@ -16,6 +17,9 @@ export type UpdatePlatform = typeof UPDATE_PLATFORMS[number];
 /** Linux has several kinds of package for one platform. `installedPackage` says which one this Solum came in. */
 export const LINUX_PACKAGES = ["appimage", "deb", "rpm"] as const;
 export type LinuxPackage = typeof LINUX_PACKAGES[number];
+
+export const UPDATE_CHANNELS = ["stable", "beta"] as const;
+export type UpdateChannel = typeof UPDATE_CHANNELS[number];
 
 export interface UpdateFile {
   platform: UpdatePlatform;
@@ -34,6 +38,10 @@ export interface UpdateRelease {
   version: string;
   /** What is new, in plain text or Markdown. */
   notes: string;
+  /** The same in other languages of the app, by their code, such as "ko". One that is missing is shown as `notes`. */
+  notesIn?: Partial<Record<Language, string>>;
+  /** Which channel the owner signed it for. Without it, it is one of "stable", so nobody can pass a beta off as that. */
+  channel?: UpdateChannel;
   /** ISO 8601 date-time when the release was published. */
   publishedAt: string;
   /** HTTPS address of the page about this version. A release with packages for Linux has to have it. */
@@ -59,9 +67,17 @@ export interface UpdateCheckResult {
 }
 
 export interface InstallState {
+  /** A meeting, live captions or anything else that has the microphone. */
   recording: boolean;
+  /** A job of the scheduler, an import, an export or the download of a model. */
   jobRunning: boolean;
+  taskRunning: boolean;
+  /** An answer is being written. */
+  answering: boolean;
+  /** Also a backup that waits to take the place of the workspace at the next start. */
   backupRunning: boolean;
+  /** A start of Solum would end the session, and only its user does that. */
+  incognito: boolean;
 }
 
 export class UpdateCheckError extends Error {
@@ -81,7 +97,10 @@ const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const ISO_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-](\d{2}):(\d{2}))$/;
 const SHA256_HEX = /^[0-9a-fA-F]{64}$/;
-const INSTALL_KEYS = ["recording", "jobRunning", "backupRunning"] as const;
+/** What an install waits for, each for the field at the same place of `INSTALL_KEYS`. */
+export const INSTALL_BLOCKERS = ["recording", "job", "task", "answer", "backup", "incognito"] as const;
+export type InstallBlocker = typeof INSTALL_BLOCKERS[number];
+const INSTALL_KEYS = ["recording", "jobRunning", "taskRunning", "answering", "backupRunning", "incognito"] as const satisfies readonly (keyof InstallState)[];
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
 function decodeBase64(value: unknown, field: string): Buffer {
@@ -191,11 +210,13 @@ function httpsAddress(value: unknown, field: string): string {
 function validateRelease(input: unknown): UpdateRelease {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new UpdateCheckError("The update payload must be an object.");
   const record = input as Record<string, unknown>;
-  onlyKeys(record, ["version", "notes", "publishedAt", "page", "files"], "update release field");
+  onlyKeys(record, ["version", "notes", "notesIn", "channel", "publishedAt", "page", "files"], "update release field");
   if (typeof record.version !== "string") throw new UpdateCheckError("The release needs a version.");
   parseVersion(record.version);
   if (typeof record.notes !== "string") throw new UpdateCheckError("The release notes must be text.");
   if (record.notes.length > MAX_NOTES) throw new UpdateCheckError(`The release notes must be at most ${MAX_NOTES} characters.`);
+  const notesIn = record.notesIn === undefined ? undefined : checkNotesIn(record.notesIn);
+  if (record.channel !== undefined && !UPDATE_CHANNELS.includes(record.channel as UpdateChannel)) throw new UpdateCheckError(`channel must be one of: ${UPDATE_CHANNELS.join(", ")}.`);
   if (!isIsoDateTime(record.publishedAt)) {
     throw new UpdateCheckError("The release needs a publishedAt date-time in ISO 8601 form with Z or an offset.");
   }
@@ -229,7 +250,19 @@ function validateRelease(input: unknown): UpdateRelease {
     }
     return { platform, ...(kind && { package: kind }), url, sha256: file.sha256.toLowerCase(), size: file.size };
   });
-  return { version: record.version, notes: record.notes, publishedAt: record.publishedAt, ...(page && { page }), files };
+  return {
+    version: record.version, notes: record.notes, ...(notesIn && { notesIn }), ...(record.channel !== undefined && { channel: record.channel as UpdateChannel }),
+    publishedAt: record.publishedAt, ...(page && { page }), files,
+  };
+}
+
+function checkNotesIn(input: unknown): Partial<Record<Language, string>> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new UpdateCheckError("notesIn must be an object.");
+  return Object.fromEntries(Object.entries(input).map(([language, notes]) => {
+    if (!LANGUAGES.includes(language as Language)) throw new UpdateCheckError(`notesIn has a language that Solum does not have: ${language}.`);
+    if (typeof notes !== "string" || notes.length > MAX_NOTES) throw new UpdateCheckError(`notesIn.${language} must be text of at most ${MAX_NOTES} characters.`);
+    return [language, notes];
+  }));
 }
 
 /**
@@ -298,9 +331,9 @@ export function checkForUpdate(input: {
  * What is running now that must finish before the app is replaced. The state must be a plain object with its own
  * data property `true` or `false` for every blocker — inherited values, getters, missing, partial, non-boolean or
  * unknown fields throw instead of being read as "not running". Each blocker is read once into an immutable snapshot.
- * Fixed keys, in this order: `recording`, `job`, `backup`.
+ * Fixed keys, in the order of `INSTALL_BLOCKERS`.
  */
-export function installBlockers(state: InstallState): ("recording" | "job" | "backup")[] {
+export function installBlockers(state: InstallState): InstallBlocker[] {
   if (!state || typeof state !== "object" || Array.isArray(state)) throw new UpdateCheckError("The install state must be an object.");
   const prototype = Object.getPrototypeOf(state);
   if (prototype !== Object.prototype && prototype !== null) throw new UpdateCheckError("The install state must be a plain object.");
@@ -308,7 +341,7 @@ export function installBlockers(state: InstallState): ("recording" | "job" | "ba
   for (const key of Object.getOwnPropertyNames(record)) {
     if (!(INSTALL_KEYS as readonly string[]).includes(key)) throw new UpdateCheckError(`Unknown install state field: ${key}.`);
   }
-  const snapshot: Record<(typeof INSTALL_KEYS)[number], boolean> = { recording: false, jobRunning: false, backupRunning: false };
+  const snapshot: InstallState = { recording: false, jobRunning: false, taskRunning: false, answering: false, backupRunning: false, incognito: false };
   for (const key of INSTALL_KEYS) {
     const descriptor = Object.getOwnPropertyDescriptor(record, key);
     if (!descriptor || !("value" in descriptor) || typeof descriptor.value !== "boolean") {
@@ -316,11 +349,7 @@ export function installBlockers(state: InstallState): ("recording" | "job" | "ba
     }
     snapshot[key] = descriptor.value;
   }
-  const blockers: ("recording" | "job" | "backup")[] = [];
-  if (snapshot.recording) blockers.push("recording");
-  if (snapshot.jobRunning) blockers.push("job");
-  if (snapshot.backupRunning) blockers.push("backup");
-  return blockers;
+  return INSTALL_BLOCKERS.filter((_, index) => snapshot[INSTALL_KEYS[index]!]);
 }
 
 /** True only when every blocker is explicitly false, so the daemon can stop cleanly. The installer must call this again at install ownership. */

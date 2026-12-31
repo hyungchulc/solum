@@ -205,6 +205,8 @@ export class LocalSpeech implements SpeechProgram {
     };
   }
 
+  /** Whether a model is being downloaded or checked. */
+  get downloading(): boolean { return !!this.work; }
   modelOf(id: string): SpeechModel | undefined { return this.tools.models.find((model) => model.id === id); }
 
   /** `bytes` is the size that the user has seen and said yes to. */

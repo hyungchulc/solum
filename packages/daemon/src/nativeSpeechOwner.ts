@@ -406,7 +406,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
   }
 }
 
-/** One exact enrolled local job; no startup replay, no automatic retry, no renderer-provided path. */
+/** One exact enrolled local job; no startup replay, no automatic retry but one after a sleep of the computer, no renderer-provided path. */
 export class NativeSpeechService{
   private readonly completion:MeetingCompletion;
   private readonly worker?:NativeSpeechCompletion;

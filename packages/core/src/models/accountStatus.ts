@@ -1,8 +1,8 @@
-import { spawn } from "node:child_process";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { endTree, inGroup } from "../processTree.js";
+import { startProgram } from "../startProgram.js";
 import { told, type SolumText } from "../texts.js";
 import { accountIn, withoutAccount, type AccountProgram } from "./accountIds.js";
 import { accountById, accountIsThere, accountMark, accountRun, sameAccountAs, seeAccount, type AccountRun } from "./aiAccounts.js";
@@ -28,7 +28,7 @@ async function command(path: string, args: readonly string[], env: NodeJS.Proces
   const cwd = await mkdtemp(join(tmpdir(), "solum-quota-"));
   try {
     return await new Promise<{ code: number | null; stdout: string }>((resolve) => {
-      const child = spawn(path, args, { cwd, env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true, detached: inGroup() });
+      const child = startProgram(path, args, { cwd, env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true, detached: inGroup() });
       let stdout = "";
       const end = () => endTree(child);
       const over = (code: number | null) => { signal.removeEventListener("abort", end); resolve({ code: signal.aborted ? null : code, stdout }); };
