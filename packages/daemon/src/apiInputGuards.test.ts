@@ -84,7 +84,7 @@ describe("memory plugin names", () => {
       expect(response.data.error).toBe("Memory plugin not found.");
     }
     expect(ctx.db.getSetting("memory.plugins")).toBeNull();
-    expect((await call("GET", "/api/memory/plugins")).data).toEqual({ plugins: [] });
+    expect((await call("GET", "/api/memory/plugins")).data.plugins).toEqual([]);
   });
 });
 

@@ -686,7 +686,7 @@ describe("a restore", () => {
     db.setSetting(APPLE_LOCATION_KEY, { on: true, exact: true });
     chooseCapture(db, true);
     chooseTelemetry(db, { share: true, crash: true, termsVersion: TELEMETRY_TERMS_VERSION }, new Date("2030-01-01T00:00:00.000Z"));
-    setHomeLook(db, "apple-mail", true);
+    setHomeLook(db, "apple-mail", true); setHomeLook(db, "plugin/wikipedia/articles", true);
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
     const { name } = await createBackup(db, folder);
