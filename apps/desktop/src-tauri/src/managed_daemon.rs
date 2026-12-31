@@ -1105,6 +1105,19 @@ pub struct NativeRequest {
     workspace: Option<String>,
     confirmed: Option<bool>,
 }
+/// How much of the conversation a window wants: so many of the last turns, or all since one of them with some more before it.
+fn part_query(query: &str) -> bool {
+    let mut names = ["last", "from", "more"].into_iter();
+    query.starts_with("last=")
+        && query.split('&').all(|pair| {
+            pair.split_once('=').is_some_and(|(name, count)| {
+                // In this order, so that none comes twice.
+                names.by_ref().any(|known| known == name)
+                    && (1..=15).contains(&count.len())
+                    && count.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+}
 // A distinct timeline webview receives only minimal context and capture history.
 fn canonical_timeline_request(request: &NativeRequest) -> bool {
     let Some(_workspace) = request
@@ -1290,19 +1303,6 @@ fn fault_note(request: &NativeRequest) -> bool {
                     && s.len() <= 128
                     && s.chars()
                         .all(|c| c.is_ascii_alphanumeric() || "_$.:-".contains(c))
-            })
-        })
-}
-/// How much of the conversation a window wants: so many of the last turns, or all since one of them with some more before it.
-fn part_query(query: &str) -> bool {
-    let mut names = ["last", "from", "more"].into_iter();
-    query.starts_with("last=")
-        && query.split('&').all(|pair| {
-            pair.split_once('=').is_some_and(|(name, count)| {
-                // In this order, so that none comes twice.
-                names.by_ref().any(|known| known == name)
-                    && (1..=15).contains(&count.len())
-                    && count.bytes().all(|b| b.is_ascii_digit())
             })
         })
 }
