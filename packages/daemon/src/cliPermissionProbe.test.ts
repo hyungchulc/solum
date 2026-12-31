@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { probeCliPermissions } from "./cliPermissions.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let workspaceDir: string, bin: string;
 let ctx: SolumContext;
@@ -30,7 +31,7 @@ afterEach(async () => {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
-  rmSync(workspaceDir, { recursive: true, force: true });
+  rmSync(workspaceDir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -52,11 +53,10 @@ const probe = (body: unknown = {}) => ok("POST", "/api/cli-permissions/probe", b
 const store = () => new CliPermissionStore(ctx.db);
 const entryOf = (answer: { results: { agentId: string }[] }, agentId: string) => answer.results.find((entry) => entry.agentId === agentId) as Record<string, unknown>;
 
-const script = (name: string, body: string) => {
-  const file = path.join(bin, name);
-  writeFileSync(file, body);
-  chmodSync(file, 0o755);
-};
+const script = (name: string, body: string) => runnable(path.join(bin, name), `#!${process.execPath}\n${body}`);
+/** Says the version, and otherwise the help. */
+const claudeSays = (modes: string, more = "") => `if (process.argv[2] === "--version") { console.log("2.1.197 (Claude Code)"); ${more} process.exit(0); }
+  console.log(${JSON.stringify(modes)});`;
 
 const claudeAuto = (version: string) => ({ version, flags: ["--permission-mode"], accepts: ["auto"] });
 const claudeBypass = (version: string) => ({ version, flags: ["--permission-mode"], accepts: ["bypassPermissions"] });
@@ -85,18 +85,9 @@ describe("CLI permission re-probe API (#525, Slice 5)", () => {
   });
 
   it("probes every supported CLI when no agentId is given, using the installed CLIs on PATH", async () => {
-    script("claude", `#!/bin/sh
-if [ "$1" = "--version" ]; then
-  echo "2.1.197 (Claude Code)"
-  exit 0
-fi
-echo "Usage: claude [options]"
-echo ""
-echo "Options:"
-echo ' --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan")'
-`);
-    script("codex", "#!/bin/sh\necho 'codex-cli 0.163.0'\n");
-    script("grok", "#!/bin/sh\nexit 2\n");
+    script("claude", claudeSays('Usage: claude [options]\n\nOptions:\n --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto", "bypassPermissions", "default", "dontAsk", "plan")'));
+    script("codex", "console.log('codex-cli 0.163.0');");
+    script("grok", "process.exit(2);");
     // agy and opencode are not installed.
 
     const answer = await probe({});
@@ -234,7 +225,7 @@ echo ' --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto",
   });
 
   it("answers a real CLI timeout with 200 and probe_failed, and never leaks raw output, stderr or tokens", async () => {
-    script("claude", "#!/bin/sh\n/bin/sleep 10\n");
+    script("claude", "setTimeout(() => {}, 10_000);");
     const signalToken = "SECRET-PROBE-TOKEN-0123456789";
     const started = Date.now();
     const timedOut = await probe({ agentId: "claude", prompt: "private prompt", token: signalToken });
@@ -248,17 +239,7 @@ echo ' --permission-mode <mode> Permission mode (choices: "acceptEdits", "auto",
   }, 15_000);
 
   it("returns only parsed capabilities from a fake CLI that prints a token on stderr and in its help text", async () => {
-    script("claude", `#!/bin/sh
-if [ "$1" = "--version" ]; then
-  echo "2.1.197 (Claude Code)"
-  echo "SECRET-STDERR-TOKEN" >&2
-  exit 0
-fi
-echo "Usage: claude [options] SECRET-HELP-BODY"
-echo ""
-echo "Options:"
-echo ' --permission-mode <mode> SECRET-HELP-TOKEN (choices: "auto", "bypassPermissions", "default")'
-`);
+    script("claude", claudeSays('Usage: claude [options] SECRET-HELP-BODY\n\nOptions:\n --permission-mode <mode> SECRET-HELP-TOKEN (choices: "auto", "bypassPermissions", "default")', 'console.error("SECRET-STDERR-TOKEN");'));
     const answer = await probe({ agentId: "claude" });
     expect(answer.results[0]).toMatchObject({
       agentId: "claude", status: "ok", version: "2.1.197", capabilities: { flags: ["--permission-mode"], accepts: ["auto", "bypassPermissions", "default"] },

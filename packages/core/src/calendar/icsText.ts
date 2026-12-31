@@ -21,7 +21,7 @@ export const compact = (at: number) => new Date(at).toISOString().replace(/[-:]|
 export const utc = (at: number) => compact(Math.floor(at / 1000) * 1000);
 
 /** No line is longer than 75 bytes (RFC 5545, 3.1), and none ends inside of a letter. */
-function fold(line: string): string {
+export function fold(line: string): string {
   let out = "", bytes = 0;
   for (const letter of line) {
     const size = Buffer.byteLength(letter);

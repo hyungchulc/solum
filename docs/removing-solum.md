@@ -7,6 +7,13 @@ Settings, Advanced, Prepare to remove Solum. It shows every place on this comput
 3. Take out [what Solum has added to other programs](#what-solum-has-added-to-other-programs), as long as Solum is still there.
 4. Choose, and press "Show the plan". Copy it, because you need it when Solum is closed. When something is in another place by then, there is no plan, and you look again.
 
+## On Linux
+
+`sudo apt remove solum` (or `sudo dnf remove solum` for the `.rpm`) takes away the program, and an AppImage goes to the trash as the
+file that it is. **None of them touches your workspace.** It stays in `~/.solum`, or in the folder that you chose, and a Solum
+that you install later finds it there. The packages have no script that could remove it, also not with `apt purge`. So do the steps
+above first when you want it gone too.
+
 ## What Solum has added to other programs
 
 [Extensions](security.md#extensions-settings-files-of-other-programs) that you installed stand in the settings of Claude Code, Codex, Cursor, Grok, Gemini CLI, Antigravity and OpenCode, and skills in their folders. Solum itself stands as an MCP server in the settings of Claude Code and Codex when you have added it under Connections, Agents on this computer. The first list names each one with its program and its file. "Take all of these out" takes out exactly these, and nothing else:

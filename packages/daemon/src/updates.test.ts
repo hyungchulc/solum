@@ -125,6 +125,24 @@ describe("a look for a newer version", () => {
     expect((await call("POST", "/download", { version: "1.5.0" })).body.error).toContain("not there any more");
   });
 
+  it("sends whoever has a package of Linux to the page of the version, and never to another kind of package", async () => {
+    const pack = (kind: "deb" | "rpm") => ({ ...release().files[0]!, platform: "linux-x64" as const, package: kind, url: `https://elsewhere.example/solum.${kind}` });
+    feeds["stable.json"] = feed({ page: "https://elsewhere.example/1.5.0", files: [release().files[0]!, pack("rpm")] });
+    await shut();
+    for (const [kind, page] of [["rpm", "https://elsewhere.example/1.5.0"], ["deb", undefined]] as const) {
+      ctx = await createSolumContext({ workspaceDir: workspace, port: 0, updates: { source: { address: PLACE, publicKey }, fetcher, version, platform: "linux-x64", package: kind } });
+      server = createSolumServer(ctx);
+      await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+      const { found } = (await call("POST", "/check")).body;
+      expect(found?.page).toBe(page);
+      expect(found).not.toHaveProperty("bytes");
+      if (kind === "rpm") await shut();
+    }
+    expect((await view()).found).toBeUndefined();
+    expect((await call("POST", "/download", { version: "1.5.0" })).body.error).toContain("not there any more");
+    expect(asked).toEqual(["stable.json", "stable.json"]);
+  });
+
   it("believes only the key of the build, the channel that was asked for, and files at the same host", async () => {
     feeds["stable.json"] = feed({}, others.privateKey);
     expect((await call("POST", "/check")).body.error).toContain("not signed by the maker of Solum");

@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 let dir: string, ctx: SolumContext, server: http.Server;
 beforeEach(async () => {
@@ -17,7 +18,7 @@ afterEach(async () => {
   for (const { run, timer } of ctx.toolRuns.values()) { clearTimeout(timer); run.close(); }
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
-  ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true });
+  ctx.db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
@@ -47,7 +48,7 @@ function installClaude() {
     const fs=require("node:fs"), input = fs.readFileSync(0, "utf8"), plans = input.includes("The tools, as JSON"), used = input.includes("The calls until now");
     const system=fs.readFileSync(process.argv[process.argv.indexOf("--system-prompt-file")+1],"utf8"), homeReads=system.includes("Choose read-only workspace tools");
     console.log(JSON.stringify({ type: "result", is_error: false, result: homeReads ? '{"done":true}' : plans ? used ? '{"done":true}' : '{"call":{"tool":"s1.send","input":{"to":"Kim"}}}' : "All done: " + input.includes("Sent.") }));`);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
 }
 
 it("adds a server only for the app, never shows its secret, and keeps an account of it", async () => {
@@ -224,7 +225,7 @@ it("gives a tool the real values in private mode, and the model elsewhere none o
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
     const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"), plans = input.includes("The tools, as JSON"), used = input.includes("The calls until now"); fs.appendFileSync(${JSON.stringify(join(dir, "got"))}, input + process.argv.join(" "));
     console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? used ? '{"done":true}' : '{"call":{"tool":"s1.send","input":{"to":"[EMAIL_1]"}}}' : "Sent to [EMAIL_1] for [PERSON_1]." }));`);
-  chmodSync(join(dir, "claude"), 0o755);
+  runnable(join(dir, "claude"));
   const { id, tools: [send] } = await add(true);
   await call("PATCH", `/api/mcp/servers/${id}`, { tool: "send", digest: send!.digest, mode: "free" });
   await call("PATCH", "/api/settings", { privacy: { privateMode: true, privateNames: ["Kim Fern"] } });

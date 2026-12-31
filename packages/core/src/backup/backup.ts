@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { constants, createReadStream, renameSync } from "node:fs";
+import { createReadStream } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,6 +10,8 @@ import { rememberBackupFolder } from "../db/backupFolderPointer.js";
 import { recordingPaths, RECORDINGS_FOLDER, wavHeader } from "../meetings/recordings.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind } from "../types.js";
+import { replaceFileSync } from "../replaceFile.js";
+import { openPlain } from "../openPlain.js";
 import { AgeError, collect, decrypt, encrypt, HEADER_LIMIT, lockTo, recipientOf, sizeInside, unlockWithIdentity, type Unlock } from "./age.js";
 import { backupKey, encryptionId, isLockedKey, openKey, type BackupKey } from "./encryption.js";
 import { CheckedFiles } from "./checked.js";
@@ -260,7 +262,7 @@ async function copyRecording(sqlite: DatabaseSync, workspaceDir: string, shelf: 
   if (!row?.bytes) return undefined;
   const { live, kept } = recordingPaths(row.id), empty = wavHeader(0).length;
   for (const path of [live, kept]) {
-    const from = await open(join(workspaceDir, path), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch((error: NodeJS.ErrnoException) => {
+    const from = await openPlain(join(workspaceDir, path)).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT" && error.code !== "ELOOP") throw error;
     });
     if (!from) continue;
@@ -482,7 +484,7 @@ async function makeBackup(db: OneDb, folder: string, scheduled: boolean, now: Da
     const made = await shelf.finish({ createdAt: now.toISOString(), workspaceId: id, scheduled, counts, outside: outside(db), leftOut });
     // Nothing can come between these two.
     same();
-    renameSync(target, join(root, name));
+    replaceFileSync(target, join(root, name));
     gone = true;
     await flush(root, "r");
     return { ...made, name };

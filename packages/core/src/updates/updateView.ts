@@ -13,7 +13,7 @@ export interface UpdateView {
   channel: UpdateChannel;
   checkedAt?: string;
   /** Newer than what runs. `bytes` is missing where the release has no file for this computer. `wentBack` when the user has had it before. */
-  found?: UpdateNews & { bytes?: number; wentBack?: true };
+  found?: UpdateNews & { bytes?: number; /** On Linux: where to get it. */ page?: string; wentBack?: true };
   phase: "idle" | "checking" | "downloading" | "ready";
   doneBytes?: number;
   problem?: { error: string; errorText?: SolumText };

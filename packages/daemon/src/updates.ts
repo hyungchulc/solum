@@ -3,7 +3,7 @@ import path from "node:path";
 import {
   compareVersions, DATA_FORMAT, downloadUpdate, feedAddress, fetchUpdateFeed, installBlockers, isUpdateFile, placeOfUpdates, requireRoom, textOf, told, UPDATE_CHANNELS, UpdateCheckError, UPDATE_SOURCE,
   verifyUpdateFeed, writeAtomic,
-  type InstallBlocker, type InstallState, type ReadRoom, type ReadyUpdate, type UpdateChannel, type UpdateFetch, type UpdateFile, type UpdateNews, type UpdateRelease, type UpdateSource, type UpdateView,
+  type InstallBlocker, type InstallState, type LinuxPackage, type ReadRoom, type ReadyUpdate, type UpdateChannel, type UpdateFetch, type UpdateFile, type UpdateNews, type UpdateRelease, type UpdateSource, type UpdateView,
 } from "@solum/core";
 
 /**
@@ -43,9 +43,11 @@ interface Parts {
   source?: UpdateSource;
   fetcher?: UpdateFetch;
   platform?: string;
+  /** On Linux, how this Solum was installed. */
+  package?: LinuxPackage;
   read?: ReadRoom;
 }
-interface Found { release: UpdateRelease; feed: string; channel: UpdateChannel; file?: UpdateFile }
+interface Found { release: UpdateRelease; feed: string; channel: UpdateChannel; file?: UpdateFile; page?: string; notForThis?: true }
 
 const DAY_MS = 24 * 60 * 60_000, LOOK_MS = 10 * 60_000, FIRST_MS = 60_000;
 const gone = () => told(UpdateCheckError, "This update is not there any more. Check for updates again.");
@@ -70,11 +72,11 @@ export class AppUpdates {
   }
 
   view(): UpdateView {
-    const { version, channel } = this.parts, found = this.found && compareVersions(this.found.release.version, version) > 0 && this.found.channel === channel() ? this.found : undefined;
+    const { version, channel } = this.parts, found = this.found && compareVersions(this.found.release.version, version) > 0 && this.found.channel === channel() && !this.found.notForThis ? this.found : undefined;
     const { checkedAt, ran, news } = this.stored;
     return {
       version, offered: !!this.place, channel: channel(), ...(checkedAt && { checkedAt }),
-      ...(found && { found: { ...newsOf(found.release), ...(found.file && { bytes: found.file.size }), ...(ran && compareVersions(ran, found.release.version) >= 0 && { wentBack: true as const }) } }),
+      ...(found && { found: { ...newsOf(found.release), ...(found.file && { bytes: found.file.size }), ...(found.page && { page: found.page }), ...(ran && compareVersions(ran, found.release.version) >= 0 && { wentBack: true as const }) } }),
       phase: this.checking ? "checking" : this.getting ? "downloading" : this.ready && found ? "ready" : "idle",
       ...(this.getting && { doneBytes: this.getting.done }), ...(this.problem && { problem: this.problem }), ...(news && news.version === version && { news }),
     };
@@ -107,12 +109,14 @@ export class AppUpdates {
     } catch {
       throw told(UpdateCheckError, "What the place for updates sent was not signed by the maker of Solum, so Solum did not use it.");
     }
+    const platform = this.parts.platform ?? `${process.platform}-${process.arch}`, kind = platform.startsWith("linux-") ? this.parts.package : undefined;
+    const file = release.files.find((each) => each.platform === platform && each.package === kind);
     // A beta in the place of the stable list, or a file at another host, which nothing here would ever ask.
-    if ((release.channel ?? "stable") !== channel || release.files.some(({ url }) => new URL(url).origin !== this.place!.origin)) {
+    if ((release.channel ?? "stable") !== channel || !kind && file && new URL(file.url).origin !== this.place!.origin) {
       throw told(UpdateCheckError, "The place for updates did not answer as expected. Try again later.");
     }
-    const platform = this.parts.platform ?? `${process.platform}-${process.arch}`, file = release.files.find((each) => each.platform === platform);
-    return { release, feed, channel, ...(file && { file }) };
+    // Whoever has a package hears only of a version that has the same kind, and gets its page and never the file: see docs/updates.md, Linux.
+    return { release, feed, channel, ...(kind ? { ...(file ? { page: release.page } : { notForThis: true as const }) } : file && { file }) };
   }
 
   /** Begins to get the file. It goes on when the window is closed, and `view` tells how far it is. */

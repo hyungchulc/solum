@@ -207,6 +207,7 @@ describe("programs", () => {
     expect([servers.list(), existsSync(join(db.workspaceDir, "credentials-mcp"))]).toEqual([[], false]);
   });
 
+  // Windows has no groups of programs. What this one leaves running there is #758.
   it.skipIf(process.platform === "win32")("also stops what the program has started", async () => {
     tools(look);
     const inner = program(), outer = join(dir, "outer.sh");

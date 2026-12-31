@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { RecordTrash, updateSettings } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { projectIn } from "./homeProjects.js";
 import { managedHttpVerifier, MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
 /** The stand-in model decides by the first word of the message. What it does with a list is what a real one is told to do. */
 const MODEL = (dir: string) => `#!${process.execPath}
@@ -82,7 +83,7 @@ beforeEach(async () => {
   mkdirSync(join(dir, "bin"));
   mkdirSync(join(dir, "codex-home"));
   writeFileSync(join(dir, "bin", "claude"), MODEL(dir));
-  chmodSync(join(dir, "bin", "claude"), 0o755);
+  runnable(join(dir, "bin", "claude"));
   vi.stubEnv("PATH", join(dir, "bin"));
   vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   vi.stubEnv("CODEX_HOME", join(dir, "codex-home"));
@@ -93,7 +94,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await stop();
   vi.unstubAllEnvs();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 it("makes a project for lasting work, answers the message, uses the project again by its id, and keeps other talk out of it", async () => {

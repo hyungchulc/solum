@@ -36,5 +36,20 @@ fn main() {
         println!("cargo:rerun-if-changed=src/desktop_download.c");
         cc::Build::new().file("src/desktop_download.c").compile("solum_desktop_download");
     }
-    tauri_build::build()
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        // Tauri gives its manifest only to the app. Without it Windows loads the old common controls, where a function that
+        // the menus need is missing, and then no program of `cargo test` starts (STATUS_ENTRYPOINT_NOT_FOUND). So the same
+        // manifest goes here to everything that is linked, and Tauri adds none, because two of them do not link.
+        let manifest = std::env::current_dir().unwrap().join("windows-app-manifest.xml");
+        println!("cargo:rerun-if-changed={}", manifest.display());
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+        let windows = tauri_build::WindowsAttributes::new_without_app_manifest();
+        tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
+            .expect("error while running tauri-build");
+    } else {
+        tauri_build::build()
+    }
 }

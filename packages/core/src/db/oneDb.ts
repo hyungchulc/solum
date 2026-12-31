@@ -759,8 +759,11 @@ export class OneDb {
       // secure_delete overwrites the cells of deleted rows, so their text does not wait in free pages for reuse.
       "PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
-    migrateLegacySettingsTable(this.sqlite);
-    allowMoreChats(this.sqlite);
+    // A database that could not be brought up to date is let go, so that it can be looked at, moved or replaced.
+    try {
+      migrateLegacySettingsTable(this.sqlite);
+      allowMoreChats(this.sqlite);
+    } catch (error) { this.sqlite.close(); throw error; }
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA + AGENT_HISTORY_SCHEMA);
     addColumn(this, "meeting_completion", "failure_reason", "TEXT");
     addColumn(this, "agent_history_records", "project", "TEXT NOT NULL DEFAULT ''");

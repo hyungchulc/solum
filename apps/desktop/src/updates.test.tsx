@@ -137,6 +137,15 @@ describe('updates in the settings', () => {
     expect(screen.getByText('LOOKS')).toBeTruthy()
   })
 
+  it('lead to the page of the version on Linux, where the package manager installs it', async () => {
+    place = {}
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64')
+    now = viewOf({ found: { ...found, bytes: undefined, page: 'https://updates.example/1.5.0' } })
+    await settings()
+    expect(screen.getByRole<HTMLAnchorElement>('link', { name: 'Open the page' }).href).toBe('https://updates.example/1.5.0')
+    expect(screen.queryByRole('button', { name: /Download|Install/ })).toBeNull()
+  })
+
   it('go back to the version before after a second press, and not to one that cannot read the workspace', async () => {
     place = { before: { version: '1.3.0', backup: ready.backup, tooOld: false }, step: 'healthy' }
     await settings()

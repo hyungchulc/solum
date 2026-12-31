@@ -1114,6 +1114,7 @@ export const ERROR_TEXTS = [
   "Solum changes nothing, because the drive with {folder} lets other accounts read what is written there.",
   "{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.",
   "Solum could not write {file}: {reason}",
+  "Another program has {file} open, so Solum could not finish this. Close it there, and try again.",
   "{cli} has no documented way to read a secret from a variable, and Solum writes none into its file.",
   "{cli} passes a variable on only under its own name, and here {variable} should become {name}.",
   "{cli} cannot put a word like \"Basic\" in front of a secret.",

@@ -14,7 +14,7 @@ shows no button for it and asks nobody. Nothing here has been tried with a real 
    can sign an update, and without it no installed Solum can ever be updated again, so it needs a backup in a safe place. There is one key, and
    no way yet to change it but a release that is signed with the old one and has the new one in it.
 2. **A folder at an https address**, such as `https://updates.example/solum/`, with the slash at its end. It needs no program behind it, only
-   files. It has `stable.json`, `beta.json` when there are betas, and the archives, **all at the same host and port**. Up to three redirects are
+   files. It has `stable.json`, `beta.json` when there are betas, and the archives for the Mac, **at the same host and port**. (A file for Linux may be elsewhere, because Solum only opens the page there.) Up to three redirects are
    followed for an archive, and only at that host. So the download address of a GitHub release does not work as it is, because GitHub leads to
    another host.
 3. Both of them in `UPDATE_SOURCE` in `updateSource.ts`, in the commit that the release is built from. A test fails when only one is there.
@@ -42,10 +42,14 @@ A small JSON document (at most 256 KB):
 - The release JSON has `version` (`major.minor.patch`, no leading `v`; a beta has a number of its own too), `notes` (at most 50 000 characters,
   plain text or Markdown), `publishedAt` (an actual ISO 8601 date-time with `Z` or an offset) and `files` (1–50 entries). It may have `notesIn`,
   the notes in other languages of the app by their code, such as `{ "ko": "…" }`; a language that is missing sees `notes`. It has
-  `"channel": "beta"` in `beta.json`. Without `channel` it counts as stable, so a beta cannot be passed off as a stable release. No other field.
-- Each file has `platform` (`darwin-arm64`, `darwin-x64`, `win32-x64`, `linux-x64`), `url` (https, no user name or password), `sha256` (64
-  hexadecimal characters) and `size` (bytes, at most 4 GB). A platform may be listed once. For Windows and Linux, any file only makes the app
-  there say that a version exists.
+  `"channel": "beta"` in `beta.json`. Without `channel` it counts as stable, so a beta cannot be passed off as a stable release. 
+- Each file has `platform` (`darwin-arm64`, `darwin-x64`, `win32-x64`, `linux-x64`, and `win32-arm64` and `linux-arm64`, for which nothing is
+  built yet), on Linux `package` ([below](#linux)), `url` (https, no user name or password), `sha256` (64 hexadecimal characters) and `size`
+  (bytes, at most 4 GB). A platform may be listed once, on Linux once for each kind of package.
+- `page` is the https address of the page about this version. It is needed as soon as one file names a `package`.
+
+An app that does not know a field or a name refuses the whole feed. So a new one has to be in the app before the first feed that has it. No
+released app reads a feed today.
 
 ## What goes out
 
@@ -72,6 +76,25 @@ by itself, and a look after a press is not written down.
 By itself (both switches on), Solum gets a new version when the window sees it, and installs it when the window is not in front, nobody has used
 it for ten minutes, and nothing is written or open in it. It then opens behind the other windows. A version that the user went back from is never
 installed by itself.
+
+## Linux
+
+One computer with Linux can have Solum as a `deb`, a `rpm` or an `appimage`, and these cannot replace each other.
+
+| Installed as | What Solum may do with a new version |
+| --- | --- |
+| `deb`, `rpm` | Say that there is one, and open its page after a press. The files belong to the package manager, so Solum never replaces one |
+| `appimage` | The same, for now. It is a single file that its owner could replace, after the signature and the SHA-256 are checked. The code that puts an app in place works only on a Mac yet (#173) |
+
+- **The kind has to be exactly the same.** A computer with a `deb` hears only of a version that has a `deb`. When a release
+  has none, the answer is `no-file-for-platform`, also when it has an AppImage, and also when it has a file for `linux-x64`
+  that does not say what it is. Whoever asks without a kind gets only such a file, as before.
+- **The answer has no `file`,** so that nothing can download and install one by mistake.
+- **How Solum knows its kind:** the build writes the file `package-kind` beside `runtime` and `daemon`, with one word in it, and
+  a different one in each package (`scripts/build-linux-package.mjs`). `installedPackage(folder)` reads it. The variable
+  `APPIMAGE` does not count, because every program that an AppImage starts gets it too. Without the file, as in a build from
+  the source, nobody knows the kind and nothing is guessed.
+
 
 ## Going back
 

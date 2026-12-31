@@ -55,7 +55,7 @@ export function UpdateSettings({ looks, installs, channel, openBackups }: { look
       {view.offered && <button id="check-for-updates" type="button" className="btn" disabled={busy} onClick={() => void appUpdate.check(api)}>{t('Check for updates')}</button>}
     </Row>
     {found && <Row label={t('Solum {version} is available', { version: found.version })} hint={found.wentBack ? t('You went back from this version, so Solum does not install it by itself.') : undefined}>
-      {!place ? null : reason ? <span className="muted">{t(PLACES[reason])}</span>
+      {!place ? null : reason ? <>{!found.page && <span className="muted">{t(PLACES[reason])}</span>}{found.page && <a className="btn" href={found.page} target="_blank" rel="noreferrer">{t('Open the page')}</a>}</>
         : at ? <InstallProgress at={at}/>
           : found.bytes === undefined ? <span className="muted">{t('It has no file for this computer.')}</span>
             : phase === 'downloading' ? <>

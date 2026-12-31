@@ -11,14 +11,20 @@ import { LANGUAGES, type Language } from "../languages.js";
 // and `app_update.rs` of the app puts the new one in place.
 
 export const UPDATE_FEED_FORMAT = "solum-update";
-export const UPDATE_PLATFORMS = ["darwin-arm64", "darwin-x64", "win32-x64", "linux-x64"] as const;
+// The two last ones have no builds yet. An app that does not know a name refuses the whole feed, so it has to know them before.
+export const UPDATE_PLATFORMS = ["darwin-arm64", "darwin-x64", "win32-x64", "linux-x64", "win32-arm64", "linux-arm64"] as const;
 export type UpdatePlatform = typeof UPDATE_PLATFORMS[number];
+/** Linux has several kinds of package for one platform. `installedPackage` says which one this Solum came in. */
+export const LINUX_PACKAGES = ["appimage", "deb", "rpm"] as const;
+export type LinuxPackage = typeof LINUX_PACKAGES[number];
 
 export const UPDATE_CHANNELS = ["stable", "beta"] as const;
 export type UpdateChannel = typeof UPDATE_CHANNELS[number];
 
 export interface UpdateFile {
   platform: UpdatePlatform;
+  /** Only on Linux. Without it nobody knows what the file is, and no installed package is offered it. */
+  package?: LinuxPackage;
   /** HTTPS address of the installer or archive. */
   url: string;
   /** Lower-case hex SHA-256 of the file (64 characters). */
@@ -38,6 +44,8 @@ export interface UpdateRelease {
   channel?: UpdateChannel;
   /** ISO 8601 date-time when the release was published. */
   publishedAt: string;
+  /** HTTPS address of the page about this version. A release with packages for Linux has to have it. */
+  page?: string;
   files: UpdateFile[];
 }
 
@@ -53,6 +61,8 @@ export interface UpdateCheckResult {
   release: UpdateRelease;
   /** The file for the requested platform, when the release has one. */
   file?: UpdateFile;
+  /** For a package of Linux, in place of `file`: there is a new version, and this page is all that Solum may open. */
+  page?: string;
   reason?: "up-to-date" | "no-file-for-platform";
 }
 
@@ -187,10 +197,20 @@ function onlyKeys(record: Record<string, unknown>, allowed: readonly string[], f
   }
 }
 
+function httpsAddress(value: unknown, field: string): string {
+  if (typeof value !== "string") throw new UpdateCheckError(`${field} must be text.`);
+  let url: URL;
+  try { url = new URL(value); } catch { throw new UpdateCheckError(`${field} is not a valid address.`); }
+  if (url.protocol !== "https:" || url.username || url.password) {
+    throw new UpdateCheckError(`${field} must be an https address without a user name.`);
+  }
+  return url.toString();
+}
+
 function validateRelease(input: unknown): UpdateRelease {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new UpdateCheckError("The update payload must be an object.");
   const record = input as Record<string, unknown>;
-  onlyKeys(record, ["version", "notes", "notesIn", "channel", "publishedAt", "files"], "update release field");
+  onlyKeys(record, ["version", "notes", "notesIn", "channel", "publishedAt", "page", "files"], "update release field");
   if (typeof record.version !== "string") throw new UpdateCheckError("The release needs a version.");
   parseVersion(record.version);
   if (typeof record.notes !== "string") throw new UpdateCheckError("The release notes must be text.");
@@ -200,36 +220,39 @@ function validateRelease(input: unknown): UpdateRelease {
   if (!isIsoDateTime(record.publishedAt)) {
     throw new UpdateCheckError("The release needs a publishedAt date-time in ISO 8601 form with Z or an offset.");
   }
+  const page = record.page === undefined ? undefined : httpsAddress(record.page, "The page of the release");
   if (!Array.isArray(record.files) || record.files.length === 0) throw new UpdateCheckError("The release needs at least one file.");
   if (record.files.length > MAX_FILES) throw new UpdateCheckError(`The release can have at most ${MAX_FILES} files.`);
   const seen = new Set<string>();
   const files: UpdateFile[] = record.files.map((item, index) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new UpdateCheckError(`files[${index}] must be an object.`);
     const file = item as Record<string, unknown>;
-    onlyKeys(file, ["platform", "url", "sha256", "size"], "update file field");
+    onlyKeys(file, ["platform", "package", "url", "sha256", "size"], "update file field");
     if (!UPDATE_PLATFORMS.includes(file.platform as UpdatePlatform)) {
       throw new UpdateCheckError(`files[${index}].platform must be one of: ${UPDATE_PLATFORMS.join(", ")}.`);
     }
     const platform = file.platform as UpdatePlatform;
-    if (seen.has(platform)) throw new UpdateCheckError(`The release lists ${platform} more than once.`);
-    seen.add(platform);
-    if (typeof file.url !== "string") throw new UpdateCheckError(`files[${index}].url must be text.`);
-    let url: URL;
-    try { url = new URL(file.url); } catch { throw new UpdateCheckError(`files[${index}].url is not a valid address.`); }
-    if (url.protocol !== "https:" || url.username || url.password) {
-      throw new UpdateCheckError(`files[${index}].url must be an https address without a user name.`);
+    const kind = file.package as LinuxPackage | undefined;
+    if (kind !== undefined) {
+      if (!platform.startsWith("linux-")) throw new UpdateCheckError(`files[${index}].package is only for Linux.`);
+      if (!LINUX_PACKAGES.includes(kind)) throw new UpdateCheckError(`files[${index}].package must be one of: ${LINUX_PACKAGES.join(", ")}.`);
+      if (!page) throw new UpdateCheckError("A release with packages for Linux needs a page.");
     }
+    const name = kind ? `${platform} as ${kind}` : platform;
+    if (seen.has(name)) throw new UpdateCheckError(`The release lists ${name} more than once.`);
+    seen.add(name);
+    const url = httpsAddress(file.url, `files[${index}].url`);
     if (typeof file.sha256 !== "string" || !SHA256_HEX.test(file.sha256)) {
       throw new UpdateCheckError(`files[${index}].sha256 must be 64 hexadecimal characters.`);
     }
     if (typeof file.size !== "number" || !Number.isInteger(file.size) || file.size <= 0 || file.size > MAX_FILE_SIZE) {
       throw new UpdateCheckError(`files[${index}].size must be a positive whole number of bytes.`);
     }
-    return { platform, url: url.toString(), sha256: file.sha256.toLowerCase(), size: file.size };
+    return { platform, ...(kind && { package: kind }), url, sha256: file.sha256.toLowerCase(), size: file.size };
   });
   return {
     version: record.version, notes: record.notes, ...(notesIn && { notesIn }), ...(record.channel !== undefined && { channel: record.channel as UpdateChannel }),
-    publishedAt: record.publishedAt, files,
+    publishedAt: record.publishedAt, ...(page && { page }), files,
   };
 }
 
@@ -277,22 +300,31 @@ export function verifyUpdateFeed(feedText: string, publicKeyPem: string): Verifi
 /**
  * Checks a feed against the version that is running. `available` is true only when the signed release is newer and
  * has a file for this platform; nothing is downloaded here.
+ *
+ * With `package` only a file of exactly this kind counts, so a computer with a .deb never hears of an AppImage. The answer
+ * then has the page and not the file: the files of a .deb and a .rpm belong to the package manager, and nothing in the app
+ * can replace an AppImage yet.
  */
 export function checkForUpdate(input: {
   currentVersion: string;
   feedText: string;
   publicKeyPem: string;
   platform: UpdatePlatform;
+  package?: LinuxPackage;
 }): UpdateCheckResult {
   parseVersion(input.currentVersion);
   if (!UPDATE_PLATFORMS.includes(input.platform)) throw new UpdateCheckError(`Unsupported platform: ${String(input.platform)}.`);
+  if (input.package !== undefined && (!input.platform.startsWith("linux-") || !LINUX_PACKAGES.includes(input.package))) {
+    throw new UpdateCheckError(`Unsupported package: ${String(input.package)} on ${input.platform}.`);
+  }
   const { release } = verifyUpdateFeed(input.feedText, input.publicKeyPem);
-  const file = release.files.find((item) => item.platform === input.platform);
+  const found = release.files.find((item) => item.platform === input.platform && item.package === input.package);
+  const file = input.package ? undefined : found;
   if (compareVersions(release.version, input.currentVersion) <= 0) {
     return { available: false, currentVersion: input.currentVersion, release, reason: "up-to-date", ...(file && { file }) };
   }
-  if (!file) return { available: false, currentVersion: input.currentVersion, release, reason: "no-file-for-platform" };
-  return { available: true, currentVersion: input.currentVersion, release, file };
+  if (!found) return { available: false, currentVersion: input.currentVersion, release, reason: "no-file-for-platform" };
+  return { available: true, currentVersion: input.currentVersion, release, ...(file ? { file } : { page: release.page }) };
 }
 
 /**
