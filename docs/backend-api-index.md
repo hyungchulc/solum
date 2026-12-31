@@ -278,6 +278,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
 | GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer |
+| PUT | `/api/home/private-mode` | yes | write | — | #292 | Switches private mode on or off for the Home conversation |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
 | POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty |
 | PUT | `/api/home/next/:id` | yes | write | — | #717 | Other words for a message that waits (`{ message, expectedRevision }`). 409 when it has gone out or was changed elsewhere |

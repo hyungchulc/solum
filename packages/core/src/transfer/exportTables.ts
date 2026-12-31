@@ -95,7 +95,7 @@ export const EXPORTED: Record<string, Kept> = {
   saved_search_hits: { file: "search-results", plain: "search_id position record_id score" },
   conversations: { file: "chats", plain: "id title model created_at updated_at imported_from imported_id", flags: "pinned on_device forest" },
   // `forest` only says which forest has a message already, by a number that means nothing outside.
-  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id unfinished", json: "routing context files rules web tools pages memory_context record_context", flags: "on_device imported", not: "forest" },
+  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at usage_id unfinished", json: "routing context files rules web tools pages memory_context record_context", flags: "on_device imported private_mode", not: "forest" },
   // Messages the user sent while the service of a model could not be reached, waiting or held. The consent and the claim stay.
   chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
   // Messages sent on Home during an answer that have not gone out yet. What the user let them do counts only here.
