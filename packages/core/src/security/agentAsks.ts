@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { addColumn, type CreateRecordInput, type OneDb } from "../db/oneDb.js";
+import type { RowScope } from "../calendar/rows.js";
 import { dayIn, nextSlot } from "../scheduler/cron.js";
 import { settingPaths } from "../settings/settings.js";
 import type { SchedulerJob, SettingsPatch, SolumSettings } from "../types.js";
@@ -79,6 +80,8 @@ export type AgentAskState = "waiting" | "doing" | "done" | "refused" | "unclear"
 /** Exactly what would be done, with what it is about as that is now. */
 export type AgentChange =
   | { kind: "record"; record: Omit<CreateRecordInput, "provenance"> }
+  /** Of an event, with what each field is now and what it would be. `scope` is there when it goes to the calendar for that much of a row. */
+  | { kind: "event"; event: { id: string; title: string; startAt?: string; calendar?: string }; /** The change goes to that calendar too. */ sends: boolean; scope?: RowScope; changes: { field: "title" | "startAt" | "endAt" | "location" | "body"; from: string | null; to: string | null }[] }
   | { kind: "job"; job: Pick<SchedulerJob, "id" | "type" | "name" | "description">; /** Of its steps, when it has some. */ version?: number }
   | { kind: "settings"; changes: { path: string; from: unknown; to: unknown }[] };
 
@@ -101,12 +104,14 @@ export interface UnclearAsk extends Pick<AgentAsk, "id" | "at" | "way" | "agent"
 /** All that is kept of a question that nobody answered: what kind of change it was and about what, without the content or a value. */
 export type AskBrief =
   | { kind: "record"; type: CreateRecordInput["type"]; title: string }
+  | { kind: "event"; recordId: string }
   | { kind: "job"; jobId: string }
   | { kind: "settings"; paths: string[] };
 /** By the name of the tool. Undefined for one that this version does not know. */
 function briefOf(tool: string, input: unknown): AskBrief | undefined {
   if (tool === "scheduler_run") return { kind: "job", jobId: (input as { jobId: string }).jobId };
   if (tool === "settings_update") return { kind: "settings", paths: settingPaths(input as SettingsPatch) };
+  if (tool === "db_change_event") return { kind: "event", recordId: (input as { id: string }).id };
   if (tool !== "db_create_record") return undefined;
   // Cut only after that, because a part of a key does not look like one.
   const { type, title } = input as CreateRecordInput, all = [...scrubSecrets(title)];
@@ -115,7 +120,7 @@ function briefOf(tool: string, input: unknown): AskBrief | undefined {
 
 /** A question that nobody answered in time. It can do nothing any more. */
 export interface ExpiredAsk extends Pick<AgentAsk, "id" | "at" | "way" | "agent" | "known"> {
-  change: Exclude<AskBrief, { kind: "job" }> | { kind: "job"; job: Pick<SchedulerJob, "id" | "type" | "name"> };
+  change: Exclude<AskBrief, { kind: "job" | "event" }> | { kind: "event"; /** Missing when it is not there any more. */ title?: string } | { kind: "job"; job: Pick<SchedulerJob, "id" | "type" | "name"> };
   /** The agent has heard of it, so the same call of it is a new question already. */
   told?: true;
 }
