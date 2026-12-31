@@ -2,11 +2,20 @@ import { useState } from 'react'
 import type { SchedulerJob } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
 import { jobName } from '../i18n/jobLabels'
-import { readSchedule, weekdayName, writeSchedule, type Choice, type Every } from '../schedule'
+import { EVENTS, readSchedule, weekdayName, writeSchedule, type Choice, type Every } from '../schedule'
 import { dialogPart } from './Part'
 import { Modal } from './ui'
 
-const NAMES = {hour:'Every hour',day:'Every day',workdays:'Monday to Friday',week:'Every week',once:'Once',change:'When memory changes',custom:'Custom'} as const satisfies Record<Every,MessageKey>
+const NAMES = {hour:'Every hour',day:'Every day',workdays:'Monday to Friday',week:'Every week',once:'Once',change:'When memory changes',event:'When something happens',custom:'Custom'} as const satisfies Record<Every,MessageKey>
+
+/** What counts, so that nobody waits for something else. */
+const COUNTS = {
+  '@event-begins':'An event of the calendar with a time. One for whole days does not count, and neither does one that you have declined.',
+  '@event-ended':'An event of the calendar with an end. One for whole days does not count, and neither does one that you have declined.',
+  '@task-due':'An open task at its time, or on its day at the hour that the reminders in Settings have.',
+  '@meeting-summary':'A recorded meeting of the last seven days that has got its first summary.',
+  '@page-changed':'A page that is new or has another text, once nobody has changed it for two minutes. What Solum copies from the screen does not count.',
+} as const satisfies Record<Choice['event'],MessageKey>
 
 /** When a job runs. `kinds` are the ones that this job can have. */
 export function ScheduleFields({choice,kinds,timeZone,change}:{choice:Choice; kinds:readonly Every[]; timeZone:string; change:(choice:Choice)=>void}) {
@@ -21,8 +30,12 @@ export function ScheduleFields({choice,kinds,timeZone,change}:{choice:Choice; ki
     {every==='once' && <label>{t('Date')}<input className="field" type="date" required value={choice.date} onChange={e=>change({...choice,date:e.target.value})}/></label>}
     {(every==='day'||every==='workdays'||every==='week'||every==='once') && <label>{t('Time')}<input className="field" type="time" required value={choice.time} onChange={e=>change({...choice,time:e.target.value})}/></label>}
     {every==='hour' && <label>{t('Minute')}<input className="field" type="number" required min={0} max={59} step={1} value={choice.minute} onChange={e=>change({...choice,minute:e.target.value})}/></label>}
+    {every==='event' && <label>{t('What happens')}<select className="field" value={choice.event} onChange={e=>change({...choice,event:e.target.value as Choice['event']})}>
+      {(Object.keys(EVENTS) as Choice['event'][]).map(event=><option key={event} value={event}>{t(EVENTS[event])}</option>)}
+    </select></label>}
     {every==='custom' && <label>{t('Cron schedule')}<input className="field font-mono" required value={choice.cron} onChange={e=>change({...choice,cron:e.target.value})}/></label>}
     <p className="muted">{every==='change' ? t('Runs after the memory in use has changed, at most once every 15 minutes.')
+      : every==='event' ? t(COUNTS[choice.event])
       : every==='custom' ? t('Minute, hour, day of month, month and day of week, in {zone}.',{zone:timeZone}) : t('In the time zone {zone}.',{zone:timeZone})}</p>
   </>
 }

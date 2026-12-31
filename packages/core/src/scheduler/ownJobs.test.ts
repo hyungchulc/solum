@@ -84,7 +84,7 @@ describe("the yes", () => {
     for (const [more, why] of [
       [{ schedule: "*/5 * * * *" }, /once every 15 minutes/], [{ schedule: "0,50 * * * *" }, /once every 15 minutes/], [{ schedule: "@memory-change" }, /Invalid schedule/], [{ schedule: "0 0 30 2 *" }, /over or never comes/],
       [{ schedule: "@once 2026-12-30T09:59" }, /over or never comes/], [{ schedule: "@once 2026-02-30T09:00" }, /Choose a day/], [{ schedule: "@once tomorrow" }, /Choose a day/], [{ timeZone: "Mars/Base" }, /time zone/],
-      [{ prompt: " " }, /Write a prompt/], [{ modelId: "solum-local" }, /Solum Local/], [{ modelId: "unknown" }, /cannot run/], [{ result: { note: false, notice: false } }, /note or a notice/], [{ reads: { records: true } }, /true or false/],
+      [{ prompt: " " }, /Write a prompt/], [{ modelId: "solum-local" }, /Solum Local/], [{ modelId: "unknown" }, /cannot run/], [{ result: { note: false, notice: false } }, /Choose where/], [{ reads: { records: true } }, /true or false/],
     ] as const) expect(() => engine.previewOwnJob(wish(more)), JSON.stringify(more)).toThrow(why);
     for (const schedule of ["*/15 * * * *", "0,30 8-18 * * 1-5", "50 8 * * *"]) expect(engine.previewOwnJob(wish({ schedule })).nextRuns).toHaveLength(3);
   });

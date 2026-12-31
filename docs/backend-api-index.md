@@ -107,7 +107,7 @@ window.
 | **#521** Connectors / Google Workspace / connection grants | 19 (`/api/connectors/*`, `/api/connection-grants/*`) | `connectors.ts`, `googleStatus.ts`, `drivePicker.ts`, `pickerConfig.ts`, `connectionGrants.ts` | #544, #548, #574, #587, #600 |
 | **#524** Memory Forest grants & proposal queue | 13 (`/api/forest-grants/*`, `/api/forest-proposals/*`) | `forestGrants.ts`, `forestProposals.ts` | #533, #564, #566 |
 | **#525** CLI permission presets | 9 (`/api/cli-permissions/*`) | `cliPermissions.ts` | #547, #562, #576, #606 |
-| **#527** New-model suggestions | 12 (`/api/models/suggestions/*`, `/api/models/providers/:id/mute`) | `modelUpdateRoutes.ts` | #536, #569, #584 |
+| **#527** New-model suggestions | 13 (`/api/models/suggestions/*`, `/api/models/providers/:id/mute`) | `modelUpdateRoutes.ts` | #536, #569, #584 |
 | **#159** Team retrieval policy & team search | 8 (`/api/team/*`) | `teamRbacRoutes.ts` | #594, #599, #605, #610 |
 | **#476** Local model deletion guard | 1 new route (`GET /api/models/local/:id/references`) + guard on existing `/api/local-models*` | `modelRoutes.ts`, `modelDeletionGuard.ts` | #597 |
 
@@ -253,6 +253,10 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/tasks/routing/audit` | — | read* | no secrets | #517 · #549 | One page of kept routing decisions, newest first (`limit` 1–200 default 50, `recordId`, `before` cursor → `nextBefore`). Audit rows hold fixed codes, ids and the fixed explanation only — never a task title, body or credential |
 | GET | `/api/tasks/routing/summary` | — | read | no secrets | #517 · #579 | Selector counts (`delegate`/`auto`/`local`/`cloud`/`unassigned`/`invalid`), 24h/7d audit counts by resolved target, and the workspace's own routing conditions now (`environment` snapshot; quota headroom `"unknown"` without a fresh signal). Writes nothing, creates no table, no task title/body/path/token |
+| GET | `/api/task-runs/for/:id` | yes | read | app only | #517 | What has come of the start of this One DB task: a plan that waits, the last run or the last task of an agent |
+| POST | `/api/task-runs/for/:id/plan` | yes | write | app only | #517 | Who would do the task now, with the exact text (`{ model? }`). Leaves an inert Task proposal for a model; starts nothing |
+| DELETE | `/api/task-runs/for/:id/plan` | yes | write | app only | #517 | Ends a plan that waits, never a run |
+| POST | `/api/task-runs/for/:id/agent` | yes | write | app only | #517 | The yes to one agent and one text (`{ agent, digest }`): one task in its inbox. 409 when anything has changed |
 | POST | `/api/tasks/routing/plan` | — | pure / write | no secrets | #517 · #549 | Routes the waiting tasks together under one condition set (`ids`, `environment`, `needs`, optional `record: true`). Without `record` nothing is written; with `record: true` each decision is kept in the audit log (`recorded` count) |
 | GET | `/api/tasks/:id/routing` | — | read* | — | #517 · #549 | The task's selector (Auto + `defaulted: true` when none stored) and its current routing decision; any condition/need may be asked in the query as a "what if" (`?offline=true&requiresLocal=true` …). 404 unknown, 400 not a task; private mode still forces `privateOnly`/`localOnly` |
 | PUT | `/api/tasks/:id/routing` | — | write | — | #517 · #549 | Sets the selector (`{ target: "delegate", assignee }` / `{ target: "auto" }` / `local` / `cloud`), resolved under current conditions; kept on the record as `desktop_ui` and recorded in `task_routing_audit`. Returns `{ routing, audit }` |
@@ -274,6 +278,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/home/models` | yes | read | — | #385 | Models offered on Home (starts detection) |
 | GET | `/api/home/conversation` | yes | read | — | #385 | The one canonical Home conversation state. `active.partial` and `active.doing` are the answer up to now and what goes on before the next word (#718). `active.additions` was added to the running message, and `next` are the messages that wait or are held, with the reason (#717). A turn with `unfinished` (`stopped` or `interrupted`) has only a part of its answer. `device` is the name of the paired device that asked (#769) |
+| PUT | `/api/home/private-mode` | yes | write | — | #292 | Switches private mode on or off for the Home conversation |
 | PATCH | `/api/home/draft` | yes | write | — | #385 | Saves the Home draft |
 | POST | `/api/home/ask` | yes | write | — | #385 · #717 | Asks Home (the continuous assistant conversation). While an answer is being made, or something waits already, it answers at once with 202 and `{ next: { id } }`: the message waits as one of `next` and the draft is empty |
 | PUT | `/api/home/next/:id` | yes | write | — | #717 | Other words for a message that waits (`{ message, expectedRevision }`). 409 when it has gone out or was changed elsewhere |
@@ -306,7 +311,7 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | POST | `/api/chats/preview` | — | read | — | — | Previews a ChatGPT/Claude export import |
 | POST | `/api/chats/import` | — | write | — | — | Imports chats from an export |
 
-### 3.6 Local models (#231, #476) & new-model suggestions (#527) (20)
+### 3.6 Local models (#231, #476) & new-model suggestions (#527) (21)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -324,10 +329,11 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | DELETE | `/api/model-keys/:vendor` | yes | write | no secrets | **#516** | Removes the key and stops what runs with it |
 | POST | `/api/model-keys/:vendor/check` | yes | write | no secrets | **#516** | Reads the list of models with the key. No model is asked |
 | PUT | `/api/model-keys/:vendor/models` | yes | write | no secrets | **#516** | `{ models }`: which of them Solum may ask |
-| GET | `/api/models/suggestions` | — | read (records) | — | **#527** · #536 | Runs the free-metadata check (CLI presence, OpenCode list, the model file of Codex, the help of Claude Code, Ollama tags — no model request) and returns new-model suggestions with `comparison` against the current default and `changedFields`. **Records the snapshot in `model-updates.json` when the workspace key header is sent** (`stored: true`); without it nothing is stored |
+| GET | `/api/models/suggestions` | — | read (records) | — | **#527** · #536 | Runs the free-metadata check (CLI presence, OpenCode list, the model file of Codex, the help of Claude Code, Ollama tags, the stored list of each API key — no model request) and returns new-model suggestions with `comparison` against the current default and `changedFields`. **Records the snapshot in `model-updates.json` when the workspace key header is sent** (`stored: true`); without it nothing is stored. With `X-Solum-Request: 1` it first asks the companies of the user's API keys for their lists (not in Incognito, not while only this computer may be used); `unanswered` names those that did not answer |
 | GET | `/api/models/suggestions/summary` | — | read | — | **#527** · #569 | Same check but **never records** it: counts by provider, `requiresConsent`, `mutedProviders`, `baseline`, `checkedAt` — safe for a polling badge |
 | GET | `/api/models/suggestions/state` | — | read | — | **#527** · #584 | Stored decisions: ignored / dismissed / snoozed (with `expired`) and muted providers; reads the file only |
 | POST | `/api/models/suggestions/use` | **yes** | write | — | **#527** | Puts the model where the body says: `{ provider, modelId, fingerprint, from, to, places }`, as the app has shown it. 409 when the model is not listed so any more or something else stands in these places; changes the default model or these roles and nothing else; audited; returns `settings` |
+| POST | `/api/models/suggestions/try` | **yes** | write | — | **#527** | "Try in this chat" for `{ provider, modelId, fingerprint }`: 409 when it is not listed so any more; makes a model of an API key one that Solum may ask; audited; returns `modelId`, which the app puts into the draft of Home. No setting changes and the suggestion stays |
 | POST | `/api/models/suggestions/ignore` | — | write | — | **#527** · #536 | Never ask about `{ provider, modelId, fingerprint }` again (needs workspace key, 409 on mismatch) |
 | POST | `/api/models/suggestions/dismiss` | — | write | — | **#527** · #536 | Stays quiet for that version/fingerprint |
 | POST | `/api/models/suggestions/dismiss-all` | — | write | — | **#527** · #569 | Dismisses the named `suggestions` list (1–200) in one atomic write |
@@ -576,8 +582,8 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/scheduler` | — | read | — | — | Scheduler status: jobs, time zone, pause |
-| GET | `/api/scheduler/own` | — | read | — | #638 | The user's own jobs: prompt, model, times, what they read, where the answer goes |
-| POST | `/api/scheduler/own/preview` | — | read | — | #638 | `{ job }` → the job as it would be saved, its next three times and `yes`, which stands for exactly that; saves nothing |
+| GET | `/api/scheduler/own` | — | read | — | #638 | The user's own jobs: prompt, model, times or event, what they read, where the answer goes, their end. `places`: the connected chats, whether pages can start a job, and whether there are Tasks |
+| POST | `/api/scheduler/own/preview` | — | read | — | #638 | `{ job }` → the job as it would be saved, its next three times, who reads in its chat, and `yes`, which stands for exactly that; saves nothing |
 | POST | `/api/scheduler/own` | **yes** | write | — | #638 | `{ job, yes, proposalId? }` saves it; 409 when anything of it is not what `yes` stands for; one proposal makes one job |
 | PUT | `/api/scheduler/own/:id` | **yes** | write | — | #638 | `{ job, yes, version }` changes it |
 | DELETE | `/api/scheduler/own/:id?version=` | — | write | — | #638 | Deletes it with its history; the notes that it made stay |

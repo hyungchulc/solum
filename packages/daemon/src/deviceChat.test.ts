@@ -110,6 +110,15 @@ describe("asking from a phone", () => {
     expect(desk.asked()).toEqual(["What is a heron?", "And a stork?"]);
   });
 
+  it("goes out in private mode when the conversation is in it, as one from the computer does", async () => {
+    const phone = await pair();
+    await app("PUT", "home/private-mode", { on: true });
+    const { data } = await phone.ask("Write to me@example.com about herons");
+    await is(phone, data.id, "done");
+    expect(desk.runs().at(-1)!.input).not.toContain("me@example.com");
+    expect((await desk.state()).turns).toMatchObject([{ message: "Write to me@example.com about herons", privateMode: true, device: "Phone" }]);
+  });
+
   it("goes only to whom the phone has shown, and says when nobody is there", async () => {
     const phone = await pair(), ask = (to: string) => phone.send("POST", "/v1/chat", { text: "Hello", key: "k", to });
     expect(await ask("codex")).toMatchObject({ status: 409, data: { why: "who", who: { id: "claude", name: "Claude" } } });

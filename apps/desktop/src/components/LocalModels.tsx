@@ -17,7 +17,7 @@ const EXAMPLE = 'gemma3:4b'
 const USES = {
   default: 'Default provider', auto: 'The list of Auto', embedding: 'Search by meaning', chat: 'Chat', coding: 'Coding', analysis: 'Analysis', quick_lookup: 'Quick Lookup', local_private: 'Local & Private',
 } satisfies Record<ModelUse, MessageKey>
-const REFERENCE_LABELS = { settings: 'Settings', home_conversation: 'Home', conversations: 'Chats', waiting_messages: 'Waiting', scheduled_jobs: 'Scheduled jobs', tasks: 'Tasks' } satisfies Record<ModelReferenceKind, MessageKey>
+const REFERENCE_LABELS = { settings: 'Settings', home_conversation: 'Home', conversations: 'Chats', waiting_messages: 'Waiting', scheduled_jobs: 'Scheduled jobs', tasks: 'Tasks', answer_cases: 'Saved cases', earlier_conversations: 'Earlier conversations' } satisfies Record<ModelReferenceKind, MessageKey>
 type VerifiedReferences = Pick<ModelReferenceSummary,'total'|'counts'|'complete'>
 const REFERENCE_KINDS = Object.keys(REFERENCE_LABELS) as ModelReferenceKind[]
 const nonNegative = (value:unknown): value is number => typeof value==='number' && Number.isSafeInteger(value) && value>=0
