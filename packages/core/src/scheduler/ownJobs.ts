@@ -18,6 +18,8 @@ export interface OwnJobSettings extends PromptSettings {
    * is another one. With `task`, no model is asked: each run puts down a Task with the prompt, and that waits for the user.
    */
   result: { note: boolean; notice: boolean; chat?: string; task?: true };
+  /** A watch of something that changes: a run asks whether there is anything new and may stay silent with "NEW: no". A job without it tells every time. */
+  watch?: boolean;
   /** Of an event: which ones, by a word in their title, or all of them when it is empty. And how long after a run nothing starts the next one. */
   event?: { about: string; everyMinutes: number };
   /** When it ends by itself: after this day, after so many answers, or when the model says that this has come true. */
@@ -124,13 +126,14 @@ function readStop(value: unknown): OwnJobSettings["stop"] {
 
 /** As it came from outside. Only what is known gets in, so that what is shown is all there is. `readZone` throws for a zone that this computer does not know. */
 export function readOwnJob(value: unknown, readZone: (timeZone: string) => string): OwnJobSettings {
-  const { schedule: given, timeZone = "", reads, result, event, stop: end } = (value ?? {}) as Record<string, unknown>;
+  const { schedule: given, timeZone = "", reads, result, event, stop: end, watch } = (value ?? {}) as Record<string, unknown>;
   const { name, prompt, modelId, onDevice } = readPrompt(value);
   if (typeof given !== "string" || typeof timeZone !== "string") throw new TypeError("A job needs a schedule.");
   const schedule = given.trim();
   checkOwnSchedule(schedule);
   const { records, memory } = flags(reads, "records", "memory"), { note, notice } = flags(result, "note", "notice"), { chat, task } = result as Record<string, unknown>;
   if (chat !== undefined && (typeof chat !== "string" || !chat) || task !== undefined && task !== true) throw new TypeError("chat must name a connected chat, and task must be true.");
+  if (watch !== undefined && typeof watch !== "boolean") throw new TypeError("watch must be true or false.");
   if (!note && !notice && !chat && !task) throw told(TypeError, "Choose where the answer goes.");
   const { about = "", everyMinutes = GAP_MINUTES } = (event ?? {}) as Record<string, unknown>, stop = readStop(end);
   if (isOnce(schedule) && stop) throw new TypeError("A single time ends by itself.");
@@ -144,6 +147,7 @@ export function readOwnJob(value: unknown, readZone: (timeZone: string) => strin
     name, prompt, modelId, onDevice, schedule, timeZone: readZone(timeZone), reads: { records: records!, memory: memory! },
     result: { note: note!, notice: notice!, ...(chat !== undefined && { chat: chat as string }), ...(task === true && { task }) },
     ...(isOwnEvent(schedule) && { event: { about: words(about, MOST_ABOUT, "The word in the title"), everyMinutes: whole(everyMinutes, GAP_MINUTES, DAY_MINUTES, "The pause") } }),
+    ...(watch === true && { watch: true }),
     ...(stop && { stop }),
   };
 }
@@ -164,7 +168,7 @@ export function nextTimes(schedule: string, from: Date, timeZone: string, count:
 export const yesTo = (job: OwnJobSettings, zoneName: string, nextRuns: string[], chat?: OwnJobPreview["chat"]) => createHash("sha256").update(JSON.stringify([job, zoneName, nextRuns, ...(chat ? [chat] : [])])).digest("hex");
 
 /** What a job has beyond the first version of these jobs, in one column. */
-type More = Pick<OwnJobSettings, "event" | "stop"> & Pick<OwnJobSettings["result"], "chat" | "task">;
+type More = Pick<OwnJobSettings, "event" | "stop" | "watch"> & Pick<OwnJobSettings["result"], "chat" | "task">;
 
 /** The part of a job of the user that no other job has. Its name, schedule and zone are with all jobs. */
 export class OwnJobs {
@@ -176,10 +180,10 @@ export class OwnJobs {
   }
 
   list(): OwnJob[] {
-    return this.db.sqlite.prepare("SELECT o.*, j.name, j.schedule, j.time_zone FROM scheduler_own_jobs o JOIN scheduler_jobs j ON j.id = o.job_id WHERE j.type = 'own' ORDER BY j.rowid").all().map((row) => { const { event, stop, chat, task } = JSON.parse(row.more as string ?? "{}") as More; return {
+    return this.db.sqlite.prepare("SELECT o.*, j.name, j.schedule, j.time_zone FROM scheduler_own_jobs o JOIN scheduler_jobs j ON j.id = o.job_id WHERE j.type = 'own' ORDER BY j.rowid").all().map((row) => { const { event, stop, watch, chat, task } = JSON.parse(row.more as string ?? "{}") as More; return {
       id: row.job_id as string, version: row.version as number, name: row.name as string, prompt: row.prompt as string, modelId: row.model_id as string, onDevice: row.on_device === 1,
       schedule: row.schedule as string, timeZone: row.time_zone as string, reads: { records: row.reads_records === 1, memory: row.reads_memory === 1 },
-      result: { note: row.to_note === 1, notice: row.to_notice === 1, ...(chat && { chat }), ...(task && { task }) }, ...(event && { event }), ...(stop && { stop }),
+      result: { note: row.to_note === 1, notice: row.to_notice === 1, ...(chat && { chat }), ...(task && { task }) }, ...(watch && { watch: true }), ...(event && { event }), ...(stop && { stop }),
       ...(row.proposal_id !== null && { proposalId: row.proposal_id as string }), ...(row.answers !== 0 && { answers: row.answers as number }), ...(row.ended !== null && { ended: row.ended as OwnJobEnd }),
     }; });
   }
@@ -194,8 +198,8 @@ export class OwnJobs {
   ofProposal(proposalId: string): OwnJob | undefined { return this.list().find((job) => job.proposalId === proposalId); }
 
   /** The caller has saved the job itself in the same transaction. Its answers count anew. */
-  write(id: string, version: number, { prompt, modelId, onDevice, reads, result: { chat, task, ...result }, event, stop }: OwnJobSettings, proposalId?: string): void {
-    const bit = (on: boolean) => (on ? 1 : 0), more: More = { event, stop, chat, task };
+  write(id: string, version: number, { prompt, modelId, onDevice, reads, result: { chat, task, ...result }, event, stop, watch }: OwnJobSettings, proposalId?: string): void {
+    const bit = (on: boolean) => (on ? 1 : 0), more: More = { event, stop, watch, chat, task };
     this.db.sqlite.prepare(`INSERT INTO scheduler_own_jobs (job_id, version, prompt, model_id, on_device, reads_records, reads_memory, to_note, to_notice, proposal_id, more) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (job_id) DO UPDATE SET version = excluded.version, prompt = excluded.prompt, model_id = excluded.model_id, on_device = excluded.on_device,
         reads_records = excluded.reads_records, reads_memory = excluded.reads_memory, to_note = excluded.to_note, to_notice = excluded.to_notice,
