@@ -49,7 +49,7 @@ import { changeProjectRules,placeInProject,projectView } from "./projectRoutes.j
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
 import { computerAbilities, SCRUB_WAITS, type KeepAwake, type WorkspaceFilesystem } from "@solum/core";
-import { removeCutOff, unknownUnfinished } from "@solum/core";
+import { removeCutOff, unknownUnfinished, type MacProgram } from "@solum/core";
 import { diagnose, sharedReport } from "./doctor.js";
 import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
@@ -293,6 +293,7 @@ export async function createSolumContext(
     /** Test seam: what the AI installer sees of this computer. */ installTools?: Partial<InstallTools>;
     /** Managed packaged startup must not run previously enabled integrations before Setup. */ deferUntilOnboarding?: boolean;
     /** Explicit fixture opt-in/opt-out; normally only a genuinely new workspace gets samples. */ seedDemo?:boolean;
+    /** How Calendar and Reminders of this Mac are asked. Only the Mac app gives it. */ mac?: MacProgram;
     /** Test seam: a build that offers device sync, whatever `DEVICE_SYNC` says. It is no yes to anything. */ deviceSync?: boolean;
     /** What the start is doing, for the window of the app. */ progress?: OnStart;
   } = {},
@@ -455,7 +456,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -3260,7 +3261,12 @@ function addCalendar({ ctx, body, signal }: RouteCall) {
     authorizeUserAction(ctx, "settings_change", `read the calendars and task lists of the Google account ${googleConnectionOf(ctx.db, accountId).accountId}`);
     return ctx.calendars.addGoogle(accountId, signal);
   }
-  const kind = reqEnum(body, "kind", ["ics", "caldav", "google"] as const) as "ics" | "caldav", address = reqString(body, "address"), username = optString(body, "username"), host = calendarHost(address);
+  if (body.kind === "mac") {
+    // Only which calendars and lists there are. What macOS allows was asked by the app before, and each calendar is chosen by itself.
+    authorizeUserAction(ctx, "settings_change", "read which calendars and reminder lists this Mac has");
+    return ctx.calendars.addMac(signal);
+  }
+  const kind = reqEnum(body, "kind", ["ics", "caldav", "google", "mac"] as const) as "ics" | "caldav", address = reqString(body, "address"), username = optString(body, "username"), host = calendarHost(address);
   authorizeUserAction(ctx, "settings_change", `read the calendars at ${host}${username ? ` of ${username}` : ""}`);
   return ctx.calendars.add({ kind, address, username, name: optString(body, "name"), password: optString(body, "password") }, signal);
 }
@@ -3647,7 +3653,7 @@ const managedTask = (handler: (task:TaskLifecycle,call:RouteCall)=>unknown):Hand
 };
 
 const ROUTES: Route[] = [
-  route("GET", "/api/calendars", ({ ctx }) => ({ accounts: ctx.calendars.list(), places: ctx.calendars.taskPlaces() })),
+  route("GET", "/api/calendars", ({ ctx }) => ({ accounts: ctx.calendars.list(), places: ctx.calendars.taskPlaces(), mac: ctx.calendars.macSupported })),
   route("POST", "/api/calendars", startsPrograms(async (call) => ({ account: await addCalendar(call) }))),
   route("PATCH", "/api/calendars/:id", startsPrograms(async (call) => ({ account: found(await changeCalendar(call), "Calendar") }))),
   route("DELETE", "/api/calendars/:id", startsPrograms(removeCalendar)),
