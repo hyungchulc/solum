@@ -630,7 +630,7 @@ export class ChannelRuntime {
     if (!id || !connection || connection.id !== chatId) throw told(ChannelError, "The chat of this job is not connected any more. Choose another one for it.", undefined, true);
     if (!connection.enabled) throw told(ChannelError, "The chat of this job is switched off in Connections.", undefined, true);
     if (this.haltedAt(id) !== undefined) throw paused();
-    const connector = this.connector(id, connection), talk = this.talk(id, connection), reply = plainMarkdown(text);
+    const connector = await this.connector(id, connection, signal), talk = this.talk(id, connection), reply = plainMarkdown(text);
     let state: "failed" | "sending" | "unsure" = "failed";
     may();
     try {
