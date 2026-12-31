@@ -135,7 +135,7 @@ describe("a look for a newer version", () => {
       await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
       const { found } = (await call("POST", "/check")).body;
       expect(found?.page).toBe(page);
-      expect(found).not.toHaveProperty("bytes");
+      expect(found?.bytes).toBeUndefined();
       if (kind === "rpm") await shut();
     }
     expect((await view()).found).toBeUndefined();

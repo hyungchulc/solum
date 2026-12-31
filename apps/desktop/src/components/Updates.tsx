@@ -94,7 +94,7 @@ const tooOld = ({ version, backup }: { version: string; backup?: string }, t: T)
  */
 export function UpdateNotice({ general, openSettings }: { general: Pick<SolumSettings['general'], 'updateCheck' | 'updateInstall'>; openSettings: () => void }) {
   const { t, locale } = useI18n(), api = useApi()
-  const { view, place, at, problem } = useUpdate()
+  const { view, place, at, problem, needsBackupFolder } = useUpdate()
   const [closed, setClosed] = useState('')
   const used = useRef(Date.now()), { updateCheck, updateInstall } = general, byItself = updateCheck && updateInstall
   const found = view?.found, phase = view?.phase
@@ -117,7 +117,7 @@ export function UpdateNotice({ general, openSettings }: { general: Pick<SolumSet
     return () => window.removeEventListener('solum:check-updates', asked)
   }, [api, openSettings])
   useEffect(() => { if (byItself && found && !place) void appUpdate.lookAtPlace() }, [byItself, found, place])
-  const version = found?.version, mayInstall = byItself && !!place && !place.reason && found?.bytes !== undefined && !found.wentBack && !at && !problem && !view?.problem
+  const version = found?.version, mayInstall = byItself && !!place && !place.reason && found?.bytes !== undefined && !found.wentBack && !at && !problem && !view?.problem && !needsBackupFolder
   useEffect(() => {
     if (!mayInstall || version === undefined) return
     if (phase === 'idle') return void appUpdate.download(api, version)

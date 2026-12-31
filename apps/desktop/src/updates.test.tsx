@@ -241,6 +241,11 @@ describe('the notice above the page', () => {
     await act(() => vi.advanceTimersByTimeAsync(20 * 60_000))
     expect(api.prepareUpdate).toHaveBeenCalled()
     expect(calls).not.toContain('update_stage')
+    // Without a folder for backups it asks once, in the settings, and never goes without one.
+    vi.mocked(api.prepareUpdate).mockReset().mockResolvedValue({ needsBackupFolder: true })
+    await act(() => vi.advanceTimersByTimeAsync(20 * 60_000))
+    expect(api.prepareUpdate).toHaveBeenCalledTimes(1)
+    expect(api.prepareUpdate).toHaveBeenCalledWith('1.5.0', false, false)
   })
 })
 
