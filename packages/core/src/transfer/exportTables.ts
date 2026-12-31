@@ -144,6 +144,8 @@ export const EXPORTED: Record<string, Kept> = {
   calendar_writes: { file: "calendar-writing", plain: "calendar_id new_since", flags: "writes readonly", not: "missing missing_go" },
   // The lists of tasks, what the user has allowed for each, and which task became which record.
   calendar_task_lists: { file: "calendar-task-lists", plain: "id account_id name new_since synced_at", flags: "chosen writes readonly", not: "href mark unread withheld missing missing_go" },
+  // Which list the new tasks of a project or a view go to.
+  calendar_task_places: { file: "calendar-task-places", plain: "place list_id since" },
   calendar_tasks: { file: "calendar-tasks", plain: "list_id uid record_id", flags: "gone", not: "href etag seen record_at sent held wish" },
   // The calendars and lists of which Solum tells when something in them is due.
   due_sources: { file: "reminders-from", plain: "id since" },
@@ -245,6 +247,10 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "calendar_files",
   // What is still to go to a calendar, and answers about deleted events: about this computer and its server.
   "calendar_event_writes",
+  // What a person has changed in events that repeat or have guests, for a day, with the text of the file at the server, and how many guests an event has.
+  "calendar_changes", "calendar_event_facts",
+  // Which task at Google is which one here, with the time of day and the priority that Google does not keep. The tasks themselves have both.
+  "calendar_google_tasks",
   // What each program last reported about its limits; it comes again with the next answer.
   "model_limits",
   // Derived LLM context caches are reconstructed from canonical turns, not exported.
