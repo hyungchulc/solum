@@ -2873,8 +2873,6 @@ export const zhHans: LoadedTexts = {
   "Show less": "收起",
   "Solum forgets {name}, its tasks and all answers. The token stops working at once. The scheduled task or connector in the other app stays there until you delete it.": "Solum 会忘记 {name}、它的任务和所有回答。令牌立即失效。另一个 App 中的定时计划或连接器会保留，直到你删除。",
   "Solum opens no tunnel. You run one of these in a terminal, with an account of your own. It has to go to port {port}, never to the port of the app.": "Solum 不会打开隧道。请在终端中用你自己的账户运行以下其中一个。它必须指向端口 {port}，绝不能指向 App 的端口。",
-  "Solum then takes requests on a second port of this computer. Only this inbox is there. Your notes, chats and the app are not.": "之后 Solum 会在这台电脑的另一个端口上接收请求。那里只有此收件箱，没有你的笔记、对话和 App。",
-  "What you have allowed an agent works there too: with its token it can read pages of the memory, or use a connection such as Gmail. Without your yes to that agent it gets neither.": "你允许智能体做的事，在那里同样有效：它可以凭自己的令牌读取记忆的页面，或使用 Gmail 等连接。没有你对该智能体的许可，这两样它都得不到。",
   "Take {address}": "使用 {address}",
   "Taken back when a backup was restored, because it can have been done since then.": "恢复备份时已收回，因为在那之后它可能已经完成。",
   "Task for {name}": "给 {name} 的任务",
@@ -4514,7 +4512,6 @@ export const zhHans: LoadedTexts = {
   "Now copy the text in the card below into the chat with the agent, and give it the token when it asks for a secret.": "现在请将下方卡片中的文本拷贝到与智能体的对话中，并在它要求输入密钥时提供令牌。",
   "Now press Connect in the card of Pickle or Muse below. You get a text for its chat and a token.": "现在请在下方 Pickle 或 Muse 的卡片中按下“连接”。你会得到用于对话的文本和一个令牌。",
   "On a Mac it depends on which Tailscale is installed. The open source one (brew install tailscale) can do it, as Tailscale describes it.": "在 Mac 上，这取决于安装的是哪个 Tailscale。据 Tailscale 介绍，开源版本（brew install tailscale）支持此功能。",
-  "Only the inbox can be reached there, and only with the token of an agent. Your notes, chats and the app cannot.": "那里只能访问收件箱，而且必须有智能体的令牌。无法访问你的笔记、对话和 App。",
   "Opening…": "正在打开…",
   "Run one of these in a terminal, with an account of your own. It has to go to port {port}, never to the port of the app. Solum does not close it for you.": "请在终端中用你自己的账户运行以下其中一个。它必须指向端口 {port}，绝不能指向 App 的端口。Solum 不会替你关闭它。",
   "Solum has not opened this address, so it does not close it either.": "此地址不是由 Solum 打开的，因此 Solum 也不会关闭它。",
@@ -4824,4 +4821,6 @@ export const zhHans: LoadedTexts = {
   "Save and check the key": "存储并检查密钥",
   "Model to start with": "开始时使用的模型",
   "Save your API key or cancel it before you go on.": "继续之前，请存储 API 密钥或取消。",
+  "Solum then takes requests on a second port of this computer. Only this inbox is there. An agent gets pages of your memory, or a connection such as your mail, only when you have allowed that agent in Security. Your notes, chats and the app are not there.": "之后 Solum 会在这台电脑的另一个端口上接收请求。那里只有此收件箱。只有你在“安全”中允许了某个智能体，它才能获取你记忆的页面，或使用邮箱等连接。那里没有你的笔记、对话和 App。",
+  "Only the inbox can be reached there, and only with the token of an agent. An agent gets pages of your memory, or a connection such as your mail, only when you have allowed that agent in Security. Your notes, chats and the app cannot be reached.": "那里只能访问收件箱，而且必须有智能体的令牌。只有你在“安全”中允许了某个智能体，它才能获取你记忆的页面，或使用邮箱等连接。无法访问你的笔记、对话和 App。",
 }

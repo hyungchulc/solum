@@ -2873,8 +2873,6 @@ export const es: LoadedTexts = {
   "Show less": "Mostrar menos",
   "Solum forgets {name}, its tasks and all answers. The token stops working at once. The scheduled task or connector in the other app stays there until you delete it.": "Solum olvida {name}, sus tareas y todas las respuestas. El token deja de funcionar de inmediato. La tarea programada o el conector de la otra app se queda ahí hasta que lo elimines.",
   "Solum opens no tunnel. You run one of these in a terminal, with an account of your own. It has to go to port {port}, never to the port of the app.": "Solum no abre ningún túnel. Ejecutas uno de estos en una terminal, con una cuenta tuya. Debe ir al puerto {port}, nunca al puerto de la app.",
-  "Solum then takes requests on a second port of this computer. Only this inbox is there. Your notes, chats and the app are not.": "Solum acepta entonces solicitudes en un segundo puerto de este equipo. Ahí solo está esta bandeja de entrada. Tus notas, tus chats y la app no están.",
-  "What you have allowed an agent works there too: with its token it can read pages of the memory, or use a connection such as Gmail. Without your yes to that agent it gets neither.": "Lo que has permitido a un agente también vale ahí: con su token puede leer páginas de la memoria o usar una conexión como Gmail. Sin tu permiso para ese agente, no obtiene ninguna de las dos cosas.",
   "Take {address}": "Usar {address}",
   "Taken back when a backup was restored, because it can have been done since then.": "Retirada al restaurar una copia de seguridad, porque desde entonces puede haberse hecho.",
   "Task for {name}": "Tarea para {name}",
@@ -4514,7 +4512,6 @@ export const es: LoadedTexts = {
   "Now copy the text in the card below into the chat with the agent, and give it the token when it asks for a secret.": "Ahora copia el texto de la tarjeta de abajo en el chat con el agente y dale el token cuando pida un secreto.",
   "Now press Connect in the card of Pickle or Muse below. You get a text for its chat and a token.": "Ahora pulsa Conectar en la tarjeta de Pickle o Muse de abajo. Recibes un texto para su chat y un token.",
   "On a Mac it depends on which Tailscale is installed. The open source one (brew install tailscale) can do it, as Tailscale describes it.": "En un Mac depende de qué Tailscale esté instalado. El de código abierto (brew install tailscale) puede hacerlo, como explica Tailscale.",
-  "Only the inbox can be reached there, and only with the token of an agent. Your notes, chats and the app cannot.": "Ahí solo se puede acceder a la bandeja de entrada, y solo con el token de un agente. A tus notas, tus chats y la app, no.",
   "Opening…": "Abriendo…",
   "Run one of these in a terminal, with an account of your own. It has to go to port {port}, never to the port of the app. Solum does not close it for you.": "Ejecuta uno de estos en una terminal, con una cuenta tuya. Debe ir al puerto {port}, nunca al puerto de la app. Solum no lo cierra por ti.",
   "Solum has not opened this address, so it does not close it either.": "Solum no abrió esta dirección, así que tampoco la cierra.",
@@ -4824,4 +4821,6 @@ export const es: LoadedTexts = {
   "Save and check the key": "Guardar y comprobar la clave",
   "Model to start with": "Modelo para empezar",
   "Save your API key or cancel it before you go on.": "Guarda tu clave de API o cancela antes de continuar.",
+  "Solum then takes requests on a second port of this computer. Only this inbox is there. An agent gets pages of your memory, or a connection such as your mail, only when you have allowed that agent in Security. Your notes, chats and the app are not there.": "Solum acepta entonces solicitudes en un segundo puerto de este equipo. Ahí solo está esta bandeja de entrada. Un agente solo obtiene páginas de tu memoria, o una conexión como tu correo, si lo has permitido para ese agente en Seguridad. Tus notas, tus chats y la app no están ahí.",
+  "Only the inbox can be reached there, and only with the token of an agent. An agent gets pages of your memory, or a connection such as your mail, only when you have allowed that agent in Security. Your notes, chats and the app cannot be reached.": "Ahí solo se puede acceder a la bandeja de entrada, y solo con el token de un agente. Un agente solo obtiene páginas de tu memoria, o una conexión como tu correo, si lo has permitido para ese agente en Seguridad. A tus notas, tus chats y la app no se puede acceder.",
 }

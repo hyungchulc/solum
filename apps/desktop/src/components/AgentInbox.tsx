@@ -259,8 +259,6 @@ function OtherWay({door,shown}:{door:Door;shown:Shown}) {
 
 const MAC_NOTE = 'On a Mac it depends on which Tailscale is installed. The open source one (brew install tailscale) can do it, as Tailscale describes it.' satisfies MessageKey
 const ASKS = 'For this, Solum asks two public name servers (1.1.1.1 of Cloudflare and 8.8.8.8 of Google) for the name, goes to the address as an agent would, and sees whether its own request comes in.' satisfies MessageKey
-/** Each of these is a yes of its own to that agent, see forestInbox.ts and the connection broker. Before the inbox opens, it says what can come in with that. */
-const ALLOWED = 'What you have allowed an agent works there too: with its token it can read pages of the memory, or use a connection such as Gmail. Without your yes to that agent it gets neither.' satisfies MessageKey
 const LASTS = 'It is there only while Solum runs and the inbox is open. When Solum starts again, it opens this address again by itself, until you switch it off or close the inbox.' satisfies MessageKey
 const NOT_READY = {
   missing: 'Tailscale is not on this computer. Install it from tailscale.com, sign in there, and look again.',
@@ -310,8 +308,7 @@ function Address({state,shown}:{state:InboxState;shown:Shown}) {
       {asking && seen?.state==='ready' && wanted ? <div role="group" aria-label={t('Make the inbox public?')} className="warning rounded-lg p-3 space-y-2">
         {problem}
         <p>{t('This computer then has the public address {address}. Everybody on the internet can find it.',{address:wanted})}</p>
-        <p>{t('Only the inbox can be reached there, and only with the token of an agent. Your notes, chats and the app cannot.')}</p>
-        <p>{t(ALLOWED)}</p>
+        <p>{t('Only the inbox can be reached there, and only with the token of an agent. An agent gets pages of your memory, or a connection such as your mail, only when you have allowed that agent in Security. Your notes, chats and the app cannot be reached.')}</p>
         <p>{t(LASTS)}</p>
         <p>{t('Solum does not try the address by itself. Press the button to try it.')}</p>
         <div className="actions"><button className="btn" autoFocus disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button>
@@ -372,8 +369,7 @@ function DoorCard({state,shown}:{state:InboxState;shown:Shown}) {
           <Toggle label={t('Open the inbox for agents')} checked={door.enabled} disabled={!!busy} onChange={on=>{ if (on) setAsking(true); else { setAsking(false);void change({enabled:false}) } }}/></div>
         {door.problem && <p role="alert">{errorText(door.problem.error,door.problem.text,locale)}</p>}
         {asking && !door.enabled && <form role="group" aria-label={t('Open the inbox?')} className="warning rounded-lg p-3 space-y-2" onSubmit={e=>{ e.preventDefault();void change({enabled:true,port:portNumber,url:door.url}).then(done=>{ if (done) setAsking(false) }) }}>
-          <p>{t('Solum then takes requests on a second port of this computer. Only this inbox is there. Your notes, chats and the app are not.')}</p>
-          <p>{t(ALLOWED)}</p>
+          <p>{t('Solum then takes requests on a second port of this computer. Only this inbox is there. An agent gets pages of your memory, or a connection such as your mail, only when you have allowed that agent in Security. Your notes, chats and the app are not there.')}</p>
           <p>{t('Whoever has the token of an agent can take the tasks that you leave for that agent, and answer them. Without a token there is nothing to see.')}</p>
           <p>{t('It is on the internet only once it has a public address. That is the next step.')}</p>
           <p>{t('It opens again by itself when Solum starts, until you close it.')}</p>

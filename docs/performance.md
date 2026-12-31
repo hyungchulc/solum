@@ -1,6 +1,6 @@
 # Speed: what was measured, and the budgets
 
-`scripts/measure-responsiveness.mjs` measures how long `solumd` takes for what a user waits for most often (#504). It fills a workspace of its own with made-up text, starts the built daemon on it, and removes both again. It never opens a real workspace, and no model and no other server is asked.
+`scripts/measure-responsiveness.mjs` measures how long `solumd` takes for what a user waits for most often (#504). It also measures what `solumd` takes of the processor and the memory. It fills a workspace of its own with made-up text, starts the built daemon on it, and removes both again. It never opens a real workspace, and no model and no other server is asked.
 
 ```bash
 pnpm build
