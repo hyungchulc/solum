@@ -57,6 +57,7 @@ export const zhHans: SummaryTexts = {
   "leaves.inbox.closed": "云端智能体的收件箱已关闭：没有任务从这里出去。",
   "leaves.mcp.none": "没有已添加并开启的 MCP 工具服务器。",
   "leaves.mcp.some": "Solum 可以调用的 MCP 工具服务器：已开启 {servers} 个（这台电脑上的程序 {programs} 个，网络地址 {remote} 个）。{ask} 个工具每次调用前都会询问；{free} 个可以不询问就运行。工具可以把得到的内容发送到任何地方。",
+  "leaves.home-looks": "首页可以查找你已允许的已连接服务和 App：{count} 个。搜索用的词会发给该服务，找到的内容（例如邮件）会发给回答的模型。",
   "leaves.messengers.none": "没有连接任何通讯 App。",
   "leaves.messenger.imessage": messenger("iMessage 已通过 BlueBubbles Server 连接。"),
   "leaves.messenger.telegram": messenger("Telegram 已连接。"),

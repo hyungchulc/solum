@@ -57,6 +57,7 @@ export const de: SummaryTexts = {
   "leaves.inbox.closed": "Der Eingang für Cloud-Agenten ist geschlossen: Darüber geht keine Aufgabe hinaus.",
   "leaves.mcp.none": "Es ist kein MCP-Werkzeugserver hinzugefügt und eingeschaltet.",
   "leaves.mcp.some": "MCP-Werkzeugserver, die Solum aufrufen darf: {servers} eingeschaltet (Programme auf diesem Computer: {programs}, an einer Netzwerkadresse: {remote}). Werkzeuge, die vor jedem Aufruf fragen: {ask}; Werkzeuge, die ohne Rückfrage laufen dürfen: {free}. Ein Werkzeug kann alles, was es bekommt, überallhin schicken.",
+  "leaves.home-looks": "Start darf in verbundenen Diensten und Apps nachsehen, die du erlaubt hast: {count}. Suchwörter gehen an den Dienst, und was gefunden wird, etwa eine Mail, geht an das Modell, das antwortet.",
   "leaves.messengers.none": "Es ist kein Messenger verbunden.",
   "leaves.messenger.imessage": messenger("iMessage ist über BlueBubbles Server verbunden."),
   "leaves.messenger.telegram": messenger("Telegram ist verbunden."),

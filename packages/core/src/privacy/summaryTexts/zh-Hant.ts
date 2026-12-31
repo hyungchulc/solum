@@ -57,6 +57,7 @@ export const zhHant: SummaryTexts = {
   "leaves.inbox.closed": "雲端代理程式的收件匣已關閉：沒有任務從這裡出去。",
   "leaves.mcp.none": "沒有已新增並開啟的 MCP 工具伺服器。",
   "leaves.mcp.some": "Solum 可以呼叫的 MCP 工具伺服器：已開啟 {servers} 個（這部電腦上的程式 {programs} 個，網路位址 {remote} 個）。{ask} 個工具每次呼叫前都會詢問；{free} 個可以不詢問就執行。工具可以把得到的內容傳送到任何地方。",
+  "leaves.home-looks": "首頁可以查找你已允許的已連接服務和 App：{count} 個。搜尋用的字詞會傳給該服務，找到的內容（例如郵件）會傳給回答的模型。",
   "leaves.messengers.none": "沒有連接任何通訊軟體。",
   "leaves.messenger.imessage": messenger("iMessage 已透過 BlueBubbles Server 連接。"),
   "leaves.messenger.telegram": messenger("Telegram 已連接。"),

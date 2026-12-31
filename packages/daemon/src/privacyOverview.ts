@@ -1,7 +1,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import {
-  API_VENDOR_IDS, APPLE_MODEL, apiChoice, ApiKeys, buildPrivacySummary, encryptionId, getSettings, McpServers, ollamaPlace, UsageLog, withoutAccount, WORKSPACE_DATABASE_FILES, workspaceFilesystem,
+  API_VENDOR_IDS, APPLE_MODEL, apiChoice, ApiKeys, buildPrivacySummary, encryptionId, getSettings, homeLooks, McpServers, ollamaPlace, UsageLog, withoutAccount, WORKSPACE_DATABASE_FILES, workspaceFilesystem,
   type ModelProviderInfo, type PrivacySummary, type PrivacySummaryInput, type WorkspaceFilesystem,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -62,6 +62,7 @@ export function privacyOverview(ctx: SolumContext, { version, models, memoryPage
     // While the agents are switched off in the settings, each request to the inbox is refused.
     sync: { on: ctx.sync.status().on },
     inbox: { open: door.enabled && !door.agentsOff },
+    homeLooks: homeLooks(db).size,
     messengers: db.sqlite.prepare("SELECT DISTINCT channel FROM channel_connections WHERE enabled = 1").all().map(({ channel }) => ({ id: String(channel), enabled: true })),
   });
 }
