@@ -1180,7 +1180,7 @@ export function startScheduler(
   { intervalMs = 20_000, onError = console.error }: { intervalMs?: number; onError?: (error: unknown) => void } = {},
 ): () => Promise<void> {
   const working = new Set<Promise<void>>();
-  let asking = false;
+  let asking = false, stopped = false;
   const check = () => {
     // Also during a long run, because the days and months of budgets go by the same zone.
     const asked = followTimeZone();
@@ -1195,7 +1195,8 @@ export function startScheduler(
         if (asked) await asked;
         return now;
       })().finally(() => { asking = false; });
-      if (hub) await engine.runDue(hub);
+      // A look that asked for the memory when Solum was stopped begins nothing any more.
+      if (hub && !stopped) await engine.runDue(hub);
     })().catch(onError).finally(() => { working.delete(work); });
     working.add(work);
   };
@@ -1203,6 +1204,7 @@ export function startScheduler(
   timer.unref();
   check();
   return async () => {
+    stopped = true;
     clearInterval(timer);
     engine.halt();
     await Promise.all(working);
