@@ -61,10 +61,12 @@ const PLACES={records:'Notes, tasks and events',captures:'Captures of the screen
 type Look=NonNullable<ToolStep['looked']>[number]
 /** Why the memory was left out, which is not that it failed, or that it was lost on the way. */
 const WHY={not_allowed:'Home did not search your memory, because it is a plugin that you have not allowed there. You can allow it in Settings → Memory.',stays_here:'Your memory was not searched, because it is a plugin and this question stays on this computer.',read_on:'The memory stopped responding while a page was read, so something may be missing here.',online:'Your connected online services were not searched, because this question stays on this computer.',signed_out:'Google does not let Solum in any more, so nothing was searched there. Connect it again under Connections.'} as const satisfies Record<NonNullable<Look['why']>,MessageKey>
+/** A place, and for a plugin which one. */
+type Where=Pick<Look,'place'|'name'>
 /** Where Solum looked for this answer. A place that failed once and was searched after that has been searched. */
-function looksOf(steps:readonly ToolStep[]=[]):{nothing:LookPlace[];failed:LookPlace[];why:NonNullable<Look['why']>[];keptBack:number} {
-  const all=steps.flatMap(step=>step.looked??[]),looks=all.filter(look=>!look.why),places=(Object.keys(PLACES) as LookPlace[]).filter(place=>looks.some(look=>look.place===place))
-  const found=(place:LookPlace)=>looks.filter(look=>look.place===place&&look.found!==null)
+function looksOf(steps:readonly ToolStep[]=[]):{nothing:Where[];failed:Where[];why:NonNullable<Look['why']>[];keptBack:number} {
+  const all=steps.flatMap(step=>step.looked??[]),looks=all.filter(look=>!look.why),places=(Object.keys(PLACES) as LookPlace[]).flatMap((place):Where[]=>[...new Set(looks.filter(look=>look.place===place).map(look=>look.name))].map(name=>({place,name})))
+  const found=({place,name}:Where)=>looks.filter(look=>look.place===place&&look.name===name&&look.found!==null)
   return {nothing:places.filter(place=>found(place).length&&found(place).every(look=>!look.found)),failed:places.filter(place=>!found(place).length),why:[...new Set(all.flatMap(look=>look.why&&look.why in WHY?[look.why]:[]))],keptBack:Math.max(0,...steps.map(step=>step.keptBack??0))}
 }
 
@@ -85,7 +87,7 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
   const instead=insteadText(locale,answer.routing,answer.modelUsed,nameOf)
   const connected=answer.tools?.flatMap(step=>step.sources??[])??[]
   const count=connected.length+(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
-  const looked=looksOf(answer.tools)
+  const looked=looksOf(answer.tools),whereText=({place,name}:Where)=>name?t('Plugin: {name}',{name}):t(PLACES[place])
   const citationActions=new Map<string,()=>void>()
   const add=(label:string)=>citationActions.set(label,()=>{
     const panel=details.current
@@ -117,9 +119,9 @@ export function ChatAnswer({answer,identity,onAskAgain,modelName,models=[],recor
     <ProjectReceipts steps={answer.tools} records={records} visible={visible} onOpenRecord={onOpenRecord}/>
     {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}
     {!!answer.web?.searched.length&&!answer.web.pages.length&&<p className="chat-answer-warning">{t('The search named no page, so check this answer yourself.')}</p>}
-    {!!looked.failed.length&&<p className="chat-answer-warning" role="status">{t('Could not look here, so something may be there all the same: {places}',{places:looked.failed.map(place=>t(PLACES[place])).join(' · ')})}</p>}
+    {!!looked.failed.length&&<p className="chat-answer-warning" role="status">{t('Could not look here, so something may be there all the same: {places}',{places:looked.failed.map(whereText).join(' · ')})}</p>}
     {looked.why.map(why=><p key={why} className="chat-answer-warning" role="status">{t(WHY[why])}</p>)}
-    {!count&&!!looked.nothing.length&&<p className="chat-answer-warning">{t('Looked here and found nothing that fits: {places}',{places:looked.nothing.map(place=>t(PLACES[place])).join(' · ')})}</p>}
+    {!count&&!!looked.nothing.length&&<p className="chat-answer-warning">{t('Looked here and found nothing that fits: {places}',{places:looked.nothing.map(whereText).join(' · ')})}</p>}
     {toolWarnings.map((step,index)=><p key={index} className="chat-answer-warning">{step.server}: {step.tool} · {step.outcome==='failed'&&t('Failed. It may have changed something all the same.')}{step.takenBack&&' '+t('You took the permission back while it ran, so Solum stopped it.')}{step.withheld&&' '+t('This has words that you have excluded, so no model got it.')}</p>)}
     <div className="chat-answer-actions">
       <span className="chat-answer-buttons"><CopyButton text={text} label={t('Copy answer')}/>

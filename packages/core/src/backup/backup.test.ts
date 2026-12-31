@@ -685,7 +685,7 @@ describe("a restore", () => {
     db.setSetting(APPLE_MAIL_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [{ id: "[\"A\",\"INBOX\"]", name: "INBOX", account: "iCloud", within: [] }] });
     db.setSetting(APPLE_LOCATION_KEY, { on: true, exact: true });
     chooseCapture(db, true); chooseMeetings(db, { notice: true }); chooseMeetings(db, { app: "zoom", own: true }); chooseMeetings(db, { others: true });
-    setHomeLook(db, "apple-mail", true);
+    setHomeLook(db, "apple-mail", true); setHomeLook(db, "plugin/wikipedia/articles", true);
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
     const { name } = await createBackup(db, folder);

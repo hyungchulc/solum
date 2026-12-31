@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import type { MemoryAbout, MemoryAdapter, MemoryAdapterStatus, MemoryExportEntry, MemoryLayer, MemorySearchHit, MemorySystemKind } from "../types.js";
 import { datesOf } from "./lineDates.js";
 import { folders, MarkdownAdapter, meta, titleOf, validatePath, type MemoryAudit } from "./memoryForest.js";
+import { memoryPluginParts } from "../includedPlugins.js";
 import { told } from "../texts.js";
 
 /**
@@ -46,6 +47,8 @@ export interface MemoryStoreHit {
 export type CreateMemoryStore = (options: {
   /** An existing folder in the workspace that belongs to this plugin alone. */
   dataDir: string;
+  /** The folder that the user has chosen for the pages. Only for a plugin that comes with Solum, which asks for one. */
+  folder?: string;
 }) => MemoryStore | Promise<MemoryStore>;
 
 /** The content of solum-memory.json in the plugin's folder. */
@@ -70,7 +73,9 @@ export const pluginAbout = ({ keeps, outside }: PluginClaims, search: MemoryAbou
 
 export const MANIFEST = "solum-memory.json";
 
-export async function readManifest(pluginDir: string): Promise<MemoryPluginManifest & { mainPath: string }> {
+/** `source` is an absolute path, or the name of a plugin that comes with Solum. */
+export async function readManifest(source: string): Promise<MemoryPluginManifest & { mainPath: string; folder?: string }> {
+  const { dir: pluginDir, folder } = memoryPluginParts(source);
   if (!isAbsolute(pluginDir)) throw told(TypeError, "The plugin folder must be an absolute path.");
   const text = await readFile(join(pluginDir, MANIFEST), "utf8").catch(() => {
     throw told(TypeError, "There is no {file} in {folder}.", { file: MANIFEST, folder: pluginDir });
@@ -94,7 +99,7 @@ export async function readManifest(pluginDir: string): Promise<MemoryPluginManif
   const inside = relative(resolve(pluginDir), mainPath);
   if (!inside || inside.startsWith("..") || isAbsolute(inside)) throw new TypeError(`${MANIFEST}: "main" must be a file in the plugin's folder.`);
   await access(mainPath).catch(() => { throw new TypeError(`${MANIFEST}: "main" points to a missing file, ${main}.`); });
-  return { id, name: name.trim(), main, mainPath, ...(keeps !== undefined && { keeps: (keeps as string).trim() }), ...(outside !== undefined && { outside: outside === false ? false : (outside as string).trim() }) };
+  return { id, name: name.trim(), main, mainPath, ...(folder !== undefined && { folder }), ...(keeps !== undefined && { keeps: (keeps as string).trim() }), ...(outside !== undefined && { outside: outside === false ? false : (outside as string).trim() }) };
 }
 
 export interface PluginLook {
@@ -106,19 +111,19 @@ export interface PluginLook {
 }
 
 /** What is in the folder of a plugin. Runs none of it. */
-export async function lookAtPlugin(pluginDir: string): Promise<PluginLook> {
-  const { id, name, mainPath, ...claims } = await readManifest(pluginDir);
-  const [manifest, main] = await Promise.all([join(pluginDir, MANIFEST), mainPath].map((path) => readFile(path)));
+export async function lookAtPlugin(source: string): Promise<PluginLook> {
+  const { id, name, mainPath, ...claims } = await readManifest(source);
+  const [manifest, main] = await Promise.all([join(memoryPluginParts(source).dir, MANIFEST), mainPath].map((path) => readFile(path)));
   return { id, name, about: pluginAbout(claims), digest: createHash("sha256").update(manifest!).update("\0").update(main!).digest("hex") };
 }
 
 /** Runs the plugin's code in this process, with everything this process may do. Call it only for a plugin that the user added. */
-export async function openStore(mainPath: string, dataDir: string): Promise<MemoryStore> {
+export async function openStore(mainPath: string, dataDir: string, folder?: string): Promise<MemoryStore> {
   // Node keeps a loaded module, so a changed file needs an address of its own.
   const { mtimeMs } = await stat(mainPath);
   const module = (await import(`${pathToFileURL(mainPath).href}?changed=${mtimeMs}`)) as { default?: unknown };
   if (typeof module.default !== "function") throw told(TypeError, "The plugin's main file must export a function by default.");
-  const store = await inTime("The plugin", (module.default as CreateMemoryStore)({ dataDir })) as MemoryStore | undefined;
+  const store = await inTime("The plugin", (module.default as CreateMemoryStore)({ dataDir, ...(folder !== undefined && { folder }) })) as MemoryStore | undefined;
   for (const method of ["list", "read", "write", "remove"] as const) {
     if (typeof store?.[method] !== "function") throw new TypeError(`The plugin's store has no ${method}().`);
   }
