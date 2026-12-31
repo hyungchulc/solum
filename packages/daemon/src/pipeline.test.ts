@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { freePort } from "../../../scripts/testing/free-port.mjs";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 
@@ -42,10 +42,7 @@ beforeEach(async () => {
     while (fs.existsSync(dir + "/hold")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     console.log(JSON.stringify({ type: "result", is_error: false, result: "PRIVATE ANSWER" }));`);
   runnable(join(bin, "claude"));
-  const free = createServer().listen(0, "127.0.0.1");
-  await once(free, "listening");
-  port = (free.address() as AddressInfo).port;
-  await new Promise((done) => free.close(done));
+  port = await freePort();
   url = `http://127.0.0.1:${port}`;
   await start();
 });

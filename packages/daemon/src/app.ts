@@ -2,6 +2,7 @@ import { bootstrapRecords } from "./bootstrapRecords.js";
 import { isSpokenSound, NativeSpeechService, SPOKEN_REQUEST_BYTES } from "./nativeSpeechOwner.js";
 import { tidySpeechCopies } from "./speechCopies.js";
 import { NativeCaptureRuntime } from './nativeCaptureRuntime.js';
+import { NativeMeetingRuntime } from './nativeMeetingRuntime.js';
 import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { chmod, mkdir, open, readdir, readFile, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
@@ -17,7 +18,7 @@ import {
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
-  agentEndpoint, atAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
+  agentEndpoint, atAccount, needsNoAccount, withAccounts, withoutAccount, DEVICE_LIMITS, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, appLanguage, languageOfMessage, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, includedMemoryPlugins, memoryPluginParts, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, HOME_WIDGET_TEXTS, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
@@ -30,7 +31,7 @@ import {
   assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type CliProbeRunner, CLI_RUN_TEXTS, mayAct, ledgerOf, providerOfChoice,
   type AppleContacts, type AppleLocation, type AppleMail, type AppleNotes, type McpGrants, type MemoryAdapterStatus, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
-  liveThrough, type AnswerLive, chooseCapture, pauseCapture,
+  liveThrough, type AnswerLive, chooseCapture, pauseCapture, AUDIO, chooseMeetings,
 } from "@solum/core";
 import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
@@ -46,11 +47,11 @@ import { giveRecordToAgent, planRecordStart, recordWork } from "./recordStart.js
 import { homeJobOffer } from "./homeJobPlanner.js";
 import { ownJobReach } from "./ownJobReach.js";
 import { mayKeepProjects } from "./homeProjects.js";
-import { changeProjectRules,placeInProject,projectView } from "./projectRoutes.js";
+import { changeProjectRules,placeInProject,projectRulesAsFile,projectView,readProjectRules } from "./projectRoutes.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
 import { computerAbilities, SCRUB_WAITS, type KeepAwake, type WorkspaceFilesystem } from "@solum/core";
-import { removeCutOff, unknownUnfinished, type MacProgram } from "@solum/core";
+import { purgeTelemetryFiles, removeCutOff, unknownUnfinished, type MacProgram } from "@solum/core";
 import { diagnose, sharedReport } from "./doctor.js";
 import { changeSync, DEVICE_SYNC, forgetSyncDevice, gateSync, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
@@ -59,6 +60,7 @@ import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } fro
 import { privacyOverview } from "./privacyOverview.js";
 import { PictureQuestion, type AskPicture, type PictureConsentTo } from "./pictureQuestion.js";
 import { problemReport } from "./problemReport.js";
+import { TELEMETRY_ROUTES } from "./telemetryRoutes.js";
 import { chooseProgram, programs } from "./programRoutes.js";
 import { canonicalWorkspaceFolder, checkAndRecoverDatabase, hasWorkspaceIdentityFile, pinnedWorkspaceId, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, withRestoreLease, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
@@ -71,6 +73,7 @@ import { DevicesAwake } from "./devicesAwake.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
+import type { LocalSpeech } from "./localSpeech.js";
 import { AppUpdates, type InstallWish } from "./updates.js";
 import { goOnWithHistories, HistoryWork, listHistoryRuns, lookForHistories, previewHistories, showHistoryMessages, startHistories, stopHistories, takeBackHistories } from "./agentHistory.js";
 import { addModelKey, checkModelKey, chooseKeyModels, modelKeys, removeModelKey, saveModelKey } from "./modelKeys.js";
@@ -84,7 +87,8 @@ import { appleLocationStatus, locationOf, setAppleLocation, WhereQuestion, type 
 import { appleNotesFolders, appleNotesStatus, chooseAppleNotesFolders, copyAppleNotes, disconnectAppleNotes, previewAppleNotes, searchAppleNotes, stopAppleNotes } from "./appleNotes.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { NotionImport } from "./notionImport.js";
-import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
+import { HeldDownload } from "./heldDownload.js";
+import { answerAsk, askForConnection, clearAsk, listAsks } from "./agentChanges.js";
 import { addLocalAgent, applyAgentEntry, MCP_PROGRAM, previewAgentEntry, removeLocalAgent } from "./localAgents.js";
 import { listPermissions, noLongerInHome, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { deletedPages, deletePage, forgettable, forgetVersions, listPages, listVersions, putBack, readPage, readVersion, requireInstance, savePage } from "./memoryPages.js";
@@ -134,8 +138,11 @@ export interface SolumContext {
   scheduler: SchedulerEngine;
   /** Records the screen. Only the Mac app gives it the part that can look at it. */
   nativeCaptureRuntime?: NativeCaptureRuntime;
+  nativeMeetingRuntime?: NativeMeetingRuntime;
   /** Only a managed installation can offer completed local recordings to its native file helper. */
   nativeSpeech?:NativeSpeechService;
+  /** Where the system itself does not turn speech into text for Solum. */
+  localSpeech?: LocalSpeech;
   /** Writes the text of what was spoken into a paired phone. */
   spokenNotes?: SpokenNotes;
   repriseImport: RepriseImport;
@@ -151,6 +158,8 @@ export interface SolumContext {
   modelDeletionGuard?: ModelDeletionGuard;
   dataExport: DataExport;
   notionImport: NotionImport;
+  /** The file that the packaged app is about to save. */
+  held: HeldDownload;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
   taskLifecycle?: TaskLifecycle;
   /** This solumd has the lock of the workspace, so no other one works in it. A context without a server has none. */
@@ -437,10 +446,10 @@ export async function createSolumContext(
         ...(memory.embeddingModel && { similar: (query, pages) => vectors.similar(kind, memory.embeddingModel, query, pages) }),
       };
     };
-    const nativeCaptureRuntime = new NativeCaptureRuntime(db);
+    const nativeCaptureRuntime = new NativeCaptureRuntime(db), nativeMeetingRuntime = new NativeMeetingRuntime(db);
     if (options.finishRestore) void endLeftPlugins().catch((error: Error) => console.error(error.message));
     const appPlugins = new AppPlugins(db, scheduler, setupReady);
-    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, forest, nativeCaptureRuntime, setupReady, () => appPlugins.stopAll());
+    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, forest, () => { nativeCaptureRuntime.follow(); nativeMeetingRuntime.follow(); }, setupReady, () => appPlugins.stopAll());
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     // A test that forgets to give a home must not meet the one of a person.
@@ -455,14 +464,14 @@ export async function createSolumContext(
     const inboxServer = new InboxServer(inbox, () => ctx.port, () => setupReady() && getSettings(db).connections.mcpServerEnabled, {
       leave: (port, isPublic) => ctx.funnel.leave(port, isPublic), workspace: () => workspaceKey(db), ready: setupReady,
       resting: () => isIncognito(db),
-      connectionTools: accountScopedConnectionToolsOf(db,()=>ctx,true), forestTools: () => inboxForestToolsOf(ctx),
+      connectionTools: accountScopedConnectionToolsOf(db,()=>ctx,true,(decision,accountId,ttlMs)=>askForConnection(ctx,decision,accountId,ttlMs)), forestTools: () => inboxForestToolsOf(ctx),
     });
     const funnel = new InboxFunnel(inbox, () => inboxServer.listening());
     const ctx: SolumContext = {
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills, agentEntries), localAgents, agentEntries,
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, nativeCaptureRuntime, nativeMeetingRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), held: new HeldDownload(), modelDownloads: new ModelDownloads(db), updates: appUpdates(workspaceDir, () => ctx, options.updates), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings, get localAgent() { return ctx.localAgent; } }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId), ...(options.mac && { mac: options.mac }) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled: !(options.deviceSync ?? DEVICE_SYNC) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port, new DevicesAwake()), inbox, inboxServer, funnel, incognito: new IncognitoChats(), waiting: new WaitingNotices(() => new Notices(db, memoryHub).list()), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -598,7 +607,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     mcpServers, calendars,
     mcpListeners: new McpListeners({ db, memoryHub: unavailable("memoryHub") as MemoryHub, followSettings: async () => {} }),
     dataExport,
-    notionImport: new NotionImport(),
+    notionImport: new NotionImport(), held: new HeldDownload(),
     funnel,
     modelDownloads, updates: unavailable("updates") as unknown as AppUpdates,
     historyWork: new HistoryWork(db, unavailable("memoryHub") as MemoryHub, {}),
@@ -613,12 +622,12 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   };
 }
 
-function settingsFollower(db: OneDb, hub: MemoryHub, forest: ForestAgent, nativeCapture:NativeCaptureRuntime, setupReady:()=>boolean=()=>true, setupOpen:()=>void=()=>{}): () => Promise<void> {
+function settingsFollower(db: OneDb, hub: MemoryHub, forest: ForestAgent, native:()=>void, setupReady:()=>boolean=()=>true, setupOpen:()=>void=()=>{}): () => Promise<void> {
   const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
     usePrograms(db.getSetting(PROGRAMS_KEY));
     if(!setupReady()){setupOpen();return;}
-    nativeCapture.follow();
+    native();
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
     for (const kind of FOLDER_KINDS) {
       const dir = stored[kind];
@@ -970,10 +979,11 @@ function appUpdates(folder: string, ctx: () => SolumContext, seam?: { source: Up
     looks: () => getSettings(ctx().db).general.updateCheck,
     read: (dir) => ctx().disk.read(dir),
     state: () => {
-      const { db, scheduler, repriseImport, dataExport, notionImport, modelDownloads, taskLifecycle, live, workspaceDir } = ctx(), restore = restoreStatus(workspaceDir);
+      const { db, scheduler, repriseImport, dataExport, notionImport, modelDownloads, nativeSpeech, localSpeech, taskLifecycle, live, workspaceDir } = ctx(), restore = restoreStatus(workspaceDir);
       return {
         recording: !!new Recordings(db).state(), taskRunning: taskLifecycle?.works() === true, answering: live.current().length > 0,
-        jobRunning: scheduler.works || !!repriseImport.current()?.running || !!dataExport.current()?.running || !!notionImport.current()?.running || modelDownloads.list().some(({ state }) => state === "running"),
+        jobRunning: scheduler.works || !!repriseImport.current()?.running || !!dataExport.current()?.running || !!notionImport.current()?.running || modelDownloads.list().some(({ state }) => state === "running")
+          || !!nativeSpeech?.running() || !!localSpeech?.downloading,
         backupRunning: isBackingUp(db) || !!restore && !restore.done,
       };
     },
@@ -1150,7 +1160,7 @@ async function bootstrap({ ctx, query }: RouteCall) {
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
     incognito: incognitoState(ctx),
-    computer: computerAbilities(process.platform, process.env),
+    computer: { ...computerAbilities(process.platform, process.env), ...(ctx.localSpeech && process.platform !== "darwin" && { speech: ctx.localSpeech.current() }) },
     // This Mac can write down a spoken message by itself. Which language is another question.
     ...(ctx.nativeSpeech?.hears && { speaksHere: true }),
     databaseIntegrity: ctx.databaseIntegrity,
@@ -1352,6 +1362,11 @@ class FileAnswer {
   constructor(readonly file: FileHandle, readonly type: string, readonly size: number) {}
 }
 
+/** One that is in memory. */
+class BytesAnswer {
+  constructor(readonly bytes: Buffer) {}
+}
+
 async function attachedSound({ ctx, params }: RouteCall) {
   const { relativePath } = found(ctx.db.listAttachments().find(({ id }) => id === params[0]), "Attachment");
   const file = await open(path.join(ctx.workspaceDir, relativePath)).catch((error: NodeJS.ErrnoException) => {
@@ -1376,6 +1391,46 @@ function meetingSpeechStatus(ctx:SolumContext,id:string){
   return {completion,speech:{here:ctx.nativeSpeech?.available===true,canAsk:ctx.nativeSpeech?.canRetry(id)===true,...(progress&&{progress})}};
 }
 
+/**
+ * Who may have a recording turned into text: the app, for the workspace that it shows. The packaged app proves that it is it. A solumd that
+ * somebody has started from the source has nobody who could, so there the two headers have to do, which no website can send.
+ */
+const mayTranscribe = ({ ctx, asked, managed, taskAuthorized, workspaceSeen }: RouteCall) => !!taskAuthorized || !managed && asked && !ctx.recoveryOnly && workspaceSeen === ctx.workspaceKey && workspaceKey(ctx.db) === ctx.workspaceKey;
+
+/** What is needed for that on a computer whose system does not do it. `null` where it does. */
+const speechSetup: Handler = async (call) => {
+  if (!mayTranscribe(call)) throw new HttpError(403, "Authenticated workspace speech request required.");
+  return { setup: await call.ctx.localSpeech?.setup() ?? null };
+};
+const withLocalSpeech = (work: (speech: LocalSpeech, call: RouteCall) => Promise<void>): Handler => async (call) => {
+  const speech = call.ctx.localSpeech;
+  if (!mayTranscribe(call) || !speech) throw new HttpError(403, "Authenticated workspace speech request required.");
+  await work(speech, call);
+  return { setup: await speech.state() };
+};
+/** With the path and the file that the user has seen. Before this, the program was not started once. */
+const useSpeechProgram = withLocalSpeech(async (speech, { ctx, body }) => {
+  await speech.use(reqString(body, "path"), reqString(body, "digest"), (path) => authorizeUserAction(ctx, "settings_change", `turn recordings into text with ${path}`));
+  notePermissions(ctx, "user");
+});
+const forgetSpeechProgram = withLocalSpeech(async (speech, { ctx }) => {
+  authorizeUserAction(ctx, "settings_change", "turn no more recordings into text with whisper.cpp");
+  await speech.forget();
+  notePermissions(ctx, "user");
+});
+/** With the size that the user has seen. It is the yes to exactly that. */
+const getSpeechModel = withLocalSpeech(async (speech, { ctx, body }) => {
+  await speech.start(reqString(body, "model"), optCount(body, "bytes") ?? -1, ({ file, bytes }) => authorizeUserAction(ctx, "http_post", `get the speech model ${file} from huggingface.co, ${bytes} bytes`));
+});
+const stopSpeechModel = withLocalSpeech((speech) => speech.stop());
+const removeSpeechModel = withLocalSpeech(async (speech, { ctx, params }) => {
+  const model = speech.modelOf(params[0]!);
+  if (!model) throw new HttpError(404, "Model not found.");
+  if (ctx.nativeSpeech?.running()) throw refuse(409, "A recording is being transcribed with it now. Wait until that is done, or stop it.");
+  authorizeUserAction(ctx, "delete_record", `the speech model ${model.file}, ${model.bytes} bytes`);
+  await speech.remove(model.id);
+});
+
 /** Only the app itself, for the workspace that it shows, as for a recording that is transcribed. Nothing of it while Solum is incognito, because the sound needs a file. */
 const spoken = (handler: (speech: NativeSpeechService, language: string, call: RouteCall) => Promise<unknown>, ...allowed: string[]): Handler => (call) => {
   const { ctx, body, taskAuthorized } = call, language = optString(body, "language");
@@ -1398,7 +1453,8 @@ const checkSpoken = spoken(async (speech, language) => { const reason = await sp
 const ROOM_AGE_MS = 5000;
 
 /** With the lease of the window that records, or for a record whose recording a user wants to end from another one. */
-function endRecording({ ctx, body, asked, taskAuthorized }: RouteCall) {
+function endRecording(call: RouteCall) {
+  const { ctx, body, asked } = call;
   const recordings = new Recordings(ctx.db), lease = optString(body, "lease");
   const requestedComplete=optBoolean(body,"completed")===true, complete=requestedComplete&&asked;
   // Only the exact owning window can attest a normal completed manual stop.
@@ -1408,7 +1464,8 @@ function endRecording({ ctx, body, asked, taskAuthorized }: RouteCall) {
   const language=optString(body,"language");
   if(language!==undefined&&!/^[a-z]{2,3}-[A-Z]{2}$/.test(language))throw new InputError("language must be such as ko-KR.");
   const record=lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease,undefined,complete,language);
-  if(record&&complete&&taskAuthorized)ctx.nativeSpeech?.offer(record.id);
+  ctx.nativeMeetingRuntime?.quiet(lease);
+  if(record&&complete&&mayTranscribe(call))ctx.nativeSpeech?.offer(record.id);
   return {record};
 }
 
@@ -1703,7 +1760,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   };
   // The explicit accepted direct user turn is the local proposal authority; model output cannot grant it.
   // No task planning after an external MCP result, attached private source or local-only turn.
-  const taskOffer=home&&taskAuthorized&&beforeSettings.models.autoTaskProposals===true&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!chosen.startsWith("ollama/")&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached&&!ctx.recoveryOnly
+  const taskOffer=home&&taskAuthorized&&beforeSettings.models.autoTaskProposals===true&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!needsNoAccount(chosen)&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached&&!ctx.recoveryOnly
     ?()=>homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&!ctx.recoveryOnly;}catch{return false;}
     },signal):undefined;
@@ -1735,7 +1792,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // Where a model elsewhere can judge the message, that one decides about a note. Otherwise only a request in plain form is one.
   const own=directReply&&conversationId&&!ctx.recoveryOnly?noteAsked(message):undefined;
   const ownNote=(by:string,routing?:HomeReadResult["routing"])=>own===undefined?undefined:{reply:"Saved as a note.",modelUsed:by,...(routing&&{routing}),contextSnippets:[],recordStats:{total:0,tasks:0,projects:0,events:0},note:own,noteHere:true};
-  const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||chosen.startsWith("ollama/")?ownNote(LOCAL_MODEL):undefined;
+  const noted=chosen===LOCAL_MODEL||onDevice||home?.localOnly||needsNoAccount(chosen)?ownNote(LOCAL_MODEL):undefined;
   if(noted)return noted;
   const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,connected:new HomeConnected(ctx,!!onDevice,signal,usedFor==="answer_eval",message),taskOffer,jobOffer,widgetOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),unseen,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check).catch(error=>{
       // Nobody has got it, so nobody can judge it either.
@@ -2511,7 +2568,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
   });
   if (conversation && !take && !canonicalToken) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
   // An answer from a service is the best sign of a connection.
-  if (!onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
+  if (!onDevice && modelUsed !== LOCAL_MODEL && !needsNoAccount(modelUsed)) ctx.chatQueue.hint();
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
   bringToForest(ctx);
   // The number of the answer just written, for a rating of it. Nothing else can have come into the chat in between.
@@ -2617,6 +2674,9 @@ async function changeSettings({ ctx, body }: RouteCall) {
   const active = validateSettingsPatch(body).memory?.activeSystem;
   if (active) { requireKind(ctx, active); ctx.forest.begin(); }
   const settings = updateSettings(ctx.db, body);
+  // The telemetry folder (install ID, local crash summaries, send history) goes the moment the switch is anything but on,
+  // also when the Settings route moved it: the trigger already dropped the consent row, and nothing of it may stay.
+  if (settings.privacy.telemetryShare !== true) purgeTelemetryFiles(ctx.workspaceDir);
   // A job of Solum that runs goes on when the user pauses the scheduler. One of a plugin is a program of somebody else, so it does not.
   if ((body.scheduler as Input | undefined)?.enabled === false) ctx.scheduler.stopPluginJobs(undefined, "user");
   forgetVectors(ctx, settings);
@@ -2635,6 +2695,8 @@ const sentFilter = (query: Input): SentFilter => ({
 async function restoreSettings({ ctx, body }: RouteCall) {
   ctx.forest.begin();
   const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
+  // Resetting the privacy section (or everything) puts the telemetry switch back off: the folder goes with it.
+  if (settings.privacy.telemetryShare !== true) purgeTelemetryFiles(ctx.workspaceDir);
   forgetVectors(ctx, settings);
   new SentLog(ctx.db).tidy();
   ctx.chatQueue.settle();
@@ -3042,6 +3104,45 @@ async function changeCapture({ ctx, body }: RouteCall) {
   return { capture: captureStatus(ctx) };
 }
 
+const meetingStatus = (ctx: SolumContext) => ctx.nativeMeetingRuntime?.status() ?? { supported: false, notice: false, own: [], others: false, permission: "unknown" as const };
+
+/** One yes at a time, where the user has read what it means: to the notice, to one app by itself, or to the sound of the others. */
+async function changeMeetings({ ctx, body }: RouteCall) {
+  const notice = optBoolean(body, "notice"), others = optBoolean(body, "others"), app = optString(body, "app"), own = optBoolean(body, "own");
+  if ([notice, others, app].filter((one) => one !== undefined).length !== 1 || (app === undefined) !== (own === undefined)) throw new InputError("Send either notice, others, or app with own.");
+  if ((notice || others || own) && !meetingStatus(ctx).supported) throw refuse(409, "Only the Mac app can notice calls.");
+  chooseMeetings(ctx.db, notice !== undefined ? { notice } : others !== undefined ? { others } : { app: app!, own: own! });
+  await ctx.followSettings();
+  return { meetings: meetingStatus(ctx) };
+}
+
+async function startRecording({ ctx, body }: RouteCall) {
+  await ctx.disk.look(new Date(), ROOM_AGE_MS);
+  const own = optString(body, "own"), native = ctx.nativeMeetingRuntime;
+  // The call that this window began to record by itself. Meanwhile it can be over, or the user has taken the yes back.
+  if (own !== undefined && !native?.mayBegin(own)) throw refuse(409, "Stale call: it is over, or it was decided already.");
+  const started = new Recordings(ctx.db).start(reqString(body, "title").trim().slice(0, 200), undefined, optString(body, "lease"));
+  return { ...started, others: native?.hear(started.lease) ?? false };
+}
+
+async function addSound({ ctx, body }: RouteCall) {
+  const { offset, behind = 0 } = body, came = performance.now();
+  if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw new InputError("offset must be a non-negative whole number.");
+  if (typeof behind !== "number" || !Number.isSafeInteger(behind) || behind < 0) throw new InputError("behind must be a non-negative whole number.");
+  // The same check as an upload: Buffer.from would skip characters that are not base64 and keep corrupt audio.
+  const recordings = new Recordings(ctx.db), sound = decodeBase64(optString(body, "contentBase64") ?? ""), lease = reqString(body, "lease"), resumed = optBoolean(body, "resumed");
+  // The window has more of the microphone after this piece, so the piece ended that much earlier.
+  const others = ctx.nativeMeetingRuntime?.soundOf(lease), ends = came - behind / AUDIO.bytesPerSecond * 1000;
+  if (sound.byteLength) await others?.until(ends);
+  const { paused, room } = await ctx.disk.look(new Date(), ROOM_AGE_MS);
+  // Before this piece, so that what is there is made whole while there is room for it.
+  recordings.endOnLastRoom();
+  const mix = others ? (fresh: Uint8Array) => others.mix(fresh, ends, resumed) : optBoolean(body, "others") ? (fresh: Uint8Array) => fresh : undefined;
+  const added = recordings.add(lease, offset, sound, undefined, mix), heard = ctx.nativeMeetingRuntime?.othersOf(lease);
+  others?.kept();
+  return { ...added, ...(paused && room && { freeBytes: room.free }), ...(heard && { others: heard }) };
+}
+
 /** The same moment as the clock here shows it, because a page counts for the day that stands in it. */
 function localTime(at: string): string {
   const minutes = -new Date(at).getTimezoneOffset(), two = (value: number) => String(Math.floor(value)).padStart(2, "0");
@@ -3164,9 +3265,11 @@ function askRecords({ ctx, body, signal }: RouteCall) {
 /** With the model that the app named, so there is no default that could be another one by now. */
 /** Refused when it is too much instead of being cut, because a part of it can miss the word that the user has excluded. */
 function captionLines(body: Input) {
-  const before = optStrings(body, "before") ?? [], after = optString(body, "after");
-  if (before.length > CONTEXT_LINES || [...before, after ?? ""].join("").length > CAPTION_LIMITS.characters) throw new InputError("before and after are too long.");
-  return { lines: optStrings(body, "lines") ?? [], before, after };
+  const lines = optStrings(body, "lines") ?? [], before = optStrings(body, "before") ?? [], after = optString(body, "after"), apart = body.apart ?? [];
+  // Refused and not passed over, because a line that is not known to stay here would go out.
+  if (!Array.isArray(apart) || !apart.every((index) => Number.isSafeInteger(index) && index >= -before.length && index < lines.length)) throw new InputError("apart must be a list of places in lines and before.");
+  if (before.length > CAPTION_LIMITS.lines || before.filter((_, index) => !apart.includes(index - before.length)).length > CONTEXT_LINES || [...before, after ?? ""].join("").length > CAPTION_LIMITS.characters) throw new InputError("before and after are too long.");
+  return { lines, before, after, apart: apart as number[] };
 }
 
 function translateLines({ ctx, body, signal }: RouteCall) {
@@ -3893,8 +3996,9 @@ const ROUTES: Route[] = [
     const id=params[0]!;(ctx.nativeSpeech??new MeetingCompletion(ctx.db)).cancel(id);
     return meetingSpeechStatus(ctx,id);
   }),
-  route("POST", "/api/records/:id/auto-summary/retry", ({ctx,params,body,taskAuthorized})=>{
-    if(!taskAuthorized||!ctx.nativeSpeech)throw new HttpError(403,"Authenticated workspace speech request required.");
+  route("POST", "/api/records/:id/auto-summary/retry", (call)=>{
+    const {ctx,params,body}=call;
+    if(!mayTranscribe(call)||!ctx.nativeSpeech)throw new HttpError(403,"Authenticated workspace speech request required.");
     if(Object.keys(body).some(key=>key!=="language"))throw new InputError("Speech retry accepts only spoken language.");
     const language=optString(body,"language");
     if(language!==undefined&&!/^[a-z]{2,3}-[A-Z]{2}$/.test(language))throw new InputError("language must be such as ko-KR.");
@@ -3903,11 +4007,19 @@ const ROUTES: Route[] = [
     return meetingSpeechStatus(ctx,params[0]!);
   }),
   route("POST", "/api/records/:id/auto-summary/notice", ({ctx,params})=>({claimed:new MeetingCompletion(ctx.db).claimNotice(params[0]!)})),
+  route("GET", "/api/speech/setup", speechSetup),
+  route("POST", "/api/speech/program", useSpeechProgram),
+  route("DELETE", "/api/speech/program", forgetSpeechProgram),
+  route("POST", "/api/speech/models", getSpeechModel),
+  route("POST", "/api/speech/models/stop", stopSpeechModel),
+  route("DELETE", "/api/speech/models/:id", removeSpeechModel),
   route("POST", "/api/speech", recognizeSpoken),
   route("POST", "/api/speech/language", checkSpoken),
   route("POST", "/api/captions/translate", translateLines),
   route("POST", "/api/captions/answer", answerCaptions),
   route("GET", "/api/projects/:id", projectView),
+  route("GET", "/api/projects/:id/rules/file", projectRulesAsFile),
+  route("POST", "/api/projects/rules/read", readProjectRules),
   route("PUT", "/api/projects/:id/rules", decidesAccess(changeProjectRules)),
   route("PUT", "/api/project-receipts/:id", placeInProject),
   route("GET", "/api/quick-write", startsPrograms(quickWriteState)),
@@ -3944,16 +4056,8 @@ const ROUTES: Route[] = [
   route("GET", "/api/attachments/:id/image", attachedImage),
   route("GET", "/api/attachments/:id/audio", attachedSound),
   route("GET", "/api/recording", ({ ctx }) => ({ recording: new Recordings(ctx.db).state() })),
-  route("POST", "/api/recording", async ({ ctx, body }) => (await ctx.disk.look(new Date(), ROOM_AGE_MS), new Recordings(ctx.db).start(reqString(body, "title").trim().slice(0, 200), undefined, optString(body, "lease")))),
-  route("POST", "/api/recording/audio", async ({ ctx, body }) => {
-    const { offset } = body;
-    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw new InputError("offset must be a non-negative whole number.");
-    // The same check as an upload: Buffer.from would skip characters that are not base64 and keep corrupt audio.
-    const recordings = new Recordings(ctx.db), sound = decodeBase64(optString(body, "contentBase64") ?? ""), { paused, room } = await ctx.disk.look(new Date(), ROOM_AGE_MS);
-    // Before this piece, so that what is there is made whole while there is room for it.
-    recordings.endOnLastRoom();
-    return { ...recordings.add(reqString(body, "lease"), offset, sound), ...(paused && room && { freeBytes: room.free }) };
-  }),
+  route("POST", "/api/recording", startRecording),
+  route("POST", "/api/recording/audio", addSound),
   route("POST", "/api/recording/end", endRecording),
   route("POST", "/api/views", ({ ctx, body }) => ({ view: new SavedViews(ctx.db).create(reqString(body, "name"), body.view, optBoolean(body, "pinned")) })),
   route("PATCH", "/api/views/:id", ({ ctx, params, body }) => ({
@@ -3988,6 +4092,11 @@ const ROUTES: Route[] = [
   route("GET", "/api/desktop/context", ({ctx,taskAuthorized}) => {
     if(!taskAuthorized)throw new HttpError(403,"Authenticated workspace desktop request required.");
     return {workspaceKey:ctx.workspaceKey};
+  }),
+  // The file that was just exported, for the app itself. It asks the user, and writes it.
+  route("GET", "/api/desktop/download/:id", ({ctx,taskAuthorized,params}) => {
+    if(!taskAuthorized)throw new HttpError(403,"Authenticated workspace desktop request required.");
+    return new BytesAnswer(ctx.held.take(params[0]!));
   }),
   route("GET", "/api/timeline/picture/:id", timelineImage),
   route("GET", "/api/timeline", ({ ctx, query }) => timelineWindow(ctx, query)),
@@ -4064,7 +4173,10 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/conversations/:id/answers/:turn/rating", ({ ctx, params }) => ({ removed: new AnswerFeedbackStore(ctx.db).remove(params[0]!, Number(params[1])) })),
   route("GET", "/api/rated-answers", ratedAnswers),
   // A file for the user to save. Solum sends it nowhere.
-  route("POST", "/api/rated-answers/export", ({ ctx, body }) => ({ jsonl: new AnswerFeedbackStore(ctx.db).exportJsonl(optStrings(body, "ids") ?? []) })),
+  route("POST", "/api/rated-answers/export", ({ ctx, body }) => {
+    const jsonl = new AnswerFeedbackStore(ctx.db).exportJsonl(optStrings(body, "ids") ?? []);
+    return optBoolean(body, "hold") ? { download: ctx.held.hold(jsonl) } : { jsonl };
+  }),
   route("GET", "/api/eval-cases", ({ ctx }) => { const store = new AnswerEvalCases(ctx.db), cases = store.list(); return { cases, records: store.titlesOf(cases.flatMap(({ cited, expectation }) => [...cited.recordIds, ...(expectation.kind === "cites" ? expectation.recordIds : [])])) }; }),
   route("POST", "/api/eval-cases", saveEvalCase),
   route("PATCH", "/api/eval-cases/:id", changeEvalCase),
@@ -4250,12 +4362,15 @@ const ROUTES: Route[] = [
   route("POST", "/api/permissions/revoke", startsPrograms(({ ctx, body }) => takeBack(ctx, body))),
   route("GET", "/api/agent-asks", ({ ctx }) => listAsks(ctx)),
   // A job can start the program of a model.
-  route("POST", "/api/agent-asks/:id", startsPrograms(({ ctx, params, body }) => answerAsk(ctx, params[0]!, body))),
+  route("POST", "/api/agent-asks/:id", startsPrograms(({ ctx, params, body, taskAuthorized }) => answerAsk(ctx, params[0]!, body, taskAuthorized))),
   route("DELETE", "/api/agent-asks/:id", ({ ctx, params }) => clearAsk(ctx, params[0]!)),
   route("GET", "/api/sent", ({ ctx, query }) => new SentLog(ctx.db).list(sentFilter(query), { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
   // Nothing goes out and nothing is kept.
   route("POST", "/api/private-mode/try", ({ ctx, body }) => tryPrivateMode(ctx.db, reqString(body, "text"))),
-  route("GET", "/api/sent/export", ({ ctx, query }) => ({ content: new SentLog(ctx.db).export(optEnum(query, "format", ["json", "csv"]) ?? "json", sentFilter(query)) })),
+  route("GET", "/api/sent/export", ({ ctx, query }) => {
+    const content = new SentLog(ctx.db).export(optEnum(query, "format", ["json", "csv"]) ?? "json", sentFilter(query));
+    return query.hold === "1" ? { download: ctx.held.hold(content) } : { content };
+  }),
   route("GET", "/api/sent/:id/text", ({ ctx, params }) => ({ text: new SentLog(ctx.db).text(params[0]!) })),
   route("DELETE", "/api/sent", ({ ctx }) => ({ removed: new SentLog(ctx.db).clear() })),
   route("POST", "/api/notes/preview", ({ ctx, body }) => previewNotes(ctx, body)),
@@ -4317,6 +4432,7 @@ const ROUTES: Route[] = [
     }),
   }))),
   route("GET", "/api/privacy-overview", startsPrograms(privacyNow)),
+  ...TELEMETRY_ROUTES.map(([method, path, handler]) => route(method, path, handler)),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
@@ -4326,6 +4442,15 @@ const ROUTES: Route[] = [
   route("GET", "/api/capture", ({ ctx }) => ({ capture: captureStatus(ctx) })),
   route("PATCH", "/api/capture", startsPrograms(changeCapture)),
   // With `ask`, macOS puts its own question to the user. Without, it is only asked what it allows now.
+  route("GET", "/api/meetings/watch", ({ ctx }) => ({ meetings: meetingStatus(ctx) })),
+  route("PATCH", "/api/meetings/watch", startsPrograms(changeMeetings)),
+  route("POST", "/api/meetings/watch/permission", startsPrograms(async ({ ctx, body }) => ({ meetings: await ctx.nativeMeetingRuntime?.look(optBoolean(body, "ask") === true) ?? meetingStatus(ctx) }))),
+  route("POST", "/api/meetings/watch/call", startsPrograms(({ ctx, body }) => {
+    const what = reqString(body, "what");
+    if (what !== "record" && what !== "own" && what !== "no") throw new InputError("what must be record, own or no.");
+    if (!ctx.nativeMeetingRuntime) throw refuse(409, "Only the Mac app can notice calls.");
+    return { meetings: ctx.nativeMeetingRuntime.decide(reqString(body, "id"), what) };
+  })),
   route("POST", "/api/capture/permission", startsPrograms(async ({ ctx, body }) => ({ capture: await ctx.nativeCaptureRuntime?.look(optBoolean(body, "ask") === true) ?? captureStatus(ctx) }))),
   route("POST", "/api/reprise/migrate", migrateSample),
   route("GET", "/api/reprise/import", ({ ctx }) => ({ import: ctx.repriseImport.current() })),
@@ -4510,6 +4635,11 @@ async function send(res: http.ServerResponse, status: number, body?: unknown) {
     res.writeHead(part ? 206 : status, { ...headers, "Content-Length": end - start + 1, ...(part && { "Content-Range": `bytes ${start}-${end}/${size}` }) });
     // Who asked can go away in the middle of it. The stream closes the file either way.
     await pipeline(file.createReadStream({ start, end }), res).catch(() => res.destroy());
+    return;
+  }
+  if (body instanceof BytesAnswer) {
+    // With its length, so that one that is cut off is known as such and nothing of it is saved.
+    res.writeHead(status, { "Content-Type": "application/octet-stream", "Content-Length": body.bytes.byteLength, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }).end(body.bytes);
     return;
   }
   if (body === undefined) {

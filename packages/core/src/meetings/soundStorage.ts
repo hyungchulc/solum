@@ -61,7 +61,7 @@ export function removeOldSound(db: OneDb, days: number, now = new Date(), curren
       result.removed++;
       // The sound leaves the database here; the scrub mark goes in with the same transaction.
       db.markScrubNeeded();
-      db.updateRecord(id, { properties: { ...record.properties, soundRemovedAt: now.toISOString() } });
+      db.updateOwnRecord(id, { properties: { ...record.properties, soundRemovedAt: now.toISOString() } });
       return true;
     });
     if (!more) {

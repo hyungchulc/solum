@@ -1,18 +1,89 @@
-# Meeting automation (#13, #14, #15)
+# Meetings by themselves (#13, #14, #15, #492)
 
-This document records what exists and the boundaries for the future native loop.
-The isolated `AutoMeetingPolicy` in `packages/core/src/meetings/autoMeeting.ts`
-is an inert decision helper, **not** an installed or enabled auto-recorder.
-There is no new UI setting or OS permission request in this slice.
+How a recording begins and ends, whose sound is in it, and who has the microphone. What happens after it ends is in
+[meeting-auto-summary.md](meeting-auto-summary.md), the captions over other apps in [native-captions.md](native-captions.md).
 
-## Current feature status
+## Calls on a Mac (#13)
 
-| Stage | Current implementation | Missing native/product wiring |
+The Mac app can notice that a call has probably begun, offer to record it, record it by itself where the user has said so, and put the
+sound of the call app under the microphone. Everything of it is off at first.
+
+| Part | What it does |
+|---|---|
+| The helper (`solum-native-capture --meeting-v1` in [`native/macos-capture`](../native/macos-capture/README.md)) | Tells which of the named programs have the microphone open (Core Audio, macOS 14.2 or later, no permission), and whether the screen is locked or dark. After `listen` it gives the sound of one program through ScreenCaptureKit. It is the file that also looks at the screen, in another role and as another process, and checks who started it in the same way. |
+| `callApps.ts`, `meetingWatch.ts` in the core | The apps that Solum knows, what the user has allowed, and when the use of a microphone counts as a call. |
+| `nativeMeetingRuntime.ts` in solumd | Looks every three seconds, decides about each call once, and hears the call app for a recording that is being made. |
+| `callSound.ts` | Puts the sound of the program under the microphone. |
+| `MeetingNotice.tsx`, `recorder.ts` | The question, the recording and its end. The recording is the one that a press begins too: one microphone, one lease, one bar with one Stop. |
+
+**A sign and no proof.** A call has probably begun when one of these apps has used the microphone for ten seconds, and is probably over
+when it has not for twenty. The sound check of Zoom looks the same. So does a search by voice in a browser, and therefore nothing begins by
+itself for a browser. An app that lets the microphone go while one is muted looks as if the call was over. No title of a window, no
+calendar and no address of a page is looked at.
+
+**What cannot be noticed.** Safari: its pages use the microphone in a process of the system that also serves other apps, Solum among them.
+Apps that are not in the list. macOS before 14.2, and the settings say so.
+
+### Each yes
+
+| Choice | What it allows | What ends it |
 |---|---|---|
-| Start/end | #125 manual start/pause/end from Home/Meetings and the in-app shortcut. WebView microphone + AudioWorklet, an owned recording lease and bounded PCM upload to One DB WAV. | Verified joined/end source, device-local opt-in, macOS microphone/system-audio acquisition/permission ownership, actual global notification and recording state. |
-| Transcript | #125 preserves manually supplied text, timestamps and speaker labels; #289 native Swift file speech foundation. #301 open one-shot explicit file process bridge. | Pass only the finalized owned audio file to the authorized on-device recognizer; write transcript to the same unchanged completed record; durable pending/failed state and retry/cancel. |
-| Summary | #126 manual review-and-save with existing structured decisions/todos/points; `summarizeMeeting` uses the chosen model or `pickedNotes` with no model. | Opt-in automatic local summary after a successful complete transcript; durable source-bound idempotent publication, notification after commit, explicit external-provider consent and a separately approved Memory Hub write/proposal. |
-| Mid-meeting assistance | #128/#129 in-app captions (also during a recording of Solum, see below) and latest-turn answer/auto-answer after silence with user-selected privacy/model and existing approval flow. Browser speech fails closed if local recognition cannot be proven. An opt-in [window above other apps](native-captions.md) shows the captions and the answer, with device-local global shortcuts. | Native local live recognizer and optional system audio, cross-app overlay/shortcut, exclusion/source checks immediately before acquisition and every provider dispatch. |
+| **Notice calls** | Looking, and asking whether to record. Nothing is heard for it. | The switch, or Security → What you have allowed. |
+| **Record without asking**, for each app | A recording begins without a press and ends when the call is probably over. | The app's own button, and the switch above: on again, it brings none of these apps back. |
+| **Record the sound of the others** | The sound of the call app in every recording of a meeting. | Its switch. |
+
+They are one row (`meetings.watch`) that names the workspace and the folder as the disk knows it, as for
+[the screen](native-capture-ingest.md#the-yes-of-the-user). A restore deletes it, and export and sync leave it out. Only the app can
+change it, with its header. Agents, devices, plugins and jobs cannot.
+
+### One call
+
+1. solumd asks the helper only for apps that are not excluded. Nothing is asked while Solum is incognito. An app is excluded by the name
+   that Solum has for it, by the identifier of its program, or by the name that macOS shows, such as `zoom.us` or `카카오톡`, as for the
+   screen. Only the helper knows the last one and gives it with its answer, so such an app is asked for until its name is known. Then its use of the
+   microphone is dropped before anything is made of it. An app for which macOS has no name is left out too.
+2. The window offers **Record it** or **Not now**. What was decided holds until this call is over, also over a locked screen. Whoever
+   records already is not asked, and not asked again when they end it. If notifications are allowed and Solum is not in front, one is
+   shown. It does not say what it is about.
+3. For an app that may be recorded without asking, the window takes the call first, and only the first window gets it. solumd looks at
+   everything once more when the recording begins, because opening the microphone can take a while. The bar says that it began by itself.
+   While captions, a spoken message or a conversation have the microphone, it asks instead.
+4. When the call is over, a recording that began by itself ends. For any other one Solum only offers the end.
+5. A recording that began by itself also ends when the screen is locked or dark, the app is excluded, a yes is taken back, or solumd
+   starts again. It does not begin again in the same call. Incognito and another workspace end every recording, as before.
+6. After a **Not now**, or a recording that ended before its call did, the next use of the microphone by the same app is only offered, until
+   the user has said yes to one or the app has not used it for an hour. So an app that lets the microphone go while one is muted does not
+   make Solum begin again by itself.
+7. What was decided is kept only in the memory of solumd. After a start, and whenever nobody has looked for ten seconds, such as after
+   sleep or incognito, a call that already goes on is only offered, also when the user had said no to it before. If the app was muted at
+   that moment and had let the microphone go, Solum cannot tell the rest of that call from a new one.
+
+A crash or a missing answer never begins a recording. What was recorded until then is kept, as for every recording.
+
+### The sound of the others
+
+It comes from ScreenCaptureKit with a filter for the one app. macOS cannot give a program only its sound permission in a way that Solum
+could read: for a Core Audio tap, a denied permission is only silence. ScreenCaptureKit needs the permission "Screen & System Audio
+Recording", whose state can be asked, and which Solum may have already for the screen. No output for pictures is added.
+
+- It is heard only while a recording is made and only from the call app that uses the microphone. If there is none, solumd looks again every
+  three seconds. It never takes the sound of the whole computer instead. In a browser it is the sound of all tabs. After a yes to a call it
+  is only the app of that call, also when another one has the microphone too.
+- The microphone says how long the recording is. solumd adds the sound of the program at the moment at which it was heard, before the piece
+  is stored, so there is one file and pauses are pauses in both, to about a tenth of a second. For that the window says when the last sample
+  of a piece was heard, and no piece goes over a pause. Nothing is stored apart from it.
+- The bar says what is in the recording: **only the microphone**, **nothing heard from Zoom yet**, or **with the sound of Zoom**. The last
+  one needs something else than silence.
+- It ends with the recording, when the window has not been heard of for a minute, with a locked screen, sleep, incognito, an exclusion, the switch or the permission. The microphone goes on alone,
+  the bar says so, and it does not come back in the same recording.
+- With loudspeakers the others are in the microphone too, a few hundredths of a second later. Headphones avoid that.
+
+### Not proved
+
+The tests have an invented helper over real pipes, a real solumd and the real window code. The Swift code is only compiled and tested
+without a microphone on a Mac of GitHub. Untried are: which names real apps have in Core Audio, whether the helper of a browser counts as
+that browser for ScreenCaptureKit, FaceTime (its sound comes from a service of the system), whether a hidden window may begin a recording,
+and how well both sounds fit together over an hour.
 
 ## One microphone in the app (#492)
 
@@ -24,24 +95,59 @@ and whoever comes gets a new one.
 
 | What happens | Before | Now |
 |---|---|---|
-| A recording and the captions at once | Each opened a microphone of its own. | One stream for both, where the engine takes a track (Chromium from version 135). WebKit, and so the Mac app, has no way to give its speech recognition a stream. There each still has one of its own, because help in a meeting that is being recorded is what the captions are for, and Solum says so before the press. The recording already tells when it hears nothing. One capture for both needs the native audio owner. |
+| A recording and the captions at once | Each opened a microphone of its own. | One stream for both, where the engine takes a track (Chromium from version 135), and in the Mac app, where its [helper](#the-captions-of-the-mac-app-492) recognizes the speech. The engine of WebKit takes no stream. It is used only where the helper cannot do it, after a yes, and Solum then says before the press that it opens the microphone once more. |
 | One of them stops | The other went on, with its own microphone. | The other goes on with the shared one. The last one to leave stops the tracks. A paused recording keeps it. |
 | The permission is taken away | A recording ended only if the track did, and said that the microphone was gone. | Where the engine reports it (`permissions`), everybody ends at once and says why. A return of the permission starts nothing. |
-| The device is gone (`ended`) | The recording ended and kept what it had. | The same, and the captions on the same stream end too. An engine with a microphone of its own has to report `audio-capture`; one that only ends takes what the system has in its next round (not tried on a Mac). |
-| The device is muted, or another one is plugged in (`mute`, `devicechange`) | "no sound" after ten seconds. The recording stays with the device that it began with. | Unchanged. |
+| The device is gone (`ended`) | The recording ended and kept what it had. | The recording and the captions go on with the one that the computer has then, and say which one that is. Solum tries six times, a second apart. If there is none, or the answer is no, they end and keep what they have. The moment without a microphone is silence in the recording, with the sound of the others at its place. If it was longer than five seconds, it is not in the recording, as after a sleep, and that is said. A spoken message goes on too, and is not sent by itself, because a moment of it is missing. A conversation ends. An engine with a microphone of its own has to report `audio-capture`; one that only ends takes what the system has in its next round (not tried on a Mac). |
+| The list of devices changes (`devicechange`) | Nobody looked. | A device that is not in the list any more counts as gone, also when nobody said so. One that is only new changes nothing: the recording stays with the one that it has. |
+| Nothing comes from the device, not even silence | The missing time was said. | After ten seconds it is opened once more, and the missing time is still said. The sound of the others in that time is missing too. |
+| The device is muted | "no sound" after ten seconds. | Unchanged. |
 | The computer sleeps | A recording went on after it, and what came later moved up without a word. | It still goes on, because nobody ended it. How much is missing is said while it records and at the end. It is not cut into the sound, so the times of a transcript after it are that much too early. The captions go on after it with their next round. |
 | Another workspace | Both ended. | Unchanged. |
 | Incognito begins or ends | A recording ended, the captions listened on. A hidden window noticed only when it was shown again. | Both end, also in a hidden window that uses the microphone. The captions can be started again by hand in a session, because nothing of them is stored. |
 
-Nothing starts again by itself after any of these ends. The owner is one per window: another window of Solum has its own, and
+Nothing starts again by itself after any of these ends. Going on with another device is no new start: it is the same hold, and it ends with the last who has it. The owner is one per window: another window of Solum has its own, and
 only the recording is held to one for all windows, by its lease in `solumd`. A window that only shows captions must not listen
 itself.
 
-What this does not do, and the native side has to: one capture for a recording and the on-device recognition on macOS, system
-audio, lock, sleep and route changes from the system itself, the gain that other programs see, and a check on a packaged Mac app that
+The [sound of the others](#the-sound-of-the-others) is no second microphone: the helper never opens one. What is missing on the native
+side: words while somebody still speaks, lock, sleep and route changes from the system itself, the gain that other programs see, and a check on a packaged Mac app that
 the indicator of the system goes off.
 
 **A signed app.** Tauri switches the hardened runtime on for every build with a signing identity, also with the ad hoc one (`APPLE_SIGNING_IDENTITY=-`). There macOS gives the microphone only to an app with the entitlement `com.apple.security.device.audio-input`, and refuses it without asking otherwise, so `Entitlements.plist` has it. It allows nothing by itself: macOS still asks the user. A local build without an identity has no hardened runtime. The special signing for native capture has no entitlement at all, so the microphone does not work in it.
+
+## The captions of the Mac app (#492)
+
+`macCaptions.ts` has the shape of the engine of a browser, so `speech.ts` uses it like one. It listens to the shared stream, and gives
+what is said to the helper of the Mac in pieces, by the same route as a [spoken message](#speaking-a-message-184). A piece ends with a
+pause of 1.2 seconds, after four seconds with a pause of 0.3 seconds, and after fifteen seconds at the quietest moment of the last five. No
+sound of speech is dropped between two pieces. While something is said or waits, the captions show "…".
+
+- One piece at a time, in their order. While the helper writes down a recording, what is said waits. When more than eight pieces wait, the
+  oldest one is left out. "[…]" stands for what was left out or not understood. Noise without words gives no line.
+- Three requests without an answer, or a no of macOS, end the listening with the reason.
+- Not in incognito, because the helper needs the sound in a file for a moment.
+
+The words come later than from an engine that hears them live, by the pause and the time of the helper. How long that is, and how much it
+costs the Mac in an hour, was not tried.
+
+**Excluded apps (#15).** While the captions of the Mac app listen and the list of excluded apps is not empty, the page asks twice a second
+which app is in front (`app_in_front`, NSWorkspace, no permission, and nothing of its windows). A line goes by the apps that were in front
+while it was said, however late its words come. If one of them is on the list, the line stays on the screen, and no model gets it. The names are
+only in the memory of the page (the last 1000 changes), and go when nobody listens.
+
+- The page keeps with each piece when it was heard, also when it waits for the helper for minutes. A piece has 0.8 seconds before the first
+  word and the pause after the last one, and between two looks both apps count, so an app that comes or goes within about a second and a half
+  of the words counts for them too.
+- The engine of a browser does not say when something was said. There all counts from two seconds before the line before it came. If that
+  engine is later than this, an app from the time between is missed. An app that is in front for less than half a second can be missed
+  everywhere.
+- What is not known is left out too, and the line says so: a look that fails or has no answer for three seconds, and a sleep. The next look
+  goes on. In a Mac app where it never works, no line goes to a model while the list has an app. Outside of the Mac app nobody can say
+  which app is in front, so there nothing is left out, and nothing promises it.
+- `solumd` gets these lines as `apart` ones, because an excluded word can begin in one of them and go on in the next. It looks for the words
+  as it was said, and as it reads without these lines. Between two lines that go out, the model reads "(kept back by the user)" in the place
+  of each one that stays here, also of one with an excluded word.
 
 ## Speaking a message (#184)
 
@@ -94,91 +200,3 @@ the chat speaks at the same time as a spoken answer. There is no shortcut to sta
 
 Tests have a made-up microphone, recognition and voice. The packaged Mac app is untried: whether WebKit takes its own voice out of the
 microphone, whether that makes other sound of the computer quieter, how long the helper takes for each turn, and which voices there are.
-
-Reprise's [MeetingDetector at ac7fc33](https://github.com/hyungchulc/reprise/blob/ac7fc332b4d579930fe757f8b393285ab9345fb6/Sources/Reprise/MeetingDetector.swift)
-uses exposed window/bundle/URL metadata, filters pre-join/lobby/idle titles, and
-polls visible windows with a locked-session check. Its
-[MeetingPrompt](https://github.com/hyungchulc/reprise/blob/ac7fc332b4d579930fe757f8b393285ab9345fb6/Sources/Reprise/MemoryExplorerView.swift)
-presents Record/Dismiss. That is a useful *hint* and prompt flow, not proof that a
-meeting has joined or ended. Reprise's native recorder seals audio before
-transcription and can automatically summarize after transcription, with its own
-preferences. Solum must not assume those preferences authorize capturing or
-sending data from this app.
-
-## Native adapter contract
-
-A real adapter must acquire trustworthy app-specific **joined and ended**
-evidence (e.g. an authorized integration that reports a joined-call lifecycle,
-not just a browser meeting URL). The source identity is an opaque joined-call
-identifier and verified app/bundle identifier; use a fresh identity for a new
-call, including if the meeting link is reused. Generic window names, visible
-application titles, calendars, URL pattern matching and microphone-use hints
-alone do not meet this boundary. There is no verified universal macOS joined-call
-signal wired in this repository. Source-specific support must be demonstrated
-against synthetic/test calls before it can offer automatic operation. Unsupported
-apps may show an explicit Record/Dismiss hint instead.
-
-The native coordinator must, without introducing a permission prompt or recording
-on its own:
-
-1. Establish a device-local opt-in plus existing OS microphone authorization,
-   and existing system-audio authorization if that source is requested. Know
-   the interactive session is active and unlocked; unknown or blocked is not
-   permission. Verify current exclusions and source identity, never use the
-   app that happens to be frontmost as the meeting's source.
-2. Observe a fresh monotonic snapshot from that adapter. A verified joined
-   source must remain stable for at least two seconds; gaps above fifteen
-   seconds reset the debounce and invalidate an active/pending acquisition.
-   Hints alone never start. Source switch, permission/exclusion change, loss
-   of known evidence, lock, shutdown or verified end stop/cancel the owned
-   acquisition; wire lock/sleep/termination events immediately, not merely
-   on the next poll.
-3. Issue exactly one native start under the existing workspace key, fresh
-   coordinator epoch and owned recording lease; show an obvious recording
-   state and Stop action. Recheck permissions, exclusions, session, and
-   workspace immediately before opening the source and before publishing
-   samples. Do not adopt or stop a manual/other recorder. A matching start
-   acknowledgement can race cancellation: if it succeeded late, stop only
-   that lease. A rejected acknowledgement must be cleaned up by its own
-   native caller, not adopted by another coordinator.
-4. Stop using the exact request identity and owned lease. On uncertainty,
-   retain stop-in-progress and prevent the next acquisition until terminal
-   acknowledgement; retry only that owned stop. Manual stop/dismiss or failed
-   start suppresses auto restart of the same joined session until verified
-   end. Keep this device-local and in memory; after app restart use fresh
-   opt-in/session checks and reconcile owned leases before enabling auto
-   capture. Never automatically resume an abandoned recording.
-5. Keep recording metadata private. The policy returns commands and no
-   media, transcript, URL, notification, or model request. Its tests use only
-   invented identifiers and permissions.
-
-## Completion pipeline
-
-There is no automatic-summary consent preference or automatic transcript-ready
-callback on current main. Do not run existing manual summary APIs automatically.
-After the native recorder and file transcription bridge are wired, the
-completion owner should:
-
-- finalize the owned recording once, retaining complete sealed audio before
-  starting transcription; if no audio or transcript exists, report the
-  waiting/failed state, not a successful summary;
-- use explicit on-device transcription only after the user enables it; no
-  external fallback without an independently chosen destination and informed
-  consent for the transcript/audio;
-- bind a durable completion receipt to workspace generation, recording ID and
-  completed transcript revision. Compute the default summary without network
-  or provider calls using existing `pickedNotes`; never overwrite a manually
-  saved summary or a changed transcript. Commit the summary and its receipt
-  atomically, then publish at most one completion notification. The receipt
-  must survive restart and suppress duplicate notifications;
-- let the user disable automatic processing and cancel outstanding local
-  work; before committing, recheck consent, workspace, source and revision.
-  Publish no success notification when stopped, failed or uncertain.
-  A Memory Hub proposal/write must follow its own existing provenance and
-  approval boundary rather than silently exporting text to a new system.
-
-Actual macOS acceptance remains open: fixture meeting app, user-authorized
-microphone/system audio, start/end, visible stop, permission and excluded-app
-revocation, restart/lock, finished audio/transcript/summary, one notification,
-and real native caption assistance without cloud calls. The pure policy tests
-prove none of those OS operations.

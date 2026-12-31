@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
-import { api, type Api, type Bootstrap } from './api'
+import { api, type Api, type Bootstrap, type ProjectRules } from './api'
 import { AllowCall } from './components/ChatTools'
 import { HomeView } from './components/HomeView'
 import { ProjectRulesForm } from './components/ProjectRulesForm'
@@ -97,4 +97,42 @@ it('sets what a project may use, and never more than one step at a time', async 
   rerender(<ProjectRulesForm id="p" rules={{ privateMode: true, programs: ['claude'] }} changed={changed}/>)
   await act(async () => { fireEvent.click(box(/Codex/)) }); expect(save).toHaveBeenLastCalledWith('p', { privateMode: true })
   save.mockRejectedValue(new Error('Project not found.')); await act(async () => { fireEvent.click(box(/^Private mode/)) }); expect(screen.getByRole('alert').textContent).toBe('Project not found.')
+})
+
+describe('taking over what another project may use', () => {
+  const show = (rules: ProjectRules, others = [{ id: 'q', title: 'Shop' }]) => {
+    const changed = vi.fn(), at = (rules: ProjectRules) => <ProjectRulesForm id="p" rules={rules} changed={changed} others={others}/>, view = render(at(rules)); fireEvent.click(screen.getByText('What this project may use'))
+    return { changed, again: (rules: ProjectRules) => view.rerender(at(rules)) }
+  }
+  const file = (text: string) => new File([text], 'rules.json', { type: 'application/json' })
+  const pick = async (text = '{}') => { await act(async () => { fireEvent.change(screen.getByLabelText('Import what this project may use'), { target: { files: [file(text)] } }) }); await waitFor(() => expect(screen.queryByRole('alert') ?? screen.queryByRole('group', { name: 'What would change' })).toBeTruthy()) }
+  const card = () => within(screen.getByRole('group', { name: 'What would change' })), lines = () => card().queryAllByRole('listitem').map(({ textContent }) => textContent)
+
+  it('shows what a file would change, and lets the project do more only with a tick', async () => {
+    const save = vi.spyOn(api, 'setProjectRules').mockImplementation(async (_, rules) => ({ rules })); vi.spyOn(api, 'readProjectRules').mockResolvedValue({ name: '<b>Team</b>', rules: { privateMode: false, programs: ['codex'] }, more: true })
+    const now = { privateMode: true }, { changed } = show(now); await pick()
+    expect(card().getByText(/What “<b>Team<\/b>” may use/)).toBeTruthy(); expect(card().getByText(/They are left out/)).toBeTruthy(); expect(lines()).toEqual(['Claude: On → Off']); expect(save).not.toHaveBeenCalled()
+    const tick = card().getByRole('checkbox', { name: 'Let this project do more than now, too: Private mode: On → Off' }) as HTMLInputElement; expect(tick.checked).toBe(false)
+    fireEvent.click(tick); expect(lines()).toEqual(['Private mode: On → Off', 'Claude: On → Off']); fireEvent.click(tick)
+    await act(async () => { fireEvent.click(card().getByRole('button', { name: 'Take over' })) })
+    expect(save).toHaveBeenCalledExactlyOnceWith('p', { privateMode: true, programs: ['codex'] }, now); expect(changed).toHaveBeenCalledWith({ privateMode: true, programs: ['codex'] }); expect(screen.queryByRole('group', { name: 'What would change' })).toBeNull(); expect(screen.getByText('Taken over')).toBeTruthy()
+  })
+  it('copies from another project, says when nothing would change, and looks again when another window was faster', async () => {
+    const project = vi.spyOn(api, 'project').mockResolvedValue({ project: { id: 'q', title: 'Shop' }, rules: { privateMode: true } } as unknown as Awaited<ReturnType<typeof api.project>>)
+    const save = vi.spyOn(api, 'setProjectRules').mockRejectedValueOnce(Object.assign(new Error('It has changed'), { status: 409 })), { changed, again } = show({ privateMode: false })
+    await act(async () => { fireEvent.change(screen.getByLabelText('Copy from another project'), { target: { value: 'q' } }) }); expect(project).toHaveBeenCalledWith('q'); expect(lines()).toEqual(['Private mode: Off → On'])
+    project.mockResolvedValue({ rules: { privateMode: true } } as unknown as Awaited<ReturnType<typeof api.project>>); await act(async () => { fireEvent.click(card().getByRole('button', { name: 'Take over' })) })
+    expect(save).toHaveBeenCalledOnce(); expect(changed).toHaveBeenCalledWith({ privateMode: true }); expect(screen.getByRole('alert').textContent).toBe('It has changed')
+    again({ privateMode: true }); expect(card().getByText('Nothing would change.')).toBeTruthy(); expect((card().getByRole('button', { name: 'Take over' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(card().getByRole('button', { name: 'Cancel' })); expect(screen.queryByRole('group', { name: 'What would change' })).toBeNull()
+  })
+  it('takes no file of something else, and offers no copy without another project', async () => {
+    vi.spyOn(api, 'readProjectRules').mockRejectedValue(Object.assign(new Error('The profile file is not valid JSON.'), { status: 400 })); show({ privateMode: false }, []); expect(screen.queryByLabelText('Copy from another project')).toBeNull()
+    await pick('x'); expect(screen.getByRole('alert').textContent).toBe('There are no settings of a project in this file that Solum can use.')
+  })
+  it('saves the file under a name of its own', async () => {
+    vi.spyOn(api, 'projectRulesFile').mockResolvedValue({ content: '{}' }); URL.createObjectURL = vi.fn(() => 'blob:x'); URL.revokeObjectURL = vi.fn(); const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    show({ privateMode: true }); await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Export what this project may use' })) })
+    expect((click.mock.contexts[0] as HTMLAnchorElement).download).toMatch(/^solum-project-settings-\d{4}-\d\d-\d\d\.json$/); expect(screen.getByText(/should be in your downloads now/)).toBeTruthy()
+  })
 })

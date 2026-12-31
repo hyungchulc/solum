@@ -17,7 +17,8 @@ export const recordTypes = {task:'Task',event:'Event',project:'Project',note:'No
 export const priorities = {low:'Low',medium:'Medium',high:'High'} satisfies Record<OneDbRecord['priority'],MessageKey>
 export const colors = {inbox:'var(--status-inbox)',todo:'var(--status-todo)',in_progress:'var(--status-progress)',done:'var(--status-done)',archived:'var(--status-archived)'}
 export const dateOf = (value:string) => new Date(value.length===10 ? value+'T00:00:00' : value)
-export const dayKey = (day:Date) => [day.getFullYear(),String(day.getMonth()+1).padStart(2,'0'),String(day.getDate()).padStart(2,'0')].join('-')
+/** As a date field and the database have it. While a year is typed it is 2, 20 and 202 first, and `new Date` reads those only with their zeros. */
+export const dayKey = (day:Date) => [String(day.getFullYear()).padStart(4,'0'),String(day.getMonth()+1).padStart(2,'0'),String(day.getDate()).padStart(2,'0')].join('-')
 export const shortDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleDateString(intlLocale(locale),{month:'short',day:'numeric'})
 /** With the year, and the time to the second when there is one. */
 export const longDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleString(intlLocale(locale),{dateStyle:'medium',...(value.length>10&&{timeStyle:'medium'})})

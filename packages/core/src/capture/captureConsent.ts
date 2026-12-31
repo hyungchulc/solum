@@ -47,13 +47,14 @@ const SCHEMA = (["INSERT", "UPDATE", "DELETE"] as const).map((event) => {
 WHEN ${row}.key = '${SWITCH}'${event === "DELETE" ? "" : " AND new.value <> 'true'"} BEGIN DELETE FROM settings WHERE key = '${CAPTURE_CONSENT_KEY}'; END;`;
 }).join("\n");
 
-const folderOf = ({ workspaceDir }: OneDb) => String(statSync(workspaceDir, { bigint: true }).ino);
+/** The folder of the workspace as the disk knows it. */
+export const diskFolderOf = ({ workspaceDir }: OneDb) => String(statSync(workspaceDir, { bigint: true }).ino);
 
 /** Read right before each picture and again in the step that stores it. */
 export function captureChoice(db: OneDb): CaptureChoice {
   const consent = db.getSetting<Partial<Consent>>(CAPTURE_CONSENT_KEY), off = { on: false, paused: false };
   if (!consent || !getSettings(db).connections.repriseCaptureEnabled) return off;
-  if (consent.workspace !== workspaceKey(db) || consent.folder !== folderOf(db) || typeof consent.since !== "string") return off;
+  if (consent.workspace !== workspaceKey(db) || consent.folder !== diskFolderOf(db) || typeof consent.since !== "string") return off;
   return { on: true, paused: consent.paused !== false, since: consent.since };
 }
 export const mayCapture = (db: OneDb): boolean => {
@@ -68,7 +69,7 @@ export function chooseCapture(db: OneDb, on: boolean, now = new Date()): Capture
     if (captureChoice(db).on) return;
     db.sqlite.exec(SCHEMA);
     putSettings(db, { connections: { repriseCaptureEnabled: true } });
-    const consent: Consent = { workspace: workspaceKey(db), folder: folderOf(db), since: now.toISOString(), paused: false };
+    const consent: Consent = { workspace: workspaceKey(db), folder: diskFolderOf(db), since: now.toISOString(), paused: false };
     db.setSetting(CAPTURE_CONSENT_KEY, consent);
   });
   return captureChoice(db);

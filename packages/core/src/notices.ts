@@ -5,6 +5,7 @@ import { accountIn } from "./models/accountIds.js";
 import { accountPlace } from "./models/aiAccounts.js";
 import { MeetingCompletion, type MeetingNotice } from "./meetings/meetingCompletion.js";
 import { diskState } from "./db/diskSpace.js";
+import { CONNECTION_ASK, connectionAskWaits, type ConnectionWish } from "./connectors/connectionAsks.js";
 import { Outages, type Outage } from "./connectors/outages.js";
 import { addColumn, type OneDb } from "./db/oneDb.js";
 import { workspaceKey } from "./db/workspaceKey.js";
@@ -62,7 +63,7 @@ export type Notice = {
   | { kind: "jobs_late"; jobs: LateJob[] } & Pick<RunLate, "why" | "since" | "until">
   | { kind: "eval_low"; run: string; job: JobName; score: number; mark: number }
   | { kind: "case_failed"; run: string; job: JobName; failed: number; cases: number }
-  | { kind: "agent_change"; /** What the agent calls itself, unless it is `known` by its key. */ agent?: string; known?: true; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true; /** So many got no answer in time. `agent` and `tool` are those of the last one, `agent` only when all are by the same. */ expired?: number }
+  | { kind: "agent_change"; /** What the agent calls itself, unless it is `known` by its key. */ agent?: string; known?: true; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true; /** From an agent of the inbox, so the name is the one that the user gave it. */ viaInbox?: true; /** So many got no answer in time. `agent` and `tool` are those of the last one, `agent` only when all are by the same. */ expired?: number }
   /** A Task that Solum has proposed. Nothing of it begins before the user has seen what goes to whom and says yes. */
   | { kind: "task_waiting"; recordId: string; title: string }
   | { kind: "forest_ask"; agentId: string; /** What the agent calls itself, or for one of the inbox the name that the user gave it. */ agent: string; viaInbox?: true; /** Of this computer, with its key. */ onThisComputer?: true }
@@ -173,8 +174,10 @@ export class Notices {
   private jobs(now: Date, cutOff: string[]): { notices: Fresh[]; held: Set<string> } {
     const { scheduler } = getSettings(this.db);
     const rows = this.db.sqlite.prepare(
-      `SELECT j.id, j.name, j.type, j.enabled, j.owner, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics, r.late FROM scheduler_jobs j
-       JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)`,
+      `SELECT j.id, j.name, j.type, j.enabled, j.owner, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics, r.late,
+              h.id AS heard_run, h.finished_at AS heard_at, h.status AS heard_status, h.metrics AS heard_metrics FROM scheduler_jobs j
+       JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)
+       LEFT JOIN scheduler_runs h ON h.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id AND COALESCE(json_extract(metrics, '$.nothingNew'), 0) = 0)`,
     ).all();
     const held = new Set<string>(), wanted = new OwnJobs(this.db).withNotice();
     const before = (ms: number) => new Date(now.getTime() - ms).toISOString(), told = before(TELL_FOR_MS), since = before(TASK_FOR_MS);
@@ -201,7 +204,11 @@ export class Notices {
         group.jobs.push({ ...job, run, due, ...(missed && { missed }) });
         lates.set(lateId, { ...group, at: at > group.at ? at : group.at });
       }
-      if (wanted.has(job.id) && row.status === "ok" && !(wanted.get(job.id) === "task" && !metrics.taskId)) return at < told ? [] : [{ id: `run:${run}`, kind: "job_done", at, run, job, ...(metrics.noteId && { noteId: metrics.noteId as string }), ...(metrics.taskId && { taskId: metrics.taskId as string }), ...(wanted.get(job.id) === "when" && { ended: true as const }) }];
+      // A silent run takes no notice away that reached the user before: the notice is of the last run that was not silent, unless the job has ended: then that is told.
+      const heard = !metrics.nothingNew || wanted.get(job.id) === "when" ? { run, at, status: row.status as string, metrics }
+        : row.heard_run === null ? undefined
+        : { run: row.heard_run as string, at: row.heard_at as string, status: row.heard_status as string, metrics: JSON.parse(row.heard_metrics as string) as SchedulerRunRecord["metrics"] };
+      if (wanted.has(job.id) && heard && heard.status === "ok" && !(wanted.get(job.id) === "task" && !heard.metrics.taskId)) return heard.at < told ? [] : [{ id: `run:${heard.run}`, kind: "job_done", at: heard.at, run: heard.run, job, ...(heard.metrics.noteId && { noteId: heard.metrics.noteId as string }), ...(heard.metrics.taskId && { taskId: heard.metrics.taskId as string }), ...(wanted.get(job.id) === "when" && { ended: true as const }) }];
       if (off) {
         held.add(`cases:${run}`);
         return [];
@@ -284,9 +291,11 @@ export class Notices {
     const asks = new AgentAsks(this.db, () => now.getTime());
     asks.settle();
     const [last, ...more] = asks.expired(), same = last?.agent && more.every(({ agent }) => agent === last.agent);
-    const expired: Fresh[] = last ? [{ id: `agent-ask:${asks.lastExpired()}:expired`, kind: "agent_change", at: new Date(last.until - AGENT_ASK_LIMITS.expiredMs).toISOString(), ...(same && { agent: last.agent }), ...(same && last.known && more.every(({ known }) => known) && { known: true as const }), tool: last.tool, expired: 1 + more.length }] : [];
-    return [...expired, ...[...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, known, tool, state }) =>
-      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), ...(known && { known }), tool, ...(state === "unclear" && { unclear: true as const }) }) satisfies Fresh)];
+    const expired: Fresh[] = last ? [{ id: `agent-ask:${asks.lastExpired()}:expired`, kind: "agent_change", at: new Date(last.until - AGENT_ASK_LIMITS.expiredMs).toISOString(), ...(same && { agent: last.agent }), ...(same && last.known && more.every(({ known }) => known) && { known: true as const }), ...(same && [last, ...more].every(({ way }) => way === "inbox") && { viaInbox: true as const }), tool: last.tool, expired: 1 + more.length }] : [];
+    // What an agent of the inbox asks for is over with its token, with the right itself and in an incognito session.
+    const waiting = asks.waiting().filter(({ tool, input }) => tool !== CONNECTION_ASK || connectionAskWaits(this.db, input as ConnectionWish, now));
+    return [...expired, ...[...waiting, ...asks.unclear()].map(({ id, at, agent, known, way, tool, state }) =>
+      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), ...(known && { known }), ...(way === "inbox" && { viaInbox: true as const }), tool, ...(state === "unclear" && { unclear: true as const }) }) satisfies Fresh)];
   }
 
   /**

@@ -265,6 +265,8 @@ pub fn run() {
             managed_daemon::desktop_open_link,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             managed_daemon::desktop_save_file,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            managed_daemon::desktop_save_held,
             #[cfg(target_os = "macos")]
             apple_connections::apple_connection_permissions,
             #[cfg(target_os = "macos")]
@@ -304,6 +306,8 @@ pub fn run() {
             native_shortcuts::set_quick_ask_shortcut,
             #[cfg(target_os = "macos")]
             native_shortcuts::set_quick_write_shortcut,
+            #[cfg(target_os = "macos")]
+            quick_write::app_in_front,
             #[cfg(target_os = "macos")]
             quick_write::quick_write_events,
             #[cfg(target_os = "macos")]

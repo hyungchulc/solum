@@ -58,6 +58,7 @@ import type { CaptionContext } from '../../../packages/core/src/captions/caption
 import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
 import type { TranslatedCaptions } from '../../../packages/core/src/captions/translate'
 import type { RecordingState } from '../../../packages/core/src/meetings/recordings'
+import type { MeetingChange, MeetingWatchStatus, OthersState } from '../../../packages/core/src/meetings/meetingWatch'
 import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
@@ -184,6 +185,7 @@ import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages
 import type { Language } from '../../../packages/core/src/languages'
 import type { ModelReferenceSummary } from '../../../packages/core/src/models/modelDeletionGuard'
 import type { LocalModel, LocalModels, ModelDownload } from '../../../packages/core/src/models/localModels'
+import type { SpeechSetup } from '../../../packages/core/src/models/speechModels'
 import type { ModelDefaultComparison, ModelSuggestionStateView, ModelUpdateState, ModelUpdateSuggestion, ModelUpdateSummary } from '../../../packages/core/src/models/modelUpdates'
 import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 import type { CaptureStatus } from '../../../packages/core/src/capture/captureConsent'
@@ -509,7 +511,10 @@ async function request<T>(path:string, method:ManagedMethod='GET', body?:unknown
 }
 /** Dedicated native-only IPC. The retained apiOf proxy captures the active
  * workspace/generation before Blob encoding or any async native review. */
-async function desktopAction<T>(command:'desktop_open_link'|'desktop_save_file',args:Record<string,unknown>|(()=>Promise<Record<string,unknown>>)):Promise<T>{
+/** A file that was exported for the packaged app and that solumd holds for a few minutes. */
+export interface HeldFile {id:string;bytes:number}
+
+async function desktopAction<T>(command:'desktop_open_link'|'desktop_save_file'|'desktop_save_held',args:Record<string,unknown>|(()=>Promise<Record<string,unknown>>)):Promise<T>{
   if(!usesManagedDaemon())throw new Error('Packaged workspace connection unavailable')
   requireDaemonConnection()
   const workspace=acting,generation=managedDaemonGeneration()
@@ -664,8 +669,8 @@ export const api = {
   /** Stops it, or throws away what it has read. */
   stopNotion: async(which:string) => (await request<{reading:NotionReadingState|null}>('notes/notion/'+id(which),'DELETE')).reading,
   /** Into a new folder on this computer, or as a zip. */
-  exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string; most?:number}) =>
-    post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string}>('notes/export',{workspace,...what}),
+  exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>
+    post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string; download?:HeldFile}>('notes/export',{workspace,...what,...(usesManagedDaemon()&&{hold:true})}),
   /** What an export of everything would have now. */
   exportPlan: async() => (await request<{plan:ExportPlan}>('export/plan')).plan,
   /** The one that runs, or the last one since solumd started. */
@@ -738,6 +743,8 @@ export const api = {
 
   openDesktopLink:(address:string,language:string)=>desktopAction<boolean>('desktop_open_link',{address,language}),
   saveDesktopFile:(name:string,contentBase64:()=>Promise<string>,language:string)=>desktopAction<string|null>('desktop_save_file',async()=>({name,contentBase64:await contentBase64(),language})),
+  /** One that solumd holds. The app takes it from there, so nothing of it comes through here. */
+  saveHeldFile:(name:string,download:string,language:string)=>desktopAction<string|null>('desktop_save_held',{name,download,language}),
   /** The brief of this morning as things are now. Null when there is none for today. */
   brief: async () => (await request<{brief:Brief|null}>('brief')).brief,
   dropFromBrief: (item:string) => post<{dropped:true}>('brief/drop',{item}),
@@ -755,7 +762,7 @@ export const api = {
   /** Nothing is sent or kept. */
   tryPrivateMode: (text:string) => request<{text:string;counts:Partial<Record<HiddenKind,number>>}>('private-mode/try','POST',{text}),
   sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
-  exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
+  exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content?:string;download?:HeldFile}>('sent/export?'+sentQuery(filter,{format,...(usesManagedDaemon()&&{hold:'1'})})),
   deleteSent: () => request<{removed:number}>('sent','DELETE'),
   googleStatus: (signal?:AbortSignal)=>request<GoogleStatusView>('connectors/google/status','GET',undefined,signal),
   googleSetup: async (signal?:AbortSignal)=>googleSetupOf(await request<GoogleConnectorResponse>('connectors','GET',undefined,signal)),
@@ -772,6 +779,15 @@ export const api = {
   /** With exactly what the warning has shown. */
   acceptCliBypass: (cli:CliPermissionCli,yes:{cliVersion:string;capabilityFingerprint:string;termsVersion:number;affirmative:true}) => request<{consent:object}>('cli-permissions/'+cli+'/accept-bypass','POST',yes,undefined,ASKED),
   localModels: () => request<{local:LocalModels;downloads:ModelDownload[]}>('local-models'),
+  /** What a computer without a speech recognition of its own needs for a transcript. `null` where the system does it. */
+  speechSetup: async() => (await request<{setup:SpeechSetup|null}>('speech/setup','GET',undefined,undefined,ASKED)).setup,
+  /** The path and the file that are shown beside the button. */
+  useSpeechProgram: async(path:string,digest:string) => (await request<{setup:SpeechSetup}>('speech/program','POST',{path,digest},undefined,ASKED)).setup,
+  forgetSpeechProgram: async() => (await request<{setup:SpeechSetup}>('speech/program','DELETE',undefined,undefined,ASKED)).setup,
+  /** `bytes` is the size on the button. */
+  getSpeechModel: async(model:string,bytes:number) => (await request<{setup:SpeechSetup}>('speech/models','POST',{model,bytes},undefined,ASKED)).setup,
+  stopSpeechModel: async() => (await request<{setup:SpeechSetup}>('speech/models/stop','POST',{},undefined,ASKED)).setup,
+  removeSpeechModel: async(model:string) => (await request<{setup:SpeechSetup}>('speech/models/'+id(model),'DELETE',undefined,undefined,ASKED)).setup,
   localModelReferences: async (model: string) => (await request<{ references: ModelReferenceSummary }>('models/local/'+id(model)+'/references')).references,
   /** What solumd knows of newer versions of Solum. Asks nobody. */
   updates: () => request<UpdateView>('updates'),
@@ -1092,7 +1108,7 @@ export const api = {
   unrateAnswer: (chat:string,turn:number) => request<{removed:boolean}>(`conversations/${id(chat)}/answers/${turn}/rating`,'DELETE'),
   ratedAnswers: (rating:FeedbackRating) => request<{answers:RatedAnswer[]}>('rated-answers?rating='+rating),
   /** The text of a file. The exact words are in it only while the user has them kept. */
-  exportRated: (ids:string[]) => post<{jsonl:string}>('rated-answers/export',{ids}),
+  exportRated: (ids:string[]) => post<{jsonl?:string;download?:HeldFile}>('rated-answers/export',{ids,...(usesManagedDaemon()&&{hold:true})}),
   answerSources: (rating:string) => request<{model:string;records:Record<string,string>}>('rated-answers/'+id(rating)+'/sources'),
   retrievalQuestions: () => request<{questions:RetrievalQuestion[]}>('retrieval-questions'),
   deleteRetrievalQuestion: (key:string) => request<{deleted:boolean}>('retrieval-questions/'+id(key),'DELETE'),
@@ -1160,8 +1176,10 @@ export const api = {
   /** The recording that is being made, here or in another window. */
   recording: () => request<{recording:RecordingState|null}>('recording'),
   /** The window chooses the lease, so that it can ask again, or end what it started without having heard of it. */
-  startRecording: (title:string,lease:string,signal?:AbortSignal) => request<{record:OneDbRecord;lease:string}>('recording','POST',{title,lease},signal),
-  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number;/** Only while the disk is almost full. */freeBytes?:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
+  /** `own` is the call for one that begins by itself. `others` when solumd puts the sound of the call app under it. */
+  startRecording: (title:string,lease:string,signal?:AbortSignal,own?:string) => request<{record:OneDbRecord;lease:string;others?:boolean}>('recording','POST',{title,lease,...(own&&{own})},signal),
+  /** `behind` is how much sound fits between the end of this piece and now, so that solumd knows when it was heard. `resumed` when there was a pause before it. */
+  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal,mixed?:{others:true;behind:number;resumed?:boolean}) => request<{bytes:number;/** Only while the disk is almost full. */freeBytes?:number;others?:OthersState}>('recording/audio','POST',{lease,offset,contentBase64,...mixed},signal),
   /** Of this window by its lease, or that of another one by its record. */
   endRecording: (which:{lease:string;completed?:boolean;language?:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
   /** What was said around a moment, or on one side of a line. */
@@ -1179,7 +1197,10 @@ export const api = {
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
   /** What has become of a note that the chat saved, and taking it back while nobody has changed it (409 otherwise). */
   project: (key:string) => request<ProjectDetail>('projects/'+id(key)),
-  setProjectRules: (key:string,rules:ProjectRules) => request<{rules:ProjectRules}>('projects/'+id(key)+'/rules','PUT',rules,undefined,ASKED),
+  /** `seen` is what the user saw before that. When it is something else by now, nothing is saved (409). */
+  setProjectRules: (key:string,rules:ProjectRules,seen?:ProjectRules) => request<{rules:ProjectRules}>('projects/'+id(key)+'/rules','PUT',{...rules,...(seen&&{seen})},undefined,ASKED),
+  projectRulesFile: (key:string) => request<{content:string}>('projects/'+id(key)+'/rules/file'),
+  readProjectRules: (content:string) => post<{name:string;rules:ProjectRules;more:boolean}>('projects/rules/read',{content}),
   placeInProject: (receipt:string,projectId:string|null) => request<{project:KeptProject;removed:boolean}>('project-receipts/'+id(receipt),'PUT',{projectId}),
   savedNote: (key:string,receipt:string) => request<SavedNoteState>('records/'+id(key)+'/saved-note?'+new URLSearchParams({receipt})),
   undoSavedNote: (key:string,receipt:string) => post<SavedNoteState>('records/'+id(key)+'/saved-note/undo',{receipt}),
@@ -1331,6 +1352,11 @@ export const api = {
   changeCapture:async(change:{on:boolean}|{paused:boolean}) => (await request<{capture:CaptureStatus}>('capture','PATCH',change,undefined,ASKED)).capture,
   /** What macOS allows now. With `ask` it asks the user first, if it has not done that yet. */
   capturePermission:async(ask:boolean) => (await request<{capture:CaptureStatus}>('capture/permission','POST',{ask},undefined,ASKED)).capture,
+  meetingWatch:async() => (await request<{meetings:MeetingWatchStatus}>('meetings/watch')).meetings,
+  changeMeetings:async(change:MeetingChange) => (await request<{meetings:MeetingWatchStatus}>('meetings/watch','PATCH',change,undefined,ASKED)).meetings,
+  meetingPermission:async(ask:boolean) => (await request<{meetings:MeetingWatchStatus}>('meetings/watch/permission','POST',{ask},undefined,ASKED)).meetings,
+  /** What becomes of a call, once. Refused when it is over or was decided in another window. */
+  decideMeeting:async(id:string,what:'record'|'own'|'no') => (await request<{meetings:MeetingWatchStatus}>('meetings/watch/call','POST',{id,what},undefined,ASKED)).meetings,
   importSample:async(sampleJsonl:string) => (await post<{report:RepriseMigrationReport}>('reprise/migrate',{sampleJsonl})).report,
   /** The one that solumd is doing, or the last one since it has started. */
   repriseImport:async() => (await request<{import:RepriseImportState|null}>('reprise/import')).import,

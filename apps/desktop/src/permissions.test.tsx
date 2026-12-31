@@ -45,6 +45,11 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); showWorkspace(undefined); send.mockClear(); refresh.mockClear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers() })
 
+it('lists the whisper.cpp that may turn recordings into text, with its path and a way to take it back', async () => {
+  permissions = [{ id: 'speech-program', revision: 'r', kind: 'speech-program', name: 'whisper.cpp', level: 'on', place: '/opt/tools/whisper-cli', tracked: false }]
+  await open(); expect(text()).toContain('as long as it is the same file'); expect(text()).toContain('/opt/tools/whisper-cli'); expect(text()).toContain('until you say yes to a program again')
+  fireEvent.click(screen.getByRole('button', { name: 'Take back: whisper.cpp' })); await waitFor(() => expect(sent('permissions/revoke')).toHaveLength(1)); expect(sent('permissions/revoke')).toEqual([{ items: [{ id: 'speech-program', revision: 'r' }] }])
+})
 it('says in plain words what may do what, since when, and when it was used only where that is known', async () => {
   await open()
   for (const words of ['Solum starts this program with all your rights', 'It gets these secrets of yours: KEY', 'Tools that are off: 3', 'Runs by itself', 'It may change something.', 'Only the exact call you allowed goes without a question. Any other call asks again.', 'In the words of the server: Sends a mail', 'Asks each time', 'Memory pages need your yes for each agent',

@@ -114,7 +114,7 @@ describe("a run", () => {
     at("2026-12-30T23:00:20Z");
     expect(await engine.runDue(hub)).toMatchObject([{ status: "ok" }]);
     const [prompt] = asked();
-    expect(prompt).toContain('"title":"Dentist","status":"inbox","starts":"2026-12-31 15:00","lastRead":"2026-12-29 08:00"');
+    expect(prompt).toContain('"title":"Dentist","facts":"status: open, starts 2026-12-31 15:00 (Asia/Seoul, UTC+09:00)","lastRead":"2026-12-29 08:00"');
     expect(prompt!.split('"lastRead"').length).toBe(2);
     expect(prompt).toContain(LAST_READ_NOTE);
     await calendars.close();
@@ -137,7 +137,7 @@ describe("a run", () => {
     const [prompt] = asked();
     expect(prompt).toContain("Thursday, 2026-12-31 08:00 (Asia/Seoul)");
     expect(prompt).toContain("Sort my plans for today.");
-    expect(prompt).toContain('"title":"Dentist","status":"inbox","starts":"2026-12-31 15:00"');
+    expect(prompt).toContain('"title":"Dentist","facts":"status: open, starts 2026-12-31 15:00 (Asia/Seoul, UTC+09:00)"');
     expect(prompt).toContain('"title":"Pay the rent"');
     for (const text of ["SEEN ON THE SCREEN", "12345"]) expect(prompt).not.toContain(text);
     expect(prompt!.indexOf("In two weeks")).toBeGreaterThan(prompt!.indexOf("Changed since"));
@@ -147,10 +147,20 @@ describe("a run", () => {
     expect((await new Notices(db, hub).list()).notices).toMatchObject([{ kind: "job_done", job: { id }, noteId: note.id }]);
     expect(engine.runDetail(id, run!.id)!.steps).toMatchObject([{ state: "ok", log: "THE ANSWER", prompt: { prompt: "Sort my plans for today." } }]);
 
-    // Its own notes are not read again, and the next day it runs again.
+    // Its own note is not read again as a record, and it is not taken for a fact. A report is not a watch, so nothing is given back as already told. The next day it runs again.
     at("2026-12-31T23:00:20Z");
     expect(await engine.runDue(hub)).toMatchObject([{ status: "ok" }]);
     expect(asked()[1]).not.toContain("THE ANSWER");
+  });
+
+  it("keeps the place of an event back from the model when the user excludes a word in it", async () => {
+    make();
+    db.createRecord({ type: "event", title: "Server room check", body: "Bring the badge", startAt: "2026-12-31T06:00:00Z", properties: { location: "Server room, the password is swordfish" }, provenance: "user_direct" });
+    updateSettings(db, { privacy: { excludeNotificationKeywords: ["password"] } });
+    at("2026-12-30T23:00:20Z");
+    expect(await engine.runDue(hub)).toMatchObject([{ status: "ok", metrics: { keptBack: 1 } }]);
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0]).not.toMatch(/swordfish|Server room, the|password/);
   });
 
   it("reads the memory only when it may, and nothing at all when it may not", async () => {

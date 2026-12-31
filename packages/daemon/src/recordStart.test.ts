@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentInbox, OneDb, workspaceKey, type StartPlan } from "@solum/core";
+import { freePort } from "../../../scripts/testing/free-port.mjs";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
@@ -16,10 +17,7 @@ vi.setConfig({ hookTimeout: 30_000, testTimeout: 60_000 });
 let dir: string, bin: string, workspace: string, port: number, token: string, key: string, log: string, solumd: ChildProcess | undefined, ollama: http.Server, here: string[], heard: any[], holds: boolean;
 
 async function start(tries = 3): Promise<void> {
-  const free = createServer().listen(0, "127.0.0.1");
-  await once(free, "listening");
-  port = (free.address() as AddressInfo).port;
-  await new Promise((done) => free.close(done));
+  port = await freePort();
   const challenge = randomBytes(32).toString("hex");
   token = createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
   log = "";
