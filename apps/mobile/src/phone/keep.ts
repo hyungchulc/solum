@@ -1,3 +1,5 @@
+import type { Change, Full } from "./records";
+
 /** What of SQLite is used. On the phone it is expo-sqlite, and in the tests the one of Node. */
 export interface Sql { exec(sql: string): void; run(sql: string, ...values: (string | number | null)[]): void; all(sql: string, ...values: (string | number | null)[]): Record<string, unknown>[] }
 
@@ -17,10 +19,15 @@ export interface WaitingNote {
 export interface WaitingCheck { key: string; id: string; done: boolean; at: number; sentAs?: string }
 
 /** A photo or a file of a note that waits. It lies in the storage of the app at `place`. */
-export interface WaitingFile { key: string; note: string; name: string; place: string; size: number; /** The person wants to send it with the place where it was taken. */ keepPlace?: boolean; /** Why the computer does not take it as it is. The person decides. */ why?: string }
+export interface WaitingFile { key: string; note: string; name: string; place: string; size: number; /** The person wants to send it with the place where it was taken. */ keepPlace?: boolean; /** Why the computer does not take it as it is. The person decides. */ why?: string; /** It was spoken here, so the computer writes down what is said. */ spoken?: boolean }
 
 /** A question for the chat that is not on the computer yet, as far as this phone knows. `to` is who was shown as the one who answers. */
 export interface Unasked { key: string; text: string; at: number; to?: string; sentAs?: string }
+
+/** A record as it was when it was opened. */
+export interface Page { value: Full; at: number }
+/** A change of a record that is not on the computer yet. `now` is the record there, when somebody else has changed it too, and `why` is that it cannot be done. */
+export interface WaitingChange { id: string; key: string; title: string; version: string; change: Change; at: number; now?: Full; why?: string }
 
 /**
  * All that the app keeps, except the token. Each change is on the disk before anything goes out, so that closing the app, an empty
@@ -31,8 +38,10 @@ export class Keep {
     sql.exec(`PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA secure_delete = ON;
 CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, text TEXT NOT NULL, written_at INTEGER NOT NULL, sent_as TEXT, refused INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS checks (key TEXT PRIMARY KEY, id TEXT NOT NULL, done INTEGER NOT NULL, at INTEGER NOT NULL, sent_as TEXT);
-CREATE TABLE IF NOT EXISTS files (key TEXT PRIMARY KEY, note TEXT NOT NULL, name TEXT NOT NULL, place TEXT NOT NULL, size INTEGER NOT NULL, keep_place INTEGER NOT NULL DEFAULT 0, why TEXT);
+CREATE TABLE IF NOT EXISTS files (key TEXT PRIMARY KEY, note TEXT NOT NULL, name TEXT NOT NULL, place TEXT NOT NULL, size INTEGER NOT NULL, keep_place INTEGER NOT NULL DEFAULT 0, why TEXT, spoken INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS questions (key TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL, whom TEXT, sent_as TEXT);
+CREATE TABLE IF NOT EXISTS pages (id TEXT PRIMARY KEY, value TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS changes (id TEXT PRIMARY KEY, key TEXT NOT NULL, title TEXT NOT NULL, version TEXT NOT NULL, change TEXT NOT NULL, at INTEGER NOT NULL, now TEXT, why TEXT);
 CREATE TABLE IF NOT EXISTS things (name TEXT PRIMARY KEY, value TEXT NOT NULL);`);
   }
 
@@ -45,7 +54,7 @@ CREATE TABLE IF NOT EXISTS things (name TEXT PRIMARY KEY, value TEXT NOT NULL);`
     this.sql.exec("BEGIN");
     try {
       this.addNote(note);
-      for (const { key, name, place, size } of files) this.sql.run("INSERT INTO files (key, note, name, place, size) VALUES (?, ?, ?, ?, ?)", key, note.key, name, place, size);
+      for (const { key, name, place, size, spoken } of files) this.sql.run("INSERT INTO files (key, note, name, place, size, spoken) VALUES (?, ?, ?, ?, ?, ?)", key, note.key, name, place, size, spoken ? 1 : 0);
       this.sql.exec("COMMIT");
     } catch (error) { this.sql.exec("ROLLBACK"); throw error; }
   }
@@ -57,7 +66,7 @@ CREATE TABLE IF NOT EXISTS things (name TEXT PRIMARY KEY, value TEXT NOT NULL);`
   drop(key: string) { this.sql.run("DELETE FROM notes WHERE key = ?", key); }
 
   files(): WaitingFile[] {
-    return this.sql.all("SELECT * FROM files ORDER BY rowid").map(({ key, note, name, place, size, keep_place, why }) => ({ key: key as string, note: note as string, name: name as string, place: place as string, size: size as number, ...(keep_place ? { keepPlace: true } : {}), ...(why != null && { why: why as string }) }));
+    return this.sql.all("SELECT * FROM files ORDER BY rowid").map(({ key, note, name, place, size, keep_place, why, spoken }) => ({ key: key as string, note: note as string, name: name as string, place: place as string, size: size as number, ...(keep_place ? { keepPlace: true } : {}), ...(why != null && { why: why as string }), ...(spoken ? { spoken: true } : {}) }));
   }
   fileWhy(key: string, why: string | null) { this.sql.run("UPDATE files SET why = ? WHERE key = ?", why, key); }
   fileWithPlace(key: string) { this.sql.run("UPDATE files SET why = NULL, keep_place = 1 WHERE key = ?", key); }
@@ -79,6 +88,26 @@ CREATE TABLE IF NOT EXISTS things (name TEXT PRIMARY KEY, value TEXT NOT NULL);`
   /** The person wants it all the same, as if it were written now. */
   renewQuestion(key: string, at: number, to?: string) { this.sql.run("UPDATE questions SET at = ?, whom = ?, sent_as = NULL WHERE key = ?", at, to ?? null, key); }
   dropQuestion(key: string) { this.sql.run("DELETE FROM questions WHERE key = ?", key); }
+
+  /** Records that were opened, the last one first. */
+  pages(): Page[] { return this.sql.all("SELECT value, at FROM pages ORDER BY at DESC, rowid DESC").map(({ value, at }) => ({ value: JSON.parse(value as string) as Full, at: at as number })); }
+  keepPage(value: Full, at: number, most: { count: number; characters: number }) {
+    this.sql.run("INSERT INTO pages (id, value, at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET value = excluded.value, at = excluded.at", value.id, JSON.stringify(value), at);
+    this.sql.run("DELETE FROM pages WHERE id NOT IN (SELECT id FROM (SELECT id, row_number() OVER newest AS place, sum(length(value)) OVER newest AS all_of FROM pages WINDOW newest AS (ORDER BY at DESC, rowid DESC)) WHERE place <= ? AND (all_of <= ? OR place = 1))", most.count, most.characters);
+  }
+  /** Without a choice all of them, and also what is half written about one and what the computer said of a change. */
+  forgetPages(which?: (page: Page) => boolean) {
+    if (which) { for (const page of this.pages()) if (which(page)) this.sql.run("DELETE FROM pages WHERE id = ?", page.value.id); return; }
+    this.sql.exec("DELETE FROM pages; UPDATE changes SET now = NULL; DELETE FROM things WHERE name LIKE 'draft.record.%'");
+  }
+
+  changes(): WaitingChange[] {
+    return this.sql.all("SELECT * FROM changes ORDER BY rowid").map(({ id, key, title, version, change, at, now, why }) => ({ id: id as string, key: key as string, title: title as string, version: version as string, change: JSON.parse(change as string) as Change, at: at as number, ...(now != null && { now: JSON.parse(now as string) as Full }), ...(why != null && { why: why as string }) }));
+  }
+  addChange({ id, key, title, version, change, at }: WaitingChange) { this.sql.run("INSERT INTO changes (id, key, title, version, change, at) VALUES (?, ?, ?, ?, ?, ?)", id, key, title, version, JSON.stringify(change), at); }
+  changeNow(id: string, now: Full) { this.sql.run("UPDATE changes SET now = ? WHERE id = ?", JSON.stringify(now), id); }
+  changeWhy(id: string, why: string) { this.sql.run("UPDATE changes SET why = ? WHERE id = ?", why, id); }
+  dropChange(id: string) { this.sql.run("DELETE FROM changes WHERE id = ?", id); }
 
   get<T>(name: string): T | undefined {
     const [row] = this.sql.all("SELECT value FROM things WHERE name = ?", name);

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RepriseImportState, RepriseSize } from '../../../packages/core/src/types'
+import type { RepriseFramesSize, RepriseImportState, RepriseSize } from '../../../packages/core/src/types'
 import { api } from './api'
 import { RepriseImport } from './components/RepriseImport'
 
 const state = (more: Partial<RepriseImportState> = {}, report: Partial<RepriseImportState['report']> = {}): RepriseImportState => ({
-  id: 'job', running: false, step: 'reading', withFiles: true, problems: 0, ...more,
+  id: 'job', running: false, what: 'library', step: 'reading', withFiles: true, problems: 0, ...more,
   report: { sourcePath: '/r', scanned: 0, imported: 0, filteredByExcludeApps: 0, indexedInMemory: 0, errors: [], ...report },
 })
 const sizeOf = (more: Partial<RepriseSize> = {}): RepriseSize => ({
@@ -18,7 +18,7 @@ const show = async () => { render(<RepriseImport status={{ enabled: false, note:
 const later = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
 
-beforeEach(() => { vi.useFakeTimers(); refresh.mockClear() })
+beforeEach(() => { vi.useFakeTimers(); refresh.mockClear(); vi.spyOn(api, 'repriseFrames').mockResolvedValue({ left: false, here: false }) })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('the import from Reprise', () => {
@@ -90,7 +90,7 @@ describe('the import from Reprise', () => {
     await press('Stop')
     expect(api.stopRepriseImport).toHaveBeenCalledWith('job')
     expect(screen.getByRole('status').textContent).toContain('goes on from there')
-    expect(screen.getByText(/12 older pictures are in movies/)).toBeTruthy()
+    expect(screen.getByText(/12 older pictures are only in the movies/)).toBeTruthy()
     expect(screen.queryByRole('progressbar')).toBeNull()
     const asked = look.mock.calls.length
     await later(20_000)
@@ -110,5 +110,63 @@ describe('the import from Reprise', () => {
     expect(screen.queryByText('no answer')).toBeNull()
     expect(screen.getByText(key)).toBeTruthy()
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  describe('the full-size pictures of old screens', () => {
+    const framesOf = (more: Partial<RepriseFramesSize> = {}): RepriseFramesSize => ({ count: 1200, gone: 0, movies: { count: 3, bytes: 90_000_000 }, bytes: 1_500_000_000, needs: 2_100_000_000, freeBytes: 9_000_000_000, ...more })
+    const group = () => screen.queryByRole('group', { name: 'Full-size pictures of old screens' })
+    const bring = () => screen.getByRole('button', { name: 'Bring full-size pictures' }) as HTMLButtonElement
+
+    it('says nothing without such screens, and that a Mac is needed where no movie can be read', async () => {
+      vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
+      await show()
+      expect(group()).toBeNull()
+      cleanup()
+      vi.mocked(api.repriseFrames).mockResolvedValue({ left: true, here: false })
+      await show()
+      expect(group()!.textContent).toMatch(/only the Solum app on a Mac can read\. Keep the folder of Reprise/)
+      expect(screen.queryByRole('button', { name: 'See how much they are' })).toBeNull()
+    })
+
+    it('shows how much they are first, brings no more than that, and forgets the key', async () => {
+      vi.mocked(api.repriseFrames).mockResolvedValue({ left: true, here: true })
+      vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
+      const look = vi.spyOn(api, 'repriseFramesSize').mockResolvedValue(framesOf({ gone: 5 })), start = vi.spyOn(api, 'startRepriseFrames').mockResolvedValue(state({ what: 'frames' }, { pictures: 1100, bytes: 1_500_000_000, gone: 5, unread: 2, atLimit: true }))
+      await show()
+      const key = screen.getByLabelText('Recovery key, if the library is encrypted') as HTMLInputElement, path = screen.getByLabelText('Reprise export path')
+      expect((screen.getByRole('button', { name: 'See how much they are' }) as HTMLButtonElement).disabled).toBe(true)
+      fireEvent.change(path, { target: { value: ' /r ' } })
+      fireEvent.change(key, { target: { value: ' R1-A ' } })
+      expect(bring().disabled).toBe(true)
+      await press('See how much they are')
+      expect(look).toHaveBeenCalledWith({ sourcePath: '/r', recoveryKey: 'R1-A' })
+      expect(group()!.textContent).toMatch(/Without their movie: 5\..*Pictures: 1,200, up to 1\.5 GB, out of 3 movies with 90 MB.*up to 2\.1 GB, and 9 GB are free/)
+      // Another folder is another size.
+      fireEvent.change(path, { target: { value: '/other' } })
+      expect(bring().disabled).toBe(true)
+      fireEvent.change(path, { target: { value: '/r' } })
+      expect(bring().disabled).toBe(true)
+      look.mockResolvedValueOnce(framesOf({ freeBytes: 1_000_000_000 }))
+      await press('See how much they are')
+      expect([group()!.textContent, bring().disabled]).toEqual([expect.stringContaining('It does not fit'), true])
+      await press('See how much they are')
+      await press('Bring full-size pictures')
+      expect(start.mock.calls).toEqual([[{ sourcePath: '/r', recoveryKey: 'R1-A', atMost: 1_500_000_000 }]])
+      expect([key.value, bring().disabled]).toEqual(['', true])
+      expect(screen.getByRole('status').textContent).toBe('This has ended.')
+      expect(screen.getByText('Full-size pictures: 1,100, 1.5 GB.').parentElement!.textContent).toMatch(/Not readable: 2\..*It stopped at the size that you saw/)
+    })
+
+    it('says so when nothing is left, or when it failed', async () => {
+      vi.mocked(api.repriseFrames).mockResolvedValue({ left: true, here: true })
+      vi.spyOn(api, 'repriseImport').mockResolvedValue(state({ what: 'frames', error: 'There is no room.' }, { pictures: 3 }))
+      vi.spyOn(api, 'repriseFramesSize').mockResolvedValue(framesOf({ count: 0 }))
+      await show()
+      expect(screen.getByRole('alert').textContent).toBe('There is no room.')
+      expect(screen.getByRole('status').textContent).toBe('The full-size pictures could not all be brought.')
+      fireEvent.change(screen.getByLabelText('Reprise export path'), { target: { value: '/r' } })
+      await press('See how much they are')
+      expect([group()!.textContent, bring().disabled]).toEqual([expect.stringContaining('All old screens have their full-size picture'), true])
+    })
   })
 })

@@ -1,15 +1,16 @@
 import { buildQuickCaptureRecord } from "../../../../packages/core/src/capture/quickCapture";
-import { Chat } from "./chat";
+import { Chat, type Line } from "./chat";
 import { hostOf, readCode } from "./code";
 import { aheadListOf, dueListOf, type AheadList, type DueList } from "./due";
 import type { Keep, WaitingFile, WaitingNote } from "./keep";
+import { Records } from "./records";
 import { ask, Unreachable, type Answer, type Fetch } from "./requests";
 
 /** Where the system keeps passwords, on this one phone only. Null when there is none. */
 export interface Secrets { get(name: string): Promise<string | null>; set(name: string, value: string): Promise<void>; delete(name: string): Promise<void> }
 
 /** What this app can do. A computer that knows more is no trouble. */
-export const WISHES = ["note", "today", "done", "ahead", "chat", "files"] as const;
+export const WISHES = ["note", "today", "done", "ahead", "chat", "files", "records", "change"] as const;
 export type Right = typeof WISHES[number];
 /** In characters, as solumd counts them. */
 export const NOTE_LIMIT = 20_000;
@@ -87,9 +88,12 @@ export class Phone {
 
   /** The chat has its own state and takes the same way. */
   readonly chat: Chat;
+  readonly records: Records;
 
   constructor(private readonly world: World) {
-    this.chat = new Chat({ keep: world.keep, now: world.now, key: world.key, computer: () => world.keep.get<Computer>("computer"), request: (method, path, more = {}) => this.request(method, path, more) }, world.rest);
+    const line: Line = { keep: world.keep, now: world.now, key: world.key, computer: () => world.keep.get<Computer>("computer"), request: (method, path, more = {}) => this.request(method, path, more) };
+    this.chat = new Chat(line, world.rest);
+    this.records = new Records(line);
     this.state = { notes: [], checked: {}, remind: false, sending: false, looking: false };
     this.refresh();
   }
@@ -191,7 +195,7 @@ export class Phone {
   // What is written
 
   /** It is on the disk after this, whatever happens next. Null when there is nothing to save. */
-  write(written: string, files: readonly Pick<WaitingFile, "name" | "place" | "size">[] = []): string | null {
+  write(written: string, files: readonly Pick<WaitingFile, "name" | "place" | "size" | "spoken">[] = []): string | null {
     const text = plain(written);
     if (files.length ? text.length > NOTE_LIMIT : !canSave(text)) return null;
     const key = this.world.key();
@@ -200,6 +204,10 @@ export class Phone {
     void this.send();
     return key;
   }
+
+  /** What is half written. It is on the disk like all else, and a computer never sees it. */
+  draft(name: string): string { return this.world.keep.get<string>(`draft.${name}`) ?? ""; }
+  keepDraft(name: string, text: string): void { this.world.keep.set(`draft.${name}`, text || undefined); }
 
   /** False when it is on its way already. */
   rewrite(key: string, written: string): boolean {
@@ -251,7 +259,7 @@ export class Phone {
   setRemind(on: boolean): void { this.world.keep.set("remind", on || undefined); this.refresh(); }
 
   /** Everything that the app does when it is opened. */
-  async open(): Promise<void> { await Promise.all([this.send(), this.look()]); }
+  async open(): Promise<void> { await Promise.all([this.send(), this.look(), this.records.send()]); }
 
   /** Sends what waits, one after the other. While it runs, a second call lets it look once more. */
   send(): Promise<void> {
@@ -304,10 +312,10 @@ export class Phone {
   private async sendFiles(note: WaitingNote, computer: Computer): Promise<PhoneState["fileTrouble"]> {
     const { keep, files } = this.world, sent = note.sentAs === computer.id;
     let there = sent;
-    for (const { key, name, place, size, keepPlace, why } of keep.files().filter((file) => file.note === note.key)) {
+    for (const { key, name, place, size, keepPlace, why, spoken } of keep.files().filter((file) => file.note === note.key)) {
       if (why) continue;
       keep.sentAs(note.key, computer.id);
-      const start = { key, name, size, note: note.key, ...(note.text.trim() && { text: note.text }), ...(keepPlace && { keepPlace }) };
+      const start = { key, name, size, note: note.key, ...(note.text.trim() && { text: note.text }), ...(keepPlace && { keepPlace }), ...(spoken && { spoken }) };
       // Once more from the beginning, when the computer has lost it or it came through damaged.
       for (let tries = 0; ; tries++) {
         const got = await this.sendFile(start, place, computer);
@@ -413,7 +421,7 @@ export class Phone {
     return undefined;
   }
 
-  private forgetLists() { this.world.keep.set("due", undefined); this.world.keep.set("ahead", undefined); this.settled = {}; this.chat.forget(); }
+  private forgetLists() { this.world.keep.set("due", undefined); this.world.keep.set("ahead", undefined); this.settled = {}; this.chat.forget(); this.records.forget(); }
 
   // To the computer that lets this phone in
 
@@ -458,6 +466,7 @@ export class Phone {
     keep.set("computer", { ...computer, ...rights });
     // What it may not see any more, it does not keep.
     for (const [right, list] of [["today", "due"], ["ahead", "ahead"]] as const) if (!rights.may.includes(right)) keep.set(list, undefined);
+    if (!rights.may.includes("records")) this.records.forget();
     this.refresh();
   }
 }

@@ -9,6 +9,8 @@ One page:
 - **Connect.** Read the code of **Pair a device** with the camera, or paste it. The phone and the computer show the same number, and you say yes on the computer.
 - **Write a note.** `#tags` work as in the quick note of the computer. It is on the phone at once, and goes to the computer when that can be reached.
 - **Photos,** when you have allowed that. They come from the picker of the phone, which gives only what you choose, so the app never sees the others. Up to 10 at once go with a note, in parts, and go on after a break. The computer takes out where they were taken, and asks here before it takes one from which it cannot.
+- **Spoken notes,** with the same right. The recording goes on while you look at another page of the app and rests while the app is not on the screen, which stays on meanwhile. It can have 30 minutes. The computer keeps the sound and writes down the words where it can ([docs/devices.md](../../docs/devices.md#a-spoken-note)). Closing the app in the middle of a recording loses it.
+- **Records,** with a right of their own and only of the kinds and tags that you choose for this phone on the computer. You find them by words, read them with what they are linked to, and see those again without a connection that you have opened: the last 300, and at most five million characters. A list of any length loads as you scroll. **Changing** a record needs one more right. A change waits like a note. When the record was changed on the computer too, the app shows both and you choose, so nothing is overwritten without a word.
 - **What waits,** and why. You can change a note as long as it was never sent.
 - **What is due** today or overdue, by the day of the computer, with the time at which it was looked up. The list of another day never stands under **Today**.
 - **Check a task off,** also without a connection. The phone shows it as done at once and tells the computer when it can. The answer of the computer counts: a task that was moved or deleted there meanwhile stays as it is there, and the app says so.
@@ -24,7 +26,7 @@ It speaks the languages of Solum and takes the one of the phone.
 ## What stays on the phone
 
 - The **token** is where the system keeps passwords, for this one phone only. It is in no backup and does not come along to a new phone, so that two phones are never one device.
-- The **notes, photos, questions and check marks that wait** and the **last lists** of what is due are in the storage of the app, which the system encrypts with the phone. The check marks go when you disconnect, and the lists also when the computer does not let the phone in any more. The notes, photos and questions stay until they are on the computer or you delete them.
+- The **notes, photos, questions, changes and check marks that wait** and the **last lists** of what is due are in the storage of the app, which the system encrypts with the phone. The check marks go when you disconnect, and the lists also when the computer does not let the phone in any more. So do the **records** that you have opened, and what is half written about one. The notes, photos, questions and changes of records stay until they are on the computer or you delete them.
 - After a move to a new phone, or after pairing anew, a note that was sent without an answer may be on the computer already. The app says so and asks.
 - Nothing goes to Expo or to Solum's makers. No text, title or token is written to a log, and a test checks it.
 

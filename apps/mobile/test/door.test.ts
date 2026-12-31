@@ -79,13 +79,13 @@ describe("the app on the phone with the real solumd", () => {
     expect(await handset.phone.pair("https://example.com", "Phone")).toBe("no_code");
     const code = await newCode();
     expect(await handset.phone.pair(code, "Phone")).toBeNull();
-    expect((await app("GET", "devices")).waiting).toMatchObject([{ id: state().asked!.id, check: state().asked!.check, name: "Phone", may: ["note", "today", "done", "ahead", "files", "chat"] }]);
+    expect((await app("GET", "devices")).waiting).toMatchObject([{ id: state().asked!.id, check: state().asked!.check, name: "Phone", may: ["note", "today", "done", "ahead", "files", "chat", "records", "change"] }]);
     // Closed while the person walks to the computer.
     await handset.start();
     await app("POST", `devices/waiting/${state().asked!.id}`);
     expect(await handset.phone.asks()).toBe("allowed");
     await quiet();
-    expect(state()).toMatchObject({ asked: undefined, computer: { address: ADDRESS, name: "Phone", may: ["note", "today", "done", "ahead", "files", "chat"] } });
+    expect(state()).toMatchObject({ asked: undefined, computer: { address: ADDRESS, name: "Phone", may: ["note", "today", "done", "ahead", "files", "chat", "records", "change"] } });
     expect(await handset.phone.pair(code, "Phone")).toBe("used");
     const [token] = handset.kept.values();
     expect([handset.kept.size, token]).toEqual([1, expect.stringMatching(/^solum_device_/)]);
@@ -123,6 +123,82 @@ describe("the app on the phone with the real solumd", () => {
     expect(state()).toMatchObject({ notes: [], trouble: undefined });
     expect(notes().map(({ title }) => title)).toEqual(Array.from({ length: 20 }, (_, at) => `Note ${at + 1}`));
     expect(notes()[0]).toMatchObject({ tags: ["flight"], properties: { device: "Phone" } });
+  });
+
+  describe("records", () => {
+    const allow = (kinds: string[], tags: string[] | null = null) => app("PATCH", `devices/${state().computer!.id}`, { reads: { kinds, tags } });
+    const seen = () => handset.phone.records.state;
+    const make = (title: string, body = "", type: "task" | "note" = "note", tags: string[] = []) => ctx.db.createRecord({ type, title, body, tags, status: "inbox", priority: "medium", provenance: "manual" });
+
+    it("finds, opens and keeps what the person has chosen, and nothing of it after End", async () => {
+      await pair();
+      make("Herons", "They are **grey**."); make("Buy milk", "", "task"); const secret = make("Diary", "", "note", ["private"]);
+      await handset.phone.records.look();
+      expect(seen()).toMatchObject({ kinds: [], items: [], trouble: undefined });
+      await allow(["note"]); await handset.phone.records.look();
+      expect(seen().items.map(({ title }) => title).sort()).toEqual(["Diary", "Herons"]);
+      await handset.phone.records.look("grey");
+      expect(seen().items.map(({ title }) => title)).toEqual(["Herons"]);
+      const [heron] = seen().items;
+      await handset.phone.records.open(heron!.id); await handset.phone.records.open(secret.id);
+      way = "closed"; await handset.start();
+      await handset.phone.records.look(); await handset.phone.records.open(heron!.id);
+      expect(seen()).toMatchObject({ trouble: "unreachable", open: { record: { body: "They are **grey**." }, trouble: "unreachable" } });
+      expect(seen().kept.map(({ title }) => title)).toEqual(["Diary", "Herons"]);
+      // Deleted there, it is gone here when it is looked at. What is not chosen any more goes with the next list.
+      way = "open"; ctx.db.deleteRecord(heron!.id, "user"); await handset.phone.records.open(heron!.id);
+      expect([seen().open, seen().kept.map(({ title }) => title)]).toMatchObject([{ record: undefined, trouble: "gone" }, ["Diary"]]);
+      await allow(["task"]); await handset.phone.records.look("");
+      expect([seen().items.map(({ title }) => title), seen().kept]).toEqual([["Buy milk"], []]);
+      await handset.phone.records.open(seen().items[0]!.id);
+      await app("DELETE", `devices/${state().computer!.id}`); await handset.phone.open(); await quiet();
+      expect(seen()).toMatchObject({ kinds: undefined, items: [], kept: [], open: undefined });
+    });
+
+    it("scrolls through all of a long list, each of them once", async () => {
+      await pair(); await allow(["note"]);
+      for (let count = 0; count < 130; count++) make(`Note ${count}`);
+      await handset.phone.records.look();
+      expect([seen().items.length, seen().total]).toEqual([50, 130]);
+      make("New");
+      while (seen().next) await handset.phone.records.more();
+      expect(new Set(seen().items.map(({ id }) => id)).size).toBe(seen().items.length);
+      expect(seen().items.length).toBeGreaterThanOrEqual(130);
+    });
+
+    it("sends a change later, and shows both when it was changed there too", async () => {
+      await pair(); await allow(["note", "task"]);
+      const milk = make("Buy milk", "Two bottles", "task"), heron = make("Herons", "Grey");
+      const saw = async (id: string) => { await handset.phone.records.open(id); return seen().open!.record!; };
+      const first = await saw(milk.id), second = await saw(heron.id);
+      way = "closed";
+      handset.phone.records.change(first, { status: "done" }); handset.phone.records.change(first, { status: "done", title: "Buy oat milk" });
+      handset.phone.records.change(second, { body: "Grey and tall" }); await quiet();
+      expect(seen().changes).toMatchObject([{ change: { status: "done", title: "Buy oat milk" } }, { change: { body: "Grey and tall" } }]);
+      ctx.db.updateRecord(heron.id, { body: "Grey and slow" }, "user");
+      await handset.start(); way = "lost"; await handset.phone.open(); await quiet();
+      way = "open"; await handset.phone.open(); await quiet();
+      expect(ctx.db.getRecord(milk.id)).toMatchObject({ title: "Buy oat milk", status: "done", body: "Two bottles" });
+      expect(seen().changes).toMatchObject([{ id: heron.id, change: { body: "Grey and tall" }, now: { body: "Grey and slow" } }]);
+      expect(ctx.db.getRecord(heron.id)!.body).toBe("Grey and slow");
+      handset.phone.records.choose(heron.id, true); await handset.phone.records.send();
+      expect([ctx.db.getRecord(heron.id)!.body, seen().changes]).toEqual(["Grey and tall", []]);
+      // Gone there: the words stay here until the person has read them.
+      const third = await saw(heron.id); ctx.db.deleteRecord(heron.id, "user");
+      handset.phone.records.change(third, { body: "Lost?" }); await handset.phone.records.send();
+      expect(seen().changes).toMatchObject([{ change: { body: "Lost?" }, why: "gone" }]);
+      handset.phone.records.choose(heron.id, false);
+      expect(seen().changes).toEqual([]);
+    });
+  });
+
+  it("keeps what is half written over a restart, on this phone only, until it is saved", async () => {
+    await pair(); handset.phone.keepDraft("note", "Half a sent"); await handset.phone.open(); await quiet();
+    await handset.start();
+    expect([handset.phone.draft("note"), notes()]).toEqual(["Half a sent", []]);
+    handset.phone.keepDraft("note", "");
+    await handset.start();
+    expect(handset.phone.draft("note")).toBe("");
   });
 
   it("stops asking after End, says so, and loses nothing. The next pairing sends what was never sent, and asks about the rest", async () => {
@@ -181,7 +257,7 @@ describe("the app on the phone with the real solumd", () => {
     const { id } = state().computer!;
     for (const right of ["note", "today"]) await app("PATCH", `devices/${id}`, { right, allowed: false });
     handset.phone.write("Waits"); await quiet(); await handset.phone.look();
-    expect(state()).toMatchObject({ trouble: "not_allowed", dueTrouble: "not_allowed", computer: { may: ["done", "ahead", "files", "chat"] }, due: undefined, notes: [{ text: "Waits" }] });
+    expect(state()).toMatchObject({ trouble: "not_allowed", dueTrouble: "not_allowed", computer: { may: ["done", "ahead", "files", "chat", "records", "change"] }, due: undefined, notes: [{ text: "Waits" }] });
     expect(state().notes[0]!.sentAs).toBeUndefined();
     // The person has just said no.
     expect(await handset.phone.askFor("note")).toBe("lately");
@@ -285,6 +361,15 @@ describe("the app on the phone with the real solumd", () => {
     way = "closed"; handset.phone.write("", [{ name: "sea.mp4", place: "three", size: film.length }]); await quiet();
     handset.phone.drop(state().notes[0]!.key);
     expect([state().notes, handset.stored.size]).toEqual([[], 0]);
+  });
+
+  it("says of what was spoken that it was, so that the computer writes down the words", async () => {
+    await pair();
+    const said = new Uint8Array(44); said.set(Buffer.from("RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\0\0\0\0", "latin1"));
+    handset.stored.set("said", said);
+    handset.phone.write("", [{ name: "Spoken note.wav", place: "said", size: said.length, spoken: true }]); await quiet();
+    expect([state().notes, notes().length]).toEqual([[], 1]);
+    expect(notes()[0]!.body).toContain("There is no text of “Spoken note.wav” yet.");
   });
 
   it("goes on with the notes while photos are not allowed", async () => {

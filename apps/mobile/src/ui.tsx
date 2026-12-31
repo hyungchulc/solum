@@ -13,9 +13,9 @@ export function Box({ children, style }: { children: ReactNode; style?: StylePro
 }
 
 type Look = "title" | "head" | "body" | "small" | "warning" | "bad";
-export function Words({ children, look = "body", style, live }: { children: ReactNode; look?: Look; style?: StyleProp<TextStyle>; /** Read out when it changes. */ live?: boolean }) {
+export function Words({ children, look = "body", style, live, selectable }: { selectable?: boolean; children: ReactNode; look?: Look; style?: StyleProp<TextStyle>; /** Read out when it changes. */ live?: boolean }) {
   const colors = useColors(), color = look === "small" ? colors.second : look === "warning" ? colors.warning : look === "bad" ? colors.bad : colors.label;
-  return <Text accessibilityRole={look === "title" || look === "head" ? "header" : undefined} accessibilityLiveRegion={live ? "polite" : undefined} style={[styles[look], { color }, style]}>{children}</Text>;
+  return <Text selectable={selectable} accessibilityRole={look === "title" || look === "head" ? "header" : undefined} accessibilityLiveRegion={live ? "polite" : undefined} style={[styles[look], { color }, style]}>{children}</Text>;
 }
 
 export function Button({ label, onPress, main, bad, disabled, hint }: { label: string; onPress(): void; main?: boolean; bad?: boolean; disabled?: boolean; /** What it is for, when the label alone does not say it to somebody who listens. */ hint?: string }) {

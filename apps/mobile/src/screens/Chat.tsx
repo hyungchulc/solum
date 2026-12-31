@@ -7,7 +7,7 @@ import { blocksOf, piecesOf } from "../phone/words";
 import type { Texts } from "../system/texts";
 import { phone } from "../system/world";
 import { Box, Button, Field, Row, useColors, Words } from "../ui";
-import { Missing, TROUBLE } from "./Notes";
+import { Missing, TROUBLE, useDraft } from "./Notes";
 
 const { chat } = phone;
 const WHY: Record<Exclude<ChatTrouble, "ended" | "not_allowed" | "who">, MessageKey> = {
@@ -23,7 +23,7 @@ const mono = Platform.OS === "ios" ? "Menlo" : "monospace";
 
 /** The one chat of Home. It looks for something new as long as it is on the screen. */
 export function Chat({ computer, texts }: { computer: Computer; texts: Texts }) {
-  const { t } = texts, state = useSyncExternalStore(chat.subscribe, () => chat.state), [text, setText] = useState(""), page = useRef<ComponentRef<typeof ScrollView>>(null), end = useRef(true);
+  const { t } = texts, state = useSyncExternalStore(chat.subscribe, () => chat.state), [text, setText] = useDraft("question", ""), page = useRef<ComponentRef<typeof ScrollView>>(null), end = useRef(true);
   const may = computer.may.includes("chat"), { who, turns, now, next, mine, asks, trouble, waits, questions } = state;
   useEffect(() => {
     if (!may) return;
@@ -156,7 +156,7 @@ function Code({ text }: { text: string }) {
   return <View style={[styles.code, { backgroundColor: colors.fill }]}><Text selectable style={[styles.mono, { color: colors.label }]}>{text}</Text></View>;
 }
 
-function Markdown({ text }: { text: string }) {
+export function Markdown({ text }: { text: string }) {
   const colors = useColors();
   const line = (words: string) => piecesOf(words).map(({ text, bold, code, link }, index) => <Text key={index} onPress={link ? () => void Linking.openURL(link) : undefined} accessibilityRole={link ? "link" : undefined}
     style={[bold && styles.bold, code && styles.mono, link ? { color: colors.accent, textDecorationLine: "underline" } : undefined]}>{text}</Text>);
