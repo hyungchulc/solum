@@ -21,7 +21,7 @@ const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
 export type NoticePage = 'One DB'|'Scheduler'|'Memory'|'Usage'|'Meetings'|'Security'|'Models'|'Connections'|'Storage'|'Stop'|'Log'|'Dashboard'
-const pages = {due:'One DB',task_ended:'One DB',task_waiting:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',job_long:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',passwords_locked:'Connections',connection_stopped:'Connections',channel_paused:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',disk_space:'Storage',stopped:'Stop',brief:'Dashboard'} as const satisfies Record<Notice['kind'],NoticePage>
+const pages = {due:'One DB',task_ended:'One DB',task_waiting:'One DB',meeting_summary:'Meetings',job_failed:'Scheduler',job_done:'Scheduler',jobs_late:'Scheduler',job_long:'Scheduler',eval_low:'Scheduler',case_failed:'Scheduler',proposal:'Memory',memory_list:'Memory',agent_change:'Security',forest_ask:'Security',passwords_locked:'Connections',connection_stopped:'Connections',channel_paused:'Connections',devices_elsewhere:'Connections',budget:'Usage',limit:'Usage',new_models:'Models',disk_space:'Storage',stopped:'Stop',brief:'Dashboard'} as const satisfies Record<Notice['kind'],NoticePage>
 /** Something is held up until the user says yes or no. These stand together, before all news. */
 const waitsForYes = (notice:Notice) => notice.kind==='proposal'||notice.kind==='forest_ask'||notice.kind==='task_waiting'||notice.kind==='job_done'&&!!notice.waits||notice.kind==='agent_change'&&!notice.expired&&!notice.unclear
 /** With nothing cut off, only the log has more to say about a stop. */
@@ -111,6 +111,7 @@ function useWords(memory:MemorySystemKind) {
           detail:[t(notice.cause==='sign_in'?'Since {time}. Only you can fix this.':'Since {time}. Solum goes on trying.',{time:since}),missing].filter(Boolean).join(' ')}
       }
       case 'channel_paused': return {title:t('Solum has paused in {name}',{name:notice.name}),detail:t('Messages and answers went back and forth very often there, so it may be talking with another program. It said so in the chat. Whoever writes there again after a minute goes on.')}
+      case 'devices_elsewhere': return {title:t('Your devices cannot come in from this network'),detail:t('You have said yes to another one. In Connections you can say yes here too, if you trust this network.')}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
       case 'limit': {

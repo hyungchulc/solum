@@ -213,6 +213,7 @@ export default function App() {
   const toggleMeeting = useRef(()=>{})
   /** A click in the menu bar, and whether it said to go incognito or to leave. */
   const incognitoFromTray = useRef<(on:boolean)=>Promise<void>>(async()=>{})
+  const incognitoTurn = useRef<Promise<unknown>>(Promise.resolve())
   const timelineNow = useRef(false)
   const [leaving,setLeaving] = useState(false)
   const [incognitoNote,setIncognitoNote] = useState('')
@@ -539,8 +540,8 @@ export default function App() {
     setData(previous=>previous&&JSON.stringify(previous.incognito)!==JSON.stringify(incognito)?{...previous,incognito}:previous)
   }
   /** Also changes what a session may read. Answers with what the user has to be told. */
-  async function enterIncognito(reads: boolean) {
-    const began=!data?.incognito?.session, {incognito,ended}=await apiOf(workspace.current).enterIncognito(reads)
+  async function enterIncognito(reads: boolean, began = !data?.incognito?.session) {
+    const {incognito,ended}=await apiOf(workspace.current).enterIncognito(reads)
     let note=''
     showIncognito(incognito)
     if(began) {
@@ -560,9 +561,23 @@ export default function App() {
     const {incognito}=await apiOf(workspace.current).incognito()
     showIncognito(incognito)
     if(on===!!incognito.session) return ''
-    if(on) return enterIncognito(true)
+    if(on) return enterIncognito(true,true)
     setLeaving(true)
     return ''
+  }
+  /**
+   * One after the other. Each says what it wants to have and not only that it is another, so it can wait, and a click on "leave" is not
+   * lost because the one before still looks everything up again. One that waited while another workspace was opened was not meant for that.
+   */
+  function incognitoInTurn(on: boolean): Promise<string> {
+    const asked=workspace.current
+    const turn=incognitoTurn.current.then(async()=>{
+      let note=''
+      if(workspace.current===asked) await once('incognito',async()=>{ note=await switchIncognito(on) })
+      return note
+    })
+    incognitoTurn.current=turn.catch(()=>{})
+    return turn
   }
   function applySettings(settings: SolumSettings) {
     const previousSettings = settingsRef.current
@@ -688,8 +703,7 @@ export default function App() {
     // Nothing may lie over the question, which is in the page.
     if (!on) { setSettingsTab(undefined); if (paletteNow.current) closePalette(); if (helpNow.current) closeHelp(); if (timelineNow.current) showTimeline(false) }
     try {
-      let note = ''
-      await once('incognito',async()=>{ note = await switchIncognito(on) })
+      const note = await incognitoInTurn(on)
       // The window can be hidden. What had to end, and what went wrong, has to be seen.
       if (note) void showWindow()
     } catch (failure) { setCommandError(errorMessage(failure)); void showWindow() }
@@ -720,7 +734,7 @@ export default function App() {
       showView('Memory', true); setMemoryPage({path:hit.path,instance:memory.instance})
     },
     /** Begins it for all of Solum, or asks before it ends. */
-    incognito: () => once('incognito',()=>switchIncognito(!data.incognito?.session)),
+    incognito: () => incognitoInTurn(!data.incognito?.session),
     openSearch: focusComposer,
     searchAll,
     toggleTheme: () => once('theme',()=>saveAppearance({theme: theme.resolved==='dark' ? 'light' : 'dark'})),

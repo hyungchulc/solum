@@ -214,7 +214,7 @@ export const OTHER_SETTINGS: ReadonlySet<string> = new Set([CONNECTED_DIRS_KEY, 
 export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY,
   // Which CLIs extensions are written to, and the open doors for agents and for devices: state of Solum's own files and server, not a setting.
-  "extensions.choices", "agentInbox.door", "agentInbox.keptPorts", "devices.door",
+  "extensions.choices", "agentInbox.door", "agentInbox.keptPorts", "devices.door", "devices.home",
   // Which folders of Apple Notes Solum may read on this Mac: a yes that counts only here.
   "appleNotes.choice",
   // That Solum may look people up in Apple Contacts on this Mac: the same.
