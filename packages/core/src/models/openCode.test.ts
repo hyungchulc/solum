@@ -38,9 +38,11 @@ function install(command: string, script = "") {
   writeFileSync(join(dir, command), `#!${process.execPath}
     const fs = require("node:fs"), path = require("node:path");
     const input = fs.readFileSync(0, "utf8");
-    fs.writeFileSync(${JSON.stringify(join(dir, `${command}.json`))}, JSON.stringify({ args: process.argv.slice(2), input, cwd: process.cwd(),
+    const log = ${JSON.stringify(join(dir, `${command}.json`))};
+    fs.writeFileSync(log + ".part", JSON.stringify({ args: process.argv.slice(2), input, cwd: process.cwd(),
       mode: fs.statSync(".").mode & 0o777, files: fs.readdirSync(".", { recursive: true }).sort(), env: process.env,
       config: fs.existsSync("config/opencode.json") ? fs.readFileSync("config/opencode.json", "utf8") : "" }));
+    fs.renameSync(log + ".part", log); // Whoever waits for the file finds all of it.
     ${script}`);
   runnable(join(dir, command));
 }
