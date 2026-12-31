@@ -36,8 +36,7 @@ const second = Buffer.alloc(32_000, 7).toString("base64");
 
 it("tells once, stops what can wait, and goes on by itself", async () => {
   await ctx.disk.look();
-  expect([await diskNotices(), (await health())?.status, ctx.repriseCapture.shouldCapture({ secureFieldActive: false } as never).matchedRule]).toEqual([[], "pass", "capture:disabled"]);
-  updateSettings(ctx.db, { connections: { repriseCaptureEnabled: true } }); await ctx.followSettings();
+  expect([await diskNotices(), (await health())?.status]).toEqual([[], "pass"]);
   free = 8 * GB; await ctx.disk.look();
   const [low] = await diskNotices();
   expect([low, (await health())?.status]).toMatchObject([{ kind: "disk_space", paused: false, seen: false }, "warn"]);
@@ -46,11 +45,10 @@ it("tells once, stops what can wait, and goes on by itself", async () => {
   // That something has stopped is news, also to who has seen the first one.
   expect(await diskNotices()).toMatchObject([{ paused: true, seen: false, freeBytes: GB }]);
   expect(await health()).toMatchObject({ status: "fail", message: expect.stringContaining("almost full") });
-  expect(ctx.repriseCapture.shouldCapture({ secureFieldActive: false } as never)).toEqual({ allowed: false, matchedRule: "capture:disk" });
   // Notes go on.
   expect((await call("POST", "/api/records", { type: "note", title: "By hand" })).status).toBe(200);
   free = 12 * GB; await ctx.disk.look();
-  expect([await diskNotices(), (await health())?.status, ctx.repriseCapture.shouldCapture({ activeApp: { name: "A", bundleId: "a" }, visibleApps: [], secureFieldActive: false } as never).matchedRule]).toEqual([[], "pass", undefined]);
+  expect([await diskNotices(), (await health())?.status]).toEqual([[], "pass"]);
   free = null;
   expect(await health()).toMatchObject({ status: "warn", message: expect.stringContaining("not known") });
 });

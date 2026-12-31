@@ -30,7 +30,7 @@ function fixture(): Bootstrap {
     grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
     exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
     incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
-    repriseStatus: {enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:true,nativeBackendAvailable: false, incognito: false,requiredPermissions:[],note:'Staged',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
+    capture: { supported: true, state: 'off', permission: 'allowed' },
   }
 }
 beforeEach(() => {
@@ -74,7 +74,7 @@ describe('Settings window integration',()=>{
     fireEvent.change(gate,{target:{value:'strict'}});await waitFor(()=>expect(stored.privacy.gateStrictness).toBe('strict'))
     await waitFor(()=>expect((screen.getByRole('tab',{name:'Connections'}).closest('fieldset') as HTMLFieldSetElement|null)?.disabled??false).toBe(false))
     tab('Connections');await waitFor(()=>expect(state('Agent over MCP')).toBe('Off'))
-    for(const [name,id] of [['Proposed in Home','settings-models-autoTaskProposals'],['Capture of the screen','settings-connections-repriseCaptureEnabled']]) {
+    for(const [name,id] of [['Proposed in Home','settings-models-autoTaskProposals'],['Capture of the screen','capture-switch']]) {
       tab('Connections');fireEvent.click(await screen.findByRole('button',{name:'Go there: '+name}));await waitFor(()=>expect(document.activeElement?.id).toBe(id))
     }
   })
@@ -597,7 +597,7 @@ describe('Settings window integration',()=>{
     const scrub=screen.getByRole('switch',{name:'Remove keys and passwords from captured text'}),skip=screen.getByRole('switch',{name:'Skip capture while a password field is active'})
     expect([scrub,skip].map(item=>item.getAttribute('aria-checked'))).toEqual(['true','true'])
     expect(screen.getByText(/a password without a label stays, and so does one in a picture/)).toBeTruthy()
-    expect(screen.getByText(/does not record the screen in this build/)).toBeTruthy()
+    expect(screen.getByText(/works where an app tells the system that it is a password field/)).toBeTruthy()
     fireEvent.click(scrub);await saved()
     expect(stored.privacy).toEqual({...DEFAULT_SOLUM_SETTINGS.privacy,scrubCaptures:false})
     expect(api.updateSettings).toHaveBeenLastCalledWith({privacy:{scrubCaptures:false}})
@@ -622,15 +622,16 @@ describe('Settings window integration',()=>{
   })
   it('saves memory, connections, scheduler, usage, and advanced controls',async()=>{
     modal('memory');select('Active memory system','custom:notes');expect(stored.memory.activeSystem).toBe('memory-forest');fireEvent.click(screen.getByRole('button',{name:'Switch memory system'}));await saved();select('Search method','keyword');await saved()
-    tab('Connections');expect(screen.queryByRole('switch',{name:'Reprise capture enabled'})).toBeNull();expect(screen.queryByText(/Reprise/)).toBeNull()
+    tab('Connections');expect(screen.queryByText(/Reprise/)).toBeNull()
     fireEvent.click(screen.getByRole('switch',{name:'MCP server enabled'}));await saved()
     tab('Scheduler');fireEvent.click(screen.getByRole('switch',{name:'Unified scheduler enabled'}));await saved()
     tab('Usage');const threshold=screen.getByRole('spinbutton',{name:'Budget warning at (%)'});fireEvent.change(threshold,{target:{value:'90'}});fireEvent.blur(threshold);await saved()
-    tab('Advanced');fireEvent.click(screen.getByRole('switch',{name:'Reprise capture enabled'}));await saved()
+    tab('Privacy & Security');const interval=screen.getByRole('spinbutton',{name:'Capture interval (sec)'});fireEvent.change(interval,{target:{value:'20'}});fireEvent.blur(interval);await saved()
+    tab('Advanced')
     const days=screen.getByRole('spinbutton',{name:'Keep captures for (days)'});fireEvent.change(days,{target:{value:'90'}});fireEvent.blur(days);await saved()
-    expect(stored).toMatchObject({memory:{activeSystem:'custom:notes',retrievalMode:'keyword'},connections:{repriseCaptureEnabled:true,mcpServerEnabled:false},scheduler:{enabled:false},usage:{quotaWarningThresholdPct:90},advanced:{dataRetentionDays:90}})
+    expect(stored).toMatchObject({memory:{activeSystem:'custom:notes',retrievalMode:'keyword'},connections:{captureIntervalSec:20,mcpServerEnabled:false},scheduler:{enabled:false},usage:{quotaWarningThresholdPct:90},advanced:{dataRetentionDays:90}})
   })
-  it('keeps the Reprise import and capture under Advanced, out of the main views and Connections',()=>{
+  it('keeps the Reprise import under Advanced, out of the main views and Connections',()=>{
     modal('connections')
     expect(screen.queryByText(/Reprise/)).toBeNull()
     tab('Privacy & Security')
@@ -638,7 +639,7 @@ describe('Settings window integration',()=>{
     tab('Advanced')
     expect(screen.getByRole('heading',{name:'Import from Reprise'})).toBeTruthy()
     expect(screen.getByRole('heading',{name:'Reprise Import'})).toBeTruthy()
-    expect(screen.getByRole('switch',{name:'Reprise capture enabled'})).toBeTruthy()
+    expect(screen.queryByRole('switch',{name:/capture/i})).toBeNull()
   })
   it('keeps a Mac awake for a Task only after a yes, and offers it nowhere else',async()=>{
     const {unmount}=modal('general'),choice=screen.getByRole('switch',{name:'Keep this Mac awake while a Task works'})
