@@ -1,3 +1,5 @@
+import type { AgentEntryPreview, AgentEntryResult, LocalAgentsState } from '../../../packages/core/src/extensions/agentEntries'
+export type { AgentEntryPreview, LocalAgentsState } from '../../../packages/core/src/extensions/agentEntries'
 import type { DashboardSummary } from './components/DashboardSummaryCards'
 import type { DeletedPage, ForgetPlan, PageVersion, PageVersionList, VersionAuthor } from '../../../packages/core/src/memory/versions'
 export type { DeletedPage, PageVersion, VersionAuthor }
@@ -218,7 +220,7 @@ export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVers
 export type { Brief, BriefItem }
 export type { OwnJob, OwnJobPreview, OwnJobSettings }
 export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, StoppedWork, UnclearAsk }
-export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent"> { receiptId: string; recordId: string; title: string }
+export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent" | "known"> { receiptId: string; recordId: string; title: string }
 export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; made?:AgentMade[]}
 /** Safe mode, the last stop that was not a clean one, and the logs of that and of errors. */
 export type RecoveryState = RecoveryStatus & { restartRequired:boolean; errors:ErrorEntry[]; stop?:StopNotice }
@@ -1160,6 +1162,16 @@ export const api = {
   checkForest:(phrase:boolean) => request<{report:ForestReport}>('forest/doctor','POST',{phrase},undefined,ASKED),
   bringToForest:() => request<{brought:number}>('forest/bring','POST',{},undefined,ASKED),
   leaveForest:() => request<ForestStatus>('forest','DELETE',undefined,undefined,ASKED),
+  localAgents:() => request<LocalAgentsState>('local-agents'),
+  addLocalAgent:(name:string) => request<{id:string;state:LocalAgentsState}>('local-agents','POST',{name},undefined,ASKED),
+  removeLocalAgent:(agent:string) => request<{state:LocalAgentsState}>('local-agents/'+id(agent),'DELETE',undefined,undefined,ASKED),
+  previewAgentEntry:(action:AgentEntryPreview['action'],cli:AgentEntryPreview['cli']) => request<{preview:AgentEntryPreview}>('local-agents/entries/preview','POST',{action,cli},undefined,ASKED),
+  /** What the user has seen, and nothing else. */
+  applyAgentEntry:({action,cli,id:agent,digest}:AgentEntryPreview) => request<{result:AgentEntryResult;state:LocalAgentsState}>('local-agents/entries/apply','POST',{action,cli,id:agent,digest},undefined,ASKED),
+  /** The folders, tags and layers that the memory has now. */
+  forestChoices:(signal?:AbortSignal) => request<unknown>('forest-grants/choices','GET',undefined,signal),
+  /** Off keeps what was chosen. On counts only for the permission as it was `seen`, by its last change. A permission that was revoked or has ended is not switched on again. */
+  switchForestAgent:(agentId:string,on:boolean,seen:string) => request<unknown>('forest-grants/'+id(agentId)+(on?'/enable':'/disable'),'POST',on?{seen}:{},undefined,ASKED),
   /** Which agent may read which pages. The card looks at every row of an answer itself before it shows one. */
   forestGrants:(signal?:AbortSignal) => request<unknown>('forest-grants','GET',undefined,signal),
   allowForestAgent:(agentId:string,wanted:object) => request<unknown>('forest-grants/'+id(agentId),'PUT',wanted,undefined,ASKED),

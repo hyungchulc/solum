@@ -3,6 +3,7 @@ export * from "./channels.js";
 export * from "./channelRuntime.js";
 export * from "./agentServices.js";
 export * from "./agentInbox.js";
+export * from "./localAgents.js";
 export * from "./funnel.js";
 export * from "./portKeeper.js";
 export * from "./deviceFiles.js";

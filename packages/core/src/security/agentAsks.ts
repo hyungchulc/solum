@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { CreateRecordInput, OneDb } from "../db/oneDb.js";
+import { addColumn, type CreateRecordInput, type OneDb } from "../db/oneDb.js";
 import type { SchedulerJob } from "../types.js";
 
 /**
@@ -30,7 +30,9 @@ CREATE TABLE IF NOT EXISTS agent_asks (
   until INTEGER NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('waiting', 'doing', 'done', 'refused', 'unclear')),
   -- The id of what it made. Never the content, which the user can delete where it is.
-  result TEXT
+  result TEXT,
+  -- 1 when it came with the key of an agent that the user has let in, so that the name is more than what it calls itself.
+  known INTEGER
 );`;
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -62,25 +64,27 @@ export interface AgentAsk {
   at: string;
   until: string;
   way: AgentWay;
-  /** What the agent calls itself. Solum cannot check it. */
+  /** What the agent calls itself. Solum cannot check it, unless it is `known` by its key (`LocalAgents`). */
   agent?: string;
+  known?: true;
   change: AgentChange;
 }
 
 /** A job that the user has allowed, and that was cut off. It may have been done. */
-export interface UnclearAsk extends Pick<AgentAsk, "id" | "at" | "way" | "agent"> { job: Pick<SchedulerJob, "id" | "type" | "name"> }
+export interface UnclearAsk extends Pick<AgentAsk, "id" | "at" | "way" | "agent" | "known"> { job: Pick<SchedulerJob, "id" | "type" | "name"> }
 
-export interface AgentAskRow { id: string; way: AgentWay; agent?: string; tool: string; input: unknown; at: number; until: number; state: AgentAskState; result?: string }
-type Asked = Pick<AgentAskRow, "way" | "agent" | "tool" | "input"> & { key: string };
+export interface AgentAskRow { id: string; way: AgentWay; agent?: string; known?: true; tool: string; input: unknown; at: number; until: number; state: AgentAskState; result?: string }
+type Asked = Pick<AgentAskRow, "way" | "agent" | "known" | "tool" | "input"> & { key: string };
 
 const toRow = (row: Record<string, unknown>): AgentAskRow => ({
-  id: row.id as string, way: row.way as AgentWay, ...(row.agent !== null && { agent: row.agent as string }), tool: row.tool as string, input: row.input === null ? undefined : JSON.parse(row.input as string),
+  id: row.id as string, way: row.way as AgentWay, ...(row.agent !== null && { agent: row.agent as string }), ...(row.known === 1 && { known: true as const }), tool: row.tool as string, input: row.input === null ? undefined : JSON.parse(row.input as string),
   at: row.at as number, until: row.until as number, state: row.state as AgentAskState, ...(row.result !== null && { result: row.result as string }),
 });
 
 export class AgentAsks {
   constructor(private readonly db: OneDb, private readonly now: () => number = Date.now) {
     db.sqlite.exec(TABLE);
+    addColumn(db, "agent_asks", "known", "INTEGER");
   }
 
   /** The same change by the same agent, if it waits or was decided a short while ago. */
@@ -90,7 +94,7 @@ export class AgentAsks {
   }
 
   /** Null when too many wait already, or too many came in the last hour. */
-  add({ way, agent, tool, key, input }: Asked): AgentAskRow | null {
+  add({ way, agent, known, tool, key, input }: Asked): AgentAskRow | null {
     const now = this.now(), { sqlite } = this.db;
     return this.db.transaction(() => {
       // Also what is from later than now, after the clock was put back. It would wait for as long as that was.
@@ -99,8 +103,8 @@ export class AgentAsks {
       if (same) return same;
       const count = (where: string, ...values: (string | number | null)[]) => sqlite.prepare(`SELECT COUNT(*) AS n FROM agent_asks WHERE ${where}`).get(...values)!.n as number;
       if (count("state = 'waiting'") >= AGENT_ASK_LIMITS.waitingAll || count("state = 'waiting' AND way = ? AND agent IS ?", way, agent ?? null) >= AGENT_ASK_LIMITS.waiting || count("at > ?", now - HOUR) >= AGENT_ASK_LIMITS.hour) return null;
-      sqlite.prepare("INSERT INTO agent_asks (id, way, agent, tool, key, input, at, until, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting')")
-        .run(randomUUID(), way, agent ?? null, tool, key, JSON.stringify(input), now, now + AGENT_ASK_LIMITS.waitMs);
+      sqlite.prepare("INSERT INTO agent_asks (id, way, agent, known, tool, key, input, at, until, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting')")
+        .run(randomUUID(), way, agent ?? null, known ? 1 : null, tool, key, JSON.stringify(input), now, now + AGENT_ASK_LIMITS.waitMs);
       return this.find(key)!;
     });
   }
@@ -147,6 +151,12 @@ export function endOpenAsks({ sqlite }: OneDb, now = Date.now()): void {
   if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'agent_asks' AND sql LIKE '%''unclear''%'").get()) return sqlite.exec("DROP TABLE agent_asks");
   sqlite.exec("DELETE FROM agent_asks WHERE state = 'waiting'");
   sqlite.prepare("UPDATE agent_asks SET state = 'unclear', until = ? WHERE state = 'doing'").run(now + AGENT_ASK_LIMITS.unclearMs);
+}
+
+/** An agent on this computer that was taken back asks for nothing any more. */
+export function withdrawAsks(db: OneDb, agent: string): void {
+  new AgentAsks(db);
+  db.sqlite.prepare("DELETE FROM agent_asks WHERE known = 1 AND agent = ? AND state IN ('waiting', 'refused')").run(agent);
 }
 
 /** In a database that a restore has put in place: what waited or was decided then says nothing about now. */

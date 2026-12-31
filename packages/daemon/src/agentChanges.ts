@@ -94,7 +94,7 @@ function mayAsk({ db }: SolumContext, way: AgentWay): boolean {
  * do it again or do something else with that yes. The same call again asks nothing new and hears what became of it.
  */
 export function changeFor(ctx: SolumContext, tool: string, input: object, way: AgentWay, agent: string | undefined): object {
-  const change = CHANGES[tool]!, asks = new AgentAsks(ctx.db), key = digestOf([way, agent ?? null, tool, input]);
+  const change = CHANGES[tool]!, asks = new AgentAsks(ctx.db), key = digestOf([way, ctx.localAgent?.().id ?? agent ?? null, tool, input]);
   let row = asks.find(key);
   if (row?.state === "refused") throw new AgentAnswer("refused", "The user has refused exactly this in Solum. Nothing was changed.");
   if (row?.state === "doing") throw new AgentAnswer("doing", "The user has allowed this, and Solum is doing it now. Call again with the same arguments later to get the result.");
@@ -106,35 +106,35 @@ export function changeFor(ctx: SolumContext, tool: string, input: object, way: A
   if (!row) {
     if (JSON.stringify(input).length > AGENT_ASK_LIMITS.content) throw new AgentAnswer("not_asked", `The user would have to read this before allowing it, and it is longer than ${AGENT_ASK_LIMITS.content} characters. Nothing was changed, and nothing waits.`);
     if (way === "mcp_stdio" && !recoveryStatus(ctx.workspaceDir).running) throw new AgentAnswer("not_asked", "The user has to allow this in Solum first, and Solum is not open. Nothing was changed, and nothing waits. Call again when Solum is open.");
-    row = asks.add({ way, agent, tool, key, input }) ?? undefined;
+    row = asks.add({ way, agent, ...(ctx.localAgent && { known: true as const }), tool, key, input }) ?? undefined;
     if (!row) throw new AgentAnswer("not_asked", "The user has to allow this in Solum first, but too many changes wait or came in the last hour. Nothing was changed, and this one does not wait. Call again later.");
   }
   throw new AgentAnswer("waiting", `Nothing was changed yet. The user has to allow this in Solum first and has been asked. After a yes, Solum does exactly this by itself. It waits until ${new Date(row.until).toISOString()} at most. Call again with the same arguments to hear what became of it.`);
 }
 
 /** As it is now. Undefined when it can no longer be done, or is so already. */
-function look(ctx: SolumContext, { id, at, until, way, agent, tool, input }: AgentAskRow): AgentAsk | undefined {
+function look(ctx: SolumContext, { id, at, until, way, agent, known, tool, input }: AgentAskRow): AgentAsk | undefined {
   let change: AgentChange | undefined;
   try { change = CHANGES[tool]?.shown(ctx, input as never); } catch { /* It cannot be done any more. */ }
   if (!change) return undefined;
-  const ask = { id, at: new Date(at).toISOString(), until: new Date(until).toISOString(), way, ...(agent && { agent }), change };
+  const ask = { id, at: new Date(at).toISOString(), until: new Date(until).toISOString(), way, ...(agent && { agent }), ...(known && { known }), change };
   return { ...ask, digest: digestOf([ask, tool]) };
 }
 
 /** Only a job can be unclear, because anything else is made in one transaction. It can be gone by now. */
-function unclearAsk({ scheduler }: SolumContext, { id, at, way, agent, input }: AgentAskRow): UnclearAsk {
+function unclearAsk({ scheduler }: SolumContext, { id, at, way, agent, known, input }: AgentAskRow): UnclearAsk {
   const { jobId } = input as { jobId: string }, { type, name } = scheduler.jobNow(jobId)?.job ?? { type: "custom" as const, name: jobId };
-  return { id, at: new Date(at).toISOString(), way, ...(agent && { agent }), job: { id: jobId, type, name } };
+  return { id, at: new Date(at).toISOString(), way, ...(agent && { agent }), ...(known && { known }), job: { id: jobId, type, name } };
 }
 
 /** A record that an agent added after a yes. `receiptId` is what Undo goes by. */
-export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent"> { receiptId: string; recordId: string; title: string }
+export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent" | "known"> { receiptId: string; recordId: string; title: string }
 /** Of the last day, newest first. What came of an older one is in the history of its record. */
 function madeByAgents({ db }: SolumContext): AgentMade[] {
   const receipts = new ChangeReceipts(db);
-  return new AgentAsks(db).done("db_create_record").flatMap(({ id: receiptId, result: recordId, until, way, agent }) => {
+  return new AgentAsks(db).done("db_create_record").flatMap(({ id: receiptId, result: recordId, until, way, agent, known }) => {
     const title = recordId && receipts.look(recordId, receiptId).title;
-    return title ? [{ receiptId, recordId, title, at: new Date(until - DAY).toISOString(), way, ...(agent && { agent }) }] : [];
+    return title ? [{ receiptId, recordId, title, at: new Date(until - DAY).toISOString(), way, ...(agent && { agent }), ...(known && { known }) }] : [];
   });
 }
 

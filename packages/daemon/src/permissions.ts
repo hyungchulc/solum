@@ -45,15 +45,20 @@ function tools({ db }: SolumContext): Found[] {
   });
 }
 
-function agents({ db, mcpEndpointUrl }: SolumContext): Found[] {
+function agents({ db, mcpEndpointUrl, localAgents }: SolumContext): Found[] {
   const { connections, privacy } = getSettings(db);
-  if (!connections.mcpServerEnabled) return [];
+  const on = connections.mcpServerEnabled, known = localAgents.list().map(({ id, name, createdAt, lastSeenAt }): Found => ({ id: LOCAL_AGENT + id, kind: "local-agent", name, level: on ? "on" : "off", since: createdAt, ...(lastSeenAt && { lastUsed: lastSeenAt }), tracked: true }));
+  // Its key counts again when agents are switched on, so it is still on the list.
+  if (!on) return known;
   return [
+    ...known,
     { id: "agents", kind: "agents", name: "", level: "on", tracked: true },
     ...(privacy.gateStrictness === "strict" ? [] : [{ id: "agents-write", kind: "agents-write", name: "", level: "ask", tracked: true } as const]),
     ...(connections.mcpHttpEnabled ? [{ id: "agents-http", kind: "agents-http", name: "", level: "on", place: mcpEndpointUrl, tracked: true } as const] : []),
   ];
 }
+
+const LOCAL_AGENT = "local-agent:";
 
 /** The token of an agent stays good while the inbox is closed, so it is still on the list then. */
 function inbox({ db, inbox, inboxServer }: SolumContext): Found[] {
@@ -216,6 +221,7 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   agents: ({ db }) => updateSettings(db, { connections: { mcpServerEnabled: false } }),
   "agents-http": ({ db }) => updateSettings(db, { connections: { mcpHttpEnabled: false } }),
   "agents-write": ({ db }) => updateSettings(db, { privacy: { gateStrictness: "strict" } }),
+  "local-agent": ({ localAgents }, { id }) => localAgents.remove(id.slice(LOCAL_AGENT.length)),
   inbox: ({ inboxServer }) => inboxServer.change({ enabled: false }),
   "inbox-agent": (ctx, { id, name }) => {
     const agentId = id.slice("inbox-agent:".length);
