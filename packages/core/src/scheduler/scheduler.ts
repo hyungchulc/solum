@@ -245,6 +245,8 @@ export class SchedulerEngine {
   /** When each run in this process began. */
   private readonly startedAt = new Map<string, string>();
   private readonly simpleRunIds = new Map<string,string>();
+  /** Whether a job runs in this process now. */
+  get works(): boolean { return this.running.size > 0 || this.startedAt.size > 0; }
   /** The one that the schedule has come to. Those after it wait until it is over. */
   private turnOf?: string;
   private halted = false;

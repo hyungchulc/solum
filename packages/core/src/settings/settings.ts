@@ -34,6 +34,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     defaultLandingView: "Dashboard", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, awakeForTasks: false,
+    // Nobody is asked for a newer version, and none is put in place, before the user wants it.
+    updateCheck: false, updateInstall: false, updateChannel: "stable",
     dueReminders: true, dueDayHour: 9, dueTaskLeadMin: 0, dueEventLeadMin: 10,
     // The sound leaves this computer, and a message goes without being read first, only once the user says so.
     voiceLanguage: "", voiceSendOnRelease: false, voiceElsewhere: false,
@@ -121,6 +123,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "general.voiceLanguage": ["", ...CAPTION_LANGUAGES],
   "general.voiceAnswerSpeed": ["slow", "normal", "fast", "faster"],
   "general.quickWritePreview": ["always", "long"],
+  "general.updateChannel": ["stable", "beta"],
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],

@@ -3,7 +3,7 @@ import { constants, createReadStream, renameSync } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { OneDb } from "../db/oneDb.js";
+import { DATA_FORMAT, type OneDb } from "../db/oneDb.js";
 import { isDiskFull, isPausedForSpace, LAST_ROOM, PAUSE_BELOW, requireRoom, roomOn } from "../db/diskSpace.js";
 import { sizeOf } from "../db/storage.js";
 import { rememberBackupFolder } from "../db/backupFolderPointer.js";
@@ -417,7 +417,20 @@ class OtherKeyError extends BackupError {}
  * made: a wish to back up is no yes to a plain backup, or to another passphrase. When it is not `wanted` any more, it is thrown away. `signal`
  * ends it at once, and also throws it away. What an earlier one has left when it was cut off goes first, so that its space is free.
  */
-export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date(), seen = undefined as string | null | undefined, wanted = (): boolean => true, signal = undefined as AbortSignal | undefined, read = roomOn } = {}): Promise<NewBackup> {
+export async function createBackup(...of: Parameters<typeof tryBackup>): Promise<NewBackup> {
+  const [db] = of;
+  making.set(db, (making.get(db) ?? 0) + 1);
+  try {
+    return await tryBackup(...of);
+  } finally {
+    making.set(db, making.get(db)! - 1);
+  }
+}
+const making = new WeakMap<OneDb, number>();
+/** Whether this process makes a backup of the workspace now, by a press or by the schedule. */
+export const isBackingUp = (db: OneDb) => (making.get(db) ?? 0) > 0;
+
+async function tryBackup(db: OneDb, folder: string, { scheduled = false, now = new Date(), seen = undefined as string | null | undefined, wanted = (): boolean => true, signal = undefined as AbortSignal | undefined, read = roomOn } = {}): Promise<NewBackup> {
   await removeCutOff(db);
   for (let attempt = 1; ; attempt++) {
     try {
@@ -650,6 +663,7 @@ function requireSound(database: string, key: SolumText["key"]): void {
   const copy = new DatabaseSync(database, { readOnly: true });
   try {
     if (Object.values(copy.prepare("PRAGMA quick_check").get()!)[0] !== "ok") throw told(BackupError, key);
+    if (Number(Object.values(copy.prepare("PRAGMA user_version").get()!)[0]) > DATA_FORMAT) throw told(BackupError, "This backup is from a newer version of Solum. Update Solum to use it.");
   } finally {
     copy.close();
   }
