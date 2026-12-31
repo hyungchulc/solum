@@ -326,8 +326,9 @@ for workers, because it would count sleep; the dispatcher stops the program.
   in the receipt, and the app says from when to when the computer was asleep, that no
   answer came after that, and that Solum does not ask again by itself.
 
-Not there: keeping the Mac awake while a Task runs, which needs native code, and a button
-that starts one part again.
+Not there: keeping the Mac awake while a Task runs, and a button that starts one part
+again. `packages/daemon/src/keepAwake.ts` keeps a Mac awake while devices are let in, and
+can take a running Task as one more reason.
 
 ### Which settings make a waiting Task stale
 
