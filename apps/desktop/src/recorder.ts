@@ -1,5 +1,6 @@
 import { watchWorkspace, WorkspaceGone, type Api } from './api'
 import type { ComputerAbilities } from '../../../packages/core/src/onboarding/computer'
+import type { OthersState } from '../../../packages/core/src/meetings/meetingWatch'
 import type { OneDbRecord } from '../../../packages/core/src/types'
 import { microphone as owner, type MicrophoneEnd, type MicrophoneUse } from './microphone'
 
@@ -94,6 +95,10 @@ export interface RecorderState {
   /** Of which workspace it is. */
   workspace?: string
   record?: OneDbRecord
+  /** The call that it was begun for by itself. It ends with that. */
+  own?: string
+  /** The sound of the call app under the microphone, where the user wants it. */
+  others?: OthersState
   /** How much was recorded, and how much of it solumd has. */
   ms: number
   keptMs: number
@@ -129,6 +134,8 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     /** Closes the microphone and lets go of every request at once, also of those that never answer. */
     stop: AbortController
     pieces: Uint8Array<ArrayBuffer>[]; sent: number; made: number
+    /** When the last sample of `made` was heard, and the same for every rest that solumd has not come past yet. No piece goes over one. */
+    at: number; rests: { made: number; at: number }[]
     record?: OneDbRecord
     /** solumd was asked to end it, and the answer was lost. */
     asked?: boolean
@@ -137,6 +144,8 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     /** How long it has recorded without the pauses: until it was paused or began to end, and since when it goes on. */
     ran: number; since?: number
     language?: string
+    /** solumd puts the sound of the call app under this one, so what it keeps is not what was sent. */
+    others?: boolean
     unwatch: () => void
     ended?: (record: OneDbRecord | null) => void
   }
@@ -148,7 +157,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
   const set = (next: Partial<RecorderState>) => { state = { ...state, ...next }; listeners.forEach(listener => listener()) }
   const msOf = (bytes: number) => Math.floor(bytes / BYTES_PER_SECOND * 1000)
 
-  const rest = (mine: Run) => { if (mine.since !== undefined) { mine.ran += Date.now() - mine.since; mine.since = undefined } }
+  const rest = (mine: Run) => { if (mine.since !== undefined) { mine.ran += Date.now() - mine.since; mine.since = undefined; mine.rests.push({ made: mine.made, at: mine.at }) } }
   const gapOf = (mine: Run) => {
     const gapMs = mine.ran + (mine.since === undefined ? 0 : Date.now() - mine.since) - msOf(mine.made)
     return { gapMs: gapMs > GAP_MS ? gapMs : undefined }
@@ -187,13 +196,18 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     try {
       const waiting = mine.made - mine.sent
       if (waiting || Date.now() - toldAt > HERE_EVERY_MS) {
-        const piece = take(mine.pieces, PIECE_BYTES)
-        const { bytes, freeBytes } = await call(mine, signal => mine.api.addRecording(mine.lease, mine.sent, base64(piece), signal))
+        while (mine.rests[0] && mine.rests[0].made < mine.sent) mine.rests.shift()
+        const resumed = mine.rests[0]?.made === mine.sent, until = mine.rests.find(({ made }) => made > mine.sent) ?? mine
+        const piece = take(mine.pieces, Math.min(PIECE_BYTES, until.made - mine.sent))
+        // From when it was heard and not from what waits here, because after a rest nothing comes any more, and an answer can take its time.
+        const behind = until.made - mine.sent - piece.length + Math.max(0, Date.now() - until.at) * BYTES_PER_SECOND / 1000
+        const mixed = mine.others ? [{ others: true as const, behind, ...(resumed && { resumed }) }] as const : []
+        const { bytes, freeBytes, others } = await call(mine, signal => mine.api.addRecording(mine.lease, mine.sent, base64(piece), signal, ...mixed))
         if (run !== mine) return
         toldAt = Date.now(); tries = 0
         drop(mine.pieces, piece.length)
         mine.sent = bytes
-        set({ keptMs: msOf(bytes), waiting: false, freeBytes })
+        set({ keptMs: msOf(bytes), waiting: false, freeBytes, others })
       }
       if (mine.made > mine.sent) { sending = false; plan(0); return }
       if (state.step === 'ending') {
@@ -250,17 +264,17 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     get: () => state,
     watch: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     /** Asks for the microphone first, so nothing is made when it is refused. `ended` gets the record, or nothing when there was no sound. */
-    async start(api: Api, workspace: string, title: string, ended?: (record: OneDbRecord | null) => void, language?: string) {
+    async start(api: Api, workspace: string, title: string, ended?: (record: OneDbRecord | null) => void, language?: string, own?: string) {
       if (state.step !== 'off') return
       const stop = new AbortController()
       const mine: Run = {
-        api, workspace, stop, ended, language, pieces: [], sent: 0, made: 0, ran: 0, lease: crypto.randomUUID() + crypto.randomUUID(),
+        api, workspace, stop, ended, language, pieces: [], sent: 0, made: 0, at: 0, rests: [], ran: 0, lease: crypto.randomUUID() + crypto.randomUUID(),
         // Not with the next request, because the microphone would stay open until that has an answer.
         unwatch: watchWorkspace(key => { if (run === mine && key !== workspace) finish(null, new RecorderProblem(GONE)) }),
       }
       run = mine
       state = OFF
-      set({ step: 'starting', workspace })
+      set({ step: 'starting', workspace, own })
       let convert: ReturnType<typeof createConverter> | undefined
       try {
         const opened = await new Promise<Awaited<ReturnType<OpenMicrophone>>>((resolve, reject) => {
@@ -274,7 +288,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
             const room = Math.min(MOST_BYTES - mine.made, waitingBytes - (mine.made - mine.sent))
             const bytes = new Uint8Array(convert(samples).slice().buffer).subarray(0, room)
             mine.pieces.push(bytes)
-            mine.made += bytes.length
+            mine.made += bytes.length; mine.at = now
             set({ ms: msOf(mine.made), quiet: now - heardAt > QUIET_MS, ...gapOf(mine) })
             if (mine.made >= MOST_BYTES) end(new RecorderProblem('A recording can be 4 hours long. What was recorded until then is kept.'))
             else if (bytes.length === room) end(new RecorderProblem('solumd could not be reached for too long. What was recorded until then is kept.'))
@@ -288,12 +302,12 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
         })
         if (run !== mine) return
         microphone = opened
-        const { record } = await call(mine, signal => api.startRecording(title, mine.lease, signal))
+        const { record, others } = await call(mine, signal => own ? api.startRecording(title, mine.lease, signal, own) : api.startRecording(title, mine.lease, signal))
         if (run !== mine) return
         convert = createConverter(opened.rate)
-        mine.record = record
+        mine.record = record; mine.others = others
         heardAt = toldAt = mine.since = Date.now(); tries = 0
-        set({ step: 'recording', record })
+        set({ step: 'recording', record, ...(others && { others: { state: 'waiting' } }) })
         plan(SEND_EVERY_MS)
       } catch (error) {
         if (run !== mine) return

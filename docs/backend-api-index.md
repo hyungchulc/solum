@@ -49,7 +49,7 @@ Two header rules matter for wiring:
   port. It is a browser-origin / CSRF-style marker, **not authentication of the workspace owner**: a local
   process can set it freely. Only the managed launch credential together with the exact `X-Solum-Workspace`
   distinguishes owner authority (see the next bullet and #607). A route in the table marked **yes** answers 403
-  without the header. It is either the `startsPrograms` wrapper (starts programs or loads code — 78 routes) or
+  without the header. It is either the `startsPrograms` wrapper (starts programs or loads code — 81 routes) or
   a check inside the handler (the list is in §4.3).
 - **Managed authority** (`X-Solum-Request: 1` **and** the managed launch credential **and** an explicit
   `X-Solum-Workspace` equal to the open workspace) — the real owner-authority boundary. Required by the six
@@ -122,7 +122,7 @@ still references the model, and adds the read-only reference list. #523 (core ba
 
 Each table lists every registered route in the area, new and old, in `app.ts` order.
 
-### 3.1 Health, shell & settings (27)
+### 3.1 Health, shell & settings (31)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -134,6 +134,10 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/capture` | — | read | — | #11 | How the capture of the screen stands: whether this solumd can do it, the state and why it waits, and what macOS said last |
 | PATCH | `/api/capture` | yes | write | — | #11 | `{ on }` gives or ends the yes of the user, `{ paused }` pauses or goes on. The setting alone is no yes |
 | POST | `/api/capture/permission` | yes | — | — | #11 | Looks what macOS allows, and with `ask` lets macOS ask the user. Starts a helper for it |
+| GET | `/api/meetings/watch` | — | read | — | #13 | What the user has allowed about calls, whether this solumd can notice them, and the call of this moment |
+| PATCH | `/api/meetings/watch` | yes | write | — | #13 | One yes or no: `{ notice }`, `{ others }`, or `{ app, own }` for calls of one app without asking |
+| POST | `/api/meetings/watch/permission` | yes | — | — | #13 | Looks whether macOS lets Solum hear other apps, and with `ask` lets macOS ask the user. Starts a helper for it |
+| POST | `/api/meetings/watch/call` | yes | — | — | #13 | What becomes of the call `id`, once: `what` is `record`, `own` or `no`. `409` when it is over or decided |
 | GET | `/api/desktop/context` | yes (managed) | read | — | #385 | Native confirmation proof: `{ workspaceKey }` only when managed authority is present |
 | GET | `/api/brief` | — | read | — | — | The morning brief of today as things are now, or `null` |
 | POST | `/api/brief/drop` | — | write | — | — | The brief does not speak of `item` again |
@@ -206,8 +210,8 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 | GET | `/api/attachments/:id/image` | — | read | — | — | Attachment image bytes |
 | GET | `/api/attachments/:id/audio` | — | read | — | — | Attachment audio bytes |
 | GET | `/api/recording` | — | read | — | — | `{ recording }` state |
-| POST | `/api/recording` | — | write | — | — | Starts a manual recording (`title`, optional `lease`) |
-| POST | `/api/recording/audio` | — | write | — | — | Accepts recorded audio for the active recording |
+| POST | `/api/recording` | — | write | — | — | Starts a recording (`title`, optional `lease`). `own` is the call for one that begins by itself, and is checked again. `others` in the answer: solumd puts the sound of the call app under it |
+| POST | `/api/recording/audio` | — | write | — | — | Accepts recorded audio for the active recording. With `others`, `behind` says how much sound fits between the end of the piece and now, and `resumed` that a pause was before it; the answer says whose sound is in it |
 | POST | `/api/recording/end` | cond. | write | — | — | Ends a recording; `completed: true` (a normal stop, needs `lease`) is honoured only with `X-Solum-Request: 1`, otherwise audio is kept without enrolling a transcript/summary |
 | POST | `/api/speech` | yes (managed) | pure | — | #184 | Recognizes a spoken message on this Mac: `language` and `wavBase64`, a WAV of at most two minutes (16-bit, one channel, 16 kHz). `{ lines, gaps }` or `{ reason }`. One at a time; 409 in incognito. The sound is in a private file of the workspace until the answer, and nowhere else |
 | POST | `/api/speech/language` | yes (managed) | pure | — | #184 | Whether this Mac recognizes `language` by itself: `{}` or `{ reason }`. Starts the helper without any sound; 409 in incognito |
@@ -796,7 +800,7 @@ revoke and decline).
 
 ### 4.3 The `X-Solum-Request: 1` set, for reference
 
-Beyond the 78 `startsPrograms` routes (`yes` in the tables), these handlers check the header themselves:
+Beyond the 81 `startsPrograms` routes (`yes` in the tables), these handlers check the header themselves:
 `POST /api/annotations/prepare`, `POST /api/annotations/sent`, `POST /api/cli-permissions/audit/prune`,
 `POST /api/cli-permissions/probes/prune`, `POST /api/forest-proposals/prune`, the seven changes under `/api/forest-grants`,
 `POST /api/layouts/:kind/reset`, `POST /api/layouts/:kind/import`,

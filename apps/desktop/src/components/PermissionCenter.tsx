@@ -24,7 +24,7 @@ const TITLES: Partial<Record<Kind, MessageKey>> = {
 }
 const AREAS: readonly (readonly [MessageKey, readonly Kind[]])[] = [
   ['Tools of MCP servers', ['mcp-server']], ['Other agents over MCP', ['agents', 'local-agent', 'agents-write', 'agents-http']], ['Agents in the cloud', ['inbox', 'inbox-agent']], ['Your phone and other devices', ['devices', 'devices-home', 'device']], ['Messengers', ['channel']], ['Memory outside the workspace', ['folder', 'plugin', 'forest']], ['App plugins', ['app-plugin']], ['Programs that answer in the chat', ['cli']],
-  ['Models', ['models']], ['This computer', ['capture', 'speech', 'notices', 'backup', 'sync']], ['Rules that you have set', ['rule']],
+  ['Models', ['models']], ['This computer', ['capture', 'meetings', 'speech', 'notices', 'backup', 'sync']], ['Rules that you have set', ['rule']],
 ]
 const CHATS = {
   all: 'It gets every chat, but those kept to this computer, and Solum reads the forest as its agent.', asked: 'It gets the chats that you have marked, and Solum reads the forest as its agent.', none: 'It gets no chats. Solum reads the forest as its agent.',
@@ -40,7 +40,7 @@ const AFTER: Partial<Record<Kind, MessageKey>> = {
   folder: 'Solum uses its own folder in the workspace again. Nothing in this folder is changed.', plugin: 'If it is the memory in use, Memory Forest takes its place. Its pages stay. What its code has started itself ends when Solum starts again.',
   'app-plugin': 'What it is doing is stopped. What it has stored stays until you remove it in Connections.',
   forest: 'It gets no more chats. What it has stays there.', cli: 'It is in Manual again, so it can only write answers. What is running with it is stopped.', models: 'Solum Local answers unless you choose another model. It sends nothing.', channel: 'Solum reads and answers nothing there until you switch it on again.',
-  'agents-write': 'The execution gate is strict from then on.', backup: 'One that is being made is thrown away.', capture: 'Nothing more is recorded. What is there stays until you delete it.', sync: 'What is on this device stays, and its files stay in the folder.', speech: 'It stops listening now.',
+  'agents-write': 'The execution gate is strict from then on.', backup: 'One that is being made is thrown away.', capture: 'Nothing more is recorded. What is there stays until you delete it.', meetings: 'A recording that is being made of a call by itself ends. One that you have begun goes on.', sync: 'What is on this device stays, and its files stay in the folder.', speech: 'It stops listening now.',
   rule: 'Solum asks again the next time.', inbox: 'The inbox is closed at once. A task that an agent has already got stays with it.', 'local-agent': 'It is refused from its next request on, and its permission for the memory ends. Its settings still name Solum until you take that out in Connections.', 'inbox-agent': 'Its token is worth nothing from then on, and its open tasks are cancelled.',
   'devices-home': 'Nobody comes in from that network any more. An address that you lead here yourself goes on.',
   devices: 'No device comes in any more. Those that are paired stay so, and get in again only when you let devices in again.', device: 'It is cut off at once. To come in again, it has to be paired anew.',
@@ -57,7 +57,7 @@ function useTexts(data: ViewProps['data']) {
   const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'change_record' ? t('Change an event') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target.startsWith('connection:') ? `${t('Use a connection')}: ${target.slice(11)}` : target
   // With the year, because this can be long ago.
   const time = (at: string) => new Date(at).toLocaleString(intlLocale(locale), { dateStyle: 'medium', timeStyle: 'short' })
-  const title = (item: Pick<Item, 'kind' | 'name'>) => TITLES[item.kind] ? t(TITLES[item.kind]!) : item.name
+  const title = (item: Pick<Item, 'id' | 'kind' | 'name'>) => item.kind === 'meetings' ? t(item.id === 'meetings:notice' ? 'Notice calls' : 'Record the sound of the others') : TITLES[item.kind] ? t(TITLES[item.kind]!) : item.name
   function what(item: Item): string[] {
     switch (item.kind) {
       case 'mcp-server': return [t(item.level === 'off' ? 'Switched off. What its tools may do counts again when you switch it on.' : item.place && /^https?:/.test(item.place) ? 'This address gets what its tools are given.' : 'Solum starts this program with all your rights when one of its tools is used.'),
@@ -82,6 +82,8 @@ function useTexts(data: ViewProps['data']) {
       case 'cli': return [t(item.level === 'free' ? 'For a message in the chat where you have chosen it, it uses its own tools and asks nobody.' : 'For a message in the chat, it uses its own tools and checks itself what is safe.')]
       case 'models': return [t(item.auto ? 'Auto may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (item.models ?? []).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]
       case 'capture': return [t('Solum keeps pictures and text of the window in front, unless you pause it.')]
+      case 'meetings': return item.id !== 'meetings:notice' ? [t('A meeting that you record has the sound of the call app too.')]
+        : [t('Solum looks whether a call app uses the microphone, and offers to record.'), ...(item.name ? [t('It records calls of these without asking: {apps}', { apps: item.name })] : [])]
       case 'backup': return [t(item.encrypted ? 'A copy of the whole workspace goes to this folder by itself, encrypted.' : 'A copy of the whole workspace goes to this folder by itself, without encryption.')]
       case 'sync': return [t('Your records and chats go to this folder by themselves, encrypted, and those of your other devices come from there.')]
       case 'rule': return [`${t(WHO[item.subject!])} · ${t(MAY[item.capability!])}`, ...(item.place === '*' ? [t('Without a limit')] : [])]
@@ -149,7 +151,7 @@ function History({ changes, texts: { t, title, changeName, time } }: { changes: 
     if (capability === 'change_solum') return `${agentWords(t, subject.split(':')[1] as keyof typeof AGENT_WAYS, name)} ${changeName(target)}`
     if (capability === 'device_right') return t('{name} may: {what}', { name, what: Object.hasOwn(RIGHTS, target ?? '') ? t(RIGHTS[target as keyof typeof RIGHTS]) : target ?? '' })
     if (capability) return [name, t(MAY[capability]), target === '*' ? t('Without a limit') : target].filter(Boolean).join(' · ')
-    const kind = subject.split(':', 1)[0]!, known = Object.hasOwn(TITLES, kind) ? title({ kind: kind as Kind, name: '' }) : ''
+    const kind = subject.split(':', 1)[0]!, known = kind === 'meetings' || Object.hasOwn(TITLES, kind) ? title({ id: subject, kind: kind as Kind, name: '' }) : ''
     return [known, name].filter(Boolean).join(': ')
   }
   return <Disclosure title={t('What was allowed, refused, taken back and used')} onOpen={setOpen}>

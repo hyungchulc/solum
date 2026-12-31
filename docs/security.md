@@ -210,6 +210,14 @@ Only the Mac app can do it, and only after the user has switched it on there. Th
 - **The permission is wider than the recording.** macOS gives "Screen Recording" to Solum and everything that Solum starts. While it is given, a tool server, a plugin or the program of a model could take pictures of the screen by itself, without this switch. Take the permission back in the System Settings if you do not want that.
 - **What a build without a paid signature cannot prove:** who made its files. The helper checks where it is and who started it. A changed copy of the app has no permission, since macOS ties that to the code that you allowed, and asks again after each new ad-hoc build. A program that may write into the installed app can change it, as with every app that is not sealed by a signature that macOS enforces.
 
+## Calls and the sound of the others
+
+Only the Mac app can do it, and each part needs a yes of its own. The whole chain is in [Meetings by themselves](meeting-automation.md#calls-on-a-mac-13).
+
+- **Noticing a call hears nothing.** Solum looks which known call apps have the microphone open. What it finds is in the memory of solumd only, and in no log.
+- **A recording without a press** needs the name of the app, chosen before, no exclusion, no incognito session and a screen that is not locked. All of it is looked at again when it begins, and it is always in the bar and in the menu bar.
+- **The sound of the others** is that of the one call app, only while a recording is made. It is in the recording and nowhere else. The permission of macOS for it is the wide one that is described above.
+
 ## Changes by the assistant and by agents
 
 - **Who can ask for one.** In the Home chat, a planner that has read earlier messages or records can only suggest that the user asks for a change. A second request then decides, and it gets the current message and the time, nothing else. So a note, a page, a tool or an earlier answer cannot ask for one. The title has to be in the message word for word, and Solum looks the record up itself: when none or several fit, nothing is changed. Nothing is deleted this way.
