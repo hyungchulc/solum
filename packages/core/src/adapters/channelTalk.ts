@@ -26,12 +26,31 @@ const AGAIN_MS = 5_000, FREE_AGAIN_MS = 60 * 60_000;
 const plain = (text: string) => text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const cut = (text: string) => text.length <= MOST_SIDE ? text : `${text.slice(0, MOST_SIDE / 2)}\n…\n${text.slice(-MOST_SIDE / 2)}`;
 
+/** The last turns, of one chat or of all chats that the user has put together. */
+export class ChatTurns {
+  private turns: EarlierTurn[] = [];
+
+  /** Oldest first. */
+  earlier(now: number): EarlierTurn[] {
+    this.turns = this.turns.filter(({ at }) => now - at < TURN_MS && at - now < TURN_MS).slice(-MOST_TURNS);
+    const size = () => this.turns.reduce((sum, { asked, answered }) => sum + asked.length + answered.length, 0);
+    while (size() > MOST_CHARS) this.turns.shift();
+    return [...this.turns];
+  }
+
+  add({ asked, answered, ...turn }: EarlierTurn) {
+    this.turns.push({ ...turn, asked: cut(asked), answered: cut(answered) });
+    this.earlier(turn.at);
+  }
+}
+
 /**
  * What Solum remembers of one chat for as long as one consent lasts: the last turns, and what tells a person from a program that
  * answers whatever Solum says. Nothing of it is ever stored, so after a restart there is none of it.
  */
 export class ChannelTalk {
-  private turns: EarlierTurn[] = [];
+  /** Those of this chat alone, or the ones that it shares. */
+  turns = new ChatTurns();
   /** The last texts of both sides without signs and spaces, to know them again. */
   private solum: string[] = [];
   private person: string[] = [];
@@ -46,19 +65,6 @@ export class ChannelTalk {
   /** `consent` is the one that all of this belongs to. `fixed` are sentences that Solum may have said before it was started. */
   constructor(readonly consent: string, fixed: readonly string[] = []) {
     this.fixed = fixed.map(plain);
-  }
-
-  /** Oldest first. */
-  earlier(now: number): EarlierTurn[] {
-    this.turns = this.turns.filter(({ at }) => now - at < TURN_MS && at - now < TURN_MS).slice(-MOST_TURNS);
-    const size = () => this.turns.reduce((sum, { asked, answered }) => sum + asked.length + answered.length, 0);
-    while (size() > MOST_CHARS) this.turns.shift();
-    return [...this.turns];
-  }
-
-  add({ asked, answered, ...turn }: EarlierTurn) {
-    this.turns.push({ ...turn, asked: cut(asked), answered: cut(answered) });
-    this.earlier(turn.at);
   }
 
   hold(messages: readonly ChannelMessage[]) {

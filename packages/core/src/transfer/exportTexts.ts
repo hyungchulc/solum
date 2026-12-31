@@ -55,9 +55,9 @@ Solum 없이도 읽을 수 있습니다. 글은 Markdown, 나머지는 JSON이�
 
 \`data\`에는 \`records\`(캡처 포함), \`record-links\`, \`record-history\`, \`trash\`, \`attachments\`(어느 파일이 어디에 속하는지), \`chats\`, \`chat-messages\`, \`meetings\`, \`settings\`, \`rules\`, \`saved-views\`, \`jobs\`, \`job-runs\`, \`usage\`, \`audit-log\`, \`what-left-this-computer\` 등이 있습니다.
 
-메모를 Solum으로 다시 가져오려면 One DB에서 \`notes\` 폴더를 가져오십시오. 작업 공간 전체를 옮기려면 백업을 사용하십시오.
+메모를 Solum으로 다시 가져오려면 One DB에서 \`notes\` 폴더를 가져오세요. 작업 공간 전체를 옮기려면 백업을 사용하세요.
 
-여기에 없는 것: 메신저와 도구 서버의 비밀번호, 토큰, 키, 그리고 그런 값이 들어 있을 수 있는 도구 서버의 주소와 명령입니다. 다시 연결하십시오. 암호화된 백업의 잠긴 키도 여기에 없습니다. 백업마다 자체 키가 들어 있습니다. 도구, 스킬, 커넥터, 에이전트에 허용한 내용도 없습니다. 허용은 허용한 작업 공간에서만 유효합니다.${elsewhere.length ? `
+여기에 없는 것: 메신저와 도구 서버의 비밀번호, 토큰, 키, 그리고 그런 값이 들어 있을 수 있는 도구 서버의 주소와 명령입니다. 다시 연결하세요. 암호화된 백업의 잠긴 키도 여기에 없습니다. 백업마다 자체 키가 들어 있습니다. 도구, 스킬, 커넥터, 에이전트에 허용한 내용도 없습니다. 허용은 허용한 작업 공간에서만 유효합니다.${elsewhere.length ? `
 
 다음 메모리 폴더는 다른 곳에 있어서 복사하지 않았습니다.
 
@@ -242,6 +242,31 @@ Um deine Notizen zurück nach Solum zu holen, importiere den Ordner \`notes\` in
 Nicht dabei sind Passwörter, Tokens und Schlüssel von Messengern und Werkzeugservern sowie Adressen und Befehle von Werkzeugservern, die so etwas enthalten können. Verbinde sie neu. Auch der gesperrte Schlüssel verschlüsselter Backups fehlt: Jedes Backup hat seinen eigenen. Was du Werkzeugen, Skills, Konnektoren und Agenten erlaubt hast, ist ebenfalls nicht dabei: Eine Erlaubnis gilt nur in dem Arbeitsbereich, in dem du sie gegeben hast.${elsewhere.length ? `
 
 Diese Gedächtnisordner liegen woanders und wurden nicht kopiert:
+
+${elsewhere.join("\n")}` : ""}
+`,
+  },  sv: {
+    you: "Du", files: "Filer", sources: "Källor", tools: "Verktyg", unfinished: "Svaret är inte fullständigt.",
+    readme: ({ date, elsewhere }) => `# Allt från Solum, ${date}
+
+Mappen är inte krypterad. Alla som kan öppna den kan läsa allt i den.
+
+Du kan läsa den utan Solum: texter är Markdown, allt annat är JSON och dina filer är som de var.
+
+- \`notes/records\`: alla anteckningar, uppgifter, händelser, projekt och möten, var och en med sina fält överst. Ett mötes sammanfattning och transkription finns i dess text. Filer och inspelningar finns i \`notes/attachments\`.
+- \`chats\`: alla chattar.
+- \`memory\`: sidorna i dina minnen.
+- \`files\`: filer från skärmbilder, från chattar och från allt som ligger i papperskorgen.
+- \`data\`: allt som JSON. I en lista är varje rad en post. ID:n leder från en fil till en annan.
+- \`manifest.json\`: alla filer med storlek och SHA-256, och vad som saknas här och varför.
+
+I \`data\` finns bland annat: \`records\` (även skärmbilder), \`record-links\`, \`record-history\`, \`trash\`, \`attachments\` (vilken fil som hör till vad), \`chats\`, \`chat-messages\`, \`meetings\`, \`settings\`, \`rules\`, \`saved-views\`, \`jobs\`, \`job-runs\`, \`usage\`, \`audit-log\` och \`what-left-this-computer\`.
+
+För att få tillbaka dina anteckningar till Solum importerar du mappen \`notes\` till One DB. För en hel arbetsyta använder du en säkerhetskopia.
+
+Lösenord, token och nycklar till meddelandetjänster och verktygsservrar finns inte med, och inte heller verktygsservrarnas adresser och kommandon, som kan innehålla sådant. Anslut dem igen. Den låsta nyckeln till krypterade säkerhetskopior saknas också: varje säkerhetskopia har sin egen. Det du har tillåtit verktyg, färdigheter, kopplingar och agenter finns inte heller med: ett tillstånd gäller bara i arbetsytan där du gav det.${elsewhere.length ? `
+
+De här minnesmapparna ligger någon annanstans och kopierades inte:
 
 ${elsewhere.join("\n")}` : ""}
 `,

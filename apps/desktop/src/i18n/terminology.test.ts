@@ -65,6 +65,14 @@ describe('terminology consistency', () => {
     }
   })
 
+  it('speaks to a person: one way of asking in Korean, and no name of a program behind Solum', () => {
+    // What an answer in the chat says, and what a person says with a button, may be less formal.
+    expect(Object.entries(ko).filter(([, value]) => /십시오/.test(value)).map(([key]) => key)).toEqual([])
+    // Two texts for somebody who runs Solum from its source.
+    const developer = new Set(['Check that solumd is running at {endpoint}.', 'To change it, restart solumd with SOLUM_WORKSPACE_DIR set to your folder.'])
+    for (const catalog of [en, ko, ja] as Catalog[]) expect(Object.entries(catalog).filter(([key, value]) => /solumd|daemon|데몬|デーモン/i.test(value) && !developer.has(key)).map(([key]) => key)).toEqual([])
+  })
+
   it('uses the Korean product name 메모리 포레스트 and keeps Agent Memory Forest in English', () => {
     expect(Object.entries(ko).filter(([, value]) => /(?<!Agent )Memory Forest/.test(value)).map(([key]) => key)).toEqual([])
     expect(ko['Memory Forest']).toBe('메모리 포레스트')

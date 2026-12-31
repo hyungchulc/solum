@@ -82,6 +82,7 @@ fn copy(language: &str) -> [&'static str; 4] {
         "pt-BR" => ["Permitir que o Solum use o microfone?", "Só para o que você iniciar, como gravar uma reunião. O som fica neste computador, a menos que você o envie. Se permitir, o Solum não pergunta de novo até ser encerrado.", "Não permitir", "Permitir"],
         "fr" => ["Autoriser Solum à utiliser le microphone ?", "Seulement pour ce que vous lancez vous-même, comme l’enregistrement d’une réunion. Le son reste sur cet ordinateur, sauf si vous l’envoyez. Si vous autorisez, Solum ne redemande pas avant d’être quitté.", "Ne pas autoriser", "Autoriser"],
         "de" => ["Darf Solum das Mikrofon benutzen?", "Nur für das, was du selbst startest, etwa die Aufnahme einer Besprechung. Der Ton bleibt auf diesem Computer, außer du verschickst ihn. Nach einem Ja fragt Solum erst nach dem nächsten Start wieder.", "Nicht erlauben", "Erlauben"],
+        "sv" => ["Får Solum använda mikrofonen?", "Bara för det du själv startar, till exempel att spela in ett möte. Ljudet stannar på den här datorn om du inte skickar det. Efter ett ja frågar Solum inte igen förrän appen har avslutats.", "Tillåt inte", "Tillåt"],
         _ => ["Let Solum use the microphone?", "Only for what you start yourself, such as recording a meeting. The sound stays on this computer unless you send it. After a yes, Solum does not ask again until it is quit.", "Don’t allow", "Allow"],
     }
 }
@@ -235,7 +236,7 @@ mod tests {
     fn the_question_is_in_each_language_and_in_english_otherwise() {
         let mut titles = std::collections::HashSet::new();
         for language in [
-            "en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de",
+            "en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de", "sv",
         ] {
             let [title, detail, no, yes] = copy(language);
             assert!(
