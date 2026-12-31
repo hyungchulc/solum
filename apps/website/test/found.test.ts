@@ -5,9 +5,9 @@ import { COMPARE_CHECKED, COMPARE_SOURCES } from "../src/compareSources";
 import { CRAWLERS, robotsTxt } from "../src/crawlers";
 import { dict, localePath, locales, type Locale } from "../src/i18n";
 import { llmsTxt } from "../src/llms";
-import { breadcrumb, faqPage, organization, software } from "../src/schema";
+import { breadcrumb, breadcrumbTrail, faqPage, organization, software } from "../src/schema";
 import { SITE_URL } from "../src/site.config.mjs";
-import { PAGE_PATHS, pageUrl, sitemapXml, type PagePath } from "../src/sitePages";
+import { DOC_PAGES, docPath, PAGE_PATHS, pageUrl, sitemapXml, type PagePath } from "../src/sitePages";
 
 const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&#34;").replace(/'/g, "&#39;").replace(/</g, "&lt;");
 /** A page as the build writes it: escaped text, a no-break space before the last word, one h1. */
@@ -28,6 +28,13 @@ function site() {
     put("/privacy/", t.meta.privacyTitle, [], [breadcrumb(locale, "/privacy/", t.meta.privacyTitle)]);
     put("/license/", t.meta.licenseTitle, [], [breadcrumb(locale, "/license/", t.meta.licenseTitle)]);
     put("/faq/", t.meta.faqTitle, t.faq.items.flatMap((i) => [i.q, ...i.a]), [faqPage(locale), breadcrumb(locale, "/faq/", t.meta.faqTitle)]);
+    put("/docs/", t.docs.indexTitle, [t.docs.indexLead], [breadcrumbTrail(locale, [["/docs/", t.docs.navTitle]])]);
+    for (const page of DOC_PAGES) {
+      const guidePath = docPath(page);
+      const guide = t.docs.pages[page];
+      put(guidePath, guide.title, [guide.lead], [breadcrumbTrail(locale, [["/docs/", t.docs.navTitle], [guidePath, guide.title]])]);
+    }
+    put("/changelog/", t.changelog.title, [t.changelog.lead], [breadcrumb(locale, "/changelog/", t.changelog.title)]);
     const faq = `${localePath(locale, "/faq/").slice(1)}index.html`;
     files.set(faq, files.get(faq)!.replace("<h1>", '<h1 id="what">'));
   }
@@ -113,7 +120,11 @@ describe("the texts", () => {
   it("have a page for every address, in both languages", () => {
     for (const path of PAGE_PATHS) {
       const name = path === "/" ? "index" : path.slice(1, -1);
-      for (const dir of ["", "ko/"]) expect(existsSync(new URL(`../src/pages/${dir}${name}.astro`, import.meta.url)), dir + name).toBe(true);
+      for (const dir of ["", "ko/"]) {
+        const flat = existsSync(new URL(`../src/pages/${dir}${name}.astro`, import.meta.url));
+        const nested = existsSync(new URL(`../src/pages/${dir}${name}/index.astro`, import.meta.url));
+        expect(flat || nested, dir + name).toBe(true);
+      }
     }
   });
 

@@ -117,7 +117,7 @@ it("proposes the job that the user asks for, saves it only with a yes to exactly
   await vi.waitFor(async () => expect(await runs(id)).toHaveLength(1), { timeout: 15_000, interval: 100 });
   const [run] = await runs(id);
   expect(run).toMatchObject({ status: "ok", jobName: "오늘 일정 정리" });
-  expect(asked().at(-1)).toContain('"title":"치과","status":"inbox","starts":"2026-12-31 15:00"');
+  expect(asked().at(-1)).toContain('"title":"치과","facts":"status: open, starts 2026-12-31 15:00 (Asia/Seoul, UTC+09:00)"');
   expect((await call("GET", "/api/records")).data.records.find((record: any) => record.id === run.metrics.noteId)).toMatchObject({ type: "note", title: "오늘 일정 정리 · 2026-12-31 08:00", body: "# Today\nNothing but the dentist." });
   expect((await call("GET", "/api/notices")).data.notices).toMatchObject([{ kind: "job_done", noteId: run.metrics.noteId, seen: false }]);
 
