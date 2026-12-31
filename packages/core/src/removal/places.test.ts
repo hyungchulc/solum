@@ -320,6 +320,10 @@ describe("what the user has connected", () => {
       db.setSetting("memory.plugins", { box: dir });
       expect((await free()).includes(stays), stays).toBe(false);
     }
+    // The notes of one that comes with Solum, whose folder is behind its name.
+    db.setSetting("memory.plugins", { box: `solum:memory-plugin-markdown#${join(cache(), "notes")}` });
+    expect(await free()).toEqual(["workspace", "backups"]);
+    expect((await look()).places.filter(({ kind }) => kind === "plugin")).toMatchObject([{ path: join(cache(), "notes"), owner: "yours", items: [] }]);
     // All that is in a folder of the user's stays, too.
     db.setSetting("memory.plugins", { box: base });
     expect(await free()).toEqual([]);
@@ -607,7 +611,7 @@ describe("what this list goes by", () => {
       // The remaining crates buffer/parse messages, drive one direct HTTP/1 loopback stream, bound its lifetime, or parse a URL.
       // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
       "bytes", "base64", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
-      // Not on Windows. libc reads the effective account name only (getpwuid_r/geteuid).
+      // Not on Windows. libc reads the effective account name (getpwuid_r/geteuid), and on a Mac which program has started this one (getppid/proc_pidpath).
       "libc",
       // On Linux the window's own toolkit draws the question before a link opens or a file is saved, and asks the desktop to open the link. It was already in the lock file through tauri, and is in-process UI only.
       "gtk",
@@ -634,6 +638,9 @@ describe("what this list goes by", () => {
       // What another program could do to the new app while it waits.
       "fs::read_to_string", "fs::write", "fs::write", "fs::rename", "fs::symlink", "fs::remove_dir_all", "fs::read",
       "fs::write", "fs::remove_dir_all", "fs::write",
+    ]], ["apple_calendar.rs", [
+      // Only a test: a made-up bundle in the temp folder, for who gets an answer. Production resolves two paths and asks whether one is a file.
+      "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::remove_dir_all",
     ]], ["autostart.rs", [
       // Launch at login on Linux: one file in the `autostart` folder of the user's settings, only while its switch is on, and gone with it. Test fixtures after that.
       "fs,", "fs::OpenOptionsExt", "fs::File", "fs::remove_file", "fs::create_dir_all", "fs::OpenOptions", "fs::rename", "fs::remove_file",
@@ -697,7 +704,9 @@ describe("what this list goes by", () => {
       return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual([
       // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program. The same for Windows' session.
-      "app_update.rs", "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
+      "app_update.rs",
+      // For Calendar and Reminders of a Mac: solumd is told in its environment which program it can ask. A stand-in command in the test, and the number of the process in its folder.
+      "apple_calendar.rs", "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
     ]);
   });
 });

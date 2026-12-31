@@ -1,9 +1,9 @@
 /* Why Solum asks for a permission, in the words of Info.plist. Machine translated. */
 "NSContactsUsageDescription" = "Solum busca personas en tus contactos solo cuando se lo pides. No cambia nada allí, y no guarda ni envía nada de ello.";
-"NSCalendarsUsageDescription" = "Solum puede preparar una conexión local con Calendario cuando tú lo elijas. Este paso de la configuración no lee ni envía eventos.";
-"NSCalendarsFullAccessUsageDescription" = "Apple exige acceso completo a Calendario para leer eventos. Este paso de la configuración no lee, cambia ni envía eventos.";
-"NSRemindersUsageDescription" = "Solum puede preparar una conexión local con Recordatorios cuando tú lo elijas. Este paso de la configuración no lee ni envía recordatorios.";
-"NSRemindersFullAccessUsageDescription" = "Apple exige acceso completo a Recordatorios. Este paso de la configuración no lee, cambia ni envía recordatorios.";
+"NSCalendarsUsageDescription" = "Solum lee los calendarios que elijas, para que sus eventos aparezcan junto a tus tareas. Solo cambia un evento donde tú lo actives.";
+"NSCalendarsFullAccessUsageDescription" = "Solum lee los calendarios que elijas, para que sus eventos aparezcan junto a tus tareas. Solo cambia un evento donde tú lo actives. Apple tiene un único permiso para ambas cosas.";
+"NSRemindersUsageDescription" = "Solum lee las listas que elijas, para que tus recordatorios aparezcan junto a tus tareas. Solo cambia un recordatorio donde tú lo actives.";
+"NSRemindersFullAccessUsageDescription" = "Solum lee las listas que elijas, para que tus recordatorios aparezcan junto a tus tareas. Solo cambia un recordatorio donde tú lo actives. Apple tiene un único permiso para ambas cosas.";
 "NSLocationUsageDescription" = "Solum busca dónde estás una sola vez, cuando pulsas el botón para ello o cuando un chat con una IA lo necesita y tú lo has activado. No se guarda, y ninguna IA lo recibe antes de que digas que sí a ese mensaje.";
 "NSLocationWhenInUseUsageDescription" = "Solum busca dónde estás una sola vez, cuando pulsas el botón para ello o cuando un chat con una IA lo necesita y tú lo has activado. No se guarda, y ninguna IA lo recibe antes de que digas que sí a ese mensaje.";
 "NSPhotoLibraryUsageDescription" = "Solum puede preparar una conexión opcional con Fotos cuando tú lo elijas. Este paso de la configuración no lee, cambia ni envía fotos.";

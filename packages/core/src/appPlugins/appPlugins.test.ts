@@ -7,6 +7,7 @@ import { OneDb } from "../db/oneDb.js";
 import { beginIncognito, endIncognito } from "../incognito/session.js";
 import { setSafeMode } from "../recovery/recovery.js";
 import { textOf } from "../texts.js";
+import { INCLUDED_PLUGINS } from "../includedPlugins.js";
 import { AppPlugins, StaleAppPluginError } from "./appPlugins.js";
 import { switchOffRestoredPlugins } from "./note.js";
 import { readPlugin } from "./folder.js";
@@ -428,4 +429,65 @@ describe("what a plugin wants to show", () => {
     [{ blocks: [{ type: "form", id: "f", submit: "Go", fields: [{ name: "p", label: "P", type: "password" }] }] }],
     [{ blocks: [{ type: "form", id: "f", submit: "Go", fields: [{ name: "__proto__", label: "P", type: "text" }] }] }],
   ])("is refused when it is something else (%#)", (view) => { expect(() => checkView(view)).toThrow(); });
+});
+
+describe("a plugin that comes with Solum", () => {
+  let before: typeof INCLUDED_PLUGINS;
+  beforeEach(() => { before = { ...INCLUDED_PLUGINS }; });
+  afterEach(() => { Object.assign(INCLUDED_PLUGINS, before); });
+  /** An installed Solum at this place, with one plugin. */
+  function install(place: string, version: string, more: object = {}) {
+    const folder = join(root, place, "mine");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "solum-plugin.json"), JSON.stringify(manifest({ version, ...more })));
+    writeFileSync(join(folder, "index.mjs"), `export default { commands: { go: () => ({ message: ${JSON.stringify(version)} }) } };`);
+    Object.assign(INCLUDED_PLUGINS, { root: join(root, place), app: ["mine", "not-there"] });
+    return folder;
+  }
+  const go = async () => (await plugins.runCommand("test", "go"))!.outcome;
+
+  it("is offered until it is added, needs the usual yes, and goes with the app to another place and version", async () => {
+    const folder = install("app", "1");
+    expect(await plugins.offers()).toEqual([{ id: "test", name: "Test", description: "", dir: folder }]);
+    expect(plugins.known()).toEqual([]);
+    expect(await yes(folder)).toMatchObject({ enabled: true, included: true, dir: folder });
+    expect(await plugins.offers()).toEqual([]);
+    expect(db.sqlite.prepare("SELECT dir FROM app_plugins").get()).toEqual({ dir: "solum:mine" });
+    expect(await go()).toEqual({ message: "1" });
+
+    plugins.setPermission("test", "records.create", false);
+    const moved = install("app 2", "2", { permissions: ["records.create"] });
+    rmSync(join(root, "app"), { recursive: true });
+    expect(await go()).toEqual({ message: "2" });
+    expect(plugins.get("test")).toMatchObject({ enabled: true, version: "2", dir: moved, permissions: [{ name: "records.create", allowed: false }] });
+    expect(db.listAudit().map(({ target }) => target)).toContain("update the app plugin test with Solum");
+    // One that is off stays off, and has the new files when it is switched on.
+    await plugins.setEnabled("test", false);
+    install("app 2", "3", { permissions: ["records.create"] });
+    expect(await plugins.list()).toMatchObject([{ enabled: false, unread: false, version: "3" }]);
+
+    // More than the yes was for needs another one.
+    await plugins.setEnabled("test", true);
+    install("app 2", "4", { permissions: ["records.create", "records.search"] });
+    expect((await problem(go())).message).toContain("have changed, so it is off");
+    expect(plugins.get("test")).toMatchObject({ enabled: false, unread: true, version: "3" });
+    // A yes that is gone does not come back with files that ask for less.
+    install("app 2", "5", { permissions: ["records.create"] });
+    expect((await problem(go())).message).toBe("This plugin is off.");
+    // A Solum without it runs nothing, and says why.
+    await yes(moved);
+    Object.assign(INCLUDED_PLUGINS, { app: [] });
+    expect(await plugins.list()).toMatchObject([{ enabled: false, note: { text: { key: expect.stringContaining("cannot be used any more") } } }]);
+  });
+
+  it("never takes the place of a copy that the user has changed, and a change of a copy still needs a yes", async () => {
+    const folder = install("app", "1");
+    write("return { message: 'mine' };");
+    expect(await yes()).toMatchObject({ enabled: true, dir });
+    expect(plugins.get("test")!.included).toBeUndefined();
+    expect(await plugins.offers()).toEqual([]);
+    expect((await problem(plugins.preview(folder))).message).toContain("from another folder already");
+    write("return { message: 'other' };");
+    expect((await problem(go())).message).toContain("have changed, so it is off");
+  });
 });
