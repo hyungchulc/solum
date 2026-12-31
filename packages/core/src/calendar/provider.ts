@@ -13,6 +13,8 @@ export class CalendarError extends McpError {
   waitMs?: number;
   /** What the server answered, when it did. */
   status?: number;
+  /** Nothing was begun, because the server's own form of this change would lose something. */
+  cannot?: true;
 }
 
 export interface FoundCalendar {
@@ -51,7 +53,10 @@ export interface CalendarServer extends CalendarProvider {
   files(calendar: string, asked: readonly string[], signal: AbortSignal): Promise<Map<string, { etag?: string; text: string } | null>>;
   standing(calendar: string, signal: AbortSignal): Promise<{ mark?: string; readonly?: boolean }>;
   tasks(calendar: string, signal: AbortSignal): Promise<{ href: string; etag?: string; text?: string }[]>;
-  write(calendar: string, path: string, text: string, etag: string | null, signal: AbortSignal): Promise<string | undefined>;
+  /** `from`: the new one is the second half of the row at that path, and is to be as that is wherever its text does not say otherwise. */
+  write(calendar: string, path: string, text: string, etag: string | null, signal: AbortSignal, from?: string): Promise<string | undefined>;
+  /** Where one change can take several requests: whether what was found is on the way from one text to the other, so that writing the second one goes on with it. */
+  halfway?(found: string, before: string | undefined, after: string): boolean;
   erase(calendar: string, path: string, etag: string, signal: AbortSignal): Promise<void>;
 }
 export const isServer = (provider: CalendarProvider): provider is CalendarServer => "write" in provider;

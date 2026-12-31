@@ -2,7 +2,8 @@
 export { IcsParseError, parseIcs } from "./ics.js";
 export type { IcsCalendar, IcsDateTime, IcsEvent, IcsTodo, SkippedEvent } from "./ics.js";
 export * from "./calendars.js";
-export type { TaskListChange, TaskListInfo, TaskPlace } from "./taskLists.js";
+export { taskPlaceOf } from "./taskLists.js";
+export type { CalendarTaskFacts, TaskListChange, TaskListInfo, TaskPlace } from "./taskLists.js";
 export type { EventWritingChange, EventWritingInfo } from "./eventWriting.js";
 export * from "./repeat.js";
 export { eventPlace } from "./eventChanges.js";
