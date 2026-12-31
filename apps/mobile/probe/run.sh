@@ -68,15 +68,18 @@ flow 7-ended '- stopApp
 - takeScreenshot: 9-ended'
 if [ "$system" = ios ]; then
   xcrun simctl ui booted appearance dark; xcrun simctl ui booted content_size accessibility-extra-large
-  xcrun simctl terminate booted dev.solum.phone; xcrun simctl launch booted dev.solum.phone -AppleLanguages '(ko)' -AppleLocale ko_KR; sleep 5; xcrun simctl io booted screenshot "$out/10-ko-dark-large.png"
+  xcrun simctl terminate booted dev.solum.phone; device=$(xcrun simctl list devices booted -j | grep -o '"udid" : "[^"]*"' | head -1 | cut -d'"' -f4)
+  xcrun simctl spawn booted defaults write "Apple Global Domain" AppleLanguages -array ko-KR; xcrun simctl spawn booted defaults write "Apple Global Domain" AppleLocale ko_KR
+  xcrun simctl shutdown "$device"; xcrun simctl boot "$device"; xcrun simctl bootstatus "$device" | tail -1
+  xcrun simctl launch booted dev.solum.phone; sleep 8; xcrun simctl io booted screenshot "$out/10-ko-dark-large.png"
 else
   adb shell cmd uimode night yes; adb shell settings put system font_scale 1.8; adb shell am force-stop dev.solum.phone
   adb shell cmd locale set-app-locales dev.solum.phone --locales ko-KR; adb shell am start -W dev.solum.phone/.MainActivity; sleep 6; adb exec-out screencap -p > "$out/10-ko-dark-large.png"
   adb logcat -d | grep -iE "solum_device_|solum_pair_|In a tunnel|herons" | head -5
 fi
-cd "$out"; for p in $(find . -name "*.png" | sort); do
-  small=/tmp/$(basename "$p" .png).jpg
+IFS=$'\n'; for p in $(find "$out" "$HOME/.maestro/tests" -name "*.png" | sort); do
+  name=$(basename "$p" .png | tr -cd 'A-Za-z0-9.-'); small=/tmp/$name.jpg
   if [ "$system" = ios ]; then sips -Z 760 -s format jpeg -s formatOptions 45 "$p" --out "$small" > /dev/null; else convert "$p" -resize x760 -quality 45 "$small"; fi
-  echo "PIC $(basename "$p") $(base64 < "$small" | tr -d '\n')"
+  echo "PIC $name $(base64 < "$small" | tr -d '\n')"
 done
 exit $failed
