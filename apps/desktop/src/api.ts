@@ -35,6 +35,8 @@ import type {
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
 import type { RecordTaskRoutingDecision } from '../../../packages/core/src/db/taskRoutingStore'
+import type { RecordWork, StartPlan } from '../../../packages/core/src/scheduler/recordStart'
+export type { RecordWork, StartPlan }
 import type { TaskExecutionTargetSpec } from '../../../packages/core/src/db/taskRouting'
 import type { RepeatScope, TaskRepeat } from '../../../packages/core/src/calendar/repeat'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
@@ -821,6 +823,12 @@ export const api = {
   /** Waits until there is more than `after`, for 20 seconds at most. */
   homeLive: (turn:string,after:number,signal?:AbortSignal) => request<HomeLive>('home/live?'+new URLSearchParams({turn,after:String(after)}),'GET',undefined,signal,ASKED),
   taskRun: (runId:string,signal?:AbortSignal) => request<{run:import('../../../packages/core/src/scheduler/taskAdmission').TaskAdmission;dispatch:import('../../../packages/core/src/scheduler/taskDispatch').DispatchSnapshot;start:string;payloads:import('../../../packages/core/src/scheduler/taskModelAdapter').TaskModelPayload[];answer?:TaskAnswerView;reconciliation?:TaskReconciliationPreview;startBlocker?:'budget_configuration_invalid'|'monthly_budget_insufficient'|'token_budget_insufficient'|'other_running_or_uncertain'|'policy_changed';workerSummary?:{planned:number;notStarted:number;queued:number;claimed:number;sending:number;succeeded:number;failed:number;held:number;cancelled:number;uncertain:number}}>('task-runs/'+id(runId),'GET',undefined,signal,ASKED),
+  recordWork: async (key:string,signal?:AbortSignal) => (await request<{work:RecordWork}>('task-runs/for/'+id(key),'GET',undefined,signal,ASKED)).work,
+  /** Starts nothing: a plan waits for its own yes. */
+  planRecordStart: async (key:string,model?:string) => (await request<{plan:StartPlan}>('task-runs/for/'+id(key)+'/plan','POST',{...(model&&{model})},undefined,ASKED)).plan,
+  /** Ends a plan that nobody has said yes to. One that has started goes on. */
+  dropRecordPlan: async (key:string) => (await request<{work:RecordWork}>('task-runs/for/'+id(key)+'/plan','DELETE',undefined,undefined,ASKED)).work,
+  giveRecordToAgent: async (key:string,agent:string,digest:string) => (await request<{work:RecordWork}>('task-runs/for/'+id(key)+'/agent','POST',{agent,digest},undefined,ASKED)).work,
   taskReconciliationBlockers: (signal?:AbortSignal) => request<TaskReconciliationBlockers>('task-runs/reconciliation','GET',undefined,signal,ASKED),
   reconcileTaskRun: (runId:string,receiptDigest:string,acknowledgesPossibleDelivery:true) => request<{reconciliation:TaskReconciliationPreview}>('task-runs/'+id(runId)+'/reconcile','POST',{receiptDigest,acknowledgesPossibleDelivery},undefined,ASKED),
   startTaskRun: (runId:string,payloadDigests:string[],acceptsSoftBudget:boolean) => request<unknown>('task-runs/'+id(runId)+'/start','POST',{payloadDigests,acceptsSoftBudget},undefined,ASKED),
