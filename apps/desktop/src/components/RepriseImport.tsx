@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpFromLine, Monitor, Search } from 'lucide-react'
-import type { RepriseImportState, RepriseMigrationReport, RepriseSize } from '../../../../packages/core/src/types'
+import type { RepriseFramesSize, RepriseImportState, RepriseMigrationReport, RepriseSize } from '../../../../packages/core/src/types'
 import { useI18n } from '../i18n'
 import { errorText } from '../i18n/said'
 import { useApi } from '../workspace'
@@ -21,7 +21,7 @@ function Counts({ report, problems }: { report: RepriseMigrationReport; problems
   ] as const
   return <>
     <p>{counts.map(([label, count]) => t(label) + ': ' + number.format(count)).join(' · ')}{!!report.bytes && ' · ' + formatBytes(locale, report.bytes)}</p>
-    {!!report.inMovies && <p>{t('{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.', { count: number.format(report.inMovies) })}</p>}
+    {!!report.inMovies && <p>{t('{count} older pictures are only in the movies that Reprise makes to save room, so only their text came. Keep the folder of Reprise.', { count: number.format(report.inMovies) })}</p>}
     {report.errors.map((message, index) => <p role="alert" key={index}>{message}</p>)}
     {problems > report.errors.length && <p>{t('And {count} more like these.', { count: number.format(problems - report.errors.length) })}</p>}
   </>
@@ -49,6 +49,53 @@ function Size({ size, withFiles }: { size: RepriseSize; withFiles: boolean }) {
   </div>
 }
 
+/** What came of the full-size pictures, each number only when there is one. */
+function FramesReport({ report, problems }: { report: RepriseMigrationReport; problems: number }) {
+  const { t, locale } = useI18n()
+  const number = new Intl.NumberFormat(locale)
+  return <>
+    <p>{t('Full-size pictures: {count}, {size}.', { count: number.format(report.pictures ?? 0), size: formatBytes(locale, report.bytes ?? 0) })}</p>
+    {!!report.filteredByExcludeApps && <p>{t('Left out because you exclude their app: {count}.', { count: number.format(report.filteredByExcludeApps) })}</p>}
+    {!!report.gone && <p>{t('Without their movie: {count}. It is not in the folder of Reprise any more. Reprise may have put them into another one. Import the library once more, then try again.', { count: number.format(report.gone) })}</p>}
+    {!!report.unread && <p role="alert">{t('Not readable: {count}. Their movie is damaged, or it does not have them. They keep what they had.', { count: number.format(report.unread) })}</p>}
+    {report.atLimit && <p>{t('It stopped at the size that you saw. Look again to bring the rest.')}</p>}
+    {problems > 0 && report.errors.map((message, index) => <p role="alert" key={index}>{message}</p>)}
+  </>
+}
+
+/** For the screens that Reprise has moved into movies. It uses the path and the key above, and keeps its own size to agree to. */
+function Frames({ here, sourcePath, recoveryKey, disabled, busy, run, started }: {
+  here: boolean; sourcePath: string; recoveryKey: string; disabled: boolean; busy: string; run: ReturnType<typeof useAction>['run']; started: (work: RepriseImportState) => void
+}) {
+  const api = useApi()
+  const { t, locale } = useI18n()
+  const [size, setSize] = useState<RepriseFramesSize>()
+  const number = new Intl.NumberFormat(locale), bytes = (value: number) => formatBytes(locale, value)
+  // What was shown is for this folder.
+  useEffect(() => setSize(undefined), [sourcePath])
+  const request = { sourcePath, ...(recoveryKey && { recoveryKey }) }
+  const fits = !!size && (size.freeBytes === null || size.needs <= size.freeBytes)
+  return <div className="rounded-lg p-3 bg-canvas space-y-2" role="group" aria-label={t('Full-size pictures of old screens')}>
+    <h3>{t('Full-size pictures of old screens')}</h3>
+    {!here ? <p>{t('Old screens have only a small picture here, or none. The full-size ones are in movies that only the Solum app on a Mac can read. Keep the folder of Reprise until you have brought them there.')}</p> : <>
+      <p className="muted">{t('Old screens have only a small picture here, or none, because Reprise moves the full-size ones into movies. Solum can bring them with the path and the recovery key above. As single pictures they take many times the room of the movies. While Solum reads a movie, a copy of it without encryption lies in your workspace, which only your account can open. It is removed right after.')}</p>
+      <div aria-live="polite" className="space-y-2">{size && <>
+        {size.gone > 0 && <p>{t('Without their movie: {count}. It is not in the folder of Reprise any more. Reprise may have put them into another one. Import the library once more, then try again.', { count: number.format(size.gone) })}</p>}
+        {!size.count ? !size.gone && <p>{t('All old screens have their full-size picture, or you have removed it.')}</p> : <>
+          <p>{t('Pictures: {count}, up to {size}, out of {movies} movies with {movieSize}. Solum has read a few to know this, and stops at that size.', { count: number.format(size.count), size: bytes(size.bytes), movies: number.format(size.movies.count), movieSize: bytes(size.movies.bytes) })}</p>
+          {size.freeBytes === null ? <p>{t('It needs up to {size}. How much is free on the drive of your workspace is not known.', { size: bytes(size.needs) })}</p>
+            : !fits ? <p role="alert">{t('It does not fit: it needs up to {size}, and only {free} are free on the drive of your workspace. Make room first.', { size: bytes(size.needs), free: bytes(size.freeBytes) })}</p>
+              : <p>{t('It needs up to {size}, and {free} are free on the drive of your workspace.', { size: bytes(size.needs), free: bytes(size.freeBytes) })}</p>}
+        </>}
+      </>}</div>
+      <div className="flex gap-3 items-center flex-wrap">
+        <button type="button" className="btn" disabled={disabled || !sourcePath} onClick={() => void run('frames-size', async () => { setSize(undefined); setSize(await api.repriseFramesSize(request)) })}><Search/>{t(busy === 'frames-size' ? 'Looking…' : 'See how much they are')}</button>
+        <button type="button" className="btn primary" disabled={disabled || !size?.count || !fits} onClick={() => void run('frames', async () => { const { bytes: atMost } = size!; setSize(undefined); started(await api.startRepriseFrames({ ...request, atMost })) })}><ArrowUpFromLine/>{t('Bring full-size pictures')}</button>
+      </div>
+    </>}
+  </div>
+}
+
 /** solumd does the work, so it goes on when this is closed, and is here again when it is opened. */
 export function RepriseImport({ refresh }: { refresh: ViewProps['refresh'] }) {
   const api = useApi()
@@ -58,6 +105,7 @@ export function RepriseImport({ refresh }: { refresh: ViewProps['refresh'] }) {
   const [work, setWork] = useState<RepriseImportState | null>(null)
   const [size, setSize] = useState<RepriseSize>()
   const [lost, setLost] = useState('')
+  const [frames, setFrames] = useState<{ left: boolean; here: boolean }>()
   const { busy, error, run } = useAction(refresh)
   const running = !!work?.running
 
@@ -80,6 +128,13 @@ export function RepriseImport({ refresh }: { refresh: ViewProps['refresh'] }) {
     return () => { live = false; clearTimeout(wait) }
     // One round for each import: it ends by itself, and `running` begins the next.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, running])
+
+  // An import can bring the first of them, and the last can have come.
+  useEffect(() => {
+    let live = true
+    if (!running) void api.repriseFrames().then(next => { if (live) setFrames(next) }, () => undefined)
+    return () => { live = false }
   }, [api, running])
 
   const measure = () => void run('size', async () => { setSize(undefined); setSize(await api.repriseSize(path.trim())) })
@@ -118,15 +173,16 @@ export function RepriseImport({ refresh }: { refresh: ViewProps['refresh'] }) {
       <div className="flex gap-3 items-center flex-wrap"><button type="button" className="btn primary" disabled={!!busy || running || !size} onClick={start}><ArrowUpFromLine/>{t(running || busy === 'import' ? 'Importing…' : 'Import')}</button>
         {!size && !running && <span className="muted">{t('See how much it is first.')}</span>}</div>
     </form>
+    {frames?.left && <Frames here={frames.here} sourcePath={path.trim()} recoveryKey={recoveryKey.trim()} disabled={!!busy || running} busy={busy} run={run} started={next => { setRecoveryKey(''); setSize(undefined); setWork(next) }}/>}
     {work && <div className="rounded-lg p-3 bg-canvas space-y-2">
       {running && <div className="flex gap-3 items-center">
         <progress className="flex-1" aria-label={t('Import from Reprise')} {...(work.step === 'reading' && work.report.total && { value: work.report.scanned, max: work.report.total })}/>
         <button type="button" className="btn" disabled={busy === 'stop'} onClick={() => run('stop', async () => setWork(await api.stopRepriseImport(work.id)))}>{t('Stop')}</button>
       </div>}
-      <p role="status">{t(running ? ({ opening: 'Opening the library…', reading: 'Bringing what is in it…', finishing: 'Making it ready for the search…' } as const)[work.step]
+      <p role="status">{t(work.what === 'frames' ? running ? 'Bringing full-size pictures…' : work.error !== undefined ? 'The full-size pictures could not all be brought.' : work.report.stopped ? 'It was stopped. What came stays, and you can go on later.' : 'This has ended.' : running ? ({ opening: 'Opening the library…', reading: 'Bringing what is in it…', finishing: 'Making it ready for the search…' } as const)[work.step]
         : work.error !== undefined ? 'The import has failed.' : work.report.stopped ? 'The import was stopped. Another one goes on from there.' : 'The import has ended.')}</p>
       {work.error !== undefined && <p role="alert">{errorText(work.error, work.errorText, locale)}</p>}
-      <Counts report={work.report} problems={work.problems}/>
+      {work.what === 'frames' ? <FramesReport report={work.report} problems={work.problems}/> : <Counts report={work.report} problems={work.problems}/>}
     </div>}
     <div className="flex gap-3 flex-wrap items-center">
       <button className="btn" disabled={!!busy || running} onClick={trySample}>{t(busy === 'sample' ? 'Importing…' : 'Try Sample Reprise Migration')}</button>
