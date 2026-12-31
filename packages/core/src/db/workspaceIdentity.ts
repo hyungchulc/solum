@@ -1,6 +1,7 @@
-import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
+import { replaceFileSync } from "../replaceFile.js";
 
 /**
  * The identity of this workspace kept beside the database, so a damaged solum.db (whose settings table cannot be read) can
@@ -39,7 +40,7 @@ export function pinWorkspaceIdentity(workspaceDir: string, workspaceId: string):
     writeFileSync(tmp, JSON.stringify(identity) + "\n", { flag: "wx", mode: 0o600 });
     const fd = openSync(tmp, "r+");
     try { fsyncSync(fd); } finally { closeSync(fd); }
-    renameSync(tmp, target);
+    replaceFileSync(tmp, target);
     try {
       const dir = openSync(dirname(target), "r");
       try { fsyncSync(dir); } finally { closeSync(dir); }

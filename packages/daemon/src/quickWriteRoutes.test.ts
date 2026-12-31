@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { beginIncognito, endIncognito, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 let root: string, ctx: SolumContext, server: http.Server;
@@ -14,10 +15,10 @@ beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "solum-quick-write-"));
   const bin = path.join(root, "bin");
   await mkdir(bin);
-  await writeFile(path.join(bin, "claude"), `#!${process.execPath}
+  runnable(path.join(bin, "claude"), `#!${process.execPath}
     if (["auth", "login"].includes(process.argv[2])) process.exit(0);
     const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(path.join(root, "asked"))}, fs.readFileSync(0, "utf8"));
-    console.log(JSON.stringify({ type: "result", is_error: false, result: "Thursday works.", usage: { input_tokens: 30, output_tokens: 7 } }));`, { mode: 0o755 });
+    console.log(JSON.stringify({ type: "result", is_error: false, result: "Thursday works.", usage: { input_tokens: 30, output_tokens: 7 } }));`);
   vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
   ctx = await createSolumContext({ workspaceDir: path.join(root, "workspace"), port: 0 });
   server = createSolumServer(ctx);

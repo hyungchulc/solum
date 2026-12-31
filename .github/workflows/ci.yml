@@ -182,25 +182,89 @@ jobs:
             fi
           done
 
+  windows:
+    name: Windows build and tests (${{ matrix.part }})
+    needs: changes
+    runs-on: windows-latest
+    timeout-minutes: 20
+    # In two parts, because one after the other they take over 20 minutes. The first one has core and daemon, and the second one the rest.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [packages, app]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The folder for temporary files has a short name of its own here, C:\Users\RUNNER~1\…, and Windows gives back the long one when it
+      # is asked for the real path. The one of the job has a single name, and goes with it.
+      - name: Use the temporary folder of the job
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      # Every step runs, whatever the one before it has said, so that one run shows everything.
+      - run: pnpm build
+        if: ${{ !cancelled() }}
+      - run: pnpm -r --no-bail run typecheck
+        if: ${{ !cancelled() && matrix.part == 'app' }}
+      - run: pnpm --filter @solum/core test
+        if: ${{ !cancelled() && matrix.part == 'packages' }}
+      - run: pnpm --filter @solum/daemon test
+        if: ${{ !cancelled() && matrix.part == 'packages' }}
+      - run: pnpm --filter @solum/desktop test
+        if: ${{ !cancelled() && matrix.part == 'app' }}
+      # Node looks for the files itself, because PowerShell does not. With a limit, because one that hangs would say nothing.
+      - run: node --test --test-timeout=180000 "scripts/*.test.mjs"
+        if: ${{ !cancelled() && matrix.part == 'app' }}
+      - name: Try the real Credential Manager with a made-up password
+        run: node scripts/check-windows-credentials.mjs
+        if: ${{ !cancelled() && matrix.part == 'app' }}
+      # As on macOS, only when native files have changed.
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !cancelled() && matrix.part == 'app' && needs.changes.outputs.native == 'true' }}
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !cancelled() && matrix.part == 'app' && needs.changes.outputs.native == 'true' }}
+        with:
+          workspaces: |
+            apps/desktop/src-tauri
+            native/managed-launch
+      - name: Managed child Rust tests
+        run: cargo test --locked --manifest-path native/managed-launch/Cargo.toml
+        if: ${{ !cancelled() && matrix.part == 'app' && needs.changes.outputs.native == 'true' }}
+      - run: cargo test --locked
+        if: ${{ !cancelled() && matrix.part == 'app' && needs.changes.outputs.native == 'true' }}
+        working-directory: apps/desktop/src-tauri
+
   required:
     name: CI required
-    needs: [changes, linux, website, rust, macos]
+    needs: [changes, linux, website, rust, macos, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require Linux jobs, and macOS when it ran
+      - name: Require Linux and Windows jobs, and macOS when it ran
         env:
           CHANGES: ${{ needs.changes.result }}
           LINUX: ${{ needs.linux.result }}
           WEBSITE: ${{ needs.website.result }}
           RUST: ${{ needs.rust.result }}
           MACOS: ${{ needs.macos.result }}
+          WINDOWS: ${{ needs.windows.result }}
           NATIVE: ${{ needs.changes.outputs.native }}
         run: |
-          echo "changes=$CHANGES linux=$LINUX website=$WEBSITE rust=$RUST macos=$MACOS native=$NATIVE"
+          echo "changes=$CHANGES linux=$LINUX website=$WEBSITE rust=$RUST macos=$MACOS windows=$WINDOWS native=$NATIVE"
           fail=0
-          for r in "$CHANGES" "$LINUX" "$WEBSITE" "$RUST"; do
+          for r in "$CHANGES" "$LINUX" "$WEBSITE" "$RUST" "$WINDOWS"; do
             [ "$r" = "success" ] || fail=1
           done
           if [ "$NATIVE" = "true" ] && [ "$MACOS" != "success" ]; then

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ModelCompanies, OFFICIAL, refusing, TEST_KEYS } from '../../../packages/core/src/models/apiKeys.testServer'
+import { surroundings } from '../../../scripts/testing/stoppable.mjs'
 import { apiOf, showWorkspace, type Api, type Bootstrap } from './api'
 import { OnboardingModal } from './components/OnboardingModal'
 import { initializeI18n } from './i18n'
@@ -31,7 +32,7 @@ beforeEach(async () => {
     return found ? real(${JSON.stringify(companies.address)} + url.pathname + url.search, { ...init, headers: { ...init.headers, "x-test-vendor": found[0] } }) : url.hostname === "127.0.0.1" ? real(to, init) : Promise.reject(new Error("not here")) }`
   daemon = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', '--import', 'data:text/javascript,' + encodeURIComponent(stand), 'src/server.ts'], {
     cwd: join(import.meta.dirname, '../../../packages/daemon'), stdio: ['ignore', 'pipe', 'pipe'],
-    env: { PATH: join(dir, 'bin'), HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
+    env: { ...surroundings, PATH: join(dir, 'bin'), HOME: dir, USERPROFILE: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: join(dir, 'workspace'), SOLUM_PORT: String(port), OLLAMA_HOST: '127.0.0.1:1' },
   })
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on('data', part => { said += part })
   await vi.waitFor(() => { if (!said.includes('listening on')) throw new Error('solumd is not ready: ' + said) }, { timeout: 15_000, interval: 50 })
@@ -50,7 +51,7 @@ afterEach(async () => {
   daemon.kill('SIGKILL'); await gone
   await companies.close()
   vi.unstubAllGlobals()
-  rmSync(dir, { recursive: true, force: true })
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
 })
 
 function open() {

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { UsageLog } from "../models/usage.js";
 import { updateSettings } from "../settings/settings.js";
 import { dayOfMeeting, partsOfTranscript, pickedNotes, summarizeMeeting } from "./summary.js";
 import { summaryOf, transcriptOf, withSummary, withTranscript, type SpokenLine } from "./transcript.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 const said = (...texts: string[]): SpokenLine[] => texts.map((text, i) => ({ ms: i * 1000, speaker: "Ana", text }));
 
@@ -45,7 +46,7 @@ describe("the notes without a model", () => {
 describe("a summary", () => {
   let dir: string, db: OneDb;
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-summary-")); db = new OneDb({ workspaceDir: dir }); vi.stubEnv("PATH", dir); });
-  afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+  afterEach(() => { vi.unstubAllEnvs(); db.close(); rmSync(dir, { recursive: true, force: true, maxRetries: 10 }); });
   /** A stand-in for Claude that gives these replies in turn and keeps what it was asked. */
   const claude = (...replies: string[]) => {
     writeFileSync(join(dir, "claude"), `#!${process.execPath}
@@ -53,7 +54,7 @@ describe("a summary", () => {
       const asked = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
       fs.writeFileSync(file, JSON.stringify([...asked, fs.readFileSync(0, "utf8")]));
       console.log(JSON.stringify({ type: "result", is_error: false, result: ${JSON.stringify(replies)}[asked.length] ?? "", usage: { input_tokens: 5, output_tokens: 1 } }));`);
-    chmodSync(join(dir, "claude"), 0o755);
+    runnable(join(dir, "claude"));
   };
   const asked = () => (existsSync(join(dir, "asked.json")) ? JSON.parse(readFileSync(join(dir, "asked.json"), "utf8")) as string[] : []);
   const calls = () => new UsageLog(db).list().reverse().map(({ model, status, task }) => ({ model, status, task }));

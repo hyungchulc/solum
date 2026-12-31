@@ -3,12 +3,14 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it as each, vi } from "vitest";
 import { INSTALLERS, workspaceKey, type InstallTools } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { bindAiInstallerShutdown } from "./aiInstallerShutdown.js";
 import { MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER, managedHttpVerifier } from "./managedLaunch.js";
 
+/** Solum fetches these programs only on a Mac, and the stand-ins here are scripts for `sh`. */
+const it = each.skipIf(process.platform === "win32");
 let base: string, home: string, workspaceA: string, workspaceB: string;
 let opened: SolumContext[] = [];
 let servers: http.Server[] = [];

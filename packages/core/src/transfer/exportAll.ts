@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
-import { lstat, mkdir, open, readdir, realpath, rename, rm, stat, statfs } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, realpath, rm, stat, statfs } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { attachmentPaths, cannotFlush, CONNECTED_DIRS_KEY, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, stamp, workspaceBytes } from "../backup/backup.js";
@@ -17,6 +17,7 @@ import { within } from "../paths.js";
 import { getSettings } from "../settings/settings.js";
 import { told, type SolumText } from "../texts.js";
 import type { MemoryExportEntry, OneDbRecord } from "../types.js";
+import { replaceFile } from "../replaceFile.js";
 import { noteNames, noteText } from "./exportNotes.js";
 import { Output, type WrittenFile } from "./exportOutput.js";
 import { decided, EXPORTED, exported, isInternal, LEFT_SETTINGS, LEFT_TABLES, OTHER_SETTINGS, SETTINGS_TABLE, wanted, type Row } from "./exportTables.js";
@@ -195,7 +196,7 @@ export async function exportAll(db: OneDb, options: ExportOptions): Promise<Expo
         signal?.throwIfAborted();
         let name = base;
         for (let n = 2; await there(name); n++) name = `${base}-${n}`;
-        await rename(target, join(root, name));
+        await replaceFile(target, join(root, name));
         await flushFolder(root);
         return { ...summary, folder: join(root, name), unfinished };
       } catch (error) {

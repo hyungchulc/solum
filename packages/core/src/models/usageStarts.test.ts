@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { addAccount } from "./aiAccounts.js";
 import { installPrograms } from "./aiAccounts.testPrograms.js";
 import { askModel, CODEX_OFF } from "./providers.js";
 import { QUOTA_PROGRAMS, refreshQuotaStatus } from "./quotaStatus.js";
+import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-starts-")); vi.stubEnv("PATH", dir); vi.stubEnv("SOLUM_AI_ACCOUNTS_DIR", join(dir, "accounts")); vi.stubEnv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", ""); });
@@ -20,7 +21,7 @@ function install(name: string, body: string) {
     fs.appendFileSync(${JSON.stringify(file(`${name}.args`))}, JSON.stringify(args) + "\\n");
     const say = (line) => console.log(JSON.stringify(line)), note = (what) => fs.appendFileSync(${JSON.stringify(file(`${name}.log`))}, what + "\\n");
     ${body}`);
-  chmodSync(file(name), 0o755);
+  runnable(file(name));
 }
 /** Codex, which says 40% and then does as `end` says. */
 const codex = (end = "", start = "") => install("codex", `
@@ -81,7 +82,8 @@ it("lets a program end by itself after its answer", async () => {
   expect(text("codex.log")).toBe("input closed\ntidied up\n");
 });
 
-it("ends one that goes on, first in good order and then with all that it has started", async () => {
+// Windows cannot ask a program to end, so there is no good order there (#758).
+it.skipIf(process.platform === "win32")("ends one that goes on, first in good order and then with all that it has started", async () => {
   codex("setInterval(() => {}, 1000);", `
     process.on("SIGTERM", () => note("told to end"));
     const child = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "inherit" });
