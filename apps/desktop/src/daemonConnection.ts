@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { initializeI18n, translate } from './i18n'
+import { initializeI18n, translate, type MessageKey } from './i18n'
 
 export const usesManagedDaemon = () =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window && !import.meta.env.DEV
@@ -129,6 +129,26 @@ function uuid() {
 function failCurrent(mine:number) {
   if(mine===generation){statusCheck++;publish(unavailable)}
 }
+/** What managed_daemon.rs and managed_transport.rs say about one request. The connection is as good as before, so nothing closes and no draft goes.
+ * Everything else ends it. packagedApp.test.ts looks for these words in both. */
+export const ONE_REQUEST={
+  notThisWindow:'This window may not ask for that.',
+  // It has not gone out, so it can be asked again.
+  busy:['Too many native requests.','Too many media requests.'],
+  tooLarge:'The local daemon request or response is too large.',
+  // solumd can be at one long piece of work, such as an import. These two have not gone out either.
+  silent:['The local daemon identity proof timed out.','The verified local daemon connection did not become ready.'],
+  late:'The local daemon request timed out. Whether it finished is unknown.',
+} as const
+const BUSY_MS=60_000
+const among=(words:readonly unknown[],error:unknown)=>words.includes(error)
+function oneRequest(error:unknown,changes:boolean) {
+  const [key,code]:[MessageKey|undefined,number]=error===ONE_REQUEST.notThisWindow?['Desktop action could not be completed.',403]
+    :error===ONE_REQUEST.tooLarge?[changes?'Request body is too large.':'Desktop action could not be completed.',413]
+    :error===ONE_REQUEST.late&&changes?['Solum did not answer in time. It may have done this all the same, so look before you try again.',504]
+    :error===ONE_REQUEST.late||among(ONE_REQUEST.silent,error)||among(ONE_REQUEST.busy,error)?['That action did not finish.',504]:[undefined,0]
+  return key&&Object.assign(new Error(translate(initializeI18n().getSnapshot().locale,key)),{status:code})
+}
 /** Never retry through fetch. Cancellation asks the calling native webview's own
  * IPC request to stop; it does not promise to undo an HTTP mutation that finished. */
 async function nativeCall<T>(command:string,args:Record<string,unknown>,signal:AbortSignal|undefined,check:(result:unknown)=>T,requestId?:string,beforeSend?:()=>void):Promise<T> {
@@ -139,7 +159,8 @@ async function nativeCall<T>(command:string,args:Record<string,unknown>,signal:A
   try{invoke=await invokeNative()}catch{failCurrent(mine);throw connectionUnavailable()}
   signal?.throwIfAborted()
   if(mine!==generation||status.state!=='ready')throw connectionUnavailable()
-  beforeSend?.()
+  const started=Date.now()
+  let held:unknown
   let stopped=false, rejectPending:((reason:unknown)=>void)|undefined
   const cancelled=new Promise<never>((_,reject)=>{rejectPending=reject})
   const stop=(reason:unknown)=>{
@@ -153,12 +174,22 @@ async function nativeCall<T>(command:string,args:Record<string,unknown>,signal:A
   const abandon=()=>stop(connectionUnavailable())
   signal?.addEventListener('abort',abort,{once:true});pending.add(abandon)
   try{
-    const response=await Promise.race([invoke<unknown>(command,args),cancelled])
-    signal?.throwIfAborted()
-    if(mine!==generation||status.state!=='ready')throw connectionUnavailable()
-    return check(response)
+    for(let wait=50;;wait=Math.min(wait*2,1000)){
+      try{beforeSend?.()}catch(problem){held=problem;throw problem}
+      try{
+        const response=await Promise.race([invoke<unknown>(command,args),cancelled])
+        signal?.throwIfAborted()
+        if(mine!==generation||status.state!=='ready')throw connectionUnavailable()
+        return check(response)
+      }catch(error){
+        if(!among(ONE_REQUEST.busy,error)||Date.now()-started>BUSY_MS)throw error
+        await Promise.race([new Promise(resolve=>setTimeout(resolve,wait)),cancelled])
+      }
+    }
   }catch(error){
-    if(stopped||signal?.aborted||mine!==generation)throw error
+    if(stopped||signal?.aborted||mine!==generation||held)throw error
+    const one=oneRequest(error,((args.request as ManagedRequest|undefined)?.method??'GET')!=='GET')
+    if(one)throw one
     failCurrent(mine)
     throw connectionUnavailable()
   }finally{pending.delete(abandon);signal?.removeEventListener('abort',abort)}
