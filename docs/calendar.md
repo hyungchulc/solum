@@ -337,8 +337,13 @@ itself while Solum is incognito, what is gone there goes to the trash, and what 
 - **Twice**: a calendar of iCloud or Google is often in the Calendar app too. When one with the same name and from the same kind of account is read by
   another connection, the card says that it looks like the same one, and once both have brought the same event, that it is. Solum merges nothing
   and switches nothing off: that is the choice of the user.
-- **Another id**: macOS can give a calendar another id when it reads an account anew. Then nothing goes to the trash, the card says that the calendar is
-  not there, and **Look for new calendars** finds it again by its name and account, when there is just one.
+- **Another id**: macOS can give a calendar another id when it reads an account anew, and another Mac has other ids too. Then nothing goes to the
+  trash, the card says that the calendar is not there, and **Look for new calendars** finds it again. Its name is not enough for that, because "Home" in
+  "iCloud" is there for everybody: Solum asks macOS which of the events or tasks it knows are in the new one (up to 500), and takes it for the same one when
+  that is at least half. Events with guests do not count, because they are in the calendar of each guest. Otherwise, such as with another Apple ID or after a
+  restore on the Mac of somebody else, and also when the old one was empty, it is a new calendar: not chosen, not read and not written to.
+- **Much is missing at once**: as [for tasks](#task-lists), and here also for a calendar that is only read, because macOS can have
+  one with nothing in it for a moment. The card asks whether to keep the events or to move them to the trash. As there, a few go without a question.
 - **Without the permission**, or without an answer, everything stays as it was, and the card says why.
 - **Removing** it forgets the choice. The permission stays with macOS. The choice is in no export with its id and in no sync. After a restore it is off, like every calendar.
 

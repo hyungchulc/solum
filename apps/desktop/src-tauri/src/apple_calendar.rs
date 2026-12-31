@@ -23,8 +23,9 @@ fn own_node(app: &Path) -> Option<PathBuf> {
         .then(|| contents.join("Resources/runtime/bin/node"))
 }
 
-/// Only solumd of this very app gets an answer. Whoever else starts the app like this, such as with `open`, would otherwise read the
-/// calendar with a permission that the user gave to Solum.
+/// Only the node of this very app gets an answer. Whoever else starts the app like this, such as with `open`, would otherwise read the
+/// calendar with a permission that the user gave to Solum. Which script runs in that node is not looked at, so a program that already
+/// runs as this user can get past it: see docs/apple-connections.md.
 fn from_solumd(app: Option<PathBuf>, parent: Option<PathBuf>) -> bool {
     let real = |path: PathBuf| path.canonicalize().ok();
     match (app.and_then(real), parent.and_then(real)) {
@@ -123,7 +124,7 @@ mod tests {
     }
 
     #[test]
-    fn nobody_but_the_solumd_of_this_app_gets_an_answer() {
+    fn nobody_but_the_node_of_this_app_gets_an_answer() {
         let root =
             std::env::temp_dir().join(format!("solum-apple-calendar-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);

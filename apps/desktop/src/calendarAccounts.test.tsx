@@ -217,7 +217,7 @@ it('has the calendars of this Mac only where the Mac app can ask, once, and with
   expect(screen.queryByRole('textbox')).toBeNull()
   const twice = {account:'Google',name:'Work'}
   const mac:CalendarAccountInfo = {id:'m',kind:'mac',name:'Apple Calendar',host:'this-mac',enabled:true,running:false,
-    calendars:[{...one,id:'w',name:'Work',chosen:true,writes:true,mac:{source:'iCloud',twice:{...twice,sure:true}}},{...one,id:'g',name:'Home',mac:{source:'Google',twice:{...twice,name:'Home',sure:false}}},{...one,id:'b',name:'Birthdays',chosen:true,readonly:true,mac:{source:'Other',special:'birthdays'}},{...one,id:'s',name:'Shared',chosen:true,readonly:true,mac:{source:'iCloud'}}],
+    calendars:[{...one,id:'w',name:'Work',chosen:true,writes:true,mac:{source:'iCloud',twice:{...twice,sure:true}}},{...one,id:'g',name:'Home',mac:{source:'Google',twice:{...twice,name:'Home',sure:false}}},{...one,id:'b',name:'Birthdays',chosen:true,readonly:true,mac:{source:'Other',special:'birthdays'}},{...one,id:'s',name:'Shared',chosen:true,readonly:true,missing:4,mac:{source:'iCloud'}}],
     taskLists:[{...one,id:'l',name:'Errands',chosen:true,writes:true,tasks:2,places:[],mac:{source:'iCloud'}} as unknown as TaskListInfo&{tells:boolean}]}
   api.addCalendar.mockResolvedValueOnce({account:mac})
   await click('Connect')
@@ -227,6 +227,8 @@ it('has the calendars of this Mac only where the Mac app can ask, once, and with
   expect(group('Home').getByRole('status').textContent).toMatch(/^This looks like “Home” from Google/)
   group('Birthdays').getByText(/birthdays in Contacts\. It can only be read/);group('Shared').getByText('macOS only lets Solum read this one.')
   expect((group('Birthdays').getByRole('checkbox',{name:'Write my changes to this calendar'}) as HTMLInputElement).disabled).toBe(true)
+  // It is asked about what is missing all at once also where Solum only reads.
+  group('Shared').getByText(/^4 events are missing/);group('Shared').getByRole('button',{name:'Keep them here'})
   // It changes what is there, and makes nothing new. It has no address and no password.
   for (const name of ['Put new events into this calendar','Put new tasks into this list']) expect(card.queryByRole('checkbox',{name})).toBeNull()
   expect([card.queryByRole('button',{name:'Change the password'}),card.queryByText(/this-mac/)]).toEqual([null,null])

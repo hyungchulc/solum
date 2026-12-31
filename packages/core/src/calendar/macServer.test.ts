@@ -1,7 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createBackup } from "../backup/backup.js";
+import { applyRestore, prepareRestore } from "../backup/restore.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { beginIncognito, endIncognito } from "../incognito/session.js";
@@ -270,6 +272,112 @@ describe("the calendars of this Mac", () => {
     await calendars.look(account().id, signal);
     expect(await read()).toBeUndefined();
     expect([account().calendars.filter(({ name }) => name === "Work").length, account().taskLists.length, events().map(({ id }) => id), tasks().length]).toEqual([1, 1, [record!.id], 1]);
+  });
+
+  /** Another Apple ID on this Mac, or another Mac: macOS calls the calendar and the list the same, and nothing in them is mine. */
+  const somebodyElse = (world: FakeMacWorld, theirs: MacEvent[] = [event("x", "Their dinner"), event("y", "Their trip")]) => {
+    Object.assign(world.calendars[0]!, { id: "their-work" }); Object.assign(world.calendars[3]!, { id: "their-list" });
+    world.events = { "their-work": theirs, days: [], free: [] }; world.tasks = { "their-list": [task("z", "Their milk")] };
+  };
+  const mine = () => { fake.change(({ events: all, tasks: lists }) => { all.work = [event("a", "Lunch"), event("b", "Dinner")]; lists.list = [task("t", "Milk")]; }); };
+  /** What is mine stays as it is, and theirs is new: not read, not written to. */
+  const untouched = () => {
+    const [mineOf, theirs] = [true, false].map((chosen) => [account().calendars, account().taskLists].map((all) => (all as { name: string; chosen: boolean; writes: boolean }[]).filter((one) => ["Work", "Errands"].includes(one.name) && one.chosen === chosen).map(({ writes }) => writes)));
+    expect([mineOf!.map(({ length }) => length), theirs]).toEqual([[1, 1], [[false], [false]]]);
+    expect([events().map(({ title }) => title).sort(), tasks().map(({ title }) => title), new RecordTrash(db).list().items]).toEqual([["Dinner", "Lunch"], ["Milk"], []]);
+    expect(fake.asked().some(({ what, calendar }) => ["events", "tasks", "items", "save", "delete"].includes(what) && String(calendar).startsWith("their-"))).toBe(false);
+  };
+
+  it("does not take the calendar of another Apple ID for the one that was chosen, and writes nothing into it", async () => {
+    mine();
+    await connect("Work", "Errands");
+    await calendars.changeEvents(account().id, calendarOf("Work").id, { writes: true });
+    await calendars.changeTasks(account().id, listOf("Errands").id, { writes: true });
+    await settle();
+    fake.change((world) => { somebodyElse(world); });
+    for (const again of [() => calendars.look(account().id, signal), () => calendars.addMac(signal), () => calendars.look(account().id, signal)]) {
+      await again();
+      expect(await read()).toContain("does not have this calendar or list any more");
+      untouched();
+    }
+    db.updateRecord(events()[0]!.id, { title: "Moved" }, "desktop_ui");
+    db.updateRecord(tasks()[0]!.id, { status: "done" }, "desktop_ui");
+    await settle();
+    expect([fake.get().events["their-work"]!.map(({ title }) => title), fake.get().tasks["their-list"]!.map(({ completed }) => completed), fake.asked().some(({ what }) => what === "save")]).toEqual([["Their dinner", "Their trip"], [undefined], false]);
+  });
+
+  it("does not take an invitation that both people have for a sign of the same calendar, and knows none by an empty one", async () => {
+    const guests = [{ name: "Ann", url: "mailto:ann@example.com", status: 2 }], both = event("both", "Party", undefined, { organizer: guests[0]!, guests });
+    fake.change(({ events: all }) => { all.work = [both, event("a", "Lunch")]; });
+    await connect("Work", "Errands");
+    fake.change((world) => { somebodyElse(world, [both, event("x", "Their dinner")]); });
+    await calendars.look(account().id, signal);
+    await settle();
+    expect([account().calendars.filter(({ name }) => name === "Work").map(({ chosen }) => chosen).sort(), account().taskLists.map(({ chosen }) => chosen).sort(), events().map(({ title }) => title).sort()]).toEqual([[false, true], [false, true], ["Lunch", "Party"]]);
+  });
+
+  it("does not take the calendar of whoever uses the other Mac after a restore there, and finds its own again on a new Mac", async () => {
+    const own = mkdtempSync(join(tmpdir(), "solum-mac-restore-")), folder = join(own, "backups"), machine = join(own, "mac");
+    mkdirSync(machine);
+    await calendars.close();
+    fake = fakeMacProgram(machine, structuredClone(WORLD));
+    calendars = open();
+    mine();
+    await connect("Work", "Errands");
+    const ids = [...events(), ...tasks()].map(({ id }) => id), { name } = await createBackup(db, folder), before = fake.get();
+    const restore = async () => {
+      await prepareRestore(db, folder, name);
+      await calendars.close();
+      db.close();
+      expect(await applyRestore(dir)).toMatchObject({ done: true });
+      db = new OneDb({ workspaceDir: dir });
+      calendars = open();
+    };
+    await restore();
+    expect(account()).toMatchObject({ enabled: false });
+    fake.change((world) => { somebodyElse(world); });
+    await calendars.addMac(signal);
+    await settle();
+    untouched();
+    // My own Mac, where macOS has given everything new ids.
+    await restore();
+    fake.set({ ...before, calendars: before.calendars.map((one) => ({ ...one, id: `new-${one.id}` })), events: { "new-work": before.events.work! }, tasks: { "new-list": before.tasks.list! } });
+    await calendars.addMac(signal);
+    expect(await read()).toBeUndefined();
+    expect([account().calendars.filter(({ name: called }) => called === "Work"), account().taskLists]).toMatchObject([[{ chosen: true, writes: false }], [{ chosen: true, writes: false }]]);
+    expect([...events(), ...tasks()].map(({ id }) => id)).toEqual(ids);
+    rmSync(own, { recursive: true, force: true });
+  });
+
+  it("follows a calendar also when macOS had not read its events yet at the first look, and of two with one name the right one", async () => {
+    mine();
+    await connect("Work", "Errands");
+    const world = fake.get(), ids = events().map(({ id }) => id), moved = { ...world, calendars: [...world.calendars.map((one) => (one.id === "work" ? { ...one, id: "work-2" } : one)), { ...world.calendars[0]!, id: "work-3" }] };
+    fake.set({ ...moved, events: { "work-2": [], "work-3": [event("x", "Other")] } });
+    await calendars.look(account().id, signal);
+    expect(account().calendars.filter(({ name, chosen }) => name === "Work" && !chosen)).toHaveLength(2);
+    fake.set({ ...moved, events: { "work-2": world.events.work!, "work-3": [event("x", "Other")] } });
+    await calendars.look(account().id, signal);
+    expect(await read()).toBeUndefined();
+    expect([account().calendars.filter(({ name }) => name === "Work").map(({ chosen }) => chosen).sort(), events().map(({ id }) => id)]).toEqual([[false, true], ids]);
+  });
+
+  it("asks before it takes everything away when a calendar that is only read is empty all at once", async () => {
+    const all = [event("a", "Lunch"), event("b", "Dinner"), event("c", "Trip")];
+    fake.change((world) => { world.events.work = all; });
+    await connect("Work");
+    fake.change((world) => { world.events.work = []; });
+    await settle();
+    expect([calendarOf("Work"), events().length, new RecordTrash(db).list().items]).toMatchObject([{ missing: 3, writes: false }, 3, []]);
+    fake.change((world) => { world.events.work = all; });
+    await settle();
+    expect([calendarOf("Work").missing, events().length]).toEqual([0, 3]);
+    // This time they are really gone, and the user says so.
+    fake.change((world) => { world.events.work = []; });
+    await settle();
+    await calendars.changeEvents(account().id, calendarOf("Work").id, { missing: "trash" });
+    await settle();
+    expect([calendarOf("Work").missing, events().length, new RecordTrash(db).list().items.length]).toEqual([0, 0, 3]);
   });
 
   it("says when a calendar comes in twice, first by its name and then by its events", async () => {

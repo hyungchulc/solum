@@ -112,12 +112,18 @@ export class MacServer implements CalendarServer {
     // What was over long ago, or is years ahead, is not in the answer and there all the same.
     const missing = [...known.keys()].filter((path) => !groups.has(path) && !unread.has(path));
     if (missing.length) {
-      const { there } = await this.ask<{ there?: unknown }>({ what: "there", calendar, uids: missing.map((path) => this.idOf(path)) }, signal);
-      if (!Array.isArray(there)) throw damaged();
-      const still = new Set(there);
-      for (const path of missing) if (!still.has(this.idOf(path))) yield { href: path, gone: true };
+      const still = await this.has(href, missing, signal);
+      for (const path of missing) if (!still.has(path)) yield { href: path, gone: true };
     }
     yield { token: null };
+  }
+
+  /** Which of these are in this calendar or list, whenever they are. */
+  async has(place: string, paths: readonly string[], signal: AbortSignal): Promise<Set<string>> {
+    const { there } = await this.ask<{ there?: unknown }>({ what: "there", calendar: this.idOf(place), uids: paths.map((path) => this.idOf(path)) }, signal);
+    if (!Array.isArray(there)) throw damaged();
+    const found = new Set(there);
+    return new Set(paths.filter((path) => found.has(this.idOf(path))));
   }
 
   /** One that repeats is left out: what it is there is not one text. */
