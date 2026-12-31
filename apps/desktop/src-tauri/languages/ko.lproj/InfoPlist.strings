@@ -1,7 +1,7 @@
 /* Why Solum asks for a permission, in the words of Info.plist. */
 "NSContactsUsageDescription" = "Solum은 요청할 때만 연락처에서 사람을 찾습니다. 연락처를 바꾸지 않으며, 찾은 내용을 보관하거나 보내지 않습니다.";
-"NSCalendarsUsageDescription" = "선택하면 Solum이 이 Mac의 캘린더 연결을 준비합니다. 이 설정 단계에서는 이벤트를 읽거나 보내지 않습니다.";
-"NSCalendarsFullAccessUsageDescription" = "Apple은 이벤트를 읽으려면 캘린더 전체 접근 권한을 요구합니다. 이 설정 단계에서는 이벤트를 읽거나 바꾸거나 보내지 않습니다.";
+"NSCalendarsUsageDescription" = "선택하면 Solum이 이 Mac의 캘린더 연결을 준비합니다. 이 설정 단계에서는 일정을 읽거나 보내지 않습니다.";
+"NSCalendarsFullAccessUsageDescription" = "Apple은 일정을 읽으려면 캘린더 전체 접근 권한을 요구합니다. 이 설정 단계에서는 일정을 읽거나 바꾸거나 보내지 않습니다.";
 "NSRemindersUsageDescription" = "선택하면 Solum이 이 Mac의 미리 알림 연결을 준비합니다. 이 설정 단계에서는 미리 알림을 읽거나 보내지 않습니다.";
 "NSRemindersFullAccessUsageDescription" = "Apple은 미리 알림에 접근하려면 전체 접근 권한을 요구합니다. 이 설정 단계에서는 미리 알림을 읽거나 바꾸거나 보내지 않습니다.";
 "NSLocationUsageDescription" = "Solum은 위치 버튼을 누를 때, 또는 위치 사용을 켜 둔 상태에서 AI와의 채팅에 필요할 때 현재 위치를 한 번 확인합니다. 위치는 보관하지 않으며, 해당 메시지에 동의하기 전에는 어떤 AI에도 전달하지 않습니다.";
