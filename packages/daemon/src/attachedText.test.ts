@@ -1,5 +1,8 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { tokensOf, updateSettings } from "@solum/core";
 import { expect, it, vi } from "vitest";
-import { attachedSnippet, NOT_READ } from "./attachedText.js";
+import { attachedSnippet, NOT_READ, roomForEach } from "./attachedText.js";
 import { HomeDesk } from "./homeTurns.testProgram.js";
 
 const text = (name: string, bytes: Buffer, mimeType = "text/plain", most = 20_000) => attachedSnippet({ name, mimeType, kind: "file" }, bytes, most);
@@ -47,3 +50,127 @@ it("gives the model on Home all of a contract, and tells it which file it cannot
     expect(desk.runs().at(-1)!.input).toMatch(/Attached to this message then: .*계약서\.txt.*도면\.pdf.*ask the user to attach it again/);
   } finally { await desk.close(); vi.unstubAllEnvs(); }
 });
+
+/** Letters of the header of a bank, as Windows writes them in Korea and Japan, and the word 中国,数据 as it does in China. */
+const BANK = Buffer.from("b0c5b7a1c0cf2cc3e2b1ddbed72cc0d4b1ddbed72cc0dcbed70d0a", "hex"), NAMES = Buffer.from("96bc914f2c8f5a8f8a0d0a", "hex"), CHINA = Buffer.from("d6d0b9fa2ccafdbedd0d0a", "hex");
+const withRows = (header: Buffer, count: number) => Buffer.concat([header, Buffer.from("2026-12-31,150000,0,2350000\r\n".repeat(count))]);
+
+it.each([1, 5, 20, 400])("reads the header of a CSV that has %i rows of numbers below it", (rows) => {
+  for (const type of ["text/csv", "application/octet-stream", "application/vnd.ms-excel"]) {
+    expect(text("a.csv", withRows(BANK, rows), type)).toMatch(/^Attached file: a\.csv\n거래일,출금액,입금액,잔액\r\n2026-12-31,150000/);
+    // No kana in it.
+    expect(text("b.csv", withRows(NAMES, rows), type)).toMatch(/^Attached file: b\.csv\n名前,住所\r\n2026-12-31,150000/);
+  }
+});
+
+it("takes only what reads like Korean or Japanese for that, and not other text with letters that nobody can read", () => {
+  // "it’s", "déjà", "Straße" as Windows writes them in the West, and Chinese. Some of their bytes stand for a letter of Korea or Japan too.
+  for (const [bytes, wrong] of [[Buffer.from("it\x92s a caf\xe9table, d\xe9j\xe0, Stra\xdfe. ".repeat(3), "latin1"), /[가-힣一-龥ァ-ンｦ-ﾟ]/], [Buffer.from("it\x92s here", "latin1"), /[가-힣一-龥]/], [withRows(CHINA, 5), /[가-힣ｦ-ﾟ]/]] as const) {
+    expect(text("a.txt", bytes)).toContain("\ufffd"); expect(text("a.txt", bytes)).not.toMatch(wrong);
+  }
+  // Weekdays alone in their cells, a name of a bank in narrow letters, and UTF-8 of Japan with one broken letter.
+  expect(text("a.csv", Buffer.from("bff92cc8ad2cbcf62cb8f1", "hex"))).toContain("월,화,수,목");
+  expect(text("b.csv", Buffer.from("8c8e2c89ce2c9085", "hex"))).toContain("月,火,水");
+  expect(text("c.csv", Buffer.from("93fa95742ccccc2dbad02cccd8bad020c0db", "hex"))).toMatch(/日付,ﾌﾌ-ｺﾐ,ﾌﾘｺﾐ ﾀﾛ/);
+  expect(text("d.txt", Buffer.concat([Buffer.from("あいうえお、これは日本語です。"), Buffer.from([0x82]), Buffer.from("終わり")]))).toMatch(/日本語です。\ufffd終わり$/);
+});
+
+it("reads the syllables too that only Windows has, also in a small part of a file", () => {
+  // "펩시, 똠얌꿍, 햏" and its last syllable cut in two.
+  const dishes = Buffer.from("c6e9bdc32c208c63bee4b2e12c20c164", "hex");
+  expect(text("a.txt", dishes)).toContain("펩시, 똠얌꿍, 햏");
+  expect(text("a.txt", dishes.subarray(0, -1))).toMatch(/펩시, 똠얌꿍, $|펩시, 똠얌꿍,$/);
+});
+
+it("reads UTF-16 that does not say so, whichever end comes first", () => {
+  const little = Buffer.from("이름,금액\r\n김 철수,3", "utf16le"), big = Buffer.from(little).swap16();
+  for (const bytes of [little, big, Buffer.from("name,sum", "utf16le")]) for (const type of ["text/csv", "application/octet-stream"]) expect(text("a.csv", bytes, type)).toMatch(/^Attached file: a\.csv\n(?:이름,금액\r\n김 철수,3|name,sum)$/);
+});
+
+it("says of a file of Word, Excel or PowerPoint that it cannot be read, in place of its bytes", () => {
+  // A zip as Office writes it: a header, the name of a part, and packed bytes.
+  const packed = Buffer.concat([Buffer.from("504b0304140006000800000021", "hex"), Buffer.from("[Content_Types].xml word/document.xml ".repeat(200))]), old = Buffer.concat([Buffer.from("d0cf11e0a1b11ae1", "hex"), Buffer.alloc(40), Buffer.from("Workbook".repeat(100))]);
+  const office = "application/vnd.openxmlformats-officedocument.";
+  for (const [name, type, bytes] of [["a.docx", `${office}wordprocessingml.document`, packed], ["b.xlsx", `${office}spreadsheetml.sheet`, packed], ["c.pptx", `${office}presentationml.presentation`, packed], ["d.docx", "application/octet-stream", packed], ["e.csv", "text/csv", packed],
+    ["f.odt", "application/vnd.oasis.opendocument.text", packed], ["g.doc", "application/msword", old], ["h.xls", "application/vnd.ms-excel", old], ["i.log", "text/plain", Buffer.from("a\0\0\0\0b")]] as const) {
+    expect(text(name, bytes, type)).toBe(`Attached file: ${name}\n${NOT_READ}`);
+  }
+  // What really is text of that kind stays readable.
+  for (const type of ["application/xml", "image/svg+xml", "application/ld+json", "application/json; charset=utf-8", "application/x-yaml", "application/javascript"]) expect(text("a", Buffer.from("<a>금액</a>"), type)).toContain("<a>금액</a>");
+});
+
+it("shares a small window among many files, and gives each of them something in a large one", () => {
+  expect(roomForEach(1)).toBe(20_000); expect(roomForEach(100)).toBe(700); expect(roomForEach(1, 4096)).toBe(1365);
+  expect(10 * roomForEach(10, 4096)).toBeLessThanOrEqual(1365);
+});
+
+/** A made-up Ollama with a model that has the usual window. */
+async function withOllama(work: (desk: HomeDesk, got: () => { system: string; prompt: string }[]) => Promise<void>) {
+  const got: { system: string; prompt: string }[] = [], desk = new HomeDesk();
+  const ollama = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    if (req.url === "/api/tags") { res.end(JSON.stringify({ models: [{ name: "small:latest" }] })); return; }
+    if (req.url !== "/api/chat") { res.writeHead(404).end("{}"); return; }
+    const { messages } = JSON.parse(body) as { messages: { role: string; content: string }[] }, of = (role: string) => messages.filter((one) => one.role === role).map(({ content }) => content).join("\n");
+    got.push({ system: of("system"), prompt: of("user") });
+    res.end(JSON.stringify({ message: { content: "From here." } }));
+  });
+  await new Promise<void>((resolve) => { ollama.listen(0, "127.0.0.1", resolve); });
+  vi.stubEnv("PATH", desk.env.PATH); vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(ollama.address() as AddressInfo).port}`);
+  try { desk.program("ollama"); await desk.open(); await work(desk, () => got); } finally { await desk.close(); ollama.closeAllConnections(); ollama.close(); vi.unstubAllEnvs(); }
+}
+const LONG = `${"제1조 (목적) 이 계약은 가상의 집에 대한 것이다.\n".repeat(900)}끝`, FILE = "계약서.txt";
+const uploaded = async (desk: HomeDesk) => [(await desk.send("POST", "/api/upload", { name: FILE, mimeType: "text/plain", contentBase64: Buffer.from(LONG).toString("base64") })).data.attachment.id as string];
+/** The whole request fits, and it says that only the start of the file is there. */
+const fits = (got: { system: string; prompt: string }[], share = 0.9) => {
+  const { system, prompt } = got.findLast(({ prompt }) => prompt.includes("제1조"))!;
+  expect(tokensOf(system + prompt)).toBeLessThan(4096 * share); expect(prompt).toContain("Only the start of this file is here");
+};
+
+it("gives a model of this computer only what it can take of a long file, whoever has picked it", () => withOllama(async (desk, got) => {
+  const attachmentIds = await uploaded(desk);
+  // By Auto, by Auto for a message that stays here, in private mode, and by name.
+  updateSettings(desk.ctx!.db, { models: { providerPriority: ["ollama"] } });
+  for (const [private_, more] of [[false, { modelId: "auto" }], [false, { modelId: "auto_quota" }], [false, { modelId: "auto", onDevice: true }], [true, { modelId: "auto" }], [false, { modelId: "ollama/small:latest", onDevice: true }]] as const) {
+    updateSettings(desk.ctx!.db, { privacy: { privateMode: private_, privateLocalOnly: private_ } });
+    got().length = 0;
+    const { status, data } = await (await desk.ask("무슨 계약이야?", { ...more, attachmentIds })).reply;
+    expect(status, JSON.stringify(data)).toBe(200); expect(data.modelUsed).toBe("ollama/small:latest");
+    fits(got());
+    // What is kept with the answer is what went along.
+    expect(data.contextSnippets[0]).toContain("Only the start of this file is here"); expect(tokensOf(data.contextSnippets[0])).toBeLessThan(1600);
+  }
+}), 60_000);
+
+it("gives all of it to a service that Auto picks although a model of this computer is in the list, and less to that one when the service cannot answer", () => withOllama(async (desk, got) => {
+  const attachmentIds = await uploaded(desk), ask = async (body: object) => { const { status, data } = await desk.send("POST", "/api/chat", { message: "무슨 계약이야?", attachmentIds, ...body }); expect(status, JSON.stringify(data)).toBe(200); return data; };
+  updateSettings(desk.ctx!.db, { models: { providerPriority: ["claude", "ollama"], whenOffline: "local" } });
+  expect((await ask({ modelId: "auto" })).modelUsed).toBe("claude");
+  expect(tokensOf(desk.runs().at(-1)!.input)).toBeGreaterThan(15_000); expect(got()).toEqual([]);
+  // It has its limit, so the next one of the list answers.
+  desk.play([{ when: "", error: "You've hit your session limit · resets 3am (UTC)" }]);
+  expect((await ask({ modelId: "auto" })).modelUsed).toBe("ollama/small:latest"); fits(got());
+  // It was picked by name and cannot be reached, and a model here stands in for it.
+  got().length = 0; desk.play([{ when: "", refused: true }]);
+  expect((await ask({ modelId: "claude" })).modelUsed).toBe("ollama/small:latest"); fits(got());
+}), 60_000);
+
+it("does the same in incognito", () => withOllama(async (desk, got) => {
+  updateSettings(desk.ctx!.db, { models: { providerPriority: ["ollama"] } });
+  expect((await desk.send("PUT", "/api/incognito", {})).status).toBe(200);
+  const attachmentIds = await uploaded(desk);
+  for (const more of [{ modelId: "auto" }, { modelId: "auto", onDevice: true }]) {
+    got().length = 0;
+    const { status, data } = await desk.send("POST", "/api/chat", { message: "무슨 계약이야?", attachmentIds, ...more });
+    expect(status, JSON.stringify(data)).toBe(200); fits(got());
+  }
+}), 60_000);
+
+it("leaves room for the answer when there is a long chat before the file", () => withOllama(async (desk, got) => {
+  const modelId = "ollama/small:latest";
+  for (let turn = 0; turn < 6; turn++) expect((await (await desk.ask(`${turn} ${"가나다라 ".repeat(60)}`, { modelId, onDevice: true })).reply).status).toBe(200);
+  got().length = 0;
+  expect((await (await desk.ask("무슨 계약이야?", { modelId, onDevice: true, attachmentIds: await uploaded(desk) })).reply).status).toBe(200);
+  fits(got(), 0.8);
+}), 60_000);

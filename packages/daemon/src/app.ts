@@ -36,7 +36,7 @@ import { runHomeReadTools,type HomeReadResult } from "./homeReadTools.js";
 import { makeChange, type HomeChange } from "./homeChanges.js";
 import { homeWidgetOffer, widgetBase } from "./homeWidgets.js";
 import { addWidget, changeWidget, checkOffInWidget, listWidgets, lookAtWidget, removeWidget } from "./widgetRoutes.js";
-import { attachedSnippet, roomForEach } from "./attachedText.js";
+import { attachedFiles, type AttachedFiles } from "./attachedText.js";
 import { noteAsked } from "./noteAsked.js";
 import { sourceRules, type SourceFilter } from "./homeSources.js";
 import { appleHomeLooks, changeAppleHomeLook, HomeConnected } from "./homeConnected.js";
@@ -1479,19 +1479,13 @@ function attachmentsOf({ db }: SolumContext, ids: string[]): AttachmentMeta[] {
   return ids.map((id) => found(attachments.get(id), "Attachment"));
 }
 
-/** What goes along of files, for whoever is chosen to get them. A small window gets less, because Ollama cuts the start of a long request away. */
-async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], { chosen, onDevice = false }: { chosen: string; onDevice?: boolean }): Promise<string[]> {
-  if (!items.length) return [];
-  const room = await roomForFiles(items.length, chosen, onDevice);
-  return Promise.all(items.map(async (item) => attachedSnippet(item, await readFile(path.join(ctx.workspaceDir, item.relativePath)), room)));
-}
-const roomForFiles = async (count: number, chosen: string, onDevice: boolean) => roomForEach(count, isChoosing(chosen) ? onDevice ? LOCAL_WINDOW : undefined : await modelWindow(chosen));
+const readAttached = async (ctx: SolumContext, items: AttachmentMeta[]) => attachedFiles(await Promise.all(items.map(async (meta) => ({ meta, bytes: await readFile(path.join(ctx.workspaceDir, meta.relativePath)) }))));
 
 export interface Question {
   message: string;
   /** What was said in the same chat before. */
   history?: EarlierMessage[];
-  attached?: string[];
+  attached?: AttachedFiles;
   modelId?: string;
   /** How long to think, for this message alone. */
   effort?: Effort;
@@ -1578,7 +1572,7 @@ function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached, files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1592,12 +1586,12 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   };
   // The explicit accepted direct user turn is the local proposal authority; model output cannot grant it.
   // No task planning after an external MCP result, attached private source or local-only turn.
-  const taskOffer=home&&taskAuthorized&&beforeSettings.models.autoTaskProposals===true&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!chosen.startsWith("ollama/")&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached.length&&!ctx.recoveryOnly
+  const taskOffer=home&&taskAuthorized&&beforeSettings.models.autoTaskProposals===true&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!chosen.startsWith("ollama/")&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached&&!ctx.recoveryOnly
     ?()=>homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&!ctx.recoveryOnly;}catch{return false;}
     },signal):undefined;
   // A job at set times is only proposed: nothing is saved, so it needs no more than the user's own words in the app.
-  const jobOffer=home&&asked&&!standsIn&&beforeSettings.models.autoTaskProposals===true&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!findings&&!answered.length&&!files.length&&!attached.length&&!ctx.recoveryOnly
+  const jobOffer=home&&asked&&!standsIn&&beforeSettings.models.autoTaskProposals===true&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!findings&&!answered.length&&!files.length&&!attached&&!ctx.recoveryOnly
     ?()=>homeJobOffer(ctx.db,ctx.scheduler,{message,modelId:chosen,onDevice:!!onDevice||home.localOnly},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message);}catch{return false;}
     }):undefined;
@@ -1615,7 +1609,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const continuity=canonicalHome&&conversationId?prepareHomeContinuity(ctx.db,conversationId,!!onDevice&&!standsIn,window):undefined;
   // A canonical plain answer may already be complete after the model's
   // tool-choice call. Never take this shortcut around attachments/MCP results.
-  const directReply=canonicalHome&&!attached.length&&!files.length&&!findings&&!answered.length;
+  const directReply=canonicalHome&&!attached&&!files.length&&!findings&&!answered.length;
   // Only here can a program of the user get more than Manual, by what they chose for it in Security. The core decides that at the start.
   const turn=direct&&!fromDevice&&canonicalHome&&taskAuthorized&&!check?{picked:!isChoosing(chosen),outside:!!findings||!!answered.length}:undefined;
   // By account, because one that was added always runs in Manual.
@@ -1642,7 +1636,9 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // In a session, memory is searched only when the user allows it (reads). Otherwise main's admission holds: the canonical
   // Home reads for itself, a legacy /api/chat caller without the app's own header reads nothing, a channel reads as always.
   const hits=(incognito?!reads:canonicalHome||run||home&&!canonicalToken&&!asked&&usedFor!=="channel")?[]:(await ctx.memoryHub.search(message,{limit:5})).filter(hit=>!allow||allow(hit.title,hit.excerpt));
-  const contextSnippets=[...attached,...(run?.snippets??hits.map(excerptOf).filter(Boolean))];
+  const contextSnippets=run?.snippets??hits.map(excerptOf).filter(Boolean);
+  // What the last one that was asked has got of the files.
+  let fromFiles:string[]=[];
   const recordStats=!reads?{total:0,tasks:0,projects:0,events:0}:{
     total:ctx.db.countRecords(),tasks:ctx.db.countRecords({type:"task"}),projects:ctx.db.countRecords({type:"project"}),events:ctx.db.countRecords({type:"event"}),
   };
@@ -1659,7 +1655,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     return {reply:NO_AI_TEXTS[await noAiReason(ctx,chosen)],modelUsed:LOCAL_MODEL,contextSnippets:[],recordStats,...(run?.routing&&{routing:run.routing})};
   const citationRules=run&&sourceRules(run);
   const answer:Awaited<ReturnType<typeof answerChatFromWeb>>=run?.directReply??await((canonicalHome?run?.webRequested:web)?answerChatFromWeb:answerChat)(ctx.db,{
-    onDevice:run?.onDevice??onDevice,message:unseen?`${message}\n\n${unseen}`:message,history,contextSnippets,recordStats,place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
+    onDevice:run?.onDevice??onDevice,message:unseen?`${message}\n\n${unseen}`:message,history,contextSnippets,...(attached&&{attached:async(id:string)=>fromFiles=await attached.to(id)}),recordStats,place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
     situation,noImplicitDashboard:!!situation||canonicalHome&&chosen!==LOCAL_MODEL,
     about:[
       {kind:"files",names:files.map(({name})=>name)},
@@ -1673,7 +1669,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   },{signal, live:live&&run?liveThrough(live,text=>withLabels(text,run)):live, ...(incognito && { incognito }), ...(turn&&!run?.where&&!isChoosing(actualModel)&&{turn:{...turn,outside:turn.outside||!!run?.webRequested||(run?.connected.length?"connected" as const:false)}}), ...((check||home||readOnly)&&{check:(to)=>{
     requireCurrent();run?.guard(to);
     if((home||readOnly)&&!isChoosing(actualModel)&&to.model!==atAccount(actualModel))throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
-    check?.([message,...(history??[]).map(({text})=>text),...contextSnippets],to);
+    check?.([message,...(history??[]).map(({text})=>text),...fromFiles,...contextSnippets],to);
   }})}).catch(error=>{
     // A completed planner reply is prior dispatch evidence for the whole turn.
     if(run?.pinnedName!==undefined&&error instanceof ModelError)delete error.unsent;
@@ -1695,7 +1691,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const memoryContext=memorySources.length&&!answer.generatedDashboard?checkedChatMemoryContext({revision:run!.memories[0]!.revision,sources:memorySources}):undefined;
   const recordContext=recordSources.length&&!answer.generatedDashboard?checkedChatRecordContext({sources:recordSources}):undefined;
   // What a connected service or app had is not kept with the conversation, only what it is called and where it is.
-  return {...answer,contextSnippets:run?[...attached,...run.kept]:contextSnippets,recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages}),...(run?.project&&{project:run.project})};
+  return {...answer,contextSnippets:[...fromFiles,...(run?.kept??contextSnippets)],recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages}),...(run?.project&&{project:run.project})};
 }
 
 /** One saved case, through the same function as a message on Home, so that a change there is one here. */
@@ -1788,7 +1784,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   const question: ChatQuestion = {
     message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice: optBoolean(body, "device"),
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
-    attached: await attachmentSnippets(ctx, files, { chosen: chosenNow(ctx.db, modelId), onDevice }), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
+    attached: await readAttached(ctx, files), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
   };
   requireHomePolicy(ctx.db,home);
   const written = resend?.message === message ? resend.written : await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
@@ -2137,7 +2133,7 @@ function homeHands(ctx: SolumContext): HomeHands {
 const chatPartsOf = (ctx: SolumContext) => ({
   ctx, answer: (question: Question, signal: AbortSignal, check?: QueueCheck) => answerQuestion(ctx, question, signal, check),
   finish: (question: ChatQuestion, answer: Parameters<typeof finishChat>[2], take?: () => boolean) => finishChat(ctx, question, answer, [], take),
-  files: async (ids: string[], chosen: string) => { const files = attachmentsOf(ctx, ids); return { files, attached: await attachmentSnippets(ctx, files, { chosen }) }; },
+  files: async (ids: string[]) => { const files = attachmentsOf(ctx, ids); return { files, attached: await readAttached(ctx, files) }; },
 });
 export type ChatParts = ReturnType<typeof chatPartsOf>;
 
@@ -2182,11 +2178,10 @@ async function incognitoChat({ ctx, body, signal }: Pick<RouteCall, "ctx" | "bod
   const noDashboard = () => refuse(409, "Solum keeps a dashboard in One DB, so it makes none in incognito.");
   const reads = (session?.reads ?? true) && (optBoolean(body, "reads") ?? true), modelId = optString(body, "modelId") || undefined;
   const files = (optStrings(body, "attachmentIds") ?? []).map((id) => found(ctx.incognito.file(id), "Attachment"));
-  const chosen = chosenNow(ctx.db, modelId), room = files.length ? await roomForFiles(files.length, chosen, onDevice) : 0;
   const asked: ChatQuestion = {
-    message, modelId, chosen, effort: optEnum(body, "effort", EFFORTS), onDevice, web: optString(body, "web"), incognito: true, reads, situation: INCOGNITO_SITUATION, files: files.map(({ meta }) => meta),
+    message, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: optString(body, "web"), incognito: true, reads, situation: INCOGNITO_SITUATION, files: files.map(({ meta }) => meta),
     history: held ? ctx.incognito.history(held.id, onDevice) : [],
-    attached: files.map(({ meta, bytes }) => attachedSnippet(meta, bytes, room)),
+    attached: attachedFiles(files),
   };
   const question = ctx.incognito.ask(held?.id), either = AbortSignal.any([signal, question.signal]);
   try {

@@ -46,7 +46,7 @@ export async function queueBehind(ctx: SolumContext, question: ChatQuestion, wri
 }
 
 /** Asked when it is written, so that the user knows at once. It is asked again when it goes out, about all that goes along. */
-const excluded = ({ db }: SolumContext, { message, attached = [] }: ChatQuestion) => hasExcludedWords(db, [message, attached]);
+const excluded = ({ db }: SolumContext, { message, attached }: ChatQuestion) => hasExcludedWords(db, [message, ...attached?.texts ?? []]);
 
 /** What the user has chosen for a message that did not reach the service. Any other failure stays what it is. */
 export async function unreachedChat(parts: ChatParts, question: ChatQuestion, written: WrittenFor | undefined, tools: string | undefined, error: unknown, signal: AbortSignal) {
@@ -113,7 +113,7 @@ export async function sendQueued({ ctx, answer, finish, files: read }: ChatParts
   if (home.localOnly || web && !home.web) throw told(ModelError,"Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.",undefined,"stopped");
   await ctx.followSettings();
   requireHomePolicy(ctx.db,home);
-  const attached = await read(files.map(({ id }) => id), chosen).catch(() => { throw told(ModelError, "A file of this message cannot be read any more, so Solum did not send it."); });
+  const attached = await read(files.map(({ id }) => id)).catch(() => { throw told(ModelError, "A file of this message cannot be read any more, so Solum did not send it."); });
   const question: ChatQuestion = {
     message, modelId, chosen, onDevice: false, conversationId, home, ...(web && { web: chosen }), because: WAITED,
     history: new Conversations(ctx.db).history(conversationId, false), ...attached,
