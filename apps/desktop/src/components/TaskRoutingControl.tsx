@@ -6,7 +6,7 @@ import {useApi} from '../workspace'
 import type {OneDbRecord} from '../api'
 
 const targets = {delegate:'Delegate',auto:'Auto',local:'Only on this computer',cloud:'Cloud agents',manual_required:'Manual choice required'} satisfies Record<TaskExecutionTarget|'manual_required',MessageKey>
-const reasons = {
+export const reasons = {
   explicit_delegate:'Assigned to the named assignee.', explicit_local:'Local execution was chosen.', explicit_cloud:'Cloud execution was chosen.',
   missing_assignee:'Delegation needs a named assignee.', invalid_assignee:'Delegation needs a named assignee.', requires_local:'The task requires local execution.',
   local_only:'Local-only policy applies.', private_only:'Private-only policy applies.', offline:'The task must run offline.',
@@ -27,14 +27,14 @@ export function ChosenTarget({record}:{record:OneDbRecord}) {
 export function NewTaskTarget({value,change}:{value:TaskExecutionTargetSpec;change:(value:TaskExecutionTargetSpec)=>void}) {
   const {t}=useI18n()
   return <details className="disclosure"><summary>{t('Task execution target')}</summary><div className="space-y-3 pt-2">
-    <p className="muted">{t('This saves a preference and preview only. It does not start or send the task.')}</p>
+    <p className="muted">{t('This only saves who is to do it. You start it in the saved task, after you have seen the plan.')}</p>
     <label>{t('Execution target')}<select className="field" value={value.target} onChange={e=>change({target:e.target.value as TaskExecutionTarget})}>{(['delegate','auto','local','cloud'] as const).map(key=><option key={key} value={key}>{t(targets[key])}</option>)}</select></label>
     {value.target==='delegate'&&<label>{t('Assignee')}<input className="field" required pattern=".*\S.*" maxLength={MAX_ASSIGNEE_LENGTH} value={value.assignee??''} onChange={e=>change({target:'delegate',assignee:e.target.value})}
       onInvalid={e=>{e.currentTarget.closest('details')!.open=true}}/></label>}
   </div></details>
 }
 interface Props {recordId:string; blocked:boolean; busy:boolean; save:(target:TaskExecutionTargetSpec|null,expected:TaskExecutionTargetSpec|null)=>Promise<RecordTaskRoutingDecision|undefined>}
-/** A preview and saved preference, never a dispatch. Mounted only for an existing task. */
+/** A preview and saved preference, never a dispatch: that is `TaskStart`. Mounted only for an existing task. */
 export function TaskRoutingControl({recordId,blocked,busy,save}:Props) {
   const api=useApi(), {t}=useI18n(), controlId=useId()
   const [open,setOpen]=useState(false),[round,setRound]=useState(0),[current,setCurrent]=useState<RecordTaskRoutingDecision>()
@@ -61,12 +61,12 @@ export function TaskRoutingControl({recordId,blocked,busy,save}:Props) {
   return <section className="card !p-3 space-y-2">
     <button type="button" className="btn" aria-expanded={open} aria-controls={controlId} disabled={busy} onClick={()=>setOpen(value=>!value)}>{t('Task execution target')}</button>
     {open&&<div id={controlId} className="space-y-3">
-      <p className="muted">{t('This saves a preference and preview only. It does not start or send the task.')}</p>
+      <p className="muted">{t('This only saves who is to do it. Nothing starts before you press Start and say yes to the plan.')}</p>
       {blocked&&<p>{t('Save the other changes before changing the execution target.')}</p>}
       {loading&&<p role="status">{t('Loading…')}</p>}
       {failed&&<p role="alert">{t('Unavailable')} <button type="button" className="btn" onClick={()=>setRound(value=>value+1)}>{t('Try again')}</button></p>}
       {current&&<>
-        <p role="status"><strong>{t('Current routing preview')}: {t(targets[current.resolution.target])}</strong>{current.resolution.assignee&&` · ${current.resolution.assignee}`}</p>
+        <p role="status"><strong>{t('Current routing preview')}: {t(current.resolution.target==='local'&&current.resolution.reason!=='explicit_local'?'Solum, with one of your models':targets[current.resolution.target])}</strong>{current.resolution.assignee&&` · ${current.resolution.assignee}`}</p>
         <p className="muted">{t(reasons[current.resolution.reason])}</p>
         <label>{t('Execution target')}<select className="field" value={target} disabled={disabled} onChange={e=>{setTarget(e.target.value as TaskExecutionTarget);setName('')}}>{(['delegate','auto','local','cloud'] as const).map(key=><option key={key} value={key}>{t(targets[key])}</option>)}</select></label>
         {(target==='delegate'||target==='auto')&&<label>{t('Assignee')}<input className="field" value={name} disabled={disabled} onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter')e.preventDefault()}}/></label>}
