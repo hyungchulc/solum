@@ -24,7 +24,7 @@ import { OlderChatsWindow } from './OlderChats'
 import {ChatAnswer,isNoAi} from './ChatAnswer'
 import {AnswerRating} from './AnswerRating'
 import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
-import { HomeTurn, KeptMessages, NextMessages, WhyNotSent } from './HomeTurn'
+import { AskedOn, HomeTurn, KeptMessages, NextMessages, WhyNotSent } from './HomeTurn'
 import { useMyTools } from './ChatTools'
 import { isImeEvent } from '../commandPalette'
 import { pressed } from '../shortcuts'
@@ -43,7 +43,7 @@ const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
   {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'}
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
-type Message = {privateMode?:true; text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; recordContext?:ConversationTurn['recordContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; unfinished?:ConversationTurn['unfinished']; onDevice?:boolean; /** The saved turn that this answer is from. */ turn?:HomeSnapshot['turns'][number]}
+type Message = {privateMode?:true; text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; recordContext?:ConversationTurn['recordContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; unfinished?:ConversationTurn['unfinished']; onDevice?:boolean; /** The paired device that asked it. */ device?:string; /** The saved turn that this answer is from. */ turn?:HomeSnapshot['turns'][number]}
 
 type HomeProps = ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
@@ -88,7 +88,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const onDevice=!!data.settings?.privacy?.homeLocalOnly || canonical.draft.onDevice
   const setDraft=(value:string)=>canonical.editDraft(current=>({value,onDevice:current.onDevice||onDevice}))
   const messages:Message[]=(canonical.snapshot?.turns??[]).flatMap(turn=>[
-    ...(!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice,privateMode:turn.privateMode}]),
+    ...(!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice,privateMode:turn.privateMode,device:turn.device}]),
     ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,memoryContext:turn.memoryContext,recordContext:turn.recordContext,routing:turn.routing,rules:turn.rules,web:turn.web,unfinished:turn.unfinished,tools:turn.tools,turn}]),
   ])
   // Twice, because the first one can be a look that began before the change.
@@ -190,7 +190,7 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
           {conversation?.importedFrom&&<p className="muted">{t('Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.',{app:chatOrigins[conversation.importedFrom]})}</p>}
           {messages.map((m,i)=>{
             return m.model?<ChatAnswer key={i} identity={identity} stays={m.turn?.onDevice} onAskAgain={i===messages.length-1&&!active?askAgain:undefined} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,unfinished:m.unfinished,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} visible={visible} openSource={openSource} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={withoutAi?openSetup:undefined}
-              rating={conversation&&m.turn?.id&&m.turn.message&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<div key={i} className="message-user">{m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}{m.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}
+              rating={conversation&&m.turn?.id&&m.turn.message&&!isNoAi({reply:m.text,modelUsed:m.model})?<AnswerRating key={conversation.id+'/'+m.turn.id} chat={conversation.id} turn={m.turn.id} rated={m.turn.rated} question={m.turn.message} pages={m.turn.pages??[]} onDevice={m.turn.onDevice} models={data.models} changed={rated}/>:undefined}/>:<div key={i} className="message-user">{m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}{m.privateMode&&<div className="muted mt-1">{t('Private mode')}</div>}<AskedOn device={m.device}/>
           </div>})}
           {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
             <div className="message-user">{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}</div>

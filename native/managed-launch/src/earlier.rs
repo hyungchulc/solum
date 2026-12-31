@@ -60,9 +60,9 @@ struct Process {
     user: u32,
     /// In seconds since 1970.
     started: i64,
+    /// The start as exactly as the system tells it. With the number, no other process has the same.
+    exactly: u64,
     program: PathBuf,
-    /// Its first argument.
-    script: PathBuf,
 }
 
 /// The service that the run marker names. `process` is there only when it was proved to be one that this app may end.
@@ -97,7 +97,10 @@ pub fn earlier_service(workspace: &Path, node: &Path, entry: &Path) -> Option<Ea
         && process.user == user()
         && (-ROUNDING..=MARKER_AFTER_START).contains(&(marked - process.started))
         && node.canonicalize().ok().as_ref() == Some(&process.program)
-        && process.script == entry;
+        // Asked last, and once. macOS reads the arguments from the memory of the process, and that can wait for one that is
+        // just being started, stopped or ended, and hold up everybody else who asks. A process that was running for a while
+        // answers at once. It keeps its arguments, so what is asked again later is only whether it is still the same.
+        && system::script(marker.pid).as_deref() == Some(entry);
     Some(EarlierService {
         since: marker.started_at,
         owned: ours.then_some((marker.pid, process)),
@@ -276,15 +279,20 @@ mod system {
             .trim()
             .parse()
             .ok()?;
-        let line = fs::read(dir.join("cmdline")).ok()?;
-        let script = line.split(|byte| *byte == 0).nth(1)?;
         Some(Process {
             parent: fields.get(1)?.parse().ok()?,
             user: fs::metadata(&dir).ok()?.uid(),
             started: boot + ticks.checked_div(rate)?,
+            exactly: ticks as u64,
             program: fs::read_link(dir.join("exe")).ok()?,
-            script: OsStr::from_bytes(script).into(),
         })
+    }
+
+    /// Its first argument.
+    pub fn script(pid: i32) -> Option<PathBuf> {
+        let line = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let script = line.split(|byte| *byte == 0).nth(1)?;
+        Some(OsStr::from_bytes(script).into())
     }
 }
 
@@ -327,13 +335,13 @@ mod system {
             parent: info.pbi_ppid as i32,
             user: info.pbi_uid,
             started: info.pbi_start_tvsec as i64,
+            exactly: info.pbi_start_tvusec,
             program: OsStr::from_bytes(&path).into(),
-            script: script(pid)?,
         })
     }
 
-    /// `KERN_PROCARGS2` gives the number of arguments, the program, some zeros and then each argument with a zero after it.
-    fn script(pid: i32) -> Option<PathBuf> {
+    /// Its first argument. `KERN_PROCARGS2` gives the number of arguments, the program, some zeros and then each argument with a zero after it.
+    pub fn script(pid: i32) -> Option<PathBuf> {
         let mut most: libc::c_int = 0;
         let mut size = mem::size_of::<libc::c_int>();
         let mut name = [libc::CTL_KERN, libc::KERN_ARGMAX];
@@ -383,6 +391,9 @@ mod system {
     use super::*;
 
     pub fn process(_: i32) -> Option<Process> {
+        None
+    }
+    pub fn script(_: i32) -> Option<PathBuf> {
         None
     }
 }
