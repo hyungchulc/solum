@@ -275,7 +275,7 @@ export const ko = {
   "Ask Solum": "Solum에게 묻기",
   "Open the whole chat": "채팅 크게 보기",
   "Close the chat": "채팅 닫기",
-  "The first screen shows what Solum is doing, what today has, and what waits, and goes on by itself. The button at the bottom left opens the chat of Home beside it: the same conversation and the same draft. Enter sends and goes on in the whole chat. At its end, “Arrange the first screen” lets you move, hide and show its parts. In Settings, General, you can choose another view to open first.": "첫 화면은 Solum이 지금 하는 일, 오늘 일정, 기다리는 일을 보여 주고 스스로 바뀝니다. 왼쪽 아래 버튼을 누르면 홈의 채팅이 옆에 열립니다. 나눈 말과 쓰던 글이 그대로 이어집니다. Enter를 누르면 보내고 큰 채팅으로 이어집니다. 맨 아래 “첫 화면 정리”에서 항목을 옮기거나 숨기고 다시 표시할 수 있습니다. 처음 열 화면은 설정, 일반에서 바꿀 수 있습니다.",
+  "The first screen shows what Solum is doing, what today has, and what waits, and goes on by itself. The button at the bottom left opens the chat of Home beside it: the same conversation and the same draft. Enter sends and goes on in the whole chat. At its end, “Arrange the first screen” lets you move, hide and show its parts, and add a widget. Or ask for one in the chat, such as “make me a widget with the bills of this month”: it is shown first, and saved only with your yes. In Settings, General, you can choose another view to open first.": "첫 화면은 Solum이 지금 하는 일, 오늘 일정, 기다리는 일을 보여 주고 스스로 바뀝니다. 왼쪽 아래 버튼을 누르면 홈의 채팅이 옆에 열립니다. 나눈 말과 쓰던 글이 그대로 이어집니다. Enter를 누르면 보내고 큰 채팅으로 이어집니다. 맨 아래 “첫 화면 정리”에서 항목을 옮기거나 숨기고 다시 표시하고, 위젯을 추가할 수 있습니다. 채팅에서 “이번 달 공과금 위젯 만들어 줘”처럼 말해도 됩니다. 먼저 보여 주고, 승인해야 저장합니다. 처음 열 화면은 설정, 일반에서 바꿀 수 있습니다.",
   "Your local workspace": "내 기기의 작업 공간",
   "Your ideas, knowledge, and routines in one place.": "아이디어와 지식, 일상 루틴을 한곳에서 관리하세요.",
   "Records": "기록",

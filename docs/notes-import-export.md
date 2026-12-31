@@ -110,7 +110,7 @@ Settings, Advanced, Export everything. This takes out all that a workspace has, 
 | `chats/` | Every chat as Markdown, with links to its files and sources |
 | `memory/` | The pages of the memories in the workspace, those of plugins by what the plugin says, and the folders elsewhere that you chose |
 | `files/` | The files of captures, chats and the trash |
-| `data/` | Everything as JSON, one entry in each line: records with captures, links, history and trash, chats, meetings, settings, rules, saved views, project profiles with their folders, dashboards, searches, jobs and their runs, usage, the audit log and the list of what left the computer. `memory-history/` has proposals and what memory pages were before |
+| `data/` | Everything as JSON, one entry in each line: records with captures, links, history and trash, chats, meetings, settings, rules, saved views, project profiles with their folders, dashboards and your own widgets with the words that they came from, searches, jobs and their runs, usage, the audit log and the list of what left the computer. `memory-history/` has proposals and what memory pages were before |
 | `manifest.json` | Size and SHA-256 of every file, and what is not in it and why |
 
 All of the database is read at one moment, while Solum goes on working. When something is deleted for good meanwhile, the export begins anew without it.
