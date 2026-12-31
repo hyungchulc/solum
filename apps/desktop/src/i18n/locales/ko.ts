@@ -1725,7 +1725,7 @@ export const ko = {
   "Ask about the marked part": "표시한 부분에 대해 묻기",
   "Use this part": "이 부분 고르기",
   "Explain the part that I marked.": "제가 표시한 부분을 설명해 주세요.",
-  "The model gets the text of the whole screen and where the marked part is. It does not get the picture.": "모델에는 화면 전체의 글과 표시한 위치가 전달됩니다. 사진은 전달되지 않습니다.",
+  "The model gets the text of the whole screen and where the marked part is. A model on this computer that can see pictures also gets the picture of the marked part; other models do not.": "모델에는 화면 전체의 글과 표시한 위치가 전달됩니다. 이 컴퓨터에서 사진을 볼 수 있는 모델에는 표시한 부분의 사진도 함께 전달되고, 다른 모델에는 전달되지 않습니다.",
   "It does not run on this computer.": "이 컴퓨터에서 실행되는 모델이 아닙니다.",
   "It is not available.": "사용할 수 없습니다.",
   "This month's budget of ${limit} is used up.": "이번 달 예산 ${limit}를 모두 사용했습니다.",

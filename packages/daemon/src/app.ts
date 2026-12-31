@@ -12,7 +12,7 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
-  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
+  AddedEntries, AgentEntries, LocalAgents, renewLauncher, type LocalAgent, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, ANNOTATION_CROP_MARKER, ANNOTATION_CROP_BYTES_LIMIT, annotationCropPair, decideAnnotationCropDelivery, annotationCropDeliveryNote, ollamaPictureSupport, OLLAMA_PREFIX, taskRoutingEnvironmentOf, type ModelImage, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
   FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, readsOf, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
@@ -1487,11 +1487,37 @@ function attachmentsOf({ db }: SolumContext, ids: string[]): AttachmentMeta[] {
   return ids.map((id) => found(attachments.get(id), "Attachment"));
 }
 
-async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): Promise<string[]> {
-  return Promise.all(items.map(async (item) => {
+async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[], modelId?: string): Promise<{ attached: string[]; images: ModelImage[]; crop?: { destination: "local" | "cloud" } }> {
+  const base = await Promise.all(items.map(async (item) => {
     const label = `Attached ${item.kind}: ${item.name}`;
     return isText(item) ? withExcerpt(label, await readFile(path.join(ctx.workspaceDir, item.relativePath))) : label;
   }));
+  // The two files of a mark on a Timeline picture (#520): its text and the JPEG beside it.
+  const pair = annotationCropPair(items), images: ModelImage[] = [];
+  if (!pair) return { attached: base, images };
+  const at = items.indexOf(pair.text), wrote = base[at]!;
+  // Only the text that `homeMoment` wrote is the text of a mark; another pair of files is left as it is.
+  if (!wrote.includes(ANNOTATION_CROP_MARKER)) return { attached: base, images };
+  const bytes = await readFile(path.join(ctx.workspaceDir, pair.picture.relativePath)).catch(() => undefined);
+  const readable = bytes !== undefined && bytes.length >= 2 && bytes.length <= ANNOTATION_CROP_BYTES_LIMIT && bytes[0] === 0xff && bytes[1] === 0xd8;
+  // Only an Ollama model can be given a picture here, and only one whose own metadata lists `vision` (asked right now).
+  const model = modelId && !isChoosing(modelId) && modelId.startsWith(OLLAMA_PREFIX) ? modelId.slice(OLLAMA_PREFIX.length) : undefined;
+  const support = model ? await ollamaPictureSupport(model) : { seesPictures: false, onThisComputer: false };
+  const { privacy } = getSettings(ctx.db);
+  const delivery = decideAnnotationCropDelivery({
+    modelSeesPictures: support.seesPictures, modelOnThisComputer: support.onThisComputer, incognito: isIncognito(ctx.db),
+    homeLocalOnly: privacy.homeLocalOnly === true, privateMode: privacy.privateMode === true, privateLocalOnly: privacy.privateLocalOnly === true,
+    offline: taskRoutingEnvironmentOf(ctx.db).offline === true, pictureReadable: readable,
+  });
+  const attached = [...base];
+  attached[at] = `${wrote}\n${annotationCropDeliveryNote(delivery.reason)}`;
+  if (delivery.sendPicture && bytes) {
+    images.push({ mimeType: "image/jpeg", dataBase64: bytes.toString("base64") });
+    return { attached, images, crop: { destination: delivery.destination } };
+  }
+  const pictureAt = items.indexOf(pair.picture);
+  if (pictureAt >= 0) attached[pictureAt] = `The picture ${pair.picture.name} is not attached to this message.`;
+  return { attached, images };
 }
 
 const isText = ({ mimeType }: AttachmentMeta) => /^text\/|json|xml|yaml/.test(mimeType);
@@ -1520,6 +1546,10 @@ export interface Question {
   /** What came with the message that nobody here can look into, in a line of Solum's. For the model only: nothing is searched with it. */
   unseen?: string;
   files?: Pick<AttachmentMeta, "name">[];
+  /** Pictures that go with the message to a model that positively sees pictures (#520). */
+  images?: ModelImage[];
+  /** The picture of a marked part goes along (#520): where it goes, for the sent log. */
+  crop?: { destination: "local" | "cloud" };
   incognito?: boolean;
   /** Whether what is in memory and in One DB may go along. */
   reads?: boolean;
@@ -1592,7 +1622,7 @@ function withLabels(text:string,{records,memories,steps}:HomeReadResult,cited?:(
   });
 }
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], images, crop, modelId, effort, onDevice, web, findings, answered = [], usedFor, unseen, because, home, canonicalToken,taskAuthorized, widgetId, incognito, reads = true, asked, direct, fromDevice, situation, readOnly, allow, earlierDay, askWhere, standsIn, live }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {  if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   if(web&&!canSearchWeb(chosen))throw cannotSearch();
   const beforeSettings = getSettings(ctx.db);
@@ -1673,10 +1703,11 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     return {reply:NO_AI_TEXTS[await noAiReason(ctx,chosen)],modelUsed:LOCAL_MODEL,contextSnippets:[],recordStats,...(run?.routing&&{routing:run.routing})};
   const citationRules=run&&sourceRules(run);
   const answer:Awaited<ReturnType<typeof answerChatFromWeb>>=run?.directReply??await((canonicalHome?run?.webRequested:web)?answerChatFromWeb:answerChat)(ctx.db,{
-    onDevice:run?.onDevice??onDevice,message:unseen?`${message}\n\n${unseen}`:message,history,contextSnippets,recordStats,place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
+    onDevice:run?.onDevice??onDevice,message:unseen?`${message}\n\n${unseen}`:message,history,contextSnippets,recordStats, ...(images?.length && { images }), place:run?.where?.place,findings:[findings,run?.where?.note,citationRules].filter(Boolean).join("\n\n")||undefined,usedFor,because,effort:effort??run?.effort,pinnedName:run?.pinnedName,
     situation,noImplicitDashboard:!!situation||canonicalHome&&chosen!==LOCAL_MODEL,
     about:[
       {kind:"files",names:files.map(({name})=>name)},
+      ...(crop?[{kind:"crop" as const,includesImage:true,destination:crop.destination}]:[]),
       {kind:"memory",names:run?run.memories.flatMap(x=>x.citations.map(c=>c.title)):hits.filter(({excerpt})=>excerpt).map(({title})=>title)},
       ...(run?.records.length?[{kind:"records" as const,names:run.records.map(x=>x.source.title)}]:[]),
       ...(run?.connected.length?[{kind:"connected" as const,names:run.connected}]:[]),
@@ -1802,7 +1833,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   const question: ChatQuestion = {
     message, localSearchSession, canonicalToken,taskAuthorized, widgetId: optString(body, "widget"), asked, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home, fromDevice: optBoolean(body, "device"),
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
-    attached: await attachmentSnippets(ctx, files), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
+    ...await attachmentSnippets(ctx, files, chosenNow(ctx.db, modelId)), ...(canonicalToken && { live: homeConversation(ctx).attempt?.live }),
   };
   requireHomePolicy(ctx.db,home);
   const written = resend?.message === message ? resend.written : await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
@@ -1868,7 +1899,8 @@ const MAX_MARK_BYTES = 1_500_000;
 /**
  * One moment of the timeline as files for the shared draft, because the user asked about it: its text and, when they marked a part of
  * its picture, that part. They are copies, so the answer keeps what it was about when the capture is deleted. Nothing goes to a model
- * before the user sends the draft, and then only the text does, see `attachmentSnippets`. So the text says where the marked part is.
+ * before the user sends the draft, and then only the text does, save for a model on this computer that lists vision, see
+ * `attachmentSnippets`. So the text says where the marked part is.
  */
 function homeMoment(call:RouteCall) {
   const {ctx,body}=call;
@@ -1886,8 +1918,7 @@ function homeMoment(call:RouteCall) {
   const attachment=ctx.db.addAttachment({
     name:`${name}.txt`,mimeType:"text/plain",
     bytes:Buffer.from([`${SCREEN_TEXT}${time}${app&&` in ${app}`}`,`Window: ${record.title}`,
-      ...(region?[`Marked by the user: a part of this screen, ${annotationPlaceInWords(region)}.`,
-        "Not included: the picture of that part. The text below is of the whole screen, and which of it is inside the marked part is not known."]:[]),
+      ...(region?[`${ANNOTATION_CROP_MARKER} ${annotationPlaceInWords(region)}.`]:[]),
       "",record.body].join("\n")),
   });
   return {attachment,...(part&&{picture:ctx.db.addAttachment({name:`${name}.jpg`,mimeType:"image/jpeg",bytes:part})})};
@@ -2151,7 +2182,7 @@ function homeHands(ctx: SolumContext): HomeHands {
 const chatPartsOf = (ctx: SolumContext) => ({
   ctx, answer: (question: Question, signal: AbortSignal, check?: QueueCheck) => answerQuestion(ctx, question, signal, check),
   finish: (question: ChatQuestion, answer: Parameters<typeof finishChat>[2], take?: () => boolean) => finishChat(ctx, question, answer, [], take),
-  files: async (ids: string[]) => { const files = attachmentsOf(ctx, ids); return { files, attached: await attachmentSnippets(ctx, files) }; },
+  files: async (ids: string[], modelId?: string) => { const files = attachmentsOf(ctx, ids); return { files, ...await attachmentSnippets(ctx, files, modelId) }; },
 });
 export type ChatParts = ReturnType<typeof chatPartsOf>;
 

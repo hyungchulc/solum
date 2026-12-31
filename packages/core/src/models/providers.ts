@@ -14,7 +14,7 @@ import { endTree, inGroup } from "../processTree.js";
 import { API_VENDORS, apiChoice } from "./apiVendors.js";
 import type { CliStart, CliTurn } from "./cliStart.js";
 import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } from "./namedChoices.js";
-import { parseOllamaTags } from "./ollamaInventory.js";
+import { ollamaCapabilities, parseOllamaTags } from "./ollamaInventory.js";
 import {findExecutable,catalogIdentity,type CatalogIdentity} from "./catalogProcess.js";
 import { accountIn, OWN_LOGIN, withoutAccount } from "./accountIds.js";
 import { accountIsThere, accountPlace, accountRun, useAccount, type AccountRun } from "./aiAccounts.js";
@@ -28,6 +28,8 @@ export interface ModelRequest {
   /** Standing instructions. */
   system: string;
   prompt: string;
+  /** Pictures of marked parts of a screen that the user asked about (#520). Only an Ollama model whose `/api/show` lists `vision` is given them. */
+  images?: readonly ModelImage[];
   /** How long to think before answering. Models in Ollama have no such choice. Missing leaves it to the provider. */
   effort?: Effort;
   /** The program's own name of the model. Missing leaves it to the program. */
@@ -38,6 +40,25 @@ export interface ModelRequest {
   web?: boolean;
   /** Lets the model use the tools of one server that Solum runs for this request alone, and nothing else. Not together with `web`. */
   tools?: ToolServer;
+}
+
+/** One picture that goes with a request to a model that positively sees pictures (#520). */
+export interface ModelImage {
+  /** Only a JPEG: what the app cuts out of a marked part of a Timeline picture. */
+  mimeType: "image/jpeg";
+  /** The picture itself, in standard Base64. */
+  dataBase64: string;
+}
+
+/** Most pictures one request may carry, and the most bytes of one: the same bound that the app accepts for a marked part. */
+export const MODEL_IMAGE_LIMITS = { count: 1, bytes: 1_500_000 } as const;
+
+/** Whether a model can positively be given pictures here, and whether it positively runs on this computer. */
+export interface ModelPictureSupport {
+  /** True only when the model's own metadata names vision; never inferred from a name. */
+  seesPictures: boolean;
+  /** True only when the model positively runs on this computer. */
+  onThisComputer: boolean;
 }
 
 export interface ToolServer {
@@ -905,6 +926,26 @@ async function localTagAt(url: URL, model: string, signal: AbortSignal): Promise
   } catch { return false; }
 }
 
+/**
+ * Whether Ollama's model can positively be given pictures here (#520): `/api/show` lists `vision` in its capabilities,
+ * and — when the configured address is this computer — `/api/tags` names the tag as one of this computer. A
+ * metadata-only probe: no text, question or picture is sent, only the model tag. Anything not positively established is
+ * false; an offline, older or different server therefore gets no picture.
+ */
+export async function ollamaPictureSupport(model: string, signal: AbortSignal = new AbortController().signal): Promise<ModelPictureSupport> {
+  const configured = ollamaUrl("/api/show"), local = localOllamaUrl(configured);
+  const onThisComputer = local !== undefined && await localTagAt(local, model, signal);
+  const destination = local ?? configured;
+  try {
+    const response = await fetch(destination, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model }), redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]),
+    });
+    if (!response.ok) return { seesPictures: false, onThisComputer };
+    return { seesPictures: ollamaCapabilities(await response.json())?.includes("vision") === true, onThisComputer };
+  } catch { return { seesPictures: false, onThisComputer }; }
+}
+
 /** The same as the whole answer of Ollama: its text in one, with what the last piece says. An error can also come in the middle. */
 async function piecesOf(response: Response, live: AnswerLive): Promise<Json | null> {
   const report = reporter(live), { written } = report, decoder = new TextDecoder();
@@ -930,8 +971,23 @@ async function piecesOf(response: Response, live: AnswerLive): Promise<Json | nu
   return typeof last.error === "string" ? last : { ...last, message: { content: written.text } };
 }
 
-async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void, localOnly: boolean, live?: AnswerLive): Promise<ModelAnswer> {
+/** The pictures of a request as the bare Base64 that Ollama takes; anything over the bound or not a JPEG is refused before anything is sent. */
+function picturesOf(images: readonly ModelImage[] | undefined): string[] {
+  if (!images?.length) return [];
+  if (images.length > MODEL_IMAGE_LIMITS.count) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+  return images.map(({ mimeType, dataBase64 }) => {
+    const bytes = typeof dataBase64 === "string" && mimeType === "image/jpeg" ? Buffer.from(dataBase64, "base64") : Buffer.alloc(0);
+    if (bytes.length < 2 || bytes.length > MODEL_IMAGE_LIMITS.bytes || bytes[0] !== 0xff || bytes[1] !== 0xd8)
+      throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
+    return bytes.toString("base64");
+  });
+}
+
+async function runOllama(model: string, { system, prompt, images }: ModelRequest, signal: AbortSignal, check: () => void, localOnly: boolean, live?: AnswerLive): Promise<ModelAnswer> {
   const configured = ollamaUrl("/api/chat"), destination = localOnly ? localOllamaUrl(configured) : configured;
+  // Pictures go only to a model that Ollama itself names as seeing pictures, checked again right before the call.
+  const pictures = picturesOf(images);
+  if (pictures.length && !(await ollamaPictureSupport(model, signal)).seesPictures) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
   // Verify the selected tag at the exact origin about to receive the text. Unknown, changed, malformed and remote-only
   // tags are not proof of locality. No body is sent before this metadata-only probe and the caller's final check.
   if (!destination || (localOnly && !(await localTagAt(destination, model, signal))))
@@ -942,7 +998,7 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      model, stream: !!live, messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+      model, stream: !!live, messages: [{ role: "system", content: system }, { role: "user", content: prompt, ...(pictures.length && { images: pictures }) }],
     }),
     signal,
     // Another address would get the text too, and its refusal would say nothing about the first one.
@@ -1031,6 +1087,8 @@ export async function askModel(
     modelId=exact.provider;
   }else if(request.serviceTier)throw Object.assign(told(ModelError,"Fast requires an explicit supported named model. No request was sent."),{unsent:true as const});
   const runner = runnerOf(modelId), cli = runner?.cli;
+  // Only Ollama can be given a picture here, and only a model its own metadata names as seeing pictures (checked in runOllama).
+  if (request.images?.length && !modelId.startsWith(OLLAMA_PREFIX)) throw Object.assign(told(ModelError, "The picture of the marked part cannot be used."), { unsent: true as const });
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
   if (request.web && !canSearchWeb(modelId)) throw cannotSearch();
   if (request.tools && !cli?.tools) throw new TypeError("This model cannot use tools here.");

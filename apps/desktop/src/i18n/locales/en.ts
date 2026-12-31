@@ -1724,7 +1724,7 @@ export const en = {
   "Ask about the marked part": "Ask about the marked part",
   "Use this part": "Use this part",
   "Explain the part that I marked.": "Explain the part that I marked.",
-  "The model gets the text of the whole screen and where the marked part is. It does not get the picture.": "The model gets the text of the whole screen and where the marked part is. It does not get the picture.",
+  "The model gets the text of the whole screen and where the marked part is. A model on this computer that can see pictures also gets the picture of the marked part; other models do not.": "The model gets the text of the whole screen and where the marked part is. A model on this computer that can see pictures also gets the picture of the marked part; other models do not.",
   "It does not run on this computer.": "It does not run on this computer.",
   "It is not available.": "It is not available.",
   "This month's budget of ${limit} is used up.": "This month's budget of ${limit} is used up.",

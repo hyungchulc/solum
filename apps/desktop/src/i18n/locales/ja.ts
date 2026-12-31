@@ -1690,7 +1690,7 @@ export const ja = {
   "Ask about the marked part": "囲んだ部分について聞く",
   "Use this part": "この部分を使う",
   "Explain the part that I marked.": "囲んだ部分を説明してください。",
-  "The model gets the text of the whole screen and where the marked part is. It does not get the picture.": "モデルには画面全体の文字と、囲んだ場所が渡されます。画像は渡されません。",
+  "The model gets the text of the whole screen and where the marked part is. A model on this computer that can see pictures also gets the picture of the marked part; other models do not.": "モデルには画面全体の文字と、囲んだ場所が渡されます。このコンピューターで画像を見られるモデルには、囲んだ部分の画像も渡されます。それ以外のモデルには渡されません。",
   "It does not run on this computer.": "このコンピュータで動くモデルではありません。",
   "It is not available.": "利用できません。",
   "This month's budget of ${limit} is used up.": "今月の予算 ${limit} を使い切りました。",

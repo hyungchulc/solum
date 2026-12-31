@@ -1666,7 +1666,7 @@ export const sv: LoadedTexts = {
   "Ask about the marked part": "Fråga om den markerade delen",
   "Use this part": "Använd den här delen",
   "Explain the part that I marked.": "Förklara delen som jag markerade.",
-  "The model gets the text of the whole screen and where the marked part is. It does not get the picture.": "Modellen får texten på hela skärmen och var den markerade delen finns. Den får inte bilden.",
+  "The model gets the text of the whole screen and where the marked part is. A model on this computer that can see pictures also gets the picture of the marked part; other models do not.": "Modellen får texten på hela skärmen och var den markerade delen finns. En modell på den här datorn som kan se bilder får också bilden av den markerade delen; andra modeller får den inte.",
   "It does not run on this computer.": "Den körs inte på den här datorn.",
   "It is not available.": "Den är inte tillgänglig.",
   "This month's budget of ${limit} is used up.": "Månadens budget på ${limit} är slut.",
