@@ -93,7 +93,8 @@ export function speechTerminal(raw:Buffer):unknown{
   }catch{/* no raw text, paths or OS errors */}
   return failed();
 }
-function locale(db:OneDb):string{
+/** The language that somebody speaks here, as a tag for the system. */
+export function spokenLanguage(db:OneDb):string{
   const {captionSpoken}=getSettings(db).appearance;
   return /^[a-z]{2,3}-[A-Z]{2}$/.test(captionSpoken)?captionSpoken:SPOKEN[appLanguage(db)];
 }
@@ -180,7 +181,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner,SpokenOwner{
       transcribe:async(claim:MeetingTranscriptClaim,abort:AbortSignal,renew:()=>boolean)=>{
         if(started||abort.aborted||!sameSource(claim,source)||claim.sourceDigest!==own.digest||!own.current())return failed("invalidFile");
         started=true;
-        return own.listen(source.language??locale(this.db),abort,renew,source.recordId);
+        return own.listen(source.language??spokenLanguage(this.db),abort,renew,source.recordId);
       }};
   }
   /** Not in incognito, whose promise is that nothing of the user gets on the disk, and the helper needs a file. */

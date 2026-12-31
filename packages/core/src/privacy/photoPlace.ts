@@ -7,6 +7,7 @@ import { crc32 } from "node:zlib";
  *
  * - JPEG, PNG and WebP are put together again from the parts that stay.
  * - HEIC and AVIF have tables with the place of each part in the file, so there the bytes are overwritten where they are.
+ * - Sound in an MP4 or a WebM has such tables too, so it is the same there. A file with a picture that moves is no sound.
  *
  * A file that is not built as its format says is given back to nobody: `undefined`, and the caller refuses it. That is on purpose, because
  * a remover that guesses would leave a place in it.
@@ -16,7 +17,8 @@ export function withoutPlace(bytes: Buffer): Buffer | undefined {
     if (isJpeg(bytes)) return jpeg(bytes);
     if (isPng(bytes)) return png(bytes);
     if (isWebp(bytes)) return webp(bytes);
-    return isHeif(bytes) ? heif(bytes) : undefined;
+    if (isHeif(bytes)) return heif(bytes);
+    return isMp4(bytes) ? mp4Sound(bytes) : isMatroska(bytes) ? webmSound(bytes) : undefined;
   } catch (error) {
     // Reading behind the end of the file, too.
     if (error instanceof Unclear || error instanceof RangeError) return undefined;
@@ -26,12 +28,13 @@ export function withoutPlace(bytes: Buffer): Buffer | undefined {
 
 /**
  * What can be done about the place in a file, by its first bytes. `removable`: `withoutPlace` can take it out. `stuck`: it can have one that
- * nothing here can take out, such as a film or a raw photo. `none`: no camera writes a place into such a file.
+ * nothing here can take out, such as a film or a raw photo. `none`: no camera writes a place into such a file. An MP4 or a WebM says only
+ * further on whether it is a film, so `sound` is that somebody has said that this one is a sound.
  */
-export function placeIn(start: Buffer): "none" | "removable" | "stuck" {
-  if (isJpeg(start) || isPng(start) || isWebp(start) || isHeif(start)) return "removable";
+export function placeIn(start: Buffer, sound = false): "none" | "removable" | "stuck" {
+  if (isJpeg(start) || isPng(start) || isWebp(start) || isHeif(start) || isM4a(start) || (sound && (isMp4(start) || isMatroska(start)))) return "removable";
   const text = start.toString("latin1", 0, 16);
-  // MP4, MOV, M4A, CR3 and JPEG 2000 and XL in their boxes, TIFF with the raw photos that are one (DNG, CR2, NEF, ARW), ORF, RW2, RAF, Matroska and WebM, and AVI.
+  // MP4, MOV, CR3 and JPEG 2000 and XL in their boxes, TIFF with the raw photos that are one (DNG, CR2, NEF, ARW), ORF, RW2, RAF, Matroska and WebM, and AVI.
   return /^.{4}(?:ftyp|moov|mdat|wide|free|skip|pnot|jP {2}|JXL )/s.test(text) || /^(?:II[*+U]\0|MM\0[*+]|IIR[OS]|FUJIFILMCCD-RAW|\x1aE\xdf\xa3|RIFF.{4}AVI )/s.test(text) ? "stuck" : "none";
 }
 
@@ -43,6 +46,13 @@ const isJpeg = (b: Buffer) => b.toString("latin1", 0, 3) === "\xff\xd8\xff";
 const isPng = (b: Buffer) => b.toString("latin1", 0, 8) === "\x89PNG\r\n\x1a\n";
 const isWebp = (b: Buffer) => /^RIFF.{4}WEBP/s.test(b.toString("latin1", 0, 12));
 const isHeif = (b: Buffer) => /^.{4}ftyp(?:hei[cxms]|hev[cxms]|mif[12]|msf1|avi[fs])/s.test(b.toString("latin1", 0, 12));
+
+/** The pictures in such boxes have names of their own. */
+const isMp4 = (b: Buffer) => /^.{4}ftyp(?!crx |avi[fs]|hei|hev|mif|msf|jp|jxl)/s.test(b.toString("latin1", 0, 12));
+const isM4a = (b: Buffer) => /^.{4}ftypM4[AB]/s.test(b.toString("latin1", 0, 11));
+const isMatroska = (b: Buffer) => b.toString("latin1", 0, 4) === "\x1aE\xdf\xa3";
+/** Of a sound that `withoutPlace` has given back. */
+export const soundTypeOf = (b: Buffer) => (isMatroska(b) ? "audio/webm" : isMp4(b) ? "audio/mp4" : undefined);
 
 // How a picture is turned. Without it, a photo from a phone lies on its side.
 
@@ -259,4 +269,79 @@ function itemPlaces(b: Buffer, iloc: Box | undefined, idat: Box | undefined, med
     places.set(id, spans);
   }
   return places;
+}
+
+// Sound in an MP4: the same boxes. `moov` has the tracks, and words of the program and the place beside them. Nothing moves, because the tables count from the beginning of the file.
+
+const MP4_STAYS = new Set(["ftyp", "styp", "moov", "mdat", "moof", "mfra", "sidx"]), IN_MOOV = new Set(["mvhd", "trak", "mvex", "iods"]), IN_TRACK = new Set(["tkhd", "edts", "mdia", "tref"]);
+const IN_MEDIA = new Set(["mdhd", "hdlr", "minf", "elng"]), IN_FRAGMENT = new Set(["mfhd", "traf"]), IN_RUN = new Set(["tfhd", "tfdt", "trun", "sdtp", "sbgp", "sgpd", "subs", "saiz", "saio"]);
+
+function mp4Sound(b: Buffer): Buffer {
+  /** What stays of a box. The rest of it is written over. */
+  const inside = ({ body, end }: Box, stays: ReadonlySet<string>) => boxes(b, body, end).filter((box) => stays.has(box.type) || void erase(b, box));
+  const all = inside({ type: "", at: 0, body: 0, end: b.length }, MP4_STAYS), movies = all.filter(({ type }) => type === "moov"), tracks = movies.flatMap((movie) => inside(movie, IN_MOOV)).filter(({ type }) => type === "trak");
+  need(movies.length === 1 && tracks.length && all.some(({ type }) => type === "mdat"));
+  for (const track of tracks) for (const media of inside(track, IN_TRACK).filter(({ type }) => type === "mdia")) {
+    const [kind, second] = inside(media, IN_MEDIA).filter(({ type }) => type === "hdlr");
+    // A picture that moves, or where the phone was at each moment.
+    need(kind && !second && kind.body + 12 <= kind.end && b.toString("latin1", kind.body + 8, kind.body + 12) === "soun");
+  }
+  for (const part of all) if (part.type === "moof") for (const run of inside(part, IN_FRAGMENT)) if (run.type === "traf") inside(run, IN_RUN);
+  return b;
+}
+
+// Sound in a WebM: elements with a number, a length and what is in them. A program that records does not know yet how long the last ones will be.
+
+const EBML = { head: 0x1a45dfa3, segment: 0x18538067, cluster: 0x1f43b675, tracks: 0x1654ae6b, track: 0xae, trackType: 0x83, trackName: 0x536e, info: 0x1549a966, void: 0xec };
+/** Where to jump to. And in a cluster without a length: its time, the sound, and how long the one before was. */
+const WEBM_STAYS = new Set([0x114d9b74, 0x1c53bb6b, 0xe7, 0xa3, 0xa0, 0xa7, 0xab, 0x5854]);
+/** The scale of the time, the length, and which programs have made it. Not its title and not its name. */
+const IN_INFO = new Set([0x2ad7b1, 0x4489, 0x4d80, 0x5741]);
+interface Element { id: number; at: number; body: number; /** Missing when it is not known. */ end?: number }
+
+function elementAt(b: Buffer, at: number, to: number): Element {
+  const wide = Math.clz32(b.readUInt8(at)) - 23, size = at + wide, long = Math.clz32(b.readUInt8(size)) - 23;
+  need(wide <= 4 && long <= 8 && size + long <= to);
+  let length = b[size]! & (0xff >> long), known = length !== (0xff >> long);
+  for (let i = 1; i < long; i++) { const byte = b[size + i]!; known ||= byte !== 0xff; length = length * 256 + byte; }
+  const body = size + long;
+  need(!known || body + length <= to);
+  return { id: b.readUIntBE(at, wide), at, body, ...(known && { end: body + length }) };
+}
+/** Those in one whose length is known, and theirs is too. */
+function elements(b: Buffer, from: number, to: number): Required<Element>[] {
+  const found: Required<Element>[] = [];
+  for (let at = from; at < to; at = found.at(-1)!.end) { const one = elementAt(b, at, to); need(one.end !== undefined); found.push(one as Required<Element>); }
+  return found;
+}
+/** Makes it one that everybody passes over, as long as it was. */
+function blank(b: Buffer, { at, end }: Required<Element>) {
+  const length = end - at;
+  b.fill(0, at, end);
+  b[at] = EBML.void;
+  if (length < 0x80) b[at + 1] = 0x80 | (length - 2);
+  else { b[at + 1] = 0x01; b.writeUIntBE(length - 9, at + 3, 6); }
+}
+
+function webmSound(b: Buffer): Buffer {
+  const head = elementAt(b, 0, b.length), segment = elementAt(b, head.end ?? b.length, b.length);
+  need(head.id === EBML.head && segment.id === EBML.segment);
+  let sounds = 0;
+  for (let at = segment.body, end = segment.end ?? b.length; at < end;) {
+    const one = elementAt(b, at, end);
+    // One without a length goes on until the next one that cannot be in it, so what is in it is looked at here like all others.
+    if (one.end === undefined) { need(one.id === EBML.cluster); at = one.body; continue; }
+    const known = one as Required<Element>;
+    if (one.id === EBML.tracks) for (const track of elements(b, one.body, one.end)) {
+      if (track.id !== EBML.track) { blank(b, track); continue; }
+      const parts = elements(b, track.body, track.end), kinds = parts.filter(({ id }) => id === EBML.trackType);
+      need(kinds.length === 1 && b.readUIntBE(kinds[0]!.body, Math.min(6, kinds[0]!.end - kinds[0]!.body)) === 2);
+      for (const part of parts) if (part.id === EBML.trackName) blank(b, part);
+      sounds++;
+    } else if (one.id === EBML.info) { for (const part of elements(b, one.body, one.end)) if (!IN_INFO.has(part.id)) blank(b, part); }
+    else if (one.id !== EBML.cluster && !WEBM_STAYS.has(one.id)) blank(b, known);
+    at = one.end;
+  }
+  need(sounds);
+  return b;
 }
