@@ -254,7 +254,7 @@ const SIDEBAR_TARGET_KEYS: Readonly<Record<SidebarTargetKind, readonly string[]>
   link: ["kind", "url"],
 };
 const DASHBOARD_LAYOUT_KEYS = ["version", "cards", "chat"] as const;
-const DASHBOARD_CARD_KEYS = ["id", "kind", "label", "span", "hidden", "boardId"] as const;
+const DASHBOARD_CARD_KEYS = ["id", "kind", "label", "span", "hidden", "boardId", "widgetId"] as const;
 const DASHBOARD_CHAT_KEYS = ["mode", "width", "lastOpenMode"] as const;
 
 function assertSidebarKeys(layout: unknown): void {

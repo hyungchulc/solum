@@ -5,7 +5,7 @@ import {
   addDashboardCard, clampChatPanelWidth, collapseChatPanel, completeDashboardLayout, createDefaultDashboardLayout, dashboardCardKey, expandChatPanel, isDashboardAnchorCard,
   moveDashboardCard, openChatPanel, parseDashboardLayout, readChatPanelState, readDashboardCard, readDashboardLayout, removeDashboardCard,
   renameDashboardCard, restoreDashboardLayout, serializeDashboardLayout, setChatPanelMode, setChatPanelWidth, setDashboardCardHidden,
-  setDashboardCardSpan, toggleChatPanel, visibleDashboardCards,
+  setDashboardCardSpan, toggleChatPanel, visibleDashboardCards, withWidgetCards,
   type DashboardCard, type DashboardLayout,
 } from "./dashboardLayout.js";
 
@@ -23,12 +23,15 @@ const deepFreeze = <T>(value: T): T => {
   return value;
 };
 
+/** All but the widgets, which the user makes. */
+const COMES_WITH = DASHBOARD_CARD_KINDS.filter((kind) => kind !== "widget");
+
 describe("createDefaultDashboardLayout", () => {
   it("lays out the seven live cards in the default order with the chat launcher collapsed", () => {
     const layout = createDefaultDashboardLayout();
     expect(layout.version).toBe(DASHBOARD_LAYOUT_VERSION);
     expect(kindsOf(layout)).toEqual(["live-activity", "today-calendar", "onedb-board", "notifications", "notes", "connections", "usage"]);
-    expect(idsOf(layout)).toEqual([...DASHBOARD_CARD_KINDS]);
+    expect(idsOf(layout)).toEqual([...COMES_WITH]);
     for (const card of layout.cards) {
       expect(card.label).toBeUndefined();
       expect(card.span).toBeUndefined();
@@ -47,7 +50,7 @@ describe("createDefaultDashboardLayout", () => {
     first.chat = { mode: "expanded", width: 600 };
     expect(createDefaultDashboardLayout()).toEqual({
       version: 1,
-      cards: DASHBOARD_CARD_KINDS.map((kind) => ({ id: kind, kind })),
+      cards: COMES_WITH.map((kind) => ({ id: kind, kind })),
       chat: { mode: "collapsed", width: 400 },
     });
   });
@@ -638,7 +641,7 @@ describe("completeDashboardLayout", () => {
 
   it("brings what the minimal layout leaves out as hidden", () => {
     const layout = completeDashboardLayout(withCards({ id: "live-activity", kind: "live-activity", span: 4 }));
-    expect(kindsOf(layout)).toEqual([...DASHBOARD_CARD_KINDS]);
+    expect(kindsOf(layout)).toEqual([...COMES_WITH]);
     expect(visibleDashboardCards(layout).map((card) => card.id)).toEqual(["live-activity"]);
   });
 
@@ -648,5 +651,31 @@ describe("completeDashboardLayout", () => {
     expect(board.cards.find((card) => card.kind === "notes")!.id).toBe("notes-1");
     const full = withCards(...Array.from({ length: DASHBOARD_LIMITS.cards }, (_, n): DashboardCard => ({ id: `b${n}`, kind: "onedb-board", boardId: `b-${n}` })));
     expect(completeDashboardLayout(full)).toEqual(full);
+  });
+});
+
+describe("cards of widgets", () => {
+  const card = (n: number): DashboardCard => ({ id: `w${n}`, kind: "widget", widgetId: `w-${n}` });
+
+  it("needs the widget that it is about, and only there", () => {
+    expect(readDashboardCard({ ...card(1), hidden: true })).toEqual({ ...card(1), hidden: true });
+    expect(dashboardCardKey(card(1))).toBe("widget:w-1");
+    expect(() => readDashboardCard({ id: "w", kind: "widget" })).toThrow(/widgetId/);
+    expect(() => readDashboardCard({ id: "notes", kind: "notes", widgetId: "w-1" })).toThrow(/only for a widget card/);
+    expect(addDashboardCard(createDefaultDashboardLayout(), { kind: "widget", widgetId: "w-1", index: 0 }).cards[0]).toEqual({ id: "widget:w-1", kind: "widget", widgetId: "w-1" });
+  });
+
+  it("is restored with its widget, and left out without one or a second time", () => {
+    const { layout, ignored } = restoreDashboardLayout({ ...createDefaultDashboardLayout(), cards: [{ id: "live-activity", kind: "live-activity" }, card(1), { ...card(1), id: "again" }, { id: "w2", kind: "widget" }, card(3)] });
+    expect(layout.cards.slice(1)).toEqual([card(1), card(3)]);
+    expect(ignored).toBe(2);
+  });
+
+  it("is there for each widget that there is, at its place or at the end, and for no other one", () => {
+    const own = readDashboardLayout({ ...createDefaultDashboardLayout(), cards: [{ ...card(2), hidden: true }, card(9), { id: "live-activity", kind: "live-activity" }] });
+    const layout = withWidgetCards(own, ["w-1", "w-2"]);
+    expect(layout.cards).toEqual([{ ...card(2), hidden: true }, { id: "live-activity", kind: "live-activity" }, { id: "widget:w-1", kind: "widget", widgetId: "w-1" }]);
+    expect(withWidgetCards(layout, ["w-1", "w-2"])).toEqual(layout);
+    expect(withWidgetCards(layout, []).cards).toEqual([{ id: "live-activity", kind: "live-activity" }]);
   });
 });

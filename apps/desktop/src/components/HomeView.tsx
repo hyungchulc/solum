@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, Monitor, Paperclip, VenetianMask, X } from 'lucide-react'
+import { ArrowUp, CalendarDays, File, Folder, Image, LayoutDashboard, LoaderCircle, Monitor, Paperclip, VenetianMask, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { inEnglish, PICK_TEXTS } from '../../../../packages/core/src/texts'
@@ -35,6 +35,7 @@ import { triedModel } from '../triedModel'
 import { useCanonicalHome, type HomeSnapshot } from '../useCanonicalHome'
 import { isRunning, newestAsked, useDecision, useHomeSend, useLiveAnswer, useNextMessages, useTries, type Why } from '../useHomeTurn'
 import { useChatScroll } from '../useChatScroll'
+import { useForChat } from '../widgets'
 import { PrivateModeButton, PrivateModeNote, privateNow } from './PrivateModeChoice'
 import { FORGETTING_CLIS } from '../../../../packages/core/src/incognito/clis'
 
@@ -114,10 +115,11 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
   const composer=useRef<HTMLTextAreaElement>(null)
   const modelAvailable=availabilityOfChoice(models,model)
   const picks=model===requestedModel
+  const widget=useForChat(canonical.ready&&!canonical.conflict,question=>canonical.editDraft(now=>({value:[now.value.trimEnd(),question].filter(Boolean).join('\n\n')})))
   const {send,sending:preparing,why,tried,error:recentError,setError}=useHomeSend(canonical,{onDevice,modelId:picks?canonical.draft.modelId:model,effort:picks?canonical.draft.effort:undefined,available:modelAvailable,uploading:!!uploads.pending,
-    more:accepted=>helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined),
-    before:()=>onSend?.(),
-    failed:()=>{if(tools)mine.look()},
+    more:accepted=>({...helpOf(accepted.onDevice,model,web,tools?mine.grant:undefined),...(widget.changing&&{widget:widget.changing.id})}),
+    before:()=>{widget.goes();onSend?.()},
+    failed:()=>{widget.failed();if(tools)mine.look()},
     after:async result=>{
       if('next' in result)return
       if(!result.waiting&&!result.queued&&(result.evaluatedDashboard||result.generatedDashboard)){
@@ -217,7 +219,9 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
         <KeptMessages next={next}/>
         <form className="composer" {...(preparing?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
           <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
-          {(!!files.length||uploads.pending)&&<div className="flex flex-wrap gap-2 mb-3">
+          {(!!files.length||uploads.pending||widget.changing)&&<div className="flex flex-wrap gap-2 mb-3">
+            {widget.changing&&<span className="chip max-w-full"><LayoutDashboard/><span className="truncate">{t('Changes “{name}”',{name:widget.changing.title})}</span>
+              <button type="button" aria-label={t('Do not change “{name}”',{name:widget.changing.title})} onClick={()=>{widget.stop();composer.current?.focus()}}><X/></button></span>}
             {files.map(f=>{
               const Icon=f.kind==='folder'?Folder:f.kind==='image'?Image:File
               return <span className="chip max-w-full" key={f.id}><Icon/><span className="truncate">{f.name}</span>
