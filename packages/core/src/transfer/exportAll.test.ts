@@ -426,6 +426,9 @@ describe("an export of everything", () => {
     db.setSetting("memory.connectedDirs", { "llm-wiki": wiki });
     symlinkSync(workspace, join(base, "link"));
     for (const place of ["relative", join(base, "none"), workspace, join(workspace, "uploads"), join(base, "link"), wiki, join(wiki, "in it")]) await expect(run({ folder: place }), place).rejects.toThrow();
+    // Also not into the notes of a memory plugin that comes with Solum, whose folder is behind its name.
+    mkdirSync(join(base, "notes")); db.setSetting("memory.plugins", { box: `solum:memory-plugin-markdown#${join(base, "notes")}` });
+    await expect(run({ folder: join(base, "notes") })).rejects.toThrow("folder of a memory");
     const now = new Date(2030, 0, 1);
     mkdirSync(join(folder, "solum-export-20300101-000000")); put(join(folder, "solum-export-20300101-000000-2"), "a file");
     expect((await run({ now })).folder).toBe(join(folder, "solum-export-20300101-000000-3"));
