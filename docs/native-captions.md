@@ -32,7 +32,7 @@ for an answer to what was heard already. **Listen** in the small window asks wha
 start when the sound may leave this computer, and the main page looks at that once more. The first start is always in Solum,
 because the packaged Mac app lets only its focused main window ask for the microphone.
 
-The speech recognition of WebKit can end while its page is covered or hidden. Then the window says that nobody listens, and
+In the Mac app the helper of the Mac recognizes the speech where it can. The speech recognition of WebKit, which is used where it cannot, can end while its page is covered or hidden. Then the window says that nobody listens, and
 to keep a part of Solum on the screen. This has to be tried on a Mac.
 
 ## How it is made
@@ -46,8 +46,8 @@ local storage of the app.
 ## What is missing
 
 - Sound of the system, such as the other side of a call.
-- Leaving out what was said while an excluded app was in front. Solum does not know which app is in front at the time of a
-  line: it looks only when the timeline or Quick Ask opens, and for a single capture. Excluded words still hold for every line.
+- Leaving out what was said while an excluded app was in front, outside of the Mac app. There it is
+  [done](meeting-automation.md#the-captions-of-the-mac-app-492). Excluded words hold for every line everywhere.
 
 ## To try on a Mac
 

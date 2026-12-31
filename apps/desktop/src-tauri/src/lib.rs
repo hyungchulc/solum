@@ -305,6 +305,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             native_shortcuts::set_quick_write_shortcut,
             #[cfg(target_os = "macos")]
+            quick_write::app_in_front,
+            #[cfg(target_os = "macos")]
             quick_write::quick_write_events,
             #[cfg(target_os = "macos")]
             quick_write::quick_write_read,
