@@ -156,7 +156,7 @@ function Code({ text }: { text: string }) {
   return <View style={[styles.code, { backgroundColor: colors.fill }]}><Text selectable style={[styles.mono, { color: colors.label }]}>{text}</Text></View>;
 }
 
-function Markdown({ text }: { text: string }) {
+export function Markdown({ text }: { text: string }) {
   const colors = useColors();
   const line = (words: string) => piecesOf(words).map(({ text, bold, code, link }, index) => <Text key={index} onPress={link ? () => void Linking.openURL(link) : undefined} accessibilityRole={link ? "link" : undefined}
     style={[bold && styles.bold, code && styles.mono, link ? { color: colors.accent, textDecorationLine: "underline" } : undefined]}>{text}</Text>);

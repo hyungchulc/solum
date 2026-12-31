@@ -1,15 +1,16 @@
 import { buildQuickCaptureRecord } from "../../../../packages/core/src/capture/quickCapture";
-import { Chat } from "./chat";
+import { Chat, type Line } from "./chat";
 import { hostOf, readCode } from "./code";
 import { aheadListOf, dueListOf, type AheadList, type DueList } from "./due";
 import type { Keep, WaitingFile, WaitingNote } from "./keep";
+import { Records } from "./records";
 import { ask, Unreachable, type Answer, type Fetch } from "./requests";
 
 /** Where the system keeps passwords, on this one phone only. Null when there is none. */
 export interface Secrets { get(name: string): Promise<string | null>; set(name: string, value: string): Promise<void>; delete(name: string): Promise<void> }
 
 /** What this app can do. A computer that knows more is no trouble. */
-export const WISHES = ["note", "today", "done", "ahead", "chat", "files"] as const;
+export const WISHES = ["note", "today", "done", "ahead", "chat", "files", "records", "change"] as const;
 export type Right = typeof WISHES[number];
 /** In characters, as solumd counts them. */
 export const NOTE_LIMIT = 20_000;
@@ -87,9 +88,12 @@ export class Phone {
 
   /** The chat has its own state and takes the same way. */
   readonly chat: Chat;
+  readonly records: Records;
 
   constructor(private readonly world: World) {
-    this.chat = new Chat({ keep: world.keep, now: world.now, key: world.key, computer: () => world.keep.get<Computer>("computer"), request: (method, path, more = {}) => this.request(method, path, more) }, world.rest);
+    const line: Line = { keep: world.keep, now: world.now, key: world.key, computer: () => world.keep.get<Computer>("computer"), request: (method, path, more = {}) => this.request(method, path, more) };
+    this.chat = new Chat(line, world.rest);
+    this.records = new Records(line);
     this.state = { notes: [], checked: {}, remind: false, sending: false, looking: false };
     this.refresh();
   }
@@ -255,7 +259,7 @@ export class Phone {
   setRemind(on: boolean): void { this.world.keep.set("remind", on || undefined); this.refresh(); }
 
   /** Everything that the app does when it is opened. */
-  async open(): Promise<void> { await Promise.all([this.send(), this.look()]); }
+  async open(): Promise<void> { await Promise.all([this.send(), this.look(), this.records.send()]); }
 
   /** Sends what waits, one after the other. While it runs, a second call lets it look once more. */
   send(): Promise<void> {
@@ -417,7 +421,7 @@ export class Phone {
     return undefined;
   }
 
-  private forgetLists() { this.world.keep.set("due", undefined); this.world.keep.set("ahead", undefined); this.settled = {}; this.chat.forget(); }
+  private forgetLists() { this.world.keep.set("due", undefined); this.world.keep.set("ahead", undefined); this.settled = {}; this.chat.forget(); this.records.forget(); }
 
   // To the computer that lets this phone in
 
@@ -462,6 +466,7 @@ export class Phone {
     keep.set("computer", { ...computer, ...rights });
     // What it may not see any more, it does not keep.
     for (const [right, list] of [["today", "due"], ["ahead", "ahead"]] as const) if (!rights.may.includes(right)) keep.set(list, undefined);
+    if (!rights.may.includes("records")) this.records.forget();
     this.refresh();
   }
 }

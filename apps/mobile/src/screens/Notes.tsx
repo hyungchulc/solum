@@ -86,6 +86,8 @@ const OFF: Record<Right, MessageKey> = {
   done: "Checking tasks off is switched off for this phone on your computer.",
   ahead: "Seeing the next two weeks is switched off for this phone on your computer.",
   chat: "Chatting is switched off for this phone on your computer.",
+  records: "Reading records is switched off for this phone on your computer.",
+  change: "Changing records is switched off for this phone on your computer.",
   files: "Sending photos and spoken notes is switched off for this phone on your computer.",
 };
 
