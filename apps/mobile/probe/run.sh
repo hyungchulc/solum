@@ -83,6 +83,54 @@ flow 7c-send '- takeScreenshot: c3-back
 - tapOn: "Save"'
 sleep 6; echo "notes: $(order notes)"
 if [ "$system" = ios ]; then xcrun simctl io booted screenshot "$out/c4-sent.png"; else adb exec-out screencap -p > "$out/c4-sent.png"; adb logcat -d | grep -E "ReactNativeJS|AndroidRuntime" | tail -20; fi
+restart
+flow 8-speak '- extendedWaitUntil: {visible: "Speak.*", timeout: 20000}
+- tapOn: "Speak.*"
+- runFlow:
+    when:
+      visible: "While using the app|Allow|OK"
+    commands:
+      - tapOn: "While using the app|Allow|OK"
+- extendedWaitUntil: {visible: "Recording: 0:0[2-9]", timeout: 20000}
+- takeScreenshot: d1-records
+- tapOn: "Stop and save"
+- extendedWaitUntil: {visible: "Saved on.*", timeout: 15000}
+- takeScreenshot: d2-saved'
+sleep 5; echo "notes: $(order notes)"
+echo "$(order reads)"
+restart
+flow 9-find '- extendedWaitUntil: {visible: "Records", timeout: 20000}
+- tapOn: "Records"
+- extendedWaitUntil: {visible: ".*Herons.*", timeout: 20000}
+- takeScreenshot: e1-list
+- tapOn: {id: "find"}
+- inputText: "grey"
+- extendedWaitUntil: {notVisible: ".*Water the garden.*", timeout: 15000}
+- takeScreenshot: e2-found
+- tapOn: ".*Herons.*"
+- extendedWaitUntil: {visible: "They are.*", timeout: 15000}
+- takeScreenshot: e3-one
+- tapOn: "Edit.*"
+- tapOn: {id: "title"}
+- eraseText
+- inputText: "Herons of the lake"
+- takeScreenshot: e4-edit'
+order off
+flow 9b-save '- scrollUntilVisible: {element: "Save"}
+- tapOn: "Save"
+- extendedWaitUntil: {visible: "Your change goes.*", timeout: 15000}
+- takeScreenshot: e5-waits'
+order on; echo "$(order other)"; restart
+flow 9c-both '- extendedWaitUntil: {visible: "Records", timeout: 20000}
+- tapOn: "Records"
+- extendedWaitUntil: {visible: "Changed on both sides.*", timeout: 20000}
+- tapOn: "Changed on both sides.*"
+- extendedWaitUntil: {visible: "Take the one of this phone", timeout: 15000}
+- takeScreenshot: e6-both
+- tapOn: "Take the one of this phone"
+- extendedWaitUntil: {notVisible: "Take the one of this phone", timeout: 15000}
+- takeScreenshot: e7-chosen'
+sleep 3; echo "heron: $(order heron)"
 IFS=$'\n'; for p in $(find "$out" "$HOME/.maestro/tests" -name "*.png" | sort); do
   name=$(basename "$p" .png | tr -cd 'A-Za-z0-9.-'); small=/tmp/$name.jpg
   if [ "$system" = ios ]; then sips -Z 760 -s format jpeg -s formatOptions 45 "$p" --out "$small" > /dev/null; else convert "$p" -resize x760 -quality 45 "$small"; fi
