@@ -5919,5 +5919,9 @@ export const en = {
   "Its tools cannot be used until then.": "Its tools cannot be used until then.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}” was last read {time}. What has changed there since is missing here.",
   "This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.": "This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.",
+  "Try in this chat": "Try in this chat",
+  "Try {model} in this chat": "Try {model} in this chat",
+  "Did not answer now: {providers}. What they listed last is shown.": "Did not answer now: {providers}. What they listed last is shown.",
+  "This Home chat stays on this computer, so it cannot use {model}.": "This Home chat stays on this computer, so it cannot use {model}.",
 } as const
 export type MessageKey = keyof typeof en

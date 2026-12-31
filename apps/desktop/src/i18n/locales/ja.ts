@@ -5921,4 +5921,8 @@ export const ja = {
   "Its tools cannot be used until then.": "それまで、このサーバーのツールは使えません。",
   "“{name}” was last read {time}. What has changed there since is missing here.": "「{name}」を最後に読んだのは {time} です。それ以降の変更はここにありません。",
   "This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.": "この会話はこのコンピューターに残ります。ノートはほかのノートと同じ扱いなので、ノートを検索できるAIが見つけることがあります。",
+  "Try in this chat": "この会話で試す",
+  "Try {model} in this chat": "{model} をこの会話で試す",
+  "Did not answer now: {providers}. What they listed last is shown.": "今回応答がなかった提供元: {providers}。前回受け取った一覧を表示しています。",
+  "This Home chat stays on this computer, so it cannot use {model}.": "このホームチャットはこのコンピューター内に留まるため、{model} は使えません。",
 } satisfies Record<MessageKey, string>

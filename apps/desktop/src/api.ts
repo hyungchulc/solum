@@ -237,6 +237,8 @@ export interface ModelSuggestionsAnswer {
   /** True when this call recorded the snapshot, so the same models are not announced again. */
   stored: boolean
   mutedProviders: string[]
+  /** Companies of the user's API keys that did not answer now. What they listed last counts. */
+  unanswered?: string[]
 }
 /** `GET /api/models/suggestions/summary`: a non-consuming count for a badge. */
 export interface ModelSuggestionSummaryAnswer extends ModelUpdateSummary {
@@ -711,11 +713,13 @@ export const api = {
   /** New-model suggestions (#527). The summary is a non-consuming count for a badge: a poll never swallows a notice. */
   modelSuggestionsSummary: (signal?:AbortSignal) => request<ModelSuggestionSummaryAnswer>('models/suggestions/summary','GET',undefined,signal),
   /** Runs a check and records the snapshot of this workspace, so what it announces is not announced again. Nothing is switched. */
-  modelSuggestions: (signal?:AbortSignal) => request<ModelSuggestionsAnswer>('models/suggestions','GET',undefined,signal),
+  modelSuggestions: (signal?:AbortSignal) => request<ModelSuggestionsAnswer>('models/suggestions','GET',undefined,signal,ASKED),
   /** What the user ignored, dismissed or snoozed. A plain store read: no provider is checked and nothing is written. */
   modelSuggestionState: (signal?:AbortSignal) => request<ModelSuggestionStateView>('models/suggestions/state','GET',undefined,signal),
   /** Ignore this model: never ask about the same provider, model and version/capability again. */
   /** Puts the model where `change` says, which is what the user has seen. Refused when something else stands there by now. */
+  /** Makes it one that Home may ask, and changes no setting. */
+  tryModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{modelId:string}>('models/suggestions/try','POST',modelDecision(suggestion),undefined,ASKED),
   useModelSuggestion: (suggestion: ModelSuggestionDecision, change: ModelSwitch) => request<{settings:SolumSettings}>('models/suggestions/use','POST',{...modelDecision(suggestion),...change},undefined,ASKED),
   ignoreModelSuggestion: (suggestion: ModelSuggestionDecision) => request<{state:ModelUpdateState}>('models/suggestions/ignore','POST',modelDecision(suggestion),undefined,ASKED),
   /** Dismiss this notice; the same version/capability stays quiet. */

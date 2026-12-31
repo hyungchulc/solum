@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, Monitor, Paperclip, VenetianMask, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
@@ -31,6 +31,7 @@ import { pressed } from '../shortcuts'
 import {helpOf,offersTools,searchesWeb} from '../homeHelp'
 import type {SourceDoor} from './ContextSources'
 import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
+import { triedModel } from '../triedModel'
 import { useCanonicalHome, type HomeSnapshot } from '../useCanonicalHome'
 import { isRunning, newestAsked, useDecision, useHomeSend, useLiveAnswer, useNextMessages, useTries, type Why } from '../useHomeTurn'
 import { useChatScroll } from '../useChatScroll'
@@ -125,6 +126,15 @@ function CanonicalHome({data,refresh,picked,defaultModel,selectModel,visible,ins
       }
       await refresh()
     }})
+  // "Try in this chat" at a new model in the settings. A chat that stays here goes on staying here.
+  const wantedModel=useSyncExternalStore(triedModel.watch,triedModel.get)
+  useEffect(()=>{
+    if(!wantedModel||!canonical.ready)return
+    triedModel.set(undefined)
+    if(onDevice&&!isLocal(wantedModel)){setError(t('This Home chat stays on this computer, so it cannot use {model}.',{model:wantedModel}));return}
+    canonical.editDraft({modelId:wantedModel,effort:undefined})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[wantedModel,canonical.ready])
   const {deciding,decide}=useDecision(canonical,setError,()=>mine.look()),cancelInFlight=useRef(false)
   useEffect(()=>{
     if(canonical.ready&&onDevice&&!canonical.draft.onDevice&&(draft.trim()||files.length||uploads.pending))canonical.editDraft({onDevice:true})

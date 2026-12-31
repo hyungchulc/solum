@@ -5921,4 +5921,8 @@ export const ko = {
   "Its tools cannot be used until then.": "그때까지 이 서버의 도구를 쓸 수 없습니다.",
   "“{name}” was last read {time}. What has changed there since is missing here.": "“{name}”을(를) 마지막으로 읽은 시각은 {time}입니다. 그 뒤에 바뀐 내용은 여기에 없습니다.",
   "This chat stays on this computer. The note is like every other note: an AI that may search your notes can find it.": "이 채팅은 이 컴퓨터에만 남습니다. 메모는 다른 메모와 같아서, 메모를 검색할 수 있는 AI가 찾을 수 있습니다.",
+  "Try in this chat": "이 채팅에서 써 보기",
+  "Try {model} in this chat": "{model}을(를) 이 채팅에서 써 보기",
+  "Did not answer now: {providers}. What they listed last is shown.": "지금 응답하지 않은 곳: {providers}. 마지막으로 받은 목록을 보여 줍니다.",
+  "This Home chat stays on this computer, so it cannot use {model}.": "이 홈 채팅은 이 컴퓨터에서만 처리되므로 {model}을(를) 쓸 수 없습니다.",
 } satisfies Record<MessageKey, string>

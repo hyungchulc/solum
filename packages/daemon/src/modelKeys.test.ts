@@ -6,6 +6,7 @@ import { API_BILLING_TERMS, ApiKeys, exportAll, updateSettings } from "@solum/co
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ANSWERS, ModelCompanies, refusing, streamed, TEST_KEYS } from "../../core/dist/models/apiKeys.testServer.js";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { lookForModels } from "./modelUpdateRoutes.js";
 
 const KEY = TEST_KEYS["openai-api"], ID = "openai-api/gpt-6.3-astra", ROUTE = "/api/model-keys/openai-api";
 let base: string, ctx: SolumContext, server: http.Server, companies: ModelCompanies, said = "";
@@ -121,5 +122,84 @@ describe("a key for a model company", () => {
     await arrived;
     await call("DELETE", ROUTE);
     expect(JSON.stringify((await running).data)).toContain("was changed or removed, so this was stopped");
+  });
+});
+
+describe("new models of a key (#527)", () => {
+  const listed = (...ids: string[]) => { companies.onList = (res) => void res.end(JSON.stringify({ object: "list", data: ids.map((id) => ({ id, object: "model" })) })); };
+  const look = (headers: Record<string, string> = {}) => call("GET", "/api/models/suggestions", undefined, headers);
+  const gets = () => companies.got.filter(({ method }) => method === "GET").length;
+  /** So that the list is not from just now. */
+  const later = () => ctx.db.sqlite.exec("UPDATE model_api_keys SET checked_at = '2026-01-01T00:00:00.000Z'");
+  const names = (answer: { data: { suggestions: { modelId: string }[] } }) => answer.data.suggestions.map(({ modelId }) => modelId);
+  beforeEach(() => { vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1"); });
+
+  it("are told once, are asked for without asking a model, and change nothing by themselves", async () => {
+    await ready();
+    // What the key has at first is no news.
+    expect(names(await look())).toEqual([]);
+    listed("gpt-6.3-astra", "gpt-4o", "gpt-7");
+    const before = gets();
+    // Nobody but the app makes Solum go out, and a list from just now is not asked for again.
+    later(); expect(names(await look({ "X-Solum-Request": "" }))).toEqual([]);
+    expect(names({ data: { suggestions: (await call("GET", "/api/models/suggestions/summary")).data.count ? [{ modelId: "x" }] : [] } })).toEqual([]);
+    expect(gets()).toBe(before);
+    const { data } = await look();
+    expect(data.suggestions).toMatchObject([{ provider: "openai-api", providerName: "OpenAI API", providerKind: "api", modelId: "openai-api/gpt-7", autoSwitched: false }]);
+    expect(gets()).toBe(before + 1);
+    expect(names(await look())).toEqual(["openai-api/gpt-7"]);
+    expect(gets()).toBe(before + 1);
+    expect(companies.asks()).toHaveLength(0);
+    expect((await call("GET", "/api/model-keys")).data.keys[0].chosen).toEqual(["gpt-6.3-astra"]);
+    const { provider, modelId, fingerprint } = data.suggestions[0];
+    await call("POST", "/api/models/suggestions/ignore", { provider, modelId, fingerprint });
+    later(); expect(names(await look())).toEqual([]);
+  });
+
+  it("can be tried in the chat and used, each by its own press, and only as they were shown", async () => {
+    await ready(); await look();
+    listed("gpt-6.3-astra", "gpt-7", "gpt-8"); later();
+    const [seven, eight] = (await look()).data.suggestions, decision = ({ provider, modelId, fingerprint }: any) => ({ provider, modelId, fingerprint });
+    const settings = JSON.stringify((await call("GET", "/api/settings")).data);
+    expect((await call("POST", "/api/models/suggestions/try", decision(seven), { "X-Solum-Request": "" })).status).toBe(403);
+    expect((await call("POST", "/api/models/suggestions/try", { ...decision(seven), fingerprint: "0".repeat(16) })).status).toBe(409);
+    expect((await call("POST", "/api/models/suggestions/try", decision(seven))).data).toEqual({ modelId: "openai-api/gpt-7" });
+    expect(JSON.stringify((await call("GET", "/api/settings")).data)).toBe(settings);
+    // Trying is no decision, so the card stays.
+    expect(names(await look())).toEqual(["openai-api/gpt-7", "openai-api/gpt-8"]);
+    expect((await call("POST", "/api/chat", { message: "Hello", modelId: "openai-api/gpt-7" })).data).toMatchObject({ modelUsed: "openai-api/gpt-7" });
+    const used = await call("POST", "/api/models/suggestions/use", { ...decision(eight), from: "solum-local", to: "openai-api/gpt-8", places: ["default"] });
+    expect(used.data.settings.models.defaultProvider).toBe("openai-api/gpt-8");
+    expect((await call("GET", "/api/model-keys")).data.keys[0].chosen).toEqual(["gpt-6.3-astra", "gpt-7", "gpt-8"]);
+  });
+
+  it("keep the last list of a company that does not answer, and nobody is asked while only this computer may be used, in Incognito or with the notices off", async () => {
+    await ready(); await look();
+    listed("gpt-6.3-astra", "gpt-7"); later(); await look();
+    companies.onList = refusing(500, {}); later();
+    const { data } = await look();
+    expect(data).toMatchObject({ unanswered: ["OpenAI API"], suggestions: [{ modelId: "openai-api/gpt-7" }] });
+    const before = gets();
+    updateSettings(ctx.db, { privacy: { homeLocalOnly: true } });
+    expect(names(await look())).toEqual([]);
+    updateSettings(ctx.db, { privacy: { homeLocalOnly: false }, models: { newModelNotices: false } });
+    expect((await look()).data.enabled).toBe(false);
+    updateSettings(ctx.db, { models: { newModelNotices: true } });
+    expect((await call("PUT", "/api/incognito", { reads: false })).status).toBe(200);
+    await look();
+    expect(gets()).toBe(before);
+  });
+
+  it("are looked for once a day without the app", async () => {
+    await ready();
+    const day = 86_400_000, now = Date.now(), signal = new AbortController().signal;
+    expect(await lookForModels(ctx, signal, new Date(now))).toBe(true);
+    listed("gpt-6.3-astra", "gpt-7"); later();
+    const before = gets();
+    expect(await lookForModels(ctx, signal, new Date(now + day / 2))).toBe(false);
+    expect(gets()).toBe(before);
+    expect(await lookForModels(ctx, signal, new Date(now + day + 60_000))).toBe(true);
+    expect(gets()).toBe(before + 1);
+    expect((await call("GET", "/api/notices")).data.notices).toMatchObject([{ kind: "new_models", models: [{ provider: "openai-api", name: "gpt-7" }] }]);
   });
 });
