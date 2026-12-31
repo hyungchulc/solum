@@ -226,6 +226,8 @@ export const RESTORED: {
     settings: "narrower",
     // No token is good, and no task is open. What agents have answered comes back.
     inbox_agents: "narrower", inbox_tasks: "narrower", inbox_claims: "back", inbox_notes: "back",
+    // No agent on this computer is let in by a backup. The key that each one needs is in none either.
+    local_agents: "narrower",
     // Off, all of them. The sign-in at an MCP server is the one of now, because the tokens are in no backup.
     channel_connections: "narrower", mcp_servers: "narrower",
     // The files of the CLIs stay as they are, so what Solum has written there stays as it is known now. An extension that only the backup has comes back into the list.

@@ -1,3 +1,5 @@
+import type { AgentEntryPreview, AgentEntryResult, LocalAgentsState } from '../../../packages/core/src/extensions/agentEntries'
+export type { AgentEntryPreview, LocalAgentsState } from '../../../packages/core/src/extensions/agentEntries'
 import type { DashboardSummary } from './components/DashboardSummaryCards'
 import type { DeletedPage, ForgetPlan, PageVersion, PageVersionList, VersionAuthor } from '../../../packages/core/src/memory/versions'
 export type { DeletedPage, PageVersion, VersionAuthor }
@@ -63,7 +65,7 @@ import type { ErrorEntry } from '../../../packages/core/src/recovery/errorLog'
 import type { StopNotice, StoppedWork } from '../../../packages/core/src/recovery/stopped'
 import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
 import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
-import type { OwnJob, OwnJobPreview, OwnJobSettings } from '../../../packages/core/src/scheduler/ownJobs'
+import type { OwnJob, OwnJobChat, OwnJobPreview, OwnJobSettings } from '../../../packages/core/src/scheduler/ownJobs'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
@@ -120,8 +122,8 @@ export interface MeetingSpeechState { completion:MeetingCompletionStatus|null; s
 export type SpokenWords = {lines:string[];gaps:number}|{reason:SpeechFailure|'cancelled'|'timedOut'}
 export type { OnboardingConnections }
 import type { AgentHistorySource } from '../../../packages/core/src/agentHistory/sources'
-import type { HistoryAsk, HistoryPagesPreview, HistoryRun, HistoryTakenBack } from '../../../packages/core/src/agentHistory/pages'
-export type { AgentHistorySource, HistoryPagesPreview, HistoryRun }
+import type { HistoryAsk, HistoryMessage, HistoryPagesPreview, HistoryRun, HistoryTakenBack } from '../../../packages/core/src/agentHistory/pages'
+export type { AgentHistorySource, HistoryMessage, HistoryPagesPreview, HistoryRun, HistoryTakenBack }
 /** The last step of a Task: what would be asked for before the start, and what became of it. */
 export interface TaskAnswerView {payload?:import('../../../packages/core/src/scheduler/taskAnswer').TaskAnswerPayload;state?:'due'|'sending'|'model'|'plain'|'none';why?:import('../../../packages/core/src/scheduler/taskAnswer').TaskAnswerWhy;tokens?:number;costMicros?:number;overBudget?:true}
 import type { MemoryFolderLook } from '../../../packages/core/src/memory/memoryHub'
@@ -217,9 +219,9 @@ export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; wait
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, SpaceUse, StorageAudit }
 export type { Brief, BriefItem }
-export type { OwnJob, OwnJobPreview, OwnJobSettings }
+export type { OwnJob, OwnJobChat, OwnJobPreview, OwnJobSettings }
 export type { AgentAsk, BackupSummary, ErrorPlace, ChangeState, Notice, NoticeList, SavedView, DoctorReport, ExpiredAsk, RestoreStatus, StoppedWork, UnclearAsk }
-export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent"> { receiptId: string; recordId: string; title: string }
+export interface AgentMade extends Pick<AgentAsk, "at" | "way" | "agent" | "known"> { receiptId: string; recordId: string; title: string }
 /** `expired` are the newest that nobody answered in time, and `moreExpired` says how many there are besides. */
 export interface AgentAskList {asks:AgentAsk[]; unclear:UnclearAsk[]; expired?:ExpiredAsk[]; moreExpired?:number; made?:AgentMade[]}
 /** Safe mode, the last stop that was not a clean one, and the logs of that and of errors. */
@@ -606,9 +608,11 @@ export const api = {
   historyRuns: async() => (await request<{runs:HistoryRun[]}>('agent-history','GET',undefined,undefined,ASKED)).runs,
   lookForHistories: async(path?:string) => (await request<{sources:AgentHistorySource[]}>('agent-history/look','POST',{...(path&&{path})},undefined,ASKED)).sources,
   previewHistories: async(ask:HistoryAsk&{language:string}) => (await request<{preview:HistoryPagesPreview}>('agent-history/preview','POST',ask,undefined,ASKED)).preview,
-  startHistories: async(ask:HistoryAsk&{language:string;receipt:string;modelId:string;onDevice:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/start','POST',ask,undefined,ASKED)).runs,
+  historyMessages: (ask:HistoryAsk&{receipt:string;folder:string;from:number}) => request<{messages:HistoryMessage[];total:number}>('agent-history/messages','POST',ask,undefined,ASKED),
+  /** Without a model for a connected Agent Memory Forest. */
+  startHistories: async(ask:HistoryAsk&{language:string;receipt:string;modelId?:string;onDevice?:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/start','POST',ask,undefined,ASKED)).runs,
   stopHistories: async(receipt:string) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/stop','POST',{},undefined,ASKED)).runs,
-  goOnWithHistories: async(receipt:string,maker:{modelId:string;onDevice:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/go-on','POST',maker,undefined,ASKED)).runs,
+  goOnWithHistories: async(receipt:string,maker:{modelId?:string;onDevice?:boolean}) => (await request<{runs:HistoryRun[]}>('agent-history/'+id(receipt)+'/go-on','POST',maker,undefined,ASKED)).runs,
   takeBackHistories: (receipt:string) => request<{runs:HistoryRun[];result:HistoryTakenBack}>('agent-history/'+id(receipt),'DELETE',undefined,undefined,ASKED),
   importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
   /** What solumd reads from Notion itself. The token goes along once, and no answer has it. */
@@ -1113,6 +1117,8 @@ export const api = {
   cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),
   /** Newest first. */
   ownJobs: async () => (await request<{jobs:OwnJob[]}>('scheduler/own')).jobs,
+  /** The chats that an answer can go to, and whether this program has Tasks. */
+  ownJobPlaces: async () => (await request<{places:{chats:OwnJobChat[];pages:boolean;tasks:boolean}}>('scheduler/own')).places,
   /** Saves nothing. `yes` of it goes back with the job when the user agrees. */
   previewOwnJob: async (job:OwnJobSettings) => (await request<{preview:OwnJobPreview}>('scheduler/own/preview','POST',{job})).preview,
   saveOwnJob: ({job,yes}:OwnJobPreview,as:{of?:OwnJob;proposalId?:string}={}) => as.of
@@ -1175,6 +1181,16 @@ export const api = {
   checkForest:(phrase:boolean) => request<{report:ForestReport}>('forest/doctor','POST',{phrase},undefined,ASKED),
   bringToForest:() => request<{brought:number}>('forest/bring','POST',{},undefined,ASKED),
   leaveForest:() => request<ForestStatus>('forest','DELETE',undefined,undefined,ASKED),
+  localAgents:() => request<LocalAgentsState>('local-agents'),
+  addLocalAgent:(name:string) => request<{id:string;state:LocalAgentsState}>('local-agents','POST',{name},undefined,ASKED),
+  removeLocalAgent:(agent:string) => request<{state:LocalAgentsState}>('local-agents/'+id(agent),'DELETE',undefined,undefined,ASKED),
+  previewAgentEntry:(action:AgentEntryPreview['action'],cli:AgentEntryPreview['cli']) => request<{preview:AgentEntryPreview}>('local-agents/entries/preview','POST',{action,cli},undefined,ASKED),
+  /** What the user has seen, and nothing else. */
+  applyAgentEntry:({action,cli,id:agent,digest}:AgentEntryPreview) => request<{result:AgentEntryResult;state:LocalAgentsState}>('local-agents/entries/apply','POST',{action,cli,id:agent,digest},undefined,ASKED),
+  /** The folders, tags and layers that the memory has now. */
+  forestChoices:(signal?:AbortSignal) => request<unknown>('forest-grants/choices','GET',undefined,signal),
+  /** Off keeps what was chosen. On counts only for the permission as it was `seen`, by its last change. A permission that was revoked or has ended is not switched on again. */
+  switchForestAgent:(agentId:string,on:boolean,seen:string) => request<unknown>('forest-grants/'+id(agentId)+(on?'/enable':'/disable'),'POST',on?{seen}:{},undefined,ASKED),
   /** Which agent may read which pages. The card looks at every row of an answer itself before it shows one. */
   forestGrants:(signal?:AbortSignal) => request<unknown>('forest-grants','GET',undefined,signal),
   allowForestAgent:(agentId:string,wanted:object) => request<unknown>('forest-grants/'+id(agentId),'PUT',wanted,undefined,ASKED),

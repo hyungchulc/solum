@@ -379,11 +379,12 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
-| GET | `/api/forest-grants` | — | read | no secrets | **#524** · #533 | Every per-agent read grant in whatever state, and every one-time prompt, newest first. `viaInbox` marks an agent known by its inbox token. Scope words only (folders/tags), no page content. Creates no table |
-| PUT | `/api/forest-grants/:agentId` | **yes**¹ | write | no secrets | **#524** · #533 | The user's explicit yes for one agent: `{ scope: { kind: "all" \| "folders" \| "tags", … }, mode?, expiresAt?, agentName? }`; enabled at once (read-only by default), replaces an earlier grant. Audited |
+| GET | `/api/forest-grants` | — | read | no secrets | **#524** · #533 | Every per-agent read grant in whatever state, and every one-time prompt, newest first. `onThisComputer` marks an agent known by its key (#823). `viaInbox` marks an agent known by its inbox token. Scope words only (folders/tags), no page content. Creates no table |
+| PUT | `/api/forest-grants/:agentId` | **yes**¹ | write | no secrets | **#524** · #533 | The user's explicit yes for one agent: `{ scope: { kind: "all" \| "folders" \| "tags" \| "layers", … }, mode?, expiresAt?, agentName? }`; enabled at once (read-only by default), replaces an earlier grant. Audited |
 | POST | `/api/forest-grants/revoke-all` | **yes**¹ | write | no secrets | **#524** · #533 | Revokes every grant not yet revoked; returns `revoked` count |
 | POST | `/api/forest-grants/:agentId/disable` | **yes**¹ | write | no secrets | **#524** · #533 | Switches an existing grant off at once (keeps its scope) |
-| POST | `/api/forest-grants/:agentId/enable` | **yes**¹ | write | no secrets | **#524** · #533 | Switches an existing grant back on; 409 if revoked or expired |
+| POST | `/api/forest-grants/:agentId/enable` | **yes**¹ | write | no secrets | **#524** · #533 | Switches an existing grant back on; 409 if revoked, expired, or changed since `seen` |
+| GET | `/api/forest-grants/choices` | — | read | no secrets | **#524** | Folders, tags and layers of the memory in use, for the form of a permission |
 | POST | `/api/forest-grants/:agentId/revoke` | **yes**¹ | write | no secrets | **#524** · #533 | Revokes for good; `revoked: false` when already revoked |
 | POST | `/api/forest-grants/:agentId/decline` | **yes**¹ | write | no secrets | **#524** · #533 | User says no: stays closed (any grant revoked), agent is not asked again until reopened |
 | POST | `/api/forest-grants/:agentId/reopen` | **yes**¹ | write | no secrets | **#524** · #533 | Lets the one-time prompt be shown again after a decline (`reopened: false` if none) |
@@ -396,7 +397,17 @@ Each table lists every registered route in the area, new and old, in `app.ts` or
 ¹ In the packaged app also the credential of the start and the exact `X-Solum-Workspace` (403 without them, 409 for another
 workspace), checked in `forestGrants.ts`. The notice of an ask and the card in Security use these routes.
 
-### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, Location, MCP servers, extensions & skills (30, and 8 of #491, 7 of #490, 8 of #489 and 2 for Home that came after the count above)
+### 3.8a Agents on this computer (#823) (5)
+
+| Method | Route | Asked | Effect | Secrets | Issue | What |
+| --- | --- | --- | --- | --- | --- | --- |
+| GET | `/api/local-agents` | — | read | no secrets | **#823** | Claude Code and Codex with the state of their entry, and the other agents that are let in. Reads the settings of the programs, starts nothing |
+| POST | `/api/local-agents` | **yes**¹ | write | no secrets | **#823** | Lets in an agent by `name`; the answer has the command to copy and never the key |
+| DELETE | `/api/local-agents/:id` | — | write | no secrets | **#823** | Takes one back, with its Memory Forest permission |
+| POST | `/api/local-agents/entries/preview` | **yes** | read | no secrets | **#823** | `{ action: "add" \| "remove", cli: "claude" \| "codex" }`: the exact commands, the file and a `digest` |
+| POST | `/api/local-agents/entries/apply` | **yes**¹ | starts the program | no secrets | **#823** | Runs what was shown; 409 when it is not that any more. `remove` takes the agent back in any case |
+
+### 3.9 Calendars, Apple Notes, Apple Contacts, Apple Mail, Location, MCP servers, extensions & skills (30, and 8 of #491, 7 of #490, 9 of #489 and 2 for Home that came after the count above)
 
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -572,8 +583,8 @@ What a paired device itself calls is not here. Those routes (`/v1/…`) are on a
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/scheduler` | — | read | — | — | Scheduler status: jobs, time zone, pause |
-| GET | `/api/scheduler/own` | — | read | — | #638 | The user's own jobs: prompt, model, times, what they read, where the answer goes |
-| POST | `/api/scheduler/own/preview` | — | read | — | #638 | `{ job }` → the job as it would be saved, its next three times and `yes`, which stands for exactly that; saves nothing |
+| GET | `/api/scheduler/own` | — | read | — | #638 | The user's own jobs: prompt, model, times or event, what they read, where the answer goes, their end. `places`: the connected chats, whether pages can start a job, and whether there are Tasks |
+| POST | `/api/scheduler/own/preview` | — | read | — | #638 | `{ job }` → the job as it would be saved, its next three times, who reads in its chat, and `yes`, which stands for exactly that; saves nothing |
 | POST | `/api/scheduler/own` | **yes** | write | — | #638 | `{ job, yes, proposalId? }` saves it; 409 when anything of it is not what `yes` stands for; one proposal makes one job |
 | PUT | `/api/scheduler/own/:id` | **yes** | write | — | #638 | `{ job, yes, version }` changes it |
 | DELETE | `/api/scheduler/own/:id?version=` | — | write | — | #638 | Deletes it with its history; the notes that it made stay |

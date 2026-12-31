@@ -3,7 +3,7 @@ import {
   forestProposalReviewDigest, type ForestPage, type ForestProposal, type MemoryAdapter, type MemoryProposal, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
-import { closedReason, type ForestAgent, type ForestOutcome } from "./forestAccess.js";
+import { closedReason, pageAt, type ForestAgent, type ForestOutcome } from "./forestAccess.js";
 import { forestGrantsOf } from "./forestGrants.js";
 import { HttpError } from "./refuse.js";
 import { optCount, optEnum, optString, type Input } from "./validate.js";
@@ -176,8 +176,8 @@ export function pruneForestProposals({ ctx, body, asked }: ProposalCall) {
 
 /**
  * Whether the agent's grant still allows this proposal now. Fail-closed: the grant is read again (active, `propose`
- * mode), and a `tags` scope is decided by the front matter of the page as the change would leave it. A `folders` or
- * `all` scope is decided by path alone.
+ * mode), and a `tags` scope is decided by the front matter of the page as the change would leave it. Every other scope
+ * is decided by path alone.
  */
 async function recheckProposeGrant(ctx: SolumContext, row: ForestProposal): Promise<{ ok: true } | { ok: false; reason: string; outcome: ProposeOutcome }> {
   const store = forestGrantsOf(ctx.db), state = store.accessState(row.agentId);
@@ -188,7 +188,7 @@ async function recheckProposeGrant(ctx: SolumContext, row: ForestProposal): Prom
   if (state.grant.mode !== "propose") {
     return { ok: false, reason: `Agent ${row.agentId} may only read Memory Forest pages, not propose changes.`, outcome: "read-only grant" };
   }
-  let page: ForestPage = { path: row.path };
+  let page: ForestPage = pageAt(ctx, row.path);
   if (state.grant.scope.kind === "tags") {
     let before: string | undefined;
     if (row.mode === "append") {

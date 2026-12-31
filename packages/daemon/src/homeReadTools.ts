@@ -1,6 +1,6 @@
 import {
   liveSteps,liveThrough,type AnswerLive,type ChatMemorySnapshot, type ChatRecordReceipt, type Destination, type MemoryHub, type MemoryLayer, type OneDb, type RecordSearchFilters,
-  type EarlierMessage, type HomeContinuity, type ToolStep, type ProjectDecision, LOCAL_MODEL, ModelError, runRouted, fitHistory, modelWindow, tokensOf, classifyTask, roleOf,needOf,told,type Effort,type Routing,type AssistantReply, type LiveDashboardSpec, type OwnJobSettings, buildDashboard, HOME_CHANGE_TEXTS, SentLog,
+  type EarlierMessage, type HomeContinuity, type ToolStep, type ProjectDecision, LOCAL_MODEL, ModelError, runRouted, fitHistory, modelWindow, tokensOf, classifyTask, roleOf,needOf,told,type Effort,type Routing,type AssistantReply, type LiveDashboardSpec, type JobDraft, buildDashboard, HOME_CHANGE_TEXTS, SentLog,
 } from "@solum/core";
 import { LOCATION_RULES,type AskWhere,type WhereGiven } from "./homeLocation.js";
 import { CHANGE_RULES,MAX_NOTE,plannedChange,wordsFrom,type HomeChange } from "./homeChanges.js";
@@ -106,7 +106,7 @@ const PLAN_RULES=DIRECT_RULES+`
 This time another request writes the answer, with tools of its own. When no host action of this list helps, reply {"done":true} and no answer.`;
 export interface HomeReadResult {
   modelId:string; pinnedName?:string|null;effort?:Effort;routing?:Routing;onDevice?:boolean; records:ChatRecordReceipt[]; memories:ChatMemorySnapshot[];
-  snippets:string[]; /** The snippets that are kept with the answer. */kept:string[]; /** The connected services and apps that something of `snippets` is from. */connected:string[]; steps:ToolStep[]; history:EarlierMessage[]; webRequested:boolean; dashboard?:LiveDashboardSpec; note?:string; change?:HomeChange; taskProposal?:HomeTaskProposal; project?:ProjectDecision; jobProposal?:OwnJobSettings; where?:WhereGiven; directReply?:AssistantReply&{routing?:Routing}; current:()=>boolean; revalidate:()=>Promise<void>;
+  snippets:string[]; /** The snippets that are kept with the answer. */kept:string[]; /** The connected services and apps that something of `snippets` is from. */connected:string[]; steps:ToolStep[]; history:EarlierMessage[]; webRequested:boolean; dashboard?:LiveDashboardSpec; note?:string; change?:HomeChange; taskProposal?:HomeTaskProposal; project?:ProjectDecision; jobProposal?:JobDraft; where?:WhereGiven; directReply?:AssistantReply&{routing?:Routing}; current:()=>boolean; revalidate:()=>Promise<void>;
   guard:(to:Destination)=>void;
 }
 /** Same runRouted/send boundary as ToolRun, but distinct, strictly read-only local
@@ -202,7 +202,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     return call?.tool==="save_note"?wordsFrom(question.message,call.text):undefined;
   };
   // Like the note, decided from the current message alone, so that nothing which was read or said before can make a job.
-  const considerJob=async():Promise<OwnJobSettings|undefined>=>{
+  const considerJob=async():Promise<JobDraft|undefined>=>{
     const offer=modelId===LOCAL_MODEL?undefined:question.jobOffer?.();
     if(!offer)return;
     const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:["plan_job"]}],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:HOME_JOB_RULES.length+offer.prompt.length,bare:true,
