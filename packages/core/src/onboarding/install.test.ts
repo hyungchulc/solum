@@ -8,9 +8,15 @@ import { windowsSignature } from "../security/windowsSignature.js";
 import { runnable } from "../../../../scripts/testing/stand-in.mjs";
 import { AiInstaller, canInstall, INSTALLERS, failureCode, programEnvironment, programFolder, type InstallTools } from "./install.js";
 
-let home: string;
-beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "solum-ai-")); vi.stubEnv("PATH", "/usr/bin:/bin"); vi.stubEnv("HOME", home); });
-afterEach(async () => { vi.unstubAllEnvs(); await rm(home, { recursive: true, force: true, maxRetries: 10 }); });
+let home: string, own: string;
+beforeEach(async () => {
+  own = await mkdtemp(join(tmpdir(), "solum-ai-")); home = join(own, "home");
+  // Other tests that run at the same time make folders with the same names. So what is only there for a while has a place of its own, too.
+  const temporary = join(own, "tmp"); await mkdir(home); await mkdir(temporary);
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, temporary);
+  vi.stubEnv("PATH", "/usr/bin:/bin"); vi.stubEnv("HOME", home);
+});
+afterEach(async () => { vi.unstubAllEnvs(); await rm(own, { recursive: true, force: true, maxRetries: 10 }); });
 
 /** A program that puts itself into the user's folder, and is signed in once `login` has run. It writes down how it was started. */
 const program = (install = "") => `#!/bin/sh
