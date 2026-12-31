@@ -49,7 +49,8 @@
         "Resources/es.lproj/InfoPlist.strings": "./languages/es.lproj/InfoPlist.strings",
         "Resources/pt-BR.lproj/InfoPlist.strings": "./languages/pt-BR.lproj/InfoPlist.strings",
         "Resources/fr.lproj/InfoPlist.strings": "./languages/fr.lproj/InfoPlist.strings",
-        "Resources/de.lproj/InfoPlist.strings": "./languages/de.lproj/InfoPlist.strings"
+        "Resources/de.lproj/InfoPlist.strings": "./languages/de.lproj/InfoPlist.strings",
+        "Resources/sv.lproj/InfoPlist.strings": "./languages/sv.lproj/InfoPlist.strings"
       }
     }
   }

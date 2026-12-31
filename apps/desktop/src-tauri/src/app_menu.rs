@@ -11,7 +11,7 @@ use tauri::{
 };
 
 /// In the order of `LANGUAGES` in packages/core/src/languages.ts, as in `tray.rs`.
-type Texts = [&'static str; 9];
+type Texts = [&'static str; 10];
 
 /// The place of a language in `Texts`. English for what is not known.
 fn place(language: &str) -> usize {
@@ -24,6 +24,7 @@ fn place(language: &str) -> usize {
         "pt-BR" => 6,
         "fr" => 7,
         "de" => 8,
+        "sv" => 9,
         _ => 0,
     }
 }
@@ -106,7 +107,7 @@ const MENU: [Group; 6] = [
     // macOS writes the name of the app here, whatever this says.
     Group {
         id: "menu-app",
-        title: ["Solum"; 9],
+        title: ["Solum"; 10],
         entries: &[
             Entry::System(
                 System::About,
@@ -120,6 +121,7 @@ const MENU: [Group; 6] = [
                     "Sobre o Solum",
                     "À propos de Solum",
                     "Über Solum",
+                    "Om Solum",
                 ],
             ),
             Entry::Line,
@@ -135,6 +137,7 @@ const MENU: [Group; 6] = [
                     "Ajustes…",
                     "Réglages…",
                     "Einstellungen …",
+                    "Inställningar…",
                 ],
             ),
             Entry::Line,
@@ -150,6 +153,7 @@ const MENU: [Group; 6] = [
                     "Serviços",
                     "Services",
                     "Dienste",
+                    "Tjänster",
                 ],
             ),
             Entry::Line,
@@ -165,6 +169,7 @@ const MENU: [Group; 6] = [
                     "Ocultar o Solum",
                     "Masquer Solum",
                     "Solum ausblenden",
+                    "Dölj Solum",
                 ],
             ),
             Entry::System(
@@ -179,6 +184,7 @@ const MENU: [Group; 6] = [
                     "Ocultar Outros",
                     "Masquer les autres",
                     "Andere ausblenden",
+                    "Dölj övriga",
                 ],
             ),
             Entry::System(
@@ -193,6 +199,7 @@ const MENU: [Group; 6] = [
                     "Mostrar Tudo",
                     "Tout afficher",
                     "Alle einblenden",
+                    "Visa alla",
                 ],
             ),
             Entry::Line,
@@ -208,6 +215,7 @@ const MENU: [Group; 6] = [
                     "Encerrar o Solum",
                     "Quitter Solum",
                     "Solum beenden",
+                    "Avsluta Solum",
                 ],
             ),
         ],
@@ -224,6 +232,7 @@ const MENU: [Group; 6] = [
             "Arquivo",
             "Fichier",
             "Ablage",
+            "Arkiv",
         ],
         entries: &[
             Entry::Tell(
@@ -238,6 +247,7 @@ const MENU: [Group; 6] = [
                     "Nova Nota ou Tarefa",
                     "Nouvelle note ou tâche",
                     "Neue Notiz oder Aufgabe",
+                    "Ny anteckning eller uppgift",
                 ],
             ),
             Entry::Line,
@@ -253,6 +263,7 @@ const MENU: [Group; 6] = [
                     "Fechar Janela",
                     "Fermer la fenêtre",
                     "Fenster schließen",
+                    "Stäng fönster",
                 ],
             ),
         ],
@@ -269,6 +280,7 @@ const MENU: [Group; 6] = [
             "Editar",
             "Édition",
             "Bearbeiten",
+            "Redigera",
         ],
         entries: &[
             Entry::System(
@@ -283,6 +295,7 @@ const MENU: [Group; 6] = [
                     "Desfazer",
                     "Annuler",
                     "Widerrufen",
+                    "Ångra",
                 ],
             ),
             Entry::System(
@@ -297,6 +310,7 @@ const MENU: [Group; 6] = [
                     "Refazer",
                     "Rétablir",
                     "Wiederholen",
+                    "Gör om",
                 ],
             ),
             Entry::Line,
@@ -312,6 +326,7 @@ const MENU: [Group; 6] = [
                     "Cortar",
                     "Couper",
                     "Ausschneiden",
+                    "Klipp ut",
                 ],
             ),
             Entry::System(
@@ -326,6 +341,7 @@ const MENU: [Group; 6] = [
                     "Copiar",
                     "Copier",
                     "Kopieren",
+                    "Kopiera",
                 ],
             ),
             Entry::System(
@@ -340,6 +356,7 @@ const MENU: [Group; 6] = [
                     "Colar",
                     "Coller",
                     "Einsetzen",
+                    "Klistra in",
                 ],
             ),
             Entry::System(
@@ -354,6 +371,7 @@ const MENU: [Group; 6] = [
                     "Selecionar Tudo",
                     "Tout sélectionner",
                     "Alles auswählen",
+                    "Markera alla",
                 ],
             ),
         ],
@@ -370,6 +388,7 @@ const MENU: [Group; 6] = [
             "Visualizar",
             "Présentation",
             "Darstellung",
+            "Visa",
         ],
         // It goes in and out, and the text stays the same.
         entries: &[Entry::System(
@@ -384,6 +403,7 @@ const MENU: [Group; 6] = [
                 "Alternar Tela Cheia",
                 "Activer ou désactiver le mode plein écran",
                 "Vollbildmodus ein/aus",
+                "Växla helskärm",
             ],
         )],
     },
@@ -399,6 +419,7 @@ const MENU: [Group; 6] = [
             "Janela",
             "Fenêtre",
             "Fenster",
+            "Fönster",
         ],
         entries: &[
             Entry::System(
@@ -413,6 +434,7 @@ const MENU: [Group; 6] = [
                     "Minimizar",
                     "Placer dans le Dock",
                     "Im Dock ablegen",
+                    "Minimera",
                 ],
             ),
             Entry::System(
@@ -427,6 +449,7 @@ const MENU: [Group; 6] = [
                     "Zoom",
                     "Réduire/agrandir",
                     "Zoomen",
+                    "Zooma",
                 ],
             ),
             Entry::Line,
@@ -442,6 +465,7 @@ const MENU: [Group; 6] = [
                     "Trazer Todas para a Frente",
                     "Tout ramener au premier plan",
                     "Alle nach vorne bringen",
+                    "Lägg alla framför",
                 ],
             ),
         ],
@@ -458,6 +482,7 @@ const MENU: [Group; 6] = [
             "Ajuda",
             "Aide",
             "Hilfe",
+            "Hjälp",
         ],
         entries: &[
             Entry::Tell(
@@ -472,6 +497,7 @@ const MENU: [Group; 6] = [
                     "Ajuda do Solum",
                     "Aide de Solum",
                     "Solum-Hilfe",
+                    "Solum Hjälp",
                 ],
             ),
             Entry::Tell(
@@ -486,6 +512,7 @@ const MENU: [Group; 6] = [
                     "Atalhos de Teclado",
                     "Raccourcis clavier",
                     "Tastenkürzel",
+                    "Tangentbordsgenvägar",
                 ],
             ),
         ],
@@ -617,8 +644,8 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
-    const LANGUAGES: [&str; 9] = [
-        "en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de",
+    const LANGUAGES: [&str; 10] = [
+        "en", "ko", "ja", "zh-Hans", "zh-Hant", "es", "pt-BR", "fr", "de", "sv",
     ];
 
     fn texts(group: &'static Group) -> impl Iterator<Item = &'static Texts> {
@@ -747,7 +774,7 @@ mod tests {
 
     #[test]
     fn an_unknown_language_is_english() {
-        for language in ["", "sv", "EN", "ko-KR", "'); alert(1)"] {
+        for language in ["", "it", "EN", "ko-KR", "'); alert(1)"] {
             assert_eq!(read(language), read("en"), "{language}");
         }
     }
