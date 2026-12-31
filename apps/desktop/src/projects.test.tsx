@@ -62,7 +62,7 @@ it('says that no second project with the same name was made, and that one is gon
 const detail: ProjectDetail = {
   project: garden, parts: [task], messages: [{ turnId: 3, receiptId: 'k1', message: '정원 앱 만들자', at }], lastActivityAt: at,
   sources: { records: [{ id: 't1', title: '화면 그리기', type: 'task' }], memory: [{ system: 'memory-forest', path: 'garden.md', title: '정원' }], web: [] },
-  runs: [{ runId: 'r1', recordId: 't1', workers: 1, state: 'finished', at }],
+  runs: [{ runId: 'r1', recordId: 't1', workers: 1, state: 'finished', at }], rules: { privateMode: false },
 }
 const openProject = (openHome?: () => void, incognito = {}) => {
   const data = { workspaceKey: 'key', records: [garden, jobs, task], savedViews: [], captures: { total: 0, listed: 0 }, evaluatedDashboards: [], settings: DEFAULT_SOLUM_SETTINGS, incognito } as unknown as Bootstrap

@@ -1,18 +1,20 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { RESTORED } from "../backup/restoredSettings.js";
 import { Conversations } from "../db/conversations.js";
 import { installHomeConversationSchema } from "../db/homeConversationSchema.js";
 import { OneDb } from "../db/oneDb.js";
-import { updateSettings } from "../settings/settings.js";
+import { ProjectProfileStore } from "../profiles/projectProfiles.js";
+import { DEFAULT_SOLUM_SETTINGS, updateSettings } from "../settings/settings.js";
 import { findModelReferences } from "./modelDeletionGuard.js";
 
 let root: string, db: OneDb;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "solum-model-references-")); db = new OneDb({ workspaceDir: join(root, "workspace") }); });
 afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
 
-const emptyCounts = { settings: 0, home_conversation: 0, conversations: 0, waiting_messages: 0, scheduled_jobs: 0, tasks: 0 };
+const emptyCounts = { settings: 0, home_conversation: 0, conversations: 0, waiting_messages: 0, scheduled_jobs: 0, tasks: 0, answer_cases: 0, earlier_conversations: 0 };
 
 describe("references to a local Ollama model", () => {
   it("reports nothing for an unreferenced model", () => {
@@ -106,7 +108,7 @@ describe("references to a local Ollama model", () => {
     const refs = findModelReferences(db, "chat:latest");
     expect(refs.complete).toBe(true);
     expect(refs.counts).toEqual({
-      settings: 1, home_conversation: 3, conversations: 1, waiting_messages: 1, scheduled_jobs: 2, tasks: 4,
+      settings: 1, home_conversation: 3, conversations: 1, waiting_messages: 1, scheduled_jobs: 2, tasks: 4, answer_cases: 0, earlier_conversations: 0,
     });
     expect(refs.total).toBe(12);
     expect(refs.locations).toEqual([
@@ -154,5 +156,91 @@ describe("references to a local Ollama model", () => {
     expect(refs.unread).toEqual([
       "scheduler_pipelines.steps", "settings.models.defaultProvider", "task_admissions.plan",
     ]);
+  });
+
+  it("counts the saved cases of Answer Eval and a reading of earlier conversations that is not at its end", () => {
+    db.sqlite.exec("CREATE TABLE answer_eval_cases(id TEXT PRIMARY KEY, question TEXT NOT NULL, model TEXT NOT NULL, run_with TEXT NOT NULL)");
+    const keep = db.sqlite.prepare("INSERT INTO answer_eval_cases VALUES(?, 'PRIVATE QUESTION', ?, ?)");
+    keep.run("c1", "claude", "ollama/chat:latest");
+    // It only answered first. Another one is asked at every run.
+    keep.run("c2", "ollama/chat:latest", "claude");
+    const run = db.sqlite.prepare("INSERT INTO agent_history_runs VALUES(?, ?, ?)"), by = (modelId: string) => JSON.stringify({ maker: { modelId, onDevice: true, language: "en" }, pages: [{ name: "PRIVATE PROJECT" }] });
+    db.sqlite.exec("PRAGMA foreign_keys = OFF");
+    run.run("r1", "working", by("ollama/chat"));
+    run.run("r2", "failed", by("ollama/chat"));
+    run.run("r3", "done", by("ollama/chat"));
+    const refs = findModelReferences(db, "chat:latest");
+    expect(refs).toMatchObject({ total: 2, complete: true, locations: [
+      { kind: "answer_cases", location: "run_with", count: 1 }, { kind: "earlier_conversations", location: "unfinished_run", count: 1 },
+    ] });
+    expect(JSON.stringify(refs)).not.toContain("PRIVATE");
+    db.sqlite.exec("UPDATE agent_history_runs SET run = 'broken'");
+    expect(findModelReferences(db, "chat:latest")).toMatchObject({ complete: false, unread: ["agent_history_runs.run"] });
+  });
+
+  it("counts the models of a project profile", () => {
+    const profiles = new ProjectProfileStore(db);
+    profiles.createProfile({ name: "Garden", overrides: { models: { defaultProvider: "ollama/chat:latest", taskOverrides: { coding: "ollama/chat", chat: "claude" } } } });
+    expect(findModelReferences(db, "chat:latest").locations).toEqual([{ kind: "settings", location: "project_profiles", count: 2 }]);
+  });
+});
+
+/** These two find a place that is new. Whoever adds one reads it in `findModelReferences`, or says here why no request goes to the model because of it. */
+describe("every place that can name a model", () => {
+  const guard = readFileSync(new URL("./modelDeletionGuard.ts", import.meta.url), "utf8");
+
+  it("is counted when it is a setting", () => {
+    const model = "ollama/chat:latest";
+    // Any text will do for these, and none is a model.
+    const text = new Set(["general.assistantName", "general.voiceAnswerVoice", "advanced.backupDir", "memory.homePlugin",
+      "privacy.excludeApps", "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords", "privacy.privateNames",
+      // Limits and agreements by model. They ask nobody.
+      "models.tokenLimits", "models.dailyTokenLimits", "models.reserves", "models.learnsConsent",
+      // Names that a CLI gets for its own models, and no CLI runs one of Ollama.
+      "models.tierModels"]);
+    const forgotten = Object.entries(DEFAULT_SOLUM_SETTINGS).flatMap(([section, fields]) => Object.entries(fields as object).flatMap(([field, standard]) => {
+      const path = `${section}.${field}`;
+      if (text.has(path) || typeof standard === "boolean" || typeof standard === "number") return [];
+      const shapes = (id: string): unknown[] => typeof standard === "string" ? [id] : Array.isArray(standard) ? [[id]]
+        : [...Object.keys(standard as object), "claude"].flatMap((key) => [{ [key]: id }, { [key]: { order: [id] } }, { [key]: { top: id } }, { [key]: [id] }]);
+      // Most name it as Solum does, and some as Ollama does.
+      const taken = [model, "chat:latest"].flatMap(shapes).flatMap((to) => {
+        try { updateSettings(db, { [section]: { [field]: to } }); } catch { return []; }
+        const seen = findModelReferences(db, model).total > 0;
+        db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(path);
+        return [seen];
+      });
+      return taken.length && !taken.includes(true) ? [path] : [];
+    }));
+    expect(forgotten).toEqual([]);
+  });
+
+  it("is read when it is a column of One DB", () => {
+    const dirs = ["../", "../../../daemon/src/"].map((dir) => new URL(dir, import.meta.url));
+    const sources = dirs.flatMap((dir) => readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((file) => /\.ts$/.test(file) && !/(\.(test|d)|testVault)\.ts$/.test(file)).map((file) => readFileSync(new URL(file, dir), "utf8")));
+    const columns = sources.flatMap((source) => [
+      ...[...source.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?([a-z_]+)\s*\(([\s\S]*?)\n?\)(?: STRICT| WITHOUT ROWID)*\s*[;`"']/g)].flatMap(([, table, body]) =>
+        body!.replace(/--.*$/gm, "").split(/[,\n]/).map((part) => `${table}.${part.trim().split(/\s/)[0]}`)),
+      ...[...source.matchAll(/ALTER TABLE ([a-z_]+) ADD COLUMN ([a-z_]+)/g)].map(([, table, column]) => `${table}.${column}`),
+    ]);
+    // By their names: a model, or JSON that says how something will be done.
+    const found = [...new Set(columns)].filter((column) => /\.(\w*model\w*|\w*run_with\w*|\w*chosen\w*|\w*runner\w*|\w*reach|\w*plan\w*|\w*steps?|run|\w*override\w*|\w*maker\w*|\w*config\w*|\w*options?|\w*choices?|\w*spec|\w*providers?)$/.test(column));
+    // What has happened, what is counted, and what is chosen among other things than models.
+    const uses = new Set([
+      "answer_eval_cases.model", "answer_eval_results.model", "answer_feedback.model", "conversation_turns.model_used", "home_conversation_summaries.model", "model_usage.model", "team_log.model",
+      "forest_proposals.author_model", "memory_vectors.model", "model_limits.model", "task_api_tokens.model", "calendars.chosen", "calendar_task_lists.chosen", "extensions.spec", "agent_history_records.provider",
+      // Models of companies, and beside `reach`, which says where a waiting message may go.
+      "model_api_keys.chosen", "model_api_keys.models", "chat_queue.chosen",
+    ]);
+    const read = (column: string) => { const [table, name] = column.split(".") as [string, string]; return guard.includes(table) && new RegExp(`\\b${name}\\b`).test(guard); };
+    expect(found.length).toBeGreaterThan(20);
+    expect(found.filter((column) => !uses.has(column) && !read(column))).toEqual([]);
+    expect([...uses].filter((column) => !found.includes(column))).toEqual([]);
+  });
+
+  it("is no note of Solum among the settings", () => {
+    const about = Object.keys(RESTORED.keys).filter((key) => /model|auto|ollama|answer|summar|caption|voice/i.test(key));
+    // Files of programs, what is being downloaded, which has a look of its own, and cleanups that were done once.
+    expect(about.sort()).toEqual(["auto.listCleared", "models.learnsCleared", "models.programs", "ollama.downloads"]);
   });
 });
