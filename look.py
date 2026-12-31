@@ -20,7 +20,7 @@ def ask(name, command):
         except Exception as error: say(f"{name}: {error}")
     threading.Thread(target=work, daemon=True).start()
 os.chdir("native/managed-launch")
-which = "earlier" if copy in "123" else "owned"
+which = "earlier"
 state = {"round": 0, "phase": "", "since": time.time()}
 def runs():
     for round in range(1, 61):
