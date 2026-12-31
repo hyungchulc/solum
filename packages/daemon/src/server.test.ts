@@ -16,6 +16,7 @@ let workspaceDir: string;
 let testHome: string;
 let ctx: SolumContext;
 let server: http.Server;
+let keptOpen = false;
 
 /** The agent these tests speak as over MCP, and the Memory Forest grant it reads and proposes with (#524). */
 const TEST_AGENT = "test-agent", CLIENT_INFO_KEY = "io.modelcontextprotocol/clientInfo";
@@ -54,8 +55,9 @@ afterEach(async () => {
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
   vi.unstubAllEnvs();vi.unstubAllGlobals();
-  // A memory plugin has no way to close what it keeps open, and Windows deletes no such file before the tests have ended.
-  await rm(workspaceDir, { recursive: true, force: true, maxRetries: 10 }).catch((error) => { if (process.platform !== "win32") throw error; });
+  // A memory plugin has no way to close what it keeps open. Windows deletes no such file before the tests have ended, and to try is only slow.
+  if (!keptOpen || process.platform !== "win32") await rm(workspaceDir, { recursive: true, force: true, maxRetries: 10 });
+  keptOpen = false;
   await rm(testHome, { recursive: true, force: true, maxRetries: 10 });
 });
 
@@ -1876,6 +1878,7 @@ describe("settings", () => {
   });
 
   it("adds, follows and removes a memory plugin, for the user alone", async () => {
+    keptOpen = true;
     const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
     const moved = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
     const example = path.resolve(import.meta.dirname, "../../../examples/memory-plugin");

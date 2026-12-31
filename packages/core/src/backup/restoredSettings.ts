@@ -78,7 +78,7 @@ export const RESTORED: {
   settings: {
     general: {
       defaultLandingView: "back", globalShortcut: "back", quickCaptureShortcut: "back", meetingShortcut: "back", captionsShortcut: "back",
-      answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back",
+      answerShortcut: "back", answerPauseMs: "back", language: "back", noticePopups: "back", awakeForTasks: offWins,
       // When Solum tells of a task or an event. It is a notice on this computer.
       dueReminders: "back", dueDayHour: "back", dueTaskLeadMin: "back", dueEventLeadMin: "back",
       voiceLanguage: "back", voiceSendOnRelease: offWins, voiceElsewhere: offWins, voiceAnswers: offWins, voiceAnswerVoice: "back", voiceAnswerSpeed: "back",
@@ -306,7 +306,7 @@ export const RESTORED: {
     task_dispatch_workers: "narrower", task_api_starts: "narrower", task_api_tokens: "narrower", task_api_policy: "now",
     // How the sidebar and the dashboard are laid out. That is only how it looks.
     workspace_layouts: "back",
-    // Device sync is not in this build. What it wrote comes back, and it runs nothing.
+    // What device sync knows of versions comes back. The workspace is another one after a restore, so it runs nothing before a new yes.
     sync_links: "back", sync_changed: "back", sync_items: "back", sync_devices: "back", sync_conflicts: "back",
     // The first-run agent-history bootstrap: staging of this computer's import and what it handed to a local Memory Forest.
     // Like an import in progress it is not in a backup, and a restore leaves what is here as it is (#622).
@@ -445,7 +445,7 @@ function narrowerServers(sqlite: DatabaseSync, old: DatabaseSync, writes: (() =>
   if (!columnsOf(sqlite, "mcp_servers").has("account")) writes.push(() => sqlite.exec("ALTER TABLE mcp_servers ADD COLUMN account TEXT"));
   return sqlite.prepare("SELECT * FROM mcp_servers ORDER BY name COLLATE NOCASE, id").all().flatMap((row) => {
     const was = find?.get(row.id!, row.url!, row.command!), allowed = toolsOf(was?.tools), backup = toolsOf(row.tools);
-    const tools = backup.map(({ warned: _, targets: __, ...tool }) => {
+    const tools = backup.map(({ warned: _, targets: __, reach: ___, ...tool }) => {
       const here = allowed.find(({ name, digest }) => name === tool.name && digest === tool.digest);
       return { ...tool, mode: MCP_TOOL_MODES[Math.min(rank(here?.mode), rank(tool.mode), rank("ask"))]! };
     });

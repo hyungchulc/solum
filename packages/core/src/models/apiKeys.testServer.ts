@@ -66,6 +66,8 @@ export class ModelCompanies {
     this.port = (this.server.address() as AddressInfo).port;
     return this;
   }
+  /** For a test whose solumd is a program of its own, which puts something like `fetch` below in place itself. */
+  get address() { return `http://127.0.0.1:${this.port}`; }
   asks() { return this.got.filter(({ method }) => method === "POST"); }
 
   readonly fetch: typeof fetch = (input, init) => {

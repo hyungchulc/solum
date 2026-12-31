@@ -1,14 +1,24 @@
 //! What an earlier run has left in a workspace: a service that still holds it, and a restore that waits. Reads small
 //! owned files only, and ends nothing but a process that is proved to be that service.
 use serde::{de::DeserializeOwned, Deserialize};
+#[cfg(unix)]
+use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::{
     fs,
     io::Read,
-    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
+
+/// To open a link itself and not what it leads to. On Unix also not to wait for a pipe.
+#[cfg(unix)]
+const NO_LINK: i32 = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+/// FILE_FLAG_OPEN_REPARSE_POINT
+#[cfg(windows)]
+const NO_LINK: u32 = 0x0020_0000;
 
 const MAX_MARKER: u64 = 16 * 1024;
 const MAX_STATE: u64 = 4 * 1024 * 1024;
@@ -84,8 +94,7 @@ pub fn earlier_service(workspace: &Path, node: &Path, entry: &Path) -> Option<Ea
     // program file, the script and the account must fit too. A service whose app is still open is not an earlier one.
     let ours = marker.pid > 1
         && process.parent == 1
-        // SAFETY: no arguments, cannot fail.
-        && process.user == unsafe { libc::geteuid() }
+        && process.user == user()
         && (-ROUNDING..=MARKER_AFTER_START).contains(&(marked - process.started))
         && node.canonicalize().ok().as_ref() == Some(&process.program)
         && process.script == entry;
@@ -125,21 +134,42 @@ impl EarlierService {
         if !there() {
             return Ended::Gone;
         }
-        // SAFETY: a positive number above 1 that was proved just now, never a group.
-        if unsafe { libc::kill(*pid, libc::SIGTERM) } != 0 {
+        if !signal(*pid, false) {
             return if there() { Ended::Failed } else { Ended::Gone };
         }
         if gone_within(grace) {
             return Ended::AfterTerm;
         }
-        // SAFETY: as above, and it was proved again at the end of the wait.
-        unsafe { libc::kill(*pid, libc::SIGKILL) };
+        // It was proved again at the end of the wait.
+        signal(*pid, true);
         if gone_within(Duration::from_secs(5)) {
             Ended::AfterKill
         } else {
             Ended::Failed
         }
     }
+}
+
+#[cfg(unix)]
+fn user() -> u32 {
+    // SAFETY: no arguments, cannot fail.
+    unsafe { libc::geteuid() }
+}
+/// SIGTERM, or SIGKILL by force.
+#[cfg(unix)]
+fn signal(pid: i32, force: bool) -> bool {
+    let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
+    // SAFETY: a positive number above 1 that was proved just now, never a group.
+    unsafe { libc::kill(pid, signal) == 0 }
+}
+/// Windows proves no process here yet, so there is none to end.
+#[cfg(windows)]
+fn user() -> u32 {
+    0
+}
+#[cfg(windows)]
+fn signal(_: i32, _: bool) -> bool {
+    false
 }
 
 /// A restore that is prepared and has moved nothing yet, so that it can still be called off.
@@ -180,7 +210,7 @@ fn read_owned<T: DeserializeOwned>(
     }
     let file = fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(NO_LINK)
         .open(folder.join(name))
         .ok()?;
     let meta = file.metadata().ok()?;
