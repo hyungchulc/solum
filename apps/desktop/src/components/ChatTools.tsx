@@ -28,7 +28,7 @@ export function useMyTools(use:'chat'|'meeting',shown:boolean,connectedOnly=fals
   return {grant:mine?.grant,names:mine?.names??[],look}
 }
 
-/** `always` also lets this tool go without a question from now on, as it is described here, and `always-to` only for whoever gets this call. A picture question (#520) carries one of the five answers. */
+/** `always` also lets this tool go without a question from now on, as it is described here, and `always-to` only for whoever gets this call. A picture question carries one of the five answers. */
 export type Decision = boolean|'always'|'always-to'|PositionDecision|{ pictureChoice: PictureConsentAnswer }
 export const isAlways = (decision:Decision|undefined) => decision==='always'||decision==='always-to'
 /** What a server says are hints, so a tool acts unless its server says clearly that it only reads and stays inside. */
@@ -42,7 +42,7 @@ const DOUBTS = {
   again:'You have always allowed this. Solum asks all the same, because exactly this was done already for your message.',
 } as const
 
-/** The same for the chat in Home, where a model can also ask where the user is, or about a picture going to a model elsewhere (#520). */
+/** The same for the chat in Home, where a model can also ask where the user is, or about a picture going to a model elsewhere. */
 export const homeDecision = (call:ToolCall,decision:Decision):Parameters<Api['decideHomeCall']> => typeof decision==='object'
   ? 'pictureChoice' in decision ? [call.id,true,undefined,{pictureChoice:decision.pictureChoice}]
     : [call.id,'position' in decision,undefined,decision]
