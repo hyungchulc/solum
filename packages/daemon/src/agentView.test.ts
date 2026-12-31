@@ -13,6 +13,8 @@ import { handleMcpRequest } from "./mcp.js";
  * they excluded it. The word here is "zanzibar", what goes with it is "4711", and the app is "Heronbank".
  */
 const AGENT = "claude-code", LEAK = /zanzibar|4711|heronbank/i;
+/** What it says, without the ids: those are made of random letters and numbers, and can say 4711. */
+const words = (value: unknown) => JSON.stringify(value).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "id");
 let workspaceDir: string, ctx: SolumContext;
 
 beforeEach(async () => {
@@ -86,7 +88,7 @@ describe("records", () => {
 
   it("lists and opens them without what is kept back, and counts nothing of it", async () => {
     const all = await tool("db_query");
-    expect(JSON.stringify(all)).not.toMatch(LEAK);
+    expect(words(all)).not.toMatch(LEAK);
     expect(ids(all.records).filter((id) => !id!.includes("-")).sort()).toEqual(["free", "note", "section"]);
     expect([all.total, all.keptBack]).toEqual([ctx.db.countRecords() - 5, true]);
     const texts = Object.fromEntries(all.records.map(({ id, body }: { id: string; body: string }) => [id, body]));
@@ -96,7 +98,7 @@ describe("records", () => {
     expect(await tool("db_query", { type: "capture", limit: 1 })).toMatchObject({ records: [{ id: "free" }], total: 1, keptBack: true });
     const opened = await tool("db_get_record", { ids: ["note", "titled", "tagged", "place", "shot", "bank", "free", "gone"] });
     expect([ids(opened.records), opened.missing, opened.keptBack]).toEqual([["note", "free"], ["gone"], true]);
-    expect(JSON.stringify(opened)).not.toMatch(LEAK);
+    expect(words(opened)).not.toMatch(LEAK);
     expect(await tool("db_get_record", { ids: ["free"] })).not.toHaveProperty("keptBack");
   });
 
@@ -118,8 +120,7 @@ describe("records", () => {
   it("says that there are more instead of a number that would take long to get right", async () => {
     ctx.db.transaction(() => { for (let i = 0; i < 2001; i++) add({ type: "note", title: i % 2 ? "Zanzibar" : "Free", body: "osprey" }); });
     const many = await tool("db_query", { type: "note", limit: 3 });
-    // Without the ids: they are made of random letters and numbers, and those can say 4711.
-    expect([many.records.length, many.more, "total" in many, LEAK.test(JSON.stringify(many.records.map(({ id: _, ...said }: { id: string }) => said)))]).toEqual([3, true, false, false]);
+    expect([many.records.length, many.more, "total" in many, LEAK.test(words(many.records))]).toEqual([3, true, false, false]);
   });
 
   it("counts by what the user excludes now", async () => {
@@ -141,7 +142,7 @@ describe("the timeline", () => {
     shot("b", 3, "Second", "Notes");
     const newest = await tool("timeline_window");
     expect([ids(newest.frames), newest.older, newest.newer, newest.keptBack]).toEqual([["a", "b"], false, false, true]);
-    expect(JSON.stringify(newest)).not.toMatch(LEAK);
+    expect(words(newest)).not.toMatch(LEAK);
     expect(await tool("timeline_window", { before: at(3), id: "b" })).toMatchObject({ frames: [{ id: "a" }], older: false, keptBack: true });
     expect(await tool("timeline_window", { after: at(3), id: "b" })).toEqual({ frames: [], older: true, newer: false });
   });
@@ -184,7 +185,7 @@ describe("the memory", () => {
     // Neither the hit nor that there was one.
     const { hits, ...rest } = await tool("memory_search", { query: "osprey" });
     expect([rest, ids(hits.map(({ path }: { path: string }) => ({ id: path })))]).toEqual([{}, [PAGE]]);
-    expect(JSON.stringify(hits)).not.toMatch(LEAK);
+    expect(words(hits)).not.toMatch(LEAK);
     expect((await tool("memory_search", { query: "4711" })).hits).toEqual([]);
     expect((await tool("memory_search", { query: "zanzibar" })).hits).toEqual([]);
     const timeline = await tool("memory_timeline");
@@ -193,7 +194,7 @@ describe("the memory", () => {
     expect(await tool("memory_timeline", { subject: "zanzibar" })).toEqual({ entries: [] });
     const listed = await ask("resources/list");
     expect(listed.resources.map(({ name }: { name: string }) => name)).toEqual(expect.arrayContaining(["Plans", DAILY]));
-    expect(JSON.stringify(listed)).not.toMatch(LEAK);
+    expect(words(listed)).not.toMatch(LEAK);
     expect(listed._meta).toEqual({ keptBack: true });
     const uri = listed.resources.find(({ name }: { name: string }) => name === "Plans").uri;
     expect((await ask("resources/read", { uri })).contents[0].text).toBe(page.content);
@@ -210,7 +211,7 @@ describe("the memory", () => {
     const { agent: { id } } = ctx.inbox.add("pickle", "Pickle"), tools = inboxForestToolsOf(ctx);
     new ForestReadGrants(ctx.db).grant(id, { scope: { kind: "all" }, mode: "propose" });
     const answers = [await tools.read(id, { path: PAGE }), await tools.search(id, { query: "osprey" }), await tools.timeline(id, {})] as any[];
-    expect(JSON.stringify(answers)).not.toMatch(LEAK);
+    expect(words(answers)).not.toMatch(LEAK);
     expect(answers.map(({ keptBack }) => keptBack)).toEqual([true, undefined, true]);
     await expect(tools.propose(id, { path: PAGE, layer: "ltm", content: "x", mode: "replace" })).rejects.toThrow("Append to it instead");
   });
@@ -256,7 +257,7 @@ it("gives the runs of jobs without the titles that are kept back", async () => {
   expect(JSON.stringify(await tool("scheduler_list"))).toMatch(LEAK);
   updateSettings(ctx.db, { privacy: { excludeNotificationKeywords: ["zanzibar"] } });
   const listed = await tool("scheduler_list");
-  expect(JSON.stringify(listed)).not.toMatch(LEAK);
+  expect(words(listed)).not.toMatch(LEAK);
   // Why a run failed is in its summary. The parts of it are for the app.
   expect(JSON.stringify(listed)).toContain("Choose a folder for backups first."); expect(JSON.stringify(listed)).not.toMatch(/problems/i);
   expect([listed.keptBack, JSON.stringify(listed).includes("Water the plants")]).toEqual([true, true]);
