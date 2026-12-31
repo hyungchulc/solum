@@ -15,11 +15,12 @@ import { textOf, told, type SolumText } from "../texts.js";
 import { safeName } from "../transfer/names.js";
 import type { MemoryAdapter, MemorySystemKind } from "../types.js";
 import {
-  importAgentHistory, planAgentHistory, sessionKey, type AgentHistoryMemory, type AgentHistoryPreview, type AgentHistoryRequest, type AgentHistoryScope, type AgentHistorySourceChoice,
+  importAgentHistory, planAgentHistory, sessionKey, transcriptOf, type AgentHistoryForest, type AgentHistoryMemory, type AgentHistoryPreview, type AgentHistoryRequest, type AgentHistoryScope, type AgentHistorySourceChoice,
 } from "./bootstrap.js";
-import { AgentHistoryError } from "./errors.js";
+import { AgentHistoryError, StaleAgentHistoryError } from "./errors.js";
 import { computerWith, type HistoryComputer } from "./sources.js";
 import { AgentHistoryStore, type StoredAgentRecord } from "./store.js";
+import { bringToForest, connectedForest, forestWouldTake, keeperOf, type HistoryForest, type HistoryForestKeeper, type HistoryForestRun } from "./toForest.js";
 
 /**
  * From the approved batch of an agent history to pages of the memory in use (#622). Each folder that was worked in becomes one page.
@@ -31,6 +32,8 @@ import { AgentHistoryStore, type StoredAgentRecord } from "./store.js";
  *
  * Everything is written down after each step, so that a run goes on where it was, reads nothing that has come since the user's yes,
  * and proposes no page twice.
+ *
+ * In a connected Agent Memory Forest there are no pages to propose. The same run then hands over the messages, see `toForest.ts`.
  */
 
 export interface HistoryMaker {
@@ -51,7 +54,9 @@ export interface HistoryPagesPreview {
   counts: AgentHistoryPreview["counts"];
   since?: string;
   until?: string;
-  /** Each becomes a page. `requests` is how often a model would be asked. */
+  /** With a connected Agent Memory Forest: where the messages go as they are, and who makes pages from them there. */
+  forest?: HistoryForest & { keeper: HistoryForestKeeper };
+  /** Each becomes a page. `requests` is how often a model would be asked. Neither is so for a connected forest. */
   projects: (AgentHistoryPreview["projects"][number] & { name: string; requests: number })[];
   /** Messages of which a model would get only the beginning. */
   shortened: number;
@@ -74,6 +79,8 @@ export interface HistoryRun {
   modelsUsed: string[];
   problem?: { error: string; text?: SolumText };
   records: number;
+  /** For a connected Agent Memory Forest. There are no pages then, and `steps` and `done` count messages. */
+  forest?: HistoryForestRun;
   /** Requests to a model and pages, both. */
   steps: number;
   done: number;
@@ -108,6 +115,7 @@ interface Doc {
   /** The days of the pages are those of the user, also after a journey. */
   timeZone: string;
   problem?: HistoryRun["problem"];
+  forest?: HistoryForestRun;
   pages: PageWork[];
 }
 
@@ -237,22 +245,40 @@ const nameOfFolder = (folder: string, home: string, language: Language) => (fold
 const memoryOf = (hub: MemoryHub): AgentHistoryMemory => ({ dir: hub.rootDir, memory: hub.activeKind });
 
 /** The words that the user has chosen for all of Solum stay out here, too. */
-function requestOf(db: OneDb, hub: MemoryHub, { sources, scope }: HistoryAsk): AgentHistoryRequest & { terms: string[] } {
-  const terms = getSettings(db).privacy.excludeNotificationKeywords;
-  return { sources, scope: { ...scope, excludeTerms: [...(scope?.excludeTerms ?? []), ...terms] }, forest: memoryOf(hub), terms };
+function requestOf(db: OneDb, hub: MemoryHub, { sources, scope }: HistoryAsk): AgentHistoryRequest & { terms: string[]; run?: HistoryForestRun } {
+  const terms = getSettings(db).privacy.excludeNotificationKeywords, forest = connectedForest(db, hub);
+  return { sources, scope: { ...scope, excludeTerms: [...(scope?.excludeTerms ?? []), ...terms] }, forest: forest?.request ?? memoryOf(hub), terms, ...(forest && { run: forest.run }) };
 }
 
 /** What would come in, page by page. Reads the chosen histories and writes nothing. */
 export async function previewHistoryPages(db: OneDb, hub: MemoryHub, ask: HistoryAsk, language: Language, computer?: HistoryComputer): Promise<HistoryPagesPreview> {
   hub.requireReachable();
-  const on = computerWith(computer), request = requestOf(db, hub, ask), { preview, records } = await planAgentHistory(db, request, on);
+  const on = computerWith(computer), request = requestOf(db, hub, ask), { run } = request;
+  if (run) await forestWouldTake(db, request.forest as AgentHistoryForest);
+  const { preview, records } = await planAgentHistory(db, request, on);
   const timeZone = zoneHere(), byFolder = new Map(preview.projects.map(({ folder }) => [folder, [] as typeof records]));
   for (const record of records) byFolder.get(record.project)!.push(record);
   return {
     receipt: preview.receipt, counts: preview.counts, ...(preview.since && { since: preview.since, until: preview.until }),
-    projects: preview.projects.map((project) => ({ ...project, name: nameOfFolder(project.folder, on.home, language), requests: partsOf(byFolder.get(project.folder)!, timeZone).length })),
-    shortened: records.filter(({ text }) => text.length > MOST_OF_A_MESSAGE).length, settingTerms: request.terms.length, readOnly: !!(await hub.status()).readOnly,
+    projects: preview.projects.map((project) => ({ ...project, name: nameOfFolder(project.folder, on.home, language), requests: run ? 0 : partsOf(byFolder.get(project.folder)!, timeZone).length })),
+    shortened: records.filter(({ text }) => text.length > MOST_OF_A_MESSAGE).length, settingTerms: request.terms.length,
+    ...(run ? { readOnly: false, forest: { dir: run.dir, name: run.name, folder: run.folder, keeper: keeperOf(db) } } : { readOnly: !!(await hub.status()).readOnly }),
   };
+}
+
+const stale = () => told(StaleAgentHistoryError, "Stale preview: the agent histories, the choice or the Memory Forest have changed since the preview was made. Nothing was imported. Look at the new preview first.");
+
+/** One message exactly as a forest would get it. */
+export interface HistoryMessage { at: string; session: string; role: "owner" | "agent"; text: string; id: string; source: { place: string } }
+const SHOWN = 50;
+
+/** The messages of one folder behind a preview, so that the user can read them before the yes. Reads the histories again, because none of them is kept before that. */
+export async function historyMessages(db: OneDb, hub: MemoryHub, ask: HistoryAsk, receipt: string, folder: string, from: number, computer?: HistoryComputer): Promise<{ messages: HistoryMessage[]; total: number }> {
+  hub.requireReachable();
+  const { preview, records } = await planAgentHistory(db, requestOf(db, hub, ask), computerWith(computer));
+  if (preview.receipt !== receipt) throw stale();
+  const of = records.filter(({ project, role }) => project === folder && role !== "tool");
+  return { messages: of.slice(from, from + SHOWN).map((record) => JSON.parse(transcriptOf([record])) as HistoryMessage), total: of.length };
 }
 
 const zoneHere = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -267,8 +293,8 @@ const keep = (db: OneDb, { receipt, state, doc }: Stored) => db.sqlite.prepare("
 /** The one that has not come to its end, if any. There is never more than one. */
 export const unfinishedHistoryRun = (db: OneDb) => all(db).find(({ state }) => state !== "done");
 
-/** Freezes what the preview with this receipt showed, for exactly this model and this memory. Makes no page yet. */
-export async function startHistoryPages(db: OneDb, hub: MemoryHub, ask: HistoryAsk, receipt: string, maker: HistoryMaker, computer?: HistoryComputer): Promise<void> {
+/** Freezes what the preview with this receipt showed, for exactly this model and this memory. Makes no page yet. For a connected forest no maker is named. */
+export async function startHistoryPages(db: OneDb, hub: MemoryHub, ask: HistoryAsk, receipt: string, given: HistoryMaker | { language: Language }, computer?: HistoryComputer): Promise<void> {
   assertNotIncognito(db);
   const mayStart = () => {
     const other = unfinishedHistoryRun(db);
@@ -277,26 +303,30 @@ export async function startHistoryPages(db: OneDb, hub: MemoryHub, ask: HistoryA
   };
   if (!mayStart()) return;
   hub.requireReachable();
-  if ((await hub.status()).readOnly) throw told(AgentHistoryError, "This memory is read-only in Solum.");
-  const on = computerWith(computer), request = requestOf(db, hub, ask), { dir, memory: kind } = request.forest as AgentHistoryMemory;
+  const on = computerWith(computer), request = requestOf(db, hub, ask), { run: forest } = request, { rootDir: dir, activeKind: kind } = hub;
+  // The yes was to the other way, and the memory in use is another one since.
+  if (!!forest === "modelId" in given) throw stale();
+  if (!forest && (await hub.status()).readOnly) throw told(AgentHistoryError, "This memory is read-only in Solum.");
+  const maker: HistoryMaker = "modelId" in given ? given : { modelId: LOCAL_MODEL, ...given };
   // Left by a start that was cut off before it became a run.
-  db.sqlite.prepare("DELETE FROM agent_history_imports WHERE receipt <> ? AND forest LIKE '%\"setup\":\"memory:%' AND receipt NOT IN (SELECT receipt FROM agent_history_runs)").run(receipt);
+  db.sqlite.prepare("DELETE FROM agent_history_imports WHERE receipt <> ? AND (forest LIKE '%\"setup\":\"memory:%' OR forest LIKE '%\"key\":%') AND receipt NOT IN (SELECT receipt FROM agent_history_runs)").run(receipt);
   const { total } = await importAgentHistory(db, request, receipt, { computer: on, batches: 0 });
   const store = new AgentHistoryStore(db);
   try {
     if (!total) throw told(AgentHistoryError, "Nothing of these conversations is left to bring in.");
     // In the meantime another window can have begun one, or the user can have gone to another memory.
     if (!mayStart()) return;
-    requireMemory(hub, { kind, dir });
+    requireMemory(hub, { kind, dir }, forest);
+    if (forest && !store.said(receipt).length) throw told(AgentHistoryError, "None of these messages is from you, and a forest takes in no conversation without one.");
   } catch (error) {
     store.forget(receipt);
     throw error;
   }
   const timeZone = zoneHere(), folders = db.sqlite.prepare("SELECT project FROM agent_history_records WHERE receipt = ? GROUP BY project ORDER BY max(at) DESC").all(receipt) as { project: string }[];
-  const pages = folders.map(({ project: folder }): PageWork => ({
+  const pages = forest ? [] : folders.map(({ project: folder }): PageWork => ({
     folder, name: nameOfFolder(folder, on.home, maker.language), parts: maker.modelId === LOCAL_MODEL ? 0 : partsOf(store.ofProject(receipt, folder), timeZone).length, read: 0, items: [], unsourced: 0, models: [],
   }));
-  const doc: Doc = { id: randomUUID(), startedAt: new Date().toISOString(), memory: { kind, dir }, maker, timeZone, pages };
+  const doc: Doc = { id: randomUUID(), startedAt: new Date().toISOString(), memory: { kind, dir }, maker, timeZone, ...(forest && { forest }), pages };
   db.transaction(() => {
     assertNotIncognito(db);
     db.sqlite.prepare("INSERT INTO agent_history_runs (receipt, state, run) VALUES (?, 'working', ?)").run(receipt, JSON.stringify(doc));
@@ -304,8 +334,9 @@ export async function startHistoryPages(db: OneDb, hub: MemoryHub, ask: HistoryA
 }
 
 /** The pages are for the memory that the user saw. After a switch they wait until that one is in use again. */
-function requireMemory(hub: MemoryHub, { kind, dir }: HistoryRun["memory"]) {
-  if (hub.activeKind !== kind || hub.rootDir !== dir || hub.unavailableDir()) throw told(AgentHistoryError, "This memory is not the one that these pages are for. Go back to that one first: {folder}", { folder: dir });
+function requireMemory(hub: MemoryHub, { kind, dir }: HistoryRun["memory"], forest?: HistoryForestRun) {
+  if (hub.activeKind === kind && hub.rootDir === dir && !hub.unavailableDir()) return;
+  throw forest ? told(AgentHistoryError, "This memory is not the one that these messages are for. Go back to that one first: {folder}", { folder: dir }) : told(AgentHistoryError, "This memory is not the one that these pages are for. Go back to that one first: {folder}", { folder: dir });
 }
 
 const markOf = ({ id }: Doc, page: number) => `agent-history:${id}:${page + 1}`;
@@ -324,10 +355,12 @@ export async function makeHistoryPages(db: OneDb, hub: MemoryHub, receipt: strin
   const check = () => {
     if (signal.aborted) throw new Ended();
     assertNotIncognito(db);
-    requireMemory(hub, doc.memory);
+    requireMemory(hub, doc.memory, doc.forest);
   };
   const save = () => { if (!keep(db, run)) throw new Ended(); };
   try {
+    const { forest } = doc;
+    if (forest) await bringToForest(db, receipt, forest, { check, save });
     for (const [index, page] of doc.pages.entries()) {
       if (page.proposalId) continue;
       const records = store.ofProject(receipt, page.folder);
@@ -413,9 +446,9 @@ function memoryFor(hub: MemoryHub, { kind, dir }: HistoryRun["memory"]): MemoryA
 
 /** The newest first. */
 export async function historyRuns(db: OneDb, hub: MemoryHub): Promise<HistoryRun[]> {
-  const count = db.sqlite.prepare("SELECT total FROM agent_history_imports WHERE receipt = ?");
+  const store = new AgentHistoryStore(db);
   return Promise.all(all(db).map(async ({ receipt, state, doc }) => {
-    const { startedAt, memory, maker, problem, pages } = doc, adapter = memoryFor(hub, memory);
+    const { startedAt, memory, maker, problem, forest, pages } = doc, { total, handed } = store.counts(receipt), adapter = forest ? undefined : memoryFor(hub, memory);
     const proposals = new Map((await adapter?.listProposals().catch(() => []) ?? []).map((proposal) => [proposal.id, proposal.status]));
     const stateOf = ({ proposalId }: PageWork): HistoryPageState => {
       if (!proposalId) return "making";
@@ -423,8 +456,8 @@ export async function historyRuns(db: OneDb, hub: MemoryHub): Promise<HistoryRun
       return !adapter ? "unknown" : !status ? "gone" : status === "committed" ? "saved" : status;
     };
     return {
-      receipt, state, startedAt, memory, maker, modelsUsed: [...new Set(pages.flatMap(({ models }) => models))], ...(problem && { problem }), records: (count.get(receipt) as { total: number }).total,
-      steps: pages.reduce((sum, { parts }) => sum + parts + 1, 0), done: pages.reduce((sum, { read, proposalId }) => sum + read + (proposalId ? 1 : 0), 0),
+      receipt, state, startedAt, memory, maker, modelsUsed: [...new Set(pages.flatMap(({ models }) => models))], ...(problem && { problem }), records: total,
+      ...(forest ? { forest, steps: total, done: handed } : { steps: pages.reduce((sum, { parts }) => sum + parts + 1, 0), done: pages.reduce((sum, { read, proposalId }) => sum + read + (proposalId ? 1 : 0), 0) }),
       pages: pages.map((page) => ({ name: page.name, folder: page.folder, ...(page.path && { path: page.path }), state: stateOf(page) })),
     };
   }));
@@ -441,7 +474,7 @@ export function goOnWithHistoryPages(db: OneDb, receipt: string, maker?: Omit<Hi
     const store = new AgentHistoryStore(db);
     for (const page of doc.pages) if (!page.proposalId) Object.assign(page, { read: 0, items: [], unsourced: 0, models: [], parts: maker.modelId === LOCAL_MODEL ? 0 : partsOf(store.ofProject(receipt, page.folder), doc.timeZone).length });
   }
-  if (maker) doc.maker = { ...maker, language: doc.maker.language };
+  if (maker && !doc.forest) doc.maker = { ...maker, language: doc.maker.language };
   delete doc.problem;
   run.state = "working";
   keep(db, run);
@@ -457,6 +490,8 @@ export interface HistoryTakenBack {
   removed: number;
   /** Pages that the user or an agent has changed since. They stay as they are. */
   kept: string[];
+  /** What is in a connected Agent Memory Forest and stays, because that has no way to take a raw message out again. */
+  forest?: HistoryForest & { messages: number; unsure?: boolean };
 }
 
 /**
@@ -466,7 +501,13 @@ export interface HistoryTakenBack {
 export async function takeBackHistoryPages(db: OneDb, hub: MemoryHub, receipt: string): Promise<HistoryTakenBack> {
   const run = find(db, receipt), result: HistoryTakenBack = { removed: 0, kept: [] };
   if (!run) throw told(AgentHistoryError, "There is nothing here to go on with.");
-  const { doc } = run, { memory, pages } = doc, adapter = memoryFor(hub, memory);
+  const { doc } = run, { memory, pages, forest } = doc, store = new AgentHistoryStore(db);
+  if (forest) {
+    const { dir, name, folder, unsure } = forest, messages = store.counts(receipt).handed;
+    db.transaction(() => store.forget(receipt));
+    return { ...result, forest: { dir, name, folder, messages, ...(unsure && { unsure }) } };
+  }
+  const adapter = memoryFor(hub, memory);
   if (!adapter) throw told(AgentHistoryError, "This memory is not the one that these pages are for. Go back to that one first: {folder}", { folder: memory.dir });
   const proposals = await adapter.listProposals();
   for (const [index] of pages.entries()) {
@@ -486,6 +527,6 @@ export async function takeBackHistoryPages(db: OneDb, hub: MemoryHub, receipt: s
       }
     }
   }
-  db.transaction(() => new AgentHistoryStore(db).forget(receipt));
+  db.transaction(() => store.forget(receipt));
   return result;
 }

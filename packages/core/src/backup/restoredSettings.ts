@@ -224,6 +224,8 @@ export const RESTORED: {
     settings: "narrower",
     // No token is good, and no task is open. What agents have answered comes back.
     inbox_agents: "narrower", inbox_tasks: "narrower", inbox_claims: "back", inbox_notes: "back",
+    // No agent on this computer is let in by a backup. The key that each one needs is in none either.
+    local_agents: "narrower",
     // Off, all of them. The sign-in at an MCP server is the one of now, because the tokens are in no backup.
     channel_connections: "narrower", mcp_servers: "narrower",
     // The files of the CLIs stay as they are, so what Solum has written there stays as it is known now. An extension that only the backup has comes back into the list.
@@ -258,7 +260,7 @@ export const RESTORED: {
     // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, is set to Solum Local, which sends nothing and answers nothing.
     answer_eval_cases: "narrower",
     brief_items: "back",
-    channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", disk_space: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
+    channel_messages: "back", channel_sent: "back", channel_others: "back", memory_vectors: "back", notices_seen: "back", disk_space: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
     sent_requests: "back", scheduler_runs: "back", scheduler_cursors: "back", scheduler_seen_memory: "back", highlight_lines: "back",
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",
