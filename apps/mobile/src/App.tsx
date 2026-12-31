@@ -1,7 +1,7 @@
 import { clearSharedPayloads, useIncomingShare } from "expo-sharing";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from "react";
-import { AppState, KeyboardAvoidingView, Linking, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { AppState, Keyboard, KeyboardAvoidingView, Linking, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { readCode } from "./phone/code";
 import { noteOf } from "./phone/shared";
@@ -39,18 +39,25 @@ function Main() {
   const page = useRef<ComponentRef<typeof ScrollView>>(null);
   useEffect(() => { if (link || shared) page.current?.scrollTo({ y: 0, animated: false }); }, [link, shared]);
 
+  // With the keyboard there is little room, and the button to save is to be seen too.
+  const noteAt = useRef(0), writes = useRef(false);
+  useEffect(() => {
+    const shown = Keyboard.addListener("keyboardDidShow", () => { if (writes.current) page.current?.scrollTo({ y: Math.max(0, noteAt.current - 8) }); });
+    return () => shown.remove();
+  }, []);
+
   const { computer } = state, connected = !!computer && !computer.ended;
   const done = () => { clearSharedPayloads(); refreshSharePayloads(); };
   return (
     <SafeAreaView style={[styles.all, { backgroundColor: colors.canvas }]}>
       <StatusBar style="auto" />
       <KeyboardAvoidingView style={styles.all} behavior="padding">
-        <ScrollView ref={page} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" refreshControl={connected ? <RefreshControl refreshing={state.looking} onRefresh={() => void phone.open()} /> : undefined}>
+        <ScrollView ref={page} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled" refreshControl={/* Always there: without it, all of the page would begin anew. */ <RefreshControl refreshing={connected && state.looking} onRefresh={() => void phone.open()} />}>
           <View style={styles.top}><Words look="title">Solum</Words>{connected && !settings && <Button label={t("Settings")} onPress={() => setSettings(true)} />}</View>
           {shared !== "" && <Box><Words look="head">{t("Save in Solum")}</Words><Editor key={shared} start={shared} label={t("Save in Solum")} texts={texts} onCancel={done} onSave={(text) => { phone.write(text); done(); }} /></Box>}
           {connected && settings && <Settings computer={computer} texts={texts} onClose={() => setSettings(false)} />}
           {(!connected || state.asked || link) && <Connect asked={state.asked} computer={computer} link={link} onLink={setLink} texts={texts} />}
-          {shared === "" && <NewNote state={state} texts={texts} />}
+          {shared === "" && <View onLayout={({ nativeEvent: { layout } }) => { noteAt.current = layout.y; }}><NewNote state={state} texts={texts} onWrites={(now) => { writes.current = now; }} /></View>}
           <Waiting state={state} texts={texts} />
           {connected && <Due state={state} now={now} texts={texts} />}
           {connected && <Ahead state={state} now={now} texts={texts} />}

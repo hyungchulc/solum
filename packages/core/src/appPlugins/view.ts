@@ -6,11 +6,11 @@ export class PluginShapeError extends Error {}
 const TEXT = 10_000, TITLE = 300, BLOCKS = 50, ROWS = 500, COLUMNS = 12, FIELDS = 30, OPTIONS = 200, NAME = 60;
 const FIELD_TYPES: readonly PluginField["type"][] = ["text", "multiline", "number", "date", "checkbox", "choice"];
 
-function object(value: unknown, what: string): Record<string, unknown> {
+export function object(value: unknown, what: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new PluginShapeError(`${what} must be an object.`);
   return value as Record<string, unknown>;
 }
-function text(value: unknown, what: string, longest: number): string {
+export function text(value: unknown, what: string, longest: number): string {
   if (typeof value !== "string" || value.length > longest) throw new PluginShapeError(`${what} must be a text with at most ${longest} characters.`);
   return value;
 }
@@ -20,7 +20,7 @@ function name(value: unknown, what: string): string {
   if (!given || given === "__proto__") throw new PluginShapeError(`${what} is missing.`);
   return given;
 }
-function list(value: unknown, what: string, longest: number): unknown[] {
+export function list(value: unknown, what: string, longest: number): unknown[] {
   if (!Array.isArray(value) || value.length > longest) throw new PluginShapeError(`${what} must be a list with at most ${longest} entries.`);
   return value;
 }

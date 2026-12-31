@@ -1,9 +1,12 @@
-import {useEffect,useId,useRef,useState} from 'react'
+import {useEffect,useId,useMemo,useRef,useState} from 'react'
+import {GOOGLE_HOME_SERVICES,type GoogleHomeService} from '../../../../packages/core/src/connectors/homeLooks'
 import type {GoogleAccountSignInDto} from '../api'
 import {useI18n} from '../i18n'
 import {useApi} from '../workspace'
 import {useLedHere} from '../openedConnection'
 import {maskedAccountLabel} from './GoogleStatusCard'
+import {DrivePickedFilesCard} from './DrivePickedFilesCard'
+import {HomeLookSwitch} from './HomeLook'
 import {StatusPill} from './ui'
 import {COPY as PERMISSIONS,GoogleAccountPermissions} from './GoogleAccountPermissions'
 
@@ -18,16 +21,18 @@ const COPY={
   'pt-BR':{workspace:'Google Workspace',packaged:'Abra o app Solum empacotado para gerenciar contas do Google.',choose:'Escolha uma conta',selection:'Conta do Google',add:'Adicionar conta',client:'ID do cliente OAuth do Google',secret:'Segredo do cliente OAuth do Google (opcional)',save:'Salvar cliente OAuth do Google',setup:'Use o cliente OAuth do Google para apps de computador. O segredo fica neste dispositivo.',none:'Nenhuma conta do Google configurada.',failed:'Não foi possível carregar as contas do Google.',actionFailed:'A ação não foi confirmada. Atualize para ver o estado atual.',verified:'Identidade verificada',unverified:'Identidade não verificada',service:'Serviço do Google',scope:'Permissões somente leitura deste serviço',request:'Pedir acesso de leitura',disable:'Desativar acesso de leitura',consent:'Abrir a tela de consentimento do Google',waiting:'Esperando o consentimento do Google',consentNote:'Conclua o consentimento no Google para conectar exatamente esta conta. Fechar estas instruções não cancela o consentimento.',close:'Fechar as instruções',expiry:'O consentimento expirou ou não foi concluído.',disconnect:'Desconectar esta conta',disconnectNote:'Isto remove os tokens locais, as seleções e as permissões de agentes da conta escolhida e pede a revogação ao Google.',disconnected:'A conta escolhida foi desconectada.',localOnly:'O acesso local foi removido; o Google não confirmou a revogação.',saved:'Cliente OAuth do Google salvo.',connected:'O acesso de leitura desta conta está conectado.',disabled:'O acesso de leitura desta conta está desativado.',unknown:'Precisa de atenção',selectService:'Escolha um serviço',readOnly:'Serviços somente leitura',readAvailable:'Leitura permitida'},
   fr:{workspace:'Google Workspace',packaged:'Ouvrez l’app Solum installée pour gérer les comptes Google.',choose:'Choisir un compte',selection:'Compte Google',add:'Ajouter un compte',client:'ID client OAuth Google',secret:'Secret client OAuth Google (facultatif)',save:'Enregistrer le client OAuth Google',setup:'Utilisez le client OAuth de Google pour les apps de bureau. Le secret reste sur cet appareil.',none:'Aucun compte Google configuré.',failed:'Impossible de charger les comptes Google.',actionFailed:'L’action n’a pas été confirmée. Actualisez pour voir son état actuel.',verified:'Identité vérifiée',unverified:'Identité non vérifiée',service:'Service Google',scope:'Droits en lecture seule pour ce service',request:'Demander l’accès en lecture',disable:'Désactiver l’accès en lecture',consent:'Ouvrir l’écran de consentement Google',waiting:'En attente du consentement Google',consentNote:'Terminez le consentement chez Google pour connecter précisément ce compte. Fermer ces instructions n’annule pas le consentement.',close:'Fermer les instructions',expiry:'Le consentement a expiré ou n’a pas été terminé.',disconnect:'Déconnecter ce compte',disconnectNote:'Cela retire les jetons locaux, les sélections et les autorisations d’agents du compte choisi, et demande la révocation à Google.',disconnected:'Le compte choisi a été déconnecté.',localOnly:'L’accès local a été retiré, mais Google n’a pas confirmé la révocation.',saved:'Client OAuth Google enregistré.',connected:'L’accès en lecture est connecté pour ce compte.',disabled:'L’accès en lecture est désactivé pour ce compte.',unknown:'Demande votre attention',selectService:'Choisir un service',readOnly:'Services en lecture seule',readAvailable:'Lecture autorisée'},
   de:{workspace:'Google Workspace',packaged:'Öffne die installierte Solum-App, um Google-Konten zu verwalten.',choose:'Konto wählen',selection:'Google-Konto',add:'Konto hinzufügen',client:'Google-OAuth-Client-ID',secret:'Google-OAuth-Clientschlüssel (optional)',save:'Google-OAuth-Client speichern',setup:'Nimm den OAuth-Client für Desktop-Apps von Google. Der Clientschlüssel bleibt auf diesem Gerät.',none:'Keine Google-Konten eingerichtet.',failed:'Die Google-Konten konnten nicht geladen werden.',actionFailed:'Die Aktion wurde nicht bestätigt. Aktualisiere, um den aktuellen Stand zu sehen.',verified:'Identität bestätigt',unverified:'Identität nicht bestätigt',service:'Google-Dienst',scope:'Nur-Lese-Berechtigungen für diesen Dienst',request:'Lesezugriff anfragen',disable:'Lesezugriff ausschalten',consent:'Zustimmungsseite von Google öffnen',waiting:'Warten auf die Zustimmung bei Google',consentNote:'Schließ die Zustimmung bei Google ab, um genau dieses Konto zu verbinden. Wenn du diese Anleitung schließt, bricht das die Zustimmung nicht ab.',close:'Anleitung schließen',expiry:'Die Zustimmung ist abgelaufen oder wurde nicht abgeschlossen.',disconnect:'Dieses Konto trennen',disconnectNote:'Das entfernt lokale Tokens, Auswahlen und Berechtigungen von Agenten für das gewählte Konto und bittet Google um den Widerruf.',disconnected:'Das gewählte Konto wurde getrennt.',localOnly:'Der lokale Zugriff wurde entfernt; Google hat den Widerruf nicht bestätigt.',saved:'Google-OAuth-Client gespeichert.',connected:'Der Lesezugriff für dieses Konto ist verbunden.',disabled:'Der Lesezugriff für dieses Konto ist aus.',unknown:'Braucht Aufmerksamkeit',selectService:'Dienst wählen',readOnly:'Nur-Lese-Dienste',readAvailable:'Lesen erlaubt'},
+  sv:{workspace:'Google Workspace',packaged:'Öppna den installerade Solum-appen för att hantera Google-konton.',choose:'Välj ett konto',selection:'Google-konto',add:'Lägg till konto',client:'Googles OAuth-klient-ID',secret:'Googles OAuth-klienthemlighet (valfritt)',save:'Spara Googles OAuth-klient',setup:'Använd OAuth-klienten för datorprogram från Google. Hemligheten stannar på den här enheten.',none:'Inga Google-konton är konfigurerade.',failed:'Google-kontona kunde inte läsas in.',actionFailed:'Åtgärden bekräftades inte. Uppdatera för att se hur det är nu.',verified:'Identiteten är bekräftad',unverified:'Identiteten är inte bekräftad',service:'Google-tjänst',scope:'Läsrättigheter för tjänsten',request:'Begär läsåtkomst',disable:'Stäng av läsåtkomst',consent:'Öppna Googles sida för godkännande',waiting:'Väntar på godkännande hos Google',consentNote:'Slutför godkännandet hos Google för att ansluta just det här kontot. Godkännandet avbryts inte om du stänger instruktionerna.',close:'Stäng instruktionerna för godkännande',expiry:'Godkännandet gick ut eller slutfördes inte.',disconnect:'Koppla från kontot',disconnectNote:'Lokala token, val och agenters behörigheter för det valda kontot tas bort, och Google ombeds återkalla åtkomsten.',disconnected:'Det valda kontot har kopplats från.',localOnly:'Den lokala åtkomsten togs bort. Google bekräftade inte återkallandet.',saved:'Googles OAuth-klient har sparats.',connected:'Läsåtkomsten är ansluten för det här kontot.',disabled:'Läsåtkomsten är av för det här kontot.',unknown:'Behöver ses över',selectService:'Välj en tjänst',readOnly:'Skrivskyddade tjänster',readAvailable:'Läsning tillåten'},
 } as const
 type CopyKey=keyof typeof COPY.en
 const ACCOUNT=/^(?:legacy|acct_[a-f0-9]{32})$/
 const SERVICES:Record<string,string>={gmail:'Gmail',calendar:'Google Calendar',drive:'Google Drive',docs:'Google Docs',sheets:'Google Sheets',slides:'Google Slides',tasks:'Google Tasks',contacts:'Google Contacts',meet:'Google Meet',forms:'Google Forms'}
+const isHomeService=(id:string):id is GoogleHomeService=>(GOOGLE_HOME_SERVICES as readonly string[]).includes(id)
 const STATES=new Set(['discovered','configured','authenticated','connected','error','needs_reauth','revoked'])
 const allowedId=(value:unknown):value is string=>typeof value==='string'&&ACCOUNT.test(value)
 const dict=(value:unknown):Record<string,unknown>=>value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{}
 const approvedScope=(value:unknown):value is string=>typeof value==='string'&&/^https:\/\/www\.googleapis\.com\/auth\/[a-zA-Z0-9._-]{1,180}$/.test(value)
 const email=(value:unknown):string|undefined=>typeof value==='string'&&value.length<=254&&/^[^@\s\p{C}]{1,64}@[a-zA-Z0-9.-]{1,189}$/u.test(value)?value:undefined
-export interface AccountServiceView {id:string; name:string; state:string; readEnabled:boolean; scopes:string[]; required:string[]}
+export interface AccountServiceView {id:string; name:string; state:string; readEnabled:boolean; scopes:string[]; required:string[]; /** Whether Home may look there, for a service where it can. */home?:boolean}
 export interface AccountRow {id:string;verified:boolean;state?:string;email?:string;configured:boolean;services:AccountServiceView[]}
 /** The UI never renders raw provider error, secret, client identifier or unknown service. Duplicate account IDs fail closed. */
 export function googleAccountRows(value:unknown):AccountRow[] {
@@ -50,7 +55,7 @@ export function googleAccountRows(value:unknown):AccountRow[] {
       const required=Array.isArray(rawRequired)?rawRequired.map(dict).filter(scope=>scope.advanced!==true).map(scope=>scope.scope).filter(approvedScope):[]
       // A partially malformed scope list is not sufficient to request consent.
       const scopeValid=Array.isArray(rawRequired)&&rawRequired.filter(x=>dict(x).advanced!==true).length===required.length&&required.length>0
-      services.push({id:s.serviceId,name:SERVICES[s.serviceId]!,state:s.state,readEnabled:verified&&dict(s.enabled).read===true,scopes:Array.isArray(s.scopes)?s.scopes.filter(approvedScope):[],required:scopeValid?[...new Set(required)]:[]})
+      services.push({id:s.serviceId,name:SERVICES[s.serviceId]!,state:s.state,readEnabled:verified&&dict(s.enabled).read===true,scopes:Array.isArray(s.scopes)?s.scopes.filter(approvedScope):[],required:scopeValid?[...new Set(required)]:[],...(isHomeService(s.serviceId)&&typeof s.home==='boolean'&&{home:s.home})})
     }
     return {id:a.accountId,verified,state,email:email(account.account),configured:client.configured,services}
   })
@@ -59,6 +64,24 @@ const identityLabel=(account:AccountRow,choose:string)=>`${maskedAccountLabel(ac
 function validConsent(value:unknown):value is string {
   if(typeof value!=='string')return false
   try {const url=new URL(value);return url.origin==='https://accounts.google.com'&&!url.username&&!url.password&&url.pathname==='/o/oauth2/v2/auth'&&!url.hash}catch{return false}
+}
+const DRIVE_FILE='https://www.googleapis.com/auth/drive.file'
+/** The files of Google Drive that this account may read here, and Google's own picker in the browser for more of them. */
+function AccountDriveFiles({accountId,workspaceKey}:{accountId:string;workspaceKey:string}) {
+  const api=useApi(),{t,locale}=useI18n()
+  const client=useMemo(()=>({
+    loadPicked:(signal?:AbortSignal)=>api.googleDriveFiles(accountId,signal),
+    removePicked:(fileId:string,signal?:AbortSignal)=>api.forgetGoogleDriveFile(accountId,fileId,signal),
+    pick:async(signal?:AbortSignal)=>{
+      const started=await api.pickInGoogleDrive(accountId,signal)
+      // Only Google's own page, for the picked files alone.
+      if(started.accountId!==accountId||!validConsent(started.address)||new URL(started.address).searchParams.get('scope')!==DRIVE_FILE||!Number.isFinite(Date.parse(started.until)))throw Error('Invalid pick')
+      signal?.throwIfAborted()
+      if(!await api.openDesktopLink(started.address,locale))throw Error('Picker not opened')
+      return {until:started.until}
+    },
+  }),[api,accountId,locale])
+  return <DrivePickedFilesCard client={client} workspaceKey={workspaceKey+':'+accountId} heading={t('Picked files of Google Drive')}/>
 }
 const currentService=(account:AccountRow|undefined,id:string)=>account?.services.find(service=>service.id===id)
 const readAllowed=(service:AccountServiceView|undefined)=>!!service&&service.readEnabled&&['authenticated','connected'].includes(service.state)&&service.required.length>0&&service.required.every(scope=>service.scopes.includes(scope))
@@ -161,6 +184,11 @@ function GoogleAccountManager({workspaceKey,first}:{workspaceKey:string;first?:s
     const a=selected.id,s=service.id
     void run(async(current,signal)=>{const result=await api.disableGoogleAccountRead(a,s,signal);if(!current())return;if(result.account?.accountId!==a)throw Error('Account response mismatch');const list=await reload(signal,current,a);if(!current())return;if(currentService(list?.find(row=>row.id===a),s)?.readEnabled===false)setNotice('disabled');else setProblem(true)})
   }
+  const letHome=(on:boolean)=>{
+    if(!selected||!service||!isHomeService(service.id)||busy||attempt)return
+    const a=selected.id,s=service.id
+    void run(async(current,signal)=>{const result=await api.letHomeLookInGoogle(a,s,on,signal);if(!current())return;if(result.account?.accountId!==a)throw Error('Account response mismatch');await reload(signal,current,a)})
+  }
   const disconnect=()=>{
     if(!selected||!confirm||busy)return
     const a=selected.id;setConfirm(false);setAttempt(undefined);setForm(undefined);setSecret('')
@@ -185,6 +213,8 @@ function GoogleAccountManager({workspaceKey,first}:{workspaceKey:string;first?:s
         <h4>{copy.readOnly}</h4>
         <label className="block">{copy.service}<select className="field" value={serviceId} disabled={blocked||confirm} onChange={event=>setServiceId(event.target.value)}><option value="">{copy.selectService}</option>{selected.services.map(s=><option key={s.id} value={s.id}>{s.name} ({readAllowed(s)?copy.readAvailable:s.state==='needs_reauth'||s.state==='error'?copy.unknown:t('Not connected')})</option>)}</select></label>
         {service&&<><p className="muted">{copy.scope}</p><ul className="text-sm break-all">{service.required.map(scope=><li key={scope}>{scope}</li>)}</ul><div className="flex flex-wrap gap-2"><button className="btn primary" type="button" disabled={blocked||confirm||!service.required.length} onClick={startConsent}>{copy.request}</button>{service.readEnabled&&<button type="button" className="btn" disabled={blocked||confirm} onClick={disable}>{copy.disable}</button>}</div></>}
+        {service&&isHomeService(service.id)&&service.home!==undefined&&(readAllowed(service)||service.home)&&<HomeLookSwitch source={service.id} on={service.home} disabled={blocked||confirm} change={letHome}/>}
+        {service?.id==='drive'&&readAllowed(service)&&selected.verified&&!attempt&&!confirm&&<AccountDriveFiles key={selected.id} accountId={selected.id} workspaceKey={workspaceKey}/>}
         {attempt&&<div className="space-y-2"><p>{copy.consentNote}</p><ul aria-label={copy.scope} className="text-sm break-all">{attempt.consentScopes.map(scope=><li key={scope}>{scope}</li>)}</ul><button className="btn primary" type="button" disabled={busy||attempt.opened} onClick={openConsent}>{copy.consent}</button>{attempt.opened&&<p role="status">{copy.waiting}</p>}<button type="button" className="btn" disabled={busy} onClick={()=>{setAttempt(undefined);void run(async(current,signal)=>{await reload(signal,current)})}}>{copy.close}</button></div>}
         {!confirm?<button className="btn" type="button" disabled={busy||!!attempt} onClick={()=>setConfirm(true)}>{copy.disconnect}</button>:<div className="settings-confirm space-y-2" role="group" aria-label={copy.disconnect}><p>{copy.disconnectNote}</p><button type="button" className="btn danger" disabled={busy} onClick={disconnect}>{t('Disconnect')}</button><button type="button" className="btn" disabled={busy} onClick={()=>setConfirm(false)}>{t('Cancel')}</button></div>}
       </>}

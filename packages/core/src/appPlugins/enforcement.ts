@@ -74,7 +74,7 @@ export const findGaps: FindGaps = async () => {
 async function tryAll(): Promise<Record<string, unknown>> {
   const copy = {
     dir: "", digest: "", files: new Map([["try.mjs", Buffer.from(TRIES)]]),
-    manifest: { apiVersion: PLUGIN_API_VERSION, id: "solum-check", name: `Node.js ${process.version}`, version: "1", description: "", entry: "try.mjs", permissions: [], contributes: { commands: [], panels: [], jobs: [] } },
+    manifest: { apiVersion: PLUGIN_API_VERSION, id: "solum-check", name: `Node.js ${process.version}`, version: "1", description: "", entry: "try.mjs", permissions: [], contributes: { commands: [], panels: [], jobs: [], importers: [], exporters: [], connectors: [] } },
   } satisfies PluginCopy;
   // It asks solumd for nothing.
   const run = new PluginProcess(copy, async () => null, () => {});

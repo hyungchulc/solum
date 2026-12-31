@@ -44,17 +44,27 @@ const SHORT_ASCII_RULE = /^[a-z0-9]{1,4}$/;
 /** The Finder and some apps keep "은행" in parts, and people type it as whole letters. */
 const plain = (text: string) => text.normalize("NFC").toLowerCase();
 
+/** What each rule looks for, because a long meeting is looked at line by line. Emptied when there are more than any list has. */
+const wanted = new Map<string, { needle: string; word?: RegExp }>();
+function wantedBy(rule: string) {
+  let known = wanted.get(rule);
+  if (known === undefined) {
+    const needle = plain(rule.trim());
+    // Short rules match whole words only: "otp" must not hit "footprint".
+    known = { needle, ...(SHORT_ASCII_RULE.test(needle) && { word: new RegExp(`(?<!\\p{L})${needle}(?!\\p{L})`, "u") }) };
+    if (wanted.size >= 1000) wanted.clear();
+    wanted.set(rule, known);
+  }
+  return known;
+}
+
 function findRule(rules: readonly string[], values: readonly (string | undefined)[]): string | undefined {
   const haystacks = values.filter((v): v is string => Boolean(v)).map(plain);
+  if (!haystacks.length) return undefined;
   return rules.find((rule) => {
-    const needle = plain(rule.trim());
+    const { needle, word } = wantedBy(rule);
     if (!needle) return false; // An empty rule would otherwise match everything.
-    if (SHORT_ASCII_RULE.test(needle)) {
-      // Short rules match whole words only: "otp" must not hit "footprint".
-      const word = new RegExp(`(?<!\\p{L})${needle}(?!\\p{L})`, "u");
-      return haystacks.some((h) => word.test(h));
-    }
-    return haystacks.some((h) => h.includes(needle));
+    return haystacks.some((h) => h.includes(needle) && (!word || word.test(h)));
   });
 }
 
