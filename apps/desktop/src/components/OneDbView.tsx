@@ -42,6 +42,9 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
   const offset=(first.getDay()+6)%7
   const days=weekly?7:Math.ceil((offset+new Date(year,month+1,0).getDate())/7)*7
   const dates=Array.from({length:days},(_,i)=>new Date(year,month,first.getDate()-offset+i))
+  // The week of New Year's Day is in two years. With one, it said that 3 January was a year ago.
+  const weekName=(from:Date,to:Date)=>from.getFullYear()===to.getFullYear()?shortDate(dayKey(from),locale)+' – '+shortDate(dayKey(to),locale)+', '+to.getFullYear()
+    :[from,to].map(day=>day.toLocaleDateString(intlLocale(locale),{year:'numeric',month:'short',day:'numeric'})).join(' – ')
   const move=(direction:number)=>setCursor(weekly?new Date(year,month,cursor.getDate()+direction*7):new Date(year,month+direction,1))
   const byDate=new Map<string,OneDbRecord[]>()
   for(const r of records){
@@ -58,7 +61,7 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
   }
   return <div className="card overflow-x-auto">
     <div className="flex gap-2 items-center mb-4">
-      <h3 className="mr-auto">{weekly?shortDate(dayKey(dates[0]),locale)+' – '+shortDate(dayKey(dates[6]),locale)+', '+year:cursor.toLocaleDateString(intlLocale(locale),{month:'long',year:'numeric'})}</h3>
+      <h3 className="mr-auto">{weekly?weekName(dates[0],dates[6]):cursor.toLocaleDateString(intlLocale(locale),{month:'long',year:'numeric'})}</h3>
       <button className="icon" aria-label={t('Previous')} onClick={()=>move(-1)}><ChevronLeft/></button>
       <button className="btn" onClick={()=>setCursor(new Date())}>{t('Today')}</button>
       <button className="icon" aria-label={t('Next')} onClick={()=>move(1)}><ChevronRight/></button>

@@ -9,6 +9,7 @@ import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import type { ExclusionRules } from '../../../../packages/core/src/types'
 import type { MemoryFolderLook, OnboardingConnections } from '../api'
 import { ExclusionEditor } from './SecurityView'
+import { usesManagedDaemon } from '../daemonConnection'
 import { Disclosure, Mark, memoryNames, StatusPill, errorMessage, useAction, type ViewProps } from './ui'
 import { ConnectAi } from './ConnectAi'
 import { SetupKey } from './ModelKeys'
@@ -281,7 +282,8 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       <fieldset className="setup-identity"><legend>{t('Personal assistant')}</legend><AssistantIdentityFields value={identity} onChange={setIdentity} disabled={!!busy}/></fieldset>
       <div>
         <label>{t('Workspace directory')}<input className="field" value={data.workspaceDir} readOnly/></label>
-        <Disclosure title={t('Workspace configuration')}><p className="muted">{t('To change it, restart solumd with SOLUM_WORKSPACE_DIR set to your folder.')}</p></Disclosure>
+        {usesManagedDaemon()?<p className="muted">{t('The app always keeps its workspace in this folder. For a copy on another disk, choose a folder for backups in Settings, Advanced.')}</p>
+          :<Disclosure title={t('Workspace configuration')}><p className="muted">{t('To change it, restart solumd with SOLUM_WORKSPACE_DIR set to your folder.')}</p></Disclosure>}
       </div>
       <fieldset className="space-y-2">
         <legend className="mb-2">{t('Memory system')}</legend>

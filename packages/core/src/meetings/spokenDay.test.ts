@@ -42,6 +42,21 @@ describe("the day that somebody meant", () => {
   });
 });
 
+it("reads a day behind \"next month\" and \"this month\" in Japanese and Korean, and none that is over", () => {
+  expect([day("来月5日までに"), day("今月31日まで"), day("今月 20 日", "2026-12-10"), day("来月の20日", "2026-12-10"), day("다음 달 5일까지"), day("이번 달 20일까지", "2026-12-10")]).toEqual(["2027-01-05?", "2026-12-31?", "2026-12-20?", "2027-01-20?", "2027-01-05?", "2026-12-20?"]);
+  // Nobody means January with them.
+  expect([day("今月20日まで"), day("이번 달 20일까지"), day("이달 20일까지"), day("the 20th of this month")]).toEqual([undefined, undefined, undefined, undefined]);
+  expect(deadlineIn("田中さんは来月5日までに見積もりを送ります。", THURSDAY)?.day).toBe("2027-01-05");
+});
+
+it("goes two months on for the month after next", () => {
+  expect([day("再来月5日までに"), day("再来月末"), day("다다음 달 5일까지"), day("다다음달 말까지"), day("the 5th of the month after next"), day("下下个月5日"), day("the end of the month after next"), day("再来月5日", "2026-11-30")])
+    .toEqual(["2027-02-05?", "2027-02-28?", "2027-02-05?", "2027-02-28?", "2027-02-05?", "2027-02-05?", "2027-02-28?", "2027-01-05?"]);
+  // That month has no 30th.
+  expect(day("再来月30日")).toBeUndefined();
+  expect(deadlineIn("田中さんは再来月5日までに見積もりを送ります。", THURSDAY)?.day).toBe("2027-02-05");
+});
+
 it("takes a day for a deadline only where the sentence says so", () => {
   const due = (sentence: string) => deadlineIn(sentence, THURSDAY)?.day;
   expect([due("Bob will send the draft by Friday."), due("I'll write up what we discussed on Friday."), due("Bob will do it by Friday, or by Monday."), due("민수: 금요일까지 견적을 보내겠습니다."), due("鈴木さんは金曜日までに送ります。"), due("The report is due January 8."), due("By then we will know."),

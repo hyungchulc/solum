@@ -119,6 +119,10 @@ process.once("SIGTERM", shutdown);
 
 try {
   managed = await readManagedLaunch(appGone, shutdown);
+  // The app proves this server first and then sends its request over the same connection. If one long step comes in between, Node would close the
+  // connection after its usual 5 seconds without reading what has arrived. So it stays for longer than the proof counts and the app waits, a minute.
+  // `headersTimeout` can stay below it, because Node counts that from the first byte of a request.
+  if (managed) server.keepAliveTimeout = 65_000;
   const progress = managed && managedProgress(managed.digest);
   const calledOff = managed && process.env.SOLUM_CANCEL_RESTORE;
   delete process.env.SOLUM_CANCEL_RESTORE;
