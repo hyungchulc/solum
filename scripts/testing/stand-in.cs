@@ -41,16 +41,14 @@ static class StandIn
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool CreateProcessW(string program, StringBuilder line, IntPtr processSecurity, IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string folder, ref StartupInfoEx startup, out ProcessInformation started);
     [DllImport("kernel32.dll")] static extern bool InitializeProcThreadAttributeList(IntPtr list, int count, int flags, ref IntPtr size);
-    [DllImport("kernel32.dll")] static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr[] value, IntPtr size, IntPtr previous, IntPtr returned);
+    [DllImport("kernel32.dll")] static extern bool UpdateProcThreadAttribute(IntPtr list, uint flags, IntPtr attribute, IntPtr value, IntPtr size, IntPtr previous, IntPtr returned);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetCommandLineW();
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObjectW(IntPtr security, string name);
     [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int kind, ref JobLimits limits, int size);
-    [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
-    [DllImport("kernel32.dll")] static extern uint ResumeThread(IntPtr thread);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr process, out uint code);
 
-    const uint Suspended = 0x4, NoWindow = 0x08000000, Extended = 0x00080000, KillOnClose = 0x2000, SilentBreakaway = 0x1000;
+    const uint NoWindow = 0x08000000, Extended = 0x00080000, KillOnClose = 0x2000, SilentBreakaway = 0x1000;
 
     /// What this program was given itself, and nothing that it has opened: a program that the script leaves behind would keep that too.
     static IntPtr[] Open(StartupInfo info)
@@ -60,6 +58,14 @@ static class StandIn
         int count = info.reserved2 == IntPtr.Zero || info.cbReserved2 < 4 ? 0 : Marshal.ReadInt32(info.reserved2);
         for (int i = 0; i < count; i++) all.Add(Marshal.ReadIntPtr(info.reserved2, 4 + count + i * IntPtr.Size));
         return all.Where(handle => (long)handle != 0 && (long)handle != -1 && (long)handle != -2).Distinct().ToArray();
+    }
+
+    /// Windows only keeps where these are, so they stay there until this program is over.
+    static IntPtr Keep(IntPtr[] handles)
+    {
+        IntPtr place = Marshal.AllocHGlobal(Math.Max(1, handles.Length) * IntPtr.Size);
+        Marshal.Copy(handles, 0, place, handles.Length);
+        return place;
     }
 
     static int Main()
@@ -80,23 +86,23 @@ static class StandIn
         GetStartupInfoW(out startup.info);
         startup.info.cb = Marshal.SizeOf(typeof(StartupInfoEx));
         IntPtr[] open = Open(startup.info);
-        IntPtr size = IntPtr.Zero;
-        InitializeProcThreadAttributeList(IntPtr.Zero, 1, 0, ref size);
-        startup.attributes = Marshal.AllocHGlobal(size);
-        InitializeProcThreadAttributeList(startup.attributes, 1, 0, ref size);
-        UpdateProcThreadAttribute(startup.attributes, 0, (IntPtr)0x20002, open, (IntPtr)(open.Length * IntPtr.Size), IntPtr.Zero, IntPtr.Zero);
-        if (!CreateProcessW(program, new StringBuilder("\"" + program + "\" \"" + script + "\"" + rest), IntPtr.Zero, IntPtr.Zero, true, Suspended | NoWindow | Extended, IntPtr.Zero, null, ref startup, out started))
-        {
-            Console.Error.WriteLine("Windows does not start " + program + " (" + Marshal.GetLastWin32Error() + ")");
-            return 127;
-        }
         // The script ends with this program, and what the script has started does not: a test must see when Solum leaves that running.
+        // It is in the job from its first moment. Put in after its start, it would stay for ever if this program was ended in between.
         JobLimits limits = new JobLimits();
         limits.limitFlags = KillOnClose | SilentBreakaway;
         IntPtr job = CreateJobObjectW(IntPtr.Zero, null);
         SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(typeof(JobLimits)));
-        AssignProcessToJobObject(job, started.process);
-        ResumeThread(started.thread);
+        IntPtr size = IntPtr.Zero;
+        InitializeProcThreadAttributeList(IntPtr.Zero, 2, 0, ref size);
+        startup.attributes = Marshal.AllocHGlobal(size);
+        InitializeProcThreadAttributeList(startup.attributes, 2, 0, ref size);
+        UpdateProcThreadAttribute(startup.attributes, 0, (IntPtr)0x20002, Keep(open), (IntPtr)(open.Length * IntPtr.Size), IntPtr.Zero, IntPtr.Zero);
+        UpdateProcThreadAttribute(startup.attributes, 0, (IntPtr)0x2000D, Keep(new[] { job }), (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero);
+        if (!CreateProcessW(program, new StringBuilder("\"" + program + "\" \"" + script + "\"" + rest), IntPtr.Zero, IntPtr.Zero, true, NoWindow | Extended, IntPtr.Zero, null, ref startup, out started))
+        {
+            Console.Error.WriteLine("Windows does not start " + program + " (" + Marshal.GetLastWin32Error() + ")");
+            return 127;
+        }
         WaitForSingleObject(started.process, 0xFFFFFFFF);
         uint code;
         GetExitCodeProcess(started.process, out code);

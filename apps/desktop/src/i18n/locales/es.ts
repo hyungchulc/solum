@@ -4903,5 +4903,7 @@ export const es: LoadedTexts = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "Esta opción o el programa instalado cambió desde que lo viste, así que no se cambió nada. Comprueba el programa de nuevo.",
   "Copies of meeting sound": "Copias del sonido de reuniones",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "Una transcripción interrumpida dejó copias de una grabación en el espacio de trabajo, y Solum no pudo eliminarlas ni demostrar que son suyas. “Preparar la eliminación de Solum” las nombra. Sal de Solum antes de eliminar las tuyas. Las grabaciones en sí no se ven afectadas.",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum aún está revisando registros nuevos (quedan {count}), así que aquí pueden faltar algunos. Vuelve a buscar en un momento.",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum aún está leyendo los títulos. Hasta entonces, {count} páginas aparecen con el nombre de su archivo.",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum no respondió a tiempo. Puede que lo haya hecho de todos modos, así que compruébalo antes de volver a intentarlo.",
 }
