@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { localTimeText, RecordSearch, updateSettings } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { parseHomeReadCall, runHomeReadTools } from "./homeReadTools.js";
+import { mayGoToMessenger } from "./channelPlace.js";
 import { questionFacts, sourceRules } from "./homeSources.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 
@@ -113,6 +114,23 @@ describe("one question over everything", () => {
     expect(prompt).not.toContain("Change the dentist");
   });
 
+  it("takes a state without a type as tasks only, so captures, notes and events do not fill the answer", async () => {
+    for (const { id } of ctx.db.listRecords({ type: "task" })) ctx.db.deleteRecord(id);
+    for (let index = 0; index < 60; index++) capture(new Date(Date.parse("2026-12-01T00:00:00Z") + index * 8 * 3_600_000).toISOString().slice(0, 19), "Slack", `Screen ${index}`, "still to do: send the receipt");
+    note("Rent note", "still to do: send the receipt");
+    ctx.db.createRecord({ type: "event", title: "Rent day", body: "still to do: send the receipt", startAt: "2026-12-31T10:00:00", provenance: "user_direct" });
+    for (const title of ["Pay the rent", "Send the receipt", "Check the lease"]) ctx.db.createRecord({ type: "task", title, body: "still to do: send the receipt", status: "todo", provenance: "user_direct" });
+    script({ tool: "search_records", query: "", state: "open" }, answer("Three tasks."));
+    const { status, data } = await ask("What do I still have to do?");
+    expect(status, data.error).toBe(200);
+    expect(data.tools[0].looked).toEqual([{ place: "records", found: 3 }]);
+    const prompt = sent()[1]!.prompt;
+    for (const title of ["Pay the rent", "Send the receipt", "Check the lease"]) expect(prompt).toContain(`${title} (task, status: open`);
+    expect(prompt).not.toContain("Screen 0");
+    expect(prompt).not.toContain("Rent note");
+    expect(prompt).not.toContain("Rent day");
+  });
+
   it("tells a done, an archived and an open task apart, and gives an event its end and place in local time with the zone", async () => {
     ctx.db.createRecord({ type: "task", title: "Book the dentist", body: "dentist", status: "done", provenance: "user_direct" });
     ctx.db.createRecord({ type: "task", title: "Change the dentist", body: "dentist", status: "archived", provenance: "user_direct" });
@@ -204,6 +222,16 @@ describe("what a source may not bring", () => {
     expect(JSON.stringify(sent())).not.toMatch(/HIDDEN|keptBack|kept back/);
   });
 
+  it("keeps the place of an event back from a messenger when the user excludes a word in it", async () => {
+    ctx.db.createRecord({ type: "event", title: "Pick up the parcel", body: "The parcel is at the gate", startAt: "2026-12-31T06:00:00.000Z", properties: { location: "Gate B, the verification code is 4417" }, provenance: "user_direct" });
+    updateSettings(ctx.db, { privacy: { excludeNotificationKeywords: ["verification code"] } });
+    script({ tool: "search_records", query: "parcel" }, answer("The parcel is at the gate."));
+    const run = await runHomeReadTools(ctx.db, ctx.memoryHub, { message: "Where is the parcel?", modelId: "claude", directReply: true, situation: "A messenger.", allow: mayGoToMessenger(ctx.db) }, new AbortController().signal, () => {});
+    expect(run.steps[0]).toMatchObject({ keptBack: 1, outcome: "answered" });
+    expect(run.snippets.join("\n")).not.toMatch(/4417|Gate B|verification code|Pick up the parcel/);
+    expect(sent()[1]!.prompt).not.toMatch(/4417|Gate B|verification code|Pick up the parcel/);
+  });
+
   it("leaves out what was said in a meeting with a word that is excluded, and the line after it", async () => {
     ctx.db.createRecord({ type: "event", title: "Call", body: "## Transcript\n\n- [00:01] Ana: the wifi is easy\n- [00:05] Ana: my verification code is\n- [00:07] Ana: HIDDEN-CODE\n- [00:12] Ben: thanks for the wifi\n", startAt: "2026-12-29T10:00:00", provenance: "user_direct", properties: { kind: "meeting" } });
     script({ tool: "search_records", query: "wifi", type: "meeting" }, answer("Ok [R1]."));
@@ -291,8 +319,9 @@ it("takes only the wide calls that are exactly as described", () => {
   expect(read({ tool: "read_record", source: "R12", line: 4 })).toEqual({ tool: "read_record", source: "R12", line: 4 });
   for (const wrong of [{ queries: [] }, {}, { queries: ["a", "b", "c", "d"] }, { queries: "a" }, { queries: ["a"], path: "/etc" }, { queries: ["a\nb"] }, { queries: ["a"], since: "2026-02-30" }, { queries: ["a"], since: "2026-12-22", until: "2026-12-21" }]) expect(read({ tool: "search_everything", ...wrong })).toBeNull();
   for (const wrong of [{ source: "R0" }, { source: "R13" }, { source: "M1" }, { source: "R1", line: 0 }, { source: "R1", line: "4" }, { source: "R1", id: "x" }]) expect(read({ tool: "read_record", ...wrong })).toBeNull();
-  expect(read({ tool: "search_records", query: " dentist ", state: "open" })).toEqual({ tool: "search_records", query: "dentist", filters: { type: undefined, app: undefined, since: undefined, until: undefined, meeting: undefined, state: "open" } });
-  expect(read({ tool: "search_records", query: "", state: "finished" })).not.toBeNull();
+  expect(read({ tool: "search_records", query: " dentist ", state: "open" })).toEqual({ tool: "search_records", query: "dentist", filters: { type: "task", app: undefined, since: undefined, until: undefined, meeting: undefined, state: "open" } });
+  expect(read({ tool: "search_records", query: "", state: "finished" })).toEqual({ tool: "search_records", query: "", filters: { type: "task", app: undefined, since: undefined, until: undefined, meeting: undefined, state: "finished" } });
+  expect(read({ tool: "search_records", query: "dentist", type: "event", state: "open" })).toMatchObject({ filters: { type: "event", state: "open" } });
   for (const wrong of [{ state: "done" }, { state: "open", path: "/x" }, { query: "a", state: "all" }]) expect(read({ tool: "search_records", ...wrong })).toBeNull();
 });
 

@@ -57,6 +57,11 @@ export interface RecordFactsWhen {
   timeZone?: string;
 }
 
+/** The place of a record as it is given to a model: one line, at most 200 characters. Empty when it has none. Also what the filter of a destination checks. */
+export function recordPlaceText(record: Pick<OneDbRecord, "properties">): string {
+  return typeof record.properties?.location === "string" ? record.properties.location.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+}
+
 /**
  * What a model is told of a record, written once for Home, messengers and jobs: whether it is open, in progress, done or archived;
  * its start and end, or its due date, on the local clock with the zone; or when it was saved where it has no other date; and the place of an event.
@@ -66,8 +71,8 @@ export function recordFacts(record: Pick<OneDbRecord, "type" | "status" | "start
   if (record.startAt) facts.push(`${record.type === "capture" ? "captured" : "starts"} ${localTimeText(record.startAt, timeZone)}`);
   if (record.endAt) facts.push(`ends ${localTimeText(record.endAt, timeZone)}`);
   if (record.dueAt) facts.push(`due ${localTimeText(record.dueAt, timeZone)}`);
-  const place = typeof record.properties?.location === "string" ? record.properties.location.replace(/\s+/g, " ").trim() : "";
-  if (place) facts.push(`place: ${place.slice(0, 200)}`);
+  const place = recordPlaceText(record);
+  if (place) facts.push(`place: ${place}`);
   if (!record.startAt && !record.endAt && !record.dueAt) {
     const saved = toMillis(record.createdAt);
     facts.push(Number.isNaN(saved) ? `saved on ${record.createdAt}` : `saved on ${dayOf(timeZone).format(saved)} (${zoneWithOffset(saved, timeZone)})`);

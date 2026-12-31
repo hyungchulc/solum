@@ -5,7 +5,7 @@ import { HAPPENED_MS, RecordSearch } from "../db/recordSearch.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { snapshotChatMemory } from "../models/chatMemory.js";
-import { computerZone, recordFacts } from "../models/recordFacts.js";
+import { computerZone, recordPlaceText, recordFacts } from "../models/recordFacts.js";
 import { homePolicy } from "../models/homePolicy.js";
 import { ModelError, placeOf } from "../models/providers.js";
 import { passageOf } from "../models/recordAnswers.js";
@@ -107,8 +107,9 @@ async function read(db: OneDb, hub: MemoryHub, job: OwnJob, { now, timeZone }: W
     const rowsOf = (found: (OneDbRecord | null)[], text: (record: OneDbRecord) => string) => found.flatMap((record) => {
       if (!record || seen.has(record.id)) return [];
       seen.add(record.id);
-      const body = text(record);
-      if (withheld(record.title + "\n" + body)) { keptBack++; return []; }
+      const body = text(record), place = recordPlaceText(record);
+      // The place is in `facts` below, so it is checked with the title and the text.
+      if (withheld([record.title, place, body].join("\n"))) { keptBack++; return []; }
       records.push(record.id); titles.push(record.title);
       const lastRead = outages.lastReads([record.id]).get(record.id);
       old ||= !!lastRead;

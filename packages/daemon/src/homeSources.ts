@@ -1,5 +1,5 @@
 import {
-  ChatMemoryChanged, clockOf, computerZone, excerptOf, getSettings, isPluginKind, localTimeText, MAX_RECORD_SOURCES, mayAnswerFrom, questionDates, RecordSearch, recordFacts, recordReceipt, snapshotChatMemory,
+  ChatMemoryChanged, clockOf, computerZone, excerptOf, getSettings, isPluginKind, localTimeText, MAX_RECORD_SOURCES, mayAnswerFrom, recordPlaceText, questionDates, RecordSearch, recordFacts, recordReceipt, snapshotChatMemory,
   type ChatMemorySnapshot, type ChatRecordReceipt, type LookPlace, type MemoryCitation, type MemoryHub, type MemoryLayer, type MemorySearchHit, type OneDb, type RecordSearchFilters, type RecordSearchHit, type ToolStep,
 } from "@solum/core";
 import { parseConnectedCall, type ConnectedCall, type HomeConnected } from "./homeConnected.js";
@@ -246,8 +246,8 @@ export class HomeSources {
           const row = this.db.getRecord(hit.recordId);
           if (!row) continue;
           if (!mayAnswerFrom(this.db, row)) { keptBack++; continue; }
-          // Before it is counted, because the number would tell of it too.
-          if (this.allow && !this.allow(row.title, recordReceipt(this.db, hit)?.text ?? "")) { keptBack++; continue; }
+          // Before it is counted, because the number would tell of it too. Checked is all of the record that would be sent: its title, its text and its place, which is in the facts.
+          if (this.allow && !this.allow(row.title, [recordReceipt(this.db, hit)?.text ?? "", recordPlaceText(row)].join("\n"))) { keptBack++; continue; }
           if (this.has(hit)) continue;
           if (this.records.length >= MAX_RECORD_SOURCES || !this.take(hit)) { full = true; break; }
           taken++;
@@ -277,8 +277,10 @@ export class HomeSources {
 
   private take(hit: Parameters<typeof recordReceipt>[1], size?: Parameters<typeof recordReceipt>[2]): boolean {
     const receipt = recordReceipt(this.db, hit, size);
-    if (!receipt || this.allow && !this.allow(receipt.source.title, receipt.text)) return true; // It changed since it was found. The others still count.
-    const { source, text, startLine, endLine, totalLines, lastRead } = receipt, row = this.db.getRecord(source.recordId), app = row?.properties.appName, zone = computerZone();
+    const row = receipt ? this.db.getRecord(receipt.source.recordId) : undefined;
+    // The place is in the facts that go with the record, so the filter checks it too: the title, the text and the place.
+    if (!receipt || this.allow && !this.allow(receipt.source.title, [receipt.text, row ? recordPlaceText(row) : ""].join("\n"))) return true; // It changed since it was found. The others still count.
+    const { source, text, startLine, endLine, totalLines, lastRead } = receipt, app = row?.properties.appName, zone = computerZone();
     const about = [source.type, row ? recordFacts(row, { timeZone: zone }) : localTimeText(source.at, zone), ...(typeof app === "string" ? [`app: ${app}`] : []), ...(source.updatedAt !== source.at && source.type !== "capture" ? [`last changed ${localTimeText(source.updatedAt, zone)}`] : []),
       ...(source.ms !== undefined ? [`matched at ${clockOf(source.ms)} of the recording`] : []), `lines ${startLine}-${endLine} of ${totalLines}`,
       ...(lastRead ? [`its calendar or task list was last read ${lastRead} and cannot be read since, so it can have changed: say so when you use it`] : [])];

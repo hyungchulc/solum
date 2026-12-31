@@ -153,6 +153,16 @@ describe("a run", () => {
     expect(asked()[1]).not.toContain("THE ANSWER");
   });
 
+  it("keeps the place of an event back from the model when the user excludes a word in it", async () => {
+    make();
+    db.createRecord({ type: "event", title: "Server room check", body: "Bring the badge", startAt: "2026-12-31T06:00:00Z", properties: { location: "Server room, the password is swordfish" }, provenance: "user_direct" });
+    updateSettings(db, { privacy: { excludeNotificationKeywords: ["password"] } });
+    at("2026-12-30T23:00:20Z");
+    expect(await engine.runDue(hub)).toMatchObject([{ status: "ok", metrics: { keptBack: 1 } }]);
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0]).not.toMatch(/swordfish|Server room, the|password/);
+  });
+
   it("reads the memory only when it may, and nothing at all when it may not", async () => {
     await hub.importEntries([{ path: "topics/plans.md", content: "# Plans\nSort my plans by the hour.", layer: "ltm", title: "Plans", updatedAt: "2026-01-01T00:00:00.000Z" }], "test");
     const { id } = make({ reads: { records: false, memory: true }, result: { note: false, notice: true } });

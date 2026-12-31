@@ -43,7 +43,8 @@ export function parseHomeReadCall(text:string):ReadCall|null {
   if(typeof obj.since==="string"&&typeof obj.until==="string"&&obj.since>obj.until)return null;
   const {app,since,until,state}=obj as RecordSearchFilters;
   if(!obj.query.trim()&&!obj.type&&!app&&!since&&!until&&!state)return null;
-  const meeting=obj.type==="meeting"?true:undefined, type=meeting?"event":obj.type as RecordSearchFilters["type"];
+  // Without a type, a state is about tasks: captures and notes have no open or finished work, and would otherwise hide the tasks.
+  const meeting=obj.type==="meeting"?true:undefined, type=(meeting?"event":obj.type??(state?"task":undefined)) as RecordSearchFilters["type"];
   return {tool:obj.tool,query:obj.query.trim(),filters:{type,app,since,until,meeting,state}};
 }
 const RULES=`Choose read-only workspace tools only when they help answer this explicit Home question.
