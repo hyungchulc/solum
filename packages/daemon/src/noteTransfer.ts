@@ -1,11 +1,9 @@
 import path from "node:path";
 import { assertNotIncognito, exportNotes, importChats, importNotes, isIncognito, LANGUAGES, noteImport, previewChats, previewImport, writeFolder, writeZip, type ImportKind, type ImportOptions, type ImportSource, type ImportTarget } from "@solum/core";
 import type { SolumContext } from "./app.js";
+import { MAX_DOWNLOAD_BYTES } from "./heldDownload.js";
 import { refuse } from "./refuse.js";
-import { InputError, optBoolean, optCount, optEnum, optString, reqEnum, reqString, type Input } from "./validate.js";
-
-/** For a zip that goes through the app. It is one text in one answer, and those have a limit of their own. */
-const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
+import { InputError, optBoolean, optEnum, optString, reqEnum, reqString, type Input } from "./validate.js";
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
@@ -75,7 +73,7 @@ export async function bringChats(ctx: SolumContext, body: Input) {
   return { result: await noted(ctx, "chats", () => importChats(ctx.db, source, receipt)) };
 }
 
-/** A zip for the app to save, or a new folder on this computer. `most` is what the app can save, when that is less. */
+/** A zip for the app to save, or a new folder on this computer. With `hold` the zip stays here until the app itself takes it, and the answer has only its id. */
 export async function takeNotes(ctx: SolumContext, body: Input) {
   requireWorkspace(ctx, body);
   const { ids } = body, records = optBoolean(body, "records") ?? false, folder = optString(body, "folder");
@@ -86,9 +84,7 @@ export async function takeNotes(ctx: SolumContext, body: Input) {
     await writeFolder(folder, files);
     return { ...counts, folder: path.resolve(folder) };
   }
-  const tooMuch = () => refuse(413, "This is too much for a zip file here. Give a new folder on this computer instead."), most = optCount(body, "most") ?? MAX_DOWNLOAD_BYTES;
-  if (files.reduce((sum, { bytes }) => sum + bytes.byteLength, 0) > MAX_DOWNLOAD_BYTES) throw tooMuch();
+  if (files.reduce((sum, { bytes }) => sum + bytes.byteLength, 0) > MAX_DOWNLOAD_BYTES) throw refuse(413, "This is too much for a zip file here. Give a new folder on this computer instead.");
   const zip = writeZip(files);
-  if (zip.byteLength > most) throw tooMuch();
-  return { ...counts, zipBase64: zip.toString("base64") };
+  return { ...counts, ...(optBoolean(body, "hold") ? { download: ctx.held.hold(zip) } : { zipBase64: zip.toString("base64") }) };
 }

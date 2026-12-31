@@ -17,6 +17,7 @@ import { DaemonSpeechOwner,installedCaptureHelper,installedSpeechHelper,NativeSp
 import { NativeCaptureOwner, startCaptureHelper } from "./nativeCaptureOwner.js";
 import { NativeMeetingOwner, startMeetingHelper } from "./nativeMeetingOwner.js";
 import { movieFrameReader } from "./movieFrames.js";
+import { LocalSpeech } from "./localSpeech.js";
 import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
 import { bindAiInstallerShutdown } from "./aiInstallerShutdown.js";
@@ -91,7 +92,7 @@ function shutdown() {
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopLimitWatch(), stopModelLooks(), stopUpdates(), stopIndexing(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeMeetingRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
+  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopLimitWatch(), stopModelLooks(), stopUpdates(), stopIndexing(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeMeetingRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.localSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
   // Only the port of a public address makes it wait for longer: the next program there would get what agents send.
   const late = () => { if (!ctx?.inboxServer.mustStay) exitDaemon(1); clearTimeout(deadline); deadline = setTimeout(late, 200); };
   let deadline = setTimeout(late, 3000);
@@ -162,10 +163,13 @@ try {
   if (ctx) stopAiInstaller = bindAiInstallerShutdown(ctx);
   if (!stopping && ctx) {
     server.off("request", starting);
-    if(managed&&!ctx.recoveryOnly){
+    if(!ctx.recoveryOnly){
       const owner=ctx;
       if(speechHelper)owner.repriseImport.readFramesWith(movieFrameReader(speechHelper));
-      owner.nativeSpeech=new NativeSpeechService(owner.db,speechHelper?new DaemonSpeechOwner(owner.db,speechHelper,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)):undefined);
+      // Without the helper of the Mac app, whisper.cpp can do it when somebody has installed that and said yes to it. This look only reads files. It is also there when solumd runs from its source.
+      const helper=speechHelper??(owner.localSpeech=new LocalSpeech(owner.db));
+      owner.nativeSpeech=new NativeSpeechService(owner.db,new DaemonSpeechOwner(owner.db,helper,()=>!stopping&&ctx===owner&&(!managed||managedSetupReady(owner.db))));
+      void owner.localSpeech?.look().catch(()=>{});
     }
     if(managed&&!ctx.recoveryOnly&&captureHelper){
       const owner=ctx,start=startCaptureHelper(captureHelper);

@@ -324,6 +324,14 @@ describe("an install", () => {
     expect([first.body, second.body]).toContainEqual({ waits: ["backup"] });
   });
 
+  it("waits for a recording that is being written down, and for a model that comes for that", async () => {
+    const waits = async () => (await call("POST", "/waits", {})).body;
+    ctx.nativeSpeech = { running: () => Promise.resolve(), close: async () => {} } as never; expect(await waits()).toEqual({ waits: ["job"] });
+    ctx.nativeSpeech = undefined; expect(await waits()).toEqual({ waits: [] });
+    ctx.localSpeech = { downloading: true, close: async () => {} } as never; expect(await waits()).toEqual({ waits: ["job"] });
+    ctx.localSpeech = undefined;
+  });
+
   it("is refused when the file on the disk was changed, and the file goes", async () => {
     await writeFile(path.join(workspace, "updates/Solum-1.5.0.zip"), Buffer.from(bytes).fill(1, 5, 6));
     expect((await call("POST", "/prepare", wish)).body.error).toContain("not the one that was announced");

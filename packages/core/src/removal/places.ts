@@ -84,7 +84,7 @@ const PARTS: [PartKind, RegExp][] = [
   ["memory", /^(?:memory-forest|llm-wiki|memory-plugins)$/],
   ["passwords", /^(?:credentials(?:-(?:mcp|calendar|sync|models|devices))?|\.solum-keychain|\.solum-keyring)$/],
   ["before_restore", /^(?:before-restore-[\d_-]+|damaged-\d{8}-\d{6}(?:_\d+)?|restore)$/],
-  ["upkeep", /^(?:agents|locks|updates|forest|recovery|config-copies|skill-copies|telemetry|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?|model-updates\.json(?:\.[0-9a-f-]{36}\.tmp)?|\.backup-folder(?:\.[0-9a-f-]{36}\.tmp)?|\.workspace-identity(?:\.[0-9a-f-]{36}\.tmp)?|\.recovery-journal\.json(?:\.[0-9a-f-]{36}\.tmp)?)$/],
+  ["upkeep", /^(?:agents|locks|speech-models|updates|forest|recovery|config-copies|skill-copies|telemetry|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?|model-updates\.json(?:\.[0-9a-f-]{36}\.tmp)?|\.backup-folder(?:\.[0-9a-f-]{36}\.tmp)?|\.workspace-identity(?:\.[0-9a-f-]{36}\.tmp)?|\.recovery-journal\.json(?:\.[0-9a-f-]{36}\.tmp)?)$/],
 ];
 /** What Finder and Explorer leave in a folder that was opened. */
 const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;

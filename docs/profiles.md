@@ -8,6 +8,7 @@ This page covers the core model that exists today (`packages/core/src/profiles/p
 switcher and Settings screen, and the code that applies a profile of a folder to routing, tools and memory are
 later slices of #187. A project that is a record has a profile with its own id. Of that one, Solum reads
 `privacy.privateMode` and `allowedProviders` today, and both only take away ([projects.md](projects.md#what-a-project-may-use)).
+That page also says how those two go into a file, and from a file or another project into this one.
 
 ## What a profile holds
 

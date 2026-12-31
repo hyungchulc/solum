@@ -45,6 +45,7 @@ import { ModelKeys } from './ModelKeys'
 import { ModelPrograms } from './ModelPrograms'
 import { apiChoice } from '../../../../packages/core/src/models/apiVendors'
 import { ModelSuggestions } from './ModelSuggestions'
+import { SpeechSetup } from './SpeechSetup'
 import { StoragePanel } from './StoragePanel'
 import { MemoryManagement } from './MemoryManagement'
 import { EarlierConversations } from './EarlierConversations'
@@ -242,7 +243,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
 }) {
   const api = useApi()
   const sidebarPresets = useSidebarPresetsContext()
-  const can = useComputer(), hears = can.speech || voiceSpeech.supported()
+  const can = useComputer(), hears = can.system === 'mac' || voiceSpeech.supported()
   const { t, locale } = useI18n()
   const [tab, setTab] = useState<SettingsSection>(initialTab)
   const [settings, setSettings] = useState(data.settings)
@@ -586,6 +587,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Meeting automation')}>
           {can.capture&&<MeetingSettings refresh={onData}/>}
           {can.speech&&field('privacy','meetingAutoSummary','Transcript and summary after a recording',options([['solum-local','On'],['off','Off']]),'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}
+          {can.system!=='mac'&&<div className="p-3"><SpeechSetup all ready={()=>onData?.()}/></div>}
         </Group>
         <Group title={t('Privacy at a glance')} hint={t('How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.')}>
           <PrivacyOverview settings={data.settings} open={goTo} openSent={openSent?()=>navigate(openSent):undefined}/>

@@ -20,6 +20,7 @@ import { RecordSearch } from "../db/recordSearch.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { FolderSync } from "../sync/folderSync.js";
 import { SavedViews } from "../db/savedViews.js";
+import { chooseSpeechProgram } from "../models/speechProgram.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
 import { withSummary, withTranscript } from "../meetings/transcript.js";
 import { MemoryHub } from "../memory/memoryHub.js";
@@ -43,6 +44,7 @@ import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { TaskDispatch } from "../scheduler/taskDispatch.js";
 import { installTaskLifecycleSchema } from "../scheduler/taskLifecycleSchema.js";
 import { TaskAdmissions } from "../scheduler/taskAdmission.js";
+import { HomeTaskClosures } from "../scheduler/homeTaskClose.js";
 import { TaskRoutingStore } from "../db/taskRoutingStore.js";
 import { WorkspaceLayoutStore } from "../settings/layoutStore.js";
 import { Extensions } from "../extensions/extensions.js";
@@ -102,7 +104,7 @@ async function everything() {
   const written = new QuickWriteHistory(db); written.add({ kind: "write", app: "Invented", request: "", result: "invented" }); written.clear();
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
-  new AgentInbox(db); new LocalAgents(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new AnswerEvalCases(db); new LimitLog(db); new ApiKeys(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
+  new AgentInbox(db); new LocalAgents(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new AnswerEvalCases(db); new LimitLog(db); new ApiKeys(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new HomeTaskClosures(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
   const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: async () => false }));
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());
   const chats=new Conversations(db); installHomeConversationSchema(db); installHomeContinuitySchema(db);
@@ -168,13 +170,14 @@ describe("what somebody has decided about", () => {
     db.setSetting("appleLocation.connection", { on: true, exact: true }); db.setSetting("capture.consent", { workspace: "w", folder: "1", since: "2030-01-01T00:00:00.000Z", paused: false }); db.setSetting("telemetry.consent", { share: true, crash: false, termsVersion: 1, workspace: "w", since: "2030-01-01T00:00:00.000Z" });
     db.setSetting("meetings.watch", { workspace: "w", folder: "1", notice: true, own: ["zoom"], others: true });
     db.setSetting("homeLooks.allowed", ["apple-mail"]);
+    chooseSpeechProgram(db, { path: "/made/up/whisper-cli", digest: "0".repeat(64), quiet: true, noGpu: true });
     updateSettings(db, { appearance: { theme: "dark" } });
     const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
     expect(rows.sort()).toEqual([...OTHER_SETTINGS, ...LEFT_SETTINGS].sort());
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"privacy.meetingAutoSummary"', '"workspace.id"', "APPLE_CONTACTS_KEY", "APPLE_LOCATION_KEY", "APPLE_MAIL_KEY", "APPLE_NOTES_KEY", "CAPTURE_CONSENT_KEY", "CHOICES_KEY", "DEVICE_HOME_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "HOME_LOOKS_KEY", "INCOGNITO_KEY", "KEPT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEETING_WATCH_KEY", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "PROGRAMS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "TELEMETRY_CONSENT_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"privacy.meetingAutoSummary"', '"workspace.id"', "APPLE_CONTACTS_KEY", "APPLE_LOCATION_KEY", "APPLE_MAIL_KEY", "APPLE_NOTES_KEY", "CAPTURE_CONSENT_KEY", "CHOICES_KEY", "DEVICE_HOME_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "HOME_LOOKS_KEY", "INCOGNITO_KEY", "KEPT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEETING_WATCH_KEY", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "PROGRAMS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SPEECH_PROGRAM_KEY", "SYNC_KEY", "TELEMETRY_CONSENT_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.

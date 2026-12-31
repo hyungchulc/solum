@@ -84,7 +84,7 @@ describe("Solum's own keys", () => {
     expect(own({ provenance: "agent_service", type: "artifact", properties: { agent: "Claude Code" } })).toEqual(["agent"]);
     expect(own({ id: "device-1", type: "note", properties: { device: "iPhone" } })).toEqual(["device"]);
     expect(own({ provenance: "tool_output", type: "note", properties: { job: "Monday report" } })).toEqual(["job"]);
-    expect(own({ properties: { taskAdmissionId: "run" } })).toEqual(["taskAdmissionId", "taskExecutionTarget"]);
+    expect(own({ properties: { taskAdmissionId: "run" } })).toEqual(["taskAdmissionId", "taskExecutionTarget", "taskMissing"]);
     expect(own({ provenance: "tool_output", type: "note", properties: { demo: true } })).toEqual(["demo"]);
     expect(own({ type: "capture", provenance: "ocr", properties: { source: "solum-native-screen", appName: "Notes", bundleId: "com.apple.Notes", capturedAt: "2030-01-01T00:00:00Z", url: "https://example.com", secretsRemoved: 2 } }))
       .toContain("appName");
@@ -151,6 +151,20 @@ describe("a save keeps Solum's own keys", () => {
     expect(saved!.properties).toEqual({ location: "Room 2", calendar: "Work", calendarEvent: "uid 2030-01-07", timeZone: "Europe/Stockholm" });
     // A change of the person's own property that the person has not seen is still refused.
     expect(() => db.updateRecordIf(event.id, { properties: { location: "Room 3" } }, { properties: { location: "Room 4" } }, "desktop_ui")).toThrow(/was changed elsewhere/);
+  });
+
+  it("keeps what is missing on a task that Home made out of reach of a save", () => {
+    const home = make({ title: "Compare reports", properties: { taskAdmissionId: "run-1", taskMissing: "Part b (fake/b): failed", who: "Mina" } });
+    expect(isOwnPropertyOf(home, "taskMissing")).toBe(true);
+    db.updateRecord(home.id, { properties: { who: "Mina", taskMissing: "nothing is missing" } }, "desktop_ui");
+    expect(db.getRecord(home.id)!.properties).toEqual({ who: "Mina", taskAdmissionId: "run-1", taskMissing: "Part b (fake/b): failed" });
+    db.updateRecord(home.id, { properties: { who: "Mina" } }, "desktop_ui");
+    expect(db.getRecord(home.id)!.properties.taskMissing).toBe("Part b (fake/b): failed");
+    // On a task of the person's own the name is theirs, as any other property is.
+    const mine = make({ title: "Mine", properties: { taskMissing: "my note" } });
+    expect(isOwnPropertyOf(mine, "taskMissing")).toBe(false);
+    db.updateRecord(mine.id, { properties: { taskMissing: "changed" } }, "desktop_ui");
+    expect(db.getRecord(mine.id)!.properties).toEqual({ taskMissing: "changed" });
   });
 
   it("keeps the key that a plugin finds its record by, so it makes no second record", () => {

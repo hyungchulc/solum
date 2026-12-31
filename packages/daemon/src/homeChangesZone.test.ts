@@ -21,13 +21,16 @@ it("reads a local time the model writes in the zone the computer is in now, in w
   expect(event("2027-01-07T14:00", "2027-01-07T15:00")).toEqual({ startAt: "2027-01-07T13:00:00.000Z", endAt: "2027-01-07T14:00:00.000Z" });
   expect(event("2027-07-07T14:00", "2027-07-07T15:00")).toEqual({ startAt: "2027-07-07T12:00:00.000Z", endAt: "2027-07-07T13:00:00.000Z" });
   vi.stubEnv("TZ", "UTC");
-  expect(event("2027-01-07T14:00")).toEqual({ startAt: "2027-01-07T14:00:00.000Z", endAt: undefined });
+  // Without an end that was said, it takes an hour.
+  expect(event("2027-01-07T14:00")).toEqual({ startAt: "2027-01-07T14:00:00.000Z", endAt: "2027-01-07T15:00:00.000Z" });
+  vi.stubEnv("TZ", "Asia/Seoul");
+  expect(event("2027-01-07T23:00", "2027-01-07T01:00")).toEqual({ startAt: "2027-01-07T14:00:00.000Z", endAt: "2027-01-07T16:00:00.000Z" });
 });
 
 it("keeps a zone that a time carries, and a day without a time as that day", () => {
   vi.stubEnv("TZ", "Asia/Seoul");
   expect(event("2027-01-07T14:00+01:00", "2027-01-07T15:00+01:00")).toEqual({ startAt: "2027-01-07T13:00:00.000Z", endAt: "2027-01-07T14:00:00.000Z" });
-  expect(event("2027-01-07T14:00Z")).toEqual({ startAt: "2027-01-07T14:00:00.000Z", endAt: undefined });
+  expect(event("2027-01-07T14:00Z")).toEqual({ startAt: "2027-01-07T14:00:00.000Z", endAt: "2027-01-07T15:00:00.000Z" });
   expect(plannedChange(db, "Dentist", JSON.stringify({ tool: "create_task", title: "Dentist", when: "2027-01-07" }))).toMatchObject({ made: "create", record: { dueAt: "2027-01-07" } });
   expect(event("2027-02-30T14:00")).toBe("unclear");
   expect(event("2027-01-07T24:00")).toBe("unclear");

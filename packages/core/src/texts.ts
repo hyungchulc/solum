@@ -542,6 +542,9 @@ export const ERROR_TEXTS = [
   // models/localModels.ts and the downloads of solumd
   "What answers at {address} is not Ollama, or a version that Solum does not know.",
   "There is not enough free space for this model.",
+  "What {maker} sent is not the model that Solum expects, so it was thrown away. Try again.",
+  "Solum is incognito, so it gets no model now. Leave that first.",
+  "A recording is being transcribed with it now. Wait until that is done, or stop it.",
   "This model needs a newer version of Ollama. Update Ollama, then try again.",
   "{host} has no model \"{model}\". Check the name and what stands behind the colon.",
   "Ollama could not reach {host}. Check the internet connection, then go on.",
@@ -1119,6 +1122,8 @@ export const ERROR_TEXTS = [
   "There is no folder at {path}.",
   "Solum has another workspace open now, so nothing was imported or exported.",
   "This is too much for a zip file here. Give a new folder on this computer instead.",
+  "This is too much for one file. Choose less of it.",
+  "This file is not here any more. Export it again.",
   // appPlugins
   "The plugin folder cannot be read: {reason}",
   "This is too large for a plugin. It can have {files} files and {size} MB.",

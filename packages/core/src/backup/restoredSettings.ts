@@ -213,6 +213,8 @@ export const RESTORED: {
     "appleLocation.connection": "narrower",
     // And for recording the screen.
     "capture.consent": "narrower",
+    // And for the program that turns recordings into text here: another computer can have another one at the same place.
+    "speech.program": "narrower",
     // And for calls: the notice, the recordings that begin by themselves, and the sound of the others.
     "meetings.watch": "narrower",
     // A yes to anonymous telemetry counts only in the workspace where it was given (#170). Restore deletes it and the
@@ -317,6 +319,9 @@ export const RESTORED: {
     model_api_keys: "narrower",
     // No start, token, reservation or attempt of the backup comes back, so that no Task runs again or waits for a run that is over.
     task_dispatch_workers: "narrower", task_api_starts: "narrower", task_api_tokens: "narrower", task_api_policy: "now",
+    // What Solum decided about the Task record of a Task that Home made comes back with that record. It grants nothing, and with no
+    // start of the backup it decides nothing again.
+    home_task_closures: "back",
     // How the sidebar and the dashboard are laid out. That is only how it looks.
     workspace_layouts: "back",
     // What device sync knows of versions comes back. The workspace is another one after a restore, so it runs nothing before a new yes.

@@ -15,6 +15,7 @@ import { CAPTURE_CONSENT_KEY, captureChoice, chooseCapture } from "../capture/ca
 import { chooseTelemetry, TELEMETRY_CONSENT_KEY, TELEMETRY_TERMS_VERSION, telemetryGate } from "../telemetry/index.js";
 import { APPLE_LOCATION_KEY, AppleLocation } from "../connectors/appleLocation.js";
 import { homeLooks, setHomeLook } from "../connectors/homeLooks.js";
+import { chooseSpeechProgram, SPEECH_PROGRAM_KEY, speechProgramChoice } from "../models/speechProgram.js";
 import { APPLE_NOTES_KEY, AppleNotes } from "../connectors/appleNotes.js";
 import { PermissionStore } from "../security/permissions.js";
 import { DATA_FORMAT, OneDb } from "../db/oneDb.js";
@@ -706,6 +707,7 @@ describe("a restore", () => {
     chooseCapture(db, true);
     chooseTelemetry(db, { share: true, crash: true, termsVersion: TELEMETRY_TERMS_VERSION }, new Date("2030-01-01T00:00:00.000Z"));
     chooseMeetings(db, { notice: true }); chooseMeetings(db, { app: "zoom", own: true }); chooseMeetings(db, { others: true });
+    chooseSpeechProgram(db, { path: "/made/up/whisper-cli", digest: "0".repeat(64), quiet: true, noGpu: true }); expect(speechProgramChoice(db)).toBeDefined();
     setHomeLook(db, "apple-mail", true); setHomeLook(db, "plugin/wikipedia/articles", true);
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
@@ -723,6 +725,8 @@ describe("a restore", () => {
     expect(new AppleLocation(db, "darwin").status()).toEqual({ supported: true, on: false, exact: false });
     // Nor is the screen recorded, although it was on in the backup and before the restore.
     expect([getSettings(db).connections.repriseCaptureEnabled, captureChoice(db).on, db.getSetting(CAPTURE_CONSENT_KEY)]).toEqual([true, false, null]);
+    // And no whisper.cpp is started that was allowed in the backup and before the restore.
+    expect([speechProgramChoice(db), db.getSetting(SPEECH_PROGRAM_KEY)]).toEqual([undefined, null]);
     // A telemetry yes of the backup is no yes here: the consent record and the local telemetry files were removed (#170).
     expect([db.getSetting(TELEMETRY_CONSENT_KEY) ?? null, telemetryGate(db).allowed, existsSync(join(workspace, "telemetry"))]).toEqual([null, false, false]);
     // And no call is noticed, recorded or heard.
