@@ -8,5 +8,5 @@
 "NSLocationWhenInUseUsageDescription" = "只有在你按下定位按钮时，或在你已开启位置功能且与 AI 的聊天需要时，Solum 才会查询一次你的位置。位置不会被保留，在你同意那条消息之前，任何 AI 都不会得到它。";
 "NSPhotoLibraryUsageDescription" = "在你选择后，Solum 可以准备与“照片”的连接。此设置步骤不会读取、更改或发送照片。";
 "NSAppleEventsUsageDescription" = "Solum 只读取你所选文件夹中的 Apple 备忘录，只在你所选的邮箱中查找 Apple 邮件，并且只有在你要求时才在 Apple 通讯录中查找联系人。它不会更改其中的内容，也不会发送任何内容。只有在你按下相应按钮时，它才会在“邮件”中打开新草稿。";
-"NSMicrophoneUsageDescription" = "只有在你主动开始录音、实时字幕、语音消息或 Quick write时，Solum 才会使用麦克风。你可以随时停止。";
+"NSMicrophoneUsageDescription" = "只有在你主动开始录音、实时字幕、语音消息或 Quick write 时，以及你允许自动录音的应用进行通话时，Solum 才会使用麦克风。你可以随时停止。";
 "NSSpeechRecognitionUsageDescription" = "Solum 只对实时字幕、你口述的消息或 Quick write 内容，以及你选择转写的录音进行语音识别。录音，以及这台 Mac 能够识别的口述内容，都在这台 Mac 上识别。否则可能会使用 Apple 的服务器，但仅在你在 Solum 中允许之后。";
