@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OneDbRecord } from '../../../packages/core/src/types'
-import { CallSound } from '../../../packages/daemon/src/callSound'
 import { showWorkspace, WorkspaceGone, type Api } from './api'
 import type { MicrophoneEnd } from './microphone'
 import { createConverter, createRecorder, openMicrophone, problemOn, RATE, RecorderProblem } from './recorder'
+
+/** That of solumd. By a name that the compiler does not follow, because the packages that solumd stands on can be built after this one. */
+interface OthersSound { add(at: number, pcm: Uint8Array): void; mix(fresh: Uint8Array, ends: number, resumed?: boolean): Uint8Array; kept(): void }
+const callSound: string = '../../../packages/daemon/src/callSound'
+const { CallSound } = await import(callSound) as { CallSound: new (clock?: () => number) => OthersSound }
 
 const record = { id: 'm', title: 'Weekly' } as OneDbRecord
 let speak: (samples: Float32Array) => void, unplug: (why?: MicrophoneEnd) => void, move: (name?: string) => void
@@ -350,7 +354,7 @@ describe('a call', () => {
   /** The real sound of solumd, with somebody else in it who says all the time which tenth of a second it is. */
   const withOthers = () => {
     const plain = api.addRecording.getMockImplementation()!
-    let others: CallSound, began = 0, tenth = 0, lost = false
+    let others: OthersSound, began = 0, tenth = 0, lost = false
     api.addRecording.mockImplementation((async (_lease: string, offset: number, content: string, _signal: AbortSignal, mixed: { behind: number; resumed?: boolean }) => {
       if (away) throw new TypeError('Failed to fetch')
       const bytes = Uint8Array.from(atob(content), char => char.charCodeAt(0)), fresh = bytes.subarray(kept.length - offset)
