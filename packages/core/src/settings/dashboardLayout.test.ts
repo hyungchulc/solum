@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CHAT_PANEL_MODES, CHAT_PANEL_OPEN_MODES, CHAT_PANEL_WIDTH, DASHBOARD_ANCHOR_KIND, DASHBOARD_CARD_DEFAULT_SPANS, DASHBOARD_CARD_KINDS,
   DASHBOARD_LIMITS, DASHBOARD_LAYOUT_VERSION,
-  addDashboardCard, clampChatPanelWidth, collapseChatPanel, createDefaultDashboardLayout, dashboardCardKey, expandChatPanel, isDashboardAnchorCard,
+  addDashboardCard, clampChatPanelWidth, collapseChatPanel, completeDashboardLayout, createDefaultDashboardLayout, dashboardCardKey, expandChatPanel, isDashboardAnchorCard,
   moveDashboardCard, openChatPanel, parseDashboardLayout, readChatPanelState, readDashboardCard, readDashboardLayout, removeDashboardCard,
   renameDashboardCard, restoreDashboardLayout, serializeDashboardLayout, setChatPanelMode, setChatPanelWidth, setDashboardCardHidden,
   setDashboardCardSpan, toggleChatPanel, visibleDashboardCards,
@@ -616,5 +616,37 @@ describe("editing the chat panel", () => {
     expect(setChatPanelWidth(layout, 600).chat.width).toBe(600);
     expect(collapseChatPanel(expandChatPanel(layout)).chat).toEqual({ mode: "collapsed", width: 400, lastOpenMode: "expanded" });
     expect(JSON.stringify(layout)).toBe(snapshot);
+  });
+});
+
+describe("completeDashboardLayout", () => {
+  const chat = { mode: "collapsed" as const, width: CHAT_PANEL_WIDTH.default };
+  const withCards = (...cards: DashboardCard[]): DashboardLayout => ({ version: 1, cards, chat });
+
+  it("leaves a layout with every kind as it is, whatever is hidden or moved", () => {
+    const own = setDashboardCardHidden(moveDashboardCard(createDefaultDashboardLayout(), "usage", 0), "notes", true);
+    expect(completeDashboardLayout(own)).toEqual(own);
+  });
+
+  it("puts a kind that the layout does not know yet at its usual place, shown", () => {
+    const older = removeDashboardCard(removeDashboardCard(moveDashboardCard(createDefaultDashboardLayout(), "notifications", 0), "notes"), "usage");
+    const layout = completeDashboardLayout(older);
+    expect(idsOf(layout)).toEqual(["notifications", "live-activity", "today-calendar", "onedb-board", "notes", "connections", "usage"]);
+    expect(layout.cards.some((card) => card.hidden)).toBe(false);
+    expect(older.cards).toHaveLength(5);
+  });
+
+  it("brings what the minimal layout leaves out as hidden", () => {
+    const layout = completeDashboardLayout(withCards({ id: "live-activity", kind: "live-activity", span: 4 }));
+    expect(kindsOf(layout)).toEqual([...DASHBOARD_CARD_KINDS]);
+    expect(visibleDashboardCards(layout).map((card) => card.id)).toEqual(["live-activity"]);
+  });
+
+  it("counts a board of its own as the board, takes a free id, and adds nothing to a full layout", () => {
+    const board = completeDashboardLayout(withCards({ id: "live-activity", kind: "live-activity" }, { id: "notes", kind: "onedb-board", boardId: "b-1" }));
+    expect(board.cards.filter((card) => card.kind === "onedb-board")).toHaveLength(1);
+    expect(board.cards.find((card) => card.kind === "notes")!.id).toBe("notes-1");
+    const full = withCards(...Array.from({ length: DASHBOARD_LIMITS.cards }, (_, n): DashboardCard => ({ id: `b${n}`, kind: "onedb-board", boardId: `b-${n}` })));
+    expect(completeDashboardLayout(full)).toEqual(full);
   });
 });
