@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
+import { en } from "../../desktop/src/i18n/locales/en";
 import { readCode } from "../src/phone/code";
 import { dayIn, dueListOf, isOfToday, timeOf, type DueList } from "../src/phone/due";
 import { ask, Unreachable, type Fetch } from "../src/phone/requests";
@@ -65,5 +68,18 @@ describe("a request", () => {
       await vi.advanceTimersByTimeAsync(20_000);
       expect(await asked).toBeInstanceOf(Unreachable);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("the texts of the desktop app", () => {
+  const { fewer, sources } = createRequire(import.meta.url)("../metro.texts.js") as { fewer(catalog: string, used: string): string; sources(): string };
+  it.each(["en", "ko", "ja"])("go into this app only where it shows them: %s", (language) => {
+    const catalog = readFileSync(`../desktop/src/i18n/locales/${language}.ts`, "utf8"), used = sources(), left = fewer(catalog, used);
+    const shown = Object.keys(en).filter((key) => used.includes(JSON.stringify(key)));
+    expect(shown.length).toBeGreaterThan(50);
+    for (const key of shown) expect(left).toContain(`  ${JSON.stringify(key)}: `);
+    // The frame of the file stays, and hardly anything else.
+    expect(left.split("\n").length).toBeLessThan(shown.length + 40);
+    expect(left).toContain("export const");
   });
 });
