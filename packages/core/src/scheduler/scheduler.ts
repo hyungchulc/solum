@@ -254,6 +254,8 @@ export class SchedulerEngine {
   /** When each run in this process began. */
   private readonly startedAt = new Map<string, string>();
   private readonly simpleRunIds = new Map<string,string>();
+  /** Whether a job runs in this process now. */
+  get works(): boolean { return this.running.size > 0 || this.startedAt.size > 0; }
   /** How long each piece of work has taken by now, which is a step or a job without steps. Time in which the computer slept is not in it. */
   private readonly pieces = new Map<string, { jobId: string; ms: number }>();
   private halted = false;

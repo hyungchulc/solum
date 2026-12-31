@@ -22,6 +22,8 @@ export interface TrayLabels {
   incognito: string
   enterIncognito: string
   leaveIncognito: string
+  /** On a Mac also in the menu of the app at the top of the screen. */
+  updates: string
   quit: string
 }
 
@@ -42,6 +44,7 @@ export function trayLabels(t: (key: MessageKey) => string): TrayLabels {
     incognito: t('Incognito'),
     enterIncognito: t('Go incognito'),
     leaveIncognito: t('Leave incognito'),
+    updates: t('Check for updates'),
     quit: t('Quit Solum'),
   }
 }

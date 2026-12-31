@@ -62,6 +62,7 @@ import { RepriseImport } from './RepriseImport'
 import { MeetingSettings } from './MeetingSettings'
 import { RECORDING, ScreenRecording } from './ScreenRecording'
 import { RecordSources } from './RecordSources'
+import { UpdateSettings } from './Updates'
 
 export const settingsTabs = [
   { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
@@ -325,6 +326,12 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     const find = () => (id && document.getElementById(id)) || document.getElementById(`settings-tab-${to}`)
     navigate(()=>{if (to === tab) find()?.focus();else { focusOn(find); setTab(to); setReset(undefined) }})
   }
+  useEffect(()=>{
+    // From the menu of the app, while another tab is open here.
+    const toUpdates=()=>goTo('general','check-for-updates')
+    window.addEventListener('solum:check-updates',toUpdates)
+    return ()=>window.removeEventListener('solum:check-updates',toUpdates)
+  })
   const languageNames = new Intl.DisplayNames([locale], { type: 'language' })
   const { voices } = useSyncExternalStore(speaker.watch, speaker.get), voiceNow = settings.general.voiceAnswerVoice
   // Only those that send no text away. One that was chosen on another computer stays chosen, and the language decides here.
@@ -396,6 +403,10 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <SpokenAnswerVoice language={spokenLanguage(settings, locale)} voice={settings.general.voiceAnswerVoice} speed={settings.general.voiceAnswerSpeed}/>
         </Group>
         <LoginItemSetting/>
+        <UpdateSettings openBackups={()=>goTo('advanced','settings-advanced-backupDir')}
+          looks={field('general', 'updateCheck', 'Check for updates once a day', undefined, 'Off, Solum asks only when you press the button. The question says nothing about you or this computer.')}
+          installs={settings.general.updateCheck && field('general', 'updateInstall', 'Install updates by itself', undefined, 'It gets a new version, and puts it in place when nothing is running and you have not used the window for a while. With a backup first.')}
+          channel={field('general', 'updateChannel', 'Which versions', options([['stable', 'Finished versions'], ['beta', 'Beta versions, too']]), 'Beta versions come earlier and have more faults.')}/>
         <Group title={t('Shortcuts')}>
           {quickAsk&&<>
             <Row label={t('Quick Ask shortcut')} id="quick-ask-shortcut" hint={t('A small window to ask your assistant or find a local app. The macOS Spotlight shortcut stays unchanged.')}>

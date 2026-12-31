@@ -2,10 +2,11 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type { DashboardWidgetSpec } from "../types.js";
-import { OneDb, type CreateRecordInput } from "./oneDb.js";
+import { DATA_FORMAT, NewerDataError, OneDb, type CreateRecordInput } from "./oneDb.js";
 import { setPartOf } from "./recordLinks.js";
 
 let dir: string;
@@ -42,6 +43,53 @@ describe("schema", () => {
         "settings",
       ]),
     );
+  });
+});
+
+describe("the form of the database", () => {
+  /** As the app reads it, from the head of the file and without SQLite. */
+  const inFile = () => readFileSync(join(dir, "solum.db")).readUInt32BE(60);
+
+  it("is a number in the file itself, also while the database is open, and one from before gets it", () => {
+    expect(inFile()).toBe(DATA_FORMAT);
+    db.sqlite.exec("PRAGMA user_version = 0");
+    db.close();
+    db = new OneDb({ workspaceDir: dir });
+    expect(inFile()).toBe(DATA_FORMAT);
+  });
+
+  it("that a newer Solum has made is not opened, and nothing in it changes", () => {
+    db.sqlite.exec(`PRAGMA user_version = ${DATA_FORMAT + 1}`);
+    db.close();
+    const before = readFileSync(join(dir, "solum.db"));
+    expect(() => new OneDb({ workspaceDir: dir })).toThrow(NewerDataError);
+    expect(readFileSync(join(dir, "solum.db"))).toEqual(before);
+    const file = new DatabaseSync(join(dir, "solum.db"));
+    file.exec(`PRAGMA user_version = ${DATA_FORMAT}`);
+    file.close();
+    db = new OneDb({ workspaceDir: dir });
+  });
+
+  it("is waited for while another program has the database locked, as one does that opens or closes it", async () => {
+    db.close();
+    // A thread of its own, because an opening holds up the one that it is in.
+    const other = new Worker(`
+      const { DatabaseSync } = require("node:sqlite"), { parentPort, workerData } = require("node:worker_threads");
+      const db = new DatabaseSync(workerData);
+      db.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; CREATE TABLE held (id INTEGER)");
+      parentPort.postMessage("held");
+      setTimeout(() => { db.exec("ROLLBACK"); db.close(); }, 400);
+    `, { eval: true, workerData: join(dir, "solum.db") });
+    const ended = new Promise((done) => other.once("exit", done));
+    try {
+      await new Promise((done, failed) => { other.once("message", done); other.once("error", failed); });
+      // The first question is about its form, and it has to wait too.
+      db = new OneDb({ workspaceDir: dir });
+      expect(db.sqlite.prepare("PRAGMA busy_timeout").get()).toEqual({ timeout: 5000 });
+      expect(inFile()).toBe(DATA_FORMAT);
+    } finally {
+      await ended;
+    }
   });
 });
 
