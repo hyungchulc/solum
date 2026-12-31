@@ -84,7 +84,7 @@ const ALLOWED = [
   /^$/, /^Solum problem report, made on \d{4}-\d\d-\d\dT\d\d:\d\dZ$/, /^What happened$/, /^\(nothing written\)$/,
   /^(Versions and system|Setup health, as solum doctor gives it|Counts|Settings|Failed jobs, by kind|Stops and errors of Solum itself)$/,
   /^(Solum|Node\.js|SQLite): \d+(\.\d+)*$/, /^System: [a-z0-9]+ [\d.]+, [a-z0-9]+$/,
-  /^(PASS|WARN|FAIL) +(node|workspace|database|port|scheduler|embedding|memory|config|cli)(\.(permissions|integrity|filesystem|runtime|active|memory-forest|llm-wiki|plugin\.\d+|codex|claude|grok|agy|cursor-agent|opencode|general\.defaultLandingView))?: [A-Z][\w ,.;'()/-]+$/,
+  /^(PASS|WARN|FAIL) +(node|workspace|database|port|scheduler|embedding|memory|config|cli|disk)(\.(permissions|integrity|space|filesystem|runtime|active|memory-forest|llm-wiki|plugin\.\d+|codex|claude|grok|agy|cursor-agent|opencode|general\.defaultLandingView))?: [A-Z][\w ,.;'()/-]+$/,
   /^ {5}cli\.(codex|claude|grok|agy|cursor-agent|opencode): (the chosen program is gone from|(used|chosen|another one), (an unknown program|Claude Code|Codex|Grok Build|Antigravity CLI|Cursor CLI|OpenCode)( [\d.]+(-(alpha|beta|rc)(\.\d+)?)?)?, in) (~\/(\.local|\.grok|\.cargo|\.bun|\.volta)\/bin|\/opt\/homebrew\/bin|\/usr\/local\/bin|another folder)$/,
   /^Records, (task|event|note|project|artifact|capture|dashboard): \d+$/, /^[A-Z][A-Za-z ]+: \d+$/, /^Size of the database: \d+ MB$/,
   /^[a-z]+\.[A-Za-z]+: (true|false|\(default\)|\(changed\)|\(not set\)|[A-Za-z][A-Za-z -]*)$/,

@@ -94,6 +94,8 @@ export interface RecorderState {
   waiting: boolean
   /** For how long the microphone gave nothing at all, such as while the computer slept. It is not in the sound, so what comes after it is that much too early. */
   gapMs?: number
+  /** So little is free on the disk that everything else waits. The recording goes on, and solumd ends it before nothing is left. */
+  freeBytes?: number
   problem?: unknown
   /** With a problem: how much at the end solumd did not say that it has. */
   lostMs?: number
@@ -177,12 +179,12 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
       const waiting = mine.made - mine.sent
       if (waiting || Date.now() - toldAt > HERE_EVERY_MS) {
         const piece = take(mine.pieces, PIECE_BYTES)
-        const { bytes } = await call(mine, signal => mine.api.addRecording(mine.lease, mine.sent, base64(piece), signal))
+        const { bytes, freeBytes } = await call(mine, signal => mine.api.addRecording(mine.lease, mine.sent, base64(piece), signal))
         if (run !== mine) return
         toldAt = Date.now(); tries = 0
         drop(mine.pieces, piece.length)
         mine.sent = bytes
-        set({ keptMs: msOf(bytes), waiting: false })
+        set({ keptMs: msOf(bytes), waiting: false, freeBytes })
       }
       if (mine.made > mine.sent) { sending = false; plan(0); return }
       if (state.step === 'ending') {
