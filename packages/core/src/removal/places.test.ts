@@ -496,12 +496,12 @@ describe("what this list goes by", () => {
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
       // Owns a private sealed audio copy and pieces under the canonical workspace.
       "packages/daemon/src/nativeSpeechOwner.ts",
-      // afconvert of macOS, which writes the sound of a spoken note for that helper into the folder incoming of the workspace, from where it goes at once (#771).
-      "packages/daemon/src/spokenNotes.ts",
       // Opens only bounded, regular NVM alias metadata O_RDONLY.
       "packages/daemon/src/programFolders.ts",
       // Makes the folder `.solum-speech-…` for that copy and its note in `locks`, and removes at a start what a note proves to be left of one.
       "packages/daemon/src/speechCopies.ts",
+      // Only removes the copy that the program below has made, in the folder incoming of the workspace (#771).
+      "packages/daemon/src/spokenNotes.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
     expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([
@@ -542,6 +542,8 @@ describe("what this list goes by", () => {
       "packages/daemon/src/nativeCaptureOwner.ts",
       // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
       "packages/daemon/src/nativeSpeechOwner.ts",
+      // afconvert of macOS, which writes the sound of a spoken note for that helper into the folder incoming of the workspace, from where it goes at once (#771).
+      "packages/daemon/src/spokenNotes.ts",
     ]);
     // The keychain has its own line in the list.
     // clis.ts names the CLIs' own settings files for extensions; quotaStatus.ts reads a JSON bucket byId.codex (not a file); privacySummary.ts and its texts in other languages only have a text key called provider.codex.
