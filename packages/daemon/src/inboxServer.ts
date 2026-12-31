@@ -101,7 +101,7 @@ function connectionActions(connections: InboxConnectionTools): Action[] {
     },
     {
       route: ["POST", "/v1/connections/request"], tool: "connections_request",
-      description: "Ask the user to allow you to use a connection. The answer is already_granted, needs_approval (the user has to say yes in Solum; show them the reason and the scopes), needs_connection, or a denial. It never grants anything by itself.",
+      description: "Ask the user to allow you to use a connection. The answer is already_granted, needs_approval (Solum asks the user with your reason, once for all your tries, and the answer says what came of that), needs_connection, or a denial. It never grants anything by itself.",
       properties: {
         connectorId: text("The connector, such as google.", 100), serviceId: text("The service of the connector, such as gmail.", 100),
         accountId: text("The exact account from connections_list. Omission works only with the original legacy connection, never another account.", 100),

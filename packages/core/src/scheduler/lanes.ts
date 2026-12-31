@@ -2,6 +2,7 @@ import { totalmem } from "node:os";
 import type { OneDb } from "../db/oneDb.js";
 import type { LiveWait } from "../activity/liveActivity.js";
 import { planQueue, type QueueTaskState } from "./queuePlan.js";
+import { needsNoAccount } from "../models/modelsHere.js";
 import { STEPS, type PipelineStep, type StepKind } from "./steps.js";
 import type { StepState } from "./pipeline.js";
 import type { OwnJobs } from "./ownJobs.js";
@@ -65,6 +66,8 @@ const OLLAMA = "ollama";
 /** Which program a model is of. Undefined while nobody knows, as with Auto: such a one counts for the computer and for no program. */
 const programOf = (modelId: string): string | undefined => {
   if (isChoosing(modelId)) return undefined;
+  // Apple's model is on this computer too, and shares the one place there.
+  if (needsNoAccount(modelId)) return OLLAMA;
   const provider = providerOfChoice(modelId);
   return provider === OLLAMA || provider.startsWith(OLLAMA + "/") ? OLLAMA : provider;
 };

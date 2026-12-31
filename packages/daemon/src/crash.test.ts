@@ -3,10 +3,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { freePort } from "../../../scripts/testing/free-port.mjs";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 
@@ -53,10 +53,7 @@ beforeEach(async () => {
       setTimeout(() => {}, 60_000);`);
     runnable(join(bin, name));
   }
-  const free = createServer().listen(0, "127.0.0.1");
-  await once(free, "listening");
-  port = (free.address() as AddressInfo).port;
-  await new Promise((done) => free.close(done));
+  port = await freePort();
 });
 afterEach(async () => {
   await end("SIGKILL");

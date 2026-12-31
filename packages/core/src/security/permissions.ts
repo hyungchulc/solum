@@ -112,6 +112,8 @@ export interface PermissionLogEntry {
   /** Of a rule in this store, or of a change that an agent asked for: what it is about. */
   capability?: LoggedCapability;
   target?: string;
+  /** Of a yes to something that goes on: when it ends by itself. */
+  until?: string;
   by?: string;
 }
 
@@ -593,9 +595,12 @@ export class PermissionStore {
     this.recordAudit({ event, subject: partsOf(id), target: name.slice(0, 300), decision: event === "used" ? "allow" : "deny", reason: `The switch of the feature ${event === "used" ? "allowed" : "refused"} it.`, actor: by });
   }
 
-  /** The answer of the user to one change of an agent over MCP. It makes no rule. The agent is the way that it came and what it calls itself. */
-  noteAnswer(yes: boolean, agent: string, target: string): void {
-    this.recordAudit({ event: yes ? "granted" : "denied", subject: { kind: "agent", id: agent }, capability: "change_solum", target, ...(yes && { mode: "once" }), decision: yes ? "allow" : "deny", reason: `${yes ? "Allowed" : "Refused"} agent ${agent} ${target} once.`, actor: "user" });
+  /**
+   * The answer of the user to what an agent asked for. It makes no rule. The agent is the way that it came and what it calls itself. A yes counts once,
+   * or `until` a moment when it gives a right that goes on, which is in `scope` then.
+   */
+  noteAnswer(yes: boolean, agent: string, target: string, until?: string): void {
+    this.recordAudit({ event: yes ? "granted" : "denied", subject: { kind: "agent", id: agent }, capability: "change_solum", target, ...(yes && (until ? { scope: until } : { mode: "once" })), decision: yes ? "allow" : "deny", reason: `${yes ? "Allowed" : "Refused"} agent ${agent} ${target}${yes && until ? ` until ${until}` : " once"}.`, actor: "user" });
   }
 
   /** One right of a paired device, after its pairing. It has no capability of a rule, so `follow` leaves it alone. */
@@ -704,7 +709,7 @@ export class PermissionStore {
       const { at, event, subject, capability, target, scope, mode, actor } = auditFromRow(row);
       return {
         number: row.number as number, at, event, subject: subject ? idOf(subject.kind, subject.id) : "", name: (capability && capability !== "device_right" ? subject?.id : target) ?? "",
-        ...(mode && { level: mode }), ...(capability && { capability, target: capability === "device_right" ? scope : target ?? scope }), ...(actor && { by: actor }),
+        ...(mode && { level: mode }), ...(capability && { capability, target: capability === "device_right" ? scope : target ?? scope }), ...(capability === "change_solum" && event === "granted" && scope && { until: scope }), ...(actor && { by: actor }),
       };
     });
     return { entries, ...(rows.length > limit && { next: entries.at(-1)!.number }) };

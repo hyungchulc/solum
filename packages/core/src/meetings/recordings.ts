@@ -5,7 +5,6 @@ import { enrollMeetingCompletion } from "./meetingCompletion.js";
 import { assertRoomToStart, isLastRoom, NoSpaceError } from "../db/diskSpace.js";
 import type { OneDb } from "../db/oneDb.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
-import { workspaceKey } from "../db/workspaceKey.js";
 import { told } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
 import { replaceFileSync } from "../replaceFile.js";
@@ -107,38 +106,8 @@ export class Recordings {
     return this.db.transaction(() => this.begin(title, now, lease));
   }
 
-  /** Trusted native automatic capture never adopts or finalizes an existing (even abandoned) manual recording. */
-  startNative(title: string, expectedWorkspace: string, preflight: () => boolean, now = new Date(), lease = randomBytes(18).toString("base64url")): { record: OneDbRecord; lease: string } {
-    if (!LEASE.test(lease)) throw new TypeError("Invalid native recording lease.");
-    return this.db.transaction(() => {
-      if (workspaceKey(this.db) !== expectedWorkspace || this.row() || !preflight()) throw new Error("Native recording no longer allowed.");
-      return this.begin(title, now, lease);
-    });
-  }
-
-  nativeOwner(lease: string, expectedWorkspace: string): boolean {
-    return workspaceKey(this.db) === expectedWorkspace && this.row()?.lease === lease;
-  }
-
-  /** Recheck the exact workspace, lease and native admission under the write lock. */
-  addNative(lease: string, expectedWorkspace: string, offset: number, audio: Uint8Array, preflight: () => boolean, now = new Date()): { bytes: number } {
-    return this.db.transaction(() => {
-      if (!this.nativeOwner(lease, expectedWorkspace) || !preflight()) throw new Error("Native recording no longer allowed.");
-      return this.put(lease, offset, audio, now);
-    });
-  }
-
-  /** A restored workspace or another owner's recording must not be finished by an old native callback. */
-  finishNative(lease: string, expectedWorkspace: string, normalComplete: boolean, now = new Date()): {record:OneDbRecord|null;complete:boolean} {
-    return this.db.transaction(() => {
-      if (!this.nativeOwner(lease, expectedWorkspace)) throw new Error("Native recording ownership changed.");
-      const row=this.mine(lease),record=this.finish(now,normalComplete===true);
-      // The exact owned attachment and byte count, never rounded missing ms or
-      // another uploaded audio attachment, establish full completion.
-      const sound=record?.attachments.find(a=>a.id===row.attachmentId);
-      return {record,complete:normalComplete===true&&row.bytes>0&&sound?.relativePath===recordingPaths(row.attachmentId).kept&&sound.sizeBytes===HEADER+row.bytes};
-    });
-  }
+  /** Whether this lease is the recording of this moment. */
+  holds(lease: string): boolean { return this.row()?.lease === lease; }
 
   private begin(title: string, now: Date, lease: string): { record: OneDbRecord; lease: string } {
     this.allowed();
@@ -170,13 +139,14 @@ export class Recordings {
 
   /**
    * Adds a piece at its place and tells how much is kept by then. The same piece again changes nothing, because an answer can get lost.
-   * Other audio at a place that is kept is refused. An empty one only says that the window is still there.
+   * Other audio at a place that is kept is refused. An empty one only says that the window is still there. `mix` adds the sound of the
+   * call app to what is new. What is kept is another sound than what the window has then, so the same piece again is only counted.
    */
-  add(lease: string, offset: number, audio: Uint8Array, now = new Date()): { bytes: number } {
-    return this.db.transaction(() => this.put(lease, offset, audio, now));
+  add(lease: string, offset: number, audio: Uint8Array, now = new Date(), mix?: (fresh: Uint8Array) => Uint8Array): { bytes: number } {
+    return this.db.transaction(() => this.put(lease, offset, audio, now, mix));
   }
 
-  private put(lease: string, offset: number, audio: Uint8Array, now: Date): { bytes: number } {
+  private put(lease: string, offset: number, audio: Uint8Array, now: Date, mix?: (fresh: Uint8Array) => Uint8Array): { bytes: number } {
     const row = this.mine(lease);
     this.allowed();
     if (audio.byteLength % 2 || audio.byteLength > RECORDING_LIMITS.pieceBytes) throw told(TypeError, "This piece of the recording is not audio that Solum can keep.");
@@ -194,8 +164,9 @@ export class Recordings {
           if (!read) throw told(Error, "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.");
           done += read;
         }
-        if (!known.equals(audio.subarray(0, known.length))) throw told(Error, "Stale piece of the recording: other sound is kept at its place.");
-        if (end > row.bytes) writeFully(file, audio.subarray(row.bytes - offset), HEADER + row.bytes);
+        if (!mix && !known.equals(audio.subarray(0, known.length))) throw told(Error, "Stale piece of the recording: other sound is kept at its place.");
+        const fresh = audio.subarray(row.bytes - offset);
+        if (end > row.bytes) writeFully(file, mix ? mix(fresh) : fresh, HEADER + row.bytes);
         if (end > row.bytes) {
           // The file can be played as it is, whatever happens next.
           writeFully(file, wavHeader(end), 0);
@@ -278,7 +249,7 @@ export class Recordings {
         this.db.listFile({ id: row.attachmentId, name, mimeType: AUDIO.type, sizeBytes: HEADER + found, relativePath, kind: "file", uploadedAt: endAt }, row.recordId);
       }
       const missingMs = Math.round((row.bytes - found) / AUDIO.bytesPerSecond * 1000);
-      record = this.db.updateRecord(row.recordId, { endAt, ...(missingMs > 0 && { properties: { ...before.properties, missingRecordingMs: missingMs } }) });
+      record = this.db.updateOwnRecord(row.recordId, { endAt, ...(missingMs > 0 && { properties: { ...before.properties, missingRecordingMs: missingMs } }) });
     }
     if(ownedStop&&record&&found===row.bytes&&found>0) enrollMeetingCompletion(this.db,record,row.attachmentId,endAt,language);
     rmSync(live, { force: true });

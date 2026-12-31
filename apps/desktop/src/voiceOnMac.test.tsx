@@ -29,7 +29,7 @@ class Engine {
 /** What the made-up microphone gives to whoever has it. */
 let give: ((samples: Float32Array) => void)[], track: { stop: ReturnType<typeof vi.fn>; onended: (() => void) | null }
 const ask = vi.fn(async () => { track = { stop: vi.fn(), onended: null }; return { getTracks: () => [track], getAudioTracks: () => [track] } })
-class Context { sampleRate = 16_000; state = 'running'; audioWorklet = { addModule: async () => {} }; createMediaStreamSource = () => ({ connect: () => {} }); resume = async () => {}; close = async () => {} }
+class Context { sampleRate = 16_000; state = 'running'; audioWorklet = { addModule: async () => {} }; createMediaStreamSource = () => ({ connect: () => {}, disconnect: () => {} }); resume = async () => {}; close = async () => {} }
 class Node { port = { onmessage: null as ((event: { data: Float32Array }) => void) | null }; constructor() { give.push(data => this.port.onmessage?.({ data })) } }
 
 const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
@@ -130,9 +130,15 @@ it('gives only silence to nobody, and says when the sound could not be turned in
 })
 
 it('keeps what was said until the microphone was gone, and says when there is none', async () => {
-  await home({ general: { voiceSendOnRelease: true } }); await hold(); await speak(); await act(async () => track.onended!()); await pass(500)
+  await home({ general: { voiceSendOnRelease: true } }); await hold(); await speak()
+  ask.mockRejectedValueOnce(Object.assign(new Error('no'), { name: 'NotAllowedError' })); await act(async () => track.onended!()); await pass(500)
   expect([field().value, said().includes('The microphone is gone'), daemon.ask.mock.calls.length]).toEqual(['see you at three', true, 0]); await letGo()
   ask.mockRejectedValueOnce(Object.assign(new Error('no'), { name: 'NotAllowedError' })); await hold(); await letGo(); expect(said()).toContain('Solum may not use the microphone.')
+})
+
+it('goes on with the next microphone, and does not send the message by itself after that', async () => {
+  await home({ general: { voiceSendOnRelease: true } }); await hold(); await speak(); await act(async () => track.onended!()); await pass(500); expect(said()).toContain('Listening')
+  await speak(); await letGo(); expect([field().value, said().includes('A part of what you said is missing'), daemon.ask.mock.calls.length, ask.mock.calls.length]).toEqual(['see you at three', true, 0, 2])
 })
 
 it('never goes over to a recognition that may send the sound away without a word', async () => {

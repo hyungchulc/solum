@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { api } from './api'
@@ -11,6 +11,7 @@ import { publishTrayLabels, trayLabels } from './nativeTray'
 import * as daemonConnection from './daemonConnection'
 import * as shortcuts from './shortcuts'
 import { nativeTimelineWindow } from './nativeTimelineWindow'
+import { recorder } from './recorder'
 
 const fixture = (completed=true) => ({
   settings: {...structuredClone(DEFAULT_SOLUM_SETTINGS),general:{...DEFAULT_SOLUM_SETTINGS.general,onboardingCompleted:completed}}, workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
@@ -33,7 +34,8 @@ beforeEach(() => {
   vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [], older: false, newer: false })
   vi.spyOn(api, 'timelineLines').mockResolvedValue({ lines: [] })
 })
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+// A page that is still there would go on after the window is gone.
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('tray labels', () => {
   it('takes every menu string from the catalogs', () => {
@@ -49,6 +51,7 @@ describe('tray labels', () => {
       note: '메모나 할 일 쓰기',
       pause: '캡처 일시 정지',
       resume: '캡처 재개',
+      endRecording: '녹음 끝내기',
       incognito: '시크릿',
       enterIncognito: '시크릿 시작',
       leaveIncognito: '시크릿 끝내기',
@@ -96,5 +99,12 @@ describe('tray actions in the window', () => {
     expect(screen.queryByRole('dialog', { name: 'Timeline' })).toBeNull()
     await act(async () => { window.dispatchEvent(new Event('solum:tray-open-timeline')) })
     expect(screen.getByRole('dialog', { name: 'Timeline' })).toBeTruthy()
+  })
+  it('ends the recording of this window when the tray asks, and nothing else', async () => {
+    const stop = vi.spyOn(recorder, 'stop').mockReturnValue(undefined), page = render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    act(() => { window.dispatchEvent(new Event('solum:tray-refresh')) }); expect(stop).not.toHaveBeenCalled()
+    act(() => { window.dispatchEvent(new Event('solum:tray-end-recording')) }); expect(stop).toHaveBeenCalledOnce()
+    page.unmount(); window.dispatchEvent(new Event('solum:tray-end-recording')); expect(stop).toHaveBeenCalledOnce()
   })
 })

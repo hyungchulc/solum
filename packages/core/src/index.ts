@@ -11,6 +11,9 @@ export * from "./pluginSource.js";
 export * from "./includedPlugins.js";
 export * from "./doctorReport.js";
 export * from "./problemReport.js";
+export { openPlain, openPlainSync, READ_NOW } from "./openPlain.js";
+export { endTree, inGroup } from "./processTree.js";
+export { startProgram } from "./startProgram.js";
 
 export * from "./activity/index.js";
 export * from "./adapters/index.js";
@@ -40,6 +43,7 @@ export * from "./settings/index.js";
 export * from "./shortcuts/index.js";
 export * from "./sync/index.js";
 export * from "./team/index.js";
+export * from "./telemetry/index.js";
 export * from "./timeline/index.js";
 export * from "./transfer/index.js";
 export * from "./updates/index.js";

@@ -9,12 +9,14 @@ import { ProjectOverview } from './ProjectOverview'
 import { TaskReceipt } from './TaskReceipt'
 import { RecordLinks } from './RecordLinks'
 import { RecordProperties } from './RecordProperties'
+import { RecordOriginLine } from './RecordOrigin'
 import { NewTaskTarget, TaskRoutingControl } from './TaskRoutingControl'
 import { TaskStart } from './TaskStart'
 import type { TaskExecutionTargetSpec } from '../../../../packages/core/src/db/taskRouting'
 import type { RecordTaskRoutingDecision } from '../../../../packages/core/src/db/taskRoutingStore'
 import { serializeTaskExecutionTarget } from '../../../../packages/core/src/db/taskRouting'
 import { alarmsIn } from '../../../../packages/core/src/calendar/alarmTimes'
+import { ownPropertiesOf } from '../../../../packages/core/src/db/ownProperties'
 import { atOfDue, movedSeries, planOf, ruleOf } from '../../../../packages/core/src/calendar/repeat'
 import { draftFrom, inputOf, RepeatFields, zoneHere } from './Repeats'
 import { AlarmField, useRingTimes } from './AlarmField'
@@ -22,6 +24,8 @@ import { CalendarAsk, CalendarResult, useChangeText, UndoChange } from './Calend
 import { NotesEditor } from './NotesEditor'
 import { Markdown } from './Markdown'
 import { setTask } from '../markdown/editing'
+import { begins, daysBetween, endIn, endsAt, endsBefore, endsOn, later, spanOf, timeOf, type Span } from '../eventTimes'
+import { usualEnd } from '../../../../packages/core/src/calendar/eventEnd'
 import { dialogPart } from './Part'
 import { dateOf, dayKey, Disclosure, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
 
@@ -36,6 +40,8 @@ interface Props {
   /** Shows Home, after a project was put into its draft. */
   openHome?:()=>void
 }
+/** A date field takes a year of six digits without it, and Solum has days of four. */
+const LAST_DAY='9999-12-31'
 type Seen=Required<Pick<UpdateRecordInput,RecordField>>
 /** As it is compared and sent. No date is null. */
 const seenOf=({title,type,body,status,priority,tags,properties,dueAt=null,startAt=null,endAt=null,repeat=null}:OneDbRecord|Seen):Seen=>({title,type,body,status,priority,tags,properties,dueAt,startAt,endAt,repeat})
@@ -43,23 +49,6 @@ const seenOf=({title,type,body,status,priority,tags,properties,dueAt=null,startA
 const FOR_ALL:RecordField[]=['title','body','priority','tags','properties','dueAt']
 /** What the calendar of an event has as well. */
 const IN_CALENDAR:RecordField[]=['title','body','startAt','endAt']
-/** The same time so many days later. A date without a time stays one. */
-function later(value:string,days:number) {
-  const date=dateOf(value)
-  date.setDate(date.getDate()+days)
-  return value.length===10?dayKey(date):date.toISOString()
-}
-const timeOf=(value?:string)=>{
-  if(!value||value.length===10) return ''
-  const date=dateOf(value)
-  return `${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`
-}
-/** The end of an event that begins at another time. It goes on for as long as before. One that gets a time, or loses it, keeps only a later last day. */
-function endFor(end:string,from:string,to:string,days:number) {
-  if(from.length===10===(to.length===10)) return timeOf(from)===timeOf(to)?later(end,days):new Date(Date.parse(to)+Date.parse(end)-Date.parse(from)).toISOString()
-  const last=dayKey(dateOf(later(end,days)))
-  return last>dayKey(dateOf(to))?last:null
-}
 const pieces=(text:string)=>text.split(',').map(piece=>piece.trim()).filter(Boolean)
 /** The tags in the field. One that the record had already can have a comma in it, from a file or from Notion, and stays whole. */
 function tagsIn(text:string,had:string[]) {
@@ -181,13 +170,18 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
   const alarms=initial&&record?alarmsIn(record.properties.alarms):[], outside=record&&(record.properties.calendarEvent??record.properties.calendarTask)!==undefined
   /** Its alarm can be chosen where that goes to the calendar or list as well, and always for what is only in Solum. */
   const rings=(type==='task'||type==='event')&&type===(record?.type??type)&&(!outside||(type==='task'?!!listed?.writes:!!facts?.writes&&(facts.open||!(facts.repeats||facts.guests>0))))
-  const hidden=[...(type==='task'?['taskExecutionTarget']:[]),...(alarms.length||rings?['alarms']:[])]
+  const hidden=[...new Set([...(record?ownPropertiesOf(record):[]),...(type==='task'?['taskExecutionTarget']:[]),...(alarms.length||rings?['alarms']:[])])]
   const initialTime=timeOf(initial)
   const [time,setTime]=useState(initialTime)
+  /** The start and the end of an event. The end goes along when the start moves. */
+  const [span,setSpan]=useState<Span>(()=>spanOf(initial,record?.endAt))
+  const ends=(next:Span)=>{setSpan(next);change()}
+  /** What is stored already is no mistake of the user. */
+  const wrongEnd=type==='event'&&!!day&&endsBefore(span)&&(span.end!==record?.endAt||span.start!==initial)
   /** The date in the form. One that had a time keeps it on another day. */
   const dateOn=(day:string,at=time)=>{
     if(day&&at!==initialTime) return at?new Date(`${day}T${at}`).toISOString():day
-    const days=day&&initialDay?Math.round((dateOf(day).getTime()-dateOf(initialDay).getTime())/86_400_000):0
+    const days=day&&initialDay?daysBetween(initialDay,day):0
     return day===initialDay?initial:initial&&days?later(initial,days):day||undefined
   }
   /**
@@ -201,26 +195,30 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
       const moved=movedSeries(chosenRepeat.current,atOfDue(to,zoneHere()))
       if(moved) setRepeats({...repeats,plan:planOf(moved.rule,moved.at,fromDone)})
     }
-    setDay(next);setTime(at)
+    setDay(next);setTime(at);setSpan(begins(span,to))
+  }
+  function pickType(next:RecordType) {
+    // What becomes an event here gets an end as a new one does.
+    if(next==='event'&&record?.type!=='event'&&day&&!span.end) setSpan(spanOf(dateOn(day),usualEnd(dateOn(day))))
+    setType(next)
   }
   async function save(form:FormData,scope?:RepeatScope,onlyHere=false) {
     const value=(key:string)=>String(form.get(key)??'').trim()
     const title=value('title')
-    if(!title) return
+    if(!title||wrongEnd) return
     const common={title,type,priority:value('priority') as OneDbRecord['priority'],
       status:value('status') as RecordStatus,tags:tagsIn(value('tags'),record?.tags??[])}
-    const days=day&&initialDay?Math.round((dateOf(day).getTime()-dateOf(initialDay).getTime())/86_400_000):0
     const date=dateOn(day), repeat=type==='task'&&date?inputOf(repeats):undefined
     if(type==='task'&&date&&repeats.touched&&repeats.plan&&!repeat) return
-    const isEvent=type==='event'
+    const isEvent=type==='event', endAt=date&&endIn(span)
     if(!record||!seen.current) {
       const chosen=type==='task'&&target.target!=='auto'?{taskExecutionTarget:serializeTaskExecutionTarget(target)}:{}, own={...properties,...chosen}
-      if(await run('save',()=>api.create({...common,body,...(Object.keys(own).length>0&&{properties:own}),provenance:'user_direct',...(repeat&&{repeat}),...(isEvent?{startAt:date}:{dueAt:date})}))) close()
+      if(await run('save',()=>api.create({...common,body,...(Object.keys(own).length>0&&{properties:own}),provenance:'user_direct',...(repeat&&{repeat}),...(isEvent?{startAt:date,...(endAt&&{endAt})}:{dueAt:date})}))) close()
       return
     }
     const base=seen.current
-    const next:Seen={...base,...common,body,properties,...(day!==initialDay||day&&time!==initialTime||isEvent!==(record.type==='event')?isEvent
-      ?{startAt:date??null,endAt:date&&base.endAt&&initial&&record.type==='event'?endFor(base.endAt,initial,date,days):null,dueAt:null}:{dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})}:{})}
+    const next:Seen={...base,...common,body,properties,...(day!==initialDay||day&&time!==initialTime||isEvent!==(record.type==='event')||isEvent&&span.end!==record.endAt?isEvent
+      ?{startAt:date??null,endAt:endAt??null,dueAt:null}:{dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})}:{})}
     // Only what was changed here. Everything else may have changed elsewhere since the form opened.
     const mine=(Object.keys(next) as RecordField[]).filter(name=>JSON.stringify(next[name])!==JSON.stringify(base[name]))
     // Without a date there is nothing to count from. solumd does the same for another kind of record.
@@ -257,17 +255,21 @@ function Form({record,records,flagDirectives,close,open,openHome,refresh,restart
     </div>}
     <form className="space-y-4" hidden={deleting||!!heard} onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}} onChange={e=>{if((e.target as unknown as HTMLInputElement).name) change()}}>
       <label>{t('Title')}<input autoFocus required pattern=".*\S.*" className="field" name="title" defaultValue={record?.title} placeholder={t('Record title')}/></label>
+      {record&&<RecordOriginLine record={record} records={records} open={changed?undefined:open}/>}
       {record?.type==='task'&&typeof record.properties.taskAdmissionId==='string'&&<TaskOfRecord runId={record.properties.taskAdmissionId} record={record}/>}
       {record?.type==='project'&&<ProjectOverview record={record} records={records} open={changed?undefined:open} goOn={openHome&&(()=>{close();openHome()})}/>}
       <div className="grid grid-cols-2 gap-4">
-        <label>{t('Type')}<select className="field" name="type" value={type} onChange={e=>setType(e.target.value as RecordType)}>{types.map(item=><option key={item} value={item}>{t(recordTypes[item])}</option>)}</select></label>
+        <label>{t('Type')}<select className="field" name="type" value={type} onChange={e=>pickType(e.target.value as RecordType)}>{types.map(item=><option key={item} value={item}>{t(recordTypes[item])}</option>)}</select></label>
         <label>{t('Status')}<select className="field" name="status" defaultValue={record?.status}>{Object.entries(statuses).map(([s,text])=><option key={s} value={s}>{t(text)}</option>)}</select></label>
         <label>{t('Priority')}<select className="field" name="priority" defaultValue={record?.priority??'medium'}>{Object.entries(priorities).map(([p,text])=><option key={p} value={p}>{t(text)}</option>)}</select></label>
-        <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" value={day} onChange={e=>pickDate(e.target.value,time)}/></label>
+        <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" max={LAST_DAY} value={day} onChange={e=>pickDate(e.target.value,time)}/></label>
         <label>{t('Time (optional)')}<input type="time" className="field" name="time" value={time} disabled={!day} onChange={e=>pickDate(day,e.target.value)}/></label>
+        {type==='event'&&<><label>{t('Ends on')}<input type="date" className="field" max={LAST_DAY} value={day&&span.end?dayKey(dateOf(span.end)):''} disabled={!day} onChange={e=>ends(endsOn(span,e.target.value,timeOf(span.end)))}/></label>
+          <label>{t('Ends at')}<input type="time" className="field" value={day?timeOf(span.end):''} disabled={!day||!time} onChange={e=>ends(endsAt(span,e.target.value))}/></label></>}
         {rings&&!!dateOn(day)&&<AlarmField value={properties.alarms} date={dateOn(day)!} own={type==='task'?!listed?.writes||!!listed.google:!facts?.writes} only={type==='task'?listed?.google&&'google-tasks':facts?.google&&'google'}
           change={value=>{const {alarms:_,...others}=properties;setProperties({...others,...(value&&{alarms:value})});change()}}/>}
       </div>
+      {wrongEnd&&<p role="alert">{t('The end is before the start.')}</p>}
       {!!alarms.length&&!rings&&<p className="muted break-words">{t('Rings in the calendar: {times}',{times:ringTimes(record!.properties.alarms,initial!)})}</p>}
       {facts?.writes&&!facts.open&&(facts.repeats||facts.guests>0)&&<p className="muted">{t('Solum does not understand all of this event, so what you change here stays in Solum.')}</p>}
       {facts?.change&&<div className="space-y-2"><p className="muted break-words">{changeText(facts.change)}</p>{facts.change.undo&&!changed&&<UndoChange change={facts.change} done={()=>{void refresh();close()}}/>}</div>}

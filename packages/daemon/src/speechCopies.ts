@@ -10,9 +10,9 @@ type Workspace=Pick<OneDb,"dbPath"|"workspaceDir">;
 const FOLDER=".solum-speech-",NOTE="speech-",NOTED=/^speech-[0-9a-f]{6}$/;
 /** Also the ones of earlier versions, which have no note. A name proves nothing, so it only makes Solum say that they are there. */
 const NAMED=/^\.solum-speech-[A-Za-z0-9]{6}$/;
-const FILES=["recording.wav","piece.wav"] as const;
-/** The helper ends by itself after two minutes at most. */
-const HELPER_MS=130_000,SQLITE_BUSY=5;
+const FILES=["recording.wav","piece.wav","words.json"] as const;
+/** The helper of the Mac app ends by itself after two minutes at most, and whisper.cpp when it is done with one piece. */
+const HELPER_MS=130_000,LOOKS=5,SQLITE_BUSY=5;
 
 interface State{
   /** The folder, as `lasting` tells it. Without it, the folder was at most made and never written into. */
@@ -23,6 +23,8 @@ interface State{
 }
 /** The same after a restart of the computer, unlike the number of a disk, and another one for a copy with the same name. */
 const lasting=(stat:BigIntStats)=>`${stat.ino} ${stat.birthtimeNs}`;
+/** Nobody else may look into the folder. Windows says nothing with a mode: there the folder has the rights of the workspace, which is the user's own. */
+export const privateMode=({mode,uid}:BigIntStats,platform:NodeJS.Platform=process.platform):boolean=>platform==="win32"||!(mode&0o077n)&&(!process.getuid||uid===BigInt(process.getuid()));
 function isRunning(pid:number):boolean{
   try{return process.kill(pid,0);}catch(error){return (error as NodeJS.ErrnoException).code!=="ESRCH";}
 }
@@ -73,7 +75,7 @@ async function removeNoted(root:string,name:string,{folder,files}:State):Promise
   if(!found)return;
   // Only an empty folder goes this way.
   if(folder===undefined)return rmdir(dir);
-  const isOurs=(stat:BigIntStats|undefined)=>!!stat?.isDirectory()&&lasting(stat)===folder&&!(stat.mode&0o077n)&&(!process.getuid||stat.uid===BigInt(process.getuid()));
+  const isOurs=(stat:BigIntStats|undefined)=>!!stat?.isDirectory()&&lasting(stat)===folder&&privateMode(stat);
   if(!isOurs(found)||found.dev!==(await lstat(root,{bigint:true})).dev)throw Error("It is another folder now.");
   const check=async(name:string)=>{
     const file=await lstat(join(dir,name),{bigint:true});
@@ -126,11 +128,11 @@ export async function clearSpeechCopies(workspace:Workspace):Promise<{left:numbe
 }
 
 /** For the start of solumd. A helper that has outlived the last one still reads its copy, so that one gets a second look. */
-export async function tidySpeechCopies(workspace:Workspace,again=true):Promise<void>{
+export async function tidySpeechCopies(workspace:Workspace,again=LOOKS):Promise<void>{
   const {left,inUse}=await clearSpeechCopies(workspace);
   // Without a name or a path: the log can be shared.
   if(left)console.error(`Copies of a recording that an interrupted transcription has left and that could not be removed: ${left}. "solum doctor" says more.`);
-  if(inUse&&again)setTimeout(()=>void tidySpeechCopies(workspace,false).catch(()=>{}),HELPER_MS).unref();
+  if(inUse&&again>0)setTimeout(()=>void tidySpeechCopies(workspace,again-1).catch(()=>{}),HELPER_MS).unref();
 }
 
 /** How many copies are there that no transcription works with now. Changes nothing. */

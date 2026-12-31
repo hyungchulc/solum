@@ -44,18 +44,18 @@ export interface TurnQuestion extends CaptionContext {
 }
 
 /** What a model may get of it, by the words that are excluded now. */
-function checked(db: OneDb, turn: Pick<TurnQuestion, "lines" | "before" | "after">) {
+function checked(db: OneDb, turn: Pick<TurnQuestion, "lines" | keyof CaptionContext>) {
   const { lines } = turn;
   if (!lines.length || lines.length > CAPTION_LIMITS.lines || lines.some((line) => !line.trim()) || lines.join("").length > CAPTION_LIMITS.characters) {
     throw new TypeError(`lines must be 1 to ${CAPTION_LIMITS.lines} texts with ${CAPTION_LIMITS.characters} characters at most.`);
   }
   const may = sendable(db, turn);
   if (!may.kept.length) throw told(TypeError, "What was said has words that you have excluded, so nothing was sent.");
-  return { ...may, said: JSON.stringify(may.kept) };
+  return { ...may, said: JSON.stringify(may.said) };
 }
 
 /** What was said, for the tools of the user. A call can wait for minutes, so nothing more goes out when other words are excluded by then. */
-export function saidForTools(db: OneDb, turn: Pick<TurnQuestion, "lines" | "before" | "after">): SaidForTools {
+export function saidForTools(db: OneDb, turn: Pick<TurnQuestion, "lines" | keyof CaptionContext>): SaidForTools {
   const { said, check } = checked(db, turn);
   return { lines: said, check, excluded: (value) => hasExcludedWords(db, value) };
 }

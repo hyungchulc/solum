@@ -113,7 +113,9 @@ Settings → Advanced → Chats → Import chats, or **Import chats** in the imp
 
 ## Export
 
-Records that are shown, all of them or chosen ones, and the pages of the memory in use. They go into a zip file, or into a new folder on this computer. The installed app saves a zip file of up to 16 MB, and says so before. Give a folder for more, such as with many pictures. In a browser it is 200 MB.
+Records that are shown, all of them or chosen ones, and the pages of the memory in use. They go into a zip file of up to 200 MB, or into a new folder on this computer. Give a folder for more, such as with many pictures.
+
+In the packaged app, solumd keeps the finished zip in memory for up to five minutes and gives its page only an id (`hold` in `POST /api/notes/export`). The app itself takes the bytes from solumd (`GET /api/desktop/download/:id`, once, with its own key), asks, and writes them into Downloads: first whole into a folder of its own there, then in one step under a name that is free. So nothing is overwritten, and a file that was cut off is never there. The list of what was sent and the rated answers are saved in the same way, because they can be large too.
 
 - `records/` has a Markdown note for each record, with its fields and properties at the top. Links to other records in the export become links to their notes.
 - `attachments/` has the files of each record in a folder of its own. Those that are missing are named after the export.

@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
+import { dict, locales, type Locale } from "../src/i18n";
+import { llmsTxt } from "../src/llms";
+import { DOC_PAGES, docPath, PAGE_PATHS, pageUrl, sitemapXml } from "../src/sitePages";
 
 const source = readFileSync(fileURLToPath(new URL("../public/site.js", import.meta.url)), "utf8");
 
@@ -124,6 +127,71 @@ function boot(
   vm.runInContext(source, sandbox);
   return { sandbox, status, button, form, listeners, holder };
 }
+
+describe("docs and changelog", () => {
+  const internal = (href: string) => href.startsWith("/") && href !== "/license.txt";
+  const shape = (locale: Locale, page: (typeof DOC_PAGES)[number]) =>
+    dict(locale).docs.pages[page].sections.map((s) => [s.id, s.p.length, s.list?.length ?? 0, s.links?.length ?? 0, Boolean(s.code)]);
+
+  it("lists every guide address in the sitemap and llms.txt in both languages", () => {
+    const sitemap = sitemapXml();
+    const llms = llmsTxt();
+    for (const page of DOC_PAGES) {
+      const path = docPath(page);
+      expect(PAGE_PATHS).toContain(path);
+      for (const locale of locales) {
+        expect(sitemap).toContain(`<loc>${pageUrl(locale, path)}</loc>`);
+        const guide = dict(locale).docs.pages[page];
+        expect(llms).toContain(guide.title);
+        expect(llms).toContain(guide.description);
+      }
+    }
+    expect(sitemap).toContain(`<loc>${pageUrl("en", "/docs/")}</loc>`);
+    expect(sitemap).toContain(`<loc>${pageUrl("ko", "/changelog/")}</loc>`);
+    for (const locale of locales) {
+      expect(llms).toContain(dict(locale).docs.indexTitle);
+      expect(llms).toContain(dict(locale).changelog.title);
+    }
+  });
+
+  it("points the docs index cards at every guide once", () => {
+    const guides = DOC_PAGES.map(docPath).sort();
+    for (const locale of locales) expect(dict(locale).docs.cards.map((card) => card.href).sort()).toEqual(guides);
+  });
+
+  it("links only to pages that exist", () => {
+    const known = new Set<string>(PAGE_PATHS);
+    for (const locale of locales) {
+      const docs = dict(locale).docs;
+      const hrefs = [...docs.cards.map((card) => card.href), ...docs.moreLinks.map(([, href]) => href)];
+      for (const page of DOC_PAGES) for (const s of docs.pages[page].sections) for (const [, href] of s.links ?? []) hrefs.push(href);
+      for (const href of hrefs) if (internal(href)) expect(known.has(href), href).toBe(true);
+    }
+  });
+
+  it("has the same guide sections in both languages", () => {
+    for (const page of DOC_PAGES) {
+      expect(shape("ko", page)).toEqual(shape("en", page));
+      expect(dict("ko").docs.pages[page].nav).not.toBe("");
+      expect(dict("en").docs.pages[page].title).not.toBe("");
+    }
+    expect(dict("ko").docs.cards.length).toBe(dict("en").docs.cards.length);
+    expect(dict("ko").docs.moreLinks.length).toBe(dict("en").docs.moreLinks.length);
+  });
+
+  it("gives the changelog dated entries newest first, in both languages", () => {
+    const en = dict("en").changelog;
+    const ko = dict("ko").changelog;
+    expect(en.entries.length).toBeGreaterThan(0);
+    en.entries.forEach((entry, i) => {
+      expect(entry.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(entry.items.length).toBeGreaterThan(0);
+      if (i > 0) expect(entry.date < en.entries[i - 1].date).toBe(true);
+    });
+    expect(ko.entries.map((entry) => [entry.date, entry.items.length])).toEqual(en.entries.map((entry) => [entry.date, entry.items.length]));
+    expect(ko.stage.length).toBe(en.stage.length);
+  });
+});
 
 describe("site.js Turnstile load failure", () => {
   it("shows the verify error, restores the button, and does not submit when the script fails", async () => {

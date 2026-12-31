@@ -212,7 +212,7 @@ async function put(db: OneDb, staging: Staging, recordId: string, frame: { path:
       } else {
         db.listFile({ id, name: `${basename(frame.path, extname(frame.path))}-${frame.offset}.jpg`, mimeType: "image/jpeg", sizeBytes: picture.length, relativePath, kind: "image", uploadedAt: new Date().toISOString() }, recordId);
       }
-      db.updateRecord(recordId, { properties: { ...record.properties, repriseFrame: frame } });
+      db.updateOwnRecord(recordId, { properties: { ...record.properties, repriseFrame: frame } });
       staging.settle(name);
       return true;
     });

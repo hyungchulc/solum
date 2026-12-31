@@ -2,7 +2,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { withoutAccount } from "../models/accountIds.js";
 import { providerOfChoice } from "../models/namedChoices.js";
 import type { Destination } from "../models/providers.js";
-import { ProjectProfileStore } from "./projectProfiles.js";
+import { type ProfileOverrides, ProjectProfileStore, readProfileFile } from "./projectProfiles.js";
 import { TASK_PROGRAMS } from "./taskPrograms.js";
 
 /**
@@ -39,6 +39,23 @@ export function setProjectRules(db: OneDb, id: string, { privateMode, programs }
     store.saveForProject(id, { ...rest, ...(Object.keys(next).length && { privacy: next }), ...(programs && { allowedProviders: [...new Set(programs)] }) });
     return projectRules(db, id);
   });
+}
+
+/** Those rules as a file, in the form of `exportProfile`. Null when there is no such project. It holds what the project shows, its name and nothing else. */
+export function projectRulesFile(db: OneDb, id: string): string | null {
+  const record = db.getRecord(id);
+  if (record?.type !== "project") return null;
+  const { privateMode, programs } = projectRules(db, id), overrides: ProfileOverrides = { ...(privateMode && { privacy: { privateMode } }), ...(programs && { allowedProviders: programs }) };
+  const name = [...record.title.replace(/[\x00-\x1f\x7f]+/g, " ").trim()].slice(0, 50).join("").trim() || "Project";
+  return JSON.stringify({ format: "solum-project-profile", version: 1, name, overrides }, null, 2);
+}
+/** What of such a file counts for a project. Nothing is saved here. `more` says that the file also sets what no project has a use for yet. */
+export function rulesInFile(json: string): { name: string; rules: ProjectRules; more: boolean } {
+  const { name, overrides } = readProfileFile(json), { privacy, allowedProviders, ...others } = overrides, { privateMode, ...hidden } = privacy ?? {};
+  if (typeof name !== "string") throw new TypeError("The profile file needs a name.");
+  // A program that no Task can ask is not taken over. Without any of them in the list, none may work, as the file says.
+  const programs = allowedProviders?.filter((program) => (TASK_PROGRAMS as readonly string[]).includes(program));
+  return { name: name.trim().slice(0, 100), rules: { privateMode: privateMode === true, ...(programs && { programs }) }, more: Object.keys(others).length + Object.keys(hidden).length > 0 || programs?.length !== allowedProviders?.length };
 }
 
 /** What counts for a Task: that of every project it is part of, together. */

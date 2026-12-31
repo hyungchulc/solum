@@ -3,10 +3,10 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { freePort } from '../../../scripts/testing/free-port.mjs'
 import { showWorkspace, type Bootstrap } from './api'
 import App from './App'
 import { CHAT_DRAFT_KEY } from './chatDraft'
@@ -44,10 +44,7 @@ beforeEach(async () => {
     const result = process.argv.includes("WebSearch") ? JSON.stringify({ answer: "", pages: [] }) : "Heard you.";
     console.log(JSON.stringify({ type: "result", is_error: false, result }));`)
   runnable(join(bin, 'claude'))
-  const free = createServer().listen(0, '127.0.0.1')
-  await once(free, 'listening')
-  const { port } = free.address() as AddressInfo
-  await new Promise(done => free.close(done))
+  const port = await freePort()
   let log = ''
   daemon = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', 'src/server.ts'], {
     cwd: join(import.meta.dirname, '../../../packages/daemon'), stdio: ['ignore', 'pipe', 'pipe'],
