@@ -1017,6 +1017,19 @@ pub struct NativeRequest {
     workspace: Option<String>,
     confirmed: Option<bool>,
 }
+/// How much of the conversation a window wants: so many of the last turns, or all since one of them with some more before it.
+fn part_query(query: &str) -> bool {
+    let mut names = ["last", "from", "more"].into_iter();
+    query.starts_with("last=")
+        && query.split('&').all(|pair| {
+            pair.split_once('=').is_some_and(|(name, count)| {
+                // In this order, so that none comes twice.
+                names.by_ref().any(|known| known == name)
+                    && (1..=15).contains(&count.len())
+                    && count.bytes().all(|b| b.is_ascii_digit())
+            })
+        })
+}
 // A distinct timeline webview receives only minimal context and capture history.
 fn canonical_timeline_request(request: &NativeRequest) -> bool {
     let Some(_workspace) = request
@@ -1045,6 +1058,9 @@ fn canonical_timeline_request(request: &NativeRequest) -> bool {
         .filter(|id| transport::valid_request_id(id));
     if matches!(request.path.as_str(), "/api/home/conversation" | "/api/home/models") {
         return request.method == "GET" && request.body.is_none();
+    }
+    if let Some(query) = request.path.strip_prefix("/api/home/conversation?") {
+        return request.method == "GET" && request.body.is_none() && part_query(query);
     }
     if let Some(query) = request.path.strip_prefix("/api/home/live?") {
         return request.method == "GET" && request.body.is_none() && live_query(query);
@@ -2389,8 +2405,27 @@ mod timeline_scope_tests {
         request.workspace = None;
         assert!(!timeline_request(&request));
         request.workspace = Some("fixture".into());
-        request.path = "/api/home/conversation?other=1".into();
-        assert!(!timeline_request(&request));
+        for path in [
+            "/api/home/conversation?last=50",
+            "/api/home/conversation?last=50&from=1234",
+            "/api/home/conversation?last=50&from=1234&more=50",
+        ] {
+            request.path = path.into();
+            assert!(timeline_request(&request), "{path}");
+        }
+        for path in [
+            "/api/home/conversation?other=1",
+            "/api/home/conversation?",
+            "/api/home/conversation?from=1",
+            "/api/home/conversation?last=",
+            "/api/home/conversation?last=x",
+            "/api/home/conversation?last=1&last=2",
+            "/api/home/conversation?last=1&more=2&from=3",
+            "/api/home/conversation?last=1&other=1",
+        ] {
+            request.path = path.into();
+            assert!(!timeline_request(&request), "{path}");
+        }
         request.path = "/api/home/models".into();
         assert!(timeline_request(&request));
         request.path = "/api/home/models?refresh=1".into();
