@@ -119,6 +119,8 @@ pub(crate) fn review_copy(language:&str,save:bool)->(&'static str,&'static str,&
         ("fr",false)=>("Ouvrir ce lien dans une autre app ?","Annuler","Ouvrir"),
         ("de",true)=>("Diese Datei in „Downloads“ speichern?","Abbrechen","Speichern"),
         ("de",false)=>("Diesen Link in einer anderen App öffnen?","Abbrechen","Öffnen"),
+        ("sv",true)=>("Vill du spara filen i Hämtade filer?","Avbryt","Spara"),
+        ("sv",false)=>("Vill du öppna länken i en annan app?","Avbryt","Öppna"),
         (_,true)=>("Save this file in Downloads?","Cancel","Save"),
         _=>("Open this link in another app?","Cancel","Open"),
     }
@@ -173,12 +175,12 @@ mod tests{
     use super::*;
     #[test] fn review_asks_in_each_language_and_in_english_otherwise(){
         let mut titles=std::collections::HashSet::new();
-        for language in ["en","ko","ja","zh-Hans","zh-Hant","es","pt-BR","fr","de"]{for save in [true,false]{
+        for language in ["en","ko","ja","zh-Hans","zh-Hant","es","pt-BR","fr","de","sv"]{for save in [true,false]{
             let (title,cancel,confirm)=review_copy(language,save);
             assert!(titles.insert(title)&&!cancel.is_empty()&&cancel!=confirm,"{language}");
         }}
         assert_eq!(review_copy("de",true),("Diese Datei in „Downloads“ speichern?","Abbrechen","Speichern"));
-        assert_eq!(review_copy("sv",false),review_copy("en",false));
+        assert_eq!(review_copy("it",false),review_copy("en",false));
     }
     #[cfg(target_os = "linux")]
     #[test] fn a_file_goes_into_a_linked_downloads_folder_and_never_over_another(){
