@@ -8,7 +8,7 @@ import { isApplePlatform, pressed } from './shortcuts'
 
 export { isApplePlatform }
 
-export type PaletteGroup = 'recent' | 'views' | 'settings' | 'chats' | 'records' | 'memory' | 'actions' | 'help' | 'search'
+export type PaletteGroup = 'recent' | 'views' | 'settings' | 'chats' | 'records' | 'memory' | 'actions' | 'help'
 
 const CHOSEONG = ['ㄱ','ㄲ','ㄴ','ㄷ','ㄸ','ㄹ','ㅁ','ㅂ','ㅃ','ㅅ','ㅆ','ㅇ','ㅈ','ㅉ','ㅊ','ㅋ','ㅌ','ㅍ','ㅎ']
 const COMPAT_CHOSEONG = new Set(CHOSEONG)

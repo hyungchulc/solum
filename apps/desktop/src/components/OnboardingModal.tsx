@@ -1,7 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, ArrowLeft, Check, Cloud, Cpu, KeyRound, Sparkles, Terminal, X } from 'lucide-react'
 import { useApi } from '../workspace'
-import { usesManagedDaemon } from '../daemonConnection'
 import { useI18n, type MessageKey } from '../i18n'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { startAuto } from '../../../../packages/core/src/settings/presets'
@@ -282,8 +281,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       <fieldset className="setup-identity"><legend>{t('Personal assistant')}</legend><AssistantIdentityFields value={identity} onChange={setIdentity} disabled={!!busy}/></fieldset>
       <div>
         <label>{t('Workspace directory')}<input className="field" value={data.workspaceDir} readOnly/></label>
-        {/* The packaged app starts solumd itself, always with the folder in the home of the user. */}
-        {!usesManagedDaemon()&&<Disclosure title={t('Workspace configuration')}><p className="muted">{t('To change it, restart solumd with SOLUM_WORKSPACE_DIR set to your folder.')}</p></Disclosure>}
+        <Disclosure title={t('Workspace configuration')}><p className="muted">{t('To change it, restart solumd with SOLUM_WORKSPACE_DIR set to your folder.')}</p></Disclosure>
       </div>
       <fieldset className="space-y-2">
         <legend className="mb-2">{t('Memory system')}</legend>

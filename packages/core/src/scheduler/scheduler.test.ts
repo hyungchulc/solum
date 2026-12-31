@@ -124,10 +124,7 @@ describe("jobs", () => {
     await engine.init();
     expect((await engine.listJobs()).filter(({ id }) => id === "backup")).toHaveLength(1);
     await engine.toggleJob("backup", true);
-    const known = [{ key: "Choose a folder for backups first." }];
-    expect(await engine.runJobNow("backup", hub)).toMatchObject({ status: "error", summary: "Choose a folder for backups first.", problems: known });
-    // It is kept by its key, for the language of the user, with the run and with the job.
-    expect([(await engine.listRuns(1))[0]!.problems, (await engine.listJobs()).find(({ id }) => id === "backup")!.lastProblems]).toEqual([known, known]);
+    expect(await engine.runJobNow("backup", hub)).toMatchObject({ status: "error", summary: "Choose a folder for backups first." });
     const folder = mkdtempSync(join(tmpdir(), "solum-backups-"));
     updateSettings(db, { advanced: { backupDir: folder, backupsKept: 1 } });
     // Also while the memory is away: its folder in the workspace is still there.

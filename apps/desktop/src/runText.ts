@@ -1,23 +1,16 @@
-import type { RunLate, SchedulerJob, SchedulerRunRecord } from '../../../packages/core/src/types'
+import type { RunLate, SchedulerRunRecord } from '../../../packages/core/src/types'
 import { MOST_MISSED } from '../../../packages/core/src/scheduler/cron'
 import type { LiveWait } from '../../../packages/core/src/activity/liveActivity'
-import { inEnglish, RUN_TEXTS, STEP_TEXTS, type SolumText } from '../../../packages/core/src/texts'
+import { RUN_TEXTS, STEP_TEXTS } from '../../../packages/core/src/texts'
 import { formatMoment, formatNumber, type MessageKey, type SupportedLocale } from './i18n'
 import { jobName } from './i18n/jobLabels'
-import { inLocale, said, saidFirst, saidLines } from './i18n/said'
+import { said, saidFirst, saidLines } from './i18n/said'
 
 type T = (key: MessageKey, params?: Record<string, string | number>) => string
 
-/** The words of a failure stay as they came, but for what Solum itself has said in them. */
-const failureText = (summary: string, problems: SolumText[] | undefined, locale: SupportedLocale) =>
-  (problems ?? []).reduce((text, problem) => text.replace(inEnglish(problem), english => inLocale(problem, locale) ?? english), summary)
-
-/** Why the last run of a job has failed. */
-export const lastFailure = ({ lastSummary, lastProblems }: Pick<SchedulerJob, 'lastSummary' | 'lastProblems'>, locale: SupportedLocale) => failureText(lastSummary ?? '', lastProblems, locale)
-
-/** What a run has said about itself. */
-export const summaryText = (run: Pick<SchedulerRunRecord, 'status' | 'summary' | 'jobType' | 'problems'>, locale: SupportedLocale) =>
-  run.status === 'error' ? failureText(run.summary, run.problems, locale) : run.jobType === 'brief' ? saidFirst(run.summary, RUN_TEXTS, locale) : saidLines(run.summary, RUN_TEXTS, locale)
+/** What a run has said about itself. The words of a failure stay as they came. */
+export const summaryText = (run: Pick<SchedulerRunRecord, 'status' | 'summary' | 'jobType'>, locale: SupportedLocale) =>
+  run.status === 'error' ? run.summary : run.jobType === 'brief' ? saidFirst(run.summary, RUN_TEXTS, locale) : saidLines(run.summary, RUN_TEXTS, locale)
 
 /** Only what Solum has seen of itself. Without that it says that it does not know. */
 export function lateReason({ why, since, until }: Pick<RunLate, 'why' | 'since' | 'until'>, t: T, locale: SupportedLocale): string {

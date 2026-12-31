@@ -1,27 +1,18 @@
 import type { HomeSearchInput, HomeSearchIntent, HomeSearchSelection } from '../homeSearchIntent'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { LoaderCircle, Search, Square, X } from 'lucide-react'
 import { type LocalSearchSnapshot, type MemorySearchHit, type OneDbRecord, type RecordSearchFilters, type RecordSearchHit, type SavedSearch } from '../api'
 import { useApi } from '../workspace'
 import { formatDate, useI18n } from '../i18n'
 import { BookmarkButton } from './BookmarkButton'
 import { MemorySearchHits } from './MemorySearchHits'
-import { dialogPart } from './Part'
 import { RecordForm, types } from './RecordForm'
-import { dateOf, EmptyState, errorMessage, memoryNames, Modal, recordTypes, useAction, type ViewProps } from './ui'
+import { dateOf, EmptyState, errorMessage, memoryNames, recordTypes, useAction, type ViewProps } from './ui'
 
 type MemoryResult = {scope:string;instance?:string;hits:MemorySearchHit[];problem?:string;skipped?:boolean}
 type Result = {query:string; sessionId?:string; filters?:RecordSearchFilters; hits:RecordSearchHit[]; searchedAt?:string; memory?:MemoryResult; recordProblem?:string}
 const none = {type:'',app:'',since:'',until:''}
 const chosen = (filters:typeof none) => Object.fromEntries(Object.entries(filters).flatMap(([key,value])=>value.trim()?[[key,value.trim()]]:[])) as RecordSearchFilters
-
-/** The search in a window of its own, which begins with what was typed in the command palette. */
-export const SearchWindow = dialogPart(function SearchWindow({words,close,openMemory,...props}:ViewProps & {words:string;close:()=>void;openMemory:(hit:MemorySearchHit,instance:string)=>void}) {
-  const {t} = useI18n()
-  const {workspaceKey} = props.data
-  const intent = useMemo<HomeSearchIntent>(()=>({query:words,workspaceKey,requestId:1}),[words,workspaceKey])
-  return <Modal title={t('Search')} close={close}><SearchView {...props} visible intent={intent} openMemory={openMemory}/></Modal>
-})
 
 /** Stays mounted, so an answer is still there after a look at another view. */
 export function SearchView({data,refresh,visible,openMemory,intent,onHandoff,onOpenTimeline,onSessionChange,onResolvedQuery}:ViewProps & {visible:boolean; intent?:HomeSearchIntent; onHandoff?:(input:HomeSearchInput)=>void; onOpenTimeline?:(input:HomeSearchInput)=>void;onSessionChange?:(input:HomeSearchInput)=>void;onResolvedQuery?:(query:string,requestId:number)=>void; openMemory?:(hit:MemorySearchHit,instance:string)=>void}) {

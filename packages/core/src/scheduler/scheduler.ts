@@ -23,11 +23,11 @@ import { isOutdated, STEPS, type PipelineStep, type StepCall, type StepKind } fr
 import { isPausedForSpace } from "../db/diskSpace.js";
 import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { isSafeMode } from "../recovery/recovery.js";
-import { inEnglish, textOf, told, type RUN_TEXTS, type SolumText } from "../texts.js";
+import { inEnglish, textOf, told, type RUN_TEXTS } from "../texts.js";
 import { replaceFileSync } from "../replaceFile.js";
 
 type Row = Record<string, unknown>;
-type Result = Pick<SchedulerRunRecord, "metrics" | "summary" | "problems">;
+type Result = Pick<SchedulerRunRecord, "metrics" | "summary">;
 type RunText = typeof RUN_TEXTS[number];
 
 const READ_ONLY: RunText = "Skipped. The connected memory is maintained outside Solum.";
@@ -119,7 +119,6 @@ function toJob(row: Row): SchedulerJob {
     ...(row.last_run_at !== null && { lastRunAt: row.last_run_at as string }),
     ...(row.last_status !== null && { lastStatus: row.last_status as SchedulerJob["lastStatus"] }),
     ...(row.last_summary !== null && { lastSummary: row.last_summary as string }),
-    ...(typeof row.last_problems === "string" && { lastProblems: JSON.parse(row.last_problems) as SolumText[] }),
   };
 }
 
@@ -137,7 +136,6 @@ function toRun(row: Row): SchedulerRunRecord {
     metrics: JSON.parse(row.metrics as string) as SchedulerRunRecord["metrics"],
     ...(!!row.steps && { steps: row.steps as number }),
     ...(typeof row.late === "string" && { late: JSON.parse(row.late) as RunLate }),
-    ...(typeof row.problems === "string" && { problems: JSON.parse(row.problems) as SolumText[] }),
   };
 }
 
@@ -267,8 +265,6 @@ export class SchedulerEngine {
     addColumn(db, "scheduler_jobs", "time_zone", "TEXT NOT NULL DEFAULT ''");
     // Runs from before that have none, also those that were late.
     addColumn(db, "scheduler_runs", "late", "TEXT");
-    // Failures from before that stay as they were written.
-    addColumn(db, "scheduler_runs", "problems", "TEXT");
     db.sqlite.exec(SCHEMA + BRIEF_SCHEMA);
     refreshTimeZoneTriggers(db);
     this.pipelines = new Pipelines(db);
@@ -347,19 +343,16 @@ export class SchedulerEngine {
   private saveRun(run: SchedulerRunRecord) {
     this.db.sqlite
       .prepare(
-        `INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics, late, problems)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics, late)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.id, run.jobId, run.jobName, run.jobType, run.owner, run.startedAt, run.finishedAt, run.status, run.summary,
-        JSON.stringify(run.metrics), run.late ? JSON.stringify(run.late) : null, run.problems?.length ? JSON.stringify(run.problems) : null,
+        JSON.stringify(run.metrics), run.late ? JSON.stringify(run.late) : null,
       );
   }
 
-  async listJobs() {
-    return this.db.sqlite.prepare(`SELECT *, (SELECT r.problems FROM scheduler_runs r WHERE r.job_id = scheduler_jobs.id AND r.finished_at = scheduler_jobs.last_run_at ORDER BY r.rowid DESC LIMIT 1) AS last_problems
-      FROM scheduler_jobs ORDER BY rowid`).all().map(toJob);
-  }
+  async listJobs() { return this.db.sqlite.prepare("SELECT * FROM scheduler_jobs ORDER BY rowid").all().map(toJob); }
   async getJob(id: string) { return this.find(id); }
 
   /** What a run would do now. `version` is that of its steps, when it has some. */
@@ -870,8 +863,7 @@ export class SchedulerEngine {
     } catch (error) {
       const reason: unknown = stop.signal.reason, byUser = reason === "user" || reason === "incognito" || reason === "plugin", stopped = isStop(error, stop.signal) || plugin && stop.signal.aborted;
       status = byUser && stopped ? "stopped" : "error";
-      const known: SolumText | undefined = stopped ? { key: reason === "incognito" ? "Solum went incognito in the middle of this run." : reason === "plugin" ? OFF_NOW : stoppedBy(byUser) } : textOf(error);
-      result = { summary: stopped ? known!.key : error instanceof Error ? error.message : String(error), metrics: {}, ...(known && status === "error" && { problems: [known] }) };
+      result = { summary: stopped ? (reason === "incognito" ? "Solum went incognito in the middle of this run." : reason === "plugin" ? OFF_NOW : stoppedBy(byUser)) : error instanceof Error ? error.message : String(error), metrics: {} };
     } finally {
       this.running.delete(job.id);
       this.startedAt.delete(job.id);
@@ -928,7 +920,7 @@ export class SchedulerEngine {
     return this.db.sqlite.prepare(`${RUNS} WHERE finished_at>=? AND finished_at<=? ORDER BY finished_at DESC,rowid DESC LIMIT 12`).all(from,until).map(toRun);
   }
 
-  private finish(job: SchedulerJob, result: Pick<SchedulerRunRecord, "id" | "startedAt" | "status" | "summary" | "metrics" | "steps" | "late" | "problems">): SchedulerRunRecord {
+  private finish(job: SchedulerJob, result: Pick<SchedulerRunRecord, "id" | "startedAt" | "status" | "summary" | "metrics" | "steps" | "late">): SchedulerRunRecord {
     const run: SchedulerRunRecord = { jobId: job.id, jobName: job.name, jobType: job.type, owner: job.owner, finishedAt: new Date().toISOString(), ...result };
     this.db.transaction(() => {
       this.pipelines.close(job.id);
@@ -1029,13 +1021,12 @@ export class SchedulerEngine {
     const cut = stop.signal.aborted && ends.some(({ state }) => state === "stopped" || state === "interrupted" || state === "not_run");
     const errors = ends.filter(({ state }) => state === "error").map(({ step, summary }) => (step.prompt ? `${step.prompt.name}: ${summary}` : summary));
     const said = ends.filter(({ state, summary }) => state === "ok" || summary === READ_ONLY || summary === NO_ROOM || summary === ALREADY).map(({ summary }) => summary);
-    const byUser = stop.signal.reason === "user" || stop.signal.reason === "incognito", failed = errors.length > 0 || cut && !byUser;
-    const cutBy: SolumText[] = cut ? [{ key: stop.signal.reason === "incognito" ? "Solum went incognito in the middle of this run." : stoppedBy(byUser) }, { key: "Finished steps: {done} of {all}.", params: { done: ends.filter(isDone).length, all: ends.length } }] : [];
+    const byUser = stop.signal.reason === "user" || stop.signal.reason === "incognito";
     return this.finish(job, {
       id: runId, startedAt, ...(late && { late }), ...(steps.length && { steps: steps.length }), metrics: runMetrics(ends),
-      status: failed ? "error" : cut ? "stopped" : "ok", ...(failed && { problems: [...ends.flatMap(({ state, problem }) => state === "error" && problem || []), ...cutBy] }),
+      status: errors.length || cut && !byUser ? "error" : cut ? "stopped" : "ok",
       summary: [...new Set([
-        ...errors, ...cutBy.map(inEnglish), ...said,
+        ...errors, ...(cut ? [stop.signal.reason === "incognito" ? "Solum went incognito in the middle of this run." : stoppedBy(byUser), `Finished steps: ${ends.filter(isDone).length} of ${ends.length}.`] : []), ...said,
       ])].join("\n") || ("Nothing had to be done." satisfies RunText),
     });
   }

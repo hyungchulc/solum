@@ -35,8 +35,6 @@ export interface PaletteActions {
   /** Begins it for all of Solum, or asks before it ends. */
   incognito: () => Promise<unknown> | void
   openSearch: () => void
-  /** A window with all that is found for these words, with filters, scores and the searches from before. */
-  openResults: (words: string) => void
   toggleTheme: () => Promise<unknown>
   switchLanguage: (language: SupportedLocale) => Promise<unknown>
   refresh: () => Promise<unknown>
@@ -80,12 +78,12 @@ const views = [
 ] as const
 
 const groupLabels = {
-  recent: 'Recent', views: 'Views', settings: 'Settings', chats: 'Chats', records: 'One DB records', memory: 'Memory pages', actions: 'Commands', help: 'Help', search: 'Search',
+  recent: 'Recent', views: 'Views', settings: 'Settings', chats: 'Chats', records: 'One DB records', memory: 'Memory pages', actions: 'Commands', help: 'Help',
 } satisfies Record<PaletteGroup, MessageKey>
 
 const groupOrder: Record<PaletteMode, PaletteGroup[]> = {
-  commands: ['recent', 'views', 'settings', 'actions', 'records', 'memory', 'help', 'search'],
-  goto: ['recent', 'views', 'settings', 'records', 'memory', 'help', 'search'],
+  commands: ['recent', 'views', 'settings', 'actions', 'records', 'memory', 'help'],
+  goto: ['recent', 'views', 'settings', 'records', 'memory', 'help'],
 }
 
 const perGroup = 6
@@ -288,8 +286,6 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       const pageHits = (pages ?? []).filter(hit => !seen.has(hit.path) && seen.add(hit.path)).slice(0, perGroup)
         .map(hit => pageItem({ path: hit.path, title: hit.title, detail: hit.path + (hit.excerpt && ' · ' + hit.excerpt) }))
       if (pageHits.length) add('memory', pageHits)
-      // Below what was found, so that it is never the first one.
-      if (found.size) add('search', [{ id: 'search:all', group: 'search', title: t('All results for “{query}”', { query: term }), icon: <Search />, once: true, run: () => actions.openResults(term) }])
     }
     return groupOrder[mode].filter(group => found.get(group)?.length).map(group => ({ group, items: found.get(group)! }))
     // eslint-disable-next-line react-hooks/exhaustive-deps

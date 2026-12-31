@@ -244,11 +244,3 @@ it('offers another AI only folded, once one is signed in', async () => {
   expect(title.closest('details')!.open).toBe(false)
   expect(screen.queryByRole('region', { name: 'Connect an AI' })).toBeNull()
 })
-
-it('tells how to choose another workspace folder only where solumd is started by hand', async () => {
-  const note = () => screen.queryByText(/SOLUM_WORKSPACE_DIR/, { ignore: false })
-  open(); await screen.findByRole('dialog', { name: 'Setup Wizard' }); expect(note()).toBeTruthy(); cleanup()
-  vi.stubEnv('DEV', false); vi.stubGlobal('__TAURI_INTERNALS__', {})
-  try { open(); await screen.findByRole('dialog', { name: 'Setup Wizard' }); expect(screen.getByLabelText('Workspace directory')).toBeTruthy(); expect(note()).toBeNull() }
-  finally { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs() }
-})

@@ -3,7 +3,7 @@ import { History, Pencil, Play, Plus, Square, Trash2 } from 'lucide-react'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import type { Bootstrap, OwnJob, OwnJobChat, OwnJobPreview, OwnJobSettings, SchedulerJob, SchedulerRunRecord, ToolStep } from '../api'
 import { intlLocale, useI18n, type SupportedLocale } from '../i18n'
-import { lastFailure, lateText, summaryText } from '../runText'
+import { lateText, summaryText } from '../runText'
 import { describeSchedule, readSchedule, writeSchedule, type Every } from '../schedule'
 import { useApi } from '../workspace'
 import { modelLabel, OnDeviceSwitch } from './ModelPicker'
@@ -202,7 +202,7 @@ export function OwnJobs({ jobs, models, timeZone, nextRuns, defaultModel, refres
         {one && <Facts job={one} zoneName={one.timeZone || timeZone} nextRuns={nextRuns[job.id] ? [nextRuns[job.id]] : []} models={models} chat={chats?.find(({ id }) => id === one.result.chat)} answers={one.answers}/>}
         {one?.ended && !job.enabled && <p role="status">{t(ENDED[one.ended])}</p>}
         <p className="muted">{job.lastRunAt ? t('Last run: {date}', { date: stamp(job.lastRunAt, locale) }) : t('No runs yet')}</p>
-        {job.lastStatus === 'error' && <p role="alert">{t('Last run failed.')} {lastFailure(job, locale)}</p>}
+        {job.lastStatus === 'error' && <p role="alert">{t('Last run failed.')} {job.lastSummary}</p>}
         {one && deleting === job.id && <div role="group" aria-label={t('Delete {name}', { name: job.name })} className="space-y-2"><p>{t('The job goes, and so does its history with every answer. The notes that it has made stay.')}</p>
           <div className="actions"><button type="button" className="btn" onClick={() => setDeleting(undefined)}>{t('Cancel')}</button><button type="button" className="btn danger" disabled={!!busy} onClick={() => { setDeleting(undefined); void run('delete', () => api.deleteOwnJob(one)) }}>{t('Delete')}</button></div></div>}
         {one && <div className="flex flex-wrap items-center gap-2">

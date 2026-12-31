@@ -5,7 +5,6 @@ import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { jobName } from '../i18n/jobLabels'
 import { errorText, said } from '../i18n/said'
 import { STEP_TEXTS } from '../../../../packages/core/src/texts'
-import { lastFailure } from '../runText'
 import { describeSchedule } from '../schedule'
 import { BackupEncryption } from './BackupEncryption'
 import { formatBytes } from './StoragePanel'
@@ -104,7 +103,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
         {job && <label className="flex items-center gap-2"><Toggle label={t('Back up on a schedule')} checked={job.enabled} disabled={!!busy} onChange={enabled=>void run('job',async()=>{ await api.toggleJob(JOB,enabled); await changed() })}/>
           {t('Back up on a schedule')} <span className="muted">{describeSchedule(job.schedule,locale,t)}</span></label>}
       </div>
-      {job?.lastStatus==='error' && <p role="alert">{t('Last run failed.')} {lastFailure(job,locale)}</p>}
+      {job?.lastStatus==='error' && <p role="alert">{t('Last run failed.')} {job.lastSummary}</p>}
       {done && <p role="status">{done}</p>}
       {found && (found.backups.length ? <ul className="space-y-2" aria-label={t('Backups')}>{found.backups.map(item=><li key={item.name} className="flex flex-wrap items-center gap-2">
         {'problem' in item ? <span className="flex-1 min-w-40">{item.name}<br/><span className="muted">{errorText(item.problem,item.text,locale)}</span></span> : <>
