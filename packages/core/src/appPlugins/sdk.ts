@@ -1,16 +1,17 @@
 /**
- * The contract between Solum and an app plugin, version 3. This file imports nothing, so an author can copy it.
+ * The contract between Solum and an app plugin, version 4. This file imports nothing, so an author can copy it.
  * The guide is docs/plugins.md. A plugin for the memory of Solum is something else: see docs/memory-plugins.md.
  */
 
 /**
  * Goes up when the contract gets something new, so that an older Solum can say that it is too old. A plugin names the lowest version
- * that has what it uses, and one for an older version goes on working. Version 2 added the jobs, and version 3 the key of a record.
+ * that has what it uses, and one for an older version goes on working. Version 2 added the jobs, version 3 the key of a
+ * record, and version 4 the importers, exporters and connectors.
  */
-export const PLUGIN_API_VERSION = 3;
+export const PLUGIN_API_VERSION = 4;
 
 /** What a plugin has to ask for. Its own storage, the commands and the panels need no permission. */
-export const PLUGIN_PERMISSIONS = ["records.search", "records.create", "jobs.run"] as const;
+export const PLUGIN_PERMISSIONS = ["records.search", "records.create", "jobs.run", "files.import", "records.export", "connectors.search"] as const;
 export type PluginPermission = typeof PLUGIN_PERMISSIONS[number];
 
 export interface PluginContribution {
@@ -24,6 +25,24 @@ export interface PluginJob extends PluginContribution {
   every: "hour" | "day";
   /** For "day", and only for that: when, such as "07:30", in the time zone of the scheduler. */
   at?: string;
+}
+
+/** Makes records from a file that the user picks. Needs version 4 and the permission "files.import". */
+export interface PluginImporter extends PluginContribution {
+  /** The endings of the files that it reads, such as [".csv"]. */
+  files: string[];
+}
+
+/** Makes one file from records that the user chooses. Needs version 4 and the permission "records.export". */
+export interface PluginExporter extends PluginContribution {
+  /** The ending of the file, such as ".csv". Solum puts it behind the name. */
+  file: string;
+}
+
+/** A place that the user can search and read in, and not change. Needs version 4 and the permission "connectors.search". */
+export interface PluginConnector extends PluginContribution {
+  /** The names of the servers that Solum fetches from for it, such as ["api.example.org"]. A subdomain is another name. */
+  hosts: string[];
 }
 
 /** The content of solum-plugin.json in the folder of the plugin. A field that is not listed here is refused. */
@@ -44,6 +63,9 @@ export interface PluginManifest {
     panels?: PluginContribution[];
     /** In the scheduler. */
     jobs?: PluginJob[];
+    importers?: PluginImporter[];
+    exporters?: PluginExporter[];
+    connectors?: PluginConnector[];
   };
 }
 
@@ -56,6 +78,92 @@ export interface SolumPlugin {
     action?(solum: SolumHost, event: PluginAction): PluginView | Promise<PluginView>;
   }>;
   jobs?: Record<string, (solum: SolumHost) => PluginJobResult | Promise<PluginJobResult>>;
+  /** Writes nothing: Solum shows what comes back, and makes the records itself after a yes. */
+  importers?: Record<string, (solum: SolumHost, file: PluginFile) => PluginImport | Promise<PluginImport>>;
+  exporters?: Record<string, (solum: SolumHost, records: PluginExportRecord[]) => PluginExport | Promise<PluginExport>>;
+  connectors?: Record<string, {
+    search(solum: SolumHost, question: PluginQuestion): PluginFound | Promise<PluginFound>;
+    /** The text of one that was found, by its id. */
+    read(solum: SolumHost, id: string): PluginRead | Promise<PluginRead>;
+  }>;
+}
+
+/** What the user has picked. Where it is on the computer is not told. */
+export interface PluginFile {
+  name: string;
+  bytes: Uint8Array;
+  /** The content as UTF-8. */
+  text(): string;
+}
+
+export interface PluginImport {
+  records: PluginImportRecord[];
+  /** What is in the file and makes no record, and why, for the user. */
+  leftOut?: { title: string; reason: string }[];
+}
+
+export interface PluginImportRecord {
+  /** What this one is called in its source, and the same each time. By it, a second import knows it again. It is one name with the `key` of `records.create`. */
+  id: string;
+  type: "task" | "note";
+  title: string;
+  body?: string;
+  tags?: string[];
+  dueAt?: string;
+  /** Only for a task. */
+  done?: boolean;
+}
+
+/** A whole record, without its files and other details. */
+export interface PluginExportRecord {
+  id: string;
+  type: PluginRecordType;
+  title: string;
+  body: string;
+  tags: string[];
+  status: "inbox" | "todo" | "in_progress" | "done" | "archived";
+  priority: "low" | "medium" | "high";
+  dueAt?: string;
+  startAt?: string;
+  endAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** The name without its ending, and the content as a text or in base64. */
+export type PluginExport = { name: string; text: string } | { name: string; base64: string };
+
+export interface PluginQuestion {
+  /** Can be empty, for the newest. */
+  query: string;
+  /** Times in UTC, when only what is from then on, or from before then, is wanted. */
+  since?: string;
+  until?: string;
+  /** More than these are not taken. */
+  limit: number;
+}
+
+export interface PluginFound {
+  items: PluginFoundItem[];
+  more?: boolean;
+}
+
+export interface PluginFoundItem {
+  id: string;
+  title: string;
+  /** Short facts, such as who has written it. */
+  about?: string[];
+  /** A time in UTC, or a day. */
+  at?: string;
+  /** Where the user can look at it. Only https, and only on one of the `hosts`. */
+  link?: string;
+  /** The first words, or the part that fits. */
+  text?: string;
+}
+
+export interface PluginRead {
+  text: string;
+  more?: boolean;
 }
 
 /** What a command leaves the user with. */
@@ -97,8 +205,8 @@ export type PluginRecordType = "task" | "note" | "event" | "project" | "artifact
 export type PluginJson = string | number | boolean | null | PluginJson[] | { [key: string]: PluginJson };
 
 /**
- * What Solum does for a plugin, and only while it works on something that Solum has asked it for: a command, a panel or a job. Each of
- * these fails with an error whose `code` is "not_allowed", "too_much" or "invalid".
+ * What Solum does for a plugin, and only while it works on something that Solum has asked it for: a command, a panel, a job and so on.
+ * Each of these fails with an error whose `code` is "not_allowed", "too_much" or "invalid", and `fetch` also with "unreachable".
  */
 export interface SolumHost {
   /** The version that the manifest names. */
@@ -121,6 +229,19 @@ export interface SolumHost {
     delete(key: string): Promise<void>;
     keys(): Promise<string[]>;
   };
+  /**
+   * Gets a page or an answer from one of the `hosts` of a connector, with https and GET, and only while that connector is asked. Solum
+   * sends no name or password along and follows no redirect: `location` says where it leads. Needs version 4 and "connectors.search".
+   */
+  fetch(url: string, options?: { accept?: string }): Promise<PluginFetched>;
+}
+
+export interface PluginFetched {
+  status: number;
+  /** Such as "application/json". */
+  type: string;
+  text: string;
+  location?: string;
 }
 
 export interface PluginRecordMade {
@@ -139,7 +260,7 @@ export interface PluginRecordHit {
   at: string;
 }
 
-export type PluginRefusal = "not_allowed" | "too_much" | "invalid";
+export type PluginRefusal = "not_allowed" | "too_much" | "invalid" | "unreachable";
 
 /**
  * What the Node that runs a plugin may not be able to keep it from. Without everything else that docs/plugins.md lists, no plugin runs.
@@ -166,6 +287,11 @@ export const PLUGIN_LIMITS = {
   created: 20,
   /** Of a record, in characters. */
   recordKey: 200,
+  /** Of the file that an importer gets or an exporter gives, and of what an importer gives or an exporter gets as a message. */
+  fileBytes: 5 * 1024 * 1024, fileMessageBytes: 8 * 1024 * 1024,
+  imported: 1000, exported: 2000,
+  /** Of a connector: what one search gives, and what it can fetch for one question. */
+  found: 20, readLength: 50_000, fetches: 5, fetchBytes: 1024 * 1024,
   /** What the user has looked at waits this long for the yes. */
   lookMs: 30 * 60_000,
   storageKeys: 100, storageKeyLength: 100, storageBytes: 256 * 1024,

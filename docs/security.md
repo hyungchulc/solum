@@ -7,7 +7,7 @@ What Solum protects, how, and what it does not protect against. Checked against 
 | Caller | How Solum knows | What it may do |
 | --- | --- | --- |
 | The user, in the app | REST calls under `/api` | Everything. Deleting, approving memory, and adding or changing a plugin are written to the audit log. |
-| An agent | `/mcp` over HTTP, or the stdio program | Read records; and read memory pages, or propose changes to them, only after the user's yes for that agent and within what it covers ([below](#which-agent-may-read-the-memory)). After a yes of the user for exactly that, each time: add a record, run a Solum job now, change appearance. Everything else is denied and written to the audit log. With the strict setting of the execution gate, only reading and proposing memory are left. |
+| An agent | `/mcp` over HTTP, or the stdio program | Read records, without [what the user excludes](#what-the-user-excludes); and read memory pages, or propose changes to them, only after the user's yes for that agent and within what it covers ([below](#which-agent-may-read-the-memory)). After a yes of the user for exactly that, each time: add a record, run a Solum job now, change appearance. Everything else is denied and written to the audit log. With the strict setting of the execution gate, only reading and proposing memory are left. |
 | An agent in the cloud | The inbox for agents, a port of its own with a token for each agent | Take the tasks that the user left for it, say how it goes and answer; and read Memory Forest pages, or propose a change that waits for the user's approval, only while the user has allowed Memory Forest access for that agent, within the scope it was given (#524); and use a connection such as Gmail, only to read, while the user has allowed that connection for that agent (#521). Nothing else of Solum is on that port. See [below](#the-inbox-for-agents-in-the-cloud). |
 | A paired device of the user | A port of its own, off by default, with a token for each device after a yes on this computer | Write a quick note, see what is due today and in the next two weeks, check a task of today off, send photos, spoken notes and files, ask in the Home chat and answer its questions, and read and change the records of the kinds and tags that the user chose for it, whichever of these the user allowed. Nothing else is on that port. See [below](#the-users-own-devices). |
 | A website | The browser sends its `Origin`, or `Sec-Fetch-Site` where it knows it | Nothing, with the limit for old browsers below. |
@@ -26,6 +26,31 @@ An agent can ask to hear of changes (`subscriptions/listen` of MCP 2026-07-28, `
 - **Cancelling.** Over HTTP, closing the connection cancels a request of 2026-07-28, and over stdio `notifications/cancelled` does. One that has not begun is not carried out. A tool that has begun to change something is finished.
 
 `settings_get` gives an agent the settings without the names, words and apps that the user keeps from models. It says how many there are. What an agent reads goes to the model behind it, so the lists themselves would tell what they are there to keep.
+
+### What the user excludes
+
+What the user excludes by a word or an app under Privacy does not go to an agent. That goes by what is excluded **now**, so it also holds for what was saved before. Until this rule, an agent over MCP got transcripts, captures, records and memory pages with all of it. The code is `packages/daemon/src/agentView.ts`, and it is one place for MCP and the inbox:
+
+- **Captures and frames of the timeline:** nothing of one whose app, site, title or text is excluded.
+- **Records and meetings:** nothing of one whose title, tags or properties have an excluded word, or that is from an excluded app. Of the text of any other, not the lines with such a word, and not the next line that has something in it. A heading with such a word stands for all that is under it. The same goes for the summary and the transcript of `meeting_read`, and for the lines of `timeline_lines`, each of which is also a record.
+- **Memory pages:** the same lines, over `memory_read` and as a resource. A page with the word in its path gives no text. Hits and dated entries on such lines are left out.
+- **The runs of Solum's jobs:** the same lines, because the brief names what was due.
+- **Connected services through the inbox**, such as Gmail: a mail, an event or a contact with such a word stays here as a whole. Of a document or a table, only the lines do.
+
+An agent hears that something was kept back, never what. `keptBack` stands in the answer, and “(kept back by the user)” in place of a line, so that the others keep their numbers. The number of records in an answer does not count what was kept back. When more than 2,000 records match, `more` stands there instead of a number.
+
+**A search does not even say that something was kept back**, and neither do a tag, the subject of a timeline and a search in a connected service. The agent has chosen the words there, so it could try one after the other and learn what is on the lines that it does not get. The descriptions of the tools say so instead.
+
+An agent cannot replace a memory page of which it gets only a part, because the rest would be lost. It can propose to add to it. For the same reason it cannot replace the notes of such an event, and an event that is kept back does not exist for it.
+
+What this does not do:
+
+- It finds the words of the user's list. A code that nobody announced, a word that was misheard, or a summary that says the same in other words goes out.
+- The score of a hit in `db_search` weighs a word by all records, so it can hint at how common a word is.
+- Of the dated entries of a connected Agent Memory Forest, only the entries themselves are looked at, not the lines above them, because each page would start its program.
+- A task that the user writes for an agent, or gives it with a yes, goes out as it is written.
+- A [paired device](#the-users-own-devices) is the user's own, and no model is behind it. It gets titles of tasks and events as the app shows them.
+- A program that reads the files of the workspace or uses `/api` is not held up by this. See [known limits](#known-limits).
 
 An agent cannot claim more: what it says about its own provenance is ignored, and its calls always count as `agent_service`.
 
@@ -152,6 +177,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - `properties.secretsRemoved` of a capture says how many were taken out, and so does the report of an import. Which ones, of what kind and where is written nowhere, also not in the audit log. The id of a capture is not made from a text with a secret in it, because it could be used to try passwords on.
 - `privacy.scrubCaptures` (on) is the switch. It is read again for each capture. What is stored already is not looked through when it changes. Another import of the same Reprise library brings the captures that it finds again to the state of the switch, in both directions, with their pages in memory. Captures that the user has edited, those from a JSONL file, the history of records, the trash and backups stay as they are.
 - Records, notes and chats that the user writes and meetings with their transcripts, also those from Reprise, are not changed.
+- Full-size pictures of old screens come out of the movies of Reprise only after the user has seen how much they are, and never beyond that size. The app or the page that a picture is of is checked against the exclusions again before it is stored. For the time that a movie is read, a copy without encryption lies in `.reprise-import` of the workspace (0700, file 0600); it goes right after, or at the next start after a crash. The recovery key is in memory only.
 - A sample or a decrypted library that is being imported lies in the workspace as it came, with mode 600, until the import ends. After a crash, solumd removes it at its next start.
 - `privacy.skipSecureFields` (on) leaves out a capture whole unless the native side says that no password field was active, before anything is acquired and again before it is stored. Only a number of how often that happened is kept (`capture.skippedSecureFields`), without a time, an app or a title. Core does not look for password fields itself, and nothing native calls it in this build. What the native side has to send is in [native capture](native-capture-ingest.md). An app that draws its own field and does not tell the system is not noticed, and a terminal with "Secure Keyboard Entry" switched on counts as a password field all the time.
 

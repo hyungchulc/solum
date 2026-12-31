@@ -2366,6 +2366,7 @@ const TASK_PROPOSED: Record<Language, string> = {
   "pt-BR": "Criei uma proposta de tarefa em Tasks. Nenhum executor começou ainda. Antes de executar, revise e aprove o conteúdo exato e os destinatários.",
   fr: "Une proposition de tâche a été créée dans Tasks. Aucun exécutant n’a encore commencé. Avant de l’exécuter, vérifiez et approuvez le contenu exact et les destinataires.",
   de: "In Tasks gibt es jetzt einen Aufgabenvorschlag. Noch hat kein Worker angefangen. Prüfe und genehmige vor dem Ausführen die genauen Inhalte und Empfänger.",
+  sv: "Nu finns ett uppgiftsförslag i Tasks. Ingen utförare har börjat än. Granska och godkänn exakt vad varje utförare får och vart det skickas innan du kör det.",
 };
 
 /** A model has put the message into a private project, so from now on it is private like the others in there. */
@@ -2671,7 +2672,8 @@ async function switchChannel(call: RouteCall) {
   if (records !== undefined) {
     if (on !== undefined) throw new InputError("Change one thing at a time: enabled or records.");
     authorizeUserAction(ctx, "settings_change", `${records ? "let" : "stop"} the chat of ${id} read records`);
-    ctx.channels.setRecords(id, records, chat);
+    // `with` are the chats that the user saw beside this switch, because those that they have put together have one.
+    ctx.channels.setRecords(id, records, chat, optStrings(body, "with"));
     return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
   }
   if (on === undefined) throw new InputError("enabled must be true or false.");
@@ -2686,6 +2688,21 @@ async function disconnectChannel(call: RouteCall) {
   authorizeUserAction(ctx, "settings_change", `disconnect the chat of ${id}`);
   await ctx.channels.disconnect(id, chat);
   return { disconnected: id };
+}
+
+/** The user says that they are the one person in these chats, also of different messengers. `chats` are all that they saw, and `records` is the one switch. */
+function joinChats({ ctx, body }: RouteCall) {
+  const chats = optStrings(body, "chats") ?? [], records = optBoolean(body, "records");
+  if (records === undefined) throw new InputError("records must be true or false.");
+  authorizeUserAction(ctx, "settings_change", `put ${chats.length} chats together as one person${records ? " that may read records" : ""}`);
+  ctx.channels.join(chats, records);
+  return { channels: channelStatus(ctx) };
+}
+
+function partChats({ ctx, params }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", "take a chat out of those that are together");
+  if (!ctx.channels.part(params[0]!)) throw new HttpError(404, "Connected chat not found.");
+  return { channels: channelStatus(ctx) };
 }
 
 /** A no to somebody who has written. Nothing goes out, and Solum does not ask about them again. */
@@ -2992,6 +3009,17 @@ function startRepriseImport({ ctx, body }: RouteCall) {
   assertNotIncognito(ctx.db);
   const request = { sourcePath: repriseSource(body), recoveryKey: optString(body, "recoveryKey"), withFiles: optBoolean(body, "withFiles") ?? false };
   return { import: ctx.repriseImport.start(request, repriseMigration(ctx, optEnum(body, "language", LANGUAGES))) };
+}
+
+/** For the full-size pictures that Reprise has moved into movies. Both unseal movies for a while, so neither in incognito. */
+function framesRequest({ ctx, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
+  return { sourcePath: repriseSource(body), recoveryKey: optString(body, "recoveryKey"), rules: () => exclusionRules(ctx.db) };
+}
+async function startRepriseFrames(call: RouteCall) {
+  const { atMost } = call.body;
+  if (typeof atMost !== "number" || !Number.isSafeInteger(atMost) || atMost <= 0) throw new InputError("atMost must be the number of bytes that was shown.");
+  return { import: await call.ctx.repriseImport.startFrames({ ...framesRequest(call), atMost }) };
 }
 
 /** What a sample is in until it is read, as it came. */
@@ -3528,6 +3556,48 @@ function removeAppPlugin({ ctx, params }: RouteCall) {
   return { removed: ctx.appPlugins.remove(id) };
 }
 
+/** What a file would add. Only the content goes to the plugin, and nothing is written. */
+async function previewPluginImport(call: RouteCall) {
+  const { ctx, params, body } = call;
+  requirePluginWorkspace(call);
+  return { preview: found(await ctx.appPlugins.previewImport(params[0]!, params[1]!, { name: reqString(body, "name"), bytes: decodeBase64(body.contentBase64) }), "Importer") };
+}
+
+function writePluginImport(call: RouteCall) {
+  const { ctx, params, body } = call, { id } = found(ctx.appPlugins.get(params[0]!), "Plugin"), receipt = reqString(body, "receipt");
+  requirePluginWorkspace(call);
+  authorizeUserAction(ctx, "create_record", `the records of a file, read by the app plugin ${id}`);
+  return { plugin: ctx.appPlugins.writeImport(id, receipt) };
+}
+
+function undoPluginImport(call: RouteCall) {
+  const { ctx, params } = call, { id } = found(ctx.appPlugins.get(params[0]!), "Plugin");
+  requirePluginWorkspace(call);
+  authorizeUserAction(ctx, "delete_record", `what the last import with the app plugin ${id} has made`);
+  return { ...found(ctx.appPlugins.undoImport(id), "Import"), plugin: found(ctx.appPlugins.get(id), "Plugin") };
+}
+
+/** The file goes to the app, and only the user saves it. */
+async function exportWithPlugin(call: RouteCall) {
+  const { ctx, params, body } = call, ids = optStrings(body, "ids");
+  requirePluginWorkspace(call);
+  if (!ids?.length) throw new InputError("ids must be a list of record ids.");
+  const { bytes, ...file } = found(await ctx.appPlugins.exportRecords(params[0]!, params[1]!, ids), "Exporter");
+  return { file: { ...file, contentBase64: bytes.toString("base64") } };
+}
+
+async function searchPluginConnector(call: RouteCall) {
+  const { ctx, params, body } = call;
+  requirePluginWorkspace(call);
+  return { hits: found(await ctx.appPlugins.searchConnector(params[0]!, params[1]!, { query: (optString(body, "query") ?? "").trim() }), "Connector") };
+}
+
+async function readPluginConnector(call: RouteCall) {
+  const { ctx, params, body } = call;
+  requirePluginWorkspace(call);
+  return { read: found(await ctx.appPlugins.readConnector(params[0]!, params[1]!, reqString(body, "item")), "Connector") };
+}
+
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
   workspaceDir: ctx.workspaceDir, port: ctx.port, signal, filesystem: () => ctx.workspaceFilesystem,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind), paused: () => isPausedForSpace(ctx.db) },
@@ -3674,6 +3744,12 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/app-plugins/:id", startsPrograms(changeAppPlugin)),
   route("DELETE", "/api/app-plugins/:id", removeAppPlugin),
   route("POST", "/api/app-plugins/:id/commands/:command", startsPrograms(async ({ ctx, params }) => found(await ctx.appPlugins.runCommand(params[0]!, params[1]!), "Command"))),
+  route("POST", "/api/app-plugins/:id/importers/:importer", startsPrograms(previewPluginImport)),
+  route("POST", "/api/app-plugins/:id/import", startsPrograms(writePluginImport)),
+  route("POST", "/api/app-plugins/:id/import/undo", startsPrograms(undoPluginImport)),
+  route("POST", "/api/app-plugins/:id/exporters/:exporter", startsPrograms(exportWithPlugin)),
+  route("POST", "/api/app-plugins/:id/connectors/:connector/search", startsPrograms(searchPluginConnector)),
+  route("POST", "/api/app-plugins/:id/connectors/:connector/read", startsPrograms(readPluginConnector)),
   route("POST", "/api/app-plugins/:id/panels/:panel", startsPrograms(async ({ ctx, params, body }) => ({
     view: found(await ctx.appPlugins.openPanel(params[0]!, params[1]!, body.action === undefined ? undefined : { id: body.action, values: body.values }), "Panel"),
   }))),
@@ -4002,6 +4078,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/versions/forget", forgetPageVersions),
   route("GET", "/api/memory/pages/deleted", startsPrograms(({ ctx, query }) => deletedPages(ctx.memoryHub, reqString(query, "instance")))),
   route("POST", "/api/memory/pages/delete", deleteMemoryPage),
+  route("POST", "/api/channels/together", joinChats),
+  route("DELETE", "/api/channels/together/:chat", partChats),
   route("POST", "/api/channels/:id/chats", listChats),
   route("POST", "/api/channels/:id", connectChannel),
   route("PATCH", "/api/channels/:id", switchChannel),
@@ -4134,6 +4212,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/reprise/import", startRepriseImport),
   // It only looks: nothing is stored, and no key goes along.
   route("POST", "/api/reprise/size", async ({ ctx, body, signal }) => ({ size: await measureRepriseLibrary({ source: repriseSource(body), db: ctx.db, signal }) })),
+  route("GET", "/api/reprise/frames", ({ ctx }) => ({ frames: ctx.repriseImport.frames() })),
+  route("POST", "/api/reprise/frames/size", startsPrograms(async (call) => ({ size: await call.ctx.repriseImport.lookAtFrames({ ...framesRequest(call), signal: call.signal }) }))),
+  route("POST", "/api/reprise/frames", startsPrograms(startRepriseFrames)),
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
   route("POST", "/api/task-runs", managedTask((task,{body})=>task.admit(body))),
   route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
