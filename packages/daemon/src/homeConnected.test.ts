@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { runnable } from "../../../scripts/testing/stand-in.mjs";
 import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,14 +50,13 @@ const sent = (): Sent[] => existsSync(join(dir, "log")) ? JSON.parse(readFileSyn
 /** A stand-in for a model: says these one after another and keeps what it was sent. */
 function script(...replies: (object | string)[]) {
   rmSync(join(dir, "log"), { force: true });
-  writeFileSync(join(dir, "claude"), `#!${process.execPath}
+  runnable(join(dir, "claude"), `#!${process.execPath}
 const fs=require("node:fs"),log=${JSON.stringify(join(dir, "log"))},replies=${JSON.stringify(replies)};
 if(["auth","login"].includes(process.argv[2]))process.exit(0);
 const calls=fs.existsSync(log)?JSON.parse(fs.readFileSync(log,"utf8")):[];
 calls.push({prompt:fs.readFileSync(0,"utf8"),system:fs.readFileSync("instructions.txt","utf8")});fs.writeFileSync(log,JSON.stringify(calls));
 const reply=replies[calls.length-1]??"UNEXPECTED";
 console.log(JSON.stringify({type:"result",is_error:false,result:typeof reply==="string"?reply:JSON.stringify(reply)}));`);
-  chmodSync(join(dir, "claude"), 0o755);
 }
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey }) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) });
