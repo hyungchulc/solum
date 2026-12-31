@@ -35,6 +35,8 @@ const EARLIER_GRACE: Duration = Duration::from_secs(6);
 // This is how long solumd may say nothing new, not how long the start may take.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_REQUESTS: usize = 16;
+/// More than any window has open. A page that asks without end is held up here.
+const MAX_WAITING: usize = 512;
 const MAX_CANCELLED: usize = 64;
 const MAX_MEDIA: usize = 4;
 #[cfg(target_os = "macos")]
@@ -174,7 +176,15 @@ struct Active {
 #[derive(Default)]
 struct Requests {
     active: Mutex<Active>,
+    turns: Turns,
     media: AtomicUsize,
+}
+/// How many go to solumd at once. The others wait here for their turn, as they do in a browser.
+struct Turns(tokio::sync::Semaphore);
+impl Default for Turns {
+    fn default() -> Self {
+        Self(tokio::sync::Semaphore::new(MAX_REQUESTS))
+    }
 }
 struct Lease {
     owner: Arc<Requests>,
@@ -208,7 +218,7 @@ impl Requests {
         if active.closed || active.early.iter().any(|(old, _)| old == &key) {
             return Err("The native request was stopped.");
         }
-        if active.live.len() >= MAX_REQUESTS || active.live.contains_key(&key) {
+        if active.live.len() >= MAX_WAITING || active.live.contains_key(&key) {
             return Err("Too many native requests.");
         }
         let (handle, reg) = AbortHandle::new_pair();
@@ -220,6 +230,11 @@ impl Requests {
             },
             reg,
         ))
+    }
+    async fn in_turn<T>(&self, work: impl std::future::Future<Output = T>) -> T {
+        // It is never closed.
+        let _turn = self.turns.0.acquire().await;
+        work.await
     }
     fn cancel(&self, key: RequestKey) {
         let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
@@ -1664,10 +1679,13 @@ pub async fn managed_daemon_request(
         workspace: request.workspace,
         confirmed: request.confirmed.unwrap_or(false),
     };
-    let reply = Abortable::new(transport::request(connection, input), reg)
-        .await
-        .map_err(|_| "The native request was stopped. Whether it finished is unknown.".to_owned())?
-        .map_err(|e| e.message().to_owned())?;
+    let reply = Abortable::new(
+        host.requests.in_turn(transport::request(connection, input)),
+        reg,
+    )
+    .await
+    .map_err(|_| "The native request was stopped. Whether it finished is unknown.".to_owned())?
+    .map_err(|e| e.message().to_owned())?;
     let body =
         String::from_utf8(reply.body).map_err(|_| "Invalid daemon response text.".to_owned())?;
     Ok(NativeReply {
@@ -2389,6 +2407,43 @@ mod tests {
         ));
         assert!(host.connection().is_err());
         assert!(host.close().is_none());
+    }
+    #[test]
+    fn more_requests_than_go_at_once_wait_for_their_turn() {
+        let requests = Arc::new(Requests::default());
+        let key = |number: usize| RequestKey {
+            window: "main".into(),
+            id: number.to_string(),
+        };
+        let open = Arc::new(tokio::sync::Semaphore::new(0));
+        let (began, seen) = std::sync::mpsc::channel();
+        let all: Vec<_> = (0..MAX_REQUESTS + 4)
+            .map(|number| {
+                let (lease, reg) = requests.begin(key(number)).unwrap();
+                let (requests, open, began) = (requests.clone(), open.clone(), began.clone());
+                tauri::async_runtime::spawn(async move {
+                    let _lease = lease;
+                    let work = requests.in_turn(async {
+                        began.send(number).unwrap();
+                        let _ = open.acquire().await.unwrap();
+                    });
+                    Abortable::new(work, reg).await.is_ok()
+                })
+            })
+            .collect();
+        let wait = Duration::from_secs(5);
+        for _ in 0..MAX_REQUESTS {
+            seen.recv_timeout(wait).unwrap();
+        }
+        assert!(seen.recv_timeout(Duration::from_millis(100)).is_err());
+        open.add_permits(1);
+        for _ in 0..4 {
+            seen.recv_timeout(wait).unwrap();
+        }
+        for one in all {
+            assert!(tauri::async_runtime::block_on(one).unwrap());
+        }
+        assert!(requests.active.lock().unwrap().live.is_empty());
     }
     #[test]
     fn cancellation_is_window_bound_and_early_cancel_is_consumed() {
