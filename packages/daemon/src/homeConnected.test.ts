@@ -458,6 +458,11 @@ it("gives a plugin no word that is private: not of a question that stays here, o
   const connected = new HomeConnected(ctx, false, SIGNAL(), false, "What about 듄은, 7?");
   expect(await look(connected, books("dune"), books("desert planet"), search("apple_mail", "offer"), books("4711"), books("4 7 1 1"), books("듄 7"))).toMatchObject(["answered", "answered", "answered", "unused", "unused", "answered"].map((outcome) => ({ outcome })));
 
+  // Nor after the user has said where they are.
+  const there = new HomeConnected(ctx, false, SIGNAL(), false, "A library near me?");
+  there.placeKnown = true;
+  expect(await look(there, books("library 37.57 126.98"), books("library near"))).toMatchObject([{ outcome: "unused" }, { outcome: "answered" }]);
+
   beginIncognito(ctx.db, true);
   expect(new HomeConnected(ctx, false, SIGNAL()).list).toEqual([]);
 }, 60_000);

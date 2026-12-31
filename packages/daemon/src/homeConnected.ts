@@ -281,6 +281,8 @@ const linesOf = (person: FoundAppleContact, want: readonly Want[]) => WANTS.flat
 export class HomeConnected {
   readonly sources: readonly ConnectedSource[];
   readonly held: Held[] = [];
+  /** The model has where the user is, so no plugin gets words of its own any more. */
+  placeKnown = false;
   private readonly db: OneDb;
 
   /**
@@ -330,7 +332,7 @@ export class HomeConnected {
     if (source.signedOut) return unused(SIGNED_OUT, { looked: [{ place, found: null, why: "signed_out" }] });
     if (source.online && hasExcludedWords(this.db, query)) return unused("The query has words that the user excludes, so the service did not get it. Nothing was looked for.", { looked: [{ ...at, found: null }] });
     // What was read can be private, or can ask for this search. A server of somebody else is no place for its words.
-    if (plugin && (read || this.held.some((held) => held.source.look !== source.look)) && !isOf(query, this.message)) return unused("Something was read in this turn already, so this plugin gets only words that the user has written in this message. Nothing was looked for. Ask with such words, or answer without it.");
+    if (plugin && (read || this.placeKnown || this.held.some((held) => held.source.look !== source.look)) && !isOf(query, this.message)) return unused("Something of the user is known in this turn already, so this plugin gets only words that the user has written in this message. Nothing was looked for. Ask with such words, or answer without it.");
     if (this.held.length >= MOST) return unused("This turn can take no more sources.");
     if (!this.may(source)) throw stopped();
     let found: Found;
