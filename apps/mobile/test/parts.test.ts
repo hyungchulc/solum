@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
+import { resolveLocale } from "../../desktop/src/i18n";
 import { en } from "../../desktop/src/i18n/locales/en";
 import { readCode } from "../src/phone/code";
 import { dayIn, dueListOf, isOfToday, timeOf, type DueList } from "../src/phone/due";
@@ -68,6 +69,16 @@ describe("a request", () => {
       await vi.advanceTimersByTimeAsync(20_000);
       expect(await asked).toBeInstanceOf(Unreachable);
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe("the language of the phone", () => {
+  it("is found by an engine that has no Intl.Locale, as Hermes, as by one that has it", () => {
+    const tags = [["ko-KR"], ["ko"], ["ja-JP"], ["zh-Hant-TW"], ["zh-TW"], ["zh-Hans-CN"], ["zh-CN"], ["zh"], ["zh-Hans-HK"], ["zh-HK"], ["pt-PT"], ["de-AT"], ["sv-SE", "ko-KR"], ["sv-SE"], ["en-GB"], []];
+    const found = () => tags.map((all) => resolveLocale("system", all)), usual = found();
+    expect(usual).toEqual(["ko", "ko", "ja", "zh-Hant", "zh-Hant", "zh-Hans", "zh-Hans", "zh-Hans", "zh-Hans", "zh-Hant", "pt-BR", "de", "ko", "en", "en", "en"]);
+    vi.stubGlobal("Intl", { ...Object.fromEntries(Object.getOwnPropertyNames(Intl).map((name) => [name, (Intl as unknown as Record<string, unknown>)[name]])), Locale: undefined });
+    try { expect(found()).toEqual(usual); } finally { vi.unstubAllGlobals(); }
   });
 });
 
