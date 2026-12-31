@@ -38,18 +38,18 @@ export function parseHomeReadCall(text:string):ReadCall|null {
     if(obj.layer!==undefined&&!MEMORY_LAYERS.some(layer=>layer===obj.layer))return null;
     return {tool:obj.tool,query:obj.query.trim(),...(obj.layer!==undefined&&{layer:obj.layer as MemoryLayer})};
   }
-  if(obj.tool!=="search_records"||!Object.keys(obj).every(x=>["tool","query","type","app","since","until"].includes(x)))return null;
-  if(obj.type!==undefined&&!TYPES.some(x=>x===obj.type)||obj.app!==undefined&&(typeof obj.app!=="string"||!obj.app.trim()||obj.app.length>100)||obj.since!==undefined&&!safeDay(obj.since)||obj.until!==undefined&&!safeDay(obj.until))return null;
+  if(obj.tool!=="search_records"||!Object.keys(obj).every(x=>["tool","query","type","app","since","until","state"].includes(x)))return null;
+  if(obj.type!==undefined&&!TYPES.some(x=>x===obj.type)||obj.app!==undefined&&(typeof obj.app!=="string"||!obj.app.trim()||obj.app.length>100)||obj.since!==undefined&&!safeDay(obj.since)||obj.until!==undefined&&!safeDay(obj.until)||obj.state!==undefined&&obj.state!=="open"&&obj.state!=="finished")return null;
   if(typeof obj.since==="string"&&typeof obj.until==="string"&&obj.since>obj.until)return null;
-  const {app,since,until}=obj as RecordSearchFilters;
-  if(!obj.query.trim()&&!obj.type&&!app&&!since&&!until)return null;
+  const {app,since,until,state}=obj as RecordSearchFilters;
+  if(!obj.query.trim()&&!obj.type&&!app&&!since&&!until&&!state)return null;
   const meeting=obj.type==="meeting"?true:undefined, type=meeting?"event":obj.type as RecordSearchFilters["type"];
-  return {tool:obj.tool,query:obj.query.trim(),filters:{type,app,since,until,meeting}};
+  return {tool:obj.tool,query:obj.query.trim(),filters:{type,app,since,until,meeting,state}};
 }
 const RULES=`Choose read-only workspace tools only when they help answer this explicit Home question.
 Reply only with JSON, one of:
 ${WIDE_RULES}
-{"tool":"search_records","query":"short words records contain","type":"capture","app":"optional app","since":"YYYY-MM-DD","until":"YYYY-MM-DD"}
+{"tool":"search_records","query":"short words records contain","type":"capture","app":"optional app","since":"YYYY-MM-DD","until":"YYYY-MM-DD","state":"open"}
 {"tool":"search_memory","query":"short relevant words or YYYY-MM-DD","layer":"daily"}
 {"tool":"read_memory","source":"M1"}
 {"tool":"create_dashboard"}
@@ -62,7 +62,7 @@ Only emit {"tool":"consider_save_note"} with no other fields if capabilities.sav
 Only emit {"tool":"consider_change"} with no other fields if capabilities.changeRecords is true and the current direct user message itself clearly asks to add one task or one calendar event to their own list, or to change the status or the date of one. A task that the user does themselves again and again, such as paying the rent each month, is one too, and not a job. It is not for work that somebody else should do. The host decides that from the current message alone and shows its own receipt. Never claim that something was added, changed or deleted.
 ${CONSIDER_WIDGET_RULE}
 Only request search_web if the capability is explicitly enabled, before any private workspace read, and the user needs web information. No model-generated query is sent; only the user's eligible words go to the separate web tool.
-Only create_dashboard when the user explicitly asks to create a workspace dashboard, before any read tool. It takes no wish and always draws the same overview of tasks, projects and events, so use consider_widget when the user says what it should show. All filters are optional. Use type "meeting" for actual meeting event records; capture for screen timeline. An empty query requires a specific type, app or date filter. Sources are separate stores, not interchangeable:
+Only create_dashboard when the user explicitly asks to create a workspace dashboard, before any read tool. It takes no wish and always draws the same overview of tasks, projects and events, so use consider_widget when the user says what it should show. All filters are optional. Use type "meeting" for actual meeting event records; capture for screen timeline. An empty query requires a specific type, app, date or state filter. state "open" leaves out what is done or archived, and "finished" keeps only that: use "open" when the question asks what is still to do. Sources are separate stores, not interchangeable:
 - search_records searches One DB notes, tasks, timeline captures and meeting event records including saved transcript text. A One DB note with a matching title is not proof of the contents of a memory page.
 - search_memory searches the currently active registered memory system, not One DB. Memory Forest has daily journals (layer daily), short-term (stm), medium-term (mtm), long-term (ltm), and extra-long-term (xltm) pages; LLM Wiki has wiki and migrated pages. Optional layer restricts the memory search. For a specific daily journal, use its title and/or date in the query and layer daily; verify the returned logical path/date.
 - A search hit [M#] is only the matching excerpt, possibly just a heading. If it does not contain the requested content, use read_memory with that returned M# to obtain bounded neighboring lines of the same authorized page. Never supply a path or use read_memory for an R#.

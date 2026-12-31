@@ -114,7 +114,7 @@ describe("a run", () => {
     at("2026-12-30T23:00:20Z");
     expect(await engine.runDue(hub)).toMatchObject([{ status: "ok" }]);
     const [prompt] = asked();
-    expect(prompt).toContain('"title":"Dentist","status":"inbox","starts":"2026-12-31 15:00","lastRead":"2026-12-29 08:00"');
+    expect(prompt).toContain('"title":"Dentist","facts":"status: open, starts 2026-12-31 15:00 (Asia/Seoul, UTC+09:00)","lastRead":"2026-12-29 08:00"');
     expect(prompt!.split('"lastRead"').length).toBe(2);
     expect(prompt).toContain(LAST_READ_NOTE);
     await calendars.close();
@@ -137,7 +137,7 @@ describe("a run", () => {
     const [prompt] = asked();
     expect(prompt).toContain("Thursday, 2026-12-31 08:00 (Asia/Seoul)");
     expect(prompt).toContain("Sort my plans for today.");
-    expect(prompt).toContain('"title":"Dentist","status":"inbox","starts":"2026-12-31 15:00"');
+    expect(prompt).toContain('"title":"Dentist","facts":"status: open, starts 2026-12-31 15:00 (Asia/Seoul, UTC+09:00)"');
     expect(prompt).toContain('"title":"Pay the rent"');
     for (const text of ["SEEN ON THE SCREEN", "12345"]) expect(prompt).not.toContain(text);
     expect(prompt!.indexOf("In two weeks")).toBeGreaterThan(prompt!.indexOf("Changed since"));

@@ -46,6 +46,8 @@ export interface RecordSearchFilters {
   captures?: false;
   /** The app a capture came from. */
   app?: string;
+  /** Only records still open, or only those done or archived, so that finished ones do not use up the sources of a question about what waits. */
+  state?: "open" | "finished";
   since?: string;
   until?: string;
 }
@@ -94,7 +96,7 @@ const toSaved = (row: Row): SavedSearch => ({
 
 const SAVED = "SELECT s.*, (SELECT COUNT(*) FROM saved_search_hits h WHERE h.search_id = s.id) AS hit_count FROM saved_searches s";
 
-function conditions({ type, captures, app, since, until, meeting }: RecordSearchFilters) {
+function conditions({ type, captures, app, since, until, meeting, state }: RecordSearchFilters) {
   const clauses: string[] = [];
   const params: SQLInputValue[] = [];
   const filter = (clause: string, value: SQLInputValue | undefined) => {
@@ -105,6 +107,7 @@ function conditions({ type, captures, app, since, until, meeting }: RecordSearch
   filter("r.type = ?", type);
   filter("json_extract(r.properties, '$.kind') = ?",meeting?"meeting":undefined);
   if (captures === false) clauses.push("r.type <> 'capture'");
+  if (state) clauses.push(state === "open" ? "r.status NOT IN ('done', 'archived')" : "r.status IN ('done', 'archived')");
   // The system can give the name of an app in parts of letters, where a person or a model writes whole ones.
   if (app !== undefined) {
     clauses.push("lower(json_extract(r.properties, '$.appName')) IN (lower(?), lower(?))");
@@ -214,7 +217,7 @@ export class RecordSearch {
 
   /** Keeps a search for later. The same search again replaces the earlier one. Only which records it found is stored, not their text. Null while Solum is incognito. */
   save(query: string, filters: RecordSearchFilters, hits: RecordSearchHit[]): SavedSearch | null {
-    const kept = JSON.stringify(Object.fromEntries((["type", "app", "since", "until", "meeting"] as const).flatMap((key) =>
+    const kept = JSON.stringify(Object.fromEntries((["type", "app", "since", "until", "meeting", "state"] as const).flatMap((key) =>
       filters[key] === undefined ? [] : [[key, filters[key]]])));
     return this.db.transaction(() => {
       if (isIncognito(this.db)) return null;
