@@ -2,8 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { completeDashboardLayout, createDefaultDashboardLayout, readDashboardLayout, serializeDashboardLayout, type DashboardLayout } from '../../../packages/core/src/settings/dashboardLayout'
 import { useApi } from './workspace'
 
-/** Whether the parts are in the order of the start, and none of them is hidden. The rest of a layout is not arranged here. */
-export const isFirstArrangement = ({ cards }: DashboardLayout) => JSON.stringify(cards) === JSON.stringify(createDefaultDashboardLayout().cards)
+/** Whether the parts are in the order of the start, with the user's own widgets behind them, and none is hidden. The rest of a layout is not arranged here. */
+export const isFirstArrangement = ({ cards }: DashboardLayout) => {
+  const first = createDefaultDashboardLayout().cards
+  return JSON.stringify(cards.slice(0, first.length)) === JSON.stringify(first) && cards.slice(first.length).every(card => card.kind === 'widget' && !card.hidden)
+}
 
 type State = { layout?: DashboardLayout; status: 'loading' | 'ready' | 'saving' | 'unverified' }
 
