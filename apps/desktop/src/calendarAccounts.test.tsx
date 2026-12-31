@@ -7,9 +7,9 @@ import { initializeI18n } from './i18n'
 import { openedConnection } from './openedConnection'
 import { WorkspaceApi } from './workspace'
 
-const one:CalendarInfo = {id:'w',name:'Work',chosen:false,events:0,unread:0,unreadNames:[],withheld:0,writes:false,readonly:false,takesNew:false,tells:false,onlyRead:0,refused:0,missing:0,asks:[]}
+const one:CalendarInfo = {id:'w',name:'Work',chosen:false,events:0,unread:0,unreadNames:[],withheld:0,writes:false,readonly:false,takesNew:false,tells:false,onlyRead:0,refused:0,missing:0,asks:[],changes:[]}
 const account:CalendarAccountInfo = {id:'k',kind:'caldav',name:'iCloud',host:'caldav.icloud.com',username:'ann',enabled:true,running:false,calendars:[one],taskLists:[]}
-const api = {calendars:vi.fn(),addCalendar:vi.fn(),changeCalendar:vi.fn(),removeCalendar:vi.fn(),lookForCalendars:vi.fn(),syncCalendar:vi.fn()}
+const api = {calendars:vi.fn(),addCalendar:vi.fn(),changeCalendar:vi.fn(),removeCalendar:vi.fn(),lookForCalendars:vi.fn(),syncCalendar:vi.fn(),googleAccounts:vi.fn(),askGoogleForChanges:vi.fn(),endGoogleChanges:vi.fn(),openDesktopLink:vi.fn()}
 const show = () => render(<WorkspaceApi value={api as unknown as Api}><CalendarAccounts/></WorkspaceApi>)
 const click = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 const write = (label:string,value:string) => fireEvent.change(screen.getByLabelText(label),{target:{value}})
@@ -72,7 +72,7 @@ it('asks what should happen to the events before it removes a calendar',async()=
 })
 
 it('reads a task list, writes to it and puts new tasks there only after a choice for each, and asks about one deleted task at a time',async()=>{
-  const list:TaskListInfo = {id:'l',name:'Errands',chosen:false,writes:false,readonly:false,takesNew:false,tasks:0,unread:0,onlyRead:0,withheld:0,refused:0,missing:0,asks:[]}
+  const list:TaskListInfo = {id:'l',name:'Errands',chosen:false,writes:false,readonly:false,takesNew:false,tasks:0,unread:0,onlyRead:0,withheld:0,refused:0,missing:0,asks:[],places:[]}
   const answer = (...changes:Partial<TaskListInfo>[]) => ({account:{...account,taskLists:changes.map(change=>({...list,...change}))}})
   api.calendars.mockResolvedValue({accounts:[answer({},{id:'s',name:'Shared',chosen:true,readonly:true}).account]})
   show()
@@ -96,7 +96,7 @@ it('reads a task list, writes to it and puts new tasks there only after a choice
 })
 
 it('tells of what is in a calendar, a list or a subscription only after a choice, whatever else is allowed there',async()=>{
-  const list = {id:'l',name:'Errands',chosen:true,writes:false,readonly:false,takesNew:false,tells:false,tasks:3,unread:0,onlyRead:0,withheld:0,refused:0,missing:0,asks:[]}
+  const list = {id:'l',name:'Errands',chosen:true,writes:false,readonly:false,takesNew:false,tells:false,tasks:3,unread:0,onlyRead:0,withheld:0,refused:0,missing:0,asks:[],places:[]}
   const feed:CalendarAccountInfo = {...account,id:'f',kind:'ics',name:'Feed',calendars:[{...one,id:'g',name:'Feed',chosen:true}]}, both:CalendarAccountInfo = {...account,calendars:[{...one,chosen:true,readonly:true}],taskLists:[list]}
   api.calendars.mockResolvedValue({accounts:[both,feed]})
   show()
@@ -124,7 +124,7 @@ it('writes to a calendar and puts new events there only after a choice for each,
   await tick(/^Write my/)
   api.changeCalendar.mockResolvedValueOnce(answer({chosen:true,writes:true,takesNew:true,events:3,missing:12,refused:1,onlyRead:2,asks:[{id:'x',title:'Dinner'},{id:'y',title:'Swim'}]}))
   await tick(/^Put new/)
-  group.getByText(/^12 events are missing/);group.getByText(/could not be written there: 1/);group.getByText(/only reads: 2\..*sends nobody an invitation/)
+  group.getByText(/^12 events are missing/);group.getByText(/could not be written there: 1/);group.getByText(/never changes there by itself: 2\..*Solum asks what to do/)
   api.changeCalendar.mockResolvedValueOnce(answer({chosen:true,writes:true,missing:12,asks:[{id:'x',title:'Dinner'}]}))
   await act(async()=>{ fireEvent.click(within(group.getByRole('group',{name:'Swim'})).getByRole('button',{name:'Delete it in the calendar too'})) })
   api.changeCalendar.mockResolvedValueOnce(answer({chosen:true,writes:true,readonly:true}))
@@ -147,4 +147,57 @@ it('is where a notice about this account leads, and not where one of another or 
   expect([await led('calendar','other'),openedConnection.get()]).toEqual(['Fastmail',undefined])
   expect(await led('mcp','k')).toBeNull()
   expect([await led('calendar','k',60_000),openedConnection.get()]).toEqual([null,undefined])
+})
+
+it('chooses which projects and views have their new tasks in a list, once it may be written to',async()=>{
+  const house={place:'project:p',kind:'project' as const,name:'House'}, work={place:'view:v',kind:'view' as const,name:'Work'}
+  const list={id:'l',name:'Errands',chosen:true,writes:true,readonly:false,takesNew:false,tells:false,tasks:0,unread:0,onlyRead:0,withheld:0,refused:0,missing:0,asks:[],places:[house]}, other={...account,id:'o',name:'Other',taskLists:[{...list,id:'m',name:'Their list',places:[work]}]}
+  api.calendars.mockResolvedValue({accounts:[{...account,taskLists:[list,{...list,id:'n',name:'Read only',writes:false}]},other],places:[house,work]})
+  show()
+  const group=within(await screen.findByRole('group',{name:'Errands'}))
+  expect([within(screen.getByRole('group',{name:'Read only'})).queryByRole('combobox'),group.getAllByRole('option').map(({textContent})=>textContent)]).toEqual([null,['Choose a project or a view…','View: Work']])
+  api.changeCalendar.mockResolvedValueOnce({account:{...account,taskLists:[{...list,places:[house,work]}]}})
+  await act(async()=>{ fireEvent.change(group.getByRole('combobox'),{target:{value:'view:v'}}) })
+  expect(api.changeCalendar).toHaveBeenLastCalledWith('k',{taskList:'l',place:'view:v',on:true})
+  expect(within(screen.getByRole('group',{name:'Their list'})).queryByRole('button',{name:'Remove Work'})).toBeNull()
+  api.changeCalendar.mockResolvedValueOnce({account:{...account,taskLists:[{...list,places:[work]}]}})
+  await click('Remove House')
+  expect(api.changeCalendar).toHaveBeenLastCalledWith('k',{taskList:'l',place:'project:p',on:false})
+})
+
+it('adds a Google account that is signed in already, and asks Google by itself before anything can be changed there',async()=>{
+  vi.useFakeTimers({shouldAdvanceTime:true})
+  const service={serviceId:'calendar',state:'connected',enabled:{read:true,write:false,send:false}}, google={...account,id:'g',kind:'google' as const,name:'Google',host:'calendar.google.com',username:'me@example.com',google:{accountId:'legacy',events:false,tasks:false},calendars:[{...one,chosen:true,readonly:true}]}
+  api.calendars.mockResolvedValue({accounts:[]})
+  api.googleAccounts.mockResolvedValueOnce({accounts:[{accountId:'acct_x',services:[{...service,enabled:{read:false}}]}]})
+  show()
+  await click('Add a calendar')
+  await act(async()=>{ fireEvent.click(screen.getByRole('radio',{name:'A Google account'})) })
+  screen.getByText('Connect Google Calendar or Google Tasks under Google Workspace on this page first.')
+  expect((screen.getByRole('button',{name:'Connect'}) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('radio',{name:'A calendar by its address'}))
+  api.googleAccounts.mockResolvedValueOnce({accounts:[{accountId:'legacy',account:{account:'me@example.com'},services:[service]}]})
+  await act(async()=>{ fireEvent.click(screen.getByRole('radio',{name:'A Google account'})) })
+  api.addCalendar.mockResolvedValueOnce({account:google})
+  await click('Connect')
+  expect(api.addCalendar).toHaveBeenLastCalledWith({kind:'google',accountId:'legacy'})
+  const card=within(screen.getByRole('article',{name:'Google'}))
+  expect([card.queryByRole('button',{name:'Change the password'}),card.queryByText('The server only lets you read this calendar.'),(card.getByRole('checkbox',{name:'Write my changes to this calendar'}) as HTMLInputElement).disabled]).toEqual([null,null,true])
+  api.askGoogleForChanges.mockResolvedValueOnce({signIn:{address:'https://accounts.google.com/x',scopes:[]}});api.openDesktopLink.mockResolvedValueOnce(true)
+  api.calendars.mockResolvedValue({accounts:[google]})
+  await click('Ask Google to let Solum change events')
+  expect([api.askGoogleForChanges.mock.calls,api.openDesktopLink.mock.calls]).toEqual([[['legacy','calendar']],[['https://accounts.google.com/x','en']]])
+  await act(()=>vi.advanceTimersByTimeAsync(1600))
+  screen.getByText('Say yes on the page of Google that has opened. Solum waits for it.')
+  expect(api.lookForCalendars).not.toHaveBeenCalled()
+  const allowed={...google,google:{accountId:'legacy',events:true,tasks:false},calendars:[{...one,chosen:true}]}
+  api.calendars.mockResolvedValue({accounts:[allowed]});api.lookForCalendars.mockResolvedValue({account:allowed})
+  await act(()=>vi.advanceTimersByTimeAsync(1600))
+  expect(api.lookForCalendars).toHaveBeenCalledWith('g')
+  // Google's yes is not the user's yes for a calendar.
+  expect((card.getByRole('checkbox',{name:'Write my changes to this calendar'}) as HTMLInputElement)).toMatchObject({disabled:false,checked:false})
+  api.lookForCalendars.mockResolvedValue({account:google})
+  await click('Stop changing events at Google')
+  expect(api.endGoogleChanges).toHaveBeenCalledWith('legacy','calendar')
+  card.getByRole('button',{name:'Ask Google to let Solum change events'})
 })

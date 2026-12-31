@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FileText, Mic, Pencil, Play, SquarePen, Users } from 'lucide-react'
 import type { RecordingState } from '../../../../packages/core/src/meetings/recordings'
 import { clockOf, MISSING_PARTS, readTranscript, renameSpeaker, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, transcriptOf, withTranscript, type SpokenLine } from '../../../../packages/core/src/meetings/transcript'
@@ -89,8 +89,10 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, r
 
   /** Asks for the recording when that is needed, and plays it from there. Only the parts that are played are loaded. */
   const play = async (ms: number) => {
-    if (!sound || loading) return
+    if (!sound) return
+    // Also while it loads: then it begins where the last press was.
     wanted.current = ms / 1000
+    if (loading) return
     if (player.current) { player.current.currentTime = wanted.current; void player.current.play().catch(() => undefined); return }
     const mine = stop.current = new AbortController()
     setLoading(true); setProblem('')
@@ -101,14 +103,21 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, r
   }
   // It shows what was said then. The sound waits until somebody plays it, and begins there too.
   const list = useRef<HTMLOListElement>(null)
+  const show = (index: number) => {
+    const line = list.current?.children[index] as HTMLElement | undefined
+    line?.scrollIntoView?.({ block: 'center' }); line?.focus()
+  }
   useEffect(() => {
     if (!place || !visible) return
     if (player.current) player.current.currentTime = place.ms / 1000
     setNow(place.ms)
-    const line = list.current?.children[lines.findLastIndex(({ ms }) => ms !== undefined && ms <= place.ms)] as HTMLElement | undefined
-    line?.scrollIntoView?.({ block: 'center' }); line?.focus()
+    show(lines.findLastIndex(({ ms }) => ms !== undefined && ms <= place.ms))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [place, visible])
+  // For what the summary points to. A press there wants to hear it too.
+  const jumped = useRef<(line: number) => void>(undefined)
+  jumped.current = index => { const { ms } = lines[index]!; show(index); if (ms !== undefined) { setNow(ms); void play(ms) } }
+  const jump = useCallback((line: number) => jumped.current?.(line), [])
   const at = now < 0 ? -1 : lines.reduce((found, { ms }, index) => (ms !== undefined && ms <= now ? index : found), -1)
   // The captions follow it, also with the translation of what comes next.
   const spoken = useMemo(() => lines.map(({ speaker, text }) => (speaker && speaker + ': ') + text), [lines])
@@ -140,7 +149,7 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, r
             onKeyDown={event => { if(event.key==='Enter'&&isImeEvent(event))event.preventDefault();if (event.key === 'Escape' && !isImeEvent(event)) setRenaming(undefined) }}/>
           <button className="btn" disabled={busy || !renaming.to.trim()}>{t('Save')}</button></form>
       : <button key={name} className="chip" aria-label={t('Rename {name}', { name })} onClick={() => setRenaming({ from: name, to: name })}>{name}<Pencil/></button>)}</div>}
-    <MeetingSummary meeting={meeting} lines={lines} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run}/>
+    <MeetingSummary meeting={meeting} lines={lines} jump={jump} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run}/>
     <MeetingSpeech meeting={meeting} hasTranscript={!!lines.length} spoken={data.settings.appearance.captionSpoken || SPOKEN[locale]} visible={visible} refresh={refresh}/>
     {lines.some(line=>speechGaps.has(line.text))&&<p role="note">{t('Some parts could not be transcribed. The recording is kept.')}</p>}
     {lines.length ? <ol ref={list} className="transcript" aria-label={t('Transcript')}>{lines.map((line, index) => <li key={index} tabIndex={-1} aria-current={index === at || undefined}>

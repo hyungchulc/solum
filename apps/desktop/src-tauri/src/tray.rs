@@ -568,35 +568,27 @@ fn daemon_request(
     workspace: Option<&str>,
 ) -> Option<String> {
     if !tauri::is_dev() {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
-            use crate::managed_transport::TrayRequest;
-            let endpoint = match (method, path, body, workspace) {
-                ("GET", "/api/tray-status", None, None) => TrayRequest::Status,
-                ("POST", "/api/reprise/toggle", Some(payload), Some(key))
-                    if valid_workspace(key) =>
-                {
-                    let enabled = match payload {
-                        r#"{"enabled":true}"# => true,
-                        r#"{"enabled":false}"# => false,
-                        _ => return None,
-                    };
-                    TrayRequest::Capture {
-                        workspace: key.into(),
-                        enabled,
-                    }
+        use crate::managed_transport::TrayRequest;
+        let endpoint = match (method, path, body, workspace) {
+            ("GET", "/api/tray-status", None, None) => TrayRequest::Status,
+            ("POST", "/api/reprise/toggle", Some(payload), Some(key))
+                if valid_workspace(key) =>
+            {
+                let enabled = match payload {
+                    r#"{"enabled":true}"# => true,
+                    r#"{"enabled":false}"# => false,
+                    _ => return None,
+                };
+                TrayRequest::Capture {
+                    workspace: key.into(),
+                    enabled,
                 }
-                _ => return None,
-            };
-            return app
-                .try_state::<crate::managed_daemon::ManagedDaemonHost>()?
-                .tray_request(endpoint);
-        }
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-        {
-            let _ = (app, method, path, body, workspace);
-            return None;
-        }
+            }
+            _ => return None,
+        };
+        return app
+            .try_state::<crate::managed_daemon::ManagedDaemonHost>()?
+            .tray_request(endpoint);
     }
     // Only explicit Tauri development uses the manually started dev daemon.
     plain_request(method, path, body, workspace)
@@ -703,6 +695,24 @@ struct TrayMenu {
     capture_once: Option<MenuItem<tauri::Wry>>,
     incognito: MenuItem<tauri::Wry>,
     quit: MenuItem<tauri::Wry>,
+}
+
+/// A round dot in the blue of the bell, for a taskbar that takes no number.
+#[cfg(any(target_os = "windows", test))]
+fn dot() -> Image<'static> {
+    const SIZE: i32 = 32;
+    let from_middle =
+        |at: i32| (2 * (at % SIZE) + 1 - SIZE).pow(2) + (2 * (at / SIZE) + 1 - SIZE).pow(2);
+    let rgba = (0..SIZE * SIZE)
+        .flat_map(|at| {
+            if from_middle(at) <= SIZE * SIZE {
+                [0x25, 0x63, 0xeb, 0xff]
+            } else {
+                [0; 4]
+            }
+        })
+        .collect();
+    Image::new_owned(rgba, SIZE as u32, SIZE as u32)
 }
 
 /// The service refuses it in incognito as well.
@@ -841,9 +851,15 @@ fn apply_tray(app: &tauri::AppHandle, read: Option<Snapshot>) {
             .shown_badge
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        // Windows has no number there, and there the call does nothing.
-        if let Some(badge) = badge_change(*shown, snapshot.waiting) {
-            if main.set_badge_count(badge).is_ok() {
+        // A window that was hidden comes back to the taskbar of Windows without it, so there it is set each time.
+        let known = shown.filter(|_| cfg!(not(target_os = "windows")));
+        if let Some(badge) = badge_change(known, snapshot.waiting) {
+            #[cfg(not(target_os = "windows"))]
+            let painted = main.set_badge_count(badge);
+            // The taskbar takes no number, only a small picture.
+            #[cfg(target_os = "windows")]
+            let painted = main.set_overlay_icon(badge.map(|_| dot()));
+            if painted.is_ok() {
                 *shown = snapshot.waiting;
             }
         }
@@ -1013,7 +1029,7 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             }
             let snapshot = app.try_state::<TrayHost>()
                 .and_then(|host| host.snapshot.lock().ok().map(|snapshot| snapshot.clone()));
-            let Some(snapshot) = snapshot.filter(|s| s.reachable && s.capture_enabled) else { return; };
+            let Some(snapshot) = snapshot.filter(may_capture_once) else { return; };
             let Some(workspace) = snapshot.workspace else { return; };
             // Explicitly bring up the main app for its native consent dialog.
             // The review explains switching to the intended app afterward.
@@ -1240,6 +1256,20 @@ mod tests {
         assert_eq!(badge_change(Some(2), None), None);
         assert_eq!(badge_change(Some(2), Some(0)), Some(None));
         assert_eq!(badge_change(Some(0), Some(0)), None);
+    }
+
+    #[test]
+    fn the_dot_is_round() {
+        let dot = dot();
+        let alpha = |x: usize, y: usize| dot.rgba()[(y * 32 + x) * 4 + 3];
+        assert_eq!((dot.width(), dot.height()), (32, 32));
+        assert_eq!(dot.rgba().len(), 4096);
+        for (x, y) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
+            assert_eq!(alpha(x, y), 0);
+        }
+        for (x, y) in [(16, 16), (16, 0), (0, 16), (31, 16)] {
+            assert_eq!(alpha(x, y), 255);
+        }
     }
 
     #[test]

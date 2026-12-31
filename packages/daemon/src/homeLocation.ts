@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { AppleLocation, isIncognito, NOWHERE, OLD_MS, positionOf, positionText, told, withoutPosition, type AnswerLive, type Destination, type Nowhere, type SentPart, type ToolCall, type ToolStep } from "@solum/core";
+import { AppleLocation, isIncognito, NOWHERE, OLD_MS, positionOf, positionText, told, withoutPosition, type AnswerLive, type Destination, type Nowhere, type SentPart, type ToolCall, type ToolStep, type ToolYes } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { allow, type Call } from "./appleNotes.js";
 import { refuse } from "./refuse.js";
@@ -46,7 +46,7 @@ const NO: Record<Nowhere, string> = {
 export interface WaitingRun {
   readonly steps: ToolStep[];
   next(answer?: { id: string; approved: boolean }, options?: { signal?: AbortSignal; live?: AnswerLive }): Promise<ToolCall | undefined>;
-  allowAlways(id: string, warned: boolean): void;
+  allowAlways(id: string, warned: boolean, yes?: ToolYes): void;
   /** Checks what comes with the answer, before the question is closed. A refused one leaves it open. */
   take?(id: string, approved: boolean, body: Input): void;
   close(): void;

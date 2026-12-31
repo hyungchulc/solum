@@ -371,7 +371,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'defaultRecordView', 'First view of One DB', options([...VIEW_MODES.map(mode => [mode, mode] as [string, MessageKey]), ['last', 'The view used last']]), 'For the next time that you open One DB. A saved view stays as it was saved.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
-          {isNativeNoticeAvailable()&&!/^Win/.test(navigator.platform)&&field('general', 'noticeBadge', 'Number on the app icon', undefined, 'How many notices you have not seen yet, the same as at the bell. Nothing else of them is there.')}
+          {isNativeNoticeAvailable()&&field('general', 'noticeBadge', 'New notices on the app icon', undefined, 'The same number as at the bell, or only a dot on Windows. Nothing else of them is shown there.')}
         </Group>
         <Group title={t('Tasks and events that are due')}>
           {field('general', 'dueReminders', 'Tell me when something is due', undefined, 'Your own tasks and events. For a connected calendar or list you choose this under Connections.')}

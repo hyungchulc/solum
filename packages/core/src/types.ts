@@ -41,6 +41,7 @@ export type ProtectedActionType =
   | "agent_service_call"
   | "settings_change"
   | "create_record"
+  | "change_record"
   | "run_job"
   | "team_search_preview";
 
@@ -645,7 +646,7 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
-    /** The icon of the app shows how many of them nobody has seen yet, where the system can do that. */
+    /** The icon of the app shows how many of them nobody has seen yet, or a dot where the system takes no number. */
     noticeBadge: boolean;
     /** Tell when a task is due and before an event begins. */
     dueReminders: boolean;

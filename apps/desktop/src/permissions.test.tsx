@@ -130,8 +130,26 @@ it('allows a tool for good only after it has said what that means, and for anoth
   await click('Always allow this tool…'); expect(text()).toContain('What it gets goes to its server.'); await click('Back'); await frame(); expect(document.activeElement!.textContent).toBe('Always allow this tool…')
   await click('Always allow this tool…'); await click('Allow it always'); expect(decide).toHaveBeenCalledExactlyOnceWith('always')
   page.rerender(<AllowCall call={call({ id: '3', readOnly: true, outside: true })} model="Claude" busy={false} decide={decide}/>); expect(text()).toContain('reaches outside')
-  expect([alwaysOf(call(), 'always'), alwaysOf(call({ readOnly: true }), 'always'), alwaysOf(call({ readOnly: true, outside: true }), 'always'), alwaysOf(call(), true)]).toEqual([[{ warned: true }], [{ warned: false }], [{ warned: true }], []])
+  expect([alwaysOf(call(), 'always'), alwaysOf(call({ readOnly: true }), 'always'), alwaysOf(call({ readOnly: true, outside: true }), 'always'), alwaysOf(call(), true), alwaysOf(call(), 'always-to')]).toEqual([[{ warned: true, covers: 'any' }], [{ warned: false }], [{ warned: true, covers: 'any' }], [], [{ warned: true, covers: 'recipients' }]])
   cleanup(); render(<ToolsUsed steps={[{ server: 'Mail', tool: 'send', input: {}, outcome: 'failed', text: '', takenBack: true }]}/>); screen.getByText('You took the permission back while it ran, so Solum stopped it.')
+})
+
+it('offers a yes for whoever gets the call first, says when nobody can tell who gets it, and offers none where there is one already', async () => {
+  const decide = vi.fn(), page = render(<AllowCall call={call({ to: ['mia@example.com', 'ben@example.com'] })} model="Claude" busy={false} decide={decide}/>)
+  await click('Always allow this tool…'); expect(text()).toContain('only for calls that go to nobody but mia@example.com, ben@example.com, or for all'); expect(text()).toContain('one more short request before each such call')
+  expect([...document.querySelectorAll('.actions button')].map(({ textContent }) => textContent)).toEqual(['Back', 'Always to mia@example.com, ben@example.com', 'Always, to anybody'])
+  await click(/^Always to mia/); await click('Always, to anybody'); expect(decide.mock.calls).toEqual([['always-to'], ['always']])
+  page.rerender(<AllowCall call={call({ id: '2' })} model="Claude" busy={false} decide={decide}/>)
+  await click('Always allow this tool…'); expect(text()).toContain('Solum cannot tell who gets it, so it can also send to anybody.'); expect(screen.queryByRole('button', { name: 'Always, to anybody' })).toBeNull()
+  for (const [doubt, words] of [['other', 'does not seem to come from'], ['unknown', 'could not find out whether'], ['again', 'was done already']] as const) {
+    page.rerender(<AllowCall call={call({ id: doubt, doubt })} model="Claude" busy={false} decide={decide}/>); expect(text()).toContain(words)
+    expect(screen.queryByRole('button', { name: 'Always allow this tool…' })).toBeNull(); screen.getByRole('button', { name: 'Allow once' })
+  }
+})
+
+it('says in the list of what is allowed how far a yes for good goes', async () => {
+  permissions = [server, tool('send', { level: 'free', readOnly: false, reach: ['mia@example.com'] }), tool('put', { level: 'free', readOnly: false, reach: 'any' })]
+  await open(); expect(text()).toContain('to nobody but mia@example.com, when it fits'); expect(text()).toContain('whatever it is given and whoever gets it'); expect(text()).not.toContain('Only the exact call')
 })
 
 it('sends a yes for good with whether the user was warned, in the chat and in a meeting, and is reached from Settings', async () => {
