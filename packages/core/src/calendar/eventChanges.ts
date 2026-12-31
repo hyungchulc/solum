@@ -5,12 +5,11 @@ import { RecordTrash } from "../db/recordTrash.js";
 import { isIncognito } from "../incognito/session.js";
 import { told } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
-import type { CalDav } from "./caldav.js";
 import { changedAt, EVENT_FIELDS, eventChanges, eventFields, type EventFields } from "./events.js";
 import type { CalendarPlace, Field, Fields } from "./eventWriting.js";
 import { parseIcs, type IcsEvent } from "./ics.js";
 import { notTaken, pathFor } from "./icsText.js";
-import { digest, type CalendarError, type Change } from "./provider.js";
+import { digest, type CalendarError, type CalendarServer, type Change } from "./provider.js";
 import { dayOf, momentOf, wallAt } from "./recurrence.js";
 import { asNewer, changeFile, openFile, sameFile, type Guest, type OpenFile, type RowPatch, type RowScope } from "./rows.js";
 
@@ -187,14 +186,14 @@ export class EventChanges {
   }
 
   /** Who may get a message about a change of this event, as the server has it at this moment. */
-  async guestsNow(server: CalDav, calendar: Place, record: string, signal: AbortSignal): Promise<{ guests: Guest[]; digest: string }> {
+  async guestsNow(server: CalendarServer, calendar: Place, record: string, signal: AbortSignal): Promise<{ guests: Guest[]; digest: string }> {
     const link = this.linkOf(record), file = link && (await server.files(calendar.href, [link.href as string], signal)).get(link.href as string);
     const open = file ? this.open(file.text) : undefined;
     if (!open) throw told(Error, "Stale choice: this event is not in the calendar any more, or Solum cannot read all of it. Read the calendar again.");
     return { guests: open.guests, digest: guestDigest(open.guests) };
   }
   /** Of a change that is to be taken back: also those that only the text of then names. */
-  async guestsOf(server: CalDav, calendar: Place, change: string, signal: AbortSignal): Promise<{ guests: Guest[]; digest: string }> {
+  async guestsOf(server: CalendarServer, calendar: Place, change: string, signal: AbortSignal): Promise<{ guests: Guest[]; digest: string }> {
     const sent = this.sentOf(change), file = sent && (await server.files(calendar.href, [sent.href], signal)).get(sent.href), all = new Map<string, Guest>();
     for (const text of [sent?.before, file?.text]) for (const guest of (text && this.open(text)?.guests) || []) all.set(guest.address.toLowerCase(), guest);
     const guests = [...all.values()];
@@ -301,7 +300,7 @@ export class EventChanges {
   // At the server.
 
   /** Carries out what waits for a calendar that was just read. True when something has to be read once more first. */
-  async push(server: CalDav, calendar: Place, check: () => void, signal: AbortSignal): Promise<boolean> {
+  async push(server: CalendarServer, calendar: Place, check: () => void, signal: AbortSignal): Promise<boolean> {
     const { sqlite } = this.db;
     this.clean();
     const step = <T>(work: () => T): T | undefined => this.db.transaction(() => {
@@ -322,7 +321,7 @@ export class EventChanges {
     this.db.sqlite.prepare("UPDATE calendar_changes SET state = 'failed', problem = ?, sent = NULL WHERE id = ?").run(problem, id);
   }
 
-  private async carryOut(server: CalDav, calendar: Place, id: string, step: <T>(work: () => T) => T | undefined, signal: AbortSignal): Promise<boolean> {
+  private async carryOut(server: CalendarServer, calendar: Place, id: string, step: <T>(work: () => T) => T | undefined, signal: AbortSignal): Promise<boolean> {
     const { sqlite } = this.db, now = this.now(), row = sqlite.prepare("SELECT * FROM calendar_changes WHERE id = ?").get(id) as Row | undefined;
     if (!row) return false;
     if (row.state === "undoing") return this.carryBack(server, calendar, row, step, signal);
@@ -387,7 +386,7 @@ export class EventChanges {
     }
   }
 
-  private async erase(server: CalDav, calendar: Place, href: string, etag: string | undefined, signal: AbortSignal): Promise<void> {
+  private async erase(server: CalendarServer, calendar: Place, href: string, etag: string | undefined, signal: AbortSignal): Promise<void> {
     const now = etag ?? (await server.files(calendar.href, [href], signal)).get(href)?.etag;
     if (now) await server.erase(calendar.href, href, now, signal).catch((error: CalendarError) => { if (![404, 410].includes(error.status ?? 0)) throw error; });
   }
@@ -419,7 +418,7 @@ export class EventChanges {
   }
 
   /** Puts the file back as it was before the change, only while it is what the change has made of it. */
-  private async carryBack(server: CalDav, calendar: Place, row: Row, step: <T>(work: () => T) => T | undefined, signal: AbortSignal): Promise<boolean> {
+  private async carryBack(server: CalendarServer, calendar: Place, row: Row, step: <T>(work: () => T) => T | undefined, signal: AbortSignal): Promise<boolean> {
     const { sqlite } = this.db, id = row.id as string, sent = this.sentOf(id), now = this.now();
     const over = (problem: ChangeProblem) => { this.db.transaction(() => sqlite.prepare("UPDATE calendar_changes SET state = 'done', problem = ?, sent = NULL WHERE id = ?").run(problem, id)); return false; };
     if (!sent) return over("changed");

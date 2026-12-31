@@ -3,10 +3,12 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beginRun, RecordTrash, updateSettings } from "@solum/core";
+import { beginRun, openGoogleConnection, RecordTrash, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FakeServer, PASSWORD } from "../../core/dist/calendar/caldav.testServer.js";
+import { FakeWorkspace } from "../../core/dist/calendar/googleWorkspace.testServer.js";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { useGoogleConnection } from "./connectors.js";
 
 let dir: string, ctx: SolumContext, server: http.Server, feed: http.Server, text: string;
 const listening = (one: http.Server) => new Promise<void>((resolve) => one.listen(0, "127.0.0.1", resolve));
@@ -237,4 +239,39 @@ it("says which projects and views can have a list for their new tasks, and refus
   const project = ctx.db.createRecord({ type: "project", title: "House", provenance: "user_direct" });
   await call("POST", "", { kind: "ics", address: address() });
   expect((await call("GET", "")).data.places).toEqual([{ place: `project:${project.id}`, kind: "project", name: "House" }]);
+});
+
+it("reads and changes the tasks of a Google account only after a consent for each of the two", async () => {
+  const fake = new FakeWorkspace();
+  await fake.listen();
+  const google = openGoogleConnection(ctx.db, { endpoints: fake.google.endpoints });
+  useGoogleConnection(ctx.db, google);
+  try {
+    const post = async (route: string, body: object) => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/connectors/google/${route}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify(body) }); return { status: response.status, data: await response.json() }; };
+    const { status, data } = await call("POST", "", { kind: "google", accountId: google.accountId });
+    expect([status >= 400, data.error]).toEqual([true, "Google is not connected for this any more. Connect it again under Connections."]);
+    const tasks = () => ctx.db.listRecords({ type: "task" }).filter(({ provenance }) => provenance === "web");
+    fake.task({ id: "abc", title: "Milk" });
+    await fake.allow(google, "tasks", "read");
+    const { data: { account } } = await call("POST", "", { kind: "google", accountId: google.accountId }), [list] = account.taskLists;
+    expect(account).toMatchObject({ kind: "google", google: { events: false, tasks: false }, calendars: [], taskLists: [{ name: "My tasks", chosen: false, readonly: true }] });
+    const quiet = () => vi.waitFor(async () => expect((await call("GET", "")).data.accounts[0].running).toBe(false));
+    await call("PATCH", `/${account.id}`, { taskList: list.id, chosen: true }); await quiet();
+    expect(tasks().map(({ title }) => title)).toEqual(["Milk"]);
+    expect((await call("PATCH", `/${account.id}`, { taskList: list.id, writes: true })).status).toBe(400);
+    // The route asks Google for the one scope more, and an agent has no way to it.
+    const { data: { signIn } } = await post("connect", { serviceId: "tasks", capabilities: ["write"] });
+    expect(new URL(signIn.address).searchParams.get("scope")!.split(" ")).toContain("https://www.googleapis.com/auth/tasks");
+    expect((await post("connect", { serviceId: "gmail", capabilities: ["write"] })).status).toBe(400);
+    await fake.allow(google, "tasks", "write");
+    expect((await call("POST", `/${account.id}/look`, {})).data.account).toMatchObject({ google: { tasks: true }, taskLists: [{ readonly: false, writes: false }] });
+    await call("PATCH", `/${account.id}`, { taskList: list.id, writes: true }); await quiet();
+    ctx.db.updateRecord(tasks()[0]!.id, { title: "Oat milk" }, "desktop_ui");
+    await call("POST", `/${account.id}/sync`, {}); await quiet();
+    expect(fake.tasks.get("abc")!.title).toBe("Oat milk");
+    // Taken back: it is only read from the next look on.
+    expect((await post("services/tasks/capabilities", { capability: "write", enabled: false })).status).toBe(200);
+    expect((await call("POST", `/${account.id}/look`, {})).data.account).toMatchObject({ google: { tasks: false }, taskLists: [{ readonly: true }] });
+    expect(JSON.stringify(ctx.db.listAudit())).not.toMatch(/ya29|GOCSPX/);
+  } finally { await google.close(); await fake.close(); }
 });

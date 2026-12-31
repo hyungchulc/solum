@@ -9,7 +9,7 @@ import { WorkspaceApi } from './workspace'
 
 const one:CalendarInfo = {id:'w',name:'Work',chosen:false,events:0,unread:0,unreadNames:[],withheld:0,writes:false,readonly:false,takesNew:false,tells:false,onlyRead:0,refused:0,missing:0,asks:[],changes:[]}
 const account:CalendarAccountInfo = {id:'k',kind:'caldav',name:'iCloud',host:'caldav.icloud.com',username:'ann',enabled:true,running:false,calendars:[one],taskLists:[]}
-const api = {calendars:vi.fn(),addCalendar:vi.fn(),changeCalendar:vi.fn(),removeCalendar:vi.fn(),lookForCalendars:vi.fn(),syncCalendar:vi.fn()}
+const api = {calendars:vi.fn(),addCalendar:vi.fn(),changeCalendar:vi.fn(),removeCalendar:vi.fn(),lookForCalendars:vi.fn(),syncCalendar:vi.fn(),googleAccounts:vi.fn(),askGoogleForChanges:vi.fn(),endGoogleChanges:vi.fn(),openDesktopLink:vi.fn()}
 const show = () => render(<WorkspaceApi value={api as unknown as Api}><CalendarAccounts/></WorkspaceApi>)
 const click = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 const write = (label:string,value:string) => fireEvent.change(screen.getByLabelText(label),{target:{value}})
@@ -163,4 +163,41 @@ it('chooses which projects and views have their new tasks in a list, once it may
   api.changeCalendar.mockResolvedValueOnce({account:{...account,taskLists:[{...list,places:[work]}]}})
   await click('Remove House')
   expect(api.changeCalendar).toHaveBeenLastCalledWith('k',{taskList:'l',place:'project:p',on:false})
+})
+
+it('adds a Google account that is signed in already, and asks Google by itself before anything can be changed there',async()=>{
+  vi.useFakeTimers({shouldAdvanceTime:true})
+  const service={serviceId:'calendar',state:'connected',enabled:{read:true,write:false,send:false}}, google={...account,id:'g',kind:'google' as const,name:'Google',host:'calendar.google.com',username:'me@example.com',google:{accountId:'legacy',events:false,tasks:false},calendars:[{...one,chosen:true,readonly:true}]}
+  api.calendars.mockResolvedValue({accounts:[]})
+  api.googleAccounts.mockResolvedValueOnce({accounts:[{accountId:'acct_x',services:[{...service,enabled:{read:false}}]}]})
+  show()
+  await click('Add a calendar')
+  await act(async()=>{ fireEvent.click(screen.getByRole('radio',{name:'A Google account'})) })
+  screen.getByText('Connect Google Calendar or Google Tasks under Google Workspace on this page first.')
+  expect((screen.getByRole('button',{name:'Connect'}) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('radio',{name:'A calendar by its address'}))
+  api.googleAccounts.mockResolvedValueOnce({accounts:[{accountId:'legacy',account:{account:'me@example.com'},services:[service]}]})
+  await act(async()=>{ fireEvent.click(screen.getByRole('radio',{name:'A Google account'})) })
+  api.addCalendar.mockResolvedValueOnce({account:google})
+  await click('Connect')
+  expect(api.addCalendar).toHaveBeenLastCalledWith({kind:'google',accountId:'legacy'})
+  const card=within(screen.getByRole('article',{name:'Google'}))
+  expect([card.queryByRole('button',{name:'Change the password'}),card.queryByText('The server only lets you read this calendar.'),(card.getByRole('checkbox',{name:'Write my changes to this calendar'}) as HTMLInputElement).disabled]).toEqual([null,null,true])
+  api.askGoogleForChanges.mockResolvedValueOnce({signIn:{address:'https://accounts.google.com/x',scopes:[]}});api.openDesktopLink.mockResolvedValueOnce(true)
+  api.calendars.mockResolvedValue({accounts:[google]})
+  await click('Ask Google to let Solum change events')
+  expect([api.askGoogleForChanges.mock.calls,api.openDesktopLink.mock.calls]).toEqual([[['legacy','calendar']],[['https://accounts.google.com/x','en']]])
+  await act(()=>vi.advanceTimersByTimeAsync(1600))
+  screen.getByText('Say yes on the page of Google that has opened. Solum waits for it.')
+  expect(api.lookForCalendars).not.toHaveBeenCalled()
+  const allowed={...google,google:{accountId:'legacy',events:true,tasks:false},calendars:[{...one,chosen:true}]}
+  api.calendars.mockResolvedValue({accounts:[allowed]});api.lookForCalendars.mockResolvedValue({account:allowed})
+  await act(()=>vi.advanceTimersByTimeAsync(1600))
+  expect(api.lookForCalendars).toHaveBeenCalledWith('g')
+  // Google's yes is not the user's yes for a calendar.
+  expect((card.getByRole('checkbox',{name:'Write my changes to this calendar'}) as HTMLInputElement)).toMatchObject({disabled:false,checked:false})
+  api.lookForCalendars.mockResolvedValue({account:google})
+  await click('Stop changing events at Google')
+  expect(api.endGoogleChanges).toHaveBeenCalledWith('legacy','calendar')
+  card.getByRole('button',{name:'Ask Google to let Solum change events'})
 })

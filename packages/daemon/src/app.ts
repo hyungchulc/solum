@@ -79,7 +79,7 @@ import { approveForestProposal, listForestProposals, pruneForestProposals, rejec
 import { inboxForestToolsOf } from "./forestInbox.js";
 import { connectionGrantsStatus, accountScopedConnectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant, revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
 import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, cliProbeHistory, probeCliPermissions, pruneCliPermissionAudit, pruneCliPermissionProbes, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
-import { bindGoogleWorkspaceLifetime, connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
+import { bindGoogleWorkspaceLifetime, connectGoogleService, disconnectGoogle, googleConnectionOf, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
 import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles, pickDriveFile } from "./drivePicker.js";
 import { readDrivePickerConfig, removeDrivePickerConfig, saveDrivePickerConfig } from "./pickerConfig.js";
 import { googleStatus } from "./googleStatus.js";
@@ -434,7 +434,7 @@ export async function createSolumContext(
       extensions, skills, cliPlace, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins,
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, disk, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), notionImport: new NotionImport(undefined, () => noteImport(workspaceDir, "notion")), modelDownloads: new ModelDownloads(db), historyWork: new HistoryWork(db, memoryHub, cliPlace), aiInstaller: new AiInstaller(options.installTools), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db), { google: (accountId) => googleConnectionOf(db, accountId) }), sync: new FolderSync(db, { rules: () => exclusionRules(db), disabled:true }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer, funnel, incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -2830,7 +2830,13 @@ function removeMcpServer({ ctx, params }: RouteCall) {
 
 /** The address of a calendar can be its own key, so the log has only its host. The name at the server is none, and says which account it is. */
 function addCalendar({ ctx, body, signal }: RouteCall) {
-  const kind = reqEnum(body, "kind", ["ics", "caldav"] as const), address = reqString(body, "address"), username = optString(body, "username"), host = calendarHost(address);
+  if (body.kind === "google") {
+    // An account that is signed in under Connections. This reads which calendars and lists there are. Each of them is chosen by itself, and changing something there is a consent of its own at Google.
+    const accountId = reqString(body, "accountId");
+    authorizeUserAction(ctx, "settings_change", `read the calendars and task lists of the Google account ${googleConnectionOf(ctx.db, accountId).accountId}`);
+    return ctx.calendars.addGoogle(accountId, signal);
+  }
+  const kind = reqEnum(body, "kind", ["ics", "caldav", "google"] as const) as "ics" | "caldav", address = reqString(body, "address"), username = optString(body, "username"), host = calendarHost(address);
   authorizeUserAction(ctx, "settings_change", `read the calendars at ${host}${username ? ` of ${username}` : ""}`);
   return ctx.calendars.add({ kind, address, username, name: optString(body, "name"), password: optString(body, "password") }, signal);
 }

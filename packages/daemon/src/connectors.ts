@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, CONNECTOR_CAPABILITIES, CONNECTOR_CATALOG, connectorService, isCapabilityAvailable, scopeStringsFor, openGoogleConnection, ConnectorStore, LEGACY_CONNECTOR_ACCOUNT_ID, newConnectorAccountId, assertConnectorAccountId, workspaceKey, isIncognito,
+  assertExecutionAllowed, CONNECTOR_CAPABILITIES, CONNECTOR_CATALOG, connectorService, isCapabilityUsable, scopeStringsFor, openGoogleConnection, ConnectorStore, LEGACY_CONNECTOR_ACCOUNT_ID, newConnectorAccountId, assertConnectorAccountId, workspaceKey, isIncognito,
   type ConnectorAccount, type ConnectorCapability, type ConnectorDefinition, type ConnectorOs, type ConnectorScope, type ConnectorService,
   type ConnectorServiceState, type ConnectorShare, type ConnectorState, type ConnectorStatus, type GoogleConnection, type OneDb,
 } from "@solum/core";
@@ -217,7 +217,7 @@ export async function connectGoogleService(call: ConnectorCall) {
     if (!(CONNECTOR_CAPABILITIES as readonly string[]).includes(capability)) {
       throw new InputError(`The capability must be one of: ${CONNECTOR_CAPABILITIES.join(", ")}.`);
     }
-    if (!isCapabilityAvailable("google", serviceId, capability as ConnectorCapability)) {
+    if (!isCapabilityUsable("google", serviceId, capability as ConnectorCapability)) {
       throw new InputError(`${service.name} ${capability} is not available in this build.`);
     }
   }
@@ -249,7 +249,7 @@ export function setGoogleServiceCapability({ ctx, params, body }: ConnectorCall)
   if (enabled === undefined) throw new InputError("enabled must be true or false.");
   const google = googleConnectionOf(ctx.db);
   if (enabled) {
-    if (!isCapabilityAvailable("google", serviceId, capability)) throw new InputError(`${service.name} ${capability} is not available in this build.`);
+    if (!isCapabilityUsable("google", serviceId, capability)) throw new InputError(`${service.name} ${capability} is not available in this build.`);
     const state = google.currentService(serviceId)!;
     if (!ACTIVE_STATES.includes(state.state)) throw new HttpError(409, `Connect ${service.name} first.`);
   }
@@ -328,10 +328,10 @@ export async function connectGoogleAccountService(call:GoogleAccountCall){
   const serviceId=reqString(call.body,"serviceId").trim(),service=connectorService("google",serviceId);
   if(!service)throw new InputError("Google Workspace has no such service.");
   const raw=optStrings(call.body,"capabilities")??["read"];
-  if(!raw.length||raw.some(capability=>!(CONNECTOR_CAPABILITIES as readonly string[]).includes(capability)||!isCapabilityAvailable("google",serviceId,capability as ConnectorCapability)))throw new InputError("Choose supported capabilities for this Google service.");
+  if(!raw.length||raw.some(capability=>!(CONNECTOR_CAPABILITIES as readonly string[]).includes(capability)||!isCapabilityUsable("google",serviceId,capability as ConnectorCapability)))throw new InputError("Choose supported capabilities for this Google service.");
   const capabilities=CONNECTOR_CAPABILITIES.filter(capability=>raw.includes(capability));
   if(!google.client())throw new HttpError(409,"Save this account's Google OAuth client ID first.");
-  authorize(call.ctx,`connect ${service.name} for Google account ${google.accountId}`);
+  authorize(call.ctx,`connect ${service.name} for ${capabilities.join(" and ")} for Google account ${google.accountId}`);
   const signIn=await google.beginSignIn({serviceId,capabilities,signal:call.signal,current});assertOwnerAccountCurrent(call,current);return {account:accountView(google),signIn};
 }
 export async function disconnectGoogleAccount(call:GoogleAccountCall){
@@ -344,7 +344,7 @@ export function setGoogleAccountCapability(call:GoogleAccountCall){
   if(!service)throw new HttpError(404,"Google Workspace has no such service.");
   const capability=reqEnum(call.body,"capability",CONNECTOR_CAPABILITIES),enabled=optBoolean(call.body,"enabled");
   if(enabled===undefined)throw new InputError("enabled must be true or false.");
-  if(enabled){if(!isCapabilityAvailable("google",serviceId,capability))throw new InputError("This service capability is not available.");
+  if(enabled){if(!isCapabilityUsable("google",serviceId,capability))throw new InputError("This service capability is not available.");
     const state=google.currentService(serviceId)!;
     if(!ACTIVE_STATES.includes(state.state)||!scopeStringsFor("google",serviceId,capability).every(scope=>state.scopes.includes(scope)))throw new HttpError(409,"Connect this capability first.");}
   authorize(call.ctx,`turn ${enabled?"on":"off"} ${service.name} ${capability} for Google account ${google.accountId}`);

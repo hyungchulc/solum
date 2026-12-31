@@ -387,7 +387,7 @@ workspace), checked in `forestGrants.ts`. The notice of an ask and the card in S
 | Method | Path | `X-Solum-Request: 1` | Read-only | Sensitive | Issue | What it does |
 | --- | --- | --- | --- | --- | --- | --- |
 | GET | `/api/calendars` | — | read | — | — | Lists calendar accounts (CalDAV / .ics), with their calendars and task lists |
-| POST | `/api/calendars` | yes | write | — | — | Adds a calendar account |
+| POST | `/api/calendars` | yes | write | — | — | Adds a calendar account. `{ kind: "google", accountId }` takes one that is signed in under Google Workspace |
 | PATCH | `/api/calendars/:id` | yes | write | — | — | Changes one thing of a calendar account: `enabled`, `address`, `password`, or a `calendar` or a `taskList` with one of `chosen`, `tells` (whether Solum tells when what is in it is due), `writes`, `takesNew`, `missing` (`trash`/`keep`), or `event` or `task` and `there` (`delete`/`keep`) |
 | DELETE | `/api/calendars/:id` | yes | write | — | — | Removes a calendar account |
 | POST | `/api/calendars/:id/look` | yes | read | — | — | Looks at a calendar (fetches events) |

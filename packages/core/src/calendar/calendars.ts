@@ -8,6 +8,7 @@ import { Credentials } from "../security/credentials.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { ChangeSource } from "../db/changeReceipts.js";
+import type { GoogleConnection } from "../connectors/google.js";
 import type { ExclusionRules, OneDbRecord } from "../types.js";
 import { alarmText } from "./alarms.js";
 import { CalDav, type Lookup } from "./caldav.js";
@@ -15,8 +16,9 @@ import { freeEvent } from "./events.js";
 import { EventChanges, type CalendarChangeInfo, type CalendarEventFacts, type WantedChange } from "./eventChanges.js";
 import { AGAIN, EventWriting, type CalendarPlace, type EventWritingChange, type EventWritingInfo, type Field, type Fields, type Written } from "./eventWriting.js";
 import { IcsFeed, type Feed } from "./feed.js";
+import { GOOGLE_TASK_TABLES, GoogleServer } from "./googleServer.js";
 import { parseIcs, type IcsCalendar, type IcsEvent } from "./ics.js";
-import { CalendarError, digest, typedAddress, type CalendarProvider, type Change, type FoundCalendar } from "./provider.js";
+import { CalendarError, digest, isServer, typedAddress, type CalendarProvider, type CalendarServer, type Change, type FoundCalendar } from "./provider.js";
 import { momentOf, occurrencesOf, type Occurrence } from "./recurrence.js";
 import { guestsIn, openFile, type Guest } from "./rows.js";
 import { TaskLists, type TaskListChange, type TaskListInfo, type TaskPlace } from "./taskLists.js";
@@ -95,8 +97,9 @@ const NAMED = 5;
 /** Who it was, in the history and in the trash. */
 export const CALENDAR_ACTOR = "calendar";
 
-export type CalendarKind = "ics" | "caldav";
-export interface NewCalendarAccount { kind: CalendarKind; address: string; name?: string; username?: string; password?: string }
+/** "google" is an account that is signed in under Connections. It has no password of its own here. */
+export type CalendarKind = "ics" | "caldav" | "google";
+export interface NewCalendarAccount { kind: Exclude<CalendarKind, "google">; address: string; name?: string; username?: string; password?: string }
 export interface CalendarInfo extends EventWritingInfo {
   id: string; name: string; chosen: boolean; syncedAt?: string;
   /** Records that came from it and are there now. */
@@ -118,11 +121,16 @@ export interface CalendarAccountInfo {
   running: boolean;
   /** Since when it has stopped, once that is told. What was read of it before can be out of date. */
   stopped?: string;
+  /** Of an account at Google: which one it is under Connections, and what the user lets Solum change there. */
+  google?: { accountId: string; events: boolean; tasks: boolean };
   /** Each is only read until the user allows more. */
   calendars: CalendarInfo[];
   /** Its lists of tasks, which can be written to as well. */
   taskLists: (TaskListInfo & { /** Solum tells when its tasks are due. */ tells: boolean })[];
 }
+
+/** The host that the exclusion rules see, and where the name of the file with the password is for others: which account it is. */
+const GOOGLE_HOST = "calendar.google.com", GOOGLE_FILE = "google:";
 
 /** `url` is what the user wrote, or where the domain led. */
 interface Secret { url: string; password?: string; homes?: string[] }
@@ -149,8 +157,9 @@ export class Calendars {
   private readonly running = new Map<string, { stop: AbortController; done: Promise<void> }>();
   private closed = false;
 
-  constructor(private readonly db: OneDb, private readonly rules: () => ExclusionRules, private readonly options: { now?: () => Date; zone?: string; lookup?: Lookup } = {}) {
+  constructor(private readonly db: OneDb, private readonly rules: () => ExclusionRules, private readonly options: { now?: () => Date; zone?: string; lookup?: Lookup; /** The sign-in at Google under Connections. It fails when that is not there. */ google?: (accountId: string) => GoogleConnection } = {}) {
     db.sqlite.exec(TABLES);
+    db.sqlite.exec(GOOGLE_TASK_TABLES);
     addColumn(db, "calendar_files", "unread_names", "TEXT");
     this.credentials = new Credentials(db.workspaceDir, "credentials-calendar");
     this.trash = new RecordTrash(db);
@@ -184,6 +193,7 @@ export class Calendars {
       id: row.id as string, kind: row.kind as CalendarKind, name: row.name as string, host: row.host as string, enabled: !!row.enabled, running: this.running.has(row.id as string),
       ...(row.username && { username: row.username as string }), ...(row.last_ok && { lastOk: row.last_ok as string }), ...(row.next_at && { nextAt: row.next_at as string }),
       ...(stopped.has(row.id as string) && { stopped: stopped.get(row.id as string)! }),
+      ...(row.kind === "google" && { google: this.googleOf(row) }),
       ...(row.problem && { problem: JSON.parse(row.problem as string) as CalendarAccountInfo["problem"] }),
       calendars: (calendars.all(row.id!) as Row[]).map((one) => ({
         id: one.id as string, name: one.name as string, chosen: !!one.chosen, ...(one.synced_at && { syncedAt: one.synced_at as string }),
@@ -224,6 +234,33 @@ export class Calendars {
     return this.get(id)!;
   }
 
+  /** The calendars and task lists of an account that is signed in under Connections. None is read before the user chooses it, and nothing is changed there before Google was asked for that too. */
+  async addGoogle(accountId: string, signal: AbortSignal): Promise<CalendarAccountInfo> {
+    const server = this.googleServer(accountId), found = await server.calendars(signal), username = this.options.google!(accountId).store.account("google")?.account?.toLowerCase() ?? null, file = `${GOOGLE_FILE}${accountId}`;
+    const same = (this.db.sqlite.prepare("SELECT * FROM calendar_accounts WHERE kind = 'google'").all() as Row[]).find((row) => row.secret_file === file || (username !== null && row.username === username));
+    if (same?.secret_file === file && same.enabled) throw told(TypeError, "This calendar is connected already.");
+    const id = same?.id as string ?? randomUUID();
+    this.db.transaction(() => {
+      // The same account, signed in once more, such as after a backup was restored. What came from it stays connected.
+      if (same) this.db.sqlite.prepare("UPDATE calendar_accounts SET secret_file = ?, enabled = 1, tries = 0, problem = NULL, next_at = ? WHERE id = ?").run(file, this.later(0), id);
+      else this.db.sqlite.prepare("INSERT INTO calendar_accounts (id, kind, name, host, username, secret_file, enabled, created_at, next_at) VALUES (?, 'google', 'Google', ?, ?, ?, 1, ?, ?)").run(id, GOOGLE_HOST, username, file, this.now().toISOString(), this.later(0));
+      this.keepCalendars(id, found);
+    });
+    if (same) { await this.halt(id); void this.sync(id); }
+    return this.get(id)!;
+  }
+
+  private googleServer(accountId: string): GoogleServer {
+    let google: GoogleConnection | undefined;
+    try { google = this.options.google?.(accountId); } catch { /* It was taken away under Connections. */ }
+    if (!google) throw told(CalendarError, "Google is not connected for this any more. Connect it again under Connections.");
+    return new GoogleServer(this.db, google, { now: () => this.now(), zone: () => this.zone() });
+  }
+  private googleOf(row: Row): NonNullable<CalendarAccountInfo["google"]> {
+    const accountId = String(row.secret_file).slice(GOOGLE_FILE.length);
+    try { const server = this.googleServer(accountId); return { accountId, events: server.may("calendar", "write"), tasks: server.may("tasks", "write") }; } catch { return { accountId, events: false, tasks: false }; }
+  }
+
   /** The address, or its name and password, as the user gave them, and what is there. */
   private async meet(kind: CalendarKind, address: string, username: string | undefined, password: string | undefined, signal: AbortSignal): Promise<{ secret: Secret; name?: string; calendars: FoundCalendar[] }> {
     if (kind === "ics") {
@@ -258,6 +295,7 @@ export class Calendars {
   }
 
   private providerOf(row: Row): CalendarProvider {
+    if (row.kind === "google") return this.googleServer(String(row.secret_file).slice(GOOGLE_FILE.length));
     const secret = this.secretOf(row);
     if (!secret) {
       const error = told(CalendarError, row.kind === "ics" ? "The address of this calendar is not on this computer, such as after a backup was restored. Enter it again." : "The password of this calendar is not on this computer, such as after a backup was restored. Enter it again.");
@@ -270,7 +308,7 @@ export class Calendars {
   /** Another password, or for a subscription another address. What came in stays connected. */
   async renew(id: string, { address, password }: { address?: string; password?: string }, signal: AbortSignal): Promise<CalendarAccountInfo | null> {
     const row = this.row(id);
-    if (!row) return null;
+    if (!row || row.kind === "google") return null;
     const known = row.kind === "caldav" ? this.secretOf(row)?.url ?? `https://${row.host as string}` : address;
     if (!known) throw told(TypeError, "Write the address of the calendar, such as https://example.com/calendar.ics.");
     const met = await this.meet(row.kind as CalendarKind, known, row.username as string ?? undefined, password, signal), file = `calendar-${randomUUID()}`;
@@ -292,7 +330,7 @@ export class Calendars {
   async look(id: string, signal: AbortSignal): Promise<CalendarAccountInfo | null> {
     const row = this.row(id);
     if (!row) return null;
-    if (row.kind === "caldav") {
+    if (row.kind !== "ics") {
       const found = await this.providerOf(row).calendars(signal);
       this.db.transaction(() => { if (this.row(id)?.secret_file === row.secret_file) this.keepCalendars(id, found); });
     }
@@ -340,9 +378,9 @@ export class Calendars {
   /** What the app has to know before an event is changed. Null for a record that is in no calendar. */
   eventFacts(record: string): CalendarEventFacts | null { return this.changes.facts(record); }
 
-  private serverFor(calendar: string): { server: CalDav; place: CalendarPlace & { href: string } } {
+  private serverFor(calendar: string): { server: CalendarServer; place: CalendarPlace & { href: string } } {
     const row = this.db.sqlite.prepare("SELECT c.id AS calendar_id, c.name AS calendar_name, c.href, a.* FROM calendars c JOIN calendar_accounts a ON a.id = c.account_id WHERE c.id = ?").get(calendar) as Row | undefined, server = row && this.providerOf(row);
-    if (!row || !(server instanceof CalDav)) throw told(TypeError, "Solum cannot write to this calendar. Either it is not chosen, or the server only lets you read it.");
+    if (!row || !server || !isServer(server)) throw told(TypeError, "Solum cannot write to this calendar. Either it is not chosen, or the server only lets you read it.");
     return { server, place: { id: calendar, name: row.calendar_name as string, host: row.host as string, href: row.href as string, ...(row.username && { user: row.username as string }) } };
   }
   /** Who may get a message about a change of this event, asked at the server at this moment. */
@@ -403,7 +441,8 @@ export class Calendars {
       this.taskLists.releaseAccount(id);
       this.db.sqlite.prepare("DELETE FROM calendar_accounts WHERE id = ?").run(id);
     });
-    this.credentials.delete(row.secret_file as string);
+    // The sign-in at Google belongs to Connections and stays.
+    if (row.kind !== "google") this.credentials.delete(row.secret_file as string);
     return true;
   }
 
@@ -453,7 +492,7 @@ export class Calendars {
         // One calendar that is not there any more does not keep the others from being read.
         try {
           const whole = await this.read(provider, row, calendar, signal);
-          if (!whole || !(provider instanceof CalDav)) continue;
+          if (!whole || !isServer(provider)) continue;
           const place = { id: calendar.id as string, name: calendar.name as string, host: row.host as string, href: calendar.href as string, ...(row.username && { user: row.username as string }) };
           await this.writing.push(provider, place, check, signal);
           again = (await this.changes.push(provider, place, check, signal)) || again;
@@ -463,7 +502,7 @@ export class Calendars {
           problem ??= error;
         }
       }
-      if (provider instanceof CalDav) for (const list of this.taskLists.chosen(id)) {
+      if (isServer(provider)) for (const list of this.taskLists.chosen(id)) {
         try {
           await this.taskLists.sync(provider, list, row.host as string, check, signal);
         } catch (error) {
@@ -548,9 +587,9 @@ export class Calendars {
     let unread = file.skippedEvents, withheld = 0, room = MOST_RECORDS - Number(sqlite.prepare("SELECT COUNT(*) AS count FROM calendar_events WHERE calendar_id = ?").get(id)!.count);
     const here = this.zone(), present = new Set<string>(), verdicts = new Map<IcsEvent, Fields | null>();
     // What it takes to write its event, where the user lets Solum do that.
-    const mine = "text" in change && this.writing.on(id) ? this.writtenIn(file as IcsCalendar, change.text, change.etag, calendar) : undefined, single = mine && "event" in mine ? mine : undefined;
+    const mine = "text" in change && this.writing.on(id) ? change.fixed ? { held: 1 as const } : this.writtenIn(file as IcsCalendar, change.text, change.etag, calendar) : undefined, single = mine && "event" in mine ? mine : undefined;
     const etag = mine && sqlite.prepare("SELECT etag FROM calendar_files WHERE calendar_id = ? AND href = ?").get(id, change.href)?.etag;
-    const raw = "text" in change ? change : undefined, open = !!raw?.etag && !!openFile(file as IcsCalendar, raw.text), guests = raw ? guestsIn(raw.text).length : 0;
+    const raw = "text" in change ? change : undefined, open = !!raw?.etag && !raw.fixed && !!openFile(file as IcsCalendar, raw.text), guests = raw ? guestsIn(raw.text).length : 0;
     let lasting = unread > 0;
     for (const [uid, events] of groups) {
       const { found, unclear: some } = occurrencesOf(events, single && sqlite.prepare("SELECT 1 FROM calendar_events WHERE calendar_id = ? AND uid = ? AND day = ''").get(id, uid) ? ALWAYS : window, here);

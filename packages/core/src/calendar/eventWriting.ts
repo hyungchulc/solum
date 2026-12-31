@@ -2,11 +2,11 @@ import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { told } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
-import { AT_ONCE, type CalDav } from "./caldav.js";
+import { AT_ONCE } from "./caldav.js";
 import { changedAt, eventChanges, eventFields, eventText, type EventFields } from "./events.js";
 import type { IcsEvent } from "./ics.js";
 import { nextMoment, notTaken, pathFor, tooMany } from "./icsText.js";
-import { digest, type CalendarError } from "./provider.js";
+import { digest, type CalendarError, type CalendarServer } from "./provider.js";
 
 export const EVENT_WRITING_TABLES = `
 -- What the user lets Solum do in a calendar beyond reading it. One without a line here is only read.
@@ -135,7 +135,7 @@ export class EventWriting {
         return true;
       }
       const on = "writes" in change ? change.writes : change.takesNew;
-      if (on && (calendar.kind !== "caldav" || !calendar.chosen || row?.readonly || (!("writes" in change) && !row?.writes))) throw told(TypeError, "Solum cannot write to this calendar. Either it is not chosen, or the server only lets you read it.");
+      if (on && (calendar.kind === "ics" || !calendar.chosen || row?.readonly || (!("writes" in change) && !row?.writes))) throw told(TypeError, "Solum cannot write to this calendar. Either it is not chosen, or the server only lets you read it.");
       if ("writes" in change) {
         // A yes to delete something there ends with the yes to write there.
         if (!on) { this.set(id, "writes = 0, new_since = NULL"); sqlite.prepare("UPDATE calendar_event_writes SET wish = NULL WHERE calendar_id = ? AND wish = 'delete'").run(id); return true; }
@@ -212,7 +212,7 @@ export class EventWriting {
    * Everything that is to go to a calendar that was just read, one event at a time, each only over what was read. `check` throws when the user has
    * switched something off meanwhile.
    */
-  async push(server: CalDav, calendar: CalendarPlace & { href: string }, check: () => void, signal: AbortSignal): Promise<void> {
+  async push(server: CalendarServer, calendar: CalendarPlace & { href: string }, check: () => void, signal: AbortSignal): Promise<void> {
     const step: Step = (work) => this.db.transaction(() => {
       check();
       const row = this.row(calendar.id);
@@ -250,7 +250,7 @@ export class EventWriting {
   }
 
   /** One request to the server. False ends the pass. */
-  private async send(server: CalDav, calendar: CalendarPlace & { href: string }, { kind, uid, record: mine, at, href, etag }: Errand, file: { etag?: string; text: string } | undefined, step: Step, signal: AbortSignal): Promise<boolean> {
+  private async send(server: CalendarServer, calendar: CalendarPlace & { href: string }, { kind, uid, record: mine, at, href, etag }: Errand, file: { etag?: string; text: string } | undefined, step: Step, signal: AbortSignal): Promise<boolean> {
     const { sqlite } = this.db, { id, name } = calendar, now = this.options.now().getTime();
     const note = (sql: string, ...values: (string | number | null)[]) => sqlite.prepare(`UPDATE calendar_event_writes SET ${sql} WHERE calendar_id = ? AND uid = ?`).run(...values, id, uid);
     // Not what was read a moment ago, or not there any more. The next pass sees what it is now.

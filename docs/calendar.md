@@ -3,7 +3,8 @@
 Issue #143. The goal is two-way sync between One DB records with dates and the calendars the person already uses: Apple,
 Google, CalDAV and ICS subscriptions. This page describes what exists today: Solum **reads** the events of ICS subscriptions
 and CalDAV accounts. The events of a CalDAV account go back too, in the calendars where the user has allowed that (see
-[Writing events](#writing-events)), and so do its **tasks** (#144, see [Task lists](#task-lists)).
+[Writing events](#writing-events)), and so do its **tasks** (#144, see [Task lists](#task-lists)). Google Calendar and Google Tasks go the same way through the Google
+account under Connections (see [Google Calendar and Google Tasks](#google-calendar-and-google-tasks)).
 
 ## Connecting a calendar
 
@@ -186,6 +187,36 @@ keeps which task is which record and carries the plan out.
 A pass first asks for the mark of the list (`sync-token` or `getctag`). Only when that has changed, or something here waits, are all its tasks
 read. At most 10,000 of a list come in.
 
+## Google Calendar and Google Tasks
+
+**Connections → Calendars → Add a calendar → A Google account** takes an account that is signed in under Google Workspace, with the
+user's own OAuth client. It needs the read access to Google Calendar or Google Tasks that is given there. Then:
+
+1. None of the calendars and task lists is chosen at first, as with a CalDAV account.
+2. All are read only. **Ask Google to let Solum change events** (or tasks) opens Google's page once more, for `calendar.events` or for
+   `tasks` alone. These are capabilities of Solum itself (`own` in `connectors/registry.ts`): no grant, no broker and no agent can have
+   them, and **Stop changing events at Google** ends the use of them. Google's own grant ends only when the account is disconnected.
+3. After that, each calendar and each list has its own switches for changes and for new ones, as with CalDAV. All of them are off.
+
+`calendar/googleServer.ts` (`GoogleServer`) dresses the account as a calendar server and turns Google's JSON into the text of an event or
+a task and back. So the comparison of both sides, the question about deleted ones, the guard when much is missing, the question about guests and
+Undo are the ones described above, and not a second set.
+
+- **Events.** `events.list` with a sync token. When Google has forgotten it (410), everything is read once more. A change is a `PATCH`
+  with only the fields that differ, and with `If-Match`, right after a look at the version. A new event has the id of its record
+  without its hyphens, so a lost answer does not make two. Pop-up reminders come in as alarms, and those by mail do not.
+- **Only read:** events that repeat, birthdays, focus time and the like, and events of somebody else that guests may not change.
+- **Guests.** A change after the yes of the user goes out with `sendUpdates=all`. All others have `none`.
+- **Undo of a deletion** sets the cancelled event to `confirmed` again. When Google does not have it any more and it had guests, it is not made anew.
+- **Tasks.** Each pass reads the whole list, because Google Tasks has no sync token. It keeps only the day of a due date and no priority.
+  Solum keeps the time and the priority itself (`calendar_google_tasks`), until the day changes there. Google gives a new task
+  its id. When that answer is lost, Solum looks for a new task with the same words before it sends one again. Google's documents do not say
+  that Tasks looks at `If-Match`, so Solum reads the task right before a change. Between these two there is a short gap.
+- **Not there:** repeating tasks (the API does not say that they repeat), tasks from Docs and Chat, subtasks as subtasks.
+
+It was built from the documents of Calendar v3 and Tasks v1 and tested against a stand-in (`googleWorkspace.testServer.ts`), never with a real
+account.
+
 ## When it runs
 
 Every 15 minutes, and by hand with **Read now**. An account with `sync-collection` (RFC 6578) says what has changed, and for others
@@ -268,9 +299,10 @@ account. It is strict, because such a file may be written back:
 ## What is not here yet
 
 - Alarms cannot be set or changed in Solum. Which view of One DB goes with which calendar cannot be chosen.
-- Google Calendar and Apple's EventKit. Both can be read by the address or by CalDAV where their service has one.
+- Changing events that repeat at Google. The dates are worked out as for CalDAV, but Google wants a request for each changed time and not one file.
+- Apple's EventKit. iCloud can be read and written by CalDAV.
 - `VTIMEZONE` is not read. A zone with a name that Solum does not know is "not understood".
-- Tasks (#144): Apple Reminders over EventKit, Google Tasks and Microsoft To Do. iCloud does not give Reminders over CalDAV any more once they
+- Tasks (#144): Apple Reminders over EventKit and Microsoft To Do. iCloud does not give Reminders over CalDAV any more once they
   are upgraded on an iPhone, so use a list of Fastmail, Nextcloud or another server.
   Subtasks and tags stay at the server.
 - No real server has been tried. The tests have a stand-in on this computer that answers as the RFCs say.

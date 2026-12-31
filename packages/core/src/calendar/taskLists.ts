@@ -7,9 +7,8 @@ import { SavedViews } from "../db/savedViews.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { told } from "../texts.js";
 import type { ExclusionRules, OneDbRecord } from "../types.js";
-import type { CalDav } from "./caldav.js";
 import { deadline, nextMoment, notTaken, pathFor, tooMany } from "./icsText.js";
-import { digest, type CalendarError, type FoundCalendar } from "./provider.js";
+import { digest, type CalendarError, type CalendarServer, type FoundCalendar } from "./provider.js";
 import { atOfDue, ownRule, type TaskRepeat } from "./repeat.js";
 import { CalDavTasks, cleanNotes, cleanTitle, readTask, type TaskFile } from "./tasks.js";
 
@@ -222,7 +221,7 @@ export class TaskLists {
    * One pass over a list: everything that is there is compared with everything that is here. First come the changes in One DB, in steps of their
    * own, and then what goes to the server, one task at a time. `check` throws when the user has switched something off meanwhile.
    */
-  async sync(server: CalDav, id: string, host: string, check: () => void, signal: AbortSignal): Promise<void> {
+  async sync(server: CalendarServer, id: string, host: string, check: () => void, signal: AbortSignal): Promise<void> {
     const { sqlite } = this.db, here = this.options.zone(), row = () => sqlite.prepare("SELECT * FROM calendar_task_lists WHERE id = ?").get(id) as Row | undefined;
     // Nothing of a list comes in or goes out while Solum is incognito. The next pass catches up.
     if (isIncognito(this.db)) return;

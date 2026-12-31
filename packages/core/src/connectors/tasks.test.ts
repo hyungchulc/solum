@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
 import { evaluateExecutionGate, UNTRUSTED_PROVENANCE_TAGS } from "../security/provenanceGate.js";
+import { ConnectionGrants } from "./connectionGrants.js";
 import { CONNECTOR_CREDENTIALS_FOLDER, GoogleConnection, GoogleSignInNeeded } from "./google.js";
 import { CLIENT_ID, CLIENT_SECRET, FakeGoogle, visitCallback, type FakeRequest } from "./google.testServer.js";
+import { isCapabilityAvailable } from "./registry.js";
 import { TASKS_LIMITS, TasksError, TasksReader } from "./tasks.js";
 
 const TASKS_READONLY = "https://www.googleapis.com/auth/tasks.readonly";
@@ -89,9 +91,15 @@ describe("Tasks reading before it is connected", () => {
     await expect(reader.listTaskLists()).rejects.toBeInstanceOf(TasksError);
   });
 
-  it("refuses a Tasks write sign-in: only read is built", async () => {
+  it("asks for Tasks write alone and only for Solum's own sync, and never lets an agent have it", async () => {
     await google.saveClient({ clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });
-    await expect(google.beginSignIn({ serviceId: "tasks", capabilities: ["write"] })).rejects.toThrow(/not available in this build/);
+    // Reading does not ask for it, and writing asks for that one scope beside who the user is.
+    const asked = async (capability: "read" | "write") => (await google.beginSignIn({ serviceId: "tasks", capabilities: [capability] })).scopes.filter((scope) => scope.includes("/auth/tasks"));
+    expect(await asked("read")).not.toContain("https://www.googleapis.com/auth/tasks");
+    expect(await asked("write")).toEqual(["https://www.googleapis.com/auth/tasks"]);
+    google.cancel();
+    expect(isCapabilityAvailable("google", "tasks", "write")).toBe(false);
+    expect(() => new ConnectionGrants(db).grant({ connectorId: "google", serviceId: "tasks", capabilities: ["write"], agentId: "codex", ttlMs: 60_000 } as never)).toThrow(/not available in this build/);
     await expect(google.beginSignIn({ serviceId: "tasks", capabilities: ["send"] })).rejects.toThrow(/not available in this build/);
   });
 });

@@ -1,10 +1,9 @@
 import { told } from "../texts.js";
 import type { ReminderDraft, ReminderFields, ReminderItem, ReminderList, ReminderPriority, ReminderProvider } from "../reminders/reminders.js";
 import { alarmText, moveAlarms } from "./alarms.js";
-import type { CalDav } from "./caldav.js";
 import { parseIcs, type IcsTodo } from "./ics.js";
 import { atOf, clean, deadline, edit, escapeText, pathFor, utc, writtenLike, zoneOf } from "./icsText.js";
-import { CalendarError } from "./provider.js";
+import { CalendarError, type CalendarServer } from "./provider.js";
 import { momentOf } from "./recurrence.js";
 
 /** As much as the parser takes. A text of that length may have been cut, so it is never written back. */
@@ -92,7 +91,7 @@ export class CalDavTasks implements ReminderProvider {
   /** Where the files are that are there and could not be read. */
   readonly unread = new Set<string>();
 
-  constructor(private readonly server: CalDav, private readonly here: string, private readonly now: () => Date) {}
+  constructor(private readonly server: CalendarServer, private readonly here: string, private readonly now: () => Date) {}
 
   async listLists(signal: AbortSignal): Promise<ReminderList[]> {
     return (await this.server.calendars(signal)).filter(({ tasks }) => tasks).map(({ href, name }) => ({ provider: this.id, id: href, name }));

@@ -814,6 +814,7 @@ export const ERROR_TEXTS = [
   "This calendar is connected already.",
   "Write your name at the calendar server and its password.",
   "Solum cannot use this name or password.",
+  "Google is not connected for this any more. Connect it again under Connections.",
   "The address of this calendar is not on this computer, such as after a backup was restored. Enter it again.",
   "The password of this calendar is not on this computer, such as after a backup was restored. Enter it again.",
   "Stale choice: this calendar was changed elsewhere. Look at it again.",

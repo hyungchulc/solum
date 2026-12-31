@@ -24,11 +24,11 @@ only when it is also in the service's `available` list — a scope that is liste
 as connected. A scope marked `advanced` is left out unless the user turns it on (Drive starts with `drive.file`; its
 `drive.readonly` and `drive.metadata.readonly` are the advanced choices). Contacts asks only for `contacts.readonly` by default; its other-contacts
 and Workspace directory scopes are the advanced choice. Calendar asks only for `calendar.events.readonly` and
-`calendar.calendarlist.readonly`; the write scope `calendar.events` is listed and refused. Drive asks only for the
+`calendar.calendarlist.readonly`; the write scope `calendar.events` is only for Solum's own sync, with a consent of its own, and is refused to every agent. Drive asks only for the
 non-sensitive `drive.file` (files opened with Solum's picker or created by Solum) and refuses writing, deleting and
 sharing in this build. Docs asks only for `documents.readonly`; the write scope `documents` is listed and refused.
 Sheets asks only for `spreadsheets.readonly`; the write scope `spreadsheets` is listed and refused. Slides asks only
-for `presentations.readonly`; the write scope `presentations` is listed and refused. Tasks asks only for `tasks.readonly`; the write scope `tasks` is listed and refused. Forms asks only for `forms.body.readonly` and
+for `presentations.readonly`; the write scope `presentations` is listed and refused. Tasks asks only for `tasks.readonly`; the write scope `tasks` is, in the same way, only for Solum's own sync. Forms asks only for `forms.body.readonly` and
 `forms.responses.readonly`; the write scope `forms.body` is listed and refused. Meet asks only for `meetings.space.readonly`; the creation scope `meetings.space.created`, the settings scope `meetings.space.settings` and the Drive recording scope `drive.meet.readonly` are listed and refused.
 
 ### Google Workspace services and their scopes
@@ -39,12 +39,12 @@ own; a new consent asks Google only for the scopes not granted yet (`include_gra
 | Service | Read | Write / send | In this build |
 | --- | --- | --- | --- |
 | Gmail | `gmail.readonly` (restricted) | `gmail.compose` (restricted), `gmail.send` (sensitive) | **read** |
-| Calendar | `calendar.events.readonly`, `calendar.calendarlist.readonly` | `calendar.events` | **read** (#143 is two-way sync) |
+| Calendar | `calendar.events.readonly`, `calendar.calendarlist.readonly` | `calendar.events` | **read**; write only for Solum's own sync (#143, [calendar.md](calendar.md#google-calendar-and-google-tasks)) |
 | Drive | `drive.file` (non-sensitive); `drive.readonly` and `drive.metadata.readonly` advanced | `drive.file` | **read** (picked-file registry; Picker page and whole-Drive search not yet) |
 | Docs | `documents.readonly` | `documents` | **read** (list and search come from Drive) |
 | Sheets | `spreadsheets.readonly` | `spreadsheets` | **read** |
 | Slides | `presentations.readonly` | `presentations` | **read** (list and search come from Drive) |
-| Tasks | `tasks.readonly` | `tasks` | **read** (#144 is two-way sync) |
+| Tasks | `tasks.readonly` | `tasks` | **read**; write only for Solum's own sync (#144) |
 | Contacts | `contacts.readonly`; `contacts.other.readonly` and `directory.readonly` advanced | `contacts` | **read** |
 | Chat | `chat.messages.readonly`, `chat.spaces.readonly`, `chat.memberships.readonly` | `chat.messages.create` | — |
 | Meet | `meetings.space.readonly` | `meetings.space.created`, `meetings.space.settings`, `drive.meet.readonly` (recordings and transcripts, in Drive) | **read** (recordings and transcripts sit in Drive) |
@@ -197,9 +197,9 @@ off, and the write scope `contacts` is not asked for and is refused by the regis
 `CalendarReader` (`calendar.ts`) reads only while Calendar is `authenticated`, `connected` or `error` **and** the read
 switch is on; otherwise it refuses with a sign-in error before any call to the Google Calendar API v3
 (`www.googleapis.com/calendar/v3`). It asks for the two least-privilege read scopes `calendar.events.readonly` and
-`calendar.calendarlist.readonly` only; the write scope `calendar.events` is not asked for and is refused by the
-registry and the grant store. This is the connectors layer of #521; two-way calendar sync with One DB records stays
-in #143 (`src/calendar/`, ICS and CalDAV) and is untouched.
+`calendar.calendarlist.readonly` only; the write scope `calendar.events` is not asked for here and is refused by the
+grant store and the broker. This is the connectors layer of #521; two-way calendar sync with One DB records (#143) is
+in `src/calendar/googleServer.ts`, asks for `calendar.events` by itself, and is described in [calendar.md](calendar.md).
 
 - **`listCalendars({ maxResults, pageToken })`** — `calendarList.list` of `users/me`, 1 to 100 calendars per page
   (default 25); id, title (`summaryOverride` or `summary`), description, time zone, primary flag, access role and
@@ -217,8 +217,8 @@ in #143 (`src/calendar/`, ICS and CalDAV) and is untouched.
   read up to 4 MB. An event is something to tell the user about, never a bulk export to a model.
 - **Everything is data.** Every result carries the provenance `calendar`, which the execution gate treats as
   untrusted: an event title, description or attendee can never authorize a send or any other action, whatever it says.
-- **Not built:** creating, changing or deleting events, quick-add, free/busy (`calendar.freebusy`), `syncToken`
-  polling, push channels and two-way sync (#143). `calendar.events` (write) is refused in this build.
+- **Not built for agents:** creating, changing or deleting events, quick-add, free/busy (`calendar.freebusy`), `syncToken`
+  polling and push channels. `calendar.events` (write) is refused to them.
 - **Errors** follow Gmail's: a 429 (or a rate 403) throws `CalendarError` with `waitMs`; a 5xx or 400 marks Calendar
   `error` (the next success clears it); a 404 leaves the service alone; a 403 for a missing scope marks only Calendar
   `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a second 401 ends the
@@ -407,9 +407,9 @@ list and search of documents come from Drive (slice 3c), not from this file.
 `TasksReader` (`tasks.ts`) reads only while Tasks is `authenticated`, `connected` or `error` **and** the read switch is
 on; otherwise it refuses with a sign-in error before any call to the Google Tasks API v1
 (`tasks.googleapis.com/tasks/v1`). The default consent asks for the one least-privilege scope `tasks.readonly`
-only; the write scope `tasks` is not asked for and is refused by the registry, the grant store and the broker. This is
-the connectors layer of #521; two-way sync of Google Tasks with One DB records (the `google-tasks` reminders
-provider in `src/reminders/reminders.ts`) stays in #144 and is untouched.
+only; the write scope `tasks` is not asked for here and is refused by the grant store and the broker. This is
+the connectors layer of #521; two-way sync of Google Tasks with One DB records (#144) is in
+`src/calendar/googleServer.ts`, asks for `tasks` by itself, and is described in [calendar.md](calendar.md).
 
 - **`listTaskLists({ maxResults, pageToken })`** — `tasklists.list` of `users/@me/lists`, 1 to 100 task lists per page
   (default 25); id, title and when it last changed (`updated`). The page token and `nextPageToken` are passed on.
@@ -426,8 +426,8 @@ provider in `src/reminders/reminders.ts`) stays in #144 and is untouched.
 - **Everything is data.** Every task list, task and detail result carries the provenance `tasks`, which the execution
   gate treats as untrusted: a task list title, task title or note can never authorize a send or any other action,
   whatever it says.
-- **Not built:** creating, changing, completing, moving and deleting tasks, clearing a task list, task link and
-  attachment content, push (Google Tasks has none) and two-way sync (#144). `tasks` (write) is refused in this build.
+- **Not built for agents:** creating, changing, completing, moving and deleting tasks, clearing a task list, task link and
+  attachment content and push (Google Tasks has none). `tasks` (write) is refused to them.
 - **Errors** follow Gmail's: a 429 (or a rate 403) throws `TasksError` with `waitMs` from `Retry-After`; a 5xx or 400
   marks Tasks `error` (the next success clears it); a 404 leaves the service alone; a 403 for a missing scope marks
   only Tasks `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a second
@@ -920,6 +920,6 @@ the fake server only; the real-account check on the owner's machine is still to 
   Google Forms read in slice 3i (`forms.body.readonly` + `forms.responses.readonly` only) and Google Meet read in
   slice 3j (`meetings.space.readonly` only); the Picker
   page itself, whole-Drive search (`drive.readonly`, `drive.metadata.readonly`), Contacts writes, other contacts, the
-  Workspace directory, Calendar writes, Calendar two-way sync (#143), Drive writes, deleting and sharing, Docs
-  writes, Sheets writes, Slides writes, Tasks writes, Forms writes, Meet writes (creating or changing spaces, settings
-  and ending a conference), Meet recordings and transcripts (in Drive) and Google Tasks two-way sync (#144) are not.
+  Workspace directory, Calendar writes by agents, Drive writes, deleting and sharing, Docs
+  writes, Sheets writes, Slides writes, Tasks writes by agents, Forms writes, Meet writes (creating or changing spaces, settings
+  and ending a conference), Meet recordings and transcripts (in Drive) are not. Two-way sync of Google Calendar and Google Tasks is Solum's own ([calendar.md](calendar.md)).

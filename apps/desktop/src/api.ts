@@ -655,6 +655,9 @@ export const api = {
   saveGoogleAccountClient:(accountId:string,clientId:string,clientSecret?:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/client','PUT',{clientId,...(clientSecret&&{clientSecret})},signal),
   connectGoogleAccountRead:(accountId:string,serviceId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto;signIn:GoogleAccountSignInDto}>(googleAccountPath(accountId)+'/connect','POST',{serviceId,capabilities:['read']},signal),
   disableGoogleAccountRead:(accountId:string,serviceId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/services/'+id(serviceId)+'/capabilities','POST',{capability:'read',enabled:false},signal),
+  /** That Solum itself may change events or tasks there. Google asks for it by itself, and no agent gets it. */
+  askGoogleForChanges:(accountId:string,serviceId:'calendar'|'tasks',signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto;signIn:GoogleAccountSignInDto}>(googleAccountPath(accountId)+'/connect','POST',{serviceId,capabilities:['write']},signal),
+  endGoogleChanges:(accountId:string,serviceId:'calendar'|'tasks',signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto}>(googleAccountPath(accountId)+'/services/'+id(serviceId)+'/capabilities','POST',{capability:'write',enabled:false},signal),
   disconnectGoogleAccount:(accountId:string,signal?:AbortSignal)=>googleAccountRequest<{account:GoogleAccountDto;revoked:boolean}>(googleAccountPath(accountId)+'/disconnect','POST',{},signal),
   googleAccountGrants:(accountId:string,signal?:AbortSignal)=>googleAccountRequest<{grants:GoogleAccountGrantDto[]}>(googleAccountPath(accountId)+'/grants','GET',undefined,signal),
   grantGoogleAccountRead:(accountId:string,input:GoogleAccountGrantInput,signal?:AbortSignal)=>googleAccountRequest<{grant:GoogleAccountGrantDto;grants:GoogleAccountGrantDto[]}>(googleAccountPath(accountId)+'/grants','POST',{connectorId:'google',capabilities:['read'],agentId:input.agentId,serviceId:input.serviceId,scopes:input.scopes,ttlMs:input.ttlMs},signal),
@@ -866,7 +869,7 @@ export const api = {
   undoCalendarChange: (key:string,guests?:string) => request<{undone:boolean;change:CalendarChangeInfo|null}>('calendar-changes/'+id(key)+'/undo','POST',{...(guests&&{guests})},undefined,ASKED),
   /** `places` are the projects and saved views whose new tasks can have a list of their own. */
   calendars: () => request<{accounts:CalendarAccountInfo[];places?:TaskPlace[]}>('calendars'),
-  addCalendar: (account:NewCalendarAccount) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
+  addCalendar: (account:NewCalendarAccount|{kind:'google';accountId:string}) => request<{account:CalendarAccountInfo}>('calendars','POST',account,undefined,ASKED),
   changeCalendar: (key:string,change:{enabled:boolean}|({calendar:string}&({chosen:boolean}|{tells:boolean}|EventWritingChange))|({taskList:string}&(TaskListChange|{tells:boolean}))|{address:string}|{password:string}) => request<{account:CalendarAccountInfo}>('calendars/'+id(key),'PATCH',change,undefined,ASKED),
   removeCalendar: (key:string,records:'keep'|'trash') => request<{removed:boolean}>('calendars/'+id(key)+'?records='+records,'DELETE',undefined,undefined,ASKED),
   lookForCalendars: (key:string) => request<{account:CalendarAccountInfo}>('calendars/'+id(key)+'/look','POST',{},undefined,ASKED),
