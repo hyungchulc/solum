@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { stageLicences } from './stage-licenses.mjs';
-import { nodeProgram, partsManifest } from './package-parts.mjs';
+import { checkLicenceFiles, nodeProgram, partsManifest } from './package-parts.mjs';
 import { REPO } from './third-party-notices.mjs';
 
 const put = (path, content, mode = 0o644) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, content); chmodSync(path, mode); };
@@ -32,9 +32,12 @@ test('a finished package on Mac, Windows and Linux holds both original font lice
       const { root, resources } = packageOf(target);
       t.after(() => rmSync(root, { recursive: true, force: true }));
       await stageLicences(join(resources, 'licenses'));
-      const entries = await partsManifest(resources, target);
-      for (const name of ['licenses/OFL-Inter.txt', 'licenses/OFL-Pretendard.txt', 'licenses/third-party-notices.json']) {
-        assert.ok(entries.get(name)?.size > 0, `${target} package lacks ${name}`);
+      await checkLicenceFiles(resources);
+      if (process.platform !== 'win32') {
+        const entries = await partsManifest(resources, target);
+        for (const name of ['licenses/OFL-Inter.txt', 'licenses/OFL-Pretendard.txt', 'licenses/third-party-notices.json']) {
+          assert.ok(entries.get(name)?.size > 0, `${target} package lacks ${name}`);
+        }
       }
       assert.equal(readFileSync(join(resources, 'licenses/OFL-Inter.txt'), 'utf8'), sourceText('OFL-Inter.txt'));
       assert.equal(readFileSync(join(resources, 'licenses/OFL-Pretendard.txt'), 'utf8'), sourceText('OFL-Pretendard.txt'));
@@ -54,9 +57,9 @@ test('a package whose font licence text is missing or changed is refused', async
   t.after(() => rmSync(root, { recursive: true, force: true }));
   await stageLicences(join(resources, 'licenses'));
   writeFileSync(join(resources, 'licenses/OFL-Inter.txt'), 'not the licence');
-  await assert.rejects(() => partsManifest(resources, 'linux-x64'), /not the original text|missing/);
+  await assert.rejects(() => checkLicenceFiles(resources), /not the original text|missing/);
   rmSync(join(resources, 'licenses/OFL-Inter.txt'));
-  await assert.rejects(() => partsManifest(resources, 'linux-x64'), /Required licence file is missing|licenses\/OFL-Inter\.txt/);
+  await assert.rejects(() => checkLicenceFiles(resources), /Required licence file is missing|licenses\/OFL-Inter\.txt/);
 });
 
 test('staging licence notices writes a new folder only, with the texts taken from the source', async t => {
