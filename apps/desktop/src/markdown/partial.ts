@@ -12,7 +12,7 @@ function closeLine(line:string):string {
   const link=/!?\[([^\]\n]*)(\]\([^)\n]*)?$/.exec(line),before=link?line.slice(0,link.index):''
   if(link&&before.split('`').length%2&&(link[2]!==undefined||!wordy.test(before.at(-1)??'')))
     // The number of a source comes whole.
-    line=before+(link[2]===undefined&&/^[RM]?\d*$/.test(link[1]!)?'':link[1]!)
+    line=before+(link[2]===undefined&&/^[RMC]?\d*$/.test(link[1]!)?'':link[1]!)
   const open:{mark:string;from:number}[]=[]
   TOKEN.lastIndex=0
   for(let found=TOKEN.exec(line);found;found=TOKEN.exec(line)){

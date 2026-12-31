@@ -10,7 +10,9 @@ let package = Package(
     ],
     targets: [
         .target(name: "SolumLocalSpeech"),
-        .executableTarget(name: "SolumSpeechFileCommand", dependencies: ["SolumLocalSpeech"]),
-        .testTarget(name: "SolumLocalSpeechTests", dependencies: ["SolumLocalSpeech"])
+        .target(name: "SolumMovieFrames"),
+        .executableTarget(name: "SolumSpeechFileCommand", dependencies: ["SolumLocalSpeech", "SolumMovieFrames"]),
+        .testTarget(name: "SolumLocalSpeechTests", dependencies: ["SolumLocalSpeech"]),
+        .testTarget(name: "SolumMovieFramesTests", dependencies: ["SolumMovieFrames"])
     ]
 )
