@@ -1,4 +1,5 @@
 import type { ModelRole, SolumSettings } from "../types.js";
+import { APPLE_MODEL } from "../models/modelsHere.js";
 import { DEFAULT_SOLUM_SETTINGS, MODEL_ROLES } from "./settings.js";
 
 // The desktop app imports this file too, so nothing here may need Node at run time.
@@ -14,7 +15,7 @@ const withNames = ({ tierModels }: Models): Models["tierModels"] => ({ ...tierMo
 /** What switching to Auto changes. Someone who had Auto before keeps it as it was until they choose this. */
 export const startAuto = (models: Models) => ({ autoDifficulty: true, tierModels: withNames(models) });
 
-const isHere = (id: string) => id === "ollama" || id === "solum-local";
+const isHere = (id: string) => id === "ollama" || id === APPLE_MODEL || id === "solum-local";
 const byRole = <T>(make: (role: ModelRole) => T) => Object.fromEntries(MODEL_ROLES.map((role) => [role, make(role)])) as Record<ModelRole, T>;
 
 /**
@@ -31,7 +32,8 @@ export function presetSettings(preset: Preset, models: Models): Partial<Models> 
     case "all": return { routingMode: "quota", quotaTurns: false, reasoningEffort: "auto", roles: range("light", "top"), providerPriority };
     // "ollama" stands for the models that run on this computer. One by its name can be on a server.
     case "here": return {
-      routingMode: "auto", providerPriority: ["ollama"], taskOverrides: byRole((role) => isHere(models.taskOverrides[role]) ? models.taskOverrides[role] : ""),
+      // The one of the Mac only where the user has it in the list already.
+      routingMode: "auto", providerPriority: ["ollama", ...models.providerPriority.filter((id) => id === APPLE_MODEL)], taskOverrides: byRole((role) => isHere(models.taskOverrides[role]) ? models.taskOverrides[role] : ""),
       roles: byRole((role) => ({ ...models.roles[role], order: models.roles[role].order.filter(isHere) })),
     };
   }

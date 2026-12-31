@@ -2,12 +2,12 @@ import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSy
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import type http from "node:http";
-import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyRestore, createBackup, prepareRestore, updateSettings } from "@solum/core";
+import { freePort } from "../../../scripts/testing/free-port.mjs";
 import { surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -199,10 +199,7 @@ it("ends with a solumd that is killed: what keeps the processor busy goes when t
     await vi.waitFor(() => { if (!log.includes("listening on")) throw new Error(`solumd is not ready: ${log}`); }, { timeout: 20_000, interval: 50 });
     return { kill: async () => { const gone = once(child, "exit"); child.kill("SIGKILL"); await gone; } };
   };
-  const free = createServer().listen(0, "127.0.0.1");
-  await once(free, "listening");
-  const { port } = free.address() as AddressInfo;
-  await new Promise((done) => free.close(done));
+  const port = await freePort();
   const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
   const ask = async (method: string, route: string, body?: unknown, key = "") => (await fetch(`http://127.0.0.1:${port}/api/${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1", ...(key && { "X-Solum-Workspace": key }) }, body: body === undefined ? undefined : JSON.stringify(body) })).json();
   let running = await solumd(), pid = 0;

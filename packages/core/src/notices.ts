@@ -174,8 +174,10 @@ export class Notices {
   private jobs(now: Date, cutOff: string[]): { notices: Fresh[]; held: Set<string> } {
     const { scheduler } = getSettings(this.db);
     const rows = this.db.sqlite.prepare(
-      `SELECT j.id, j.name, j.type, j.enabled, j.owner, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics, r.late FROM scheduler_jobs j
-       JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)`,
+      `SELECT j.id, j.name, j.type, j.enabled, j.owner, j.schedule, r.id AS run, r.finished_at, r.status, r.summary, r.metrics, r.late,
+              h.id AS heard_run, h.finished_at AS heard_at, h.status AS heard_status, h.metrics AS heard_metrics FROM scheduler_jobs j
+       JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)
+       LEFT JOIN scheduler_runs h ON h.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id AND COALESCE(json_extract(metrics, '$.nothingNew'), 0) = 0)`,
     ).all();
     const held = new Set<string>(), wanted = new OwnJobs(this.db).withNotice();
     const before = (ms: number) => new Date(now.getTime() - ms).toISOString(), told = before(TELL_FOR_MS), since = before(TASK_FOR_MS);
@@ -202,7 +204,11 @@ export class Notices {
         group.jobs.push({ ...job, run, due, ...(missed && { missed }) });
         lates.set(lateId, { ...group, at: at > group.at ? at : group.at });
       }
-      if (wanted.has(job.id) && row.status === "ok" && !(wanted.get(job.id) === "task" && !metrics.taskId)) return at < told ? [] : [{ id: `run:${run}`, kind: "job_done", at, run, job, ...(metrics.noteId && { noteId: metrics.noteId as string }), ...(metrics.taskId && { taskId: metrics.taskId as string }), ...(wanted.get(job.id) === "when" && { ended: true as const }) }];
+      // A silent run takes no notice away that reached the user before: the notice is of the last run that was not silent, unless the job has ended: then that is told.
+      const heard = !metrics.nothingNew || wanted.get(job.id) === "when" ? { run, at, status: row.status as string, metrics }
+        : row.heard_run === null ? undefined
+        : { run: row.heard_run as string, at: row.heard_at as string, status: row.heard_status as string, metrics: JSON.parse(row.heard_metrics as string) as SchedulerRunRecord["metrics"] };
+      if (wanted.has(job.id) && heard && heard.status === "ok" && !(wanted.get(job.id) === "task" && !heard.metrics.taskId)) return heard.at < told ? [] : [{ id: `run:${heard.run}`, kind: "job_done", at: heard.at, run: heard.run, job, ...(heard.metrics.noteId && { noteId: heard.metrics.noteId as string }), ...(heard.metrics.taskId && { taskId: heard.metrics.taskId as string }), ...(wanted.get(job.id) === "when" && { ended: true as const }) }];
       if (off) {
         held.add(`cases:${run}`);
         return [];

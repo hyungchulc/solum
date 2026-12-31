@@ -9,6 +9,7 @@ import { normalizeAccent } from '../../../../packages/core/src/settings/accent'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
+import { APPLE_MODEL } from '../../../../packages/core/src/models/modelsHere'
 import { BackupPanel } from './BackupPanel'
 import { IncognitoSettings } from './Incognito'
 import { SyncPanel } from './SyncPanel'
@@ -134,6 +135,10 @@ function PillList({ id, label, items, onChange }: { id:string; label: string; it
   </div>
 }
 
+function CheckAgain({ look }: { look: () => Promise<void> }) {
+  const { t } = useI18n(), [busy, setBusy] = useState(false)
+  return <button type="button" className="btn" disabled={busy} onClick={() => { setBusy(true); void look().finally(() => setBusy(false)) }}>{t(busy ? 'Checking…' : 'Check again')}</button>
+}
 /** Asks the command itself, and only when the user wants to know. */
 function SignIn({ model,onChecked }: { model: string;onChecked?:()=>Promise<void> }) {
   const api = useApi()
@@ -491,6 +496,10 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
           {pickable(data.models).filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok"&&!model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? !model.id.includes('/') && <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
+        {data.models.filter(({id}) => id === APPLE_MODEL).map(model => <Group key={model.id} title={t('The model of this Mac')}>
+          <Row label={model.name} hint={said(model.note, NOTE_TEXTS, locale)}><StatusPill tone={model.available ? 'success' : 'neutral'}>{t(model.available ? 'Available' : 'Unavailable')}</StatusPill>
+            {onData && <CheckAgain look={onData}/>}</Row>
+        </Group>)}
         <ModelPrograms key={'programs:'+data.workspaceKey} changed={onData} unnamed={data.models.some(({id,name,installed})=>id==='cursor-agent'&&installed&&name===id)}/>
         <AiAccounts key={'accounts:'+data.workspaceKey} changed={onData}/>
         <ModelKeys key={'keys:'+data.workspaceKey} changed={onData}/>
@@ -516,7 +525,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task, and a project when the work will last; workers never start without separate exact approval. For something at a set time, it shows a scheduled job, which is saved only after your yes.')}
-          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'With a model on this computer, one in Ollama answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. When you wait, your message stays in the conversation and goes out once when there is a connection. Solum does that only when it is certain that the message has not arrived. Codex, for example, does not say so. Then Solum tells you, and your words stay in the field, so that you can send them again.')}
+          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'With a model on this computer, one in Ollama or Apple Intelligence answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. When you wait, your message stays in the conversation and goes out once when there is a connection. Solum does that only when it is certain that the message has not arrived. Codex, for example, does not say so. Then Solum tells you, and your words stay in the field, so that you can send them again.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
             <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>
         </Group>
@@ -531,7 +540,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {!limited.length && <p className="muted">{t('No model outside this computer is installed.')}</p>}
           {field('models','tokenCapMonth','All models together, in tokens a month')}
         </Group>
-        <Group title={t('Soft limits for a day')} hint={t('Counted in the same way, from midnight to midnight. Models in Ollama are not part of “All models together”.')}>
+        <Group title={t('Soft limits for a day')} hint={t('Counted in the same way, from midnight to midnight. Models in Ollama and Apple Intelligence are not part of “All models together”.')}>
           {limited.map(({value:model,label}) => <Row key={model} id={`daily-limit-${model}`} label={label}><ValueInput id={`daily-limit-${model}`} label={t('Daily limit for {model}, in tokens',{model:label})} value={settings.models.dailyTokenLimits[model]??0}
             min={SETTING_RANGES['models.dailyTokenLimits'][0]} max={SETTING_RANGES['models.dailyTokenLimits'][1]} onChange={tokens=>change('models','dailyTokenLimits',{[model]:tokens as number})}/></Row>)}
           {field('models','tokenCapDay','All models together, in tokens a day')}

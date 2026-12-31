@@ -6,6 +6,7 @@ import type { ModelRoutingMode } from "../types.js";
 import type { SolumText } from "../texts.js";
 import type { HitLimit } from "./limits.js";
 import { accountChangedAt } from "./accountIds.js";
+import { needsNoAccount } from "./modelsHere.js";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS model_usage (
@@ -213,8 +214,8 @@ export interface TokenCap {
   resetsAt: string;
 }
 
-/** Those of Ollama use no subscription. */
-export const countsForCap = (model: string) => model !== "ollama" && !model.startsWith("ollama/");
+/** Those of Ollama and of Apple use no subscription. */
+export const countsForCap = (model: string) => !needsNoAccount(model);
 
 export interface BudgetStatus {
   /** 0 means that there is no limit. */

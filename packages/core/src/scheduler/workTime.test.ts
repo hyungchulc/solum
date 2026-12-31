@@ -56,7 +56,8 @@ it("does not care when somebody sets the clock, and says nothing any more once i
 it("reads a clock of this computer that goes forward", async () => {
   vi.useRealTimers();
   const before = sinceStart();
-  await new Promise((done) => setTimeout(done, 30));
-  expect(sinceStart() - before).toBeGreaterThanOrEqual(25);
+  await new Promise((done) => setTimeout(done, 100));
+  // The clock of Windows goes on in steps of about 16 ms, so a wait can end that much too early.
+  expect(sinceStart() - before).toBeGreaterThanOrEqual(60);
   expect(sinceStart() - before).toBeLessThan(5_000);
 });
