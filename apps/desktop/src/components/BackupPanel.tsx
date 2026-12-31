@@ -23,7 +23,7 @@ export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:Mes
   'memory.autoIndexCaptures':['Memory','Auto-index captures'], 'memory.homePlugin':['Memory','Let Home search this memory'], 'memory.activeSystem':['Memory','Active memory'],
   'connections.mcpServerEnabled':['Connections','MCP server enabled'], 'connections.mcpHttpEnabled':['Connections','HTTP MCP transport enabled'], 'connections.repriseCaptureEnabled':['Advanced','Reprise capture enabled'],
   'connections.captureIntervalSec':['Advanced','Capture interval (sec)'], 'connections.tailscaleBridgeEnabled':['Connections','Tailscale SSH VM Bridge'],
-  'scheduler.enabled':['Scheduler','Unified scheduler enabled'],'scheduler.briefModel':['Scheduler','Model for the morning brief'],
+  'scheduler.enabled':['Scheduler','Unified scheduler enabled'],'scheduler.briefModel':['Scheduler','Model for the morning brief'], 'scheduler.questionModel':['Scheduler','Who writes the questions'],
   'privacy.gateStrictness':['Privacy & Security','Execution Gate strictness'], 'privacy.flagSuspiciousDirectives':['Privacy & Security','Flag suspicious directives'],
   'privacy.excludeApps':['Privacy & Security','Excluded Apps'], 'privacy.excludeNotificationApps':['Privacy & Security','Excluded Notification Apps'], 'privacy.excludeNotificationKeywords':['Privacy & Security','Excluded Notification Keywords'],
   'privacy.skipSecureFields':['Privacy & Security','Skip capture while a password field is active'], 'privacy.scrubCaptures':['Privacy & Security','Remove keys and passwords from captured text'],
@@ -31,7 +31,7 @@ export const NARROWED_LABELS: Record<string,readonly [place:MessageKey,label:Mes
   'privacy.homeLocalOnly':['Privacy & Security','Keep Home chats on this computer'], 'privacy.homeWebSearch':['Privacy & Security','Allow automatic web search in Home'],
   'privacy.privateMode':['Privacy & Security','Private mode'], 'privacy.privateLocalOnly':['Privacy & Security','Only models on this computer'],
   'privacy.privateNames':['Privacy & Security','Names and words to take out'],
-  'advanced.dataRetentionDays':['Advanced','Keep captures for (days)'], 'advanced.shrinkCapturePicturesDays':['Advanced','Shrink old capture pictures (days)'], 'advanced.soundRetentionDays':['Advanced','Keep the sound of meetings for (days)'], 'advanced.trashRetentionDays':['Advanced','Keep the trash for (days)'],
+  'advanced.dataRetentionDays':['Advanced','Keep captures for (days)'], 'advanced.shrinkCapturePicturesDays':['Advanced','Shrink old capture pictures (days)'], 'advanced.soundRetentionDays':['Advanced','Keep the sound of meetings for (days)'], 'advanced.trashRetentionDays':['Advanced','Keep the trash for (days)'], 'advanced.versionRetentionDays':['Advanced','Keep earlier versions of memory pages for (days)'],
 }
 
 /** Makes, checks and restores backups in the folder that the user has chosen. `folder` is the stored one, so a change is read again. */
@@ -85,7 +85,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
         <ul className="muted">{restore.settingsKept.map(path=>{ const known = NARROWED_LABELS[path]; return <li key={path}>{known?`${t(known[0])}: ${t(known[1])}`:path}</li> })}</ul></div>}
       {!!restore.serversOff?.length && <p>{t('These MCP servers are off: {names}. A tool that this workspace did not allow is off too, and every other one asks first. Look at them in Connections before you turn them on.',{names:restore.serversOff.join(', ')})}</p>}
       {!!restore.chatsKept?.length && <p>{t('Chats that keep the model from before the restore, or stay on this computer as before: {count}',{count:count(restore.chatsKept.length)})}</p>}
-      {!!restore.casesHere?.length && <p>{t('Saved cases of Answer Eval that Solum answers on this computer now, because this workspace did not have the same ones with the same model: {count}. Pick a model for them again in the Scheduler if you want.',{count:count(restore.casesHere.length)})}</p>}
+      {!!restore.casesHere?.length && <p>{t('Saved cases of Answer Eval that nobody answers now, because this workspace did not have the same ones with the same model: {count}. Pick a model for them again in the Scheduler if you want.',{count:count(restore.casesHere.length)})}</p>}
       {!!restore.pluginsLeftOut?.length && <p>{t('These memory plugins were not started, because this workspace did not have them: {names}. Add them again in Memory if you trust them.',{names:restore.pluginsLeftOut.join(', ')})}</p>}
       {!!restore.foldersLeftOut?.length && <p>{t('These memory folders were not connected, because this workspace did not have them connected: {folders}. Connect them again in Memory if they are yours.',{folders:restore.foldersLeftOut.join(', ')})}</p>}
       {!!restore.jobsOff?.length && <p>{t('These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.',{names:restore.jobsOff.map(nameOfJob).join(', ')})}</p>}

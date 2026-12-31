@@ -129,7 +129,7 @@ it('goes on after a failure with the model that is named then, and takes everyth
   expect(of('DELETE /api/agent-history/r1')).toEqual([])
   await act(async () => fireEvent.click(within(screen.getByRole('group', { name: 'Take it all back' })).getByRole('button', { name: 'Take it all back' })))
   expect(of('DELETE /api/agent-history/r1')).toHaveLength(1)
-  expect(screen.getByText(/These pages were changed since and stay: 03-mtm\/earlier-work\/app\.md/)).toBeTruthy()
+  expect(screen.getByText(/These pages stay, because they were changed since or their earlier version is gone: 03-mtm\/earlier-work\/app\.md/)).toBeTruthy()
 })
 
 it('is offered once in Setup, and does nothing there', async () => {

@@ -87,7 +87,7 @@ it("stays paused for as long as nobody writes, whatever another chat does, and k
   mine.ask();
   await check();
   expect(count("channel_sent", "imessage")).toBe(1);
-  runtime.disconnect("imessage");
+  await runtime.disconnect("imessage");
   expect([count("channel_sent", "imessage"), count("channel_messages", "imessage")]).toEqual([0, 0]);
 });
 
@@ -316,7 +316,7 @@ describe("the pause", () => {
       const lines = new Set(chat.texts().join("\n").split("\n"));
       expect(gaps.every((_, i) => lines.has(`line ${i}`))).toBe(true);
       expect(chat.sent.some((text) => PAUSED.test(text))).toBe(false);
-      chat.runtime.disconnect("telegram");
+      await chat.runtime.disconnect("telegram");
     }
   });
 

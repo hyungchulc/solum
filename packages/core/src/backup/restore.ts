@@ -72,7 +72,7 @@ interface RestoreState {
   serversOff?: string[];
   /** The ids of chats that ask another model than in the backup, or stay on this computer. */
   chatsKept?: string[];
-  /** The ids of saved answer eval cases that ask Solum on this computer now, because this workspace did not have the same ones with that model. */
+  /** The ids of saved answer eval cases that nobody answers now, because this workspace did not have the same ones with that model. */
   casesHere?: string[];
   /** The previous database could not establish current consent. No backed-up authorization is revived. */
   consentReset?: boolean;
@@ -127,7 +127,7 @@ const UNKNOWN_CONSENT: typeof SWITCHED_OFF = [
   ["models.providerPriority", []], ["models.taskOverrides", DEFAULT_SOLUM_SETTINGS.models.taskOverrides],
   ["models.roles", Object.fromEntries(MODEL_ROLES.map((role) => [role, { ...DEFAULT_SOLUM_SETTINGS.models.roles[role], max: "light", order: ["solum-local"] }]))],
   ["models.tierModels", {}], ["models.autoDifficulty", false], ["models.quotaTurns", false],
-  ["advanced.dataRetentionDays", 0], ["advanced.soundRetentionDays", 0], ["advanced.trashRetentionDays", 0],
+  ["advanced.dataRetentionDays", 0], ["advanced.soundRetentionDays", 0], ["advanced.trashRetentionDays", 0], ["advanced.versionRetentionDays", 0],
 ];
 
 /** What private mode takes out. A name of now goes on being taken out, whatever the backup knew. */
@@ -637,7 +637,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       + " active_model = NULL, active_effort = NULL, active_phase = NULL, active_started = NULL, active_call = NULL, active_owner = NULL, active_workspace = NULL,"
       + " active_clear_revision = NULL, active_turn_count = NULL");
     // A backup from before Solum kept a partial answer has none of these.
-    for (const column of ["active_partial", "active_end", "active_restored"]) if (sqlite.prepare("SELECT 1 FROM pragma_table_info('home_conversation') WHERE name = ?").get(column)) sqlite.exec(`UPDATE home_conversation SET ${column} = NULL`);
+    for (const column of ["active_partial", "active_end", "active_restored", "active_additions"]) if (sqlite.prepare("SELECT 1 FROM pragma_table_info('home_conversation') WHERE name = ?").get(column)) sqlite.exec(`UPDATE home_conversation SET ${column} = NULL`);
     // What a meeting's completion has done comes back. A claim of the backup is over, and its lane counts from a new generation.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'meeting_completion'").get()) sqlite.exec("UPDATE meeting_completion SET claim = NULL, claim_at = NULL, claim_expires_at = NULL WHERE claim IS NOT NULL");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'meeting_completion_policy'").get()) sqlite.exec("UPDATE meeting_completion_policy SET generation = generation + 1 WHERE lane = 1");

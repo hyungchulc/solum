@@ -6,7 +6,7 @@ import type { Bootstrap, ModelLimit } from '../api'
 import { formatMoment, formatNumber, useI18n } from '../i18n'
 import { ago } from '../limits'
 import { counted, countedName } from '../modelChoice'
-import { quotaGroups,quotaPercent,quotaGroupName } from '../quotaPresentation'
+import { quotaGroups,quotaPercent,quotaGroupName,withoutQuota } from '../quotaPresentation'
 
 /** A missing, reset or stale reading is not a current quota. Never infer utilization from a limit error. */
 export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'remaining'; percent: number } | { kind: 'reset' | 'stale' | 'reached' | 'unknown' } {
@@ -19,16 +19,18 @@ export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'rema
   if (limit.reached) return { kind: 'reached' }
   const used = limit.usedPct
   if (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100) return { kind: 'unknown' }
+  if (used === 100) return { kind: 'reached' }
   return { kind: 'remaining', percent: 100 - used }
 }
 
-/** A new explicit check that cannot verify its account or a supported quota must not revive an earlier account's numbers. */
+/** A new explicit check that cannot verify its account or a supported quota must not revive an earlier account's numbers.
+ * Of a check and what solumd holds since, the newest number of a window counts, as it does for the order of Quota. */
 export function quotaReadings(stored: QuotaRow[], status?: QuotaStatus): QuotaRow[] {
   if (!status) return stored
   if (status.signedIn !== true) return []
-  if (status.readings.length) return status.readings
   // Before that, somebody else was signed in.
-  return status.supported ? [] : stored.filter(({ at }) => !status.since || at >= status.since)
+  if (!status.readings.length) return status.supported ? [] : stored.filter(({ at }) => !status.since || at >= status.since)
+  return status.readings.map(row => !row.group && stored.find(({ window, at, usedPct, reached }) => window === row.window && at > row.at && (usedPct !== undefined || reached)) || row)
 }
 
 /** Show only actual readings for installed providers, in the user's preference order. An installed CLI is not necessarily signed in. */
@@ -63,9 +65,9 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
   const now = Date.now()
   return <button type="button" className="compact-usage" aria-current={current ? 'page' : undefined} onClick={open}>
     <span className="compact-usage-heading"><BarChart3 aria-hidden="true"/>{t('Usage')}</span>
-    {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity }) => <span className="compact-quota-provider" key={model.id}>
+    {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity, status }) => <span className="compact-quota-provider" key={model.id}>
       <span className="compact-quota-name">{countedName(data.models,model.id,t)}</span>
-      {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t('No quota reported')}</span></span>}
+      {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t(withoutQuota(status))}</span></span>}
       {quotaGroups(windows).map(group=><span className="compact-quota-group" key={group.name??''}>{group.name&&<span className="compact-quota-group-name" title={quotaGroupName(locale,group.name)}>{quotaGroupName(locale,group.name)}</span>}{group.windows.map(limit => {
         const state = compactQuotaState(limit, now)
         const name = limit.window ? t(LIMIT_NAMES[limit.window]) : t('Limit')

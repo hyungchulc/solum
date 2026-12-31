@@ -104,7 +104,7 @@ it("keeps the answer of a prompt with its run, where no list and no agent has it
 }, 40_000);
 
 it.each([["is killed", "SIGKILL", "interrupted"], ["is asked to end", "SIGTERM", "interrupted"]] as const)("says which steps were done when solumd %s in the middle, and repeats nothing", async (_, signal, state) => {
-  await save(step("retrieval_eval"), prompt, step("old_trash"));
+  await save(step("answer_eval"), prompt, step("old_trash"));
   hold();
   void call("POST", `${NIGHTLY}/run`).catch(() => {});
   await vi.waitFor(() => expect(asked()).toHaveLength(1), { timeout: 5000 });

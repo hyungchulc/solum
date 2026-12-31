@@ -46,6 +46,8 @@ export const RUN_TEXTS = [
   "Removed the sound of {count} meetings older than {days} days.",
   "Kept the sound of {count} that are bookmarked or have no transcript.",
   "Removed {count} records from the trash.",
+  "Removed {count} deleted memory pages.",
+  "Removed {count} earlier versions of memory pages.",
   "Skipped. The connected memory is maintained outside Solum.",
   "Skipped. The disk is almost full, so this waits until there is room.",
   "Things for today: {count}.",
@@ -63,6 +65,13 @@ export const RUN_TEXTS = [
   "{passed}/{count} saved cases passed.",
   "{count} saved cases got no answer.",
   "Top 1 {top1}%, top 3 {top3}%, hit at 5 {hit5}% across {count} queries.",
+  "No question could be asked.",
+  "{cases} of them from your saved cases, {written} written by a model, {other} in another language than the page.",
+  "The right page was not found for {count}. The list of questions says which.",
+  "{count} questions are new in this run.",
+  "Left out {count}, because their page has changed or is gone.",
+  "The model wrote no more questions. The rest was asked all the same.",
+  "Skipped. There are no questions yet. Pick who writes them under Retrieval Eval, or save a case that has to go by a page.",
   "Read {lines} lines in {notes} daily notes.",
   "Left out {count} repeated lines.",
   "The forest has checked itself: {ok} fine, {todo} to do, {failed} with a problem.",
@@ -131,10 +140,12 @@ export const STEP_TEXTS = [
   "Size of the deleted sound",
   "Meetings that keep it",
   "Empty the old trash",
-  "Deletes for good what has been in the trash for longer than the number of days you have set. Old captures in there go by the number of days for captures.",
+  "Deletes for good what has been in the trash for longer than the number of days you have set, with deleted pages of the memory. Old captures in there go by the number of days for captures, and earlier versions of memory pages by their own.",
   "The trash",
   "Deletes items of the trash and their files",
+  "Deletes earlier versions of memory pages",
   "Deleted from the trash",
+  "Earlier versions of pages removed",
   "Collect daily notes",
   "Reads the seven newest daily notes of the memory in use, line by line, without their titles. Pages with text from your screen are left out. Steps after it work with these lines.",
   "Daily notes of the memory in use",
@@ -151,7 +162,11 @@ export const STEP_TEXTS = [
   "Highlights",
   "New proposals",
   "Memory Retrieval Eval",
-  "Searches for up to 12 stored pages by words from each, and measures how often the right page comes first, in the first three and in the first five.",
+  "Asks the memory the same questions in every run, and measures how often the page with the answer comes first, in the first three and in the first five. The questions are those of your saved cases that have to go by a page. A model that you pick for it under Retrieval Eval writes up to 12 more, once for each page, and gets the text of those pages for that.",
+  "Its questions, and where the right page came",
+  "From your saved cases",
+  "In another language than the page",
+  "Questions left out",
   "Pages of the memory in use",
   "Only its scores, with the run",
   "Top 1",
@@ -159,7 +174,7 @@ export const STEP_TEXTS = [
   "Hit at 5",
   "Queries",
   "Answer & Provenance Eval",
-  "Has Solum Local answer about up to 12 stored pages, and measures how many answers cite what is stored. It also checks that content from outside cannot approve a change of memory. After that it asks the cases that you saved from rated answers again, each with the model that you picked for it.",
+  "Has Solum Local answer about up to 12 stored pages, and measures how many answers cite what is stored. It also checks that content from outside cannot approve a change of memory. After that it asks the cases that you saved from rated answers again, each with the model that you picked for it and in the same way as Home, without saving a chat.",
   "Your saved cases",
   "The result of each saved case",
   "Saved cases",
@@ -290,6 +305,8 @@ export const NOTE_TEXTS = [
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
 export const ERROR_TEXTS = [
+  "Solum cannot read its saved passwords, because the keychain is locked. Unlock it, and press “Try again” in the notices.",
+  "Solum cannot read its saved passwords, because Windows does not hand them over now. Press “Try again” in the notices.",
   "{name} was stopped, because you took back what it may do. What it had done until then stays.",
   "Solum does not start this program yet, so there is nothing to choose.",
   "Solum starts this program with a setup that refuses it every tool, so it can only run in Manual.",
@@ -338,6 +355,7 @@ export const ERROR_TEXTS = [
   "Thinking: {level}.",
   "Thinking: {level}, because it has no level “{asked}”.",
   "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.",
+  "{left}% of its {window} limit was left on {readAt}, and that resets on {resetsAt}.",
   "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
   "It is its turn.",
   "No other can be asked before it, so it uses the {reserve}% that you keep.",
@@ -372,11 +390,13 @@ export const ERROR_TEXTS = [
   "Its {window} limit is used up.",
   "Its limit is used up. It resets on {resetsAt}.",
   "Its limit is used up.",
+  "It refused although its usage shows room, so Auto asks it again only after {resetsAt}.",
   // the windows of a limit, as models/limits.ts puts them in
   "5-hour",
   "weekly",
   "weekly Opus",
   "weekly Sonnet",
+  "billing period",
   "This message may only go to a model on this computer. Choose one of those.",
   "Private mode lets only models on this computer answer. Choose one of those, or change it under Privacy & Security in the settings.",
   "Private mode was switched on or made stricter just now, so nothing was sent. Try it again.",
@@ -415,6 +435,12 @@ export const ERROR_TEXTS = [
   "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.",
   "A file of this message cannot be read any more, so Solum did not send it.",
   "This message does not wait any more.",
+  "The message before it got no answer, so Solum did not send this one by itself.",
+  "Solum was closed before this went out, so it does not send it by itself.",
+  "Solum was incognito meanwhile, so it does not send this by itself.",
+  "Your privacy settings have changed since you sent this, so Solum does not send it by itself.",
+  "{count} messages wait already. Let some of them go out first, or take one back.",
+  "Another window changed this message. Look at it again.",
   "{reason} It does not wait for a connection, because it has words that you exclude.",
   "{reason} It does not wait for a connection, because nothing of an incognito chat is kept.",
   "{reason} It does not wait for a connection, because you decide about the calls of your tools while they are made.",
@@ -514,6 +540,9 @@ export const ERROR_TEXTS = [
   "Write a prompt first.",
   "A prompt can be at most {count} characters long.",
   "The memory was switched or connected again during this run, so nothing was proposed there from the notes of the other one.",
+  "The memory was switched or connected again during this run, so its search was not measured.",
+  "Another model was picked for the questions just now, so nothing more was sent.",
+  "Solum Local cannot answer as Home does. Pick an AI for this case.",
   "The forest has found {count} problems. The log of this step has them.",
   "The pass has made something in the forest worse, so nothing of it was put there. The log says what: {count}",
   "The pass went into the forest in part, and then it could not go on. {reason}",
@@ -739,6 +768,14 @@ export const ERROR_TEXTS = [
   "Stale preview: pages in one of the two memories have changed since. Nothing was copied. Look at it again.",
   // memory pages
   "This page was changed elsewhere while it was open here. Nothing was saved.",
+  "This page was changed elsewhere while it was open here. Nothing was put back.",
+  "This page was changed elsewhere while it was open here. Nothing was deleted.",
+  "This page was changed after that. Nothing was put back. Look at both texts first.",
+  "Stale choice: this earlier version is not kept any more. Nothing was changed.",
+  "Stale list: an earlier version was added or removed since you looked. Nothing was removed now. Look at the list again.",
+  "Solum writes this page itself, so it cannot be deleted.",
+  "This memory is looked after outside Solum, so its pages can only be read here.",
+  "A plugin keeps the pages of this memory, so Solum cannot put earlier versions back or delete pages here.",
   "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}",
   "The name “{name}” is too long for a file. Nothing was changed. A name can have about 250 Latin letters or 80 Korean ones.",
   "This page is read-only on the disk, so nothing was changed. To change it, allow that for the file first: {path}",
@@ -1229,8 +1266,8 @@ export interface SolumText {
   params?: { [name: string]: string | number | SolumText | SolumText[] };
 }
 
-/** A param with this name is a moment, as ISO. Whoever shows it says it in the time of this computer. */
-export const MOMENT = "resetsAt";
+/** A param with one of these names is a moment, as ISO. Whoever shows it says it in the time of this computer. */
+export const MOMENTS: readonly string[] = ["resetsAt", "readAt"];
 const moment = (iso: string) => Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** Params with these names are numbers of bytes. Whoever shows them says them as a size. */
@@ -1244,7 +1281,7 @@ export function sizeText(bytes: number, locale = "en-US"): string {
 export function inEnglish({ key, params = {} }: SolumText): string {
   const put = (value: string | number | SolumText | SolumText[]): string =>
     Array.isArray(value) ? value.map(inEnglish).join("\n") : typeof value === "object" ? inEnglish(value) : String(value);
-  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : name === MOMENT ? moment(String(params[name])) : SIZES.has(name) && Number.isFinite(Number(params[name])) ? sizeText(Number(params[name])) : put(params[name]!));
+  return key.replace(/\{(\w+)\}/g, (hole, name: string) => !Object.hasOwn(params, name) ? hole : MOMENTS.includes(name) ? moment(String(params[name])) : SIZES.has(name) && Number.isFinite(Number(params[name])) ? sizeText(Number(params[name])) : put(params[name]!));
 }
 
 const texts = new WeakMap<Error, SolumText>();
