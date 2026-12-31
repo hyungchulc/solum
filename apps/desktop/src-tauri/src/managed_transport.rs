@@ -754,10 +754,22 @@ mod tests {
     fn a_held_file_comes_whole_or_not_at_all() {
         const ID: &str = "12345678-1234-4234-8234-123456789abc";
         for (head, whole) in [
-            ("200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 4", true),
-            ("200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 9", false),
-            ("200 OK\r\nContent-Type: application/json\r\nContent-Length: 4", false),
-            ("404 Not Found\r\nContent-Type: application/octet-stream\r\nContent-Length: 4", false),
+            (
+                "200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 4",
+                true,
+            ),
+            (
+                "200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 9",
+                false,
+            ),
+            (
+                "200 OK\r\nContent-Type: application/json\r\nContent-Length: 4",
+                false,
+            ),
+            (
+                "404 Not Found\r\nContent-Type: application/octet-stream\r\nContent-Length: 4",
+                false,
+            ),
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let connection = mock_connection(&listener);
@@ -787,7 +799,11 @@ mod tests {
                 assert!(next.starts_with(&format!("GET /api/desktop/download/{ID} HTTP/1.1")));
                 assert_eq!(header(&next, "x-solum-workspace"), Some("fixture-key"));
                 assert_eq!(header(&next, "x-solum-request"), Some("1"));
-                write!(stream, "HTTP/1.1 {head}\r\nConnection: close\r\n\r\nPK\u{3}\u{4}").unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 {head}\r\nConnection: close\r\n\r\nPK\u{3}\u{4}"
+                )
+                .unwrap();
             });
             let bytes = tauri::async_runtime::block_on(download(connection, ID, "fixture-key"));
             assert_eq!(bytes.ok(), whole.then(|| b"PK\x03\x04".to_vec()), "{head}");
