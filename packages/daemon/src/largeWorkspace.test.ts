@@ -7,17 +7,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OneDb, RecordSearch } from "@solum/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { signal as send, stoppable, surroundings } from "../../../scripts/testing/stoppable.mjs";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 let dir: string, ctx: SolumContext | undefined, server: http.Server | undefined, program: ChildProcess | undefined;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-large-")); });
 afterEach(async () => {
-  if (program && program.exitCode === null) await new Promise((resolve) => { program!.once("exit", resolve); program!.kill("SIGKILL"); });
+  if (program && program.exitCode === null && program.signalCode === null) await new Promise((resolve) => { program!.once("exit", resolve); program!.kill("SIGKILL"); });
   server?.closeAllConnections();
   await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
   ctx?.db.close();
   ctx = server = program = undefined;
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 const cameIn = (db: OneDb, many: number) => db.transaction(() => {
@@ -76,12 +77,14 @@ it("indexes by itself after the start what came in while it was closed", async (
     new RecordSearch(db);
     cameIn(db, 50);
     const port = await new Promise<number>((resolve) => { const free = createServer().listen(0, "127.0.0.1", () => { const at = (free.address() as AddressInfo).port; free.close(() => resolve(at)); }); });
-    program = spawn(process.execPath, ["--no-warnings", "--import", "tsx", "src/server.ts"], {
-      cwd: join(import.meta.dirname, ".."), stdio: "ignore", env: { PATH: dir, HOME: dir, TMPDIR: dir, SOLUM_WORKSPACE_DIR: dir, SOLUM_PORT: String(port) },
+    program = spawn(process.execPath, ["--no-warnings", ...stoppable.args, "--import", "tsx", "src/server.ts"], {
+      cwd: join(import.meta.dirname, ".."), stdio: ["ignore", "ignore", "ignore", ...stoppable.stdio], env: { ...surroundings, PATH: dir, HOME: dir, USERPROFILE: dir, TMPDIR: dir, TEMP: dir, SOLUM_WORKSPACE_DIR: dir, SOLUM_PORT: String(port) },
     });
     await vi.waitFor(() => expect(db.sqlite.prepare("SELECT 1 FROM search_pending LIMIT 1").get()).toBeUndefined(), { timeout: 30_000, interval: 100 });
+    // It can be done with that before it listens, and before it hears a wish to end.
+    await vi.waitFor(async () => expect((await fetch(`http://127.0.0.1:${port}/api/activity`)).status).toBe(200), { timeout: 10_000, interval: 50 });
     const ended = new Promise((resolve) => program!.once("exit", resolve));
-    program.kill("SIGTERM");
+    send(program, "SIGTERM");
     expect(await ended).toBe(0);
   } finally { db.close(); }
-}, 40_000);
+}, 60_000);
