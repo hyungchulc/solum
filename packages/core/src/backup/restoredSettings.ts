@@ -3,6 +3,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type { McpAccount } from "../adapters/mcpAccounts.js";
 import { MCP_TOOL_MODES, type McpToolChoice, type McpToolMode } from "../adapters/mcpServers.js";
 import { MODEL_TASKS } from "../models/routing.js";
+import { APPLE_MODEL } from "../models/modelsHere.js";
 import { DEFAULT_PROFILE_ID } from "../profiles/projectProfiles.js";
 import { AGENT_ASK_WAITS, DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, OLD_SETTINGS, settingsIn, TIERS, validateSettingsPatch } from "../settings/settings.js";
 import type { ModelRole, RoleSettings, SettingsSection, SolumSettings, Tier } from "../types.js";
@@ -39,10 +40,10 @@ const both = (start: string[]): Narrower<string[]> => ({ pick: (now, backup) => 
 
 const LOCAL = "solum-local";
 /**
- * Whom to ask. Only of two names is it sure without asking anyone that nothing leaves this computer. A model of Ollama by its name can
+ * Whom to ask. Only of three names is it sure without asking anyone that nothing leaves this computer. A model of Ollama by its name can
  * run on its servers. Of two others neither is less, so it stays the one that the user has here.
  */
-const reach = (model: string) => model === LOCAL ? 0 : model === "ollama" ? 1 : 2;
+const reach = (model: string) => model === LOCAL ? 0 : model === "ollama" || model === APPLE_MODEL ? 1 : 2;
 const narrowerModel = (now: string, backup: string) => reach(backup) < reach(now) ? backup : now;
 
 const weaker = (a: Tier, b: Tier) => TIERS[Math.min(TIERS.indexOf(a), TIERS.indexOf(b))]!;

@@ -17,6 +17,7 @@ export * from "./workspaceFilesystem.js";
 export * from "./recordLinks.js";
 export { workspaceKey } from "./workspaceKey.js";
 export * from "./recordViews.js";
+export * from "./ownProperties.js";
 export * from "./taskRoutingStore.js";
 export * from "./savedViews.js";
 export * from "./conversations.js";

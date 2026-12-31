@@ -34,7 +34,7 @@ const done = (id = only().id) => set(id, { status: "done" });
 
 it("closes one time only, and the next is there at once with its own date and everything of the task", () => {
   const project = db.createRecord({ type: "project", title: "Home", provenance: "user_direct" });
-  const first = make({ body: "- [x] Bank\n- [ ] Note\n1. [X] Rest", priority: "high", tags: ["home"], properties: { Amount: 900, meetingTodo: "x" } });
+  const first = make({ body: "- [x] Bank\n- [ ] Note\n1. [X] Rest", priority: "high", tags: ["home"], properties: { Amount: 900, taskAdmissionId: "x" } });
   setPartOf(db, first.id, project.id, true);
   db.setBookmark(first.id, true);
   expect(first.repeat).toEqual({ rule: MONTHLY, at: "2026-01-05", series: first.id });
@@ -42,7 +42,7 @@ it("closes one time only, and the next is there at once with its own date and ev
   const closed = done();
   const next = only();
   expect(next).toMatchObject({ title: "Pay the rent", status: "todo", dueAt: "2026-02-05", priority: "high", tags: ["home"], properties: { Amount: 900 }, partOf: [project.id], body: "- [ ] Bank\n- [ ] Note\n1. [ ] Rest", repeat: { rule: MONTHLY, at: "2026-02-05", series: first.id } });
-  expect([next.properties.meetingTodo, next.bookmarkedAt]).toEqual([undefined, undefined]);
+  expect([next.properties.taskAdmissionId, next.bookmarkedAt]).toEqual([undefined, undefined]);
   expect(closed).toMatchObject({ status: "done", dueAt: "2026-01-05", repeat: { closed: new Date().toISOString(), next: next.id } });
   now("2026-02-05");
   done();

@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { getSettings, isIncognito, KeepAwake, lookAtRights, noteQuit, passwordGate, Recordings, RecordSearch, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startIndexing, startLimitWatch, startScheduler, startSync } from "@solum/core";
+import { getSettings, isIncognito, KeepAwake, lookAtRights, noteQuit, passwordGate, Recordings, RecordSearch, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startIndexing, startLimitWatch, startScheduler, startSync, useAppleModel } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, resumeHome, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -131,6 +131,8 @@ try {
   const speechHint=managed?process.env.SOLUM_SPEECH_HELPER:undefined;
   delete process.env.SOLUM_SPEECH_HELPER;
   const speechHelper=installedSpeechHelper(speechHint);
+  // The same program also asks Apple's model.
+  useAppleModel(speechHelper);
   // The program of the app itself, which can ask macOS for Calendar and Reminders. No other program is started with these words.
   const macProgram = managed && path.isAbsolute(process.env.SOLUM_APPLE_CALENDAR ?? "") ? process.env.SOLUM_APPLE_CALENDAR : undefined;
   delete process.env.SOLUM_APPLE_CALENDAR;

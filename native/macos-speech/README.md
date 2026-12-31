@@ -171,3 +171,32 @@ the lowest first, and a JPEG of that length. A frame that is not there, or not
 within half a second of its offset, has the length 0. What is no request gets no
 answer and exit code 1. The caller owns the movie, a private copy without
 encryption, and removes it once the program has ended.
+
+## Apple's model
+
+The same executable also asks the on-device model of Apple Intelligence, so that
+the app has one program to build, sign and check instead of two. It does so only
+with exactly one argument, `apple-model`, and shares nothing else with speech
+(`Sources/SolumAppleModel`). `solumd` starts it for each request
+(`packages/core/src/models/appleModel.ts`, #515) and stops an answer by ending it.
+
+The request on stdin is one JSON tuple of at most 1 MiB:
+
+```json
+[1,"state"]
+[1,"answer","instructions","prompt"]
+```
+
+The answer is JSON, a line at a time. To `state` it is one line with one of `ready`,
+`notBuilt`, `oldSystem`, `notEligible`, `switchedOff`, `notReady`, `language` and
+`unknown`, and with `window` in tokens where macOS says it. No model is asked then.
+To `answer`, `{"window":4096,"input":812}` comes first where macOS can count, then
+`{"more":"…"}` for what is new of the text or `{"text":"…"}` for all of it from its
+start, and last `{"done":true,"output":64}` or `{"failed":"…"}` with a state or one of
+`tooLong`, `declined`, `busy`, `languageOfText` and `failed`. A request that leaves
+less than an eighth of the window for the answer is `tooLong` before the model gets
+it. What is no request gets no answer and exit code 1.
+
+The code needs the SDK of macOS 26 (`#if canImport(FoundationModels)`), and the
+numbers the one of macOS 26.4. The package still starts on macOS 14. The tests use a
+stand-in and only ask the real system whether it could answer.

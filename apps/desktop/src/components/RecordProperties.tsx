@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import type { OneDbRecord } from '../api'
 import { propertyText } from '../../../../packages/core/src/db/recordViews'
+import { isOwnPropertyOf } from '../../../../packages/core/src/db/ownProperties'
 import { useI18n, type MessageKey } from '../i18n'
 import { isImeEvent } from '../commandPalette'
 
@@ -24,7 +25,8 @@ export function RecordProperties({values,change,records,fixed,reserved=[]}:{valu
   const [kind,setKind]=useState<Kind>('text')
   /** An empty date looks like an empty text, so what was chosen for a new one is kept while the form is open. */
   const [chosen,setChosen]=useState<Record<string,Kind>>({})
-  const names=[...new Set(records.filter(({type})=>type!=='capture').flatMap(record=>Object.keys(record.properties)))].filter(item=>!Object.hasOwn(values,item)&&!reserved.includes(item)).sort()
+  // A name that Solum keeps for itself on some record is none to suggest: the person can still write one of their own.
+  const names=[...new Set(records.filter(({type})=>type!=='capture').flatMap(record=>Object.keys(record.properties).filter(name=>!isOwnPropertyOf(record,name))))].filter(item=>!Object.hasOwn(values,item)&&!reserved.includes(item)).sort()
   const free=!!name.trim()&&!Object.hasOwn(values,name.trim())&&!reserved.includes(name.trim())
   const set=(key:string,value:unknown)=>change(Object.fromEntries([...Object.entries(values).map(([own,old])=>[own,own===key?value:old]),...(Object.hasOwn(values,key)?[]:[[key,value]])]))
   function add() {

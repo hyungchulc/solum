@@ -3,10 +3,10 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { freePort } from '../../../scripts/testing/free-port.mjs'
 import { ModelCompanies, OFFICIAL, refusing, TEST_KEYS } from '../../../packages/core/src/models/apiKeys.testServer'
 import { surroundings } from '../../../scripts/testing/stoppable.mjs'
 import { apiOf, showWorkspace, type Api, type Bootstrap } from './api'
@@ -23,10 +23,7 @@ beforeEach(async () => {
   act(() => initializeI18n().setPreference('en'))
   dir = mkdtempSync(join(tmpdir(), 'solum-setup-key-')); mkdirSync(join(dir, 'bin')); said = ''
   companies = await new ModelCompanies().open()
-  const free = createServer().listen(0, '127.0.0.1')
-  await once(free, 'listening')
-  const { port } = free.address() as AddressInfo
-  await new Promise(done => free.close(done))
+  const port = await freePort()
   // Any other address outside of this computer is an error, so no test can reach a company.
   const stand = `const real = fetch, official = ${JSON.stringify(OFFICIAL)}; globalThis.fetch = (to, init) => { const url = new URL(to), found = Object.entries(official).find(([, origin]) => origin === url.origin);
     return found ? real(${JSON.stringify(companies.address)} + url.pathname + url.search, { ...init, headers: { ...init.headers, "x-test-vendor": found[0] } }) : url.hostname === "127.0.0.1" ? real(to, init) : Promise.reject(new Error("not here")) }`

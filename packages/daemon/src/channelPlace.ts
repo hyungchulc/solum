@@ -1,4 +1,4 @@
-import { getSettings, hasExcludedWords, LOCAL_MODEL, placeOf, privateMode, type AskedInChat, type OneDb } from "@solum/core";
+import { getSettings, hasExcludedWords, LOCAL_MODEL, needsNoAccount, placeOf, privateMode, type AskedInChat, type OneDb } from "@solum/core";
 import type { SourceFilter } from "./homeSources.js";
 
 /** Written longer ago than this, the model has to know when. */
@@ -50,7 +50,7 @@ export const fromEarlierDay = ({ lines, now }: Pick<AskedInChat, "lines" | "now"
 
 /** Whether only a model on this computer gets what this one is asked. Nobody knows that of Auto before it has picked. */
 export const answersHere = async (db: OneDb, modelId: string): Promise<boolean> =>
-  modelId === LOCAL_MODEL || privateMode(db).localOnly || modelId.startsWith("ollama/") && (await placeOf(modelId)).at === "here";
+  modelId === LOCAL_MODEL || privateMode(db).localOnly || needsNoAccount(modelId) && (await placeOf(modelId)).at === "here";
 
 /** Labels mean something only where their sources are shown. */
 export const withoutLabels = (text: string) => text.replace(/[ \t]*\[(?:[RM]\d+|\?)\]/g, "");

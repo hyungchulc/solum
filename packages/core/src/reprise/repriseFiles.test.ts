@@ -164,7 +164,7 @@ it("turns a meeting that came as a capture into an event, unless the user has ch
   library(`INSERT INTO moments VALUES ('m', 1900000000, 'Meetings', '', 'Weekly', 'Hello all', '', '', NULL, NULL, 0, 'meeting', 0, NULL, 1, NULL, NULL);`);
   await run({}, false);
   const { id, properties } = db.listRecords().find(({ title }) => title === "Weekly")!;
-  const old = (body: string) => db.updateRecord(id, { type: "capture", body, properties: { ...properties, kind: "transcript", repriseSourceHash: hash } });
+  const old = (body: string) => db.updateOwnRecord(id, { type: "capture", body, properties: { ...properties, kind: "transcript", repriseSourceHash: hash } });
   const { createHash } = await import("node:crypto");
   const hash = createHash("sha256").update(JSON.stringify(["Weekly", "Hello all", "2030-03-17T17:46:40.000Z", "Meetings", undefined])).digest("hex");
   old("Hello all");
@@ -335,11 +335,11 @@ it("brings the address, the bookmark and the end to what an earlier import broug
   const find = (title: string) => db.listRecords().find((record) => record.title === title)!;
   // As the version before has left it.
   const { id, properties: { url: _, repriseSeen: __, ...properties } } = find("Page a");
-  db.updateRecord(id, { properties: { ...properties, mine: 1 } });
+  db.updateOwnRecord(id, { properties: { ...properties, mine: 1 } });
   db.sqlite.prepare("DELETE FROM bookmarks").run();
   db.sqlite.prepare("DELETE FROM record_changes").run();
   const meeting = find("Weekly");
-  db.updateRecord(meeting.id, { endAt: null, properties: { ...meeting.properties, repriseSeen: undefined } });
+  db.updateOwnRecord(meeting.id, { endAt: null, properties: { ...meeting.properties, repriseSeen: undefined } });
   expect(await run({}, false)).toMatchObject({ imported: 0, errors: [] });
   expect(find("Page a")).toMatchObject({ bookmarkedAt: expect.any(String), properties: { url: "https://a.example/", mine: 1 } });
   expect(find("Weekly").endAt).toBe("2030-03-17T17:47:40.000Z");
@@ -351,7 +351,7 @@ it("brings the address, the bookmark and the end to what an earlier import broug
   expect(find("Page a")).toMatchObject({ properties: { url: "https://b.example/" } });
   expect(find("Page a").bookmarkedAt).toBeUndefined();
   expect(find("Weekly").endAt).toBe("2030-03-17T17:48:10.000Z");
-  db.updateRecord(id, { properties: { ...find("Page a").properties, url: "https://mine.example/", repriseSeen: undefined } });
+  db.updateOwnRecord(id, { properties: { ...find("Page a").properties, url: "https://mine.example/", repriseSeen: undefined } });
   db.updateRecord(meeting.id, { endAt: "2030-03-17T18:00:00.000Z" });
   library(rows("https://c.example/", 1, 120));
   await run({}, false);
@@ -403,7 +403,7 @@ it("gives a record that an earlier import brought without a picture its thumbnai
   const before = db.listRecords()[0]!;
   // What a version before this one stored: no place of the frame, and no picture.
   const { repriseMovie: _, ...properties } = before.properties;
-  db.updateRecord(before.id, { properties: { ...properties, mine: 1 } });
+  db.updateOwnRecord(before.id, { properties: { ...properties, mine: 1 } });
   expect([db.getRecord(before.id)!.properties.repriseMovie, db.listAttachments(before.id)]).toEqual([undefined, []]);
 
   const report = await run();

@@ -3,10 +3,10 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { freePort } from '../../../scripts/testing/free-port.mjs'
 import { apiOf, showWorkspace, type Bootstrap, type Conversation } from './api'
 import App from './App'
 import { OlderChats } from './components/OlderChats'
@@ -36,10 +36,7 @@ beforeEach(async () => {
   const message = (sender: string, text: string) => ({ sender, text })
   writeFileSync(join(dir, 'conversations.json'), JSON.stringify([{ uuid: 'a', name: 'Bird walk', created_at: '2024-01-02T03:04:05Z', updated_at: '2024-01-02T03:04:05Z',
     chat_messages: Array.from({ length: 60 }, (_, index) => [message('human', index ? `Question ${index}` : 'Where does the heron live?'), message('assistant', index ? `Answer ${index}` : 'By the **river**.')]).flat() }]))
-  const free = createServer().listen(0, '127.0.0.1')
-  await once(free, 'listening')
-  const { port } = free.address() as AddressInfo
-  await new Promise(done => free.close(done))
+  const port = await freePort()
   let log = ''
   daemon = spawn(process.execPath, ['--no-warnings', '--import', 'tsx', 'src/server.ts'], {
     cwd: join(import.meta.dirname, '../../../packages/daemon'), stdio: ['ignore', 'pipe', 'pipe'],
