@@ -198,10 +198,12 @@ function plainInline(text:string,depth=0):string {
   for (let at = 0; at<text.length;) {
     const match = depth<=MAX_DEPTH ? INLINE.exec(text.slice(at)) : null
     if (!match) return plain+text.slice(at)
-    const [all,,code,label,address,bold,gone,star,underline,url,sign] = match, inner = bold??gone??star??underline
+    const [all,,code,label,address,bold,gone,star,underline,url,sign] = match, inner = bold??star??underline
     plain += text.slice(at,at+match.index)
     if (code!==undefined) plain += code
     else if (label!==undefined) { const words = plainInline(label,depth+1); plain += !address||words===address ? words : words ? `${words} (${address})` : address }
+    // Without its marks, what was struck out would stand there like what counts.
+    else if (gone!==undefined) plain += `~~${plainInline(gone,depth+1)}~~`
     else plain += inner!==undefined ? plainInline(inner,depth+1) : url??sign??all
     at += match.index+all.length
   }
