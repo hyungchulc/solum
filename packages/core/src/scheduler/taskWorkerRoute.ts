@@ -16,3 +16,6 @@ export function taskWorkerProvider(to:Destination):"claude"|"codex"|undefined {
   if(provider==="claude"&&isAt(to.place.name,"Claude"))return provider;
   if(provider==="codex"&&isAt(to.place.name,"Codex"))return provider;
 }
+
+/** A model of Ollama on this very computer. That it still is one is checked on its exact address right before anything is sent, see `askModel`. */
+export const taskWorkerHere=(to:Destination)=>to?.place?.at==="here"&&to.model.startsWith("ollama/");
