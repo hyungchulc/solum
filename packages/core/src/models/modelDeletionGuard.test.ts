@@ -195,7 +195,7 @@ describe("every place that can name a model", () => {
     const text = new Set(["general.assistantName", "general.voiceAnswerVoice", "advanced.backupDir", "memory.homePlugin",
       "privacy.excludeApps", "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords", "privacy.privateNames",
       // Limits and agreements by model. They ask nobody.
-      "models.tokenLimits", "models.dailyTokenLimits", "models.reserves", "models.learnsConsent",
+      "models.tokenLimits", "models.dailyTokenLimits", "models.reserves", "models.learnsConsent", "memory.openaiEmbeddingAgreed",
       // Names that a CLI gets for its own models, and no CLI runs one of Ollama.
       "models.tierModels"]);
     const forgotten = Object.entries(DEFAULT_SOLUM_SETTINGS).flatMap(([section, fields]) => Object.entries(fields as object).flatMap(([field, standard]) => {
@@ -231,6 +231,8 @@ describe("every place that can name a model", () => {
       "forest_proposals.author_model", "memory_vectors.model", "model_limits.model", "task_api_tokens.model", "calendars.chosen", "calendar_task_lists.chosen", "extensions.spec", "agent_history_records.provider",
       // Models of companies, and beside `reach`, which says where a waiting message may go.
       "model_api_keys.chosen", "model_api_keys.models", "chat_queue.chosen",
+      // The index of the search by meaning with OpenAI: it names its OpenAI embedding model, which no CLI or Ollama runs.
+      "meaning_embeddings.model", "meaning_items.model", "meaning_builds.model",
     ]);
     const read = (column: string) => { const [table, name] = column.split(".") as [string, string]; return guard.includes(table) && new RegExp(`\\b${name}\\b`).test(guard); };
     expect(found.length).toBeGreaterThan(20);

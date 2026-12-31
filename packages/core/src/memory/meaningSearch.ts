@@ -312,10 +312,11 @@ export class MeaningIndex {
       const rules = settingsToExclusionRules(this.settings());
       const rows = this.db.sqlite.prepare("SELECT id, title, body, properties FROM records WHERE type = 'capture' ORDER BY id").all() as { id: string; title: string; body: string; properties: string }[];
       for (const row of rows) {
-        let properties: { appName?: string; bundleId?: string; site?: string } = {};
-        try { properties = JSON.parse(row.properties || "{}") as typeof properties; } catch { /* a row that cannot be read is left out */ }
+        let says: Record<string, unknown> = {};
+        try { says = JSON.parse(row.properties || "{}") as Record<string, unknown>; } catch { /* a row that cannot be read is left out */ }
+        const field = (name: string) => typeof says[name] === "string" && says[name] ? says[name] as string : undefined;
         // A capture of an app that the user excludes now never goes out, also not one from before the rule.
-        const allowed = evaluateIngestFilter({ kind: "capture", appName: properties.appName, bundleId: properties.bundleId, site: properties.site, title: row.title }, rules).allowed;
+        const allowed = evaluateIngestFilter({ kind: "capture", appName: field("appName"), bundleId: field("bundleId"), site: field("site"), title: row.title }, rules).allowed;
         if (!allowed) continue;
         const item = this.recordItem("captures", row.id, row.title, row.body);
         if (item) out.push(item);
