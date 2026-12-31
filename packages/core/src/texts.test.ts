@@ -13,8 +13,8 @@ const errors: readonly string[] = ERROR_TEXTS;
 
 describe("the texts of Solum", () => {
   it.each(SOLUM_TEXTS)("are still in use: %s", (text) => {
-    // An error is made by its key. In the others, {name} stands for anything that the code puts in with ${…}.
-    const hole = errors.includes(text) ? "\\{\\w+\\}" : "\\$\\{[^}]+\\}";
+    // An error is made by its key. In the others, {name} can also stand for anything that the code puts in with ${…}.
+    const hole = errors.includes(text) ? "\\{\\w+\\}" : "\\$?\\{[^}]+\\}";
     const pattern = text.split(/\{\w+\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(hole);
     expect(new RegExp(`["'\`]${pattern}["'\`]`).test(sources)).toBe(true);
   });

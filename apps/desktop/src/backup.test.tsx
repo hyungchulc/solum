@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, apiOf, showWorkspace, type Backups, type BackupSummary, type SchedulerJob } from './api'
 import { BackupPanel, NARROWED_LABELS } from './components/BackupPanel'
 import { BackupEncryption } from './components/BackupEncryption'
-import { initializeI18n } from './i18n'
+import { initializeI18n, translate } from './i18n'
 import type { NewBackup } from '../../../packages/core/src/backup/backup'
 import { NARROWED_SETTINGS } from '../../../packages/core/src/backup/restoredSettings'
 
@@ -44,6 +44,17 @@ it('asks for a folder first, then makes and checks backups',async()=>{
   fireEvent.click(screen.getByRole('switch',{name:'Back up on a schedule'}))
   await waitFor(()=>expect(changed).toHaveBeenCalledOnce())
   expect(toggle).toHaveBeenCalledExactlyOnceWith('backup',true)
+})
+
+it('says in the language of the app why the scheduled backup has failed, and leaves the words of anyone else',async()=>{
+  vi.spyOn(api,'backups').mockResolvedValue(list()); act(()=>initializeI18n().setPreference('ko'))
+  const failed=(lastSummary:string,more:Partial<SchedulerJob>={}):SchedulerJob=>({...job,lastRunAt:at,lastStatus:'error',lastSummary,...more}), english='Choose a folder for backups first.'
+  const {rerender}=render(<BackupPanel folder="/b" jobs={[failed(english,{lastProblems:[{key:english}]})]} changed={changed}/>)
+  expect((await screen.findByRole('alert')).textContent).toBe('최근 실행에 실패했습니다. '+translate('ko',english))
+  expect(translate('ko',english)).not.toBe(english)
+  // Without a key, nobody knows who has said it.
+  rerender(<BackupPanel folder="/b" jobs={[failed(english)]} changed={changed}/>)
+  expect(screen.getByRole('alert').textContent).toContain(english)
 })
 
 it('does not call a backup complete that has gaps, in the list, after a check and before a restore',async()=>{

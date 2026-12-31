@@ -465,6 +465,8 @@ export interface SchedulerJob {
   lastRunAt?: string;
   lastStatus?: SchedulerRunRecord["status"];
   lastSummary?: string;
+  /** `problems` of that run. Only in the list of all jobs. */
+  lastProblems?: SolumText[];
 }
 
 /** Of a run by the schedule that came late, or that stands for earlier times that had no run. */
@@ -495,6 +497,8 @@ export interface SchedulerRunRecord {
   /** How many steps it has, when the job has some. */
   steps?: number;
   late?: RunLate;
+  /** Of one that failed: what Solum itself has said in the summary, by its keys. The rest of it can be in anyone's words. */
+  problems?: SolumText[];
 }
 
 export type GrokCompatibility = "unchecked" | "compatible" | "incompatible" | "unknown";

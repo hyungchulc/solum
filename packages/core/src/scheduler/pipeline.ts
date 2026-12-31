@@ -5,7 +5,7 @@ import type { PageChange } from "../memory/forestPasses.js";
 import { classifyTask, roleOf } from "../models/routing.js";
 import { AUTO_MODEL, LOCAL_MODEL } from "../models/modelRouter.js";
 import { DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, isChoosing, settingsIn, TIERS } from "../settings/settings.js";
-import { told, type RUN_TEXTS, type SolumText } from "../texts.js";
+import { inEnglish, told, type RUN_TEXTS, type SolumText } from "../texts.js";
 import type { LiveWait } from "../activity/liveActivity.js";
 import { planSteps, waitsFor, type PlannedStep } from "./lanes.js";
 import type { ModelRole, SchedulerJob, SchedulerRunRecord, SolumSettings } from "../types.js";
@@ -267,14 +267,15 @@ export class Pipelines {
     this.db.sqlite.prepare("UPDATE scheduler_run_steps SET state = 'not_run', summary = ? WHERE run_id = ? AND state = 'waiting'").run(left, runId);
     const all = this.stepsOf(runId), steps = all.filter(({ state }) => state !== "off");
     // Of a job without steps, nothing more is known.
-    const head = steps.length > 0 && `Finished steps: ${steps.filter(isDone).length} of ${steps.length}.`;
+    const problems: SolumText[] = [{ key: restored ? "This run was still going on when the backup was made that you restored." : "Solum was stopped or could not go on in the middle of this run." }];
+    if (steps.length) problems.push({ key: "Finished steps: {done} of {all}.", params: { done: steps.filter(isDone).length, all: steps.length } });
     this.close(job.id);
     return {
       id: runId, jobId: job.id, jobName: job.name, jobType: job.type, owner: job.owner, startedAt,
       // The last moment that is known.
       finishedAt: [startedAt, ...steps.flatMap(({ startedAt: from, finishedAt: to }) => [from, to])].filter((at) => at !== undefined).sort().at(-1)!,
       status: restored ? "stopped" : "error",
-      summary: [restored ? "This run was still going on when the backup was made that you restored." : "Solum was stopped or could not go on in the middle of this run.", head].filter(Boolean).join("\n"),
+      summary: problems.map(inEnglish).join("\n"), ...(!restored && { problems }),
       metrics: runMetrics(steps), ...(all.length && { steps: all.length }),
     };
   }

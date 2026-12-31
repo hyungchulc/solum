@@ -261,6 +261,16 @@ describe('schedules',()=>{
     expect(words('*/10 1-5 * * 1')).toBe('*/10 1-5 * * 1');expect(words('61 3 * * *')).toBe('61 3 * * *')
     expect(words('30 9 * * 1','ko')).toBe('매주 월요일 오전 9:30')
   })
+  it('says why a job and its run have failed in the language of the app, with the words of others as they came',()=>{
+    act(()=>initializeI18n().setPreference('ko'))
+    const cut={key:'Finished steps: {done} of {all}.' as const,params:{done:1,all:3}},summary='My prompt: rate limit 429\nFinished steps: 1 of 3.',problems=[cut],data=fixture()
+    data.jobs[0]={...data.jobs[0]!,lastRunAt:'2026-12-20T10:00:00Z',lastStatus:'error',lastSummary:summary,lastProblems:problems}
+    data.runs=[{id:'r',jobId:'nightly',jobName:'Nightly',jobType:'nightly_maintenance',owner:'solum_daemon',startedAt:'2026-12-20T10:00:00Z',finishedAt:'2026-12-20T10:00:00Z',status:'error',summary,metrics:{},problems}]
+    render(<SchedulerView data={data} refresh={refresh}/>)
+    const said='My prompt: rate limit 429\n'+translate('ko',cut.key,cut.params);expect(said).toContain('끝')
+    expect(screen.getAllByRole('alert').map(({textContent})=>textContent!)).toEqual([said,'최근 실행에 실패했습니다. '+said])
+    expect([...document.querySelectorAll('td')].some(cell=>cell.textContent===said)).toBe(true)
+  })
   it('never turns a wrong minute into another one',async()=>{
     const schedule=vi.spyOn(api,'schedule').mockResolvedValue({job:fixture().jobs[0]})
     render(<SchedulerView data={fixture()} refresh={refresh}/>);fireEvent.click(button('Change the schedule of Nightly'))

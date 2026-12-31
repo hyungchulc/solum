@@ -91,7 +91,7 @@ it("is in the history when Solum ends or the user stops the job, and also when n
   run = engine.runJobNow("backup", hub);
   await begun();
   engine.halt();
-  expect(await run).toMatchObject({ status: "error", summary: "Solum was stopped in the middle of this run." });
+  expect(await run).toMatchObject({ status: "error", summary: "Solum was stopped in the middle of this run.", problems: [{ key: "Solum was stopped in the middle of this run." }] });
   expect(readdirSync(folder)).toEqual([]);
   db.sqlite.prepare("INSERT INTO scheduler_open_runs (job_id, run_id, started_at) VALUES ('backup', 'killed', '2030-01-01T00:00:00.000Z')").run();
   await new SchedulerEngine(db).init();

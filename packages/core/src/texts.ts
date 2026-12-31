@@ -1316,7 +1316,7 @@ export const SOLUM_TEXTS = Object.freeze([...new Set([...PICK_TEXTS, ...RUN_TEXT
 
 /** One of the errors, before it is put into words. What is put in is shown as it is, unless it is such a text itself. */
 export interface SolumText {
-  key: typeof ERROR_TEXTS[number] | typeof PICK_TEXTS[number] | /** Only as a part of an error. */ typeof STEP_TEXTS[number];
+  key: typeof ERROR_TEXTS[number] | typeof PICK_TEXTS[number] | /** Only as a part of an error. */ typeof STEP_TEXTS[number] | /** Only of a run that failed. */ typeof RUN_TEXTS[number];
   params?: { [name: string]: string | number | SolumText | SolumText[] };
 }
 
