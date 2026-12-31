@@ -504,7 +504,7 @@ export class AgentInbox {
   private leaves(agentId: string, task: Row): string {
     const name = this.db.sqlite.prepare("SELECT name FROM inbox_agents WHERE id = ?").get(agentId)!.name as string;
     new PermissionStore(this.db).noteFeature("used", { id: inboxPermission(agentId), name }, "inbox");
-    return this.sent.begin({ usedFor: "agent_task", name, place: { at: "host", name }, parts: [{ kind: "task", count: 1 }], text: { task: task.text } });
+    return this.sent.begin({ usedFor: "agent_task", name, place: { at: "host", name }, allowed: [{ yes: "agent" }], parts: [{ kind: "task", count: 1 }], text: { task: task.text } });
   }
 
   private taskRow(id: unknown): Row { return this.db.sqlite.prepare("SELECT * FROM inbox_tasks WHERE id = ?").get(id as string)!; }

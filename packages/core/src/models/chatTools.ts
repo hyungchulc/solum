@@ -411,7 +411,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     const nowAtSend = this.now(offered), standing = !approved && nowAtSend && acts({ ...nowAtSend, ...(tool.outside && { outside: tool.outside }) });
     const approvalId = approvedId ?? `mcp-tool:${server.id}:${tool.name}:${(standing ? this.callTarget(tool, input) : tool.digest).slice(0, 32)}`;
     this.authorize(`${server.name}: ${tool.name}`, approvalId);
-    const log = new SentLog(this.db), entry = log.begin({ usedFor: "tool", name: `${server.name}: ${tool.name}`, place: placeOfServer(server), parts: [{ kind: "input" }], text: { input } });
+    const log = new SentLog(this.db), entry = log.begin({ usedFor: "tool", name: `${server.name}: ${tool.name}`, place: placeOfServer(server), allowed: [{ yes: approved ? "call" : "tool" }], parts: [{ kind: "input" }], text: { input } });
     this.note("used", offered);
     this.heard.add(server.id);
     this.live?.acts();
