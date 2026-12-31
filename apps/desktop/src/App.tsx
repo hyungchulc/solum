@@ -35,7 +35,7 @@ import { nativeSetupAvailable,setNativeSetupWindow } from './setupWindow'
 import { AssistantAvatar } from './components/AssistantIdentity'
 import { assistantIdentity } from '../../../packages/core/src/settings/assistantIdentity'
 import { triedModel } from './triedModel'
-import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
+import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation, type SettingsTab } from './components/SettingsModal'
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isImeEvent, paletteShortcut } from './commandPalette'
 import { ariaKeys, isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcuts'
@@ -96,7 +96,7 @@ const over = (panel: keyof typeof overlays) => window.matchMedia(overlays[panel]
 export default function App() {
   const {t,locale} = useI18n()
   const [usageTab,setUsageTab] = useState<'usage'|'sent'>('usage')
-  const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
+  const [settingsTab,setSettingsTab] = useState<SettingsTab | undefined>(()=>settingsTabFromUrl())
   /** Settings were opened for the models of Ollama. */
   const [settingsPlace,setSettingsPlace] = useState<string>()
   useEffect(()=>{if(!settingsTab)setSettingsPlace(undefined)},[settingsTab])
