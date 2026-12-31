@@ -139,11 +139,16 @@ export class RecordSearch {
     await this.catchUp();
 
     const short = shortWords(query), found = this.best(matching(wanted), filters, limit);
-    return this.describe(query, found.length || !short.length ? found : this.best(exactly(short), filters, limit));
+    return this.describe(query, found.length || !short.length ? found : this.best(exactly(short), filters, limit, short));
   }
 
-  private best(match: string, filters: RecordSearchFilters, limit: number) {
+  /** With `short` only records that really have one of those words. The index cannot tell the "시" of "6시" from another one. */
+  private best(match: string, filters: RecordSearchFilters, limit: number, short?: readonly string[]) {
     const { clauses, params } = conditions(filters);
+    if (short) {
+      clauses.push("has_word(?, r.title || char(10) || r.body || char(10) || r.tags || char(10) || COALESCE(json_extract(r.properties, '$.appName'), ''))");
+      params.push(short.join(""));
+    }
     const most = Math.max(0, Math.floor(limit));
     // A common word can be in nearly every record. Only those that score at least as well as the last one that fits are read and put in
     // the order of their time, because reading all of them takes longer than the search itself.
@@ -247,12 +252,10 @@ export class RecordSearch {
       `SELECT r.id, r.type, r.title, r.body, ${HAPPENED} AS at, json_extract(r.properties, '$.appName') AS app, r.repeats,
          r.type = 'capture' AND ${SPOKEN_CAPTURE} AS spoken FROM records r WHERE r.id = ?`,
     );
-    const short = shortWords(query).join(" ");
     return found.flatMap(([id, score]) => {
       const row = select.get(id);
       if (!row) return [];
-      const page = [{ path: "", title: "", content: row.body as string }];
-      const best = rankPages(query, page)[0] ?? (short ? rankPages(short, page)[0] : undefined);
+      const [best] = rankPages(query, [{ path: "", title: "", content: row.body as string }]);
       const text = (row.body as string).normalize("NFC").split(/\r?\n/)[best?.line ?? 0]!;
       return [{
         recordId: id,
