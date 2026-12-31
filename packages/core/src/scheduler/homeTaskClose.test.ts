@@ -97,6 +97,10 @@ describe("the Task that Home made, after its answer is in the chat", () => {
     // Partly decided is decided: nothing is added a second time.
     expect(closures.answered(run.id)).toBeUndefined();
     expect(new RecordTrash(db).history(run.recordId).filter(({ receipt }) => receipt !== undefined)).toHaveLength(1);
+    // Undo takes what is missing back off the record.
+    expect(new ChangeReceipts(db).undo(run.recordId, decided!.receiptId!, "desktop_ui").state).toBe("undone");
+    expect(db.getRecord(run.recordId)!.properties.taskMissing).toBeUndefined();
+    expect(db.getRecord(run.recordId)!.properties.taskAdmissionId).toBe(run.id);
   });
 
   it("waits while a turn of Home is being answered and decides once it is over", () => {

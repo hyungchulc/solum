@@ -144,7 +144,7 @@ export class HomeTaskClosures {
       }
       // Ended without a result, or only a part of it is there: it stays open and says what is missing.
       if (!open) return this.remember(runId, recordId, "left", undefined, missing, at);
-      const receiptId = receipts.edit(recordId, { properties: { ...record.properties, [TASK_MISSING_PROPERTY]: homeTaskMissingText(missing) } }, "assistant", from);
+      const receiptId = receipts.editOwn(recordId, { properties: { ...record.properties, [TASK_MISSING_PROPERTY]: homeTaskMissingText(missing) } }, "assistant", from);
       return this.remember(runId, recordId, "partial", receiptId, missing, at);
     });
   }
