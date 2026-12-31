@@ -452,6 +452,7 @@ export const ERROR_TEXTS = [
   "{reason} It does not wait for a connection, because you decide about the calls of your tools while they are made.",
   "{reason} There is no model on this computer that could answer instead.",
   "{reason} No model on this computer could answer instead. {reasons}",
+  "This message waits for a connection, and with these words it cannot, because you exclude one of them. Nothing was changed.",
   "An earlier message of this chat still waits for a connection. This one cannot wait behind it, because it may use your tools or has words that you exclude. Take the earlier one back first.",
   // models/providers.ts
   "Solum could not reach the service of {name}. {reason}",

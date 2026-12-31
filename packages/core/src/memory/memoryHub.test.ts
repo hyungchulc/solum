@@ -1,4 +1,6 @@
 import { chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import fsPromises from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -159,6 +161,18 @@ describe("MemoryForestAdapter", () => {
       for (const gone of ["heron1end", "heron2end", "heron4end"]) expect(await found(gone)).toEqual([]);
       expect(await found("heron3end")).toEqual(["03-mtm/page-2.md"]);
       expect(await forest.timeline({ subject: "heron4end" })).toEqual([]);
+    });
+
+    it("looks at a folder once for all its pages that it looks at together, and at each page once", async () => {
+      await found("heron");
+      const looked = new Map<string, number>(), { lstat } = fsPromises;
+      fsPromises.lstat = ((path: string, options: object) => { looked.set(path, (looked.get(path) ?? 0) + 1); return lstat(path, options); }) as typeof lstat;
+      syncBuiltinESMExports();
+      try {
+        expect(await found("heron7end")).toEqual(["03-mtm/page-7.md"]);
+      } finally { fsPromises.lstat = lstat; syncBuiltinESMExports(); }
+      expect(looked.get(file("03-mtm"))).toBeLessThanOrEqual(2);
+      for (let i = 0; i < 40; i++) if (i !== 7) expect(looked.get(file(`03-mtm/page-${i}.md`))).toBe(1);
     });
 
     it("trusts no time of a page that changed in the last two seconds", async () => {

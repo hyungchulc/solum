@@ -372,6 +372,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
           {isNativeNoticeAvailable()&&field('general', 'noticeBadge', 'New notices on the app icon', undefined, 'The same number as at the bell, or only a dot on Windows. Nothing else of them is shown there.')}
+          {can.staysAwake && field('general', 'awakeForTasks', 'Keep this Mac awake while a Task works', undefined, 'Only on power, and only against falling asleep by itself. A closed lid, the Sleep command and a low battery count as always. Live activity says when Solum does it.')}
         </Group>
         <Group title={t('Tasks and events that are due')}>
           {field('general', 'dueReminders', 'Tell me when something is due', undefined, 'Your own tasks and events. For a connected calendar or list you choose this under Connections.')}
@@ -503,7 +504,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           {field('models','autoTaskProposals','Automatically propose Tasks',undefined,'For explicit work requests in Home. Creates an inert local Task, and a project when the work will last; workers never start without separate exact approval. For something at a set time, it shows a scheduled job, which is saved only after your yes.')}
-          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],...(settings.models.whenOffline==='wait'?[['wait','Wait until there is a connection'] as [string,MessageKey]]:[]),['tell','Only tell me']]),'With a model on this computer, one in Ollama answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. Otherwise Solum tells you, and on Home your words stay in the field, so that you can send them again. Home does not wait for a connection: nothing is sent later by itself.')}
+          {field('models','whenOffline','When there is no connection',options([['local','Use a model on this computer'],['wait','Wait until there is a connection'],['tell','Only tell me']]),'With a model on this computer, one in Ollama answers in place of a model that cannot be reached, and the answer says so. The model that you picked stays picked. When you wait, your message stays in the conversation and goes out once when there is a connection. Solum does that only when it is certain that the message has not arrived. Codex, for example, does not say so. Then Solum tells you, and your words stay in the field, so that you can send them again.')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p>
             <OrderList label={t('Provider priority')} order={settings.models.providerPriority} models={data.models} save={order => void change('models','providerPriority',order)} pick={pickModel}/></div>
         </Group>

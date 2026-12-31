@@ -159,7 +159,8 @@ it("projects actual heterogeneous workers and linked parallel projects; tray is 
     install("codex",'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"PRIVATE RESULT B"}}));console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:3,output_tokens:1}}))',true);
     const pending=api.start(one.id,approve(api,one.id),signal());
     await vi.waitFor(()=>expect(existsSync(join(dir,"claude.started"))&&existsSync(join(dir,"codex.started"))).toBe(true),{timeout:5000});
-    const active=liveActivity(context);
+    const active=liveActivity(context);expect(active.awake).toBeUndefined();
+    expect(liveActivity({...context,keepAwake:{on:true}} as unknown as typeof context).awake).toBe(true);
     expect(active.running).toBe(2);expect(active.waiting).toBe(1);
     expect(active.items.filter(item=>item.status==="running").map(item=>[item.kind,item.model,item.projectId,item.taskPhase])).toEqual([
       ["task_worker","claude",p2.id,"sending"],["task_worker","codex",p2.id,"sending"]
@@ -212,9 +213,9 @@ it("reserved but unsent is waiting, not running; cancelled in-flight model retai
   // Claims are committed before process execution; inspect synchronously before the fake adapter's first final check.
   expect(api.activity([]).live.filter(item=>item.taskRunId===run.id).every(item=>item.status==="waiting")).toBe(true);
   await vi.waitFor(()=>expect(existsSync(join(dir,"claude.started"))&&existsSync(join(dir,"codex.started"))).toBe(true),{timeout:5000});
-  expect(api.hasRunningWorkers()).toBe(true);
+  expect(api.hasRunningWorkers()).toBe(true);expect(api.works()).toBe(true);
   api.cancel(run.id);await pending;
-  expect(api.hasRunningWorkers()).toBe(false);
+  expect(api.hasRunningWorkers()).toBe(false);expect(api.works()).toBe(false);
   const activity=api.activity([]);expect(activity.live.some(item=>item.taskRunId===run.id&&item.status==="uncertain")).toBe(true);
   expect(activity.live.some(item=>item.status==="running")).toBe(false);
   expect(activity.recent.some(item=>item.taskRunId===run.id&&item.status==="done")).toBe(false);

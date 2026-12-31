@@ -41,6 +41,7 @@ export class TaskAnswers {
     this.db.sqlite.prepare("UPDATE task_api_starts SET answer_state = 'due', answer_digest = ?, answer_owner = ? WHERE run_id = ?").run(digest ?? null, this.owner, runId);
   }
 
+  anyAsking(): boolean { return [...this.open.keys()].some((runId) => this.asking(runId)); }
   asking(runId: string): boolean { return this.open.has(runId) && this.row(runId)?.answer_state === "sending"; }
   stop(runId: string): void { this.open.get(runId)?.controller.abort(); }
   async close(): Promise<void> {

@@ -648,6 +648,8 @@ export interface SolumSettings {
     noticePopups: boolean;
     /** The icon of the app shows how many of them nobody has seen yet, or a dot where the system takes no number. */
     noticeBadge: boolean;
+    /** Only on a Mac: on power, it does not fall asleep by itself while a Task works. */
+    awakeForTasks: boolean;
     /** Tell when a task is due and before an event begins. */
     dueReminders: boolean;
     /** The hour at which a task or an event of a whole day is told. */
