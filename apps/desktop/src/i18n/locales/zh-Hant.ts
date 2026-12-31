@@ -3955,7 +3955,6 @@ export const zhHant: LoadedTexts = {
   "Comes over in another way: {count}": "以其他形式匯入：{count}",
   "Does not come over: {count}": "不會匯入：{count}",
   "Save the whole list": "儲存完整清單",
-  "Solum does not read comments, and an export does not say who changed a page and when.": "Solum 不會讀取留言，匯出檔也沒有註明誰在何時更改了頁面。",
   "A status that Solum has no name for stays as a property.": "Solum 中沒有對應名稱的狀態，會保留為屬性。",
   "Markdown and CSV do not say what kind a column is, so Solum tells it from the values. An HTML export says it.": "Markdown 和 CSV 沒有註明欄位的種類，因此 Solum 會從值來判斷。HTML 匯出檔則有註明。",
   "Formulas and rollups come as the values that they had.": "公式和彙總會以當時的值匯入。",
