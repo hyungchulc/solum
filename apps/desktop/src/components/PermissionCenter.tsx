@@ -54,7 +54,7 @@ const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 function useTexts(data: ViewProps['data']) {
   const { t, locale } = useI18n(), { capture } = useComputer(), model = (id: string) => everyModel(data).find(known => known.id === id)?.name ?? orderedName(data.models, id, t)
   /** Of a change that an agent over MCP asked for. The log has a job by its id. */
-  const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target
+  const changeName = (target = '') => target === 'create_record' ? t('Add a record') : target === 'change_record' ? t('Change an event') : target === 'settings_change' ? t('Change how Solum looks') : target.startsWith('run_job:') ? t('Run this job: {id}', { id: target.slice(8) }) : target
   // With the year, because this can be long ago.
   const time = (at: string) => new Date(at).toLocaleString(intlLocale(locale), { dateStyle: 'medium', timeStyle: 'short' })
   const title = (item: Pick<Item, 'kind' | 'name'>) => TITLES[item.kind] ? t(TITLES[item.kind]!) : item.name

@@ -650,7 +650,7 @@ describe("records, uploads and dashboards", () => {
     const body = "## Transcript\n\n- [00:01] Ana: We agreed on Monday.\n";
     const { record } = await ok("POST", "/api/records", { type: "event", title: "Weekly", body, properties: { kind: "meeting" } });
     const ask = (more: object) => call("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local", ...more });
-    expect((await ok("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local" })).summary).toMatchObject({ decisions: ["Ana: We agreed on Monday."], modelsUsed: ["solum-local"] });
+    expect((await ok("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local" })).summary).toMatchObject({ decisions: [{ text: "Ana: We agreed on Monday.", places: [{ ms: 1000 }] }], modelsUsed: ["solum-local"] });
     // Nothing is saved, nothing is sent for another text, and there is no default.
     expect(ctx.db.getRecord(record.id)!.body).toBe(body);
     const statuses = [{ seen: { title: "Weekly", body: "older" } }, { seen: { title: "Another name", body } }, { seen: { body } }, { seen: body }, { modelId: undefined }];
@@ -2549,10 +2549,10 @@ describe("MCP", () => {
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
       "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
       "memory_rollback", "db_query", "db_search", "db_get_record", "timeline_window", "timeline_lines", "meeting_read", "usage_status", "db_create_record", "settings_get", "settings_update", "scheduler_list",
-      "scheduler_run",
+      "db_change_event", "scheduler_run",
     ]);
     expect(result.tools.filter((t: { annotations: { readOnlyHint: boolean } }) => !t.annotations.readOnlyHint).map((t: { name: string }) => t.name)).toEqual([
-      "memory_propose_write", "memory_commit_write", "memory_rollback", "db_create_record", "settings_update", "scheduler_run",
+      "memory_propose_write", "memory_commit_write", "memory_rollback", "db_create_record", "settings_update", "db_change_event", "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
     expect(search.result.isError).toBe(false);
