@@ -329,8 +329,7 @@ for workers, because it would count sleep; the dispatcher stops the program.
 A Mac can be kept from falling asleep by itself while a Task works, as a setting that is
 off at first (docs/decisions.md, #748). A closed lid still puts it to sleep.
 
-Not there: a button
-that starts one part again.
+Not there: a button that starts one part again.
 
 ### Which settings make a waiting Task stale
 
