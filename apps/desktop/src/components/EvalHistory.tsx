@@ -22,7 +22,7 @@ const scored = (run:SchedulerRunRecord,key:string) => run.status==='ok' && Numbe
 const outcome = (run:SchedulerRunRecord,key:string):MessageKey => run.status==='error'?'Failed':scored(run,key)?'Scored':run.metrics.cases===0?'Nothing to test':'Skipped'
 
 /** How the scores of the memory evals went over their last runs. `latest` changes when a run has finished. */
-export function EvalHistory({jobs,models=[],latest,questionModel='',pickQuestionModel=async()=>{}}:{jobs:SchedulerJob[];models?:Bootstrap['models'];latest?:string;questionModel?:string;pickQuestionModel?:(modelId:string)=>Promise<unknown>}) {
+export function EvalHistory({jobs,models=[],latest,questionModel='',pickQuestionModel=async()=>{},openChat}:{jobs:SchedulerJob[];models?:Bootstrap['models'];latest?:string;questionModel?:string;pickQuestionModel?:(modelId:string)=>Promise<unknown>;openChat?:(chat:string,turn:number)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const types = (Object.keys(evals) as EvalType[]).filter(type=>jobs.some(job=>job.type===type))
@@ -66,6 +66,6 @@ export function EvalHistory({jobs,models=[],latest,questionModel='',pickQuestion
       </Disclosure>
     </>}
     {type==='retrieval_eval' && <RetrievalQuestions models={models} picked={questionModel} pick={pickQuestionModel} latest={latest}/>}
-    {type==='answer_eval' && <SavedCases models={models} latest={latest}/>}
+    {type==='answer_eval' && <SavedCases models={models} latest={latest} openChat={openChat}/>}
   </section>
 }

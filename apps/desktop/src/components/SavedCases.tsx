@@ -14,7 +14,7 @@ const OUTCOMES: Record<SavedEvalCase['results'][number]['outcome'], { text: Mess
 const wanted = (expectation: AnswerEvalExpectation, records: Record<string, string>, gone: string) => expectation.kind === 'cites' ? [...expectation.pageIds, ...expectation.recordIds.map(id => records[id] ?? gone)].join(', ') : expectation.kind === 'expected-answer' ? expectation.text : ''
 
 /** The questions that the user has saved from rated answers, and how each of them went. `latest` changes when a run has finished. */
-export function SavedCases({ models, latest }: { models: Bootstrap['models']; latest?: string }) {
+export function SavedCases({ models, latest, openChat }: { models: Bootstrap['models']; latest?: string; openChat?: (chat: string, turn: number) => void }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [cases, setCases] = useState<SavedEvalCase[]>()
@@ -53,6 +53,6 @@ export function SavedCases({ models, latest }: { models: Bootstrap['models']; la
           <p className="muted">{t(OUTCOMES[result.outcome].text)} · {nameOf(result.model)} · {stamp(result.at, locale)}</p><p className="whitespace-pre-line break-words">{result.problem ? errorText(result.answer, result.problem, locale) : result.answer}</p></li>)}</ul></Disclosure>}
       </li>
     })}</ul>
-    {rated && <RatedAnswers models={models} close={() => setRated(false)}/>}
+    {rated && <RatedAnswers models={models} open={openChat} close={() => setRated(false)}/>}
   </section>
 }

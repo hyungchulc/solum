@@ -6,6 +6,7 @@ import type {LocalSearchSnapshot,RecordSearchFilters,RecordSearchHit} from '../a
 import {useApi} from '../workspace'
 import {useI18n} from '../i18n'
 import {errorMessage,recordTypes} from './ui'
+import {StillIndexing} from './StillIndexing'
 
 export function TimelineSearch({workspaceKey,initial,onHandoff,onCapture}:{workspaceKey:string;initial?:HomeSearchInput;onHandoff:(value:HomeSearchInput)=>void|Promise<void>;onCapture:(hit:RecordSearchHit)=>void}){
   const api=useApi(),{t}=useI18n()
@@ -58,6 +59,7 @@ export function TimelineSearch({workspaceKey,initial,onHandoff,onCapture}:{works
       {failure&&<p role="alert">{failure}</p>}
       {snapshot&&<>
         <p className="muted">{t('Searched for')}: {snapshot.query}</p>
+        <StillIndexing count={snapshot.indexing}/>
         {snapshot.recordProblem&&<p role="alert">{t('Local search could not read some records.')}</p>}
         {snapshot.memory.problem&&<p role="alert">{t('Local search could not read some memory pages.')}</p>}
         {snapshot.records.map(hit=><button className="timeline-lookup-hit" type="button" key={hit.recordId} aria-pressed={selected?.kind==='record'&&selected.id===hit.recordId} onClick={()=>{setSelected({kind:'record',id:hit.recordId});if(hit.type==='capture')onCapture(hit)}}><strong>{hit.title}</strong><span>{hit.excerpt}</span></button>)}
