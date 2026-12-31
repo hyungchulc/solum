@@ -430,6 +430,13 @@ export class ForestProposals {
   }
 }
 
+/** These have no text in the memory any more, so the queue keeps none of it either: a text that is left, and what the agent gave as evidence. */
+export function forgetProposalTexts(db: OneDb, proposalIds: readonly string[]): void {
+  if (!proposalIds.length || !hasTable(db.sqlite, "forest_proposals")) return;
+  const forget = db.sqlite.prepare("UPDATE forest_proposals SET content = NULL, evidence_refs = '[]' WHERE proposal_id = ?");
+  db.transaction(() => { for (const id of proposalIds) forget.run(id); });
+}
+
 const hasTable = (sqlite: DatabaseSync, name: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name);
 
 /**

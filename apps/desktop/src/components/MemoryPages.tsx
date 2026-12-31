@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight, Folder, Link2, Pencil, Plus } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, Folder, Link2, Pencil, Plus, Trash2, Undo2 } from 'lucide-react'
 import { type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
@@ -7,6 +7,7 @@ import { isImeEvent } from '../commandPalette'
 import { pressed } from '../shortcuts'
 import { CopyButton, Markdown } from './Markdown'
 import { layers } from './memoryLayers'
+import { DeletePage, KeptPages, PageVersions, type PutBack } from './MemoryVersions'
 import {ForestLayerMap,FolderBranches,memoryFolderTree,PageLinkMap,type ForestLayer} from './MemoryStructure'
 import { dayKey, errorMessage, shortDate } from './ui'
 
@@ -48,7 +49,8 @@ const nameOf = (path:string) => path.split('/').pop()!.replace(/\.md$/,'')
 const shifted = (day:string,days:number) => { const date = new Date(day+'T00:00:00Z'); date.setUTCDate(date.getUTCDate()+days); return date.toISOString().slice(0,10) }
 
 type Shown = {path:string; page?:MemoryPage; missing?:boolean; error?:string}
-type Notice = {key:MessageKey; params?:Record<string,string>}
+/** `undo` is the change that this tells of. Going back from it is a change like any other. */
+type Notice = {key:MessageKey; params?:Record<string,string>; undo?:{path:string;revision:string}}
 
 const lettersOf = (text:string) => text.normalize('NFC').replace(/[^\p{L}\p{N}]+/gu,'')
 
@@ -78,6 +80,10 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
   const [counts,setCounts] = useState<Partial<Record<string,number>>>({})
   /** Where the user wants to go while the draft is not saved. */
   const [leaving,setLeaving] = useState<()=>void>()
+  /** The page that the user was asked about, as it was then. */
+  const [deleting,setDeleting] = useState<MemoryPage>()
+  /** A change that was not put back at once, because the page has another text by now. */
+  const [comparing,setComparing] = useState<{path:string;revision:string}>()
   const newest = useRef(0)
   /** The page that was asked for from outside while a save was under way. */
   const next = useRef<string>(undefined)
@@ -130,7 +136,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
 
   function show(path:string,back=false) {
     if (!back&&shown&&shown.path!==path) setHistory([...history,shown.path])
-    setDraft(undefined);setConflict(undefined);setPreview(false);setLeaving(undefined);setError('');setNotice(undefined)
+    setDraft(undefined);setConflict(undefined);setPreview(false);setLeaving(undefined);setError('');setNotice(undefined);setDeleting(undefined);setComparing(undefined)
     setShown({path})
     void load(path)
   }
@@ -194,6 +200,26 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
       if (alive.current) setSaving(false)
     }
   }
+  /** Changes the page as a whole, with nothing else under way. Afterwards it can be taken back with one press. */
+  async function changePage(path:string,change:()=>Promise<Notice>) {
+    if (busy.current) return
+    busy.current = true;setSaving(true);setError('')
+    try {
+      const notice = await change()
+      if (alive.current) {
+        // The page stays on the screen until it is read again, and so does what is open below it.
+        if (shown?.path===path) {setDeleting(undefined);setComparing(undefined);await load(path)} else show(path)
+        setNotice(notice)
+      }
+      await refresh()
+    } finally { busy.current = false; if (alive.current) setSaving(false) }
+  }
+  const putBack:PutBack = ({path,revision,seen}) => changePage(path,async()=>({key:'{path} is as it was before that change.',params:{path},undo:await api.putPageBack({instance,path,revision,...(seen!==undefined&&{seen})})}))
+  const undo = (change:{path:string;revision:string}) => putBack(change).catch((failure:unknown)=>{
+    if (!alive.current) return
+    // Somebody has changed it meanwhile, so both texts are shown before anything happens.
+    if ((failure as {page?:unknown}).page) {setNotice(undefined);setComparing(change)} else setError(failed(failure))
+  })
   const saveDraft = () => {
     if (!draft||!dirty) return
     // After a conflict the user has seen what is stored now, and decides about that text.
@@ -256,7 +282,8 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
             <button className="icon" aria-label={t('Back')} title={t('Back')} disabled={!history.length||saving} onClick={()=>leave(()=>{ setHistory(history.slice(0,-1)); show(history.at(-1)!,true) })}><ChevronLeft/></button>
             <ol className="memory-crumbs" aria-label={t('Breadcrumbs')}>{parts.map((part,i)=><li key={i}>{i>0&&<ChevronRight/>}<span>{i===parts.length-1&&page?page.title:part}</span></li>)}</ol>
             {page && <span className="chip">{t(layers[page.layer])}</span>}
-            {page&&!draft&&!readOnly && <button className="btn" onClick={()=>{setNotice(undefined);setDraft(draftOf(workspace,instance,page))}}><Pencil/>{t('Edit')}</button>}
+            {page&&!draft&&!readOnly && <button className="btn" disabled={saving} onClick={()=>{setNotice(undefined);setDeleting(undefined);setComparing(undefined);setDraft(draftOf(workspace,instance,page))}}><Pencil/>{t('Edit')}</button>}
+            {page?.mayDelete&&!draft&&!deleting && <button className="btn" disabled={saving} onClick={()=>{setNotice(undefined);setDeleting(page)}}><Trash2/>{t('Delete')}</button>}
             {draft && <><button className="btn" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{t(preview?'Write':'Preview')}</button>
               <button className="btn" disabled={saving} onClick={stop}>{t('Cancel')}</button>
               <button className="btn primary" disabled={saving||!dirty} onClick={saveDraft}>{t(saving?'Saving…':conflict?'Save mine instead':'Save')}</button></>}
@@ -265,6 +292,9 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
             <button className="btn" onClick={()=>open(pathOf(shifted(day,-1)))}><ChevronLeft/>{t('Previous day')}</button><span className="tabular-nums">{day}</span>
             <button className="btn" onClick={()=>open(pathOf(shifted(day,1)))}>{t('Next day')}<ChevronRight/></button></div>}
           {readOnly && <p className="muted">{t('This memory is read-only in Solum.')}</p>}
+          {list?.versions==='elsewhere' && <p className="muted">{t('Its pages are looked after outside Solum. So Solum keeps no earlier versions of them and cannot delete them.')}</p>}
+          {list?.versions==='plugin' && <p className="muted">{t('A plugin keeps these pages. Solum cannot know what it does with them, so it offers no earlier versions and no deleting here.')}</p>}
+          {deleting&&!draft && <DeletePage key={deleting.seen} page={deleting} close={()=>setDeleting(undefined)} refresh={refresh} remove={()=>changePage(deleting.path,async()=>({key:'“{title}” is deleted.',params:{title:deleting.title},undo:await api.deleteMemoryPage({instance,path:deleting.path,seen:deleting.seen})}))}/>}
           {leaving && <div role="alertdialog" aria-label={t('Your changes to this page are not saved.')} className="warning rounded-lg p-3 space-y-2">
             <p>{t('Your changes to this page are not saved.')}</p>
             <div className="flex gap-2"><button className="btn" autoFocus onClick={()=>setLeaving(undefined)}>{t('Keep writing')}</button>
@@ -274,7 +304,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
             {conflict.content!==null && <pre className="whitespace-pre-wrap max-h-64 overflow-auto text-xs" tabIndex={0} aria-label={t('What is stored now')}>{conflict.content}</pre>}
             <button className="btn" disabled={saving} onClick={()=>show(draft.path)}>{t('Go on with what is stored')}</button></div>}
           {error && <p role="alert">{error}</p>}
-          {notice && <p role="status" className="text-accent">{t(notice.key,notice.params)}</p>}
+          {notice && <div className="flex flex-wrap items-center gap-2"><p role="status" className="text-accent">{t(notice.key,notice.params)}</p>{notice.undo&&<button type="button" className="btn" disabled={saving} onClick={()=>void undo(notice.undo!)}><Undo2/>{t('Undo')}</button>}</div>}
           {shown.error && <p role="alert">{shown.error}</p>}
           {draft ? preview ? <article><Markdown text={draft.text} pages={{links:page?.links??[]}}/></article>
             : <textarea className="field memory-editor" autoFocus spellCheck={false} readOnly={saving} aria-label={t('Markdown source of {path}',{path:draft.path})} value={draft.text}
@@ -287,6 +317,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
             : shown.missing ? <><p>{t('{path} does not exist yet.',{path:shown.path})}</p>
                 {!readOnly && <button className="btn primary" disabled={saving} onClick={()=>create(shown.path)}><Plus/>{t('Create this page')}</button>}</>
             : !shown.error && <p className="muted" role="status">{t('Loading…')}</p>}
+          {list?.versions==='kept'&&!draft&&(page||shown.missing)&&<PageVersions key={shown.path} instance={instance} path={shown.path} reading={memory} seen={page?.seen??null} comparing={comparing?.revision} putBack={putBack} refresh={refresh}/>}
           {page&&!draft&&<PageLinkMap page={page} open={open}/>}
         </>}
       </div>
@@ -301,5 +332,6 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
             {page.backlinkCount>page.backlinks.length && <p className="muted">{t('Only the first {count} are shown.',{count:page.backlinks.length})}</p>}</>}
       </aside>
     </div>
+    {list?.versions==='kept'&&<KeptPages instance={instance} reading={memory} busy={saving||dirty} putBack={putBack} refresh={refresh}/>}
   </section>
 }

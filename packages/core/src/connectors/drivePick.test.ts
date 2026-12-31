@@ -132,6 +132,6 @@ describe("picking files in Google Drive (against a stand-in, not the real picker
     expect(pick.state()).toEqual({ state: "done", added: 1, unread: 0, over: 1 });
     expect(files.has("before-0")).toBe(true);
     // The tokens of the pick are nowhere: the one that is kept is the one of the sign-in.
-    expect(new Credentials(dir, CONNECTOR_CREDENTIALS_FOLDER).get(connectorCredentialName(google.accountId, "google-tokens"))).toContain("fake-access-2-");
+    expect(await new Credentials(dir, CONNECTOR_CREDENTIALS_FOLDER).get(connectorCredentialName(google.accountId, "google-tokens"))).toContain("fake-access-2-");
   });
 });

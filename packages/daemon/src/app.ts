@@ -11,14 +11,14 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
-  AnswerEvalCases, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
+  AnswerEvalCases, RetrievalQuestions, type LikeHomeAnswer, type LikeHomeQuestion, AnswerFeedbackStore, FEEDBACK_RATINGS, FEEDBACK_REASONS, type AnswerEvalExpectation, type ConversationTurn,
   AddedEntries, briefNow, dropFromBrief, ANNOTATION_VERSION, annotationPlaceInWords, readAnnotation, GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, onDatabase, REMOVING, type OnStart, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup, allowLearnOnce,
-  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, type DeviceRight, calendarHost, Calendars, endOpenAsks,
+  FOREST_CHOICES, superseded, AgentInbox, InboxFunnel, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, passwordGate, PasswordsLocked, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer, deviceAddress, DEVICE_RIGHTS, Devices, type DeviceRight, calendarHost, Calendars, endOpenAsks,
   PROGRAMS_KEY, usePrograms,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, modelWindow, LOCAL_WINDOW, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, atAccount, withAccounts, ApiKeys, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, hasLearnConsent, hasLearnOnce, embedOnDevice, evaluateExecutionGate, excerptOf, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, type InstallTools, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitChecks, LimitLog, isDay, isPluginKind, LANGUAGES, languageFor, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, DueReminders, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, lookAtPlugin, lookAtMemoryFolder, reasonOf, Recordings, RecordSearch, RecordTrash, ChangeReceipts, HOME_CHANGE_TEXTS, RepriseCaptureController, resetSettings,
   measureRepriseLibrary, resolveModels, SavedViews,
   FolderSync, tryPrivateMode, makeMeetingTasks, undoMeetingTasks, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, skipRepeat, type TaskRepeat, Projects, type ProjectDecision, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
@@ -74,7 +74,7 @@ import { bringChats, bringNotes, previewChatImport, previewNotes, readFromNotion
 import { NotionImport } from "./notionImport.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { listPermissions, noLongerInHome, notePermissions, permissionLog, takeBack } from "./permissions.js";
-import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
+import { deletedPages, deletePage, forgettable, forgetVersions, listPages, listVersions, putBack, readPage, readVersion, requireInstance, savePage } from "./memoryPages.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
 import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
 import { inboxForestToolsOf } from "./forestInbox.js";
@@ -440,6 +440,7 @@ export async function createSolumContext(
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
+    scheduler.askLikeHome = (question) => askLikeHome(ctx, question);
     bindGoogleWorkspaceLifetime(ctx);
     ctx.modelDeletionGuard = installModelDeletionGuard(ctx);
     // What came in last may have been left when solumd stopped.
@@ -457,7 +458,7 @@ export async function createSolumContext(
       endOpenAsks(db);
       ctx.modelDownloads.recall();
       // A restore has no row for them, so nobody could take them away in the settings.
-      try{new ApiKeys(db).tidy();}catch(error){console.error((error as Error).message);}
+      void new ApiKeys(db).tidy().catch((error:Error)=>console.error(error.message));
     }
     return ctx;
   } catch (error) {
@@ -989,6 +990,13 @@ async function seeNotices({ ctx, body }: RouteCall) {
   return notices.list();
 }
 
+/** A press of the user after the keychain did not answer. What has waited for it goes on at once. `answered` is false when it still says nothing. */
+async function askKeychainAgain({ ctx }: RouteCall) {
+  const answered = await passwordGate(ctx.db.workspaceDir).tryAgain();
+  if (answered) { ctx.channels.hint(); void ctx.calendars.unlocked(); }
+  return { answered, ...await new Notices(ctx.db, ctx.memoryHub).list() };
+}
+
 function harnessState({ ctx }: RouteCall) {
   return { rules: new Harness(ctx.db).current() };
 }
@@ -1427,7 +1435,8 @@ export interface Question {
   /** What tools of the user have answered about it, and which ones. */
   findings?: string;
   answered?: string[];
-  usedFor?: "chat" | "channel";
+  /** With "answer_eval", a saved case is asked: like a turn of Home, but with nothing of a conversation, so there is nothing to save, propose or do. */
+  usedFor?: "chat" | "channel" | "answer_eval";
   files?: Pick<AttachmentMeta, "name">[];
   incognito?: boolean;
   /** Whether what is in memory and in One DB may go along. */
@@ -1523,20 +1532,20 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // Only an explicitly admitted canonical Home turn uses the shared-assistant
   // tool and continuity protocol. Historical /api/chat and queued compatibility
   // requests remain single legacy answer attempts, without implicit Home reads.
-  const canonicalHome=!!home&&!!canonicalToken;
+  const canonicalHome=!!home&&(!!canonicalToken||usedFor==="answer_eval");
   // How much of the conversation goes along follows the model that was chosen. Auto on this computer can only mean a local one.
   const window=canonicalHome?isChoosing(chosen)?onDevice?LOCAL_WINDOW:undefined:await modelWindow(chosen):undefined;
   requireCurrent();
   const continuity=canonicalHome&&conversationId?prepareHomeContinuity(ctx.db,conversationId,!!onDevice&&!standsIn,window):undefined;
   // A canonical plain answer may already be complete after the model's
   // tool-choice call. Never take this shortcut around attachments/MCP results.
-  const directReply=!!canonicalToken&&!attached.length&&!files.length&&!findings&&!answered.length;
+  const directReply=canonicalHome&&!attached.length&&!files.length&&!findings&&!answered.length;
   // Only here can a program of the user get more than Manual, by what they chose for it in Security. The core decides that at the start.
   const turn=direct&&canonicalHome&&taskAuthorized&&!check?{picked:!isChoosing(chosen),outside:!!findings||!!answered.length}:undefined;
   // By account, because one that was added always runs in Manual.
   const actsFor=(id:string)=>turn&&mayAct(ctx.db,ledgerOf(atAccount(id)),turn);
   const answerApart=turn&&((id:string)=>!!actsFor(id)?.acts);
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,connected:new HomeConnected(ctx,!!onDevice,signal),taskOffer,jobOffer,directReply,answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check)
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,...(usedFor!=="answer_eval"&&{connected:new HomeConnected(ctx,!!onDevice,signal)}),taskOffer,jobOffer,directReply,...(usedFor==="answer_eval"&&{usedFor}),answerApart,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly,askWhere,live},signal,requireCurrent,check)
     :readOnly&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,directReply:true,situation,allow,fromEarlierDay:earlierDay},signal,requireCurrent):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
@@ -1598,6 +1607,17 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const recordContext=recordSources.length&&!answer.generatedDashboard?checkedChatRecordContext({sources:recordSources}):undefined;
   // What a connected service or app had is not kept with the conversation, only what it is called and where it is.
   return {...answer,contextSnippets:run?[...attached,...run.kept]:contextSnippets,recordStats,readSteps:run?.steps,...(memoryContext&&{memoryContext}),...(recordContext&&{recordContext}),...(pages.length&&{pages}),...(run?.project&&{project:run.project})};
+}
+
+/** One saved case, through the same function as a message on Home, so that a change there is one here. */
+async function askLikeHome(ctx:SolumContext,{question,modelId,onDevice,signal=new AbortController().signal,check}:LikeHomeQuestion):Promise<LikeHomeAnswer> {
+  if(modelId===LOCAL_MODEL)throw told(ModelError,"Solum Local cannot answer as Home does. Pick an AI for this case.");
+  const home=homePolicy(ctx.db);
+  const {reply,recordContext,memoryContext}=await answerQuestion(ctx,{message:question,modelId,onDevice:onDevice||home.localOnly,usedFor:"answer_eval",home},signal,(_,to)=>check(to));
+  return {reply,cited:{
+    recordIds:recordContext?.sources.filter(({cited})=>cited).map(({recordId})=>recordId)??[],
+    pageIds:[...reply.matchAll(/\[M(\d+)\]/g)].flatMap(([,n])=>memoryContext?.sources[Number(n)-1]?.path??[]),
+  }};
 }
 
 export interface ChatQuestion extends Question {
@@ -2422,11 +2442,11 @@ async function switchChannel(call: RouteCall) {
   return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
 }
 
-function disconnectChannel(call: RouteCall) {
+async function disconnectChannel(call: RouteCall) {
   const { ctx } = call;
   const id = connectedChannel(call);
   authorizeUserAction(ctx, "settings_change", `disconnect the chat of ${id}`);
-  ctx.channels.disconnect(id);
+  await ctx.channels.disconnect(id);
   return { disconnected: id };
 }
 
@@ -2582,6 +2602,21 @@ async function commitMemory({ ctx, body }: RouteCall) {
   const proposal = found((await ctx.memoryHub.listProposals()).find((item) => item.id === id), "Proposal");
   authorizeUserAction(ctx, "memory_commit_upper", proposal.path);
   return ctx.memoryHub.commitWrite(id, UI_ACTOR, "user_direct");
+}
+
+function putPageBack({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "memory_commit_upper", `${reqString(body, "path")}, back to an earlier version`);
+  return putBack(ctx.memoryHub, body);
+}
+
+function deleteMemoryPage({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "memory_commit_upper", `${reqString(body, "path")}, to the trash`);
+  return deletePage(ctx.memoryHub, body);
+}
+
+function forgetPageVersions({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "memory_commit_upper", `earlier versions of ${optString(body, "path") ?? "all pages"}, for good`);
+  return forgetVersions({ hub: ctx.memoryHub, db: ctx.db }, body);
 }
 
 async function rejectMemory({ ctx, body }: RouteCall) {
@@ -2905,10 +2940,10 @@ async function signOutMcpServer({ ctx, params }: RouteCall) {
   return found(await ctx.mcpServers.signOut(params[0]!), "MCP server");
 }
 
-function removeMcpServer({ ctx, params }: RouteCall) {
+async function removeMcpServer({ ctx, params }: RouteCall) {
   const servers = ctx.mcpServers, { name } = found(servers.get(params[0]!), "MCP server");
   authorizeUserAction(ctx, "settings_change", `remove the MCP server ${name}`);
-  return { removed: servers.remove(params[0]!) };
+  return { removed: await servers.remove(params[0]!) };
 }
 
 /** The address of a calendar can be its own key, so the log has only its host. The name at the server is none, and says which account it is. */
@@ -3535,9 +3570,12 @@ const ROUTES: Route[] = [
   route("GET", "/api/rated-answers", ratedAnswers),
   // A file for the user to save. Solum sends it nowhere.
   route("POST", "/api/rated-answers/export", ({ ctx, body }) => ({ jsonl: new AnswerFeedbackStore(ctx.db).exportJsonl(optStrings(body, "ids") ?? []) })),
-  route("GET", "/api/eval-cases", ({ ctx }) => ({ cases: new AnswerEvalCases(ctx.db).list() })),
+  route("GET", "/api/eval-cases", ({ ctx }) => { const store = new AnswerEvalCases(ctx.db), cases = store.list(); return { cases, records: store.titlesOf(cases.flatMap(({ cited, expectation }) => [...cited.recordIds, ...(expectation.kind === "cites" ? expectation.recordIds : [])])) }; }),
   route("POST", "/api/eval-cases", saveEvalCase),
   route("PATCH", "/api/eval-cases/:id", changeEvalCase),
+  route("GET", "/api/rated-answers/:id/sources", ({ ctx, params }) => found(new AnswerEvalCases(ctx.db).sourcesOf(params[0]!), "Rating")),
+  route("GET", "/api/retrieval-questions", ({ ctx }) => ({ questions: new RetrievalQuestions(ctx.db).list(ctx.memoryHub.activeKind) })),
+  route("DELETE", "/api/retrieval-questions/:id", ({ ctx, params }) => ({ deleted: found(new RetrievalQuestions(ctx.db).remove(params[0]!) || null, "Question") })),
   route("DELETE", "/api/eval-cases/:id", ({ ctx, params }) => ({ deleted: found(new AnswerEvalCases(ctx.db).remove(params[0]!) || null, "Case") })),
   route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => {
     const forest = optBoolean(body, "forest");
@@ -3643,6 +3681,14 @@ const ROUTES: Route[] = [
   route("GET", "/api/memory/pages", startsPrograms(({ ctx, query }) => listPages(ctx.memoryHub, reqString(query, "instance")))),
   route("GET", "/api/memory/page", startsPrograms(({ ctx, query }) => readPage(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path")))),
   route("POST", "/api/memory/page", ({ ctx, body }) => savePage(ctx.memoryHub, body)),
+  // Only the user puts a page back, deletes it or removes earlier versions. No tool of an agent leads here, see `memory_rollback` in mcp.ts.
+  route("GET", "/api/memory/versions", startsPrograms(({ ctx, query }) => listVersions(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path"), optCount(query, "limit")))),
+  route("GET", "/api/memory/versions/one", startsPrograms(({ ctx, query }) => readVersion(ctx.memoryHub, reqString(query, "instance"), reqString(query, "path"), reqString(query, "revision")))),
+  route("POST", "/api/memory/versions/put-back", putPageBack),
+  route("GET", "/api/memory/versions/forget", startsPrograms(({ ctx, query }) => forgettable({ hub: ctx.memoryHub, db: ctx.db }, reqString(query, "instance"), optString(query, "path")))),
+  route("POST", "/api/memory/versions/forget", forgetPageVersions),
+  route("GET", "/api/memory/pages/deleted", startsPrograms(({ ctx, query }) => deletedPages(ctx.memoryHub, reqString(query, "instance")))),
+  route("POST", "/api/memory/pages/delete", deleteMemoryPage),
   route("POST", "/api/channels/:id/chats", listChats),
   route("POST", "/api/channels/:id", connectChannel),
   route("PATCH", "/api/channels/:id", switchChannel),
@@ -3677,11 +3723,13 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
-  route("POST", "/api/usage/subscription-quotas", startsPrograms(({ ctx, body, signal }) => {
+  route("POST", "/api/usage/subscription-quotas", startsPrograms(async ({ ctx, body, signal }) => {
     const automatic=optBoolean(body,"automatic")??false;
     if(automatic&&!getSettings(ctx.db).general.onboardingCompleted)throw new HttpError(409,"Finish setup before checking subscription quotas automatically.");
-    // What Claude Code has reported came with its answers. It is asked only whether it is still the same account, and only when there is something to forget.
-    return refreshQuotaStatus(signal,{supportedOnly:automatic,watch:new LimitLog(ctx.db).list().some(({model})=>model==="claude")?["claude"]:[]});
+    const found=await refreshQuotaStatus(signal);
+    // What they said can end a limit before the time that came with it.
+    if(!signal.aborted)new LimitChecks(ctx.db).read(found);
+    return found;
   })),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
   route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
@@ -3738,6 +3786,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/brief/drop", ({ ctx, body }) => { if (!dropFromBrief(ctx.db, reqString(body, "item"))) throw new InputError("The brief has no such item."); return { dropped: true }; }),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
+  route("POST", "/api/passwords/try-again", startsPrograms(askKeychainAgain)),
   // A window asks before it shows a message about what is due, so that no other window and no later start shows it again.
   route("POST", "/api/notices/claim", ({ ctx, body }) => ({ claimed: new DueReminders(ctx.db).claim(reqString(body, "id")) })),
   route("GET", "/api/harness", harnessState),
@@ -3901,7 +3950,7 @@ async function readBody(req: http.IncomingMessage,limit=MAX_BODY_BYTES): Promise
 
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
-  if (error instanceof IncognitoError) return 409;
+  if (error instanceof IncognitoError || error instanceof PasswordsLocked) return 409;
   if (error instanceof NoSpaceError || isDiskFull(error)) return 507;
   if ([StalePageError, StaleBackupError, StaleImportError, StaleAppPluginError].some((Kind) => error instanceof Kind)) return 409;
   if (error instanceof ModelError) return 502;

@@ -73,7 +73,7 @@ interface RestoreState {
   serversOff?: string[];
   /** The ids of chats that ask another model than in the backup, or stay on this computer. */
   chatsKept?: string[];
-  /** The ids of saved answer eval cases that ask Solum on this computer now, because this workspace did not have the same ones with that model. */
+  /** The ids of saved answer eval cases that nobody answers now, because this workspace did not have the same ones with that model. */
   casesHere?: string[];
   /** The previous database could not establish current consent. No backed-up authorization is revived. */
   consentReset?: boolean;
@@ -128,7 +128,7 @@ const UNKNOWN_CONSENT: typeof SWITCHED_OFF = [
   ["models.providerPriority", []], ["models.taskOverrides", DEFAULT_SOLUM_SETTINGS.models.taskOverrides],
   ["models.roles", Object.fromEntries(MODEL_ROLES.map((role) => [role, { ...DEFAULT_SOLUM_SETTINGS.models.roles[role], max: "light", order: ["solum-local"] }]))],
   ["models.tierModels", {}], ["models.autoDifficulty", false], ["models.quotaTurns", false],
-  ["advanced.dataRetentionDays", 0], ["advanced.soundRetentionDays", 0], ["advanced.trashRetentionDays", 0],
+  ["advanced.dataRetentionDays", 0], ["advanced.soundRetentionDays", 0], ["advanced.trashRetentionDays", 0], ["advanced.versionRetentionDays", 0],
 ];
 
 /** What private mode takes out. A name of now goes on being taken out, whatever the backup knew. */

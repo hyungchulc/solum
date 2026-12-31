@@ -4,7 +4,7 @@ import type { McpAccount } from "../adapters/mcpAccounts.js";
 import { MCP_TOOL_MODES, type McpToolChoice, type McpToolMode } from "../adapters/mcpServers.js";
 import { MODEL_TASKS } from "../models/routing.js";
 import { DEFAULT_PROFILE_ID } from "../profiles/projectProfiles.js";
-import { DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, OLD_SETTINGS, settingsIn, TIERS, validateSettingsPatch } from "../settings/settings.js";
+import { AGENT_ASK_WAITS, DEFAULT_RESERVE, DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, OLD_SETTINGS, settingsIn, TIERS, validateSettingsPatch } from "../settings/settings.js";
 import type { ModelRole, RoleSettings, SettingsSection, SolumSettings, Tier } from "../types.js";
 
 /** Of what this workspace has now and what the backup has, the one that allows less. */
@@ -156,6 +156,8 @@ export const RESTORED: {
       enabled: offWins, timeZone: "back", evalAlertPct: "back",
       // Each morning it gets what the day has, so only one that both name goes on.
       briefModel: { pick: (now, backup) => (now === backup ? now : ""), narrowest: "" },
+      // It gets pages of the memory by itself. Only the same choice on both sides is one.
+      questionModel: { pick: (now, backup) => (now === backup ? now : ""), narrowest: "" },
     },
     privacy: {
       // What leaves this computer for Home, and how much of it. More local, and less web, is less.
@@ -163,6 +165,8 @@ export const RESTORED: {
       // A restore never turns it on: an explicit Off is written after every restore, and on a new computer the question is asked again.
       meetingAutoSummary: "now",
       gateStrictness: { pick: (now, backup) => now === "strict" ? now : backup, narrowest: "strict" },
+      // No question comes back. How long a new one waits is the shorter time of both.
+      agentAskWait: { pick: (now, backup) => AGENT_ASK_WAITS[Math.min(AGENT_ASK_WAITS.indexOf(now), AGENT_ASK_WAITS.indexOf(backup))]!, narrowest: "hour" },
       flagSuspiciousDirectives: onWins,
       excludeApps: both(privacy.excludeApps), excludeNotificationApps: both(privacy.excludeNotificationApps), excludeNotificationKeywords: both(privacy.excludeNotificationKeywords),
       // What is captured less, or cleaned of secrets, in one of them.
@@ -175,7 +179,7 @@ export const RESTORED: {
     },
     usage: { showCompactIndicator: "back", showEstimatedBadges: "back", quotaWarningThresholdPct: "back", resetDayOfMonth: "back" },
     advanced: {
-      dataRetentionDays: keepsLonger, shrinkCapturePicturesDays: keepsLonger, soundRetentionDays: keepsLonger, trashRetentionDays: keepsLonger,
+      dataRetentionDays: keepsLonger, shrinkCapturePicturesDays: keepsLonger, soundRetentionDays: keepsLonger, trashRetentionDays: keepsLonger, versionRetentionDays: keepsLonger,
       // Older backups in that folder are deleted by the number.
       backupDir: "now", backupsKept: "now",
     },
@@ -251,9 +255,9 @@ export const RESTORED: {
     model_limits: "now",
     // What the user has, and what was. Nothing in these lets Solum do anything.
     records: "back", record_changes: "back", record_links: "back", bookmarks: "back", dashboards: "back", attachments: "back", picture_compaction: "back", picture_compaction_pending: "back", deleted_files: "back", trash: "back", trash_links: "back",
-    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", harness_versions: "back",
+    saved_views: "back", saved_searches: "back", saved_search_hits: "back", search_docs: "back", search_index: "back", search_pending: "back", imported_notes: "back", conversation_turns: "back", answer_feedback: "back", answer_eval_results: "back", retrieval_questions: "back", harness_versions: "back",
     // A saved case is asked again by itself on every run of Answer Eval, with the model that it names. Only this workspace's own choice for
-    // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, runs on Solum Local.
+    // the same question may send it elsewhere: one that was edited, deleted or set back since, or that has no state of before, is set to Solum Local, which sends nothing and answers nothing.
     answer_eval_cases: "narrower",
     brief_items: "back",
     channel_messages: "back", channel_sent: "back", memory_vectors: "back", notices_seen: "back", disk_space: "back", native_capture_policy: "back", security_audit: "back", permission_audit: "back",
@@ -261,7 +265,7 @@ export const RESTORED: {
     // Whether text that was deleted for good is still to be overwritten. That is about this very database.
     scrub_state: "back",
     // A phone or another device is let in again by hand, see `endRestoredDevices`.
-    devices: "narrower", device_requests: "narrower",
+    devices: "narrower", device_requests: "narrower", device_uploads: "narrower",
     // App plugins are all off until the user has looked at each of them again. What they have stored comes back.
     app_plugins: "narrower", app_plugin_storage: "back",
     // A note beside the workspace about a backup that was cut off. It is about this very disk.
@@ -351,7 +355,7 @@ export interface NarrowerThanBackup {
   servers: string[];
   /** The ids of chats that ask another model than in the backup, or stay on this computer. */
   chats: string[];
-  /** The ids of saved answer eval cases that ask Solum on this computer and not the model of the backup. */
+  /** The ids of saved answer eval cases that are set to Solum Local and not to the model of the backup. */
   cases: string[];
   /** Belongs into a transaction. */
   write(): void;

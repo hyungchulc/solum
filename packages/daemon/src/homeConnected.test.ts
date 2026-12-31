@@ -216,6 +216,21 @@ it("gives no source to a chat that only reads, and none in incognito", async () 
   expect(new HomeConnected(ctx, false, SIGNAL()).sources).toEqual([]);
 }, 30_000);
 
+it("gives none to a saved case of the evals, which goes the way of Home", async () => {
+  await connectMail(); await letHome("apple-mail");
+  script(answer("I do not know."));
+  const { data: { turnId } } = await ask("What did Hana offer?"), { data: { conversation } } = await call("GET", "/api/home/conversation");
+  expect(prompt(0).capabilities.connected).toHaveLength(1);
+  const { data: { rated } } = await call("PUT", `/api/conversations/${conversation.id}/answers/${turnId}/rating`, { rating: "down" });
+  expect((await call("POST", "/api/eval-cases", { ratingId: rated.id, expectation: { kind: "expected-answer", text: "4711 euros" }, runWith: "claude" })).status).toBe(200);
+  script(search("apple_mail", "offer"), answer("No."));
+  const before = asked(mail);
+  expect((await call("POST", "/api/scheduler/answer_eval/run")).data.run).toMatchObject({ metrics: { savedCases: 1, savedPassed: 0 } });
+  expect(sent()).toHaveLength(2);
+  expect(prompt(0).capabilities.connected).toBeUndefined();
+  expect(asked(mail)).toBe(before);
+}, 30_000);
+
 /** Signs a made-up Google account in for these services. */
 async function google(subject: string, services: readonly GoogleHomeService[], accountId?: string) {
   if (!fake) { fake = new FakeGoogle(); fake.bindIdentityPerToken = true; await fake.listen(); }
@@ -245,12 +260,12 @@ it("asks Gmail, the calendars and the picked files of each account that was allo
   fake!.on("/drive/v3/files/f1/export", () => ({ text: "Ship in May." }));
   const requests = fake!.requests.length;
   expect(new HomeConnected(ctx, false, SIGNAL()).sources).toEqual([]);
-  expect(() => letGoogle(second.accountId, "drive")).toThrow("Connect this first.");
-  expect(() => letGoogle("legacy", "docs")).toThrow("Home cannot look in this Google service.");
-  for (const service of ["gmail", "calendar", "drive"]) letGoogle("legacy", service);
+  await expect(letGoogle(second.accountId, "drive")).rejects.toThrow("Connect this first.");
+  await expect(letGoogle("legacy", "docs")).rejects.toThrow("Home cannot look in this Google service.");
+  for (const service of ["gmail", "calendar", "drive"]) await letGoogle("legacy", service);
   expect(googleAccountView(ctx.db, first).services.filter(({ home }) => home !== undefined).map(({ serviceId, home }) => [serviceId, home])).toEqual([["gmail", true], ["calendar", true], ["drive", true]]);
   expect(new HomeConnected(ctx, false, SIGNAL()).list).toEqual([{ in: "gmail" }, { in: "google_calendar" }, { in: "google_drive" }]);
-  letGoogle(second.accountId, "gmail");
+  await letGoogle(second.accountId, "gmail");
   const connected = new HomeConnected(ctx, false, SIGNAL());
   expect(connected.list).toEqual([{ in: "gmail", account: "o***@example.test" }, { in: "gmail_2", account: "t***@example.test" }, { in: "google_calendar" }, { in: "google_drive" }]);
   expect(fake!.requests).toHaveLength(requests);
@@ -281,7 +296,7 @@ it("asks Gmail, the calendars and the picked files of each account that was allo
 
 it("does not ask Google for a question that stays here, and says that a connection has stopped instead of finding nothing", async () => {
   const connection = await google("one", ["gmail"]);
-  letGoogle("legacy", "gmail");
+  await letGoogle("legacy", "gmail");
   let answers: { status?: number; body: object } = { status: 500, body: { error: { message: "one@example.test broke" } } };
   fake!.on("/gmail/v1/users/me/messages", () => answers);
   const error = vi.spyOn(console, "error").mockImplementation(() => {}), requests = fake!.requests.length;

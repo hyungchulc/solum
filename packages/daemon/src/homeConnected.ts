@@ -1,5 +1,5 @@
 import {
-  APPLE_CONTACTS_LIMITS, APPLE_HOME_LOOKS, CalendarReader, ConnectorStore, DriveReader, DriveReadOnlyAdapter, GmailReader, GoogleSignInNeeded, googleHomeLook, hasExcludedWords, homeLooks, isIncognito, LEGACY_CONNECTOR_ACCOUNT_ID, maskAccount, mayAnswerFrom, McpError,
+  APPLE_CONTACTS_LIMITS, APPLE_HOME_LOOKS, CalendarReader, ConnectorStore, DriveReader, DriveReadOnlyAdapter, GmailReader, GoogleLocked, GoogleSignInNeeded, googleHomeLook, hasExcludedWords, homeLooks, isIncognito, LEGACY_CONNECTOR_ACCOUNT_ID, maskAccount, mayAnswerFrom, McpError,
   PickedDriveFiles, setHomeLook, GOOGLE_HOME_SERVICES,
   type AppleHomeLook, type CalendarEventTime, type ConnectedCitation, type ConnectedPlace, type ConnectorState, type FoundAppleContact, type GoogleHomeService, type HomeLook, type OneDb, type ToolStep,
 } from "@solum/core";
@@ -14,8 +14,8 @@ import { InputError, optBoolean, reqEnum } from "./validate.js";
 /**
  * What Home may look in beyond the workspace (#489, #490, #491, #521): mail, events, files, notes and people of the services and apps that
  * the user has connected, each only after its own yes. The model chooses the source by what the question needs. It only reads, nothing of
- * it becomes a record, and with the answer only the name of a source is kept, never its text. No messenger, job, agent over MCP or
- * inbox gets here: `answerQuestion` hands this to a turn of the Home conversation and to nothing else.
+ * it becomes a record, and with the answer only the name of a source is kept, never its text. No messenger, job, saved case of the
+ * evals, agent over MCP or inbox gets here: `answerQuestion` hands this to a turn of the Home conversation and to nothing else.
  */
 
 /** Sources of one turn, of one search, and how much of a text is read on. In people, one more is easier to tell apart than one fewer. */
@@ -109,6 +109,9 @@ function googleSources({ db }: SolumContext, looks: ReadonlySet<HomeLook>): Conn
       const during = <T>(signal: AbortSignal, use: () => Promise<T>) => google.withLease(AbortSignal.any([signal, google.lease().signal]), () => { if (isIncognito(db) || !homeLooks(db).has(look)) throw new GoogleSignInNeeded("Home may not look there any more."); }, use);
       const looksIn = { gmail: () => inGmail(new GmailReader(google)), calendar: () => inCalendar(new CalendarReader(google)), drive: () => inDrive(new DriveReader(google), new PickedDriveFiles(db, Date.now, accountId)) }[service]();
       const search: ConnectedSource["search"] = (call, days, signal) => during(signal, async () => {
+        // What the state says counts only with what is saved now, and the keychain can take its time or give nothing.
+        await google.look(signal);
+        if (!there()) throw new GoogleSignInNeeded("Connect Google again.");
         const found = await looksIn(call, days, signal);
         return { ...found, items: found.items.map((item) => ({ ...item, ...(item.read && { read: (signal: AbortSignal) => during(signal, () => item.read!(signal)) }) })) };
       });
@@ -333,7 +336,7 @@ export class HomeConnected {
     if (source.online && (error instanceof GoogleSignInNeeded || (error as { signIn?: boolean }).signIn || !source.there())) return [SIGNED_OUT, { looked: [{ place, found: null, why: "signed_out" }] }];
     const { waitMs } = error as { waitMs?: number };
     console.error(`${name} could not be looked in${late ? " in time" : ""}.`);
-    const said = late ? `${name} did not answer in time.` : error instanceof McpError ? error.message : waitMs ? `${name} asks Solum to wait for a while.` : `${name} could not be asked now.`;
+    const said = late ? `${name} did not answer in time.` : error instanceof McpError || error instanceof GoogleLocked ? error.message : waitMs ? `${name} asks Solum to wait for a while.` : `${name} could not be asked now.`;
     return [`${said} That does not mean that nothing is there. Say that you could not look there.`, { looked: [{ place, found: null }] }];
   }
 }
@@ -361,10 +364,13 @@ export function changeAppleHomeLook({ ctx, body }: Pick<Call, "ctx" | "body">) {
   return appleHomeLooks({ ctx });
 }
 
-export function changeGoogleHomeLook(call: GoogleAccountCall) {
+export async function changeGoogleHomeLook(call: GoogleAccountCall) {
   requireAccountOwner(call);
   const { ctx, params, body } = call, accountId = params[0]!, google = googleConnectionOf(ctx.db, accountId), service = GOOGLE_HOME_SERVICES.find((one) => one === params[1]);
   if (!service) throw new HttpError(404, "Home cannot look in this Google service.");
-  change(ctx, googleHomeLook(accountId, service), service, onOf(body), () => { const now = google.currentService(service); return !!now && ACTIVE.includes(now.state) && now.enabled.read; });
+  const on = onOf(body);
+  // Taking it back needs nothing from the keychain.
+  if (on) { await google.look(); requireAccountOwner(call); }
+  change(ctx, googleHomeLook(accountId, service), service, on, () => { const now = google.currentService(service); return !!now && ACTIVE.includes(now.state) && now.enabled.read; });
   return { account: googleAccountView(ctx.db, google) };
 }

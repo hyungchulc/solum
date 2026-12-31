@@ -43,7 +43,7 @@ const formOf = (id: string, extra: Record<string, unknown> = {}) => ({
 let dir: string, db: OneDb, fake: FakeGoogle, credentials: Credentials, google: GoogleConnection, reader: FormsReader;
 let clock = 1_780_000_000_000;
 const now = () => clock;
-const tokensOf = () => JSON.parse(credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
+const tokensOf = async () => JSON.parse(await credentials.get("google-tokens") ?? "null") as { access: string; refresh?: string; scopes: string[] } | null;
 const formsRequests = () => fake.requests.filter((request) => request.url.pathname.startsWith("/forms/"));
 
 async function connect(): Promise<void> {
@@ -93,9 +93,9 @@ describe("Forms reading before it is connected", () => {
     const connected = google.store.service("google", "forms")!;
     expect(connected).toMatchObject({ state: "authenticated", enabled: { read: true, write: false, send: false } });
     expect(connected.scopes).toEqual([FORMS_BODY_READONLY, FORMS_RESPONSES_READONLY]);
-    expect(tokensOf()!.scopes).toContain(FORMS_BODY_READONLY);
-    expect(tokensOf()!.scopes).toContain(FORMS_RESPONSES_READONLY);
-    expect(tokensOf()!.scopes).not.toContain(FORMS_WRITE);
+    expect((await tokensOf())!.scopes).toContain(FORMS_BODY_READONLY);
+    expect((await tokensOf())!.scopes).toContain(FORMS_RESPONSES_READONLY);
+    expect((await tokensOf())!.scopes).not.toContain(FORMS_WRITE);
 
     google.store.setEnabled("google", "forms", "read", false);
     await expect(reader.getForm("form_1")).rejects.toBeInstanceOf(FormsError);
@@ -148,7 +148,7 @@ describe("Forms reading", () => {
 
     const call = formsRequests().find((request) => request.url.pathname === "/forms/v1/forms/form_1")!;
     expect(call.url.searchParams.get("fields")).toBe(FORM_FIELDS);
-    expect(call.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(call.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
   });
 
   it("lists at most maxItems items (50 by default) and says when more were left out", async () => {
@@ -269,7 +269,7 @@ describe("Forms reading", () => {
     expect(call.url.searchParams.get("fields")).toBe(RESPONSE_FIELDS);
     expect(call.url.searchParams.get("pageSize")).toBe(String(FORMS_LIMITS.defaultPageSize));
     expect(call.url.searchParams.get("pageToken")).toBeNull();
-    expect(call.auth).toBe(`Bearer ${tokensOf()!.access}`);
+    expect(call.auth).toBe(`Bearer ${(await tokensOf())!.access}`);
 
     const next = await reader.listResponses("form_1", { pageToken: "page-2", pageSize: 5 });
     expect(next.nextPageToken).toBeUndefined();
@@ -449,20 +449,20 @@ describe("Forms errors", () => {
   });
 
   it("buys one new token after a 401 and goes on, and ends the sign-in when the new one is refused too", async () => {
-    const old = tokensOf()!.access;
+    const old = (await tokensOf())!.access;
     let refuseAll = false;
     fake.on("/forms/v1/forms/form_1", (request: FakeRequest) => {
       if (refuseAll || request.auth === `Bearer ${old}`) return { status: 401, body: { error: { code: 401, message: "Invalid Credentials", status: "UNAUTHENTICATED" } } };
       return { body: formOf("form_1") };
     });
     expect(await reader.getForm("form_1")).toMatchObject({ formId: "form_1" });
-    expect(tokensOf()!.access).not.toBe(old);
+    expect((await tokensOf())!.access).not.toBe(old);
     expect(fake.requests.filter((request) => request.form.get("grant_type") === "refresh_token")).toHaveLength(1);
     expect(google.store.service("google", "forms")?.state).toBe("connected");
 
     refuseAll = true;
     await expect(reader.getForm("form_1")).rejects.toBeInstanceOf(GoogleSignInNeeded);
-    expect(tokensOf()).toBeNull();
+    expect(await tokensOf()).toBeNull();
     expect(google.store.account("google")?.state).toBe("needs_reauth");
     expect(google.store.service("google", "forms")?.state).toBe("needs_reauth");
   });

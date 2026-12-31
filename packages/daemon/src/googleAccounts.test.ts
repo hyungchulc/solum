@@ -40,21 +40,21 @@ describe("managed account handlers and instance manager",()=>{
     await connect(a.accountId,"111");await connect(b.accountId,"222");
     const {agent:alice}=ctx.inbox.add("other","Fixture Alice"),{agent:bob}=ctx.inbox.add("other","Fixture Bob");
     const body=(agentId:string)=>({agentId,connectorId:"google",serviceId:"gmail",capabilities:["read"]});
-    const ga=grantGoogleAccountConnection(owner([a.accountId],body(alice.id))).grant;
-    const gb=grantGoogleAccountConnection(owner([b.accountId],body(bob.id))).grant;
+    const ga=(await grantGoogleAccountConnection(owner([a.accountId],body(alice.id)))).grant;
+    const gb=(await grantGoogleAccountConnection(owner([b.accountId],body(bob.id)))).grant;
     expect(ga.accountId).toBe(a.accountId);expect(gb.accountId).toBe(b.accountId);
-    expect(()=>grantGoogleAccountConnection(owner([a.accountId],{...body(alice.id),accountId:b.accountId}))).toThrow(/Unexpected/);
+    await expect(()=>grantGoogleAccountConnection(owner([a.accountId],{...body(alice.id),accountId:b.accountId}))).rejects.toThrow(/Unexpected/);
     expect(()=>grantConnection(owner([],{...body(alice.id),accountId:b.accountId}))).toThrow(/account-specific/);
-    expect(()=>grantGoogleAccountConnection(owner([a.accountId],body("not-an-inbox-agent")))).toThrow(/active token/);
+    await expect(()=>grantGoogleAccountConnection(owner([a.accountId],body("not-an-inbox-agent")))).rejects.toThrow(/active token/);
     expect(()=>googleAccountGrantsStatus({...owner([b.accountId]),taskAuthorized:false})).toThrow(/Authenticated/);
-    expect(()=>updateGoogleAccountGrant(owner([a.accountId,gb.id],{action:"revoke"}))).toThrow(/not found/);
-    const tools=accountScopedConnectionToolsOf(db),list=tools.list(alice.id) as {connections:Array<{accountId:string}>};
+    await expect(()=>updateGoogleAccountGrant(owner([a.accountId,gb.id],{action:"revoke"}))).rejects.toThrow(/not found/);
+    const tools=accountScopedConnectionToolsOf(db),list=await tools.list(alice.id) as {connections:Array<{accountId:string}>};
     expect(list.connections.map(row=>row.accountId)).toEqual([a.accountId]);expect(JSON.stringify(list)).not.toContain(b.accountId);
     const args={connectorId:"google",serviceId:"gmail",action:"search",input:{query:"fixture"}};
     const before=fake.requests.length;
     expect(await tools.call(alice.id,args)).toMatchObject({allowed:false,denial:"no_grant"});
     expect(await tools.call(alice.id,{...args,accountId:b.accountId})).toMatchObject({allowed:false,denial:"no_grant"});
-    expect(tools.request(alice.id,{...body(alice.id),accountId:b.accountId})).toMatchObject({allowed:false,denial:"no_grant"});
+    expect(await tools.request(alice.id,{...body(alice.id),accountId:b.accountId})).toMatchObject({allowed:false,denial:"no_grant"});
     expect(fake.requests.length).toBe(before);
     fake.on("/gmail/v1/users/me/messages",req=>{
       const subject=fake.accessTokens.get(req.auth?.replace(/^Bearer\s+/i,"")??"")?.subject;
@@ -66,18 +66,18 @@ describe("managed account handlers and instance manager",()=>{
     expect(await tools.call(bob.id,{...args,accountId:b.accountId})).toMatchObject({allowed:true,accountId:b.accountId});
     const nextAuth=fake.requests.filter(row=>row.url.pathname==="/gmail/v1/users/me/messages").at(-1)?.auth;
     expect(fake.accessTokens.get(nextAuth?.replace(/^Bearer\s+/i,"")??"")?.subject).toBe("222");
-    updateGoogleAccountGrant(owner([a.accountId,ga.id],{action:"disable"}));
+    await updateGoogleAccountGrant(owner([a.accountId,ga.id],{action:"disable"}));
     expect(await tools.call(alice.id,{...args,accountId:a.accountId})).toMatchObject({allowed:false,denial:"grant_disabled"});
-    updateGoogleAccountGrant(owner([a.accountId,ga.id],{action:"enable"}));
+    await updateGoogleAccountGrant(owner([a.accountId,ga.id],{action:"enable"}));
     expect(await tools.call(alice.id,{...args,accountId:a.accountId})).toMatchObject({allowed:true});
-    grantGoogleAccountConnection(owner([b.accountId],body(alice.id)));
+    await grantGoogleAccountConnection(owner([b.accountId],body(alice.id)));
     expect(ctx.inbox.revoke(alice.id)?.token).toBe("revoked");
     expect(revokeConnectionsOfInboxAgent(ctx,alice.id,alice.name,"token_revoked")).toBe(2);
     expect(googleAccountGrantsStatus(owner([b.accountId])).grants.find(row=>row.id===gb.id)?.revoked).toBe(false);
     expect(await tools.call(alice.id,{...args,accountId:b.accountId})).toMatchObject({allowed:false,denial:"grant_revoked"});
-    expect(()=>updateGoogleAccountGrant(owner([a.accountId,ga.id],{action:"enable"}))).toThrow(/new explicit/);
+    await expect(()=>updateGoogleAccountGrant(owner([a.accountId,ga.id],{action:"enable"}))).rejects.toThrow(/new explicit/);
     db.setSetting("incognito.session",{id:"synthetic"});
-    expect(tools.list(bob.id)).toMatchObject({connections:[],available:[]});
+    expect(await tools.list(bob.id)).toMatchObject({connections:[],available:[]});
     expect(await tools.call(bob.id,{...args,accountId:b.accountId})).toMatchObject({allowed:false});
   });
 
@@ -136,7 +136,7 @@ describe("account broker host lifetime",()=>{
     const account=(await createGoogleAccount(owner([],client))).account;
     await connect(account.accountId,"444");
     const {agent}=ctx.inbox.add("other","Fixture Worker");
-    grantGoogleAccountConnection(owner([account.accountId],{agentId:agent.id,connectorId:"google",serviceId:"gmail",capabilities:["read"]}));
+    await grantGoogleAccountConnection(owner([account.accountId],{agentId:agent.id,connectorId:"google",serviceId:"gmail",capabilities:["read"]}));
     let release!:()=>void,reached!:()=>void;const hold=new Promise<void>(r=>{release=r}),ready=new Promise<void>(r=>{reached=r});
     fake.on("/gmail/v1/users/me/messages",async()=>{reached();await hold;return {body:{messages:[],resultSizeEstimate:1}}});
     const tools=accountScopedConnectionToolsOf(db,ctx);
@@ -158,8 +158,8 @@ describe("account broker host lifetime",()=>{
    let now=Date.now();const account=(await createGoogleAccount(owner([],client))).account;
    await connect(account.accountId,"555",()=>now);now+=3_600_001;
    const {agent}=ctx.inbox.add("other","Fixture Worker");
-   grantGoogleAccountConnection(owner([account.accountId],{agentId:agent.id,connectorId:"google",serviceId:"gmail",capabilities:["read"]}));
-   const credentials=new Credentials(dir,CONNECTOR_CREDENTIALS_FOLDER),key=connectorCredentialName(account.accountId,"google-tokens"),before=credentials.get(key);
+   await grantGoogleAccountConnection(owner([account.accountId],{agentId:agent.id,connectorId:"google",serviceId:"gmail",capabilities:["read"]}));
+   const credentials=new Credentials(dir,CONNECTOR_CREDENTIALS_FOLDER),key=connectorCredentialName(account.accountId,"google-tokens"),before=await credentials.get(key);
    expect(before).toBeTruthy();
    let release!:()=>void,reached!:()=>void;const hold=new Promise<void>(r=>{release=r}),ready=new Promise<void>(r=>{reached=r});
    fake.beforeUserinfo=async()=>{reached();await hold;};fake.expiresIn=3600;fake.rotateRefresh=true;
@@ -167,7 +167,7 @@ describe("account broker host lifetime",()=>{
    const answer=tools.call(agent.id,{accountId:account.accountId,connectorId:"google",serviceId:"gmail",action:"search"});
    await ready;try{beginIncognito(db,false);}finally{release();}
    expect(await answer).toMatchObject({allowed:false});
-   expect(credentials.get(key)===before).toBe(true);
+   expect(await credentials.get(key)===before).toBe(true);
    endIncognito(db);
  });
 

@@ -273,6 +273,16 @@ export const PRIVACY_SUMMARY_TEXTS = {
     ko: "삭제한 기록은 휴지통에 {days}일이 지나면 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함), 또는 직접 비울 때 휴지통에서 영구 삭제됩니다. 휴지통의 캡처는 찍은 시점부터 {captureDays}일이 지나도 삭제되며, 북마크되었거나 사용 중인 캡처는 휴지통 기간이 끝날 때까지 남습니다.",
     ja: "削除したレコードはゴミ箱に {days} 日入ると、Nightly Memory Maintenance のジョブが実行されて成功したとき(スケジューラーとそのジョブがオンの必要があります)、または自分で空にしたときにゴミ箱から完全に削除されます。ゴミ箱のキャプチャは、撮った時点から {captureDays} 日を過ぎても削除され、ブックマーク済みまたは使用中のキャプチャはゴミ箱の期間が終わるまで残ります。",
   },
+  "kept.versions.forever": {
+    en: "Memory pages: the text from before each change, and deleted pages, are kept until you remove them for good.",
+    ko: "메모리 페이지: 바뀌기 전 내용과 삭제한 페이지는 완전히 지울 때까지 보관합니다.",
+    ja: "メモリのページ: 変更前の文章と削除したページは、完全に消すまで保持します。",
+  },
+  "kept.versions.days": {
+    en: "Memory pages: the text from before a change is removed for good after {days} days by the Nightly Memory Maintenance job when it runs and succeeds (the scheduler and that job must be on), or when you remove them yourself. Deleted pages go by the days for the trash.",
+    ko: "메모리 페이지: 바뀌기 전 내용은 {days}일이 지나면 Nightly Memory Maintenance 작업이 실행되어 성공했을 때(스케줄러와 그 작업이 켜져 있어야 함), 또는 직접 지울 때 완전히 삭제됩니다. 삭제한 페이지는 휴지통 보관 기간을 따릅니다.",
+    ja: "メモリのページ: 変更前の文章は {days} 日を過ぎると、Nightly Memory Maintenance のジョブが実行されて成功したとき(スケジューラーとそのジョブがオンの必要があります)、または自分で消したときに完全に削除されます。削除したページはゴミ箱の日数に従います。",
+  },
   "kept.requests.forever": {
     en: "The list of what was sent: kept until you delete it.",
     ko: "보낸 내용 목록: 직접 지울 때까지 보관합니다.",
@@ -503,7 +513,7 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
   add({ id: "can-leave.gate", group: "can-leave", tag: "local", key: strict ? "leaves.gate.strict" : "leaves.gate.standard", setting: "privacy.gateStrictness", screen: "privacy" });
 
   // Kept for. Each line names the setting that changes it.
-  const foreverOrDays = (value: unknown, base: "kept.captures" | "kept.sound" | "kept.requests", setting: string, screen: PrivacyScreen): PrivacySummaryItem => {
+  const foreverOrDays = (value: unknown, base: "kept.captures" | "kept.sound" | "kept.versions" | "kept.requests", setting: string, screen: PrivacyScreen): PrivacySummaryItem => {
     const days = daysOf(value);
     return days === 0
       ? { id: `kept.${base.slice(5)}`, group: "kept-for", tag: "local", key: `${base}.forever`, setting, screen }
@@ -522,6 +532,7 @@ export function buildPrivacySummary(input: PrivacySummaryInput): PrivacySummary 
       : captureDays === 0 ? { key: "kept.trash.days" as const, params: { days: trashDays } }
       : { key: "kept.trash.days-captures" as const, params: { days: trashDays, captureDays } }),
   });
+  add(foreverOrDays(settings.advanced.versionRetentionDays, "kept.versions", "advanced.versionRetentionDays", "memory"));
   add(foreverOrDays(settings.privacy.sentRetentionDays, "kept.requests", "privacy.sentRetentionDays", "whatLeaves"));
   add({
     id: "kept.exact-words", group: "kept-for", tag: "local",
