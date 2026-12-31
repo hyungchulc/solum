@@ -4,9 +4,8 @@ import { forestProposalReviewDigest, forestProposalReviewInput } from "./forestR
 
 /**
  * The digest an approval carries (#524): the SHA-256 of the exact change the owner reviewed — id, path, layer,
- * mode, base revision and the text. The desktop review card hashes the same canonical text; the daemon recomputes
- * it over the Memory Forest's pending proposal at the commit boundary. The known-answer value below is the same in
- * the desktop test (`ForestProposalsCard.test.tsx`), so the two sides cannot drift apart silently.
+ * mode, base revision and the text. Whoever approves hashes that text; the daemon recomputes
+ * it over the Memory Forest's pending proposal at the commit boundary.
  */
 describe("the reviewed-proposal digest (#524)", () => {
   const base = {

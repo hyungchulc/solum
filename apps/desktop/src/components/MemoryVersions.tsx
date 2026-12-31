@@ -129,9 +129,9 @@ function Forget({instance,path,refresh,button='Remove earlier versions for good'
     {done&&<p role="status">{done}</p>}
     {!plan?<button type="button" className="btn danger" disabled={!!busy} onClick={()=>void run('plan',async()=>{setDone('');setPlan(await api.planForget(instance,path))})}><Trash2/>{t(button)}</button>
       :<div role="group" aria-label={t('Remove for good')} className="card space-y-3">
-        <p>{!any?t('There is nothing to remove.'):path===undefined?t('Remove the earlier versions of all pages of this memory for good?'):t('Remove the earlier versions of {path} for good?',{path})}</p>
+        <p>{!any?t('There is no earlier version to remove.'):path===undefined?t('Remove the earlier versions of all pages of this memory for good?'):t('Remove the earlier versions of {path} for good?',{path})}</p>
         {any&&<><ul className="list-disc ps-5 space-y-1">
-          <li>{t('Earlier versions: {count}',{count:count(plan.versions)})}{plan.oldest&&' · '+t('The oldest is from {date}.',{date:formatDate(locale,plan.oldest)})}</li>
+          <li>{t('Earlier versions: {count}',{count:count(plan.versions)})}{plan.oldest&&' · '+t('The oldest version is from {date}.',{date:formatDate(locale,plan.oldest)})}</li>
           {lines.filter(([value,key])=>value&&!(path!==undefined&&key==='Pages with earlier versions: {count}')).map(([value,key])=><li key={key}>{t(key,{count:count(value)})}</li>)}
           <li>{t('What the search by meaning has stored of these texts')}</li></ul>
         <p>{t('The pages stay as they are now. After this, Solum cannot always tell any more who wrote which line.')}</p>

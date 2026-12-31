@@ -4887,5 +4887,7 @@ export const zhHant: LoadedTexts = {
   "This choice or the installed program has changed since you saw it, so nothing was changed. Check the program again.": "你查看後，這個選擇或已安裝的程式有變更，因此沒有任何變更生效。請重新檢查程式。",
   "Copies of meeting sound": "會議錄音的副本",
   "An interrupted transcription has left copies of a recording in the workspace, and Solum could not remove them or prove that they are its own. “Prepare to remove Solum” names them. Quit Solum before you delete yours. The recordings themselves are not affected.": "一次中斷的轉寫在工作區中留下了錄音副本，Solum 無法移除它們，或無法證明它們是自己的。「準備移除 Solum」會列出它們的名稱。刪除你的副本前，請先結束 Solum。錄音本身不受影響。",
+  "Solum is still going through new records ({count} left), so some can be missing here. Search again in a moment.": "Solum 仍在處理新紀錄（還剩 {count} 筆），因此這裡可能缺少一些。請稍後再搜尋。",
+  "Solum is still reading the titles. Until then, {count} pages are listed by their file names.": "Solum 仍在讀取標題。在此之前，{count} 個頁面以檔案名稱顯示。",
   "Solum did not answer in time. It may have done this all the same, so look before you try again.": "Solum 沒有及時回應。操作可能仍已完成，請先查看，再重試。",
 }

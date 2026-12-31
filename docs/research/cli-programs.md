@@ -52,6 +52,20 @@ Read on 2026-12-30 for #718, again without running any of them.
 
 A message that comes in while Claude uses a tool reaches it after that tool. Without a tool it "starts a new turn for it" ([messages to a running agent](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode.md)). Antigravity asks to wait for the `result` before the next message [11]. For the others nothing of the kind was found.
 
+## What a program says when it reached nobody
+
+A message goes out again by itself only when it is proven that nobody got it. This was read for that on 2026-12-31, and no program was run.
+
+| Program | What its documentation says | Proof? |
+| --- | --- | --- |
+| Claude | `system/init` "is the first event in the stream" unless something of the start comes before it, so it says nothing about a request. Before each further try it writes `system/api_retry`. An error that ends the run comes as the `result` with `is_error: true`, and Claude Code also makes up an assistant message of it, with `error`. "Connection refused" and "Can't reach the API server" stand for a connection that "failed or never completed" ([headless mode](https://code.claude.com/docs/en/headless.md), [errors](https://code.claude.com/docs/en/errors.md), [types](https://code.claude.com/docs/en/agent-sdk/typescript.md)) | Yes, with one try (`CLAUDE_CODE_MAX_RETRIES=0`), one of these two refusals, and nothing beside the start line and that message |
+| Codex | A request is tried again up to 4 times and a broken stream up to 5 times, unless it is set otherwise for a provider ([source](https://github.com/openai/codex/blob/main/codex-rs/model-provider-info/src/lib.rs)). Its last error does not say what became of the tries before | No |
+| Antigravity | The stream starts with one `init` and ends with one `result`, whose `error` is a text. Nothing about tries or a missing network [11]* | No |
+| Gemini CLI | `init` first, and `error` for "non-fatal warnings and system errors". Nothing about tries ([headless mode](https://geminicli.com/docs/cli/headless.md)*). Solum does not ask this program | No |
+| Grok Build | One `error` with a text, and exit code 1 for a missing sign-in, the network and anything else. Its `init` waits for the first output [7]. Solum does not send it messages yet | No |
+
+**Not seen yet on a real Mac:** the exact lines of Claude Code without a network. The documentation shows no such run. When there is one line more than Solum knows, the message is not sent again and Solum says that it may have arrived, so a mistake here costs a press and not a second message. To look: switch Wi-Fi off and run `CLAUDE_CODE_MAX_RETRIES=0 claude -p "hi" --output-format stream-json --verbose --tools "" --setting-sources ""`. Expected are `system/init`, perhaps one `assistant` with `error`, and `result` with "Can't reach the API server" or "Connection refused". The `type`, `subtype` and `error` of each other line, and the code in the parentheses of the result, are what is needed to correct it.
+
 ## The free models of OpenCode
 
 In OpenCode's own words [6]: "All our models are hosted in the US and EU. Our providers follow a zero-retention policy and do not use your data for model training, with the following exceptions".
