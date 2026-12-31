@@ -3,11 +3,12 @@ import { refuse } from "./refuse.js";
 import { optRepeat, RECORD_STATUSES } from "./validate.js";
 
 export const MAX_NOTE = 20_000;
-/** The text as it stands in the message, or undefined. The model chooses which part of it is meant, and can add or change nothing. */
+/** The text as it stands in the message, or undefined. The model chooses which part of it is meant, and can add or change nothing. A name that was pasted from the Finder has its letters in parts, and a model writes them whole. */
 export function wordsFrom(message:string,text:string):string|undefined{
+  text=text.normalize("NFC");
   const words=text.trim().split(/\s+/).filter(Boolean);
   if(!/[\p{L}\p{N}]/u.test(text)||text.length>MAX_NOTE)return;
-  return new RegExp(words.map(word=>word.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("\\s+"),"u").exec(message)?.[0];
+  return new RegExp(words.map(word=>word.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("\\s+"),"u").exec(message.normalize("NFC"))?.[0];
 }
 
 /** Who that is in the history of a record. */

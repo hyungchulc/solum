@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type AgentAsk, type ChangeState, HOME_CHANGE_TEXTS, type RecordChange, SentLog, type ToolStep } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
-import { plannedChange } from "./homeChanges.js";
+import { plannedChange, wordsFrom } from "./homeChanges.js";
 
 let dir: string, ctx: SolumContext, server: http.Server;
 async function start() {
@@ -176,6 +176,12 @@ it("keeps an end only where it is right", () => {
   expect(plan({ when: "2027-01-07T10:00" })).toEqual({ refused: "unclear" });
   expect(plan({ when: "2027-01-07", until: "2027-01-06" })).toEqual({ refused: "unclear" });
   expect(plan({ when: "2027-01-07T10:00", until: "2027-01-07T11:00" })).toMatchObject({ made: "edit", seen: { startAt: "2027-01-05", endAt: "2027-01-06" } });
+});
+
+it("takes the title from a message in letters that came apart, as the Finder gives them", () => {
+  const message = "할 일에 우유 사기.pdf 추가해줘".normalize("NFD");
+  expect(plannedChange(ctx.db, message, JSON.stringify({ tool: "create_task", title: "우유 사기.pdf" }))).toMatchObject({ record: { title: "우유 사기.pdf" } });
+  expect(wordsFrom("우유 사기.pdf", "우유 사기.pdf".normalize("NFD"))).toBe("우유 사기.pdf");
 });
 
 it("gives what an agent added after a yes the same receipt and Undo", async () => {
