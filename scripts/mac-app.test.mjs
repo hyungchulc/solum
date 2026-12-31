@@ -83,6 +83,12 @@ test('a page that has to go on while its window is hidden is not put to sleep', 
   assert.deepEqual(asleep, ['native_timeline.rs']);
 });
 
+test('the main window leaves full screen before it is hidden', () => {
+  // Hidden in full screen, it would leave its screen behind, black and empty.
+  assert.match(rust, /put_away\(window\)/);
+  assert.match(native.find(({ name }) => name === 'desktop_actions.m').text, /solum_hide_window[\s\S]*NSWindowStyleMaskFullScreen[\s\S]*NSWindowDidExitFullScreenNotification[\s\S]*toggleFullScreen/);
+});
+
 const keys = plist => [...plist.matchAll(/<key>([^<]+)<\/key>/g)].map(([, key]) => key);
 /** What macOS asks for each kind of data: a text for its question, and with the hardened runtime of a signed app an entitlement. Without either it says no and asks nobody. */
 const NEEDS = [
