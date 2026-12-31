@@ -48,7 +48,7 @@ function HomeWay({home,busy,look,letIn,close}:{home:DevicesState['door']['home']
     {home?.problem && <p role="alert">{errorText(home.problem.error,home.problem.text,locale)}</p>}
     {(home ? !home.open&&!home.problem&&!home.networks.length : found?.length===0) && <p role="status">{t('Solum finds no home network now, so this way is closed.')}</p>}
     {here.map(({id,subnet,router,sure})=><div key={id} role="group" aria-label={t('Network {subnet}, router {router}',{subnet,router})} className="warning rounded-lg p-3 space-y-2">
-      {home && <p>{t('This is another network, so this way is closed here.')}</p>}
+      {home && <p>{t('Solum does not know this network, so this way is closed here.')}</p>}
       <p className="break-words"><strong>{t('Network {subnet}, router {router}',{subnet,router})}</strong></p>
       <p>{t('Your yes counts only for this network. Say it only where you trust the network. In every other one this way is closed until you say yes there too.')}</p>
       {!sure && <p>{t('Solum cannot tell this router from another one now. In a network with the same numbers this way would be open too.')}</p>}

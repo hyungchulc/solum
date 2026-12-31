@@ -4220,7 +4220,7 @@ export const ptBR: LoadedTexts = {
   "Open at {addresses}": "Aberto em {addresses}",
   "Solum finds no home network now, so this way is closed.": "O Solum não encontra nenhuma rede doméstica agora, então esta entrada está fechada.",
   "Network {subnet}, router {router}": "Rede {subnet}, roteador {router}",
-  "This is another network, so this way is closed here.": "Esta é outra rede, então aqui esta entrada está fechada.",
+  "Solum does not know this network, so this way is closed here.": "O Solum não conhece esta rede, então aqui esta entrada está fechada.",
   "Your yes counts only for this network. Say it only where you trust the network. In every other one this way is closed until you say yes there too.": "A sua permissão vale só para esta rede. Permita só se confiar nela. Em qualquer outra, esta entrada fica fechada até você permitir lá também.",
   "Solum cannot tell this router from another one now. In a network with the same numbers this way would be open too.": "O Solum não consegue distinguir este roteador de outro agora. Em uma rede com os mesmos números, esta entrada também estaria aberta.",
   "Your system may ask whether Solum or node may take connections. Allow it.": "O sistema pode perguntar se o Solum ou o node pode aceitar conexões. Permita.",

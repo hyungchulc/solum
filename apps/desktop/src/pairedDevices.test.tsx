@@ -61,7 +61,7 @@ it('lets devices in from the home network only after a yes to the network that i
 })
 it('says that it is closed in another network, and asks for that one anew',async()=>{
   await show(inHome({open:false,at:[],networks:[{...home,id:'n2'}]}))
-  expect(on(HOME)).toBe('true'); within(screen.getByRole('group',{name:/^Network/})).getByText('This is another network, so this way is closed here.')
+  expect(on(HOME)).toBe('true'); within(screen.getByRole('group',{name:/^Network/})).getByText('Solum does not know this network, so this way is closed here.')
   expect((screen.getByRole('button',{name:'Pair a device'}) as HTMLButtonElement).disabled).toBe(true)
   api.letHomeIn.mockResolvedValueOnce(inHome({open:false,at:[],problem:{error:'Another program uses port 47824. Choose another one.',text:{key:'Another program uses port {port}. Choose another one.',params:{port:47824}}}}))
   await click('Let them in from here'); expect(api.letHomeIn).toHaveBeenCalledExactlyOnceWith('n2')

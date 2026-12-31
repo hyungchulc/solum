@@ -51,5 +51,5 @@ When the [inbox for agents](integrations/agent-inbox.md) has an address of a tun
 - Other programs in which you entered Solum yourself, such as an agent with `http://127.0.0.1:47821/mcp` or `solum-mcp`. Remove it there. When one of the seven programs above starts the `solum-mcp` of this workspace, its file is in the list of places.
 - An address of Tailscale Serve or another tunnel that you led to a port of Solum, for [your devices](devices.md) or the [inbox for agents](integrations/agent-inbox.md). Take it away there.
 - What programs that Solum starts keep for themselves: Claude, Codex, Ollama, the forest command and tool servers.
-- What you allowed Solum in the settings of the system, such as the microphone, notifications and the location. On a Mac, the location is under Privacy & Security, Location Services.
+- What you allowed Solum in the settings of the system, such as the microphone, notifications, the location, and that Solum or node may take connections (in the firewall, for [your devices](devices.md#in-the-network-at-home)). On a Mac, the location is under Privacy & Security, Location Services.
 - Whether a password or token still works. Change or revoke it at the service.

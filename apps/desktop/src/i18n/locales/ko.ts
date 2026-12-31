@@ -5811,7 +5811,7 @@ export const ko = {
   "Open at {addresses}": "열려 있는 주소: {addresses}",
   "Solum finds no home network now, so this way is closed.": "지금은 집 네트워크를 찾을 수 없어 이 접속이 닫혀 있습니다.",
   "Network {subnet}, router {router}": "네트워크 {subnet}, 공유기 {router}",
-  "This is another network, so this way is closed here.": "다른 네트워크이므로 여기서는 이 접속이 닫혀 있습니다.",
+  "Solum does not know this network, so this way is closed here.": "Solum이 모르는 네트워크이므로 여기서는 이 접속이 닫혀 있습니다.",
   "Your yes counts only for this network. Say it only where you trust the network. In every other one this way is closed until you say yes there too.": "이 네트워크에서만 허용됩니다. 믿을 수 있는 네트워크에서만 허용하세요. 다른 네트워크에서는 거기서도 허용할 때까지 닫혀 있습니다.",
   "Solum cannot tell this router from another one now. In a network with the same numbers this way would be open too.": "지금은 이 공유기를 다른 공유기와 구별할 수 없습니다. 번호가 같은 다른 네트워크에서도 열릴 수 있습니다.",
   "Your system may ask whether Solum or node may take connections. Allow it.": "시스템이 Solum 또는 node의 연결을 허용할지 물을 수 있습니다. 허용하세요.",

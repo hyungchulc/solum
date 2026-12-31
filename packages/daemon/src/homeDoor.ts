@@ -91,8 +91,9 @@ export class HomeDoor {
   /** The yes of the user to exactly this network. The way stays open in the others that have one. */
   async letIn(id: string): Promise<void> {
     if (this.door.port() === undefined) throw told(TypeError, "First let devices in.");
-    const here = await this.see();
-    if (!here.some((network) => this.mark(network) === id)) throw told(TypeError, "This computer is not in that network any more. Look again and say yes to the one that is shown.");
+    // The router may have become known since the question. Then the yes is for this router, which is less than what was asked.
+    const here = await this.see(), network = here.find((one) => this.mark(one) === id || this.mark(bare(one)) === id);
+    if (!network) throw told(TypeError, "This computer is not in that network any more. Look again and say yes to the one that is shown.");
     const before = this.devices.home();
     let known = before && await this.load(before);
     if (!known) {
@@ -102,7 +103,7 @@ export class HomeDoor {
     }
     await this.door.oneByOne(async () => {
       if (this.door.port() === undefined) throw told(TypeError, "First let devices in.");
-      const was = this.devices.home(), networks = [...new Set([...(was?.on ? was.networks : []), id])].slice(-HOME_LIMITS.networks);
+      const was = this.devices.home(), networks = [...new Set([...(was?.on ? was.networks : []), this.mark(network)])].slice(-HOME_LIMITS.networks);
       this.known = known;
       this.devices.setHome({ on: true, key: known.name, salt: this.saltNow(), networks });
       await this.settle(here);
@@ -154,8 +155,8 @@ export class HomeDoor {
     this.lastTick = at;
     const addresses = this.addressesNow();
     if (addresses !== this.addresses) { this.addresses = addresses; this.changedAt = at; now = true; }
-    // Right after a change the router may not have answered yet.
-    const settling = at - this.changedAt < HOME_LIMITS.everyMs && (!this.here.length || this.here.some(({ card }) => !card));
+    // The system knows the router only once something has gone through it. Until then this may be a network with a yes, and it is closed.
+    const settling = at - this.changedAt < HOME_LIMITS.everyMs && !this.here.length || !this.servers.size && this.here.some(({ card }) => !card);
     if (!now && !settling && at - this.lastLook < HOME_LIMITS.everyMs) return;
     const here = await this.see();
     this.lastLook = Date.now();
@@ -176,7 +177,7 @@ export class HomeDoor {
   private async see(): Promise<HomeNetwork[]> {
     // A card that the system has forgotten for a moment is still that of the same router, as long as nothing else has changed.
     return (await this.look()).map((network) => {
-      const before = network.card ? undefined : this.here.find(({ address, subnet, router }) => address === network.address && subnet === network.subnet && router === network.router);
+      const before = network.card ? undefined : this.here.find((last) => isSame(last, network));
       return { ...network, ...(before?.card && { card: before.card }) };
     });
   }
@@ -189,14 +190,21 @@ export class HomeDoor {
 
   /** Only for `oneByOne`: what is open is what may be, after it. */
   async settle(here = this.here): Promise<void> {
+    const before = this.here;
     this.here = here;
     this.problem = undefined;
+    // The router of a network with a yes has become known, and nothing else is different since the last look. From here on it is this one only.
+    for (const one of here) {
+      const home = this.devices.home(), vague = this.mark(bare(one)), exact = this.mark(one);
+      if (home?.on && vague !== exact && home.networks.includes(vague) && before.some((last) => !last.card && isSame(last, one))) this.devices.setHome({ ...home, networks: [...new Set(home.networks.map((mark) => (mark === vague ? exact : mark)))] });
+    }
     const home = this.devices.home(), port = this.door.port();
     if (!home?.on || port === undefined) return this.shut();
     const mine = here.filter((network) => home.networks.includes(this.mark(network)));
     for (const [address, one] of this.servers) if (one.port !== port || one.pin !== this.known?.pin || !mine.some((network) => network.address === address && network.subnet === one.subnet)) this.close(address);
     for (const network of mine) if (this.known && !this.servers.has(network.address)) await this.open(network, port, this.known).catch((error: Error) => { this.problem = error; });
-    const other = mine.length ? undefined : here[0], id = other && this.mark(other);
+    // One whose router is not known yet is not called another one.
+    const other = mine.length ? undefined : here.find(({ card }) => card), id = other && this.mark(other);
     if (home.away?.id !== id) this.devices.setHome({ on: true, key: home.key, salt: home.salt, networks: home.networks, ...(id && { away: { id, since: new Date().toISOString() } }) });
   }
 
@@ -267,5 +275,7 @@ export class HomeDoor {
   }
 }
 
+const bare = ({ card: _, ...network }: HomeNetwork): HomeNetwork => network;
+const isSame = (one: HomeNetwork, other: HomeNetwork) => one.address === other.address && one.subnet === other.subnet && one.router === other.router;
 /** A connection by its two ends, because TLS has a socket of its own around the one that came in. */
 const keyOf = (socket: Socket) => `${socket.localAddress} ${socket.remoteAddress} ${socket.remotePort}`;

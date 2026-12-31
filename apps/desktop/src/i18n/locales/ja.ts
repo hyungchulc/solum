@@ -5811,7 +5811,7 @@ export const ja = {
   "Open at {addresses}": "接続できるアドレス: {addresses}",
   "Solum finds no home network now, so this way is closed.": "今は自宅のネットワークが見つからないため、この接続は閉じています。",
   "Network {subnet}, router {router}": "ネットワーク {subnet}、ルーター {router}",
-  "This is another network, so this way is closed here.": "別のネットワークなので、ここではこの接続は閉じています。",
+  "Solum does not know this network, so this way is closed here.": "Solum の知らないネットワークなので、ここではこの接続は閉じています。",
   "Your yes counts only for this network. Say it only where you trust the network. In every other one this way is closed until you say yes there too.": "許可はこのネットワークだけに有効です。信頼できるネットワークでだけ許可してください。ほかのネットワークでは、そこでも許可するまで閉じています。",
   "Solum cannot tell this router from another one now. In a network with the same numbers this way would be open too.": "今はこのルーターをほかのルーターと区別できません。番号が同じ別のネットワークでも開くことがあります。",
   "Your system may ask whether Solum or node may take connections. Allow it.": "Solum または node への接続を許可するか、システムに聞かれることがあります。許可してください。",

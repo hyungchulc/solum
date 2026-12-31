@@ -4220,7 +4220,7 @@ export const es: LoadedTexts = {
   "Open at {addresses}": "Abierto en {addresses}",
   "Solum finds no home network now, so this way is closed.": "Solum no encuentra ahora ninguna red doméstica, así que este acceso está cerrado.",
   "Network {subnet}, router {router}": "Red {subnet}, router {router}",
-  "This is another network, so this way is closed here.": "Esta es otra red, así que aquí este acceso está cerrado.",
+  "Solum does not know this network, so this way is closed here.": "Solum no conoce esta red, así que aquí este acceso está cerrado.",
   "Your yes counts only for this network. Say it only where you trust the network. In every other one this way is closed until you say yes there too.": "Tu permiso vale solo para esta red. Dalo solo si confías en ella. En cualquier otra, este acceso está cerrado hasta que lo permitas también allí.",
   "Solum cannot tell this router from another one now. In a network with the same numbers this way would be open too.": "Solum no puede distinguir ahora este router de otro. En una red con los mismos números, este acceso también estaría abierto.",
   "Your system may ask whether Solum or node may take connections. Allow it.": "Puede que el sistema pregunte si Solum o node pueden aceptar conexiones. Permítelo.",

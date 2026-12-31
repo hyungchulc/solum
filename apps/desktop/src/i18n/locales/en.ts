@@ -5809,7 +5809,7 @@ export const en = {
   "Open at {addresses}": "Open at {addresses}",
   "Solum finds no home network now, so this way is closed.": "Solum finds no home network now, so this way is closed.",
   "Network {subnet}, router {router}": "Network {subnet}, router {router}",
-  "This is another network, so this way is closed here.": "This is another network, so this way is closed here.",
+  "Solum does not know this network, so this way is closed here.": "Solum does not know this network, so this way is closed here.",
   "Your yes counts only for this network. Say it only where you trust the network. In every other one this way is closed until you say yes there too.": "Your yes counts only for this network. Say it only where you trust the network. In every other one this way is closed until you say yes there too.",
   "Solum cannot tell this router from another one now. In a network with the same numbers this way would be open too.": "Solum cannot tell this router from another one now. In a network with the same numbers this way would be open too.",
   "Your system may ask whether Solum or node may take connections. Allow it.": "Your system may ask whether Solum or node may take connections. Allow it.",

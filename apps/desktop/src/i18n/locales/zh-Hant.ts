@@ -4220,7 +4220,7 @@ export const zhHant: LoadedTexts = {
   "Open at {addresses}": "開放位址：{addresses}",
   "Solum finds no home network now, so this way is closed.": "Solum 目前找不到家用網路，因此這個入口已關閉。",
   "Network {subnet}, router {router}": "網路 {subnet}，路由器 {router}",
-  "This is another network, so this way is closed here.": "這是另一個網路，因此這個入口在這裡是關閉的。",
+  "Solum does not know this network, so this way is closed here.": "Solum 不認得這個網路，因此這個入口在這裡是關閉的。",
   "Your yes counts only for this network. Say it only where you trust the network. In every other one this way is closed until you say yes there too.": "你的允許只對這個網路有效。請只在你信任的網路中允許。在其他網路中，這個入口會一直關閉，直到你在那裡也允許。",
   "Solum cannot tell this router from another one now. In a network with the same numbers this way would be open too.": "Solum 目前無法分辨這部路由器和其他路由器。在編號相同的網路中，這個入口也會開啟。",
   "Your system may ask whether Solum or node may take connections. Allow it.": "系統可能會詢問是否允許 Solum 或 node 接受連線。請允許。",

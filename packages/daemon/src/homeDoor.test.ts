@@ -299,6 +299,15 @@ describe.runIf(has)("the way in from the home network", () => {
     here = [CAFE]; await ok("DELETE", "devices/home"); here = [AT_HOME]; await letIn(); here = [CAFE]; await door().watch(true); await refused();
   });
 
+  it("waits for the router after a new address, without calling that another network", async () => {
+    await open(); const phone = await pair(); here = [{ ...AT_HOME, address: LATER, card: undefined }];
+    await door().watch(); await refused(LATER);
+    expect((await ok("GET", "notices")).notices.filter(({ kind }: Notice) => kind === "devices_elsewhere")).toEqual([]);
+    // The next look, a few seconds later, and not only a minute later.
+    here = [{ ...AT_HOME, address: LATER }]; await door().watch();
+    expect((await send({ ...phone, at: [`${LATER}:${port}`] }, "GET", "/v1/device")).status).toBe(200);
+  });
+
   it("lets nobody in after a sleep until it knows where it is", async () => {
     await open(); const phone = await pair();
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
@@ -319,8 +328,15 @@ describe.runIf(has)("the way in from the home network", () => {
     await door().watch(true); expect((await send(phone, "GET", "/v1/device")).status).toBe(200);
     await ok("DELETE", "devices/home");
     expect(await network()).toMatchObject({ sure: false }); await letIn();
-    // Once the router is known, this is another network than the one without.
-    here = [AT_HOME]; await door().watch(true); await refused();
+    // Once the router is known, the yes is for this one only. That is so from one look to the next, and also between the question and the yes.
+    here = [AT_HOME]; await door().watch(true); expect((await send(phone, "GET", "/v1/device")).status).toBe(200);
+    here = [CAFE]; await door().watch(true); await refused();
+    await ok("DELETE", "devices/home"); here = [{ ...CAFE, card: undefined }]; const { id } = await network(); here = [AT_HOME];
+    await ok("POST", "devices/home", { network: id }); expect((await ok("GET", "devices")).door.home).toMatchObject({ open: true, networks: [{ sure: true, yes: true }] });
+    here = [CAFE]; await door().watch(true); await refused();
+    // A yes without the router, and then a sleep or a restart: it can be another one that is known now.
+    await ok("DELETE", "devices/home"); here = [{ ...CAFE, card: undefined }]; await letIn();
+    await stop(); here = [AT_HOME]; await start(); await refused();
   });
 
   it("stays on over a restart with the same key, and closes with a problem that is said when the key is gone", async () => {
