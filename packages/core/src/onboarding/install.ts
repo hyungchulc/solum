@@ -404,8 +404,8 @@ export class AiInstaller {
       if (!found || there && await realpath(found) === await realpath(own)) program = await this.verified(installer, await realpath(own), env, cwd, within(CHECK_MS)).catch(late);
       else {
         // The user has it from elsewhere, such as from Homebrew or npm, where not every one is signed. The window says so.
-        const path = await realpath(found);
-        program = { path, key: await keyOf(path) }; now.unchecked = true;
+        // It is started by its own name: that of Volta and mise is a link to one file for all of their programs, which looks at the name.
+        program = { path: found, key: await keyOf(await realpath(found)) }; now.unchecked = true;
       }
       now.installed = true;
       const signedIn = async () => {
@@ -453,7 +453,7 @@ export class AiInstaller {
 
   /** Right before every start. Between this and the start is still a moment, but whoever can use it can write to the user's programs anyway. */
   private async same({ product, maker }: Pick<Installer, "product" | "maker">, { path, key }: Program): Promise<void> {
-    if (await keyOf(path).catch(() => "") !== key) throw told(Error, "{product} does not have the signature of {maker}, so Solum does not start it.", { product, maker });
+    if (await realpath(path).then(keyOf).catch(() => "") !== key) throw told(Error, "{product} does not have the signature of {maker}, so Solum does not start it.", { product, maker });
   }
   private async launch(installer: Installer, program: Program, args: readonly string[], how: Parameters<typeof run>[2]): Promise<Ended> {
     await this.same(installer, program);
