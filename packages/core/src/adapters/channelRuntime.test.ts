@@ -9,6 +9,7 @@ import { Notices } from "../notices.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import type { ChannelAttachment } from "./channelAttachments.js";
 import { ChannelRuntime, type AskedInChat } from "./channelRuntime.js";
+import { channelWords } from "./channelWords.js";
 import { updateSettings } from "../settings/settings.js";
 import { ChannelError, type ChannelConnector, type ChannelMessage } from "./channels.js";
 
@@ -246,6 +247,58 @@ it("takes lines that come one after the other as one turn, which counts once", a
   expect(new Set(chat.texts().join("\n").split("\n")).size).toBe(43);
 });
 
+/** A group in which whoever writes begins the line with their name. */
+async function group(chat: ReturnType<typeof talk>, names: string[]) {
+  const people = [PERSON, ...names.map((name) => `${name}@example.com`)], { receive } = chat.connector;
+  chat.connector.chats = async () => [{ id: "chat", name: "Family", people }];
+  chat.connector.people = async () => people;
+  chat.connector.receive = async (...args) => { const page = await receive(...args); return { ...page, messages: page.messages.map((message) => ({ ...message, sender: people.find((one) => one.startsWith(`${message.text.split(":")[0]}@`)) ?? PERSON })) }; };
+  await chat.runtime.connect("imessage", { url: "", password: "x" }, "chat", people);
+  now++;
+}
+
+it("does not pause in a group whose people go on writing in turn, and does for a program in it that answers whatever it hears", async () => {
+  for (const [count, gap] of [[2, 20], [4, 15], [3, 5]] as const) {
+    const chat = talk({ id: "imessage", model: 3000 }), names = ["me", "sis", "dad", "ann"].slice(0, count);
+    await group(chat, names.slice(1));
+    const lines = Array.from({ length: 600 / gap }, (_, i) => `${names[i % count]}: line ${i}`);
+    lines.forEach((line, i) => chat.write(line, i * gap * 1000));
+    await chat.live(11 * 60_000);
+    expect(chat.sent.length).toBeGreaterThan(12);
+    expect(chat.sent.filter((text) => PAUSED.test(text))).toEqual([]);
+    expect(lines.filter((line) => !chat.texts().join("\n").split("\n").includes(line))).toEqual([]);
+    await chat.runtime.disconnect("imessage");
+  }
+  // One of a program that answers, and two that go on together, each at once.
+  for (const others of [["bot"], ["bot", "bat"]]) {
+    const loop = talk({ id: "imessage", model: 3000, reacts: (_text, turn) => others.map((name) => ({ text: `${name}: ok ${turn}`, after: 1000 })) });
+    await group(loop, others);
+    loop.write("Hello");
+    await loop.live(10 * 60_000);
+    expect(loop.sent.filter((text) => PAUSED.test(text))).toHaveLength(1);
+    expect(loop.sent.length).toBeLessThanOrEqual(13);
+    await loop.runtime.disconnect("imessage");
+  }
+});
+
+it("answers two people of a group each by themselves, also when they write at the same moment", async () => {
+  const chat = talk({ id: "imessage", model: 5000 }), other = "sister@example.com", { receive } = chat.connector;
+  chat.connector.chats = async () => [{ id: "chat", name: "Family", people: [PERSON, other] }];
+  chat.connector.people = async () => [PERSON, other];
+  // Whoever writes in a line of their own begins it with their name here.
+  chat.connector.receive = async (...args) => { const page = await receive(...args); return { ...page, messages: page.messages.map((message) => ({ ...message, sender: message.text.startsWith("Sis") ? other : PERSON })) }; };
+  await chat.runtime.connect("imessage", { url: "", password: "x" }, "chat", [PERSON, other]);
+  now++;
+  chat.write("When is the dentist?");
+  chat.write("Sis: what is for dinner?", 1000);
+  chat.write("The one of Mina", 2000);
+  // While the model answers.
+  chat.write("Sis: not fish", 8000);
+  await chat.live(120_000);
+  expect(chat.texts()).toEqual(["When is the dentist?\nThe one of Mina", "Sis: what is for dinner?\nSis: not fish"]);
+  expect(chat.sent).toEqual(["Answer 1", "Answer 2"]);
+});
+
 it("makes the answer again when more is written meanwhile, a few times at most, and never sends the half one", async () => {
   const chat = talk({ model: 30_000 });
   await chat.connect();
@@ -435,6 +488,21 @@ describe("the pause", () => {
     expect(chat.sent).toHaveLength(19);
   });
 
+  it.each([["de", "Ich habe hier angehalten", "2 Nachrichten"], ["fr", "Je me suis arrêté", "2 messages"], ["es", "He hecho una pausa", "2 mensajes"], ["pt-BR", "Fiz uma pausa", "2 mensagens"], ["zh-Hans", "先暂停", "2 条"], ["zh-Hant", "先暫停", "2 則"]] as const)("pauses in the language of the app: %s", async (language, paused, left) => {
+    updateSettings(db, { general: { language } });
+    const chat = talk();
+    await chat.connect();
+    await fast(chat, 13);
+    await chat.live(60_000);
+    expect(chat.sent.at(-1)).toContain(paused);
+    expect(channelWords(db, "").left(2)).toContain(left);
+    // As the computer has it, when the app follows that. What is written in Korean or Japanese decides for itself.
+    updateSettings(db, { general: { language: "system" } });
+    const { resolvedOptions } = Intl.DateTimeFormat.prototype;
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), locale: language }; });
+    try { expect([channelWords(db, "ok").paused, channelWords(db, "네").paused]).toEqual([expect.stringContaining(paused), expect.stringContaining("멈췄어요")]); } finally { vi.restoreAllMocks(); }
+  });
+
   it("says how many it has left out when solumd was started again meanwhile, in the language of the app", async () => {
     updateSettings(db, { general: { language: "ko" } });
     const chat = talk();
@@ -450,6 +518,26 @@ describe("the pause", () => {
     await chat.live(15_000);
     expect(chat.sent.slice(13)).toEqual(["그 전에 온 메시지 2개에는 답하지 못했어요.\n\nAnswer 13"]);
   });
+});
+
+it("waits for a messenger that cannot be reached for a moment before it sends the answer of a job, such as right after the computer woke up", async () => {
+  const mine = service(false), waited: number[] = [], runtime = new ChannelRuntime(db, async () => ({ reply: "" }), { telegram: () => mine.connector }, () => now, async (ms) => { waited.push(ms); });
+  await runtime.connect("telegram", { url: "", password: "x" }, "chat", [PERSON]);
+  const { id } = runtime.jobChats()[0]!, { people } = mine.connector, may = vi.fn();
+  let away = 3;
+  mine.connector.people = async (...args) => { if (away-- > 0) throw Object.assign(new ChannelError("away"), { unreached: true }); return people(...args); };
+  await runtime.post(id, "Your morning", { asked: "The brief", here: true, may });
+  expect([mine.sent, waited.length]).toEqual([["Your morning"], 3]);
+  // Not for ever, and not when it was refused or the user has decided otherwise meanwhile.
+  away = 1000;
+  await expect(runtime.post(id, "Later", { asked: "", here: true, may })).rejects.toThrow("away");
+  expect(waited.reduce((sum, ms) => sum + ms, 0)).toBeLessThan(5 * 60_000);
+  waited.length = 0;
+  mine.connector.people = async () => { throw new ChannelError("refused", true); };
+  await expect(runtime.post(id, "Later", { asked: "", here: true, may })).rejects.toThrow("refused");
+  mine.connector.people = async () => { await runtime.setEnabled("telegram", false); throw Object.assign(new ChannelError("away"), { unreached: true }); };
+  await expect(runtime.post(id, "Later", { asked: "", here: true, may })).rejects.toThrow("switched off");
+  expect([mine.sent.length, waited.length]).toEqual([1, 1]);
 });
 
 it("sends the answer of a job to the one chat that was picked, and to no other, no changed and no paused one", async () => {

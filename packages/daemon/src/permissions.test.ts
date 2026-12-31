@@ -3,7 +3,7 @@ import type http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { getSettings, McpServers, PermissionStore, type Permission, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
+import { chooseCapture, getSettings, McpServers, PermissionStore, type Permission, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { forestGrantsOf } from "./forestGrants.js";
 import { runnable } from "../../../scripts/testing/stand-in.mjs";
@@ -31,6 +31,8 @@ const list = async () => (await call("GET", "/api/permissions")).data as Permiss
 const kinds = ({ permissions }: PermissionList) => permissions.map(({ kind, level }) => `${kind} ${level}`);
 const only = async (kind: Permission["kind"]) => (await list()).permissions.find((item) => item.kind === kind)!;
 const log = async () => ((await call("GET", "/api/permissions/log?limit=200")).data.entries as PermissionLogEntry[]).reverse();
+/** The yes itself needs the Mac app. Any change afterwards has the record look again. */
+const record = async (on: boolean) => { chooseCapture(ctx.db, on); await call("PATCH", "/api/settings", { connections: { captureIntervalSec: 10 } }); };
 const lines = async () => (await log()).map(({ event, name, level, by }) => [event, name, level, by].filter(Boolean).join(" · "));
 const revoke = async (...items: ({ id: string; revision: string } | string)[]) => {
   const all = (await list()).permissions;
@@ -80,7 +82,8 @@ it("shows what each feature itself allows, without a switch of its own, and only
   expect(kinds(first)).toEqual(["agents on", "agents-write ask", "agents-http on"]);
   // From before the record began, so nobody claims to know since when.
   expect(first.permissions[0]).toMatchObject({ before: true, since: first.recordedSince, tracked: true }); expect(first.permissions[0]).not.toHaveProperty("lastUsed");
-  await call("PATCH", "/api/settings", { privacy: { gateStrictness: "strict" }, connections: { repriseCaptureEnabled: true }, models: { routingMode: "auto", providerPriority: ["codex", "claude"], taskOverrides: { coding: "claude" } } });
+  chooseCapture(ctx.db, true);
+  await call("PATCH", "/api/settings", { privacy: { gateStrictness: "strict" }, models: { routingMode: "auto", providerPriority: ["codex", "claude"], taskOverrides: { coding: "claude" } } });
   const then = await list();
   expect(kinds(then)).toEqual(["agents on", "agents-http on", "models on", "capture on"]);
   expect(then.permissions.find(({ kind }) => kind === "models")).toMatchObject({ auto: true, models: ["claude", "codex"], tracked: false });
@@ -181,7 +184,7 @@ it("does not need a server to answer to take it back, and leaves alone what is n
   await call("POST", `/api/mcp/servers/${mail.id}/refresh`, {});
   expect(await only("mcp-server")).toMatchObject({ away: true, secrets: ["KEY"], place: expect.stringContaining("server.mjs") });
   const shown = (await list()).permissions;
-  await call("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
+  await record(true);
   expect(kinds(await revoke(...shown, { id: "folder:gone:1", revision: "0" }))).toEqual(["capture on"]);
 });
 
@@ -261,7 +264,7 @@ it("writes down what agents use and are refused, by name only, and lets no agent
 });
 
 it("reads the record in pages, and refuses a place that is none", async () => {
-  for (const on of [true, false, true]) await call("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: on } });
+  for (const on of [true, false, true]) await record(on);
   const page = (await call("GET", "/api/permissions/log?limit=2")).data; expect(page.entries).toHaveLength(2);
   const rest = (await call("GET", `/api/permissions/log?before=${page.next}`)).data; expect([rest.entries.length, rest.next]).toEqual([1, undefined]);
   expect((await call("GET", "/api/permissions/log?before=x")).status).toBe(400);
@@ -300,7 +303,7 @@ it("shows no key that is a part of an address or a command", async () => {
 });
 
 it("says what could not be taken back, and takes back the rest", async () => {
-  serve(); const mail = await add(); await allow(mail, "send", "ask"); await call("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
+  serve(); const mail = await add(); await allow(mail, "send", "ask"); await record(true);
   ctx.db.sqlite.prepare("INSERT INTO channel_connections VALUES ('telegram', 'c1', 'yes', 1, ?, '', '', ?, '[]')").run(Date.now(), JSON.stringify({ id: "1", name: "Family", people: ["kim"] }));
   ctx.db.sqlite.exec("CREATE TRIGGER full BEFORE UPDATE ON mcp_servers BEGIN SELECT RAISE(ABORT, 'The disk is full'); END");
   // Another window allows it again at the same moment.

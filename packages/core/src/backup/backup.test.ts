@@ -10,6 +10,7 @@ import { McpServers } from "../adapters/mcpServers.js";
 import { Calendars } from "../calendar/calendars.js";
 import { APPLE_CONTACTS_KEY, AppleContacts } from "../connectors/appleContacts.js";
 import { APPLE_MAIL_KEY, AppleMail } from "../connectors/appleMail.js";
+import { CAPTURE_CONSENT_KEY, captureChoice, chooseCapture } from "../capture/captureConsent.js";
 import { APPLE_LOCATION_KEY, AppleLocation } from "../connectors/appleLocation.js";
 import { homeLooks, setHomeLook } from "../connectors/homeLooks.js";
 import { APPLE_NOTES_KEY, AppleNotes } from "../connectors/appleNotes.js";
@@ -682,7 +683,8 @@ describe("a restore", () => {
     db.setSetting(APPLE_CONTACTS_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z" });
     db.setSetting(APPLE_MAIL_KEY, { on: true, state: "allowed", at: "2030-01-01T00:00:00.000Z", chosen: [{ id: "[\"A\",\"INBOX\"]", name: "INBOX", account: "iCloud", within: [] }] });
     db.setSetting(APPLE_LOCATION_KEY, { on: true, exact: true });
-    setHomeLook(db, "apple-mail", true);
+    chooseCapture(db, true);
+    setHomeLook(db, "apple-mail", true); setHomeLook(db, "plugin/wikipedia/articles", true);
     updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
     jobs(["a", "b", "backup"]);
     const { name } = await createBackup(db, folder);
@@ -697,6 +699,8 @@ describe("a restore", () => {
     expect([...homeLooks(db)]).toEqual([]);
     // Apple Notes, Apple Contacts, Apple Mail and the location are connected again by the user, or not at all.
     expect(new AppleLocation(db, "darwin").status()).toEqual({ supported: true, on: false, exact: false });
+    // Nor is the screen recorded, although it was on in the backup and before the restore.
+    expect([getSettings(db).connections.repriseCaptureEnabled, captureChoice(db).on, db.getSetting(CAPTURE_CONSENT_KEY)]).toEqual([true, false, null]);
     expect(new AppleContacts(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", on: false, running: false });
     expect(new AppleMail(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", on: false, chosen: [], running: false });
     expect(new AppleNotes(db, { platform: "darwin" }).status()).toEqual({ supported: true, state: "not-asked", chosen: [], running: false });
@@ -757,7 +761,7 @@ describe("a restore", () => {
     db.sqlite.exec("INSERT INTO calendar_accounts VALUES ('c', 'ics', 'Team', 'calendar.example', NULL, 'file', 1, '', NULL, 0, '2026-01-01', NULL)");
     db.sqlite.exec(`INSERT INTO calendar_task_lists (id, account_id, href, name, chosen, writes, new_since, mark, missing, missing_go) VALUES ('l', 'c', 'https://calendar.example/t/', 'Errands', 1, 1, '2026-01-01T00:00:00.000Z', 'm', 3, 'trash');
       INSERT INTO calendar_tasks (list_id, uid, href, record_id, seen, wish) VALUES ('l', 'a', '/t/a.ics', 'a', '{}', 'delete'), ('l', 'b', '/t/b.ics', 'b', '{}', 'keep');
-      INSERT INTO calendars VALUES ('e', 'c', 'https://calendar.example/e/', 'Work', 1, NULL, NULL); INSERT INTO calendar_writes VALUES ('e', 1, '2026-01-01T00:00:00.000Z', 0, 3, 'trash');
+      INSERT INTO calendars VALUES ('e', 'c', 'https://calendar.example/e/', 'Work', 1, NULL, NULL, NULL); INSERT INTO calendar_writes VALUES ('e', 1, '2026-01-01T00:00:00.000Z', 0, 3, 'trash');
       INSERT INTO calendar_event_writes (calendar_id, uid, wish) VALUES ('e', 'a', 'delete'), ('e', 'b', 'keep');
       INSERT INTO calendar_task_places VALUES ('view:x', 'l', '2026-01-01T00:00:00.000Z'); INSERT INTO calendar_changes (id, calendar_id, uid, day, record_id, title, at, wanted, state, touched, sent) VALUES ('h', 'e', 'a', '', 'a', 'x', '2099-01-01', '{}', 'waiting', '[]', NULL)`);
     const tools = [{ name: "send", mode: "free", warned: true, reach: "any" }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];

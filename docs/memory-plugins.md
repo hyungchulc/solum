@@ -36,7 +36,11 @@ If your plugin works with data outside `dataDir`, read its own settings from a f
 
 ## Use an existing Markdown notes folder
 
-[`examples/memory-plugin-markdown`](../examples/memory-plugin-markdown) is a ready-made plugin that treats a folder of Markdown files (Obsidian, Logseq, git notes, …) as Solum pages. Copy the folder, then set `"folder"` in its `config.json` to the absolute path of your notes folder. Leave `"folder"` empty to keep pages in Solum's own workspace data folder instead.
+The plugin **Markdown folder** treats a folder of Markdown files (Obsidian, Logseq, git notes, …) as Solum pages. It comes with Solum. Under **Settings → Memory → Memory folders, plugins and migration**, or in Setup, write the path of your notes into **A folder of Markdown notes**, look at what it says, and press **Run and add**. Then switch to it.
+
+It runs from where the app is and is updated with it. Solum keeps only the path of your folder. Another path takes the place of the one before, and the notes in both stay. In the requests below its name is `solum:memory-plugin-markdown#/path/to/your/notes`, in place of a folder. After a restore it is there only when it was in use with the same folder before.
+
+To change how it works, copy [`examples/memory-plugin-markdown`](../examples/memory-plugin-markdown), which is the same one, and add your copy. It takes the place of the one that comes with Solum, and is never written over. In a copy, set `"folder"` in its `config.json` to the absolute path of your notes folder. Leave `"folder"` empty to keep pages in Solum's own workspace data folder instead.
 
 - Only `.md` files inside the folder are pages; paths are relative to the folder and become layer folders (`02-ltm/…`) or wiki pages like any other memory.
 - Files and folders whose name starts with `.`, such as `.git` or `.obsidian`, and symbolic links are never pages: they are not listed, read, written or removed. A page path that would leave the folder is refused.
@@ -52,7 +56,7 @@ If your plugin works with data outside `dataDir`, read its own settings from a f
 
 ## Use a Mem0 server
 
-[`examples/memory-plugin-mem0`](../examples/memory-plugin-mem0) keeps pages on a Mem0 server that you run yourself, and shows what other agents have saved there. With Mem0's default settings your pages go to OpenAI for that. Read [the guide](memory-mem0.md) first. It also says why there is no such plugin for Honcho or Zep.
+[`examples/memory-plugin-mem0`](../examples/memory-plugin-mem0) keeps pages on a Mem0 server that you run yourself, and shows what other agents have saved there. With Mem0's default settings your pages go to OpenAI for that. It does not come with the app, because it needs your server and a file with its key beside it. Read [the guide](memory-mem0.md) first. It also says why there is no such plugin for Honcho or Zep.
 
 ## What is kept of earlier texts
 
@@ -93,6 +97,7 @@ Adding or reloading a plugin runs its code. Send the `X-Solum-Request: 1` header
 | `POST /api/memory/plugins` with `{ "dirPath": "/path/to/your/plugin" }` | Adds it. Send it again after you change the main file, and restart agents that are connected. With `"reload": "custom:your-id"` it only loads that plugin again, and refuses if it now comes from another folder |
 | `POST /api/memory/switch` with `{ "kind": "custom:your-id" }` | Makes it the active memory |
 | `POST /api/memory/migrate` with `{ "from": "memory-forest", "to": "custom:your-id" }` | Copies pages into it. `POST /api/memory/migrate/preview` with the same body says what that would do and gives a `digest`, with which only exactly that is copied |
+| `GET /api/memory/plugins` | Lists what is added, and in `included` what comes with Solum |
 | `DELETE /api/memory/plugins/your-id` | Removes it from Solum. Its data stays |
 
 Home, the timeline and Quick Ask do not search a plugin by themselves, because it gets words of the question. **Settings → Memory → Let Home search this memory** allows it for that one plugin. Until then the answer says that the memory was left out. A question that stays on this computer never reaches it.

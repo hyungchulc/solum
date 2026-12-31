@@ -1,4 +1,4 @@
-import type { OneDb, UpdateRecordInput } from "../db/oneDb.js";
+import { addColumn, type OneDb, type UpdateRecordInput } from "../db/oneDb.js";
 import type { RecordTrash } from "../db/recordTrash.js";
 import { isIncognito } from "../incognito/session.js";
 import { planReminderSync, type ReminderDraft, type ReminderFields, type ReminderItem, type ReminderLink, type ReminderTask } from "../reminders/reminders.js";
@@ -129,6 +129,8 @@ function merge(local: ReminderFields, remote: ReminderFields, seen: Seen, mine: 
 export class TaskLists {
   constructor(private readonly db: OneDb, private readonly trash: RecordTrash, private readonly rules: () => ExclusionRules, private readonly options: { now: () => Date; zone: () => string; actor: string }) {
     db.sqlite.exec(TASK_TABLES);
+    // What a Mac says of a list, as in `calendars`.
+    addColumn(db, "calendar_task_lists", "about", "TEXT");
   }
 
   of(account: string): TaskListInfo[] {
@@ -185,8 +187,8 @@ export class TaskLists {
   /** The caller holds the transaction. What is not chosen and not there any more goes. What was chosen stays, with what came from it. */
   keep(account: string, found: readonly FoundCalendar[]): void {
     const { sqlite } = this.db, lists = found.filter(({ tasks }) => tasks);
-    const save = sqlite.prepare("INSERT INTO calendar_task_lists (id, account_id, href, name, readonly) VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?) ON CONFLICT (account_id, href) DO UPDATE SET name = excluded.name, readonly = excluded.readonly");
-    for (const { href, name, tasks } of lists) save.run(account, href, name, Number(tasks!.readonly ?? false));
+    const save = sqlite.prepare("INSERT INTO calendar_task_lists (id, account_id, href, name, readonly, about) VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?) ON CONFLICT (account_id, href) DO UPDATE SET name = excluded.name, readonly = excluded.readonly, about = excluded.about");
+    for (const { href, name, tasks, about } of lists) save.run(account, href, name, Number(tasks!.readonly ?? false), about ? JSON.stringify(about) : null);
     for (const { id, href } of sqlite.prepare("SELECT id, href FROM calendar_task_lists l WHERE account_id = ? AND chosen = 0 AND NOT EXISTS (SELECT 1 FROM calendar_tasks t WHERE t.list_id = l.id)").all(account) as Row[]) {
       if (!lists.some((one) => one.href === href)) sqlite.prepare("DELETE FROM calendar_task_lists WHERE id = ?").run(id!);
     }

@@ -57,11 +57,11 @@ describe("the places of Solum", () => {
   });
 
   it("say what is in the workspace by kind, with passwords and what a restore has set aside", async () => {
-    for (const path of ["uploads/a.png", "recordings/r.wav", "incoming/a.part", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-calendar/c", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
+    for (const path of ["uploads/a.png", "recordings/r.wav", "incoming/a.part", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-calendar/c", "credentials-devices/k", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
       "restore.lock", "locks/solum.db-1", "agents/solum-mcp", "forest/handover-solum.jsonl", "config-copies/codex-1-config.toml", "skill-copies/notes-1/SKILL.md", ".reprise-import/x.part", "scheduler.json.imported", "model-updates.json", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
     const [place] = await of("workspace");
     expect(Object.fromEntries(place!.parts!.map(({ kind, names }) => [kind, names]))).toEqual({
-      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["incoming", "recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-calendar", "credentials-mcp", "credentials-sync"],
+      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["incoming", "recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-calendar", "credentials-devices", "credentials-mcp", "credentials-sync"],
       before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "agents", "config-copies", "daemon-ownership.sqlite", "forest", "locks", "model-updates.json", "restore.lock", "scheduler.json.imported", "skill-copies"],
     });
     expect([place!.items, place!.stays]).toEqual([[{ path: workspace, folder: true }], undefined]);
@@ -303,6 +303,10 @@ describe("what the user has connected", () => {
       db.setSetting("memory.plugins", { box: dir });
       expect((await free()).includes(stays), stays).toBe(false);
     }
+    // The notes of one that comes with Solum, whose folder is behind its name.
+    db.setSetting("memory.plugins", { box: `solum:memory-plugin-markdown#${join(cache(), "notes")}` });
+    expect(await free()).toEqual(["workspace", "backups"]);
+    expect((await look()).places.filter(({ kind }) => kind === "plugin")).toMatchObject([{ path: join(cache(), "notes"), owner: "yours", items: [] }]);
     // All that is in a folder of the user's stays, too.
     db.setSetting("memory.plugins", { box: base });
     expect(await free()).toEqual([]);
@@ -504,6 +508,8 @@ describe("what this list goes by", () => {
       "packages/core/src/timeline/pictureStorage.ts",
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
+      // Only tests use this stand-in for the helper that records the screen. It writes into the folder of the test.
+      "packages/daemon/src/nativeCapture.testPrograms.ts",
       // Owns a private sealed audio copy and pieces under the canonical workspace.
       "packages/daemon/src/nativeSpeechOwner.ts",
       // Opens only bounded, regular NVM alias metadata O_RDONLY.
@@ -554,9 +560,12 @@ describe("what this list goes by", () => {
       "packages/core/src/security/windowsSignature.ts", "packages/core/src/timeline/pictureStorage.ts",
       // caffeinate of macOS, which writes nothing (#769).
       "packages/daemon/src/devicesAwake.ts",
+      // netstat and arp of macOS, route and arp of Windows, to see which network this is. They write nothing (#774).
+      "packages/daemon/src/homeNetwork.ts",
       // The program of the Mac app that reads single frames of a movie. It writes nothing (#131).
       "packages/daemon/src/movieFrames.ts",
-      // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
+      "packages/daemon/src/nativeCapture.testPrograms.ts",
+      // Starts the exact packaged helper that records the screen, over pipes of its own. It writes no file.
       "packages/daemon/src/nativeCaptureOwner.ts",
       // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
       "packages/daemon/src/nativeSpeechOwner.ts",
@@ -582,7 +591,7 @@ describe("what this list goes by", () => {
       // The remaining crates buffer/parse messages, drive one direct HTTP/1 loopback stream, bound its lifetime, or parse a URL.
       // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
       "bytes", "base64", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
-      // Not on Windows. libc reads the effective account name only (getpwuid_r/geteuid).
+      // Not on Windows. libc reads the effective account name (getpwuid_r/geteuid), and on a Mac which program has started this one (getppid/proc_pidpath).
       "libc",
       // On Linux the window's own toolkit draws the question before a link opens or a file is saved, and asks the desktop to open the link. It was already in the lock file through tauri, and is in-process UI only.
       "gtk",
@@ -601,7 +610,10 @@ describe("what this list goes by", () => {
     expect(native.flatMap((path) => {
       const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
       return references.length ? [[basename(path), references]] : [];
-    })).toEqual([["autostart.rs", [
+    })).toEqual([["apple_calendar.rs", [
+      // Only a test: a made-up bundle in the temp folder, for who gets an answer. Production resolves two paths and asks whether one is a file.
+      "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::remove_dir_all",
+    ]], ["autostart.rs", [
       // Launch at login on Linux: one file in the `autostart` folder of the user's settings, only while its switch is on, and gone with it. Test fixtures after that.
       "fs,", "fs::OpenOptionsExt", "fs::File", "fs::remove_file", "fs::create_dir_all", "fs::OpenOptions", "fs::rename", "fs::remove_file",
       "fs::remove_dir_all", "fs::remove_dir_all", "fs::create_dir", "fs::read_dir", "fs::read_to_string", "fs::read_to_string", "fs::write", "fs::write", "fs::write", "fs::write",
@@ -613,42 +625,24 @@ describe("what this list goes by", () => {
       "fs::{self, DirBuilder, File, OpenOptions}", "fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}", "fs::remove_file", "fs::remove_file", "fs::symlink_metadata", "fs::remove_dir_all", "fs::symlink_metadata", "fs::set_permissions", "fs::Permissions", "fs::PermissionsExt",
     ]], ["managed_daemon.rs", [
       "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata",
-      // Fixed packaged speech binary metadata + no-follow bounded Mach-O header read.
+      // Metadata of the fixed packaged helpers for speech and for the screen + no-follow bounded Mach-O header read.
       "fs::{MetadataExt, OpenOptionsExt}", "fs::OpenOptions", "fs::symlink_metadata", "fs::symlink_metadata",
       // Read-only: what solumd has noted about the error that ended it, from one fixed file of the workspace. Windows has a trait of the same name for it.
       "fs::OpenOptionsExt", "fs::OpenOptionsExt", "fs::symlink_metadata", "fs::OpenOptions",
       "fs::{symlink, PermissionsExt}", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all",
       "fs::create_dir", "fs::write", "fs::write", "fs::set_permissions", "fs::Permissions",
-      // Only disposable fixture files: never start the synthetic executable.
-      "fs::create_dir_all", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::set_permissions",
+      // Only disposable fixture files: never start the synthetic executables for speech and for the screen.
+      "fs::create_dir_all", "fs::write", "fs::create_dir_all", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::set_permissions", "fs::Permissions", "fs::set_permissions", "fs::Permissions", "fs::set_permissions",
       "fs::Permissions", "fs::write", "fs::remove_file", "fs::remove_file",
-    ]], ["native_capture_identity.rs", [
-      // Production only checks the metadata of canonical packaged code; the remaining writes, symlink and cleanup are isolated test fixtures.
-      "fs,", "fs::{MetadataExt, PermissionsExt}", "fs::symlink_metadata", "fs::symlink_metadata",
-      "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::remove_file", "fs::symlink",
-    ]], ["native_capture_writer_bridge.rs", [
-      // Isolated synthetic cross-language fixture scratch only.
-      "fs::create_dir", "fs::remove_dir_all", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir",
     ]], ["quick_ask_apps.rs", [
       // Read-only bundle metadata for explicit app selection; writes only in test fixtures.
       "fs,","fs::MetadataExt","fs::symlink_metadata","fs::symlink_metadata","fs::symlink_metadata","fs::read_dir","fs::symlink_metadata","fs::symlink","fs::create_dir","fs::create_dir_all","fs::write","fs::write","fs::remove_dir_all",
     ]]]);
-    // The native shell only plugs in notifications, and on Linux its own answer to the window's request for the microphone. The capture v2 code is dormant; its fixed nested helper spawn is audited separately below.
+    // The native shell only plugs in notifications, and on Linux its own answer to the window's request for the microphone.
     expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification", "linux_media"]);
-    // Capture v2 has one dormant native-only fixed nested child spawn, not an IPC command or a persistent service.
-    // Explicitly audit the exact libc launch/signal/wait references rather than permit arbitrary native process execution.
-    const ownedProcess = /\blibc::(?:posix_spawn\w*|kill|waitpid)\b/g;
-    expect(native.flatMap((path) => {
-      const refs = [...readFileSync(path, "utf8").matchAll(ownedProcess)].map(([name]) => name);
-      return refs.length ? [[basename(path), refs]] : [];
-    })).toEqual([["native_capture_transport.rs", [
-      "libc::posix_spawn_file_actions_t", "libc::posix_spawn_file_actions_destroy",
-      "libc::posix_spawnattr_t", "libc::posix_spawnattr_destroy",
-      "libc::waitpid", "libc::kill", "libc::waitpid", "libc::kill",
-      "libc::posix_spawn_file_actions_init", "libc::posix_spawn_file_actions_addopen",
-      "libc::posix_spawn_file_actions_adddup2", "libc::posix_spawnattr_init",
-      "libc::posix_spawnattr_setflags", "libc::posix_spawn",
-    ]]]);
+    // No process is started, ended or waited for with libc: solumd starts the helper that records the screen, as it starts the one for speech.
+    const ownedProcess = /\blibc::(?:posix_spawn\w*|kill|waitpid)\b/;
+    expect(native.filter((path) => ownedProcess.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual([]);
     // Timeline compares the current PID to an already-running application's PID only, for safe focus restoration.
     // Permit exactly both read-only std::process::id() expressions in that file, not any other process API or Command::new.
     const selfPid = /\bstd::process::id\(\)/g;
@@ -662,23 +656,24 @@ describe("what this list goes by", () => {
     expect([...readFileSync(oneAtATime, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()"]);
     // These name a file or a test folder by their own number. They start nothing.
     const named = new Set(["autostart.rs", "desktop_actions.rs"]);
-    const writerFixture = native.find((path) => basename(path) === "native_capture_writer_bridge.rs")!;
-    const writerSource=readFileSync(writerFixture,"utf8");
-    const [writerProduction,writerTests]=writerSource.split("#[cfg(test)]");
-    expect(writerProduction).not.toMatch(/\bprocess::|Command::new/);
-    expect([...writerTests.matchAll(/\bprocess::Command|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Command","Command::new","Command::new"]);
     // Quick Ask uses only a fixed Info.plist reader and an explicitly selected, revalidated app launch.
     const quick = native.find((path) => basename(path) === "quick_ask_apps.rs")!;
     const quickSource = readFileSync(quick,"utf8");
     expect([...quickSource.matchAll(/Command::new\("([^"]+)"\)/g)].map((match)=>match[1])).toEqual(["/usr/bin/plutil","/usr/bin/open"]);
     expect([...quickSource.matchAll(/\bprocess::\w+|Command::new/g)].map(([name])=>name)).toEqual(["process::Command","Command::new","Command::new","process::Stdio","process::Stdio","process::id"]);
+    // The language of the Mac: one fixed program that only reads a setting.
+    const language = native.find((path) => basename(path) === "mac_language.rs")!;
+    const languageSource = readFileSync(language, "utf8");
+    expect([...languageSource.matchAll(/\bprocess::\w+|Command::new\([^)]*\)/g)].map(([name]) => name)).toEqual(["process::Command", 'Command::new("/usr/bin/defaults")']);
+    expect(languageSource).toContain('.args(["read", "-g", "AppleLanguages"])');
     expect(native.filter((path) => {
-      if(path===quick)return false;
-      const source = path===writerFixture?writerProduction:readFileSync(path, "utf8");
+      if(path===quick||path===language)return false;
+      const source = readFileSync(path, "utf8");
       return /\bprocess::|Command::new/.test(path === timeline || path === writes || named.has(basename(path)) ? source.replace(selfPid, "") : source);
     }).map((path) => basename(path))).toEqual([
       // Linux: the number of the process in the test fixture of the one-at-a-time lock, and a stand-in command in the test of what the session passes on. Neither starts a program. The same for Windows' session.
-      "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
+      // For Calendar and Reminders of a Mac: solumd is told in its environment which program it can ask. A stand-in command in the test, and the number of the process in its folder.
+      "apple_calendar.rs", "linux_instance.rs", "linux_session.rs", "managed_daemon.rs", "windows_session.rs",
     ]);
   });
 });

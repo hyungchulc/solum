@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { getSettings, isIncognito, KeepAwake, noteQuit, passwordGate, Recordings, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startLimitWatch, startScheduler, startSync } from "@solum/core";
+import { getSettings, isIncognito, KeepAwake, noteQuit, passwordGate, Recordings, RecordSearch, REMOVING, startCalendars, startChannels, startChatQueue, startDiskSpace, startIndexing, startLimitWatch, startScheduler, startSync } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, resumeHome, type SolumContext } from "./app.js";
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
@@ -10,9 +10,11 @@ import { keepErrors } from "./errorLog.js";
 import { allowManagedHttp, announceManagedReady, managedProgress, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
 import { callOffRestore } from "./callOffRestore.js";
 import { TaskLifecycle } from "./taskLifecycle.js";
+import { chatsNow } from "./activity.js";
 import { startModelLooks } from "./modelUpdateRoutes.js";
 import { DEVICE_SYNC } from "./sync.js";
-import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
+import { DaemonSpeechOwner,installedCaptureHelper,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
+import { NativeCaptureOwner, startCaptureHelper } from "./nativeCaptureOwner.js";
 import { movieFrameReader } from "./movieFrames.js";
 import { closeGoogleConnections } from "./connectors.js";
 import { withProgramFolders } from "./programFolders.js";
@@ -43,6 +45,7 @@ let stopChatQueue = async () => {};
 let stopSetupWatch = async () => {};
 let stopCalendars = async () => {};
 let stopModelLooks = async () => {};
+let stopIndexing = async () => {};
 let stopSync = async () => {};
 let stopDiskSpace = () => {};
 let stopLimitWatch = async () => {};
@@ -77,7 +80,6 @@ function shutdown() {
   clearTimeout(startupDeadline);
   shuttingDown = true;
   stopDiskSpace();
-  managed?.captureWriter?.close(); // revoke before any database shutdown
   ctx?.closing?.abort();
   ctx?.keepAwake?.stop();
   const installerStopped = stopAiInstaller();
@@ -87,7 +89,7 @@ function shutdown() {
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopLimitWatch(), stopModelLooks(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
+  const stopped = Promise.all([stopSetupWatch(), stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), stopLimitWatch(), stopModelLooks(), stopIndexing(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.notionImport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.historyWork.close(), ctx?.inboxServer.close(), ctx?.mcpListeners.close(), ctx?.deviceServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close(), ctx?.funnel.stop()]);
   // Only the port of a public address makes it wait for longer: the next program there would get what agents send.
   const late = () => { if (!ctx?.inboxServer.mustStay) exitDaemon(1); clearTimeout(deadline); deadline = setTimeout(late, 200); };
   let deadline = setTimeout(late, 3000);
@@ -117,12 +119,22 @@ process.once("SIGTERM", shutdown);
 
 try {
   managed = await readManagedLaunch(appGone, shutdown);
+  // The app proves this server first and then sends its request over the same connection. If one long step comes in between, Node would close the
+  // connection after its usual 5 seconds without reading what has arrived. So it stays for longer than the proof counts and the app waits, a minute.
+  // `headersTimeout` can stay below it, because Node counts that from the first byte of a request.
+  if (managed) server.keepAliveTimeout = 65_000;
   const progress = managed && managedProgress(managed.digest);
   const calledOff = managed && process.env.SOLUM_CANCEL_RESTORE;
   delete process.env.SOLUM_CANCEL_RESTORE;
   const speechHint=managed?process.env.SOLUM_SPEECH_HELPER:undefined;
   delete process.env.SOLUM_SPEECH_HELPER;
   const speechHelper=installedSpeechHelper(speechHint);
+  // The program of the app itself, which can ask macOS for Calendar and Reminders. No other program is started with these words.
+  const macProgram = managed && path.isAbsolute(process.env.SOLUM_APPLE_CALENDAR ?? "") ? process.env.SOLUM_APPLE_CALENDAR : undefined;
+  delete process.env.SOLUM_APPLE_CALENDAR;
+  const captureHint=managed?process.env.SOLUM_CAPTURE_HELPER:undefined;
+  delete process.env.SOLUM_CAPTURE_HELPER;
+  const captureHelper=installedCaptureHelper(captureHint);
   // Expand known version-manager folders only for authenticated managed launch.
   // The app gives a short PATH, without what a version manager such as nvm adds in a terminal. Models, tools and `forest` are searched there.
   if (managed) process.env.PATH = withProgramFolders(process.env.PATH, os.homedir());
@@ -140,7 +152,8 @@ try {
     progress!({ step: "open", quiet: REMOVING });
     await callOffRestore(workspace, calledOff);
   }
-  if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed, progress });
+  if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed, progress, ...(macProgram && { mac: { program: macProgram } }) });
+  if (ctx) ctx.holdsWorkspace = true;
   if (ctx) stopAiInstaller = bindAiInstallerShutdown(ctx);
   if (!stopping && ctx) {
     server.off("request", starting);
@@ -149,16 +162,13 @@ try {
       if(speechHelper)owner.repriseImport.readFramesWith(movieFrameReader(speechHelper));
       owner.nativeSpeech=new NativeSpeechService(owner.db,speechHelper?new DaemonSpeechOwner(owner.db,speechHelper,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)):undefined);
     }
+    if(managed&&!ctx.recoveryOnly&&captureHelper){
+      const owner=ctx,start=startCaptureHelper(captureHelper);
+      owner.nativeCaptureRuntime?.attach(authorized=>new NativeCaptureOwner(owner.db,start,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)&&authorized()));
+    }
     // With the lock of the workspace held and before any route of a Task answers. A program without the lock never does this.
-    if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db)).settleCutOff();
+    if(managed&&!ctx.recoveryOnly)(ctx.taskLifecycle=new TaskLifecycle(ctx.db,undefined,{chats:()=>ctx?chatsNow(ctx):[]})).settleCutOff();
     createSolumServer(ctx, server, managed?.verifyHttpToken);
-    // Private inherited control descriptor only; no renderer/HTTP route.
-    // Setup/recovery never authorize writing. Production admission remains
-    // independently denied until verified native consent/helper integration.
-    if (!ctx.recoveryOnly) {
-      const owner=ctx;
-      managed?.captureWriter?.attach(owner.db,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db));
-    } else managed?.captureWriter?.close();
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
     // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.
@@ -184,6 +194,7 @@ try {
         stopCalendars=startCalendars(live.calendars);
         stopLimitWatch=startLimitWatch(live.db,{mayRun:()=>!managed||managedSetupReady(live.db)});
         stopModelLooks=startModelLooks(live);
+        stopIndexing=startIndexing(live.db,()=>{new RecordSearch(live.db);});
         live.keepAwake=new KeepAwake(()=>getSettings(live.db).general.awakeForTasks&&live.taskLifecycle?.works()===true).start();
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
         resumeHome(live);
@@ -211,7 +222,6 @@ try {
   }
 } catch (error) {
   clearTimeout(startupDeadline);
-  managed?.captureWriter?.close();
   errors?.fatal(error);
   console.error(`Solum daemon could not start: ${(error as Error).message}`);
   ctx?.closing?.abort();

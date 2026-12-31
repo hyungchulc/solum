@@ -25,7 +25,10 @@ export interface FoundCalendar {
   noEvents?: true;
   /** It can hold tasks. */
   tasks?: { readonly?: boolean };
+  /** Of a calendar of this Mac: the account that macOS has it from, and what is special about it. */
+  about?: MacCalendarAbout;
 }
+export interface MacCalendarAbout { source: string; /** Made by macOS from the birthdays in Contacts, or a subscription. */ special?: "birthdays" | "subscribed"; /** It comes from a calendar server, so Solum may read the same one there. */ served?: boolean }
 export type Change =
   /** `fixed`: it can only be read there, whatever the user says. */
   | { href: string; etag: string | null; text: string; fixed?: true }
@@ -103,6 +106,9 @@ export async function ask(start: URL, typed: URL, options: Pick<Parameters<typeo
   throw told(CalendarError, "{host} sends Solum around in a circle.", { host: typed.host });
 }
 
+/** What a server that asks for time gets at most. */
+export const MOST_WAIT_MS = 86_400_000;
+
 /** Undefined when it went well. */
 export function problemOf({ status, headers, url }: Pick<Reached, "status" | "headers"> & { url: URL }): CalendarError | undefined {
   if (status >= 200 && status < 300) return undefined;
@@ -112,6 +118,6 @@ export function problemOf({ status, headers, url }: Pick<Reached, "status" | "he
   error.signIn = refused;
   error.status = status;
   const after = headers["retry-after"], wait = after === undefined ? NaN : /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
-  if (wait > 0) error.waitMs = Math.min(wait, 86_400_000);
+  if (wait > 0) error.waitMs = Math.min(wait, MOST_WAIT_MS);
   return error;
 }

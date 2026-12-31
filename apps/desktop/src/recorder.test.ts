@@ -172,6 +172,20 @@ describe('the recorder', () => {
     expect([recorder.get().step, close.mock.calls.length]).toEqual(['off', 1])
   })
 
+  it('goes on when solumd is only starting again or its database is taken for a moment, and loses nothing', async () => {
+    const { recorder, ended } = await begin()
+    seconds(3)
+    for (const [status, message] of [[503, 'Solum is starting.'], [500, 'database is locked']] as const) api.addRecording.mockRejectedValueOnce(Object.assign(new Error(message), { status }))
+    await pass(2000)
+    expect(recorder.get()).toMatchObject({ step: 'recording', waiting: true })
+    seconds(4); await pass(10_000)
+    expect(recorder.get()).toMatchObject({ step: 'recording', waiting: false, keptMs: 7000 })
+    recorder.stop()
+    api.endRecording.mockRejectedValueOnce(Object.assign(new Error('database is locked'), { status: 500 }))
+    await pass(10_000)
+    expect([recorder.get().step, recorder.get().problem, ended.mock.calls]).toEqual(['off', undefined, [[record]]])
+  })
+
   it('stops when it was ended elsewhere, when the workspace changes, and when the microphone is gone', async () => {
     const one = await begin()
     api.addRecording.mockRejectedValueOnce(Object.assign(new Error('Stale recording'), { status: 409 }))

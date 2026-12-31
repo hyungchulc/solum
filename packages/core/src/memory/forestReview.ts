@@ -3,7 +3,7 @@
  * fields that decide what an approval would write — the proposal id, its path, layer, mode, base revision and the
  * exact text — and the SHA-256 of that text.
  *
- * Both sides of the approval use it: the desktop review card hashes this text and sends the digest with
+ * Both sides of the approval use it: whoever approves hashes this text and sends the digest with
  * `POST /api/forest-proposals/:id/approve` as `reviewedDigest`, and the daemon recomputes the digest over the Memory
  * Forest's pending proposal at the commit boundary and refuses the approval (409) unless the digests match and the
  * queued row is the same pending proposal. So a change made after the preview — even under the same proposal id —

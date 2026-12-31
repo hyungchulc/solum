@@ -21,7 +21,7 @@ const fixture = (): Bootstrap => ({
   savedViews: [], captures: { total: 0, listed: 0 }, records: [record('a', 'Launch note'), meeting], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest', memoryStatuses: [memory], memoryProposals: [],
   jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotBridge: { command: '' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: '' } } }, exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [],
   incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
-  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, incognito: false, requiredPermissions: [], note: '', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
+  capture: { supported: false, state: 'off', permission: 'unknown' },
 })
 const cited = { at, updatedAt: at, cited: true }
 const turn = homeTurnFixture('When is the launch?', {
@@ -171,4 +171,16 @@ it('lead to the card of what a connected service gave, with a link only to Googl
   expect(within(card).getByRole('link', { name: 'Open at Google' }).getAttribute('href')).toBe('https://mail.google.com/mail/#all/t1')
   fireEvent.click(button('[C2]'))
   expect(within(document.activeElement as HTMLElement).queryByRole('link')).toBeNull()
+})
+
+it('name the plugin that gave something, with a link that says where it leads, and tell apart which one was not reached', () => {
+  const at = '2026-12-20T09:00:00.000Z', step = { server: 'Plugin: Library', tool: 'search_connected', input: {}, text: '' } as const
+  render(<ChatAnswer modelName={id => id} answer={{ ...turn, recordContext: undefined, memoryContext: undefined, context: [], reply: 'It says so [C1].', tools: [
+    { ...step, outcome: 'answered', looked: [{ place: 'plugin', name: 'Library', found: 2 }], sources: [{ label: '[C1]', place: 'plugin', plugin: 'Library', title: 'Dune', at, link: 'https://api.example.org/7', cited: true }, { label: '[C2]', place: 'plugin', plugin: 'Library', title: 'Emma', link: 'javascript:alert(1)' }] },
+    { ...step, outcome: 'unused', looked: [{ place: 'plugin', name: 'Shop', found: null }] },
+  ] }}/>)
+  const row = (label: string) => document.querySelector(`[data-chat-citation="${label}"]`)!
+  expect(row('[C1]').textContent).toContain('Plugin: Library'); expect(row('[C1]').querySelector('a')!.textContent).toBe('api.example.org'); expect(row('[C1]').querySelector('a')!.href).toBe('https://api.example.org/7')
+  expect(row('[C2]').querySelector('a')).toBeNull()
+  expect(document.body.textContent).toContain('Could not look here, so something may be there all the same: Plugin: Shop')
 })

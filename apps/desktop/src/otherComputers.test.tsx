@@ -59,9 +59,9 @@ describe('what only a Mac has', () => {
   /** Where such a name may stand, and what keeps it from the screen of another computer. */
   const guarded: Record<string, string> = {
     'desktop/components/AppleConnections.tsx': 'Connections shows it only where Apple apps are', 'desktop/components/AppleContacts.tsx': 'the same', 'desktop/components/AppleLocation.tsx': 'the same', 'desktop/components/AppleMail.tsx': 'the same', 'desktop/components/AppleNotes.tsx': 'the same',
-    'core/connectors/appleContacts.ts': 'refuses with “only on a Mac” first', 'core/connectors/appleMail.ts': 'the same', 'core/connectors/appleNotes.ts': 'the same', 'core/texts.ts': 'the list of the texts of those three',
+    'core/connectors/appleContacts.ts': 'refuses with “only on a Mac” first', 'core/calendar/macServer.ts': 'refuses with “only the Solum app on a Mac” first', 'core/connectors/appleMail.ts': 'the same', 'core/connectors/appleNotes.ts': 'the same', 'core/texts.ts': 'the list of the texts of those three',
     'desktop/desktopFiles.ts': 'an error that is not shown, after a link that only a Mac follows', 'desktop/macSpeech.ts': 'only with the helper of the Mac app', 'desktop/components/voiceParts.tsx': 'only after a problem of that helper', 'desktop/components/MeetingSpeech.tsx': 'only where solumd has that helper',
-    'desktop/components/DevicePermissions.tsx': 'only on a Mac', 'desktop/components/PositionFound.tsx': 'the answers of the location helper, which only a Mac has', 'desktop/components/QuickWriteSettings.tsx': 'only in the Mac app, where it says so in Settings', 'desktop/components/RemovalPanel.tsx': 'goes by the platform that solumd tells', 'desktop/components/SettingsModal.tsx': 'the hint of a Mac, and the login item of the Mac app',
+    'desktop/components/DevicePermissions.tsx': 'only on a Mac', 'desktop/components/PositionFound.tsx': 'the answers of the location helper, which only a Mac has', 'desktop/components/QuickWriteSettings.tsx': 'only in the Mac app, where it says so in Settings', 'desktop/components/RemovalPanel.tsx': 'goes by the platform that solumd tells', 'desktop/components/ScreenRecording.tsx': 'only after the Mac app has started solumd with its helper', 'desktop/components/SettingsModal.tsx': 'the hint of a Mac, and the login item of the Mac app',
   }
   it('is named only where it is known that this is a Mac', () => {
     const found: string[] = []
@@ -88,12 +88,12 @@ const bootstrap = (): Bootstrap => ({
   jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotBridge: { command: '' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://localhost:47821/mcp' } } },
   exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [], computer,
   incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
-  repriseStatus: { enabled: stored.connections.repriseCaptureEnabled, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, incognito: false, requiredPermissions: [], note: 'Native capture is not available in this build. Preferences are kept, but nothing is recorded.', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
+  capture: { supported: false, state: 'off', permission: 'unknown' },
 })
 const send = vi.fn(async (url: string, init: RequestInit = {}) => {
   const path = url.replace('/api/', '')
   if (path === 'bootstrap') return Response.json(bootstrap())
-  if (path === 'home/conversation') return Response.json(homeSnapshot('key'))
+  if (path.startsWith('home/conversation')) return Response.json(homeSnapshot('key'))
   if (path === 'settings') { const patch = JSON.parse(init.body as string) as SettingsPatch; saves.push(patch); stored = mergeSettings(stored, patch); return Response.json({ settings: stored }) }
   if (path.startsWith('timeline')) return Response.json(path.includes('lines') ? { lines: [] } : { frames: [], older: false, newer: false })
   if (path === 'permissions') return Response.json({ since: '2026-12-01T00:00:00Z', permissions: [{ id: 'capture', kind: 'capture', name: '', level: 'on', tracked: false }], more: 0 })
@@ -150,8 +150,8 @@ describe('Solum on a computer that is no Mac', () => {
       const all = seen.join('\n')
       if (locale === 'en') expect(ONLY_THERE.exec(all)?.[0], name).toBeUndefined()
       expect(macTexts.map(t).filter(text => all.includes(text)), name + locale).toEqual([])
-      for (const promise of ['Nothing is captured yet', 'What Solum captures from the screen appears here in the order of its time.', 'Native capture is staged; nothing is recorded in this build.', 'Reprise capture enabled', 'Capture interval (sec)', 'Reprise capture', 'Apple device connections',
-        'Skip capture while a password field is active', 'Shrink old capture pictures (days)', 'Solum may capture the screen. This version captures nothing yet.', 'Transcript and summary after a recording', 'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.', 'Waiting until you leave: capture and OCR, the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.', 'Native capture is not available in this build. Preferences are kept, but nothing is recorded.'] as const)
+      for (const promise of ['Nothing is captured yet', 'What Solum captures from the screen appears here in the order of its time.', 'Record the screen', 'Only the Mac app can record the screen.', 'Permission of macOS', 'Capture interval (sec)', 'Apple device connections',
+        'Skip capture while a password field is active', 'Shrink old capture pictures (days)', 'Pictures and text of the window in front, while recording is on.', 'Transcript and summary after a recording', 'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.', 'Waiting until you leave: capture and OCR, the recording of meetings and their completion, scheduled jobs, messengers, the inbox for agents, changes by agents, Task proposals, imports, and tools of MCP servers.'] as const)
         expect(all.includes(t(promise)), `${name} ${locale}: ${promise}`).toBe(false)
       cleanup(); await settle()
     }
@@ -166,9 +166,11 @@ describe('Solum on a computer that is no Mac', () => {
     expect(there(...switches)).toEqual(switches)
     screen.getByText('Off by default. Enabling this shortcut can override shortcuts in other apps, including Command+Shift+C in Finder.')
     fireEvent.click(document.getElementById('settings-tab-advanced')!)
-    expect(there('settings-connections-repriseCaptureEnabled', 'settings-connections-captureIntervalSec', 'settings-advanced-shrinkCapturePicturesDays')).toHaveLength(3)
+    expect(there('settings-advanced-shrinkCapturePicturesDays')).toHaveLength(1)
     fireEvent.click(document.getElementById('settings-tab-privacy')!); await act(async () => {})
     expect(there('settings-privacy-skipSecureFields', 'settings-privacy-meetingAutoSummary')).toHaveLength(2)
+    // This solumd was not started by the Mac app, so there is no switch that would do nothing.
+    screen.getByText('Only the Mac app can record the screen.'); expect(screen.queryByRole('switch', { name: 'Record the screen' })).toBeNull()
     expect(screen.getByText('Screen Recording')).toBeTruthy()
     fireEvent.keyDown(document.body, { key: 'Escape' }); fireEvent.click(button('Timeline'))
     expect(await screen.findByRole('heading', { name: 'Nothing is captured yet' })).toBeTruthy()

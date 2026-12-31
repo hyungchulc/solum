@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, isOther, lookAtPrograms, lowMark, mergeSettings, PAUSE_BELOW, roomOn, PROGRAM_NAMES, PROGRAMS_KEY, type ProgramView, readManifest, usePrograms, workspaceFilesystem, type ReadRoom, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
+import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, isOther, lookAtPrograms, lowMark, mergeSettings, PAUSE_BELOW, roomOn, PROGRAM_NAMES, PROGRAMS_KEY, type ProgramView, readManifest, memoryPluginParts, usePrograms, workspaceFilesystem, type ReadRoom, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
 
 import type { DoctorCheck, DoctorMessage, DoctorReport } from "@solum/core";
 export type { DoctorCheck, DoctorReport } from "@solum/core";
@@ -157,13 +157,15 @@ async function memoryChecks(config: Config, running?: DoctorOptions["running"]):
       : row(`memory.${kind}`, config.settings.memory.activeSystem===kind ? "fail" : "warn", "Connected memory folder is unavailable or not writable. Reconnect its drive or check permissions."));
   }
   let i = 0;
-  for (const [id, dir] of Object.entries(config.plugins)) {
+  for (const [id, source] of Object.entries(config.plugins)) {
     const key = `memory.plugin.${++i}`;
     try {
+      const { dir, folder } = memoryPluginParts(source);
+      if (folder !== undefined && !await directory(folder, true)) throw new Error("Unavailable");
       if (!await directory(dir, false)) throw new Error("Unavailable");
       const manifestInfo = await stat(join(dir, "solum-memory.json"));
       if (!manifestInfo.isFile() || manifestInfo.size > 65536) throw new Error("Invalid manifest");
-      const manifest = await readManifest(dir);
+      const manifest = await readManifest(source);
       if (manifest.id !== id || !(await stat(manifest.mainPath)).isFile()) throw new Error("Invalid plugin");
       const kind: MemorySystemKind = `custom:${id}`;
       checks.push(running ? running.backendReady(kind)

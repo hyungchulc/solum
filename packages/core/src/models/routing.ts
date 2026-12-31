@@ -36,6 +36,11 @@ export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   about?: SentPart[];
   /** Where the user is, as they allowed it for this message. A search of the web gets it too. `findings` has it already. */
   place?: { text: string; hide: (text: string) => string };
+  /**
+   * The files of the message, as much of them as this model can take. They go in front of `contextSnippets`. Asked right before each
+   * attempt, because the next model that Auto turns to can have a much smaller window.
+   */
+  attached?: (modelId: string) => Promise<string[]>;
 }
 
 /** What a message asks for. Whether it must stay on this computer is the caller's choice, never a guess. */
@@ -326,7 +331,7 @@ export interface RoutedCall {
   /** Nobody waits for it, such as for a job of the scheduler. Quota gives it nothing of what it keeps. */
   paced?: boolean;
   /** How much text goes in, to estimate the usage of a model that reports none. */
-  textLength: number;
+  textLength: number | (() => number);
   /** Why this model is asked, when the user did not pick it for this moment. Auto has reasons of its own. */
   because?: string;
   /** Without the rules of the user, because the request can search the web and its words may leave this computer. */
@@ -456,7 +461,7 @@ export async function runRouted(
     try {
       const reply = await run(modelId, standing ? { system: standing.prompt, ...(effort && { effort }) } : {}, send);
       const usageId = reply.modelUsed === LOCAL_MODEL ? undefined : record({ status: "ok", ...(ended && { error: ended }), ...rules, ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
-          inputTokens: tokensUsed(went, textLength), outputTokens: tokensUsed(reply.reply), usageSource: "estimated",
+          inputTokens: tokensUsed(went, typeof textLength === "number" ? textLength : textLength()), outputTokens: tokensUsed(reply.reply), usageSource: "estimated",
         }) });
       // Solum answers some messages itself, such as one that asks for a dashboard. The model got nothing then, so it had no rules either.
       return { ...reply, ...(reply.modelUsed !== LOCAL_MODEL && rules), ...(usageId && { usageId }), routing: { task, mode, reason, why, skipped } };
@@ -565,12 +570,16 @@ export async function answerChat(
     ...(contextSnippets.length ? [{ kind: "memory" as const, count: contextSnippets.length }] : []), ...(findings ? [{ kind: "tool_answers" as const }] : []),
   ] } = request;
   const task = classifyTask(request.message), role = roleOf(request.message, task);
+  let snippets = contextSnippets;
   return runRouted(db, {
     usedFor, about: [{ kind: "message" }, { kind: "earlier", count: history.length }, ...about],
     modelId: request.modelId,
     onDevice: request.onDevice, effort: request.effort, pinnedName: request.pinnedName, because: request.because, task, role, incognito: options.incognito, hide: request.place?.hide,
     need: needOf(request.message, role, !!findings || about.some(({ kind, names }) => kind === "files" && !!names?.length)),
-    textLength: request.message.length + request.contextSnippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
-    run: (modelId, standing, send) => generateAssistantReply({ ...request, ...standing, modelId }, (asked) => send(asked, options)),
+    textLength: () => request.message.length + snippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
+    run: async (modelId, standing, send) => {
+      snippets = [...await request.attached?.(modelId) ?? [], ...contextSnippets];
+      return generateAssistantReply({ ...request, ...standing, modelId, contextSnippets: snippets }, (asked) => send(asked, options));
+    },
   }, { now });
 }

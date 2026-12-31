@@ -104,7 +104,7 @@ function fixture(): Bootstrap {
     runs: [], overlaps: [], channels: [], agentServices: [],
     grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://localhost:47821/mcp' } } },
     exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [],
-    repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, requiredPermissions: [], note: 'Staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
+    capture: { supported: false, state: 'off', permission: 'unknown' },
   } as unknown as Bootstrap
 }
 
@@ -225,7 +225,9 @@ describe('command palette in the app', () => {
     await openPalette()
     fireEvent.change(input(),{target:{value:'quarterly budget'}})
     fireEvent.keyDown(input(),{key:'Enter',metaKey:true})
-    expect((screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement).value).toBe('')
+    // It opens all results, and leaves the message of Home alone.
+    await screen.findByRole('heading',{name:'Search',level:1})
+    expect((screen.getByRole('textbox',{name:'Message Solum',hidden:true}) as HTMLTextAreaElement).value).toBe('')
     expect(chat).not.toHaveBeenCalled()
   })
 

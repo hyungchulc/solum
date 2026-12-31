@@ -22,14 +22,14 @@ const bootstrap = (): Bootstrap => ({
   jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotBridge: { command: '' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://localhost:47821/mcp' } } },
   exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [],
   incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
-  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, incognito: false, requiredPermissions: [], note: 'Staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
+  capture: { supported: false, state: 'off', permission: 'unknown' },
 })
 /** What solumd answers. The real api.ts asks it, so these tests see every request that leaves the app. */
 let answer: (body: { description: string; parts: string[] }) => Response | Promise<Response>
 const send = vi.fn(async (url: string, init: RequestInit = {}) => {
   const path = url.replace('/api/', ''), body = init.body ? JSON.parse(init.body as string) : undefined
   if (path === 'bootstrap') return Response.json(bootstrap())
-  if (path === 'home/conversation') return Response.json(homeSnapshot(key))
+  if (path.startsWith('home/conversation')) return Response.json(homeSnapshot(key))
   if (path === 'problem-report') return answer(body)
   if (path === 'settings') { stored = mergeSettings(stored, body as SettingsPatch); return Response.json({ settings: stored }) }
   if (path === 'notices') return Response.json({ notices: [], unchecked: [] })
@@ -60,7 +60,7 @@ const keysOf = (does: string) => [...inHelp().getByRole('rowheader', { name: new
 
 describe('the topics of Help', () => {
   it('are one for every view and every tab of Settings', () => {
-    expect(helpTopics.filter(({ id }) => id.startsWith('view:')).map(({ id }) => id)).toEqual([...navigation.map(({ label }) => 'view:' + label), 'view:Dashboard'])
+    expect(helpTopics.filter(({ id }) => id.startsWith('view:')).map(({ id }) => id)).toEqual([...navigation.map(({ label }) => 'view:' + label), 'view:Dashboard', 'view:Search'])
     expect(helpTopics.filter(({ id }) => id.startsWith('settings:')).map(({ id, title }) => [id, title])).toEqual(settingsTabs.map(({ id, title }) => ['settings:' + id, title]))
   })
   it('are short, in every language, and call what is on the screen as it is called there', async () => {
@@ -82,6 +82,12 @@ describe('the topics of Help', () => {
 })
 
 describe('the Help window', () => {
+  it('names only what a screen still has', () => {
+    const screens = Object.entries(import.meta.glob<string>(['./**/*.{ts,tsx}', '!./**/*.test.*', '!./help.ts', '!./i18n/locales/*'], { query: '?raw', import: 'default', eager: true })).map(([, text]) => text.replaceAll("\\'", "'")).join('\n')
+    const names = helpTopics.flatMap(({ id, text }) => text.flatMap(part => [...part.matchAll(/“([^”]+)”/g)].map(([, name]) => [id, name!] as const)))
+    expect(names.length).toBeGreaterThan(5)
+    expect(names.filter(([, name]) => !screens.includes(name))).toEqual([])
+  })
   it('opens on the topic of each view, closes with Escape and gives the focus back', async () => {
     await open()
     for (const { label } of [...navigation, { label: 'Dashboard' }]) {

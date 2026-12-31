@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react'
 import { type Bootstrap, type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
-import { saidLines } from '../i18n/said'
-import { RUN_TEXTS } from '../../../../packages/core/src/texts'
+import { summaryText } from '../runText'
 import { RetrievalQuestions } from './RetrievalQuestions'
 import { SavedCases } from './SavedCases'
 import { ScoreTrendChart } from './charts/EvilCharts'
@@ -22,7 +21,7 @@ const scored = (run:SchedulerRunRecord,key:string) => run.status==='ok' && Numbe
 const outcome = (run:SchedulerRunRecord,key:string):MessageKey => run.status==='error'?'Failed':scored(run,key)?'Scored':run.metrics.cases===0?'Nothing to test':'Skipped'
 
 /** How the scores of the memory evals went over their last runs. `latest` changes when a run has finished. */
-export function EvalHistory({jobs,models=[],latest,questionModel='',pickQuestionModel=async()=>{}}:{jobs:SchedulerJob[];models?:Bootstrap['models'];latest?:string;questionModel?:string;pickQuestionModel?:(modelId:string)=>Promise<unknown>}) {
+export function EvalHistory({jobs,models=[],latest,questionModel='',pickQuestionModel=async()=>{},openChat}:{jobs:SchedulerJob[];models?:Bootstrap['models'];latest?:string;questionModel?:string;pickQuestionModel?:(modelId:string)=>Promise<unknown>;openChat?:(chat:string,turn:number)=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const types = (Object.keys(evals) as EvalType[]).filter(type=>jobs.some(job=>job.type===type))
@@ -61,11 +60,11 @@ export function EvalHistory({jobs,models=[],latest,questionModel='',pickQuestion
           <thead><tr><th>{t('Finished')}</th><th>{t('Status')}</th>{metrics.map(([name,text])=><th key={name}>{t(text)}</th>)}<th>{t('Summary')}</th></tr></thead>
           <tbody>{runs.map(run=><tr key={run.id}><td className="whitespace-nowrap">{stamp(run.finishedAt,locale)}</td><td>{t(outcome(run,key))}</td>
             {metrics.map(([name])=><td key={name} className="tabular-nums">{!name.endsWith('Pct')||scored(run,name)?number(run.metrics[name],name):'—'}</td>)}
-            <td className="whitespace-pre-line wrap-anywhere min-w-48">{run.status==='ok'?saidLines(run.summary,RUN_TEXTS,locale):run.summary}</td></tr>)}</tbody>
+            <td className="whitespace-pre-line wrap-anywhere min-w-48">{summaryText(run,locale)}</td></tr>)}</tbody>
         </table></div>
       </Disclosure>
     </>}
     {type==='retrieval_eval' && <RetrievalQuestions models={models} picked={questionModel} pick={pickQuestionModel} latest={latest}/>}
-    {type==='answer_eval' && <SavedCases models={models} latest={latest}/>}
+    {type==='answer_eval' && <SavedCases models={models} latest={latest} openChat={openChat}/>}
   </section>
 }

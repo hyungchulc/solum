@@ -306,8 +306,6 @@ export const NOTE_TEXTS = [
   "No verified Grok Bot-specific connection. A generic MCP or SSH bridge is not a Grok account connection.",
   "No sign-in or message is sent by Solum.",
   "Register the agent in the scoped inbox below. An authenticated check-in is not proof of a live session.",
-  "Native capture is not available in this build. Preferences are kept, but nothing is recorded.",
-  "Capture is not planned for platform \"{platform}\".",
 ] as const;
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
@@ -383,6 +381,7 @@ export const ERROR_TEXTS = [
   // models/routing.ts
   "It is no longer in your list.",
   "This moment has no text to ask about.",
+  "Only the Mac app can record the screen.",
   "The picture of the marked part cannot be used.",
   "It may learn from what is sent to it, and you have not agreed to that for this model.",
   "It does not run on this computer.",
@@ -538,6 +537,7 @@ export const ERROR_TEXTS = [
   "The weakest model for a role must not be stronger than the strongest one.",
   // scheduler
   "Job is already running",
+  "Another job works on the same things now. Try again when it is over.",
   "Assign an owner before enabling the job",
   "Job is disabled or has an external owner",
   "Job is not running any more.",
@@ -648,6 +648,8 @@ export const ERROR_TEXTS = [
   "No pending proposal for this id",
   "Stale baseRevision",
   "The plugin folder must be an absolute path.",
+  "This Solum does not come with this plugin.",
+  "Choose the folder with your notes first. It must be an absolute path.",
   "There is no {file} in {folder}.",
   "{file} is not valid JSON.",
   "The plugin's main file must export a function by default.",
@@ -761,6 +763,7 @@ export const ERROR_TEXTS = [
   "Another program is changing this memory right now. Nothing was changed here. Try again in a moment.",
   "Solum cannot read how backups are encrypted, so it makes none. Set the passphrase again.",
   "The encryption of backups has changed since you looked at it. Nothing was done. Look at it again.",
+  "What was found has changed since. Search again.",
   "The encryption of backups was changed while this one was made, so it was thrown away. Try again.",
   "The copy of the database is not sound, so no backup was made.",
   "A passphrase cannot have line breaks or control characters.",
@@ -910,6 +913,14 @@ export const ERROR_TEXTS = [
   "Write your name at the calendar server and its password.",
   "Solum cannot use this name or password.",
   "Google is not connected for this any more. Connect it again under Connections.",
+  "Calendar or Reminders on this Mac did not take this change.",
+  "Only the Solum app on a Mac can read Calendar and Reminders of that Mac.",
+  "Calendar and Reminders on this Mac did not answer in time.",
+  "Solum has not asked for this yet. Press “Allow on Mac” under Apple device connections, for Calendar or for Reminders.",
+  "macOS does not let Solum read this. Allow full access in System Settings, Privacy & Security, under Calendars or Reminders.",
+  "Solum could not ask Calendar and Reminders on this Mac.",
+  "This Mac does not have this calendar or list any more, or Solum may not see it. Look for new calendars.",
+  "Solum changes what is there in Calendar and Reminders on this Mac, and makes nothing new there.",
   "The address of this calendar is not on this computer, such as after a backup was restored. Enter it again.",
   "The password of this calendar is not on this computer, such as after a backup was restored. Enter it again.",
   "Stale choice: this calendar was changed elsewhere. Look at it again.",
@@ -1037,7 +1048,9 @@ export const ERROR_TEXTS = [
   "First give the inbox a public address.",
   // devices
   "First let devices in.",
-  "First give the address at which your devices reach this computer.",
+  "First give the address at which your devices reach this computer, or let them in from your home network.",
+  "This computer is not in that network any more. Look again and say yes to the one that is shown.",
+  "The key by which your devices know this computer is gone. Switch the way from your home network off and on again, and then pair your devices anew.",
   "These are {count} devices already. End one first.",
   "Another device cannot reach this address. It means the device itself.",
   "The port for devices could not be opened: {reason}",

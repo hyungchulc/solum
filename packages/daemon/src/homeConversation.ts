@@ -1,5 +1,5 @@
 import { createHash,randomUUID } from "node:crypto";
-import { AnswerFeedbackStore,DeviceQuestions,LOCAL_MODEL,ModelError,reasonOf,textOf,Conversations,getSettings,namesPrivateProject,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText } from "@solum/core";
+import { AnswerFeedbackStore,DeviceQuestions,LOCAL_MODEL,ModelError,reasonOf,textOf,Conversations,getSettings,namesPrivateProject,dropAllChatFiles,installHomeConversationSchema,isIncognito,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort,type Unfinished,type SolumText,type ConversationTurn,type ChatPart } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 import { TurnLive } from "./homeLive.js";
@@ -28,7 +28,8 @@ export class HomeConversationStore {
  readonly next:NextMessages;
  /** Which messages came from a paired device. */
  private readonly questions:DeviceQuestions;
- constructor(private readonly db:OneDb,readonly workspaceKey:string){
+ /** `sole`: this is the solumd with the lock of the workspace, so there is no other one that still answers. */
+ constructor(private readonly db:OneDb,readonly workspaceKey:string,sole=false){
   this.conversations=new Conversations(db);this.ratings=new AnswerFeedbackStore(db);installHomeConversationSchema(db);this.next=new NextMessages(db);this.questions=new DeviceQuestions(db);
   this.db.transaction(()=>{
    const row=this.row();
@@ -39,8 +40,9 @@ export class HomeConversationStore {
     db.sqlite.prepare("UPDATE home_conversation SET initialized=1,legacy_history=?,conversation_id=? WHERE singleton=1").run(Number(legacy),latest??null);
    }
    // After a crash, or restoring a different workspace generation, never replay an accepted send.
-   // A live PID's claim in the same generation is not stolen (even another local context).
-   if(activeBusy(row)&&(row.active_workspace!==workspaceKey||!alive(row.active_owner))) {
+   // A live PID's claim in the same generation is not stolen (even another local context). The system gives the number of a solumd that has
+   // ended to another program, or to this one, so with the lock of the workspace it says nothing.
+   if(activeBusy(row)&&(sole||row.active_workspace!==workspaceKey||!alive(row.active_owner))) {
     const turns=this.turnCount(row.conversation_id as string|null);
     if(turns>Number(row.active_turn_count??0)) this.answered(row);
     else{
@@ -74,11 +76,11 @@ export class HomeConversationStore {
   if(this.turnCount(row.conversation_id as string|null)>Number(row.active_turn_count??0))this.questions.became(idsOf(row),this.db.sqlite.prepare("SELECT max(id) AS id FROM conversation_turns WHERE conversation_id=? AND message<>''").get(row.conversation_id as string|null)?.id as number|undefined);
   this.db.sqlite.exec("UPDATE home_conversation SET "+clearActive+" WHERE singleton=1");
  }
- private turns(conversationId:string,devices:Map<number,string>):HomeConversationState["turns"]{
+ private turns(conversationId:string,turns:ConversationTurn[],devices:Map<number,string>):HomeConversationState["turns"]{
   const rated=new Map(this.ratings.list({conversationId}).map(({turnId,id,rating,reason})=>[turnId,{id,rating,...(reason&&{reason})}]));
-  return this.conversations.turns(conversationId).map(turn=>({...turn,...(rated.has(turn.id!)&&{rated:rated.get(turn.id!)!}),...(devices.has(turn.id!)&&{device:devices.get(turn.id!)!})}));
+  return turns.map(turn=>({...turn,...(rated.has(turn.id!)&&{rated:rated.get(turn.id!)!}),...(devices.has(turn.id!)&&{device:devices.get(turn.id!)!})}));
  }
- state(queue:(id:string)=>QueuedMessage[],waiting?:ToolCall,tools?:ToolStep[],live?:TurnLive):HomeConversationState{
+ state(queue:(id:string)=>QueuedMessage[],waiting?:ToolCall,tools?:ToolStep[],live?:TurnLive,part?:ChatPart):HomeConversationState{
   const row=this.row(), id=row.conversation_id as string|null,conversation=id?this.conversations.get(id):null;
   const from=this.questions.from(),device=(id:string)=>from.ids.has(id)?{device:from.ids.get(id)!}:{};
   const active=typeof row.active_id==="string"?{id:row.active_id,message:String(row.active_message),onDevice:row.active_private===1,
@@ -86,7 +88,8 @@ export class HomeConversationStore {
    ...(live?.turn===row.active_id?live.state():row.active_phase==="interrupted"&&typeof row.active_partial==="string"&&{partial:row.active_partial}),...(row.active_phase==="interrupted"&&row.active_end==="stopped"&&{end:"stopped" as const})}:undefined;
   const covered=getSettings(this.db).privacy.privateMode?"settings" as const:this.private(row)?"conversation" as const:undefined;
   const next=this.next.list().map(item=>({...shownNext(item),...device(item.id)}));
-  return{...(covered&&{privateMode:covered}),workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.turns(conversation.id,from.turns):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active,...(next.length&&{next})};
+  const end=conversation&&part?this.conversations.end(conversation.id,part):undefined;
+  return{...(covered&&{privateMode:covered}),workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.turns(conversation.id,end?.turns??this.conversations.turns(conversation.id),from.turns):[],...(end?.earlier.count&&{earlier:{count:end.earlier.count,...(end.earlier.here&&{here:true as const})}}),queue:conversation?queue(conversation.id):[],draft:this.draft(row),active,...(next.length&&{next})};
  }
  saveDraft(value:string,onDevice:boolean,files:string[],expected:number,selection?:{modelId?:string;effort?:Effort},privateMode?:boolean):HomeDraft{
   if(value.length>200_000||files.length>100||new Set(files).size!==files.length)throw new HttpError(400,"The home draft is too large or invalid.");
@@ -285,11 +288,11 @@ export class HomeConversationController {
  readonly store:HomeConversationStore;
  attempt?:HomeAttempt;
  private preview?:{token:string;digest:string;until:number};
- constructor(private readonly ctx:SolumContext){this.store=new HomeConversationStore(ctx.db,ctx.workspaceKey);
+ constructor(private readonly ctx:SolumContext){this.store=new HomeConversationStore(ctx.db,ctx.workspaceKey,ctx.holdsWorkspace);
   // Solum has just started. The message before it may be over or not, and time has passed, so nothing goes out before the user says so.
   if(!this.store.busy)this.store.next.holdAll(NEXT_HELD.closed);
  }
- state(){this.settle();return this.store.state(id=>this.ctx.chatQueue.of(id),this.attempt?.waiting,this.attempt?.tools,this.attempt?.live);}
+ state(part?:ChatPart){this.settle();return this.store.state(id=>this.ctx.chatQueue.of(id),this.attempt?.waiting,this.attempt?.tools,this.attempt?.live,part);}
  begin(id:string,choices:string,next?:NextRow):HomeAttempt{
   const {db}=this.ctx,controller=new AbortController(),live=new TurnLive(id,controller.signal,partial=>void db.writing(async()=>this.store.keepPartial(id,partial)).catch((error:Error)=>console.error(`An answer that is written could not be kept yet: ${error.message}`)));
   return this.attempt={id,controller,live,choices,next};

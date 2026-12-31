@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { replyFor, type EarlierMessage } from "../db/conversations.js";
+import { messageFor, replyFor, type EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { isIncognito } from "../incognito/session.js";
 import { earlierBudget, tokensOf, type ModelWindow } from "./modelWindow.js";
@@ -37,9 +37,9 @@ function rows(db:OneDb,id:string,localOnly:boolean,after=0,before=Number.MAX_SAF
   // Bound materialization of oversized turns at the SQL boundary; keep the
   // ending as well as beginning (e.g. a question the user is answering).
   const short=(column:string)=>`CASE WHEN length(${column})>12000 THEN substr(${column},1,5980)||char(10)||'[earlier text clipped]'||char(10)||substr(${column},-5980) ELSE ${column} END AS ${column}`;
-  return (db.sqlite.prepare(`SELECT id,${short("message")},${short("reply")},model_used,created_at,imported,on_device,unfinished
+  return (db.sqlite.prepare(`SELECT id,${short("message")},${short("reply")},model_used,created_at,imported,on_device,unfinished,files
     FROM conversation_turns WHERE conversation_id=? AND (?=1 OR on_device=0) AND id>? AND id<? ORDER BY id ${ascending?"ASC":"DESC"} LIMIT ?`)
-    .all(id,Number(localOnly),after,before,MAX_ROWS) as unknown as Row[]).map(({unfinished,...row})=>({...row,reply:replyFor(row.reply,unfinished)}));
+    .all(id,Number(localOnly),after,before,MAX_ROWS) as unknown as (Row&{files:string})[]).map(({unfinished,files,...row})=>({...row,message:messageFor(row.message,JSON.parse(files) as {name:string}[]),reply:replyFor(row.reply,unfinished)}));
 }
 const digest=(value:unknown)=>createHash("sha256").update(JSON.stringify(value)).digest("hex");
 /** In characters while the window of the model is not known, else in tokens of it. */
@@ -121,11 +121,15 @@ export function prepareHomeContinuity(db:OneDb,id:string,localOnly:boolean,windo
   }
   let expected=cached?.source_digest,saved=false;
   const after=cached?.through_id??0;
-  const older=bottom?rows(db,id,localOnly,after,bottom,true):[],olderVersion=digest(older),source=packOlder(older,budget),sourceIds=source.map(row=>row.id);
   const pending=count(after,bottom);
+  // When a turn is about to fall out, those behind it that go along for now are put in too, except for the newer half. Else each message
+  // of a long conversation would push out one more, and so ask a model twice for years. Half of the size, and half of the turns, because
+  // short ones reach the most turns that go along long before the size.
+  const until=pending?Math.max(bottom,packRecent(all.slice(0,MAX_ROWS/2),{...budget,recent:Math.floor(budget.recent/2)}).bottom):0;
+  const older=pending?rows(db,id,localOnly,after,until,true):[],olderVersion=digest(older),source=packOlder(older,budget),sourceIds=source.map(row=>row.id);
   const current=()=>!!db.sqlite.prepare("SELECT 1 FROM conversations WHERE id=?").get(id)&&
     // A Task that ends meanwhile adds its results behind these. That changes nothing of what went along.
-    digest(rows(db,id,localOnly,0,(all[0]?.id??0)+1))===version&&digest(bottom?rows(db,id,localOnly,after,bottom,true):[])===olderVersion&&cachedRow()?.source_digest===expected;
+    digest(rows(db,id,localOnly,0,(all[0]?.id??0)+1))===version&&digest(pending?rows(db,id,localOnly,after,until,true):[])===olderVersion&&cachedRow()?.source_digest===expected;
   const key=JSON.stringify([id,scope]),known=failures.get(db)??new Map<string,Failed>(),before=known.get(key),same=before?.after===after?before:undefined;
   failures.set(db,known);
   const waits=!!same&&same.times>=MOST_FAILURES&&same.bottom===bottom;
@@ -145,7 +149,7 @@ export function prepareHomeContinuity(db:OneDb,id:string,localOnly:boolean,windo
           VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(conversation_id,scope) DO UPDATE SET first_id=excluded.first_id,through_id=excluded.through_id,covered_count=excluded.covered_count,source_digest=excluded.source_digest,summary=excluded.summary,model=excluded.model`)
           .run(id,scope,first,through,covered,chain,summary,model);
         expected=chain;saved=true;known.delete(key);
-        return earlier(summary,covered,Math.max(0,pending-sourceIds.length));
+        return earlier(summary,covered,count(through,bottom));
       });
     }};
 }

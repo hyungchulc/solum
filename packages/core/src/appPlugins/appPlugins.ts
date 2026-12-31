@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { hasExcludedWords } from "../captions/withheld.js";
+import { forgetHomeLooks, homeLooks, pluginHomeLook } from "../connectors/homeLooks.js";
 import { ChangeReceipts } from "../db/changeReceipts.js";
 import { addColumn, type OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
@@ -10,18 +11,20 @@ import { isSafeMode } from "../recovery/recovery.js";
 import { PermissionStore } from "../security/permissions.js";
 import type { SchedulerEngine } from "../scheduler/scheduler.js";
 import { evaluateExecutionGate } from "../security/provenanceGate.js";
+import { appPluginDir, appPluginSource, includedAppPlugins } from "../includedPlugins.js";
+import { includedIn } from "../pluginSource.js";
 import { textOf, told } from "../texts.js";
 import type { ProtectedActionType, SchedulerJob } from "../types.js";
 import { findGaps as tryOut, type FindGaps } from "./enforcement.js";
 import { readPlugin, type CheckedManifest, type PluginCopy } from "./folder.js";
 import { jobSchedule, PLUGIN_JOB, pluginJobId } from "./jobs.js";
-import { StaleAppPluginError, toNote, type AppPluginNote } from "./note.js";
+import { PluginTextKept, StaleAppPluginError, toNote, type AppPluginNote } from "./note.js";
 import { checkExport, checkFound, checkImport, checkRead, checkRecord, fetchPage as reachPage, isAt, isTime, type CheckedImport, type FetchPage } from "./points.js";
 import { AppPluginError, PluginProcess, PluginRefused } from "./process.js";
-import { PLUGIN_LIMITS, type PluginExportRecord, type PluginGap, type PluginJson, type PluginOutcome, type PluginPermission, type PluginQuestion, type PluginRead, type PluginRecordHit, type PluginRecordMade, type PluginRecordType, type PluginView } from "./sdk.js";
+import { PLUGIN_LIMITS, type PluginConnector, type PluginExportRecord, type PluginGap, type PluginJson, type PluginOutcome, type PluginPermission, type PluginQuestion, type PluginRead, type PluginRecordHit, type PluginRecordMade, type PluginRecordType, type PluginView } from "./sdk.js";
 import { checkAction, checkOutcome, checkView, PluginShapeError } from "./view.js";
 
-export { StaleAppPluginError, type AppPluginNote } from "./note.js";
+export { PluginTextKept, StaleAppPluginError, type AppPluginNote } from "./note.js";
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS app_plugins (
@@ -49,6 +52,8 @@ CREATE TABLE IF NOT EXISTS app_plugin_storage (
 
 export type AppPluginInfo = Pick<CheckedManifest, "id" | "name" | "version" | "description" | "contributes"> & {
   dir: string;
+  /** It came with Solum, and is updated with it. */
+  included?: true;
   enabled: boolean;
   /** Its files are not those that the user has said yes to, so it needs another look before it can be on. */
   unread: boolean;
@@ -56,8 +61,10 @@ export type AppPluginInfo = Pick<CheckedManifest, "id" | "name" | "version" | "d
   /** What nothing keeps it from, as the user was told before the yes. */
   gaps: PluginGap[];
   /** Its jobs as the scheduler has them. `on` is the switch of each one there, whatever the plugin itself may do. */
-  jobs: (Pick<SchedulerJob, "schedule" | "lastRunAt" | "lastStatus" | "lastSummary"> & { id: string; title: string; on: boolean })[];
+  jobs: (Pick<SchedulerJob, "schedule" | "lastRunAt" | "lastStatus" | "lastSummary" | "lastProblems"> & { id: string; title: string; on: boolean })[];
   note?: AppPluginNote;
+  /** Which of its connectors Home may look in, by their ids. It does only while the plugin is on and may look things up. */
+  home: string[];
   /** The last import with it, which can be taken back as one. */
   imported?: Omit<LastImport, "receipt">;
 };
@@ -79,6 +86,9 @@ export interface PluginImportPreview {
 type ImportState = "new" | "known" | "trash";
 
 export type PluginConnectorHits = ReturnType<typeof checkFound> & { /** Found, and not shown because of what the user excludes. */ keptBack: number };
+
+/** One that comes with Solum and is not added. Its folder goes to `preview` like any other. */
+export type AppPluginOffer = Pick<CheckedManifest, "id" | "name" | "description"> & { dir: string };
 
 export type AppPluginPreview = CheckedManifest & {
   dir: string;
@@ -120,6 +130,8 @@ interface Purpose {
   asks?: { hosts: readonly string[] };
   /** Bytes of the answer. */
   most?: number;
+  /** Whoever asked does not wait any longer. */
+  signal?: AbortSignal;
 }
 
 /** The app plugins of a workspace. Only the user can add one or switch it on, and each runs only while the user wants something from it, or while one of its jobs is due that the user lets it do. */
@@ -152,6 +164,12 @@ export class AppPlugins {
     return this.known();
   }
 
+  /** What comes with Solum and can be added. Not one whose id is taken, such as by a changed copy of the user: that one stays. */
+  async offers(): Promise<AppPluginOffer[]> {
+    const all = await Promise.all(includedAppPlugins().map((dir) => readPlugin(dir).catch((error: Error) => { console.error(`A plugin that comes with Solum cannot be read: ${error.message}`); return undefined; })));
+    return all.flatMap((copy) => (copy && !this.row(copy.manifest.id) ? [{ id: copy.manifest.id, name: copy.manifest.name, description: copy.manifest.description, dir: copy.dir }] : []));
+  }
+
   get(id: string): AppPluginInfo | null {
     const row = this.row(id);
     return row ? this.info(row) : null;
@@ -182,7 +200,9 @@ export class AppPlugins {
       this.db.sqlite.prepare(
         `INSERT INTO app_plugins (id, dir, digest, manifest, granted, enabled, terms) VALUES (?, ?, ?, ?, ?, 1, ?)
          ON CONFLICT (id) DO UPDATE SET digest = excluded.digest, manifest = excluded.manifest, granted = excluded.granted, enabled = 1, note = NULL, terms = excluded.terms`,
-      ).run(id, dir, digest, JSON.stringify(copy.manifest), JSON.stringify(granted), JSON.stringify({ workspace: workspaceKey(this.db), gaps: seen.gaps } satisfies Terms));
+      ).run(id, appPluginSource(dir), digest, JSON.stringify(copy.manifest), JSON.stringify(granted), JSON.stringify({ workspace: workspaceKey(this.db), gaps: seen.gaps } satisfies Terms));
+      // The yes for Home was for what the plugin could do and ask then. It lasts through new files only when those want no more.
+      if (!known || known.terms?.workspace !== workspaceKey(this.db) || seen.gaps.some((gap) => !known.terms!.gaps.includes(gap)) || wantsMore(copy.manifest, known.manifest)) forgetHomeLooks(this.db, `plugin/${id}`);
       // At the times that the yes has shown. A job that the user has switched off in the scheduler stays off.
       this.scheduler?.followPlugin(id, mayRunJobs(this.row(id)), copy.manifest.contributes.jobs.map((job) => ({
         id: pluginJobId(id, job.id), name: `${copy.manifest.name}: ${job.title}`, schedule: jobSchedule(job), description: PLUGIN_JOB,
@@ -228,6 +248,7 @@ export class AppPlugins {
     this.looks.delete(id);
     const { changes } = this.db.transaction(() => {
       this.scheduler?.followPlugin(id, false, []);
+      forgetHomeLooks(this.db, `plugin/${id}`);
       return this.db.sqlite.prepare("DELETE FROM app_plugins WHERE id = ?").run(id);
     });
     this.word(id);
@@ -334,31 +355,47 @@ export class AppPlugins {
     return { ...file, records: records.length, keptBack: chosen.length - records.length };
   }
 
-  /** Asks a connector. Nothing of the answer is kept. Null when there is no such connector. */
-  async searchConnector(id: string, connector: string, { query, since, until }: Omit<PluginQuestion, "limit">): Promise<PluginConnectorHits | null> {
+  /** The connectors that can be asked at this moment, each with the plugin that it is from. */
+  connectors(): { plugin: Pick<CheckedManifest, "id" | "name" | "description">; connector: PluginConnector }[] {
+    if (isSafeMode(this.db.workspaceDir) || !this.ready() || this.closed) return [];
+    return this.db.sqlite.prepare("SELECT * FROM app_plugins ORDER BY id").all().map(toRow).filter(({ enabled, granted }) => enabled && granted.includes("connectors.search"))
+      .flatMap(({ manifest: { id, name, description, contributes } }) => contributes.connectors.map((connector) => ({ plugin: { id, name, description }, connector })));
+  }
+
+  /** Asks a connector. Nothing of the answer is kept. Null when there is no such connector. With `signal`, nobody waits for it after that, and nothing more is fetched for it. */
+  async searchConnector(id: string, connector: string, { query, since, until }: Omit<PluginQuestion, "limit">, signal?: AbortSignal): Promise<PluginConnectorHits | null> {
     const one = this.row(id)?.manifest.contributes.connectors.find((item) => item.id === connector), { db } = this;
     if (!one) return null;
     if (query.length > 500 || since !== undefined && !isTime(since) || until !== undefined && !isTime(until)) throw new TypeError("query must have at most 500 characters, and since and until must be days or times in UTC.");
     if (hasExcludedWords(db, query)) throw told(TypeError, "Your search has words that you exclude, so the plugin did not get it. Nothing was looked up.");
     const question = { query, ...(since && { since }), ...(until && { until }), limit: PLUGIN_LIMITS.found };
-    const { items, more } = await this.askConnector(id, one, "connector.search", { question }, (raw) => checkFound(raw, one));
+    const { items, more } = await this.askConnector(id, one, "connector.search", { question }, (raw) => checkFound(raw, one), signal);
     const shown = items.filter(({ title, about, text, link }) => mayAnswerFrom(db, { type: "capture", title, body: [...about, text].join("\n"), properties: { url: link ?? `https://${one.hosts[0]}/` } }) && !hasExcludedWords(db, [title, about, text]));
     return { items: shown, more, keptBack: items.length - shown.length };
   }
 
   /** The text of one that a search has found. */
-  async readConnector(id: string, connector: string, item: string): Promise<Required<PluginRead> | null> {
+  async readConnector(id: string, connector: string, item: string, signal?: AbortSignal): Promise<Required<PluginRead> | null> {
     const one = this.row(id)?.manifest.contributes.connectors.find((other) => other.id === connector);
     if (!one) return null;
-    const read = await this.askConnector(id, one, "connector.read", { item: item.slice(0, 500) }, checkRead);
-    if (hasExcludedWords(this.db, read.text)) throw told(TypeError, "This text has words that you exclude, so it is not shown.");
+    const read = await this.askConnector(id, one, "connector.read", { item: item.slice(0, 500) }, checkRead, signal);
+    if (hasExcludedWords(this.db, read.text)) throw told(PluginTextKept, "This text has words that you exclude, so it is not shown.");
     return read;
   }
 
-  private askConnector<T>(id: string, { id: connector, hosts }: { id: string; hosts: readonly string[] }, method: string, params: object, check: (raw: unknown) => T): Promise<T> {
+  private askConnector<T>(id: string, { id: connector, hosts }: { id: string; hosts: readonly string[] }, method: string, params: object, check: (raw: unknown) => T, signal?: AbortSignal): Promise<T> {
     // It goes to a server that somebody else runs.
     if (isIncognito(this.db)) throw told(AppPluginError, "Solum is incognito, so no plugin looks anything up. Leave incognito first.");
-    return this.use(id, method, { id: connector, ...params }, check, { needs: "connectors.search", asks: { hosts } });
+    const asks = { hosts }, answer = this.use(id, method, { id: connector, ...params }, check, { needs: "connectors.search", asks, signal });
+    if (!signal) return answer;
+    // The plugin goes on until its own time is over, because somebody else can be waiting for it too. It only gets nothing more for this.
+    answer.catch(() => {});
+    return new Promise<T>((resolve, reject) => {
+      const stop = () => { asks.hosts = []; reject(signal.reason); };
+      if (signal.aborted) return stop();
+      signal.addEventListener("abort", stop, { once: true });
+      answer.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+    });
   }
 
   /**
@@ -419,13 +456,14 @@ export class AppPlugins {
     });
   }
 
-  private info({ id, dir, digest, manifest: { name, version, description, permissions, contributes }, granted, enabled, note, terms, imported }: Row): AppPluginInfo {
-    const jobs = contributes.jobs.length ? this.scheduler?.pluginJobs(id) ?? [] : [];
+  private info({ id, dir, included, digest, manifest: { name, version, description, permissions, contributes }, granted, enabled, note, terms, imported }: Row): AppPluginInfo {
+    const looks = contributes.connectors.length ? homeLooks(this.db) : undefined, jobs = contributes.jobs.length ? this.scheduler?.pluginJobs(id) ?? [] : [];
     return {
-      id, name, version, description, contributes, dir, enabled, unread: digest === null, permissions: permissions.map((one) => ({ name: one, allowed: granted.includes(one) })), gaps: terms?.gaps ?? BEFORE,
-      jobs: contributes.jobs.flatMap(({ id: job, title }) => jobs.filter((one) => one.id === pluginJobId(id, job)).map(({ schedule, enabled: on, lastRunAt, lastStatus, lastSummary }) => ({
-        id: job, title, schedule, on, ...(lastRunAt && { lastRunAt, lastStatus, lastSummary }),
+      id, name, version, description, contributes, dir, ...(included && { included }), enabled, unread: digest === null, permissions: permissions.map((one) => ({ name: one, allowed: granted.includes(one) })), gaps: terms?.gaps ?? BEFORE,
+      jobs: contributes.jobs.flatMap(({ id: job, title }) => jobs.filter((one) => one.id === pluginJobId(id, job)).map(({ schedule, enabled: on, lastRunAt, lastStatus, lastSummary, lastProblems }) => ({
+        id: job, title, schedule, on, ...(lastRunAt && { lastRunAt, lastStatus, lastSummary, ...(lastProblems && { lastProblems }) }),
       }))),
+      home: contributes.connectors.flatMap(({ id: connector }) => (looks!.has(pluginHomeLook(id, connector)) ? [connector] : [])),
       ...(note && { note }), ...(imported && { imported: { at: imported.at, file: imported.file, count: imported.count } }),
     };
   }
@@ -452,6 +490,8 @@ export class AppPlugins {
     if (row.terms && row.terms.workspace !== workspaceKey(this.db)) why ??= told(StaleAppPluginError, "This plugin was switched on in another workspace, so it is off here. Look at it again before you switch it on.");
     else if (gaps.some((gap) => !(row.terms?.gaps ?? BEFORE).includes(gap))) why ??= told(StaleAppPluginError, "The Node.js of Solum keeps plugins from less than when you said yes, so this plugin is off. Look at it again before you switch it on.");
     if (!why && copy!.digest === row.digest) return copy!;
+    // Who trusts Solum with a new version trusts what comes in it, but not with more than the yes was for.
+    if (!why && row.included && !wantsMore(copy!.manifest, row.manifest)) return this.renew(row, copy!);
     why ??= told(StaleAppPluginError, "The files of this plugin have changed, so it is off. Look at it again before you switch it on.");
     // Not when the user has said yes to other files meanwhile.
     const { changes } = this.change(id, () => this.db.sqlite.prepare("UPDATE app_plugins SET enabled = 0, digest = NULL, note = ? WHERE id = ? AND digest = ?").run(JSON.stringify(toNote(why)), id, row.digest));
@@ -459,7 +499,18 @@ export class AppPlugins {
     throw why;
   }
 
-  private async use<T>(id: string, method: string, params: object, check: (raw: unknown) => T, { job, needs, asks, most }: Purpose = {}): Promise<T> {
+  /** A plugin that came with Solum has the files of the Solum that runs now. The yes goes on, because they ask for no more than before. */
+  private renew({ id, digest, granted }: Row, copy: PluginCopy): PluginCopy {
+    const { manifest } = copy;
+    const { changes } = this.change(id, () => this.db.sqlite.prepare("UPDATE app_plugins SET digest = ?, manifest = ?, granted = ? WHERE id = ? AND digest = ?")
+      .run(copy.digest, JSON.stringify(manifest), JSON.stringify(granted.filter((name) => manifest.permissions.includes(name))), id, digest));
+    if (!changes) throw unread();
+    const action = "settings_change", target = `update the app plugin ${id} with Solum`, actor = "solum_daemon";
+    this.db.recordAudit({ ...evaluateExecutionGate({ action, target, actor, provenance: "approved_plan", approvalId: `app-plugin ${id} ${digest}`, approvedAction: action, approvedTarget: target }), actor });
+    return copy;
+  }
+
+  private async use<T>(id: string, method: string, params: object, check: (raw: unknown) => T, { job, needs, asks, most, signal }: Purpose = {}): Promise<T> {
     this.mayStart();
     const may = (row: Row | undefined) => !!row?.enabled && (!needs || row.granted.includes(needs)) && !job?.over.aborted;
     const off = () => told(AppPluginError, this.row(id)?.enabled && needs && !job ? "You do not let this plugin do that. You can change it on its card in Connections." : "This plugin is off.");
@@ -467,6 +518,7 @@ export class AppPlugins {
     const copy = await this.look(id, job?.id), row = this.row(id);
     // It could have been switched off or replaced while the files were read. From here to the call nothing waits.
     if (!row || !may(row) || row.digest !== copy.digest || this.closed) throw off();
+    signal?.throwIfAborted();
     this.mayStart();
     const { process, asked } = this.start(id, copy, !!job), end = () => process.stop();
     job?.over.addEventListener("abort", end);
@@ -670,7 +722,7 @@ async function read(dir: string): Promise<PluginCopy> {
   }
 }
 
-interface Row { id: string; dir: string; digest: string | null; manifest: CheckedManifest; granted: PluginPermission[]; enabled: boolean; note?: AppPluginNote; terms?: Terms; imported?: LastImport }
+interface Row { id: string; dir: string; included?: true; digest: string | null; manifest: CheckedManifest; granted: PluginPermission[]; enabled: boolean; note?: AppPluginNote; terms?: Terms; imported?: LastImport }
 
 /** The yes counts in this workspace since its last restore, and while nothing more is open than the user was told. */
 interface Terms { workspace: string; gaps: PluginGap[] }
@@ -680,10 +732,16 @@ const BEFORE: PluginGap[] = ["network"];
 /** One that was added before there were jobs, or what came later, has none. */
 const withAll = ({ contributes, ...manifest }: CheckedManifest): CheckedManifest => ({ ...manifest, contributes: { ...contributes, jobs: contributes.jobs ?? [], importers: contributes.importers ?? [], exporters: contributes.exporters ?? [], connectors: contributes.connectors ?? [] } });
 
+/** Whether new files of a plugin ask for more than those before: another permission, a server that was not named, or something that it does by itself. */
+const wantsMore = (next: CheckedManifest, before: CheckedManifest) => {
+  const hosts = ({ contributes }: CheckedManifest) => contributes.connectors.flatMap((one) => one.hosts.map((host) => `${one.id} ${host}`)), known = new Set(hosts(before));
+  return next.permissions.some((name) => !before.permissions.includes(name)) || hosts(next).some((one) => !known.has(one)) || JSON.stringify(next.contributes.jobs) !== JSON.stringify(before.contributes.jobs);
+};
+
 const mayRunJobs = (row: Row | undefined) => !!row?.enabled && row.granted.includes("jobs.run");
 
 const toRow = (row: Record<string, unknown>): Row => ({
-  id: row.id as string, dir: row.dir as string, digest: row.digest as string | null, manifest: withAll(JSON.parse(row.manifest as string) as CheckedManifest),
+  id: row.id as string, dir: appPluginDir(row.dir as string), ...(includedIn(row.dir as string) && { included: true as const }), digest: row.digest as string | null, manifest: withAll(JSON.parse(row.manifest as string) as CheckedManifest),
   granted: JSON.parse(row.granted as string) as PluginPermission[], enabled: row.enabled === 1 && row.digest !== null, ...(row.note !== null && { note: JSON.parse(row.note as string) as AppPluginNote }),
   ...(row.terms !== null && { terms: JSON.parse(row.terms as string) as Terms }), ...(row.imported !== null && { imported: JSON.parse(row.imported as string) as LastImport }),
 });

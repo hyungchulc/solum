@@ -5,7 +5,10 @@ import { useI18n, type MessageKey } from '../i18n'
 import { errorText } from '../i18n/said'
 import { CopyText, Disclosure, StatusPill, errorMessage, useAction } from './ui'
 
-const INSTALL = 'python3 -m pip install "agent-memory-forest==1.0.0b6"'
+const FOREST = '"agent-memory-forest==1.0.0b6"', PLACE = '~/.local/share/agent-memory-forest-program'
+/** Into a place of its own, because the Python of Homebrew and of most kinds of Linux refuses `pip install`. The link is in a folder where Solum always looks. `--clear`, because after a try with a Python that was too old the place keeps that one. */
+const INSTALL = `python3 -m venv --clear ${PLACE} && ${PLACE}/bin/python -m pip install ${FOREST} && mkdir -p ~/.local/bin && ln -sf ${PLACE}/bin/forest ~/.local/bin/forest`
+const ON_WINDOWS = `py -m pip install ${FOREST}`
 
 type Open = {root:string; name:string; timezone:string; main?:boolean; conversations?:ForestAnswers['conversations']; earlier?:boolean; keeper?:ForestAnswers['keeper']}
 
@@ -115,6 +118,7 @@ function Agent({status,change,edit}:{status:ForestStatus; change:(status:ForestS
 function Forest({refresh}:{refresh:()=>Promise<void>|void}) {
   const api = useApi(), {t} = useI18n()
   const [status,setStatus] = useState<ForestStatus>(), [error,setError] = useState(''), [editing,setEditing] = useState(false)
+  const {busy:looking,error:lookError,run:look} = useAction(), windows = /^Win/.test(navigator.platform)
   useEffect(()=>{
     let here = true
     api.forest().then(status=>{ if (here) setStatus(status) },failure=>{ if (here) setError(errorMessage(failure)) })
@@ -126,7 +130,10 @@ function Forest({refresh}:{refresh:()=>Promise<void>|void}) {
     <p className="muted">{t('A Memory Forest is a folder of plain pages that all your agents share. Its own program, forest, decides where each thing belongs, and Solum changes nothing there that you have not allowed.')}</p>
     {status.unfinished && <p className="warning rounded-lg p-3">{t('A pass was cut off while its pages were put into the forest, and they could not go back yet: {folder}. Solum tries that again when it starts and before the next pass.',{folder:status.unfinished})}</p>}
     {status.kept && <p className="warning rounded-lg p-3 break-words">{t('Somebody else has changed pages while Solum put a pass into the forest or took it back. What is in no page of it any more is in this folder: {folder}. Look through it, take what you need, and delete it when you are done.',{folder:status.kept})}</p>}
-    {!status.version ? <><p>{t('Solum does not find the forest program. Install it in a terminal, then start Solum again.')}</p><CopyText text={INSTALL}/></>
+    {!status.version ? <><p>{t(windows?'Solum does not find the forest program. Install it in a terminal, then start Solum again.':'Solum does not find the forest program. Install it in a terminal with this, then look again.')}</p><CopyText text={windows?ON_WINDOWS:INSTALL}/>
+        <p className="muted">{t('It needs Python 3.11 or newer. The one that Apple gives with its developer tools is older. python.org has a newer one.')}</p>
+        {!windows&&<button type="button" className="btn" disabled={!!looking} onClick={()=>void look('look',async()=>change(await api.forest()))}>{t(looking?'Looking…':'Look again')}</button>}
+        {lookError && <p role="alert">{lookError}</p>}</>
       : status.agent && !editing ? <Agent key={status.agent.dir} status={status} change={change} edit={()=>setEditing(true)}/>
       : <Setup from={status.agent} done={change} cancel={editing?()=>setEditing(false):undefined}/>}
   </div>

@@ -268,6 +268,9 @@ describe("what a messenger can read", () => {
     const two = messengerSituation({ lines: [...late, { text: "Hello?", sentAt: now - 1000 }], now, records: false });
     expect(two).toMatch(/- line 1: Tuesday.*11 hours ago\n- line 2: Wednesday/);
     expect(two).toContain("You do not see the tasks, events and notes");
+    // The first message has two lines of its own, so "today" in the second one is in the third line that the model sees.
+    const long = [{ text: "The review is moved to today.\nBring the plan.", sentAt: late[0]!.sentAt }, { text: "What is on today?", sentAt: now - 1000 }];
+    expect(messengerSituation({ lines: long, now, records: true })).toMatch(/- lines 1 to 2: Tuesday.*11 hours ago\n- line 3: Wednesday/);
     expect(messengerSituation({ lines: [{ text: "Hi", sentAt: now - 60_000 }], now, records: true })).not.toContain("ago");
   });
 
@@ -579,6 +582,12 @@ describe("iMessage", () => {
     await check();
     expect(mac.sent.map(({ message }) => message)).toEqual(["I could not answer this. Solum says why under Connections."]);
     expect((await channel()).problem).toContain("A message got no answer.");
+    for (const [language, said] of [["de", "Darauf konnte ich nicht antworten. Warum, sagt Solum unter „Verbindungen“."], ["zh-Hant", "這個我無法回答。原因在 Solum 的「連線」裡。"], ["ko", "I could not answer this. Solum says why under Connections."]] as const) {
+      updateSettings(ctx.db, { general: { language } });
+      mac.write("Bus 7?");
+      await check();
+      expect(mac.sent.at(-1)!.message).toBe(said);
+    }
   });
 
   it("says in the chat when the memory fails, and does not leave the message without a word", async () => {
