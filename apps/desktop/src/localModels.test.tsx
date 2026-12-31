@@ -21,7 +21,7 @@ const job = (more: Partial<ModelDownload> = {}): ModelDownload => ({
 const save = vi.fn(async () => true), changed = vi.fn(async () => undefined)
 let local: Inventory, downloads: ModelDownload[]
 const refs = (model: string, more: Partial<ModelReferenceSummary> = {}): ModelReferenceSummary => {
-  const counts={settings:0,home_conversation:0,conversations:0,waiting_messages:0,scheduled_jobs:0,tasks:0,...more.counts}
+  const counts={settings:0,home_conversation:0,conversations:0,waiting_messages:0,scheduled_jobs:0,tasks:0,answer_cases:0,earlier_conversations:0,...more.counts}
   const locations=Object.entries(counts).flatMap(([kind,count])=>count>0?[{kind:kind as keyof typeof counts,location:'fixture-'+kind,count}]:[])
   const unread=more.unread??[]
   return {model,total:Object.values(counts).reduce((a,b)=>a+b,0),complete:unread.length===0,counts,locations,unread,...more}

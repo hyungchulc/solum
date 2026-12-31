@@ -35,6 +35,19 @@ it('says of each request where it went, what was in it and what came of it', asy
   fireEvent.click(screen.getByRole('button', { name: 'Change this in Settings' })); expect(openSettings).toHaveBeenCalled()
 })
 
+it('says how long it was asked to think and which yes allowed it, once each', async () => {
+  vi.mocked(api.sent).mockResolvedValue(page([
+    entry('4', { effort: 'low', allowed: [{ yes: 'list' }, { yes: 'billing', version: '2026-12-30', at: '2026-12-30T12:00:00Z' }] }), entry('3', { effort: 'high', reason: 'Chosen by you. Thinking: High.', allowed: [{ yes: 'model' }, { yes: 'cli_bypass', version: '2.1.0' }] }),
+    entry('2', { usedFor: 'tool', name: 'Mail: find', allowed: [{ yes: 'call' }] }), entry('1'),
+  ]))
+  view(); await waitFor(() => expect(items()).toHaveLength(4))
+  const [list, picked, tool, old] = items().map(({ textContent }) => textContent!)
+  expect(list).toContain('Thinking: Low'); expect(list).toMatch(/Allowed by: your list for Auto · your yes to the bill of your own API key \(version 2026-12-30, .*2026\)/)
+  expect(picked!.match(/Thinking/g)).toHaveLength(1); expect(picked).toContain('Allowed by: your choice of this model · your yes to “Bypass permissions” for version 2.1.0')
+  expect(tool).toContain('Allowed by: your yes to exactly this call')
+  expect(old).not.toMatch(/Thinking|Allowed by/)
+})
+
 it('claims that something has left only when there was an answer',async () => {
   vi.mocked(api.sent).mockResolvedValue(page([entry('3', { status: 'unsent', hasText: true }), entry('2', { status: 'error', hasText: true }), entry('1', { status: 'stopped', place: { at: 'host', name: 'studio.local' } })]))
   view({ keepSentText: true }); await waitFor(() => expect(items()).toHaveLength(3))
