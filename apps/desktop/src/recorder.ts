@@ -1,4 +1,5 @@
 import { watchWorkspace, WorkspaceGone, type Api } from './api'
+import type { ComputerAbilities } from '../../../packages/core/src/onboarding/computer'
 import type { OneDbRecord } from '../../../packages/core/src/types'
 import { microphone as owner, type MicrophoneEnd, type MicrophoneUse } from './microphone'
 
@@ -27,7 +28,8 @@ export const openMicrophone: OpenMicrophone = async (samples, ended, signal, use
   const stream = await hold.stream().catch((error: DOMException) => {
     close()
     throw new RecorderProblem(error.name === 'NotAllowedError' ? 'Solum may not use the microphone. Allow it in the settings of your computer, and try again.'
-      : error.name === 'NotFoundError' ? 'No microphone was found.' : 'The microphone could not be opened.')
+      // WebKitGTK says the second one when there is none. Solum asks for nothing that a microphone could fail to have.
+      : error.name === 'NotFoundError' || error.name === 'OverconstrainedError' ? 'No microphone was found.' : 'The microphone could not be opened.')
   })
   try {
     context = new AudioContext({ sampleRate: RATE })
@@ -58,6 +60,10 @@ const GONE = 'Another workspace was opened. What was recorded until then is kept
 export class RecorderProblem extends Error {
   constructor(readonly key: typeof PROBLEMS[number]) { super(key) }
 }
+
+/** On Linux Solum asks by itself, so no settings of the computer have a place for it. */
+export const problemOn = (system: ComputerAbilities['system'], key: RecorderProblem['key']) =>
+  system === 'linux' && key === 'Solum may not use the microphone. Allow it in the settings of your computer, and try again.' ? 'Solum may not use the microphone. Try again and choose “Allow”.' : key
 
 /** 16-bit samples at 16 kHz. Between two samples of another rate, a straight line. What does not fill a sample yet is kept for the next call. */
 export function createConverter(rate: number) {
