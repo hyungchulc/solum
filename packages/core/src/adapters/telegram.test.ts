@@ -185,7 +185,7 @@ describe("Telegram", () => {
       await connect();
       telegram.write(`At ${ms}`);
       await check();
-      channels.disconnect("telegram");
+      await channels.disconnect("telegram");
     }
     expect(asked).toEqual(["At 0", "At 500", "At 999"]);
   });

@@ -90,7 +90,7 @@ They are in `LEFT_TABLES` (never exported), `NOT_SYNCED` (never sent to another 
    that was cut off can go out again. A proposal that was made just before a crash is found by its evidence and not made twice.
 7. **Other memory, incognito.** The run goes on only while the memory that the user saw is in use. In incognito it stops.
 8. **Take back.** Pending proposals are rejected, approved pages are undone by the memory's own undo, and the staged
-   conversations and the ledger are deleted, so the same histories can come in again. A page that was changed since stays and is
+   conversations and the ledger are deleted, so the same histories can come in again. A page that was changed since, or whose earlier version was removed for good, stays and is
    named. As with any change, the memory keeps its own history of revisions and rejected proposals.
 
 ## What is not there yet

@@ -7,3 +7,4 @@ export * from "./scrubSecrets.js";
 export * from "./agentAsks.js";
 export * from "./retrievalRbac.js";
 
+export { passwordGate, PasswordsLocked } from "./passwordGate.js";
